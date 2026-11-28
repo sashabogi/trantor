@@ -8,7 +8,6 @@ mod herdr;
 mod shell_terminal;
 mod asks;
 mod dismissals;
-mod drill_mode;
 mod genesis;
 mod graft_cli;
 mod right_panel;

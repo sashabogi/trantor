@@ -142,7 +142,7 @@ pub fn key_drill_post(
         .map_err(|err| err.to_string())
 }
 
-/// Also Drill Mode's key step (#6800, drill_mode.rs): the same post, driven by the operator.
+/// Posts one right-arrow keyDown + keyUp into the key window.
 #[cfg(target_os = "macos")]
 pub(crate) fn post_right_arrow(pass: u32) {
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};

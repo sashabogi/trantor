@@ -173,7 +173,6 @@ pub fn run() {
     install_panic_hook();
     key_drill::install_objc_exception_reporter();
     key_drill::prepare();
-    drill_mode::init();
     if std::env::var("TRANTOR_PANIC_DRILL").is_ok() {
         run_panic_drill();
     }
@@ -330,9 +329,6 @@ pub fn run() {
             genesis::project_new,
             genesis::project_wake,
             genesis::wake_in_progress,
-            drill_mode::drill_screenshot,
-            drill_mode::drill_key_post,
-            drill_mode::drill_panics_since,
             handoff_now,
             handoff_in_progress,
             handoff_state::handoff_states,
