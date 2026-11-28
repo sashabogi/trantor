@@ -32,7 +32,6 @@ tokio = { version = "1", features = ["rt", "macros"] }
 # #14504: "unstable" is what lets the in-app browser add a child webview (Window::add_child) and reparent it.
 tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-opener = "2"
-tauri-plugin-dialog = "~2.6"
 tauri-plugin-notification = "2"
 tauri-plugin-window-state = "=2.4.1"
 serde = { version = "1", features = ["derive"] }

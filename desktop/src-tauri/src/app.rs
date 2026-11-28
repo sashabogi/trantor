@@ -181,7 +181,6 @@ pub fn run() {
         .manage(HandoffChains::default())
         .manage(genesis::WakeChains::default())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .setup(|app| {
