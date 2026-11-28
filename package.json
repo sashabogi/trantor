@@ -21,7 +21,6 @@
     "mcp.mjs",
     "bin/",
     "hooks/",
-    "mods/",
     "lib/",
     "skills/",
     "deploy/",
