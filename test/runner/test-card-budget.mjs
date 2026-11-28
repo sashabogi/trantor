@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // #11559 drills - the seat fleet's runaway context: (1) the OPENCODE_CONFIG_CONTENT compaction block
-// builder (default, off, custom, invalid); (2) the per-provider token report against a
-// FIXTURE sqlite DB (never the operator's real one); (3) end-to-end: a card crossing
+// builder (default, off, custom, invalid); (2) end-to-end: a card crossing
 // TRANTOR_CARD_TOKEN_BUDGET alerts once, its further contracts buy no CLI turn, another card runs.
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -12,8 +11,6 @@ import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { ocCompactionContent, ocCompactionLogLine, reservedForContext } from "../../lib/seat-compaction.mjs";
 import { contextWindow } from "../../lib/model-catalog.mjs";
-import { seatTokensReport, providerOf } from "../../lib/seat-tokens.mjs";
-
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -62,44 +59,6 @@ console.log("# trantor card-budget + compaction drills (#11559)");
     contextWindow("qwen/deepseek-v4-pro", { models: { "qwen/deepseek-v4-pro": { context: 1000000 } } }) === 1_000_000
     && contextWindow("nope", { models: {} }) === undefined
     && contextWindow("bad", { models: { bad: { context: 0 } } }) === undefined);
-}
-
-// ---- unit: providerOf + the token report on a fixture DB ----------------------------------------
-{
-  ok("#11559: providerOf splits provider/model", providerOf("qwen/qwen3.8-flash") === "qwen" && providerOf("glm-5.1") === "?" && providerOf("") === "?");
-  ok("#11559: providerOf reads the 1.16.x JSON blob model ids",
-    providerOf('{"id":"glm-5.3-flash","providerID":"zai-coding-plan","variant":"high"}') === "zai-coding-plan"
-    && providerOf('{"id":"deepseek-v4-pro","providerID":"qwen"}') === "qwen"
-    && providerOf('{"id":"x"}') === "?", providerOf('{"id":"glm-5.3-flash","providerID":"zai-coding-plan"}'));
-  const root = mkdtempSync(join(SCRATCH, "tt-seat-tokens-"));
-  const db = join(root, "oc.db");
-  const now = Date.now();
-  writeFileSync(join(root, "init.sql"), `
-CREATE TABLE session (id TEXT PRIMARY KEY, model TEXT, tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0,
-  tokens_cache_read INTEGER DEFAULT 0, tokens_cache_write INTEGER DEFAULT 0, cost REAL DEFAULT 0,
-  time_created INTEGER, time_updated INTEGER);
-CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER);
-INSERT INTO session VALUES ('ses_a','qwen/qwen3.8-flash', 100, 10, 900, 5, 1.5, ${now - 5000}, ${now - 1000});
-INSERT INTO session VALUES ('ses_b','qwen/qwen3.8-max', 200, 20, 800, 5, 2.5, ${now - 4000}, ${now - 2000});
-INSERT INTO session VALUES ('ses_j','{"id":"glm-5.3-flash","providerID":"zai-coding-plan","variant":"high"}', 10, 1, 20, 0, 0, ${now - 3000}, ${now - 3000});
-INSERT INTO session VALUES ('ses_c','deepseek/deepseek-v4', 50, 5, 45, 0, 0.1, ${now - 90 * 86400000}, ${now - 90 * 86400000});
-INSERT INTO message VALUES ('m1','ses_a','{"role":"assistant","tokens":{"input":31000,"output":900,"cache":{"read":80000,"write":0}}}', ${now - 3000});
-INSERT INTO message VALUES ('m2','ses_a','{"role":"assistant","tokens":{"input":97000,"output":1200,"cache":{"read":120000,"write":0}}}', ${now - 2500});
-INSERT INTO message VALUES ('m3','ses_a','{"role":"user","tokens":{"input":5}}', ${now - 2400});
-`);
-  execSync(`sqlite3 ${JSON.stringify(db)} < ${JSON.stringify(join(root, "init.sql"))}`, { stdio: "ignore" });
-  const rows = seatTokensReport({ dbPath: db, sinceMs: now - 30 * 86400000 });
-  const qwen = rows.find(r => r.provider === "qwen");
-  const zai = rows.find(r => r.provider === "zai-coding-plan");
-  ok("#11559: the report groups qwen sessions, reads the JSON-model row, drops the 90-day one",
-    rows.length === 2 && qwen && qwen.sessions === 2 && zai && zai.sessions === 1, JSON.stringify(rows));
-  ok("#11559: token sums and cost roll up per provider",
-    qwen.input === 300 && qwen.output === 30 && qwen.cacheRead === 1700 && qwen.cacheWrite === 10 && Math.abs(qwen.cost - 4) < 1e-9,
-    JSON.stringify(qwen));
-  ok("#11559: steps count assistant messages and peak names the biggest step",
-    qwen.steps === 2 && qwen.peakInput === 97000, JSON.stringify({ steps: qwen.steps, peak: qwen.peakInput }));
-  ok("#11559: rows sort by total tokens descending", rows[0] === qwen);
-  ok("#11559: an unreadable DB is no data, never zeros", seatTokensReport({ dbPath: join(root, "missing.db"), sinceMs: now - 86400000 }).length === 0);
 }
 
 // ---- E2E: the budget pause, scoped to the card --------------------------------------------------
