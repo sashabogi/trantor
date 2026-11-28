@@ -4,7 +4,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
-import { PasteKeySheet } from "../../../features/settings/providers/PasteKeySheet";
 import { RemoveProviderSheet } from "../../../features/settings/providers/RemoveProviderSheet";
 import type { ProviderAccountsApi, ProviderStatus } from "../../../features/settings/providers/providerStatus";
 import { DialRow } from "./DialRow";
@@ -51,7 +50,7 @@ describe("Settings search reaches rows", () => {
 
   it("General shows every row with no query, and Notifications narrows to the background toggle", async () => {
     await act(async () => { root.render(<GeneralPage />); });
-    expect(titles().join("|")).toMatch(/Open code in.*Updates.*Onboarding.*Back to classic/);
+    expect(titles().join("|")).toMatch(/Open code in.*Updates.*Onboarding/);
     await act(async () => { root.render(<NotificationsPage query="background" />); });
     expect(host.querySelectorAll('[role="switch"]').length).toBe(1);
     expect(host.querySelector('[role="switch"]')?.getAttribute("aria-label")).toBe("Only when Trantor is in the background");
@@ -123,27 +122,5 @@ describe("provider sheets", () => {
     await key(document.body, "Escape");
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(API.remove).not.toHaveBeenCalled();
-  });
-
-  it("Enter in the key field verifies and saves", async () => {
-    const onClose = vi.fn();
-    const onSaved = vi.fn();
-    await act(async () => { root.render(<PasteKeySheet provider={STATUS} api={API} onClose={onClose} onSaved={onSaved} />); });
-    const input = must(host.querySelector<HTMLInputElement>('input[type="password"]'));
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "sk-test");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await key(input, "Enter");
-    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
-    expect(API.verifyKey).toHaveBeenCalledWith("deepseek", "sk-test");
-    expect(onSaved).toHaveBeenCalled();
-  });
-
-  it("Escape closes the paste key sheet while it is idle", async () => {
-    const onClose = vi.fn();
-    await act(async () => { root.render(<PasteKeySheet provider={STATUS} api={API} onClose={onClose} onSaved={() => {}} />); });
-    await key(document.body, "Escape");
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

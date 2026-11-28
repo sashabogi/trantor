@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { AutonomyPage } from "./AutonomyPage";
-import { GeneralPage, UpdateRow } from "./GeneralPages";
+import { UpdateRow } from "./GeneralPages";
 import { SettingsNav } from "./SettingsNav";
 import { filterSections, SECTIONS } from "./sections";
 import { dialBlockedBy, resetPlan, type AutonomyState, type Resolved } from "./autonomyModel";
@@ -116,19 +116,6 @@ describe("changing a dial", () => {
     await flush();
     expect(host.querySelector('[data-dial="Deploy after pushing"]')).not.toBeNull();
     expect(host.querySelector('[data-dial="Commit landed work"]')).toBeNull();
-  });
-});
-
-describe("Back to classic (#13984 drill)", () => {
-  it("General carries a visible Back to classic button that calls the handler", async () => {
-    mockIPC(() => null);
-    const back = vi.fn();
-    act(() => root.render(<GeneralPage onBackToClassic={back} />));
-    await flush();
-    const btn = [...host.querySelectorAll("button")].find(b => b.textContent === "Back to classic");
-    expect(btn).toBeDefined();
-    act(() => btn?.click());
-    expect(back).toHaveBeenCalledTimes(1);
   });
 });
 

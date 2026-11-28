@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BROWSER_REVEAL_EVENT, type BrowserState } from "./browserModel";
-import { DrillMode } from "../../../features/drill/DrillMode";
 import type { ScreenProps } from "../../routes";
 import { usePreviews } from "./usePreviews";
 import { previewStore } from "./previewStore";
@@ -37,17 +36,6 @@ function readLayout(): Layout {
     const v = localStorage.getItem(LAYOUT_KEY);
     return v === "split" || v === "grid" ? v : "focus";
   } catch { return "focus"; }
-}
-
-/** The signed identity DrillMode records evidence under; empty until the desktop answers. */
-function useIdentity(): string {
-  const [me, setMe] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void invoke<string>("identity_name", {}).then(n => { if (alive) setMe(n); }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  return me;
 }
 
 /** The chosen seat, else the first live crew seat, else whatever leads the strip. */
@@ -87,7 +75,6 @@ export function WorkspaceScreen({ client, project, onNavigate, wake }: ScreenPro
   }, [project]);
   // #14505: a maximized browser fills the Workspace; Esc or Restore puts the columns back.
   const [browserMax, setBrowserMax] = useState(false);
-  const [recording, setRecording] = useState(false);
   const messageRef = useRef<HTMLInputElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const chatCol = useChatColumn();
@@ -95,7 +82,6 @@ export function WorkspaceScreen({ client, project, onNavigate, wake }: ScreenPro
   // #14512: the top-bar cluster drives these columns; the old chevron and X controls are gone.
   usePanelSlot("left", { open: filesCol.open, toggle: () => filesCol.setOpen(!filesCol.open) });
   usePanelSlot("right", { open: chatCol.open, toggle: () => chatCol.setOpen(!chatCol.open) });
-  const me = useIdentity();
   const mayDo = useMayDo(project);
   const crew = useCrew(project, data.refresh);
 
@@ -227,16 +213,13 @@ export function WorkspaceScreen({ client, project, onNavigate, wake }: ScreenPro
       <div {...pane} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-bg)]">
         {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
         {!browserFull && <SeatStrip previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={setSelKey} layout={layout} onLayout={pickLayout}
-          crew={crew} onDrill={() => setRecording(r => !r)} cards={data.cards} mayDo={mayDo} needs={needs} />}
+          crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} />}
         {body}
       </div>
       {!browserFull && <ChatColumn col={chatCol} workspace={workspaceRef}>
         <RightPanel reviewDraft={reviewDraft} project={project} seat={selected?.isHelper || selected?.agentInfo ? undefined : selected} orchestrator={seats.find(s => s.isOrchestrator)}
           changed={diff.diff?.files.length ?? 0} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.setOpen(false)} />
       </ChatColumn>}
-      {recording && (me
-        ? <DrillMode me={me} onClose={() => setRecording(false)} />
-        : <div role="alert" className="fixed bottom-14 right-4 z-40 rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-panel-2)] px-3 py-2 text-v2-body text-[var(--v2-muted)]">Waiting for the signed identity before a drill can start.</div>)}
     </div>
     </ChatLinks>
   );

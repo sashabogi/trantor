@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // #v2-F: the shell mounts on the real client calls, routes every rail entry, frames project
-// screens with the lens tabs, and offers Back to classic.
+// screens with the lens tabs.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,11 +107,12 @@ describe("ShellV2", () => {
     expect(host.querySelector("main h1")?.textContent).toBe("trantor");
   });
 
-  it("offers Back to classic in the account menu", async () => {
+  it("offers Settings without a classic switch in the account menu", async () => {
     await mount();
     await click('button[aria-label="Account: sasha"]');
     const item = [...host.querySelectorAll('[role="menu"] [role="menuitem"]')].find(b => b.textContent === "Back to classic");
-    expect(item).toBeDefined();
+    expect(item).toBeUndefined();
+    expect(host.querySelector('[role="menu"]')?.textContent).toContain("Settings");
   });
 
   // #14322: the 2.0 shell mounts the first-run gate, the CLI banner and the local hub start.

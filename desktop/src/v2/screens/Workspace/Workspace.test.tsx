@@ -349,15 +349,13 @@ describe("middle column (#14351)", () => {
     expect([...host.querySelectorAll('[role="tooltip"] [data-row]')].map(r => r.getAttribute("data-row"))).not.toContain("Doing");
   });
 
-  it("keeps Drill mode in the strip's ... menu and no Record button", async () => {
+  it("keeps strip actions without the retired recording controls", async () => {
     await mountScreen(fakeClient([]));
     expect([...host.querySelectorAll("button")].some(b => b.textContent === "Record")).toBe(false);
     await click(host.querySelector('button[aria-label="More strip actions"]'));
     const items = [...host.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Strip actions"] [role="menuitem"]')];
-    expect(items.map(i => i.textContent)).toEqual(["Drill mode", "Preview seat states", "All seats"]);
-    await act(async () => { items[0].click(); });
-    await wait(10);
-    expect(host.textContent).toContain("Drill Mode");
+    expect(items.map(i => i.textContent)).toEqual(["Preview seat states", "All seats"]);
+    expect(host.textContent).not.toContain("Drill Mode");
   });
 
   // #14365: the operator wanted to watch every state play; the preview walks the tabs through them,

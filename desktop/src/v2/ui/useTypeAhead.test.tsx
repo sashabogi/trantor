@@ -45,7 +45,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.uns
 describe("project switcher", () => {
   const open = () => {
     act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" onMode={vi.fn()}
-      onSearch={vi.fn()} needsYou={0} me="me" onNavigate={vi.fn()} onStartProject={vi.fn()} onBackToClassic={vi.fn()} />));
+      onSearch={vi.fn()} needsYou={0} me="me" onNavigate={vi.fn()} onStartProject={vi.fn()} />));
     act(() => { host.querySelector<HTMLButtonElement>('button[title="Switch project"]')!.click(); });
   };
   it("focuses the field the moment the menu opens", () => {
