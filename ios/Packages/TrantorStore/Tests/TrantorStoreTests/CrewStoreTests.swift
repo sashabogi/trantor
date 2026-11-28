@@ -132,7 +132,6 @@ final class CrewStoreTests: XCTestCase {
         ]
         await store.refresh()
         XCTAssertEqual(Set(store.seats.map(CrewStore.spec)), ["glm", "kimi", "codex", "deepseek"])
-        XCTAssertEqual(Set(store.seats.map(CrewStore.state)), ["working", "idle", "stale", "down"])
     }
 
     func testAutomaticPollingToFinalRefreshesFleetAndStopsPolling() async throws {

@@ -238,32 +238,6 @@ public struct Hairline: View {
     public var body: some View { Rectangle().fill(Palette.hairline).frame(height: 1) }
 }
 
-/// A segmented pill row ("Since open | Vs settle").
-public struct PillPicker<T: Hashable>: View {
-    let options: [(T, String)]
-    @Binding var selection: T
-    public init(_ options: [(T, String)], selection: Binding<T>) { self.options = options; self._selection = selection }
-    public var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.0) { opt in
-                Button { withAnimation(Motion.ease) { selection = opt.0 } } label: {
-                    Text(opt.1)
-                        .font(.ui(12.5, .medium, relativeTo: .caption))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .foregroundStyle(selection == opt.0 ? Palette.text : Palette.textDim)
-                        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .fill(selection == opt.0 ? Palette.raise : .clear))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == opt.0 ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(Palette.ink))
-        .overlay(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).strokeBorder(Palette.hairline))
-    }
-}
-
 /// A text field in an inset well.
 public struct WellField: View {
     let placeholder: String

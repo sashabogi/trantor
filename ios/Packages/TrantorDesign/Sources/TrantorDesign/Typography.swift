@@ -51,7 +51,6 @@ extension Font {
     }
 
     // The scale
-    public static let tHero = Font.ui(30, .semibold, relativeTo: .largeTitle)
     public static let tTitle = Font.ui(22, .semibold, relativeTo: .title2)
     public static let tHeadline = Font.ui(16, .semibold, relativeTo: .headline)
     public static let tBody = Font.ui(15, .regular, relativeTo: .body)
@@ -60,7 +59,6 @@ extension Font {
     public static let tEyebrow = Font.mono(10.5, .medium, relativeTo: .caption2)
     public static let tData = Font.mono(13, .regular, relativeTo: .footnote)
     public static let tDataSmall = Font.mono(11.5, .regular, relativeTo: .caption)
-    public static let tNumberHero = Font.mono(30, .medium, relativeTo: .largeTitle)
 }
 
 /// The uppercase, widely tracked mono label ibkr puts over every panel ("WATCHLIST", "INTER-MARKET").

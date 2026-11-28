@@ -104,39 +104,6 @@ struct BrandMark: View {
     }
 }
 
-struct SidebarRow: View {
-    let section: AppSection
-    let selected: Bool
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: Space.md) {
-            Image(systemName: section.systemImage)
-                .font(.system(size: 15, weight: .regular))
-                .frame(width: 22)
-                .foregroundStyle(selected ? Palette.accent : Palette.textDim)
-            Text(section.title).font(.ui(15, selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Palette.text : Palette.text2)
-            Spacer()
-            if count > 0 { CountBadge(count, hot: section == .decisions) }
-        }
-        .padding(.horizontal, Space.md).padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                .fill(selected ? Palette.raise : .clear)
-        )
-        .overlay(alignment: .leading) {
-            if selected {
-                Capsule().fill(Palette.accent).frame(width: 3, height: 18)
-                    .shadow(color: Palette.accent.opacity(0.7), radius: 6)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
 /// "Connected 103 ms" pill from the ibkr top bar: live dot plus the hub's state.
 struct ConnectionPill: View {
     @Environment(AppModel.self) private var model
@@ -208,7 +175,6 @@ struct EmptyState: View {
     }
 }
 
-func date(fromMillis ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }
 
 /// "4m", "2h", "3d": compact age in mono.
 struct TimeAgo: View {

@@ -49,13 +49,6 @@ public final class CrewStore {
         return spec.split(separator: ":").first != "claude"
     }
 
-    public static func state(for peer: Peer) -> String {
-        if peer.status.hasPrefix("down") || ["down", "errored"].contains(peer.health) { return "down" }
-        if peer.status == "stale" || peer.health == "stale" { return "stale" }
-        if !peer.online { return "stale" }
-        return peer.status == "working" ? "working" : "idle"
-    }
-
     public func refresh() async {
         guard let api else { return }
         let current = generation
