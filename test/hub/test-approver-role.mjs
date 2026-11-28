@@ -79,7 +79,7 @@ try {
     check(result.status === 200 && (result.data.hold || result.data.proposal).status === status, `approver decides ${path}`);
     check((result.data.hold || result.data.proposal).decidedBy === "phone", `${path} records approver identity`);
   }
-  for (const path of ["/project/delete", "/invite", "/import", "/policy", "/sweep", "/reconcile"]) {
+  for (const path of ["/project/delete", "/invite", "/policy", "/sweep", "/reconcile"]) {
     check((await request(approver, path, { project: "alpha", scopes: [{ project: "*", role: "owner" }] })).status === 403, `approver denied owner endpoint ${path}`);
   }
   check((await request(owner, "/hold/decide", { id: await makeHold("owner.ts"), status: "nogo" })).status === 200, "owner still decides holds");

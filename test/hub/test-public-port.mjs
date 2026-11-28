@@ -129,7 +129,7 @@ try {
   equal(await dashboard.text(), "<h1>Trantor</h1><p>The dashboard is the Trantor desktop app.</p>", "legacy dashboard points to the desktop app");
   for (const [method, path] of [
     ["GET", "/"], ["GET", "/ui"], ["GET", "/unknown"], ["POST", "/invite"],
-    ["POST", "/project/delete"], ["POST", "/import"], ["GET", "/policy"], ["POST", "/policy"],
+    ["POST", "/project/delete"], ["GET", "/policy"], ["POST", "/policy"],
     ["POST", "/sweep"], ["POST", "/reconcile"], ["POST", "/crew/roster"],
     ["POST", "/session/prompt/claim"], ["POST", "/session/prompt/ack"], ["GET", "/session/prompts"],
     ["GET", "/session/attachment"],

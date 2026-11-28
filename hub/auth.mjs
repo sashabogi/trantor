@@ -13,11 +13,8 @@ const BODY_CAP_DEFAULT = 4 * 1024 * 1024;
 const BODY_CAP_PROMPT = 16 * 1024 * 1024;
 // More than 100x the measured 115,194-byte desktop snapshot.
 const BODY_CAP_OWNER_CHAT = 16 * 1024 * 1024;
-// About 6x the measured 10,659,828-byte real state.
-const BODY_CAP_OWNER_IMPORT = 64 * 1024 * 1024;
 const OWNER_BODY_CAPS = new Map([
   ["/session/chat", BODY_CAP_OWNER_CHAT],
-  ["/import", BODY_CAP_OWNER_IMPORT],
   ["/handoff", BODY_CAP_DEFAULT], ["/task", BODY_CAP_DEFAULT], ["/task/update", BODY_CAP_DEFAULT],
 ]);
 function bodyCap(P) { return P === "/session/prompt" ? BODY_CAP_PROMPT : BODY_CAP_DEFAULT; }
@@ -96,7 +93,7 @@ function cmpSemver(a, b) {
 }
 const AUTH_HEADERS = ["x-trantor-pubkey", "x-trantor-sig", "x-trantor-ts", "x-trantor-nonce"];
 const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
-const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/import", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
+const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices"]);
 const READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/peer", "/card", "/stream", "/history", "/projects", "/catchup", "/phases", "/recent", "/handoffs", "/verify-gates", "/claims", "/proposals", "/grants", "/overseer/context", "/overseer/status", "/session/chat", "/session/prompt", "/crew/roster", "/machines/health"]);
 const roleRank = { read: 1, write: 2, approver: 3, owner: 4 };
