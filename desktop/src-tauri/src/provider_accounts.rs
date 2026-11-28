@@ -217,19 +217,6 @@ fn trantor_provider(args: &[&str]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn provider_verify_key(provider: String, key: String) -> Result<(), String> {
-    let provider = checked_slug(&provider, "provider")?;
-    if key.trim().is_empty() {
-        return Err("key is required".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        trantor_provider(&["provider", "verify", &provider, "--key", &key])
-    })
-    .await
-    .map_err(|e| format!("provider verify task failed: {e}"))?
-}
-
-#[tauri::command]
 pub async fn provider_save_key(provider: String, key: String) -> Result<(), String> {
     let provider = checked_slug(&provider, "provider")?;
     if key.trim().is_empty() {

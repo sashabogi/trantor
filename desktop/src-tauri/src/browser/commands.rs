@@ -53,16 +53,6 @@ pub async fn browser_pop_out(h: State<'_, BrowserHandle>, project: String) -> Re
 }
 
 #[tauri::command]
-pub async fn browser_put_back(h: State<'_, BrowserHandle>, project: String, rect: Rect) -> Res<()> {
-    msg(h.0.put_back(&project, rect))
-}
-
-#[tauri::command]
-pub async fn browser_close(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
-    msg(h.0.close(&project))
-}
-
-#[tauri::command]
 pub async fn browser_state(h: State<'_, BrowserHandle>, project: String) -> Res<BrowserState> {
     Ok(h.0.state(&project))
 }

@@ -721,38 +721,6 @@ pub(crate) fn find_herdr_binary() -> Option<PathBuf> {
     None
 }
 
-#[tauri::command]
-pub(crate) async fn herdr_pane_read(pane_id: String) -> Result<String, String> {
-    let id = pane_id.trim();
-    if id.is_empty() || id.contains('\0') {
-        return Err("herdr pane id is empty or invalid".into());
-    }
-    let Some(bin) = find_herdr_binary() else {
-        return Err("herdr is not installed".into());
-    };
-    let out = identity_env::async_command(bin)
-        .args(["pane", "read", id, "--source", "recent-unwrapped"])
-        .env("PATH", terminal_path())
-        .output()
-        .await
-        .map_err(|e| format!("herdr pane read could not start: {e}"))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).to_string());
-    }
-    let err = String::from_utf8_lossy(if out.stderr.is_empty() {
-        &out.stdout
-    } else {
-        &out.stderr
-    })
-    .trim()
-    .to_string();
-    Err(if err.is_empty() {
-        "herdr pane read failed".into()
-    } else {
-        format!("herdr pane read failed: {err}")
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct HerdrSeat {
     pub(crate) project: String,

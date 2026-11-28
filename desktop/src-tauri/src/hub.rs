@@ -1,24 +1,9 @@
 #[allow(unused_imports)]
 use super::*;
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-pub(crate) fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
 /// The identity this app signs as. Configurable so a second machine or a test can use another key.
 pub(crate) fn owner_identity() -> String {
     identity::owner_name()
-}
-
-#[tauri::command]
-pub(crate) fn sign_request(
-    method: String,
-    path: String,
-    body: Option<String>,
-) -> Result<std::collections::HashMap<String, String>, String> {
-    identity::sign(&owner_identity(), &method, &path, body.as_deref())
 }
 
 /// The name this app SIGNS as. The hub rejects any /send whose `from` does not match the signer,

@@ -428,25 +428,6 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
     });
 }
 
-/// #6094 acceptance drill: fires the same async-task emit spawn_status_watcher uses, on the drill
-/// script's own schedule. Gated on TRANTOR_ASK_DRILL so the capability never exists in a normal run.
-#[tauri::command]
-pub(crate) fn ask_drill_fire_status(window: tauri::Window, project: String, status: String) -> Result<(), String> {
-    if std::env::var("TRANTOR_ASK_DRILL").is_err() {
-        return Err("ask_drill_fire_status is drill-only (TRANTOR_ASK_DRILL not set)".into());
-    }
-    use tauri::Emitter;
-    let payload = OrchStatusPayload { project, pane: "ask-drill-real-emit".into(), status, suggestion: None };
-    tauri::async_runtime::spawn(async move {
-        let ok = window.emit("orch-status", payload.clone()).is_ok();
-        trace(format!(
-            "ask-drill: fired the real emit path pane={} st={} ok={ok}",
-            payload.pane, payload.status
-        ));
-    });
-    Ok(())
-}
-
 /// `current` keeps the old shape's meaning (the tail cursor at seed time); `generation` is the
 /// token chat_unwatch must echo back so a stale unwatch can't kill a fresher watcher (#6113).
 #[derive(Debug, Clone, Serialize)]

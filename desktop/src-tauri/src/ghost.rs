@@ -131,53 +131,6 @@ fn trace(ms: u128, model: &str, chars: usize) {
     }
 }
 
-/// One inline-completion call. Reads provider config from the environment at runtime, makes a
-/// single HTTP round-trip to the fast model, and returns the trimmed completion text (may be empty
-/// when the model produced nothing useful). 2 s timeout; every call appends a `ghost:` trace line.
-#[tauri::command]
-pub async fn ghost_complete(prefix: String, suffix: String, path: String) -> Result<String, String> {
-    let t0 = Instant::now();
-    let env_file = read_env_file();
-    // No key is a quiet "nothing to show", never an error per keystroke.
-    let Some(provider) = pick_provider(&env_file) else {
-        return Ok(String::new());
-    };
-    let body = build_request_body(&provider, &prefix, &suffix, &path).to_string();
-
-    let client = reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .build()
-        .map_err(|e| format!("ghost: client: {e}"))?;
-    let url = format!("{}/chat/completions", provider.base.trim_end_matches('/'));
-    let res = client
-        .post(&url)
-        .bearer_auth(&provider.key)
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| {
-            trace(t0.elapsed().as_millis(), provider.model, 0);
-            format!("ghost: request failed: {e}")
-        })?;
-
-    let status = res.status();
-    let text = res.text().await.map_err(|e| {
-        trace(t0.elapsed().as_millis(), provider.model, 0);
-        format!("ghost: read body: {e}")
-    })?;
-    if !status.is_success() {
-        trace(t0.elapsed().as_millis(), provider.model, 0);
-        return Err(format!("ghost: http {status}: {}", text.chars().take(200).collect::<String>()));
-    }
-    let completion = parse_completion(&text).map_err(|e| {
-        trace(t0.elapsed().as_millis(), provider.model, 0);
-        e
-    })?;
-    trace(t0.elapsed().as_millis(), provider.model, completion.chars().count());
-    Ok(completion)
-}
-
 /// ~/.agent-bus/.env, empty map when unreadable (the pick then falls through to process env).
 fn read_env_file() -> HashMap<String, String> {
     let raw = std::fs::read_to_string(crate::desktop_bus_dir().join(".env")).unwrap_or_default();
