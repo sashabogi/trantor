@@ -1001,3 +1001,18 @@ async fn malformed_or_incomplete_answers_never_type_a_partial_sequence() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_lasting_transcript_error_is_logged_once_per_episode() {
+    let mut m = Mirror::default();
+    let missing: Result<bool, String> = Err("No such file or directory (os error 2)".into());
+    assert!(m.note_read("p", &missing).is_some(), "the first failure is reported");
+    for _ in 0..100 {
+        assert!(m.note_read("p", &missing).is_none(), "the same failure on later ticks is not");
+    }
+    let other: Result<bool, String> = Err("Permission denied (os error 13)".into());
+    assert!(m.note_read("p", &other).is_some(), "a different failure is a new episode");
+    assert!(m.note_read("p", &Ok(false)).unwrap().contains("readable again"), "recovery is reported once");
+    assert!(m.note_read("p", &Ok(true)).is_none(), "healthy reads stay quiet");
+    assert!(m.note_read("p", &missing).is_some(), "a failure after recovery is reported again");
+}

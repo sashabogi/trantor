@@ -304,9 +304,25 @@ struct Mirror {
     published: Vec<Value>,
     dirty: bool,
     connection: u64,
+    /// The transcript read error now in effect, so a lasting one is logged once, not every tick.
+    read_error: Option<String>,
 }
 
 impl Mirror {
+    /// The log line a transcript read deserves: one when an error starts or changes, one when it
+    /// clears, nothing while the state holds. crebral-scrape-monitor's missing transcript printed
+    /// the same line every 1.5s for weeks (373,889 lines in app-stderr.log by 2026-11-28).
+    fn note_read(&mut self, project: &str, result: &Result<bool, String>) -> Option<String> {
+        match result {
+            Err(error) if self.read_error.as_deref() != Some(error.as_str()) => {
+                self.read_error = Some(error.clone());
+                Some(format!("phone relay transcript {project}: {error} (logged once until it changes)"))
+            }
+            Ok(_) if self.read_error.take().is_some() => Some(format!("phone relay transcript {project}: readable again")),
+            _ => None,
+        }
+    }
+
     fn reconnected(&mut self, connection: u64) {
         if self.connection != connection {
             self.connection = connection;
@@ -927,15 +943,13 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         if let Ok(path) =
                             chat::orchestrator_transcript_path(&seat.project, &session)
                         {
-                            match mirror.read(&session, &path) {
-                                Ok(true) => {
-                                    mirror.working = herdr::agent_status(&seat.surface)
-                                        .map(|status| status == "working")
-                                }
-                                Ok(false) => {}
-                                Err(error) => {
-                                    eprintln!("phone relay transcript {}: {error}", seat.project)
-                                }
+                            let read = mirror.read(&session, &path);
+                            if let Some(line) = mirror.note_read(&seat.project, &read) {
+                                eprintln!("{line}");
+                            }
+                            if let Ok(true) = read {
+                                mirror.working = herdr::agent_status(&seat.surface)
+                                    .map(|status| status == "working");
                             }
                         }
                     }
