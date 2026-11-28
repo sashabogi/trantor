@@ -660,7 +660,7 @@ pub fn frame_in_window(wv: &Webview) -> String {
     let _ = wv.with_webview(move |pw| {
         // SAFETY: as in `sample`; these closures run on the main thread.
         let web: &WKWebView = unsafe { &*pw.inner().cast() };
-        let f = unsafe { web.convertRect_toView(web.bounds(), None) };
+        let f = web.convertRect_toView(web.bounds(), None);
         let content_h = web.window().and_then(|w| w.contentView()).map(|v| v.frame().size.height).unwrap_or(-1.0);
         let layout_h = web.window().map(|w| w.contentLayoutRect().size.height).unwrap_or(-1.0);
         let inset_top = web.safeAreaInsets().top;

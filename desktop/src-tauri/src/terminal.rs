@@ -90,6 +90,7 @@ pub struct TerminalManager {
 }
 
 impl TerminalManager {
+    #[cfg(test)]
     fn attach_command(&self, cmd: CommandBuilder, on_bytes: ByteSink) -> Result<u64, String> {
         self.attach_session(None, cmd, on_bytes, None)
     }
