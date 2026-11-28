@@ -35,7 +35,7 @@ export type OnboardingFlowDeps = {
   autonomyDialApi: AutonomyDialApi;
 };
 
-export const DEFAULT_ONBOARDING_DEPS: OnboardingFlowDeps = {
+const DEFAULT_ONBOARDING_DEPS: OnboardingFlowDeps = {
   api: onboardingApi,
   providerApi: providerAccountsApi,
   knownProjects: () => invoke<string[]>("known_projects"),

@@ -87,12 +87,10 @@ function transcriptAnswered(ask: OrchAsk, chat: ChatState): boolean {
   ));
 }
 
-export { batch, group };
-
 /** A run of consecutive tool calls is ONE act to a reader — "checked nine things" — not nine
  *  stacked cards around a single sentence. Failures stay visible while collapsed, because a run
  *  that went wrong is exactly the one you want to open. */
-export function ToolRun({ blocks, results }: {
+function ToolRun({ blocks, results }: {
   blocks: Block[]; results: Record<string, ToolResult>;
 }) {
   const [open, setOpen] = useState(false);
@@ -308,7 +306,7 @@ function LiveAskCard({ ask, onAnswer, invokeFn }: {
   );
 }
 
-export function Thinking({ text }: { text: string }) {
+function Thinking({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-1.5">

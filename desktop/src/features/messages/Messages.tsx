@@ -30,7 +30,7 @@ type Thread = {
  * They WRITE and never read — a message sent to one sits undelivered forever. The UI must not
  * offer them as recipients. */
 const isSynthetic = (session: string) => session.startsWith("hub:");
-export function shortNameForMachine(session: string, machineId?: string): string {
+function shortNameForMachine(session: string, machineId?: string): string {
   if (session === "claude:trantor-duty" || session === "claude:fleet") return "Trantor Duty Agent";   // claude:fleet = its pre-0.17.88 id
   const [head, ...rest] = session.split(":");
   const tail = rest.join(":");

@@ -11,7 +11,7 @@ export type GhostRequest = {
 // The only part of the before-cursor context that changes on every keystroke. Streaming prompts
 // (#6160) send these lines LAST — behind the stable file header + context block — so the leading
 // bytes are identical across keystrokes and can hit the provider's cached-input tier.
-export const NEAR_LINES = 8;
+const NEAR_LINES = 8;
 
 /** The before-cursor context split at the cache boundary: `head` is the stable part (identical
  *  across keystrokes), `near` is the volatile tail right above the cursor. */

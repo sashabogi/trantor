@@ -1,7 +1,7 @@
 import { brandFor } from "../../../shared/Avatar";
 
 export type AgentHistory = { agent: string; commits: number; lastAt: string; instances: string[] };
-export type FileAttribution = { path: string; agents: AgentHistory[]; dominant: string };
+type FileAttribution = { path: string; agents: AgentHistory[]; dominant: string };
 export type Attribution = {
   head: string;
   files: FileAttribution[];

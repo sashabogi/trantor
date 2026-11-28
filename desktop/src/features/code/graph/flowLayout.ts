@@ -7,8 +7,8 @@ export type FlowNode = { id: string; cluster: string };
 export type FlowEdge = { source: string; target: string };
 export type Point = { x: number; y: number };
 
-export const COL_SPACING = 130;
-export const ROW_SPACING = 42;
+const COL_SPACING = 130;
+const ROW_SPACING = 42;
 
 /** Iterative Tarjan SCC: node -> component id, for components of more than one node only. */
 export function findCycles(adjacency: Map<string, string[]>): Map<string, number> {

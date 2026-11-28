@@ -66,12 +66,12 @@ export function squarify(items: readonly Item[], rx: number, ry: number, rw: num
 }
 
 /** A file never vanishes: the smallest area a tile is packed at. */
-export const MIN_CHARS = 200;
-export const BLOCK_PAD = 3;
+const MIN_CHARS = 200;
+const BLOCK_PAD = 3;
 export const BLOCK_HEAD = 16;
-export const PANE_PAD = 8;
+const PANE_PAD = 8;
 
-export type DistrictBlock = Rect & { cluster: string; files: number; chars: number; heat: number; agents?: AgentHistory[]; dimmed?: boolean };
+type DistrictBlock = Rect & { cluster: string; files: number; chars: number; heat: number; agents?: AgentHistory[]; dimmed?: boolean };
 export type DistrictTile = Rect & { node: RenderNode };
 export type Districts = { blocks: DistrictBlock[]; tiles: DistrictTile[] };
 

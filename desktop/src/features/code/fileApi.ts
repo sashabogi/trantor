@@ -1,7 +1,6 @@
 // The project's files, one directory level at a time. Lazy on purpose: a repo the size of
 // crm-platform costs only what the operator actually expands.
 import { invoke } from "@tauri-apps/api/core";
-import type { FileStat } from "./liveReload";
 
 export type FileEntry = {
   name: string;
@@ -30,42 +29,9 @@ export async function readFile(project: string, path: string, seat?: string): Pr
   return JSON.parse(await invoke<string>("read_file", { project, path, seat: seat ?? null }));
 }
 
-/** A file's stat on disk (modified time + size), for the live viewer's polling loop. Reading the
- *  whole body every tick is how a file view turns into a re-download loop; a stat is the cheap
- *  signal that says "this changed" before anyone pays for the bytes. */
-export async function fileStat(project: string, path: string, seat?: string): Promise<FileStat> {
-  return JSON.parse(await invoke<string>("file_stat", { project, path, seat: seat ?? null }));
-}
-
-/** What a porcelain code means to someone watching agents work. Untracked reads as "new" because
- *  that is what it is when an agent just wrote it. */
-export function statusLabel(code: string): string {
-  if (!code) return "";
-  if (code === "??") return "new";
-  if (code.startsWith("R")) return "renamed";
-  if (code.startsWith("D")) return "deleted";
-  if (code.startsWith("A")) return "added";
-  return "changed";
-}
-
-/** Colour tokens, not raw hex, so the tree tracks the palette like everything else. */
-export function statusColor(code: string): string {
-  if (!code) return "";
-  if (code === "??" || code.startsWith("A")) return "var(--color-tr-ok)";
-  if (code.startsWith("D")) return "var(--color-tr-danger)";
-  return "var(--color-tr-doing)";
-}
-
 // #14268: callers can request one side; older viewers retain the combined HEAD diff.
 export async function fileDiff(project: string, path: string, seat?: string, side?: "staged" | "unstaged"): Promise<string> {
   return invoke<string>("file_diff", { project, path, seat: seat ?? null, side: side ?? null });
-}
-
-/** Whether a seat is writing to its worktree right now. ONE owner for this answer: herdr, which
- *  the runner updates at every turn boundary. Deriving it a second way from bus status is how the
- *  UI and the writer end up disagreeing about whether an edit is safe. */
-export async function seatState(agent: string): Promise<string> {
-  return invoke<string>("seat_state", { agent });
 }
 
 type FileWriteArgs = { project: string; path: string; seat: string | null; text: string; expectedText?: string };

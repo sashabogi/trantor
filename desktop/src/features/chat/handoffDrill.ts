@@ -24,7 +24,7 @@ const DEFAULT_DEPS: HandoffDrillDeps = {
 };
 
 /** handoff_drill_probe's answer: what this run's trace says about the project (camelCase from serde). */
-export type HandoffDrillProbe = { chainStarted: boolean; withheld: boolean; refused: boolean };
+type HandoffDrillProbe = { chainStarted: boolean; withheld: boolean; refused: boolean };
 
 export type HandoffDrillEvidence = {
   probe: HandoffDrillProbe;

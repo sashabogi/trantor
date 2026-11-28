@@ -17,7 +17,7 @@ export function rebuildWorthy(paths: readonly string[]): boolean {
   return paths.some(p => p.length > 0 && !isBuildOutput(p));
 }
 
-export type TimerHandle = ReturnType<typeof setTimeout>;
+type TimerHandle = ReturnType<typeof setTimeout>;
 
 /** The clock, injectable so a test can count the calls. */
 export type Timers = {

@@ -110,23 +110,6 @@ export async function gitPanel(project: string, agent: string): Promise<GitPanel
   return JSON.parse(await invoke<string>("git_panel", { project, agent }));
 }
 
-export async function gitStage(
-  project: string,
-  agent: string,
-  paths: string[],
-  unstage = false,
-): Promise<void> {
-  await invoke("git_stage", { project, agent, paths, unstage });
-}
-
-export async function gitCommit(project: string, agent: string, message: string): Promise<string> {
-  return invoke<string>("git_commit", { project, agent, message });
-}
-
-export async function gitPush(project: string, agent: string): Promise<string> {
-  return invoke<string>("git_push", { project, agent });
-}
-
 /** porcelain v1 XY: X is the index state, Y the worktree state. "??" is untracked; X !== " "
  * means something is staged; Y !== " " means the worktree differs from the index. A path can be
  * in BOTH lists (staged, then edited again) — the panel shows it in each rather than picking one,

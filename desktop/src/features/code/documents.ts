@@ -4,7 +4,7 @@
 // Tab-list operations stay in the pure helpers in codeTabs.ts; disk-conflict decisions
 import type { CodeTab } from "./codeTabs";
 
-export type DocumentState = {
+type DocumentState = {
   /** The live editor content — unsaved work lives here. */
   draft: string;
   /** The disk text the document was last loaded from / saved as. */

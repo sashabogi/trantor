@@ -2,7 +2,6 @@
 // The hub publishes the duty seat's heartbeat on /health:
 //   duty: { configured, online, lastSeenMs, darkSinceMs, queuedEscalations }
 // This decides if the strip shows and if a poll is the EDGE of a dark episode. Component: DutyStrip.tsx.
-import { invoke } from "@tauri-apps/api/core";
 
 export type DutyHealth = {
   configured: boolean;
@@ -11,24 +10,6 @@ export type DutyHealth = {
   darkSinceMs: number;
   queuedEscalations: number;
 };
-
-// /health is a PUBLIC hub endpoint (no signature needed), but the webview cannot fetch
-// cleartext HTTP on macOS (ATS) — every hub read rides the Rust hub_request bridge, exactly
-// like HubClient does. Null = hub unreachable or shape changed; the strip stays silent.
-export async function fetchDutyHealth(base: string): Promise<DutyHealth | null> {
-  try {
-    const res = await invoke<{ status: number; body: string }>("hub_request", {
-      base, method: "GET", path: "/health", body: null,
-    });
-    if (res.status !== 200) return null;
-    // SAFETY: body comes from our own hub's /health, and duty is optional-chained with a null
-    // fallback — a malformed payload degrades to "no reading", never a crash.
-    const h = JSON.parse(res.body) as { duty?: DutyHealth };
-    return h?.duty ?? null;
-  } catch {
-    return null;
-  }
-}
 
 // The strip exists only when there is something to say: a seat is configured and it is dark.
 // "Not configured" is honest silence — there is no watcher to mourn, and no red banner that

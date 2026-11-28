@@ -1,6 +1,6 @@
 import type { AskQuestion } from "./streaming";
 
-export type QuestionPick = { picks: number[]; other: string };
+type QuestionPick = { picks: number[]; other: string };
 export type AskPicks = { index: number; answers: QuestionPick[] };
 export type AskAnswerOut = { picks: number[]; other: string | null };
 
@@ -33,7 +33,7 @@ export function typeOther(state: AskPicks, question: AskQuestion, text: string):
   return setAt(state, { picks: question.multiSelect ? now.picks : [], other: text });
 }
 
-export function isAnswered(answer: QuestionPick | undefined): boolean {
+function isAnswered(answer: QuestionPick | undefined): boolean {
   return !!answer && (answer.picks.length > 0 || answer.other.trim() !== "");
 }
 

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-export type Resolved = {
+type Resolved = {
   harness: "prompt" | "bypass";
   commit: boolean;
   push: boolean;

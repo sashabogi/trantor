@@ -25,9 +25,9 @@ export type GraphNode = {
   churn: number;
 };
 
-export type GraphEdge = { source: string; target: string; relation: "imports" | "calls" };
+type GraphEdge = { source: string; target: string; relation: "imports" | "calls" };
 
-export type GraphMeta = { files: number; edges: number; externalTargets: number; cycles: number; buildMs: number };
+type GraphMeta = { files: number; edges: number; externalTargets: number; cycles: number; buildMs: number };
 
 export type CodeGraph = { root: string; nodes: GraphNode[]; edges: GraphEdge[]; meta: GraphMeta };
 
@@ -42,16 +42,16 @@ export function isGraphError(response: CodeGraphResponse): response is GraphErro
   return "error" in response;
 }
 
-export async function codeGraph(project: string, seat?: string): Promise<CodeGraphResponse> {
+async function codeGraph(project: string, seat?: string): Promise<CodeGraphResponse> {
   return JSON.parse(await invoke<string>("code_graph", { project, seat: seat ?? null }));
 }
 
 /** The watcher's batch (`file_watch` in lib.rs): paths relative to the main checkout, every 200ms. */
-export type FileChangedPayload = { project: string; paths: string[] };
+type FileChangedPayload = { project: string; paths: string[] };
 
 /** Subscribe to the project's `file-changed` batches; returns the unsubscribe. The watcher covers
  *  the main checkout only, so a seat scope has nothing to hear here (#7953, blueprint §2). */
-export function watchFileChanges(project: string, onBatch: (paths: string[]) => void): () => void {
+function watchFileChanges(project: string, onBatch: (paths: string[]) => void): () => void {
   let alive = true;
   const unlisten = listen<FileChangedPayload>("file-changed", ev => {
     if (!alive || ev.payload.project !== project) return;
