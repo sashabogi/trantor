@@ -1,7 +1,11 @@
 # PRD — Trantor as an agent-coordination platform
 
-*Product requirements, 2026-07-29. Supersedes the orchestrator-only framing in `UNIFIED.md`.*
+*Product requirements, 2026-07-29.*
 *Technical design: `TDD-trantor-platform.md`.*
+
+## History
+
+The 2026-06-10 Unified System design, shipped in v0.13.0, split small stateless inline work (Scrooge) from large stateful crew work (agent-bus), leaving the orchestrator as foreman. It made plan economics and context horizon the routing inputs and pooled subscription quotas; a five-vendor 3D game build estimated at $200–600 API-equivalent cost $2.29. Its integration contract used the Scrooge registry, capabilities and calls ledger read-only, and its invariants were by-reference work products, one ledger, lessons injected into future crews, and a rationale shown before spending. This PRD superseded that orchestrator-only framing.
 
 ## One sentence
 
@@ -193,8 +197,8 @@ identity collision, needs no further product decisions, and everything else depe
   each card's own thread; ambient (hourly) + on demand; permanent, never recomputed.
 - **Card → code** — the drawer links a card to the files it touched (resolved through git's index,
   monorepo-safe) and the commits that touched them; opens in the operator's editor of choice.
-- **`trantor adopt <project>`** — one-command graduation of a project from the local hub to a remote
-  hub: enroll + import (server-side id remapping) + verify + pin.
+- **`trantor adopt <project>`** — resume an existing Terminal conversation in Trantor, preserving
+  its session id.
 - **The safe T3** — when an agent messages an OFFLINE session, the human gets the native
   notification; nothing else may reach an idle interactive session (§9 stands).
 - **Threaded chat** — runs of messages about one card fold into a thread block titled by the card's

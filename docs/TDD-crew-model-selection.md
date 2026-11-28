@@ -3,7 +3,7 @@
 Status: IN BUILD (2026-06-15). DONE+verified+committed: **A core** (`scrooge route` + `crew.sh`
 lazy `agent:provider` + prefix fix — commit 875c51f) and **B core** (runner real-time failure
 visibility + hub health + advise "auto" — commit c09f2ff). Suite 57/57. REMAINING: `trantor swap`
-command (crew.sh window-mgmt), dashboard rendering of errored/down (ui.html + mcp.mjs relay_peers),
+command (crew.sh window-mgmt), dashboard rendering of errored/down (desktop app + mcp.mjs relay_peers),
 Teams merge. Decisions locked: lazy selection · `trantor swap` its own command · prefix fixed.
 Scope: public `trantor` (advisor + engine + crew launch + runner). Propagates to `trantor-teams` via
 `git merge upstream/main`. Two related crew-robustness fixes: **(A)** the crew picks live models
@@ -125,7 +125,7 @@ agent exhausted/failed.
 **Problem B — failure visibility:**
 - `bin/crew-runner.mjs` — check `runTurn` exit; on non-zero, classify (capture stderr) + `relay_send` failure event + `/register` `status:"errored: <reason>"`; consecutive-failure escalation → `"down"`; loud kickoff-failure path.
 - `hub.mjs` — accept/track an explicit `errored`/`down` presence status; expose in `/peers`.
-- `ui.html` — render `errored`/`down` with a distinct colour (not green/stale/offline).
+- Desktop app — render `errored`/`down` with a distinct colour (not green/stale/offline).
 
 **Shared:** `docs/` (this TDD + README note); crew skill (`skills/crew/SKILL.md`) — document lazy live models, `trantor swap`, and that the orchestrator now gets real-time failure events.
 
@@ -199,7 +199,7 @@ The runner already speaks to the hub via `api()`; make it surface failures:
 - **Escalate on repeat:** track consecutive failures; after N (default 2) post a louder
   `"🛑 <agent> DOWN — N consecutive failures, needs swap/attention"` and set presence `status:"down"`.
 - **Hub presence state:** add an explicit `errored`/`down` presence so the dashboard renders a distinct
-  colour (not the green/stale/offline trio). Small `hub.mjs` + `ui.html` change; back-comp default
+  colour (not the green/stale/offline trio). Small `hub.mjs` + desktop app change; back-comp default
   `online`.
 - **Kickoff failure is loud too:** if the very first turn fails (agent never even reported in), the
   runner posts the failure immediately — covers "fired up, codex failed, nobody knew".

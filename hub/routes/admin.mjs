@@ -25,7 +25,7 @@ function remoteEvidence(value, file) {
 export async function routeAdmin({ req, res, q, P, auth, ctx }) {
   const {
     state, body, json, crossProjectGuard, touch, canon, filterReadable,
-    appendEvent, EVENT_CAP, overseer, ONLINE_MS, PEER_TTL_MS, pruneClaims, fileClaims,
+    appendEvent, overseer, ONLINE_MS, PEER_TTL_MS, pruneClaims, fileClaims,
     scopeAllows, duty, markDirty, HUB_VERSION, cmpSemver, prunePeers,
     filterDiscoverable, healthOf, now, canRead, AUTH_MODE, CLAIM_TTL_MS, subFp,
   } = ctx;
@@ -118,47 +118,6 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
     // BEFORE every file edit and the response carries any live claims by OTHER sessions, so an
     // orchestrator learns of a collision before the edit lands. Ephemeral like presence BY DESIGN.
 
-    // --- project adoption: merge one project's rows brought from ANOTHER hub -------------------
-    // The other half of `trantor adopt`: the CLI reads the project's rows off the machine-local hub
-    // and POSTs them here (owner-signed). Colliding card ids get FRESH ids; idempotence is the
-    // CALLER's contract: adopt refuses when the project already has cards here, unless forced.
-    if (req.method === "POST" && P === "/import") {
-      const b = await body(req);
-      const proj = canon(String(b.project || "").slice(0, 80));
-      if (!proj) return json(res, 400, { error: "project required" });
-      const existing = state.tasks.filter(t => t.project === proj).length;
-      if (existing && !b.force) return json(res, 409, { error: "project already has cards here", existing });
-      const remap = new Map();
-      const added = { tasks: 0, events: 0, messages: 0, remapped: 0 };
-      const have = new Set(state.tasks.map(t => t.id));
-      for (const t of (Array.isArray(b.tasks) ? b.tasks : [])) {
-        let id = Number(t.id);
-        if (!Number.isFinite(id)) continue;
-        if (have.has(id)) { const nid = ++state.taskSeq; remap.set(id, nid); id = nid; added.remapped++; }
-        else state.taskSeq = Math.max(state.taskSeq, id);
-        state.tasks.push({ ...t, id, project: proj });
-        have.add(id); added.tasks++;
-      }
-      for (const e of (Array.isArray(b.events) ? b.events : [])) {
-        const last = state.events[state.events.length - 1];
-        // Spread the incoming event FIRST, then stamp OUR id and project over it. The incoming `id`
-        // belongs to the other hub's log and must not survive in any form: carried into the payload
-        // it comes back on load and overwrites the real row id.
-        state.eventSeq = Math.max(Number(state.eventSeq || 0), Number(last?.id) || 0) + 1;
-        const ev = { ...e, id: state.eventSeq, project: proj };
-        const taskId = ev.taskId != null ? remap.get(Number(ev.taskId)) : undefined;
-        const importedEvent = taskId === undefined ? ev : { ...ev, taskId };
-        state.events.push(importedEvent); added.events++;
-      }
-      if (state.events.length > EVENT_CAP) state.events.splice(0, state.events.length - EVENT_CAP);
-      for (const m of (Array.isArray(b.messages) ? b.messages : [])) {
-        state.messages.push({ ...m, id: ++state.seq, project: proj }); added.messages++;
-      }
-      if (state.messages.length > 5000) state.messages.splice(0, 1000);
-      markDirty();
-      appendEvent("project.adopted", proj, String(b.by || ""), { counts: added });
-      return json(res, 200, { ok: true, ...added });
-    }
     if (req.method === "GET" && P === "/policy") {
       return json(res, 200, overseerPolicy());
     }

@@ -19,3 +19,5 @@ id_rsa*
 
 # Per-checkout stamp written by `trantor connect` — local, never shared (#6448 swept it in by accident)
 .trantor/
+__pycache__/
+supabase/.temp/

@@ -7,7 +7,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
   const {
     state, body, json, stripNulText, copyTask, crossProjectGuard, touch, pushToStreams,
     appendEvent, appendCardEvent, appendTaskLog, markDelivered, contractsFor, canUseInboxSession, inboxWindow,
-    deliverable, inboxReadable, inboxResponse, filterReadable, canRead, streams, UI,
+    deliverable, inboxReadable, inboxResponse, filterReadable, canRead, streams,
     AUTH_MODE, persistHealth, duty, now, markDirty, assertNoSecrets, PEER_TTL_MS,
     CONTRACT_WINDOW_MS, PUBLIC_URL, turnTelemetry,
   } = ctx;
@@ -170,7 +170,7 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
       return json(res, 200, { messages: filterReadable(auth, state.messages, m => m.project || "").slice(-n) });
     }
     if (req.method === "GET" && (P === "/" || P === "/ui")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(UI || "<h1>trantor</h1><p>dashboard unavailable</p>");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end("<h1>Trantor</h1><p>The dashboard is the Trantor desktop app.</p>");
     }
     // #8723: the count is a listing in aggregate — memory rows (past PEER_TTL_MS) never count.
     if (P === "/health") return json(res, 200, { ok: true, authMode: AUTH_MODE, peers: Object.values(state.peers).filter(v => (v.lastSeen || 0) >= now() - PEER_TTL_MS).length, messages: state.messages.length, streams: streams.length,

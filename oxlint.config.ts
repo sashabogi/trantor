@@ -18,7 +18,6 @@ export default defineConfig({
     "docs/**",
     "hub.mjs",
     "mcp.mjs",
-    "ui.html",
   ],
   jsPlugins: [
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },

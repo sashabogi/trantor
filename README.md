@@ -269,7 +269,7 @@ No cmux or tmux? Crews still work — one titled Terminal window per seat, still
 
 ## The dashboard — `trantor ui`
 
-A live command center at `http://127.0.0.1:4477`, grouped by **project** — and a *durable,
+A live command center in the Trantor desktop app, grouped by **project** — and a *durable,
 self-maintaining record*, not just a snapshot. Dead sessions self-prune (no more graveyard of
 stale boards), and the project order is **stable**: a working board updates in place instead of
 jumping to the top while you're reading it.
@@ -506,7 +506,7 @@ GLM via OpenCode is its replacement. Gemini still works as a Scrooge cheap-model
               hub.mjs  ←— plain HTTP + SSE · presence/messages/board/history/lessons/learning/economics
               (Node built-ins only · state in ~/.agent-bus/bus.json · loopback by default)
                     ▲
-              dashboard (ui.html) · BOARD/FLOW/TIMELINE · 🧠 Learning · 🪙 savings · conversation lanes
+              dashboard (Trantor.app) · BOARD/FLOW/TIMELINE · 🧠 Learning · 🪙 savings · conversation lanes
 ```
 
 Config: `RELAY_URL` env → `~/.agent-bus/config.json` → `http://127.0.0.1:4477`.
@@ -526,7 +526,7 @@ The `relay_*` tool names and the `~/.agent-bus` state dir remain until a later r
 - You can't interrupt an agent **mid-turn**; messages land when its current turn ends (idle
   agents wake instantly via their runner).
 - Window spawning is macOS (Terminal.app); on Linux the launcher prints per-agent commands
-  to run in your own terminals. Hub/MCP/dashboard are cross-platform.
+  to run in your own terminals. Hub/MCP are cross-platform.
 - The hub is deliberately tiny (in-memory + JSON file) — a coordination bus, not a message queue.
 - Each CLI's sign-in is its own (ChatGPT, Google, Kimi accounts) — the doctor detects state
   and names the fix, but can't log in for you.

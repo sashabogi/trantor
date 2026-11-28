@@ -51,7 +51,7 @@ process. It is never something reaching across a boundary.
    │ hooks    │            │  acp-host   │          │  clients    │
    │ (in each │            │ (owns head- │          │ desktop     │
    │ session) │            │ less agent  │          │ mobile      │
-   └──────────┘            │ processes)  │          │ ui.html     │
+   └──────────┘            │ processes)  │          └─────────────┘
                            └─────────────┘          └─────────────┘
 ```
 
@@ -264,8 +264,7 @@ Caddy for TLS on NetCup. The event log is the natural table; board state is a pr
 body = BOARD + FEED. Subscribes to `/stream?events=1`. Native notifications from typed events
 (`message`, `handoff.written`, `verify.gate.opened`, crew failure). Steal Buzz's **harness detection**
 screen — the engine already exists (`discoverSeats`/`buildRoster`, `trantor provider`, `trantor models`,
-`trantor doctor`); only the UI is missing. `ui.html` keeps being served until the app is better; no
-flag day.
+`trantor doctor`); the desktop app is the dashboard.
 
 **acp-host.** Spawn N agent subprocesses; ACP `initialize` → `session/new` → on queued events for a
 project, drain into one batched `session/prompt`; one prompt in flight per project; respawn on crash;
@@ -287,7 +286,7 @@ already renders on the board — the go/no-go UI is an existing primitive, not a
 | **0** | identity + auth (`warn`) | §9 all green |
 | 0.1 | flip local to `enforce` | one release of `warn` with no unsigned traffic in logs |
 | 1 | Postgres + remote hub on NetCup, `enforce` | restart-survival of all state fields |
-| 2 | desktop client to parity, native notifications | side-by-side with `ui.html` |
+| 2 | desktop client to parity, native notifications | desktop dashboard drill |
 | 3 | acp-host; crew seats migrate; T3 delivery | a seat completes work driven only by ACP |
 | 4 | overseer at levels 1→2; then 3 with mobile | zero false-positive collisions over a week |
 
@@ -361,8 +360,7 @@ forever? The accepted delivery gap in §5 is only acceptable while the answer is
   (`CHANGE_CHANNEL` in the store contract): any foreign writer notifies; the hub flushes its own
   delta, reloads, swaps state, and pushes a `hub.reload` SSE frame. `tasks.extra JSONB` carries
   every card field without a column (costKind/tokens/count/summary/…).
-- **New endpoints beyond the §7.6 table**: `/claim` `/claims` (write/read), `/import` (owner —
-  the `trantor adopt` migration surface, remaps colliding ids server-side), `/economics`
+- **New endpoints beyond the §7.6 table**: `/claim` `/claims` (write/read), `/economics`
   `/learning` `/balances` `/handoffs` (reads). `/register` carries `llm` + `model` per peer.
 - **New CLI**: `trantor adopt` · `trantor summarize` (narrative cards, Scrooge-batched, ambient
   hourly via heartbeat) · `trantor identity|invite|enroll` (Phase 0, as designed).

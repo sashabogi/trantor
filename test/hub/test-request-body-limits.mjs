@@ -46,16 +46,6 @@ function chatBody(size) {
   body.turns[399].blocks[0].text += "x".repeat(size - Buffer.byteLength(JSON.stringify(body)));
   return JSON.stringify(body);
 }
-function importBody(size, project = "measure") {
-  // Match the real local state's row counts without copying its private contents into a test.
-  const body = { project,
-    tasks: Array.from({ length: 1954 }, (_, id) => ({ id: id + 1, title: "imported card", status: "todo" })),
-    events: Array.from({ length: 16535 }, (_, id) => ({ id: id + 1, type: "created", taskId: 1 })),
-    messages: Array.from({ length: 4920 }, (_, id) => ({ id: id + 1, text: "imported message" })) };
-  body.messages[0].text += "x".repeat(size - Buffer.byteLength(JSON.stringify(body)));
-  return JSON.stringify(body);
-}
-
 const hub = await boot();
 try {
   const owner = generate(), writer = generate(), scoped = generate();
@@ -73,21 +63,7 @@ try {
     equal(tail.body.turns.map(t => t.idx), [399], "last of 400 long turns reaches the mirror");
     equal((await post(hub.base, owner, "/session/chat", raw + " ")).status, 413, "chat cap rejects one byte over budget");
   }
-  {
-    const raw = importBody(7719098);
-    equal(Buffer.byteLength(raw), 7719098, "import matches the measured real-state import wire size");
-    const result = await post(hub.base, owner, "/import", raw);
-    equal([result.status, result.body.tasks, result.body.events, result.body.messages], [200, 1954, 16535, 4920], "large private signed import preserves all row counts");
-    const card = await get(hub.base, owner, "/card?id=1954");
-    equal(card.body.task.title, "imported card", "last imported card exists through the real route");
-  }
-  const large = importBody(5 * MiB, "other");
-  equal((await post(hub.base, null, "/import", large)).status, 413, "unsigned private requests keep the 4 MiB cap");
-  equal((await post(hub.base, writer, "/import", large)).status, 413, "a signed writer cannot obtain the owner read budget");
-  equal((await post(hub.base, generate(), "/import", large)).status, 413, "an unknown signed key keeps the small cap");
-  equal((await post(hub.base, owner, "/import", large, { "x-trantor-sig": "forged" })).status, 401, "a forged owner header cannot authorize a large body");
-  equal((await post(hub.base, scoped, "/import", large)).status, 403, "large-body ownership is checked against the landing project");
-  equal((await post(hub.publicBase, owner, "/import", large)).status, 404, "public listener never exposes import even to owners");
+  const large = chatBody(5 * MiB);
   equal((await post(hub.publicBase, owner, "/session/chat", large)).status, 404, "public listener never exposes chat publishing");
   equal((await post(hub.publicBase, owner, "/task/update", large)).status, 413, "public owner writes retain the 4 MiB cap");
   const handoff = { project: "measure", session: "measurement", trigger: "manual" };
@@ -110,9 +86,7 @@ for (const mode of ["off", "warn"]) {
 
 const key = generate();
 const runtime = createAuthRuntime({ state: { identities: { [key.pubkey]: { scopes: [{ project: "*", role: "owner" }] } } }, markDirty() {}, AUTH_MODE: "enforce" });
-const req = { headers: signRequest(key, { method: "POST", path: "/import", body: "" }) };
-equal(runtime.ownerBodyCap(req, "/import"), 64 * MiB, "private import has the measured 64 MiB budget");
-equal(runtime.bodyCap("/import"), 4 * MiB, "ordinary import budget stays small");
+const req = { headers: signRequest(key, { method: "POST", path: "/handoff", body: "" }) };
 equal(runtime.ownerBodyCap(req, "/handoff"), 4 * MiB, "handoff has an explicit small budget");
 equal(runtime.ownerBodyCap(req, "/task"), 4 * MiB, "card creation has an explicit small budget");
 equal(runtime.ownerBodyCap(req, "/task/update"), 4 * MiB, "card updates have an explicit small budget");

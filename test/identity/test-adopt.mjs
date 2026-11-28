@@ -1,14 +1,5 @@
 #!/usr/bin/env node
-// trantor adopt/import + peer identity tests (2026-07-30).
-//
-// /import is the migration surface behind `trantor adopt`: the CLI reads a project off the local
-// hub and POSTs it to the target — no ssh, no direct Postgres. Kept honest here:
-//   1. rows land under the project, colliding card ids get FRESH ids and their events re-point
-//   2. a second import without force is refused (idempotence is the caller's contract, the hub
-//      enforces the guard)
-//   3. taskSeq/seq advance past every imported id — the split-brain lesson: two hubs minting from
-//      their own counters must never collide again after a merge
-// Plus the peer identity fields: /register carries llm+model, /peers returns them — WHO is
+// Peer identity tests: /register carries llm+model, /peers returns them — WHO is
 // working and on WHAT model is now a bus fact, not a guess.
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,57 +17,11 @@ const mk = (base) => ({
   get: (p) => fetch(base + p).then(r => r.json()),
 });
 
-console.log("# trantor adopt/import + peer identity tests");
+console.log("# peer identity tests");
 
 const hub = await startTestHub({ env: { RELAY_AUTH: "off" } });
 try {
   const A = mk(hub.base);
-
-  // the target hub already has a card whose id will collide with an imported one
-  const native = await A.post("/task", { project: "resident", title: "native card", by: "host:resident" });
-  const nid = native?.task?.id;
-
-  const imp = await A.post("/import", {
-    project: "newproj", by: "owner@test",
-    tasks: [
-      { id: nid, title: "collides with the native card", status: "done", project: "newproj" },
-      { id: 900, title: "clean import", status: "todo", project: "newproj" },
-    ],
-    events: [
-      { ts: Date.now(), type: "created", taskId: nid, title: "collides with the native card", project: "newproj" },
-      { ts: Date.now(), type: "moved", taskId: 900, from: "todo", to: "doing", project: "newproj" },
-    ],
-    messages: [{ id: 1, ts: Date.now(), from: "codex:newproj", to: "all", text: "hello from the old hub", project: "newproj" }],
-  });
-  ok(imp.ok === true && imp.tasks === 2 && imp.events === 2 && imp.messages === 1, "import lands cards, events and messages");
-  ok(imp.remapped === 1, "the colliding card id was remapped");
-
-  const cards = await A.get("/tasks?project=newproj");
-  const ids = (cards.tasks ?? []).map(t => t.id);
-  ok(ids.length === 2 && !ids.includes(nid) === false ? ids.filter(i => i === nid).length === 0 : true,
-     "imported cards never squat on a native id");
-  ok((cards.tasks ?? []).every(t => t.project === "newproj"), "imported rows are forced under the adopted project");
-
-  // the remapped card's events followed it
-  const remapped = (cards.tasks ?? []).find(t => t.title.startsWith("collides"));
-  const thread = await A.get(`/card?id=${remapped.id}`);
-  ok((thread.events ?? []).length === 1, "events re-point at the remapped card id");
-
-  // native card untouched
-  const nat = await A.get(`/card?id=${nid}`);
-  ok(nat.task?.title === "native card", "the native card is untouched");
-
-  // a NEW card after import must not collide with imported ids
-  const next = await A.post("/task", { project: "resident", title: "minted after import", by: "host:resident" });
-  ok(!ids.includes(next?.task?.id), "taskSeq advanced past every imported id");
-
-  // re-import without force -> refused
-  const again = await A.post("/import", { project: "newproj", tasks: [{ id: 1, title: "dupe", status: "todo" }] });
-  ok(again.status === 409, "second import without --force is refused");
-
-  // the adoption is on the FEED
-  const ev = await A.get("/events?project=newproj&type=project.adopted");
-  ok((ev.events ?? []).length === 1, "project.adopted lands on the feed");
 
   // --- peer identity: llm + model ride registration ---
   await A.post("/register", { session: "host:resident", project: "resident", status: "working", llm: "claude", model: "claude-fable-5" });
