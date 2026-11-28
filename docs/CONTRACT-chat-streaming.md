@@ -1,5 +1,7 @@
 # Contract: live chat streaming (cards #5474 Rust / #5475 UI)
 
+Classic `app/` and `features/` paths below are historical; that shell was removed in 2.1.24.
+
 The chat lens must feel alive: rows appear as they land in the transcript, not on whole-file
 polls. Claude Code writes COMPLETE JSONL rows during a turn (each tool_use / tool_result / text
 block lands as its own row while the turn runs). Row-level liveness is the goal. True

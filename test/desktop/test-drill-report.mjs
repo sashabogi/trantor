@@ -166,7 +166,7 @@ test("manual probes remain SKIP even when the runner stops before reaching them"
     for (const id of [6317, 6533, 6587, 6483]) {
       assert.equal(report.results()[id].status, "skip");
       assert.equal(report.results()[id].closure, "not attempted");
-      assert.match(report.results()[id].evidence.join(" "), id === 6587 ? /live duty probe/ : /covered by in-app Drill Mode/);
+      assert.match(report.results()[id].evidence.join(" "), id === 6587 ? /live duty probe/ : id === 6533 ? /TRANTOR_ASK_DRILL/ : id === 6317 ? /TRANTOR_KEY_DRILL/ : /Settings › About/);
     }
     assert.equal(report.exitCode(), 1, "unrun seams still fail");
     for (const { steps, recipe } of Object.values(CARD_STEPS)) {

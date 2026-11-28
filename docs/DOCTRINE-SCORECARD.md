@@ -1,5 +1,7 @@
 # Doctrine scorecard: the five important projects on this hub
 
+AppShell references below are point-in-time evidence; the classic shell was removed in 2.1.24.
+
 Card #6453 (Consolidate 8/8), BUILD-DOCTRINE.md rule 13, read against docs/SYSTEM-CONTRACT.md and
 the consolidate cards #6448 to #6452. Audited 2026-09-17 at trantor c8cc63e from the checkouts under
 ~/development (CLAUDE.md, docs/, git log, source counts) plus each board brief over the signed API.

@@ -214,8 +214,8 @@ function hostPane(ctx, chosen, id) {
   return pane;
 }
 
-// #6888: index the project once so its seats' Graft tools (graft_find_code, _trace_calls, …) have a
-// graph to serve. Non-blocking — the pane opens now, the ~7s build lands in the background; a no-op
+// #6888: index the project once for the desktop's direct graft CLI reads. Non-blocking — the pane
+// opens now, the ~7s build lands in the background; a no-op
 // if graft isn't installed or the index already exists (the graph self-refreshes per query after the
 // first build). Keeps the 20MB index out of the project's git.
 // Hide graft/ through .git/info/exclude, never the user's tracked .gitignore (#14322). Returns the file written, "" when not a git checkout.
@@ -251,7 +251,7 @@ export function maybeBuildGraft(dir) {
     const child = spawn("graft", ["build", dir], { cwd: dir, stdio: ["ignore", fd, fd], detached: true });
     child.on("error", () => {});   // ENOENT/EACCES: the log and the absent index are the evidence
     child.unref();
-    console.error(`— indexing this project for the seats' Graft tools in the background (failures land in ${log}) —`);
+    console.error(`— indexing this project for the desktop's graft CLI in the background (failures land in ${log}) —`);
   } catch {}
 }
 
