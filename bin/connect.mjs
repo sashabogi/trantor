@@ -19,11 +19,17 @@ const MCP = join(dirname(dirname(fileURLToPath(import.meta.url))), "mcp.mjs");
 const PROJECT_INFO = resolveProjectInfo(process.cwd());
 const PROJECT_AT_CONNECT = PROJECT_INFO.project;
 const URL_ = resolveHubInfo(PROJECT_AT_CONNECT).url;
-// Graft (github.com/NanoNets/context-graph-engine): local Tree-sitter dependency graph over MCP,
-// wired next to `relay` so a seat locates code in one call; the graph refreshes itself per query
-// and a project with no graft/ index simply returns empty tools. `graft build` seeds an index.
-const GRAFT = (() => { try { return execSync("command -v graft", { encoding: "utf8", shell: "/bin/sh" }).trim(); } catch { return "graft"; } })();
-const HAS_GRAFT = GRAFT !== "graft" || (() => { try { execSync("command -v graft", { stdio: "ignore", shell: "/bin/sh" }); return true; } catch { return false; } })();
+// #14536: graft is no longer an agent MCP server (0 calls from Claude sessions in 30 days, a handful
+// from seats, ~900 tokens of tool list per turn). The desktop app still runs the graft CLI itself.
+// Connect removes the entries older versions wrote.
+// The [mcp_servers.graft] table up to the next table, and the comment line connect wrote for it,
+// which a later relay env refresh can leave separated from the table.
+function removeCodexGraft(toml) {
+  return toml
+    .replace(/^# trantor — Graft[^\n]*\n/m, "")
+    .replace(/^\[mcp_servers\.graft\]\n(?:(?!\[)[^\n]*\n?)*/m, "")
+    .replace(/\n{3,}/g, "\n\n");
+}
 const has = (cmd) => { try { execSync(`command -v ${cmd}`, { stdio: "ignore", shell: "/bin/sh" }); return true; } catch { return false; } };
 const stamp = new Date().toISOString().slice(0, 10);
 const backup = (p) => { const b = `${p}.bak-${stamp}`; if (!existsSync(b)) copyFileSync(p, b); return b; };
@@ -101,15 +107,11 @@ if (has("codex")) {
     }
     report("codex", note, p);
   }
-  // graft alongside relay
-  if (HAS_GRAFT) {
-    const g = existsSync(p) ? readFileSync(p, "utf8") : "";
-    if (g.includes("[mcp_servers.graft]")) report("codex", "graft already wired");
-    else {
-      const gblock = `\n# trantor — Graft code-graph tools (graft_find_code/_find_all/_trace_calls/_file_api/_repo_map)\n[mcp_servers.graft]\ncommand = "${GRAFT}"\nargs = ["mcp"]\n`;
-      if (!DRY) { if (existsSync(p)) backup(p); writeFileSync(p, g + gblock); }
-      report("codex", "graft wired", p);
-    }
+  const g = existsSync(p) ? readFileSync(p, "utf8") : "";
+  const ungrafted = removeCodexGraft(g);
+  if (ungrafted !== g) {
+    if (!DRY) { backup(p); writeFileSync(p, ungrafted); }
+    report("codex", "graft MCP removed", p);
   }
 }
 
@@ -120,7 +122,7 @@ if (has("gemini")) {
     d.mcpServers ||= {};
     d.mcpServers.relay ||= { command: "node", args: [MCP], env: {} };
     d.mcpServers.relay.env = { ...d.mcpServers.relay.env, ...relayEnv("gemini") };
-    if (HAS_GRAFT) d.mcpServers.graft ||= { command: GRAFT, args: ["mcp"] };
+    delete d.mcpServers.graft;
   }), p);
 }
 
@@ -132,7 +134,7 @@ const kimiRelay = (cli, p) => report(cli, patchJson(p, d => {
   d.mcpServers ||= {};
   d.mcpServers.relay ||= { command: "node", args: [MCP], env: {} };
   d.mcpServers.relay.env = { ...d.mcpServers.relay.env, ...relayEnv("kimi") };
-  if (HAS_GRAFT) d.mcpServers.graft ||= { command: GRAFT, args: ["mcp"] };
+  delete d.mcpServers.graft;
 }), p);
 const kimiCodeHome = join(homedir(), ".kimi-code");
 const kimiPaths = [join(homedir(), ".kimi", "mcp.json"), join(kimiCodeHome, "mcp.json")];
@@ -168,7 +170,7 @@ if (has("opencode")) {
     d.$schema ||= "https://opencode.ai/config.json";
     d.mcp ||= {};
     d.mcp.relay ||= { type: "local", command: ["node", MCP], enabled: true };
-    if (HAS_GRAFT) d.mcp.graft ||= { type: "local", command: [GRAFT, "mcp"], enabled: true };
+    delete d.mcp.graft;
     d.mcp.relay.environment ||= {};
     // Migrate the old generated pin too: `||=` alone left RELAY_AGENT=opencode in every existing
     // config forever, where OpenCode overlaid it on the qwen/glm/deepseek runner environment.
@@ -225,14 +227,7 @@ if (has("dsh")) {
           RELAY_AGENT: !!js process.env.RELAY_AGENT ?? 'dsh'
           RELAY_PROJECT: !!js process.env.RELAY_PROJECT ?? ''
           RELAY_SESSION: !!js process.env.RELAY_SESSION ?? ''
-${HAS_GRAFT ? `    - id: trantor-graft
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: graft
-        transport: stdio
-        command: ${GRAFT}
-        args: ['mcp']
-` : ""}`;
+`;
   // "a profile exists" is not "a profile is current": connect grows rows over time, and an existence
   // check short-circuits on a profile written by an older connect forever. The gate is CONTENT-based:
   // every row id this connect writes must already be in the patch, else regenerate (backed up).
