@@ -106,6 +106,7 @@ test("an npm Tauri plugin with no Rust twin is ignored", t => {
 
 test("the desktop checkout has matching resolved Tauri versions", () => {
   const pairs = checkTauriVersionParity(join(ROOT, "desktop"));
-  assert.ok(pairs.length >= 3);
+  // #14536: the unused dialog and notification JS packages are gone; core and opener remain paired.
+  assert.ok(pairs.length >= 2);
   assert.deepEqual(pairs.filter(pair => !pair.matches), []);
 });
