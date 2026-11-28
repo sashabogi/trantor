@@ -12,9 +12,9 @@ Card #12161 measured the existing producers before setting private-listener exce
 | Phone images / `/session/prompt` | Existing envelope supports four base64 JPEGs, each up to 2 MiB decoded. | Existing 16 MiB exception on either listener |
 | Other POST routes | No producer requiring an increased body budget was identified in this review. | 4 MiB |
 
-The chat and import limits were selected with the orchestrator: 16 MiB is over 100 times the measured chat publish body, and 64 MiB is about six times the real state file. The 400-turn count does not bound text bytes; these are supported request envelopes, not mathematical maxima for arbitrary transcripts or state. Oversize requests receive 413. Card and handoff measurements likewise describe observed or supported-field fixtures, not arbitrary unsanitized input sizes.
+The chat limit was selected with the orchestrator: 16 MiB is over 100 times the measured chat publish body. The 400-turn count does not bound text bytes; this is a supported request envelope, not a mathematical maximum for arbitrary transcripts. Oversize requests receive 413. Card and handoff measurements likewise describe observed or supported-field fixtures, not arbitrary unsanitized input sizes.
 
-The state used for measurement has SHA-256 `717bea9a5a514f523197979bd9fb23d674304d00f61fcb08c015c136fc045680`. The transcript was passed through the desktop's actual `Mirror.read` and `Mirror.payload` methods in a temporary targeted Rust test. No private transcript or state content is checked in. The regression test creates synthetic rows with the measured counts and wire size.
+The transcript was passed through the desktop's actual `Mirror.read` and `Mirror.payload` methods in a temporary targeted Rust test. No private transcript content is checked in. The regression test creates synthetic turns with the measured count and wire size.
 
 ## Authentication boundary
 
@@ -26,4 +26,4 @@ The public listener never consults the private owner limits. It rejects missing 
 
 ## Regression coverage
 
-`node test/hub/test-request-body-limits.mjs` exercises the actual HTTP entrypoint with an exact 16 MiB, 400-turn snapshot, a one-byte overflow, a 7,719,098-byte import, forged/unsigned/writer/cross-project requests, public listener requests, and strict owner checks under both permissive auth modes. It also checks the explicit route budgets and UTF-8 chunk boundaries. Each spawned hub is stopped by the test.
+`node test/hub/test-request-body-limits.mjs` exercises the actual HTTP entrypoint with an exact 16 MiB, 400-turn snapshot, a one-byte overflow, public listener requests, and strict owner checks under both permissive auth modes. It also checks the explicit route budgets and UTF-8 chunk boundaries. Each spawned hub is stopped by the test.

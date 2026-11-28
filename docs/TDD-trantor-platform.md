@@ -360,8 +360,7 @@ forever? The accepted delivery gap in §5 is only acceptable while the answer is
   (`CHANGE_CHANNEL` in the store contract): any foreign writer notifies; the hub flushes its own
   delta, reloads, swaps state, and pushes a `hub.reload` SSE frame. `tasks.extra JSONB` carries
   every card field without a column (costKind/tokens/count/summary/…).
-- **New endpoints beyond the §7.6 table**: `/claim` `/claims` (write/read) —
-  the `trantor adopt` migration surface, remaps colliding ids server-side), `/economics`
+- **New endpoints beyond the §7.6 table**: `/claim` `/claims` (write/read), `/economics`
   `/learning` `/balances` `/handoffs` (reads). `/register` carries `llm` + `model` per peer.
 - **New CLI**: `trantor adopt` · `trantor summarize` (narrative cards, Scrooge-batched, ambient
   hourly via heartbeat) · `trantor identity|invite|enroll` (Phase 0, as designed).
