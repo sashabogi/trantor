@@ -251,6 +251,41 @@ process.exit(result.status ?? 1);
   rmSync(t.work, { recursive: true, force: true });
 }
 
+// 12. #14536: codex loses the whole graft section and generated comment, never its relay or neighbors.
+{
+  const raw = `[mcp_servers.relay]\ncommand = "node"\nargs = ["/old/mcp.mjs"]\nenv = { RELAY_AGENT = "codex" }\n\n# trantor — Graft code-graph tools\n[mcp_servers.graft]\ncommand = "graft"\nargs = ["mcp"]\n\n[other]\nvalue = 1\n`;
+  const t = setup(["codex"], {}, { ".codex/config.toml": raw });
+  const r = t.run();
+  const toml = readFileSync(join(t.home, ".codex", "config.toml"), "utf8");
+  ok("codex removes its graft MCP section and reports it", r.status === 0 && /codex\s+graft MCP removed/.test(r.stdout) && !toml.includes("[mcp_servers.graft]") && !toml.includes("Graft code-graph"), r.stdout);
+  ok("codex keeps relay and the following section", toml.includes("[mcp_servers.relay]") && toml.includes("[other]\nvalue = 1"), toml);
+  const before = readFileSync(join(t.home, ".codex", "config.toml"), "utf8");
+  const second = t.run();
+  ok("codex graft removal is idempotent", second.status === 0 && readFileSync(join(t.home, ".codex", "config.toml"), "utf8") === before, second.stdout);
+  rmSync(t.work, { recursive: true, force: true });
+}
+
+// 13. #14536: JSON-config CLIs remove existing graft entries and remain byte-stable on rerun.
+{
+  const t = setup(["gemini", "kimi", "opencode"], {
+    ".gemini/settings.json": { mcpServers: { graft: { command: "graft", args: ["mcp"] } } },
+    ".kimi/mcp.json": { mcpServers: { graft: { command: "graft", args: ["mcp"] } } },
+    ".config/opencode/opencode.json": { mcp: { graft: { type: "local", command: ["graft", "mcp"], enabled: true } } },
+  });
+  const r = t.run();
+  const gemini = JSON.parse(readFileSync(join(t.home, ".gemini/settings.json"), "utf8"));
+  const kimi = JSON.parse(readFileSync(join(t.home, ".kimi/mcp.json"), "utf8"));
+  const opencode = JSON.parse(readFileSync(join(t.home, ".config/opencode/opencode.json"), "utf8"));
+  ok("gemini, kimi and opencode all drop graft MCP", !gemini.mcpServers.graft && !kimi.mcpServers.graft && !opencode.mcp.graft);
+  ok("each JSON removal is reported", (r.stdout.match(/graft MCP removed/g) || []).length === 3, r.stdout);
+  ok("relay entries are still wired alongside the cleanup", !!gemini.mcpServers.relay && !!kimi.mcpServers.relay && !!opencode.mcp.relay);
+  const before = [".gemini/settings.json", ".kimi/mcp.json", ".config/opencode/opencode.json"].map(p => readFileSync(join(t.home, p), "utf8"));
+  const second = t.run();
+  const after = [".gemini/settings.json", ".kimi/mcp.json", ".config/opencode/opencode.json"].map(p => readFileSync(join(t.home, p), "utf8"));
+  ok("JSON graft cleanup is byte-idempotent on rerun", second.status === 0 && JSON.stringify(after) === JSON.stringify(before), second.stdout);
+  rmSync(t.work, { recursive: true, force: true });
+}
+
 function relayCommand(home, rel, key = "mcpServers") {
   try { return JSON.parse(readFileSync(join(home, rel), "utf8"))?.[key]?.relay?.args?.[0] || ""; } catch { return ""; }
 }

@@ -19,16 +19,21 @@ const MCP = join(dirname(dirname(fileURLToPath(import.meta.url))), "mcp.mjs");
 const PROJECT_INFO = resolveProjectInfo(process.cwd());
 const PROJECT_AT_CONNECT = PROJECT_INFO.project;
 const URL_ = resolveHubInfo(PROJECT_AT_CONNECT).url;
-// Graft (github.com/NanoNets/context-graph-engine): local Tree-sitter dependency graph over MCP,
-// wired next to `relay` so a seat locates code in one call; the graph refreshes itself per query
-// and a project with no graft/ index simply returns empty tools. `graft build` seeds an index.
-const GRAFT = (() => { try { return execSync("command -v graft", { encoding: "utf8", shell: "/bin/sh" }).trim(); } catch { return "graft"; } })();
-const HAS_GRAFT = GRAFT !== "graft" || (() => { try { execSync("command -v graft", { stdio: "ignore", shell: "/bin/sh" }); return true; } catch { return false; } })();
 const has = (cmd) => { try { execSync(`command -v ${cmd}`, { stdio: "ignore", shell: "/bin/sh" }); return true; } catch { return false; } };
 const stamp = new Date().toISOString().slice(0, 10);
 const backup = (p) => { const b = `${p}.bak-${stamp}`; if (!existsSync(b)) copyFileSync(p, b); return b; };
 const out = [];
 const report = (cli, status, detail = "") => out.push({ cli, status, detail });
+
+function removeGraftToml(cur) {
+  const start = cur.indexOf("[mcp_servers.graft]");
+  if (start < 0) return cur;
+  const next = cur.indexOf("\n[", start + 1);
+  const end = next === -1 ? cur.length : next + 1;
+  const comment = /# trantor — Graft code-graph tools[^\n]*\n$/.exec(cur.slice(0, start));
+  const from = comment ? start - comment[0].length : start;
+  return cur.slice(0, from) + cur.slice(end);
+}
 
 function patchJson(path, mutate) {
   const exists = existsSync(path);
@@ -36,7 +41,8 @@ function patchJson(path, mutate) {
   try { raw = exists ? readFileSync(path, "utf8") : ""; d = exists ? parseJsonc(raw) : {}; }
   catch { return "unparseable, skipped (left untouched)"; }
   const before = JSON.stringify(d);
-  mutate(d);
+  let graftRemoved = false;
+  mutate(d, () => { graftRemoved = true; });
   if (JSON.stringify(d) === before) return "already wired";
   // A JSONC file (comments, trailing commas) would lose its comments if rewritten as JSON:
   // leave it as the user wrote it and say what to add.
@@ -52,7 +58,8 @@ function patchJson(path, mutate) {
     if (exists) backup(path); else mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(d, null, 2) + "\n");
   }
-  return exists ? "wired" : "wired (new config)";
+  const status = exists ? "wired" : "wired (new config)";
+  return graftRemoved ? `${status}; graft MCP removed` : status;
 }
 
 // Two keys, refreshed by every connect run: agent identity and the hub. The PROJECT is never
@@ -101,26 +108,22 @@ if (has("codex")) {
     }
     report("codex", note, p);
   }
-  // graft alongside relay
-  if (HAS_GRAFT) {
-    const g = existsSync(p) ? readFileSync(p, "utf8") : "";
-    if (g.includes("[mcp_servers.graft]")) report("codex", "graft already wired");
-    else {
-      const gblock = `\n# trantor — Graft code-graph tools (graft_find_code/_find_all/_trace_calls/_file_api/_repo_map)\n[mcp_servers.graft]\ncommand = "${GRAFT}"\nargs = ["mcp"]\n`;
-      if (!DRY) { if (existsSync(p)) backup(p); writeFileSync(p, g + gblock); }
-      report("codex", "graft wired", p);
-    }
+  const withRelay = existsSync(p) ? readFileSync(p, "utf8") : cur;
+  const withoutGraft = removeGraftToml(withRelay);
+  if (withoutGraft !== withRelay) {
+    if (!DRY) { backup(p); writeFileSync(p, withoutGraft); }
+    report("codex", "graft MCP removed", p);
   }
 }
 
 // ---- Gemini CLI ----  (relay entry env is REFRESHED: ||= kept an older connect's stale env forever)
 if (has("gemini")) {
   const p = join(homedir(), ".gemini", "settings.json");
-  report("gemini", patchJson(p, d => {
+  report("gemini", patchJson(p, (d, removed) => {
     d.mcpServers ||= {};
     d.mcpServers.relay ||= { command: "node", args: [MCP], env: {} };
     d.mcpServers.relay.env = { ...d.mcpServers.relay.env, ...relayEnv("gemini") };
-    if (HAS_GRAFT) d.mcpServers.graft ||= { command: GRAFT, args: ["mcp"] };
+    if (d.mcpServers.graft) { delete d.mcpServers.graft; removed(); }
   }), p);
 }
 
@@ -128,11 +131,11 @@ if (has("gemini")) {
 // Kimi Code is the successor and reads ~/.kimi-code/mcp.json, while legacy Kimi reads ~/.kimi/mcp.json.
 // Prefer Kimi Code when its config directory exists, but wire both generations when the kimi binary is
 // present: legacy and Kimi Code share that binary name. No config.toml is required on a fresh install.
-const kimiRelay = (cli, p) => report(cli, patchJson(p, d => {
+const kimiRelay = (cli, p) => report(cli, patchJson(p, (d, removed) => {
   d.mcpServers ||= {};
   d.mcpServers.relay ||= { command: "node", args: [MCP], env: {} };
   d.mcpServers.relay.env = { ...d.mcpServers.relay.env, ...relayEnv("kimi") };
-  if (HAS_GRAFT) d.mcpServers.graft ||= { command: GRAFT, args: ["mcp"] };
+  if (d.mcpServers.graft) { delete d.mcpServers.graft; removed(); }
 }), p);
 const kimiCodeHome = join(homedir(), ".kimi-code");
 const kimiPaths = [join(homedir(), ".kimi", "mcp.json"), join(kimiCodeHome, "mcp.json")];
@@ -164,11 +167,11 @@ for (const p of kimiPaths) {
 // env (the overlay bug the deletes below fix). Ambient runner env + RELAY_AGENT_FALLBACK stay in charge.
 if (has("opencode")) {
   const p = join(homedir(), ".config", "opencode", "opencode.json");
-  report("opencode", patchJson(p, d => {
+  report("opencode", patchJson(p, (d, removed) => {
     d.$schema ||= "https://opencode.ai/config.json";
     d.mcp ||= {};
     d.mcp.relay ||= { type: "local", command: ["node", MCP], enabled: true };
-    if (HAS_GRAFT) d.mcp.graft ||= { type: "local", command: [GRAFT, "mcp"], enabled: true };
+    if (d.mcp.graft) { delete d.mcp.graft; removed(); }
     d.mcp.relay.environment ||= {};
     // Migrate the old generated pin too: `||=` alone left RELAY_AGENT=opencode in every existing
     // config forever, where OpenCode overlaid it on the qwen/glm/deepseek runner environment.
@@ -225,14 +228,7 @@ if (has("dsh")) {
           RELAY_AGENT: !!js process.env.RELAY_AGENT ?? 'dsh'
           RELAY_PROJECT: !!js process.env.RELAY_PROJECT ?? ''
           RELAY_SESSION: !!js process.env.RELAY_SESSION ?? ''
-${HAS_GRAFT ? `    - id: trantor-graft
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: graft
-        transport: stdio
-        command: ${GRAFT}
-        args: ['mcp']
-` : ""}`;
+`;
   // "a profile exists" is not "a profile is current": connect grows rows over time, and an existence
   // check short-circuits on a profile written by an older connect forever. The gate is CONTENT-based:
   // every row id this connect writes must already be in the patch, else regenerate (backed up).
@@ -240,11 +236,13 @@ ${HAS_GRAFT ? `    - id: trantor-graft
   const expectedIds = [...patch.matchAll(/- id: (\S+)/g)].map(m => m[1]);
   const cur = existsSync(patchPath) ? readFileSync(patchPath, "utf8") : "";
   const missing = expectedIds.filter(id => !cur.split("\n").some(l => l.trim() === `- id: ${id}`));
+  const staleGraft = /- id: trantor-graft\b/.test(cur) || /serverName: graft\b/.test(cur);
   const fresh = !existsSync(patchPath);
-  if (!fresh && !missing.length) report("dsh", "already wired", prof);
+  if (!fresh && !missing.length && !staleGraft) report("dsh", "already wired", prof);
   else if (!fresh) {
     if (!DRY) { backup(patchPath); writeFileSync(patchPath, patch); }
-    report("dsh", `regenerated — was missing: ${missing.join(", ")}`, prof);
+    const reason = [staleGraft ? "graft MCP removed" : "", missing.length ? `was missing: ${missing.join(", ")}` : ""].filter(Boolean).join("; ");
+    report("dsh", `regenerated — ${reason}`, prof);
   } else {
     if (!DRY) {
       mkdirSync(prof, { recursive: true });
