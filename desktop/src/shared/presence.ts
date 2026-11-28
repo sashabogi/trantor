@@ -16,12 +16,6 @@ export function stateOf(p: Peer): PresenceState {
   return age < BUSY_MS ? "busy" : "idle";
 }
 
-export const PRESENCE_COLOR = {
-  busy: "var(--color-tr-doing)",
-  idle: "var(--color-tr-muted)",
-  offline: "var(--color-tr-edge)",
-} as const satisfies Record<PresenceState, string>;
-
 export function ago(ts?: number, now: number = Date.now()) {
   if (!ts) return "never";
   const s = Math.round((now - ts) / 1000);
