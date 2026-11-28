@@ -173,6 +173,7 @@ pub fn run() {
     install_panic_hook();
     key_drill::install_objc_exception_reporter();
     key_drill::prepare();
+    drill_mode::init();
     if std::env::var("TRANTOR_PANIC_DRILL").is_ok() {
         run_panic_drill();
     }

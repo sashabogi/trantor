@@ -4,7 +4,36 @@
 //! Both are reachable only from the running app's webview; neither injects anything on its own.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) const ENV: &str = "TRANTOR_DRILL_MODE";
+pub(crate) const OFF_MESSAGE: &str = "Drill mode is off (launch with TRANTOR_DRILL_MODE=1)";
+
+static ENABLED: OnceLock<bool> = OnceLock::new();
+
+/// Drill Mode's capture, key and panic-log commands exist only when the app was launched with
+/// TRANTOR_DRILL_MODE=1 (or is a debug build). Read once at startup and never re-read, so the
+/// installed release build drills when deliberately switched on and is inert otherwise.
+pub(crate) fn init() -> bool {
+    *ENABLED.get_or_init(|| cfg!(debug_assertions) || env_enabled(std::env::var(ENV).ok().as_deref()))
+}
+
+pub(crate) fn env_enabled(value: Option<&str>) -> bool {
+    value.map(str::trim) == Some("1")
+}
+
+fn require_enabled() -> Result<(), String> {
+    gate(init())
+}
+
+pub(crate) fn gate(enabled: bool) -> Result<(), String> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(OFF_MESSAGE.to_string())
+    }
+}
 
 /// A file-name-safe stem: letters, digits, dash, underscore; anything else becomes a dash and
 /// the result is capped so a runaway label cannot make an unwritable name.
@@ -38,6 +67,7 @@ pub(crate) fn region_arg(x: i32, y: i32, w: u32, h: u32, scale: f64) -> Option<S
 
 #[tauri::command]
 pub(crate) fn drill_screenshot(window: tauri::Window, label: String) -> Result<String, String> {
+    require_enabled()?;
     let dir = crate::desktop_bus_dir().join("drills");
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let ms = SystemTime::now()
@@ -85,6 +115,7 @@ pub(crate) struct PanicsSince {
 
 #[tauri::command]
 pub(crate) fn drill_panics_since(from: usize) -> Result<PanicsSince, String> {
+    require_enabled()?;
     let path = crate::desktop_bus_dir().join("app-panics.log");
     let log = std::fs::read_to_string(&path).unwrap_or_default();
     let (len, text) = panics_since(&log, from);
@@ -95,6 +126,7 @@ pub(crate) fn drill_panics_since(from: usize) -> Result<PanicsSince, String> {
 /// window, the same post the headless key drill makes, on the operator's press.
 #[tauri::command]
 pub(crate) fn drill_key_post(app: tauri::AppHandle, target: String) -> Result<(), String> {
+    require_enabled()?;
     crate::app_trace(&format!("drill-mode key posting right-arrow focus={target}"));
     app.run_on_main_thread(|| crate::key_drill::post_right_arrow(0))
         .map_err(|err| err.to_string())
@@ -103,6 +135,17 @@ pub(crate) fn drill_key_post(app: tauri::AppHandle, target: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drill_commands_refuse_when_the_switch_is_off() {
+        assert_eq!(gate(false), Err(OFF_MESSAGE.to_string()));
+        assert_eq!(gate(true), Ok(()));
+        assert!(!env_enabled(None), "unset means off");
+        assert!(!env_enabled(Some("")));
+        assert!(!env_enabled(Some("0")));
+        assert!(!env_enabled(Some("true")), "only 1 arms it");
+        assert!(env_enabled(Some("1")));
+    }
 
     #[test]
     fn panics_since_returns_only_what_landed_after_the_mark() {

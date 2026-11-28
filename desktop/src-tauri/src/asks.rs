@@ -553,17 +553,23 @@ pub struct AskDrillProbe {
 /// rule the frontend refuses everything else by (drillSteps.ts).
 const DRILL_MODE_PROJECT_PREFIX: &str = "drill-";
 
-/// The headless drill runs only for the project TRANTOR_ASK_DRILL names; Drill Mode may seed an
-/// ask on a disposable stage without the variable. A real project never gets a drill session.
+/// Every ask-drill command needs TRANTOR_ASK_DRILL set at launch. The variable either names the
+/// project the headless drill runs on, or any value arms Drill Mode's own disposable `drill-`
+/// stages. A real project never gets a drill session.
 fn drill_enabled(project: &str) -> Result<(), String> {
-    if project.len() > DRILL_MODE_PROJECT_PREFIX.len()
-        && project.starts_with(DRILL_MODE_PROJECT_PREFIX)
-    {
-        return Ok(());
-    }
-    match std::env::var("TRANTOR_ASK_DRILL") {
-        Ok(expected) if expected.trim() == project => Ok(()),
-        _ => Err("ask drill is disabled for this project".into()),
+    drill_enabled_with(project, std::env::var("TRANTOR_ASK_DRILL").ok().as_deref())
+}
+
+fn drill_enabled_with(project: &str, env: Option<&str>) -> Result<(), String> {
+    let Some(expected) = env.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Err("ask drill is disabled (TRANTOR_ASK_DRILL not set)".into());
+    };
+    let is_stage = project.len() > DRILL_MODE_PROJECT_PREFIX.len()
+        && project.starts_with(DRILL_MODE_PROJECT_PREFIX);
+    if is_stage || expected == project {
+        Ok(())
+    } else {
+        Err("ask drill is disabled for this project".into())
     }
 }
 
@@ -919,14 +925,14 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
-    fn drill_mode_stage_is_allowed_without_the_env_and_real_projects_are_not() {
-        assert!(drill_enabled("drill-20260907-2104").is_ok());
-        assert!(
-            drill_enabled("drill-").is_err(),
-            "the bare prefix is not a stage"
-        );
-        assert!(drill_enabled("trantor").is_err());
-        assert!(drill_enabled("crebral-health").is_err());
+    fn ask_drill_needs_the_env_even_for_a_drill_mode_stage() {
+        assert!(drill_enabled_with("drill-20260907-2104", None).is_err(), "no env, no drill");
+        assert!(drill_enabled_with("drill-20260907-2104", Some("  ")).is_err());
+        assert!(drill_enabled_with("drill-20260907-2104", Some("trantor")).is_ok());
+        assert!(drill_enabled_with("drill-", Some("trantor")).is_err(), "the bare prefix is not a stage");
+        assert!(drill_enabled_with("trantor", Some("trantor")).is_ok());
+        assert!(drill_enabled_with("trantor", None).is_err());
+        assert!(drill_enabled_with("crebral-health", Some("trantor")).is_err());
     }
 
     static NEXT_TEMP_DIR_ID: AtomicU64 = AtomicU64::new(0);
