@@ -124,6 +124,9 @@ try {
   }
   equal((await request(pub, phone, "GET", "/tasks?project=other")).status, 403, "project scope enforced");
   equal((await request(pub, phone, "POST", "/session/prompt", { project: "demo", text: "hello" })).status, 200, "allowlisted signed write");
+  const dashboard = await fetch(`${hub.base}/ui`);
+  equal(dashboard.status, 200, "legacy dashboard bookmark still answers");
+  equal(await dashboard.text(), "<h1>Trantor</h1><p>The dashboard is the Trantor desktop app.</p>", "legacy dashboard points to the desktop app");
   for (const [method, path] of [
     ["GET", "/"], ["GET", "/ui"], ["GET", "/unknown"], ["POST", "/invite"],
     ["POST", "/project/delete"], ["POST", "/import"], ["GET", "/policy"], ["POST", "/policy"],

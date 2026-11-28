@@ -37,7 +37,7 @@ explicit EVENT/INTERFACE CONTRACT — cross-agent bugs come from contract drift.
 2. One card per package: `relay_task_add(title, assignee, difficulty, model)` — set `model`
    to the advisor-routed model (or the CLI's default name); difficulty + model show as badges
    on the card. Assignees: `codex:<project>` etc. Keep one for yourself.
-3. Open the dashboard: `trantor ui` (or `open -na "Google Chrome" --args --new-window <hub-url>`)
+3. Open the dashboard: `trantor ui` (opens the Trantor desktop app)
 
 ## Phase 2 — fire up the crew (with the Advisor's models)
 **Each crew card from `relay_advise` carries a `launch` spec — run it VERBATIM; never invent a

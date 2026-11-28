@@ -126,11 +126,9 @@ function recordOpOutcome(res, op) {
   };
 }
 
-let UI = "";
-try { UI = readFileSync(new URL("./ui.html", import.meta.url), "utf8"); } catch {}
 const context = {
   ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases,
-  hubSend: duty.hubSend, assertNoSecrets, UI, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
+  hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL,
 };
 const sessionChat = createSessionRuntime({

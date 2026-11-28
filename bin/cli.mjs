@@ -247,32 +247,13 @@ switch (cmd) {
     else console.error(`Enrollment failed: ${j.error || r.statusText}`);
     break;
   }
-  // Prefer the desktop app: it signs hub requests in Rust; the browser has no signing key.
-  // Explain the browser's read limitation when the desktop app is unavailable.
   case "ui": {
-    const { resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
-    const { resolveProject } = await import(join(ROOT, "lib/project.mjs"));
-    const url = resolveHubInfo(resolveProject(process.cwd())).url;
-
-    let authMode = "";
-    try {
-      const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) });
-      authMode = String((await r.json()).authMode || "");
-    } catch { /* hub unreachable — fall through and let the browser show that */ }
-
-    const hasApp = process.platform === "darwin" && existsSync("/Applications/Trantor.app");
-    if (authMode === "enforce" && hasApp) {
+    if (process.platform === "darwin" && existsSync("/Applications/Trantor.app")) {
       spawn("open", ["-a", "Trantor"], { stdio: "ignore", detached: true }).unref();
-      console.log(`dashboard → Trantor.app (${url} is auth:enforce — a browser cannot sign, so it would show an empty board)`);
-      break;
+      console.log("dashboard → Trantor.app");
+    } else {
+      console.log("The dashboard is the Trantor desktop app. Install it with: trantor app install");
     }
-    if (authMode === "enforce") {
-      console.log(`⚠ ${url} is auth:enforce. A browser cannot sign its requests, so the board will be EMPTY —`);
-      console.log(`  every data endpoint returns 401. Install the desktop app instead: trantor app install`);
-      console.log(`  Opening it anyway so you can see for yourself…`);
-    }
-    spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).unref();
-    console.log(`dashboard → ${url}`);
     break;
   }
   case "version": case "-v": case "--version":
