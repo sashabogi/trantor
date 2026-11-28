@@ -1,8 +1,8 @@
-// The seat strip: one tab per live seat, +N offline, add seat, the layout switch and Record (#13987).
+// The seat strip: one tab per live seat, +N offline, add seat, the layout switch (#13987).
 // #14241: seats read as tabs joined to the workspace pane below, not pills.
 // #14365: a crew seat tab is just its compact astronaut; the name and what it is doing live in the aria-label, the hover card and the seat bar.
 import { useEffect, useState, type ReactNode } from "react";
-import { Clapperboard, Columns2, Ellipsis, Grid2x2, ListChecks, Plus, Square } from "lucide-react";
+import { Clapperboard, Columns2, Ellipsis, Grid2x2, Plus, Square } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import { ago } from "../../../shared/time";
 import { activityLine, seatState, type SeatState } from "../../ui/identity";
@@ -65,10 +65,10 @@ function usePreview(): StatePreview {
 /** A sub-agent has no presence of its own: running reads as working, finished as ready. */
 const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : "ready");
 
-export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, onDrill, cards, mayDo, needs, previews = [] }: {
+export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, previews = [] }: {
   previews?: SeatPreview[];
   project: string; seats: SeatView[]; selectedKey: string | undefined; onSelect: (key: string) => void;
-  layout: Layout; onLayout: (l: Layout) => void; crew: Crew; onDrill: () => void;
+  layout: Layout; onLayout: (l: Layout) => void; crew: Crew;
   cards: Card[]; mayDo: MayDo;
   /** What each seat is waiting on you for, by seat key: "approve edit a.ts". */
   needs: Record<string, string>;
@@ -145,7 +145,6 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
         </div>
         <ActionMenu label="Strip actions"
           items={[
-            { id: "drill", label: "Drill mode", icon: <ListChecks size={13} aria-hidden />, onPick: onDrill },
             preview.step === null
               ? { id: "preview", label: "Preview seat states", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.start }
               : { id: "preview", label: "Stop the state preview", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.stop },
