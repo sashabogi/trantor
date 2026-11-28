@@ -273,7 +273,7 @@ reconnect with `since`. Adapters exist today: `@agentclientprotocol/claude-agent
 
 **Overseer.** Subscribes to the event log. **Detection is mechanical and free:** same git root + two
 live sessions (certainty); same files in flight (cards + git status); declared `orgPolicy.links`;
-inferred dependency via Demerzel `get_deps`/`find_importers`. **The LLM only narrates** — why they
+inferred dependency via the Graft CLI graph. **The LLM only narrates** — why they
 collide and what to do — on a cheap model via Scrooge, citing paths and SHAs. Warnings ride the
 existing `SessionStart` context injection. Enforcement follows the autonomy ladder; at level 3 a
 collision opens a **`relay_verify_gate`**, which already emits `verify.gate.opened`/`.resolved` and

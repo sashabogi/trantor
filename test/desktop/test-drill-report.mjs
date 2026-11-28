@@ -4,13 +4,13 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { join } from "node:path";
 import { createServer, createConnection } from "node:net";
 import { createServer as createHttpServer } from "node:http";
-import { DrillReport } from "./drill-report.mjs";
-import { CARD_STEPS, findHandoff } from "./drill-surface.mjs";
-import { appVerdict, startDrillHub, stopChild, checkSocketHome } from "./drill-seams.mjs";
-import { signedGet, signedPost } from "../hooks/lib/api.mjs";
+import { DrillReport } from "../../bin/drill-report.mjs";
+import { CARD_STEPS, findHandoff } from "../../bin/drill-surface.mjs";
+import { appVerdict, startDrillHub, stopChild, checkSocketHome } from "../../bin/drill-seams.mjs";
+import { signedGet, signedPost } from "../../hooks/lib/api.mjs";
 
 test("S4 waits for the hook ledger when relay_handoff arrives first", () => {
-  const world = mkdtempSync(join(import.meta.dirname, "..", ".agent-bus-out", "ledger-"));
+  const world = mkdtempSync(join(import.meta.dirname, "../..", ".agent-bus-out", "ledger-"));
   try {
     assert.equal(findHandoff(join(world, "missing"), "trantor"), null);
     writeFileSync(join(world, "trantor-100.json"), JSON.stringify({ summary: "tool handoff" }));
@@ -27,7 +27,7 @@ test("S4 waits for the hook ledger when relay_handoff arrives first", () => {
 });
 
 test("signed closer on an enforce hub: complete evidence closes, partial/failure/skip never does", async () => {
-  const out = join(import.meta.dirname, "..", ".agent-bus-out");
+  const out = join(import.meta.dirname, "../..", ".agent-bus-out");
   mkdirSync(out, { recursive: true });
   const world = mkdtempSync(join(out, "closer-test-"));
   const bus = join(world, "bus");
@@ -92,7 +92,7 @@ test("signed closer on an enforce hub: complete evidence closes, partial/failure
 });
 
 test("gone vs refused (#11498): a 404 no-such-task close is green, any other refusal stays red", async () => {
-  const out = join(import.meta.dirname, "..", ".agent-bus-out");
+  const out = join(import.meta.dirname, "../..", ".agent-bus-out");
   mkdirSync(out, { recursive: true });
   const world = mkdtempSync(join(out, "refusal-test-"));
   const bus = join(world, "bus");
@@ -159,14 +159,14 @@ test("app proof requires every leg and rejects skipped key targets", () => {
 });
 
 test("manual probes remain SKIP even when the runner stops before reaching them", () => {
-  const world = mkdtempSync(join(import.meta.dirname, "..", ".agent-bus-out", "skip-"));
+  const world = mkdtempSync(join(import.meta.dirname, "../..", ".agent-bus-out", "skip-"));
   try {
     const report = new DrillReport(CARD_STEPS, join(world, "result.json"), { project: "trantor", session: "drill:trantor" });
     assert.deepEqual(Object.keys(CARD_STEPS).filter(id => CARD_STEPS[id].autoClose), ["6481", "6667", "6668"]);
     for (const id of [6317, 6533, 6587, 6483]) {
       assert.equal(report.results()[id].status, "skip");
       assert.equal(report.results()[id].closure, "not attempted");
-      assert.match(report.results()[id].evidence.join(" "), id === 6587 ? /live duty probe/ : /covered by in-app Drill Mode/);
+      assert.match(report.results()[id].evidence.join(" "), id === 6587 ? /live duty probe/ : id === 6533 ? /TRANTOR_ASK_DRILL/ : id === 6317 ? /TRANTOR_KEY_DRILL/ : /Settings › About/);
     }
     assert.equal(report.exitCode(), 1, "unrun seams still fail");
     for (const { steps, recipe } of Object.values(CARD_STEPS)) {
@@ -183,7 +183,7 @@ test("manual probes remain SKIP even when the runner stops before reaching them"
 });
 
 test("short drill HOME connects through the native socket symlink; old staging is rejected", async () => {
-  const world = mkdtempSync(`${join(import.meta.dirname, "..", ".agent-bus-out")}/`);
+  const world = mkdtempSync(`${join(import.meta.dirname, "../..", ".agent-bus-out")}/`);
   const server = createServer(socket => socket.end("connected"));
   try {
     const path = checkSocketHome(world);

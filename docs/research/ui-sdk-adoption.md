@@ -70,7 +70,7 @@ Two capabilities matter beyond "another component library":
 
 ## Trantor desktop drills: agent bridge vs alternatives
 
-**What drills do today:** Drill Mode (#6800) runs DOM probes over the live app document — `runAutoCheck(kind, doc)` looks for exact elements (`[data-testid="suggestion-chips"]`, `button[aria-label^="Jump to latest"]`, …), pure over a `Document` so tests inject happy-dom; a probe pre-fills the verdict, the operator still presses Pass. Drivers (`drive`: `post-key`, `seed-ask`) type into the terminal textarea / seed an ask. (`desktop/src/features/drill/drillChecks.ts@f0395214`, `drillApi.ts@f0395214`, `drillSteps.ts@f0395214`.)
+**What drills did at the assessed revision (Drill Mode removed in 2.1.24):** Drill Mode (#6800) ran DOM probes over the live app document — `runAutoCheck(kind, doc)` looks for exact elements (`[data-testid="suggestion-chips"]`, `button[aria-label^="Jump to latest"]`, …), pure over a `Document` so tests inject happy-dom; a probe pre-fills the verdict, the operator still presses Pass. Drivers (`drive`: `post-key`, `seed-ask`) type into the terminal textarea / seed an ask. (`desktop/src/features/drill/drillChecks.ts@f0395214`, `drillApi.ts@f0395214`, `drillSteps.ts@f0395214`.)
 
 **The pain is selector drift, not probe philosophy:** drillChecks already apologizes for it — the context gauge is found by scanning for a span whose text reads "context" because `Composer.tsx` had no test id that week (`desktop/src/features/drill/drillChecks.ts:22-25@f0395214`), and `keyDrill.ts` targets `.xterm-helper-textarea` (`desktop/src/features/workspace/keyDrill.ts:8@f0395214`).
 

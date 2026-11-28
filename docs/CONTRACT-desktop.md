@@ -2,6 +2,7 @@
 
 The Tauri side of the app. Card #6450 moved these contracts here from comments; the incidents
 behind them live on the cards linked below. Ownership rows are in `docs/SYSTEM-CONTRACT.md` §4.
+Classic `app/` and `features/` frontend paths are historical; that shell and operator Drill Mode were removed in 2.1.24.
 
 ## Process environment
 
@@ -221,9 +222,7 @@ herdr's status wins over bare process truth.
   Chat, watches for a banner and a chain, then invokes `handoff_now` and expects the refusal. The
   verdict reads only this run's `app-trace.log`: no "chain started", a "banner withheld" line, a
   "refused" line. Exit 0 on pass, 3 otherwise.
-- Drill Mode (#6800): `drill_screenshot` writes under `<bus dir>/drills/` with the card id as a
-  sanitized label; `drill_key_post` and `drill_panics_since` are reachable only from the running
-  app's webview. All drills are inert unless their variable is set.
+- Automated drills are inert unless their environment variable is set.
 
 # Contract: the desktop frontend (`desktop/src`)
 
@@ -448,10 +447,8 @@ Companion to docs/CONTRACT-chat-streaming.md (the wave-by-wave Rust/UI contract)
 
 ## Drills, genesis and test seams
 
-- Drill Mode runs only against a disposable `drill-*` project; card moves go to the trantor hub.
-  Auto-checks may pre-fill a verdict but never move a card; only the operator's press does.
-  The seat writes a drill script; only the orchestrator launches it. `TRANTOR_KEY_DRILL_PROJECT`
-  opens that project's Workspace so a terminal pane exists for pass 2.
+- Automated drills use disposable projects and never move a card without the hub's drill gate.
+  `TRANTOR_KEY_DRILL_PROJECT` opens that project's Workspace so a terminal pane exists for pass 2.
 - `genesisFlow.ts` is a pure transition table (no React, no invoke). The sheet closes when
   `trantor new` succeeds; the wake runs detached and reports by toast. `wake_in_progress` on the
   chain is the mount-time truth; an "ended" event clears only a row still in flight.

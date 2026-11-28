@@ -1,6 +1,7 @@
 # CodeGraph blueprint — what a live code-dependency lens in the Workspace actually takes (#6879, feeds #6878)
 
 Read on 2026-09-17 from this repo at 684e8e8 and from a shallow clone of AlgoNoRhythm/Flare (MIT).
+Foundation/Demerzel references below are prior art; that plugin was removed in 2.1.24.
 Paths without a prefix are repo-relative; Flare paths are prefixed `flare/`. Numbers were measured
 on this checkout, not estimated. Repo scale for every cost below: 634 tracked source files
 (js/mjs/ts/tsx/rs), about 129k lines; graft parses 522 of them (it also takes the python under
@@ -8,7 +9,7 @@ tools/ and skips json/toml/sh).
 
 ## 1. Substrate that already exists, and what each can and cannot answer
 
-**graft (the MCP graph, `graft/` — gitignored, built per checkout).** `graft build` extracts
+**graft (the CLI-built graph, `graft/` — gitignored, built per checkout; agent MCP retired in 2.1.24).** `graft build` extracts
 every symbol and edge with tree-sitter-class parsers into `graft/.cache/extract.<repo-id>.json`
 and folds them into `graft/.graph/wiring.json`: 4662 nodes (522 file nodes, 3512 functions, 261
 types, 67 Rust structs) and 10921 edges. The raw extraction keeps six relations — `imports`

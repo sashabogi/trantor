@@ -1,5 +1,7 @@
 # Hindsight assessment — #11669
 
+Foundation/Gaia/Demerzel was removed in 2.1.24. The backend recommendations below are historical research, not a recommendation to reinstall it.
+
 **Recommendation: keep the current memory layers; borrow Hindsight's retrieval and evidence model before considering a Gaia backend replacement.** Hindsight addresses a real weakness in Gaia's installed search path: finding facts across paraphrases, entities and time. It does not replace Claude Code's startup index or Trantor's source-code freshness checks. Gaia checkpoints are also a different contract from generated recollections.
 
 ## Scope and reproducibility

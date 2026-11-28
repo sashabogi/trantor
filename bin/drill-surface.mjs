@@ -19,16 +19,16 @@ import { shellQuote } from "./crew/core.mjs";
 // One ownership map. Shared steps must finish before ANY card they cover can close.
 export const CARD_STEPS = {
   6799: { steps: ["S0", "S1", "S2", "S3", "S4", "S5"], autoClose: false },
-  6533: { steps: ["S6-ask"], autoClose: false, recipe: "covered by in-app Drill Mode: open a live orchestrator mid-ask, answer from Chat, and confirm the terminal advances and the card closes" },
+  6533: { steps: ["S6-ask"], autoClose: false, recipe: "run TRANTOR_ASK_DRILL=trantor on the installed app, answer from Chat, and confirm the terminal advances and the card closes" },
   6668: { steps: ["S6-handoff"], autoClose: true },
-  6317: { steps: ["S6-key-post", "S6-key-throw"], autoClose: false, recipe: "covered by in-app Drill Mode: open a real Workspace with a live terminal pane and exercise key dispatch in the terminal and composer" },
+  6317: { steps: ["S6-key-post", "S6-key-throw"], autoClose: false, recipe: "run TRANTOR_KEY_DRILL=post and TRANTOR_KEY_DRILL=throw on the installed app and verify key dispatch and exception containment" },
   6667: { steps: ["S4b", "S7"], autoClose: true },
   // P9 (#6965): the Phase-1 handoff carries a WorkingState and it carries NO credit. Never
   // auto-closes — with the flag off the step SKIPs, and a skip must not be mistaken for proof.
   6965: { steps: ["S4c"], autoClose: false, recipe: "set TRANTOR_STATE_HANDOFF=1 on a dogfood card, run `trantor drill`, and read S4c: the carried state must show 0 credited paths" },
   6587: { steps: ["S8"], autoClose: false, recipe: "needs live duty probe: operator removes the trantor/trantor-duty link, DMs the idle orchestrator, and checks for a socket nudge within 3 minutes" },
   6481: { steps: ["S9"], autoClose: true },
-  6483: { steps: ["S10"], autoClose: false, recipe: "covered by in-app Drill Mode (#6800): operator checks Accounts with the CLI below the app minimum, then restores the CLI" },
+  6483: { steps: ["S10"], autoClose: false, recipe: "operator checks Settings › About with the CLI below the app minimum, then restores the CLI" },
 };
 
 export function findHandoff(dir, project) {

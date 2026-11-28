@@ -1,5 +1,7 @@
 # Trantor 2.0 build plan (overnight wave, 2026-11-24)
 
+Status: completed. The classic shell, its toggle and "Back to classic" were removed in 2.1.24; this plan is historical.
+
 The spec is the artboards in `docs/design/v2/*.dc.html` (published canvas:
 https://claude.ai/artifact/JCKFtKfjYYfpUzprn11Vgr). Each file is plain HTML with inline styles: read it, match
 its layout, copy and states. Numbers in the artboards are placeholders; wire real data where the hub has it.
