@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 export type PromptData = { id: string; ts?: number; reply?: string; workedMs?: number; files?: string[] };
 
 /** Past this many lines a message is clipped behind "Show all". */
-export const CLAMP_LINES = 8;
+const CLAMP_LINES = 8;
 
 export function UserMessage({ text, queued, prompt }: { text: string; queued?: boolean; prompt: PromptData }) {
   const ref = useRef<HTMLDivElement | null>(null);

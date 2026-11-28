@@ -5,7 +5,7 @@ import type { editor as MonacoEditor } from "monaco-editor";
 import { readFileAtHead } from "../../../features/code/fileApi";
 import { diffLines, type MarkKind, type MarkRun } from "./lineDiff";
 
-export const MARKER_DEBOUNCE_MS = 300;
+const MARKER_DEBOUNCE_MS = 300;
 const RULER_LANE_LEFT = 1; // monaco.editor.OverviewRulerLane.Left, kept numeric so Monaco's runtime is not imported here
 const themeVar = (kind: MarkKind) => (kind === "added" ? "--v2-ok" : kind === "changed" ? "--v2-warn" : "--v2-bad");
 

@@ -25,7 +25,7 @@ export function rangeWindow(range: RangeKey, now: number): RangeWindow {
   return { start: shiftDay(end, -back), end };
 }
 
-export const inWindow = (day: string, w: RangeWindow): boolean => (w.start === null || day >= w.start) && day <= w.end;
+const inWindow = (day: string, w: RangeWindow): boolean => (w.start === null || day >= w.start) && day <= w.end;
 
 /** The days a bar chart draws, oldest first; All time starts at the first day any data exists. */
 export function barDays(w: RangeWindow, earliest: string | null): string[] {

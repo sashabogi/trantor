@@ -4,7 +4,7 @@
 // 160ms, off under reduced motion. 28px target, 20px drawing, aria-pressed, name = tooltip.
 import type { ComponentPropsWithoutRef } from "react";
 
-export type PanelToggleSide = "left" | "bottom" | "right" | "focus";
+type PanelToggleSide = "left" | "bottom" | "right" | "focus";
 
 export type PanelToggleProps = Omit<ComponentPropsWithoutRef<"button">, "aria-pressed" | "aria-label" | "title" | "onClick"> & {
   side: PanelToggleSide;

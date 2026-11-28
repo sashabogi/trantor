@@ -37,7 +37,7 @@ function lastLines(output: string, count = 3): string {
 
 /** The update result as the banner words it: success names both versions, failure shows the
  * updater's last lines and keeps the copy command (#14030). */
-export function UpdateOutcomeLine({ report, result }: { report: AgentCliCompatibility; result: AgentCliUpdate }) {
+function UpdateOutcomeLine({ report, result }: { report: AgentCliCompatibility; result: AgentCliUpdate }) {
   if (result.ok) {
     return (
       <p className="m-0 min-w-0 flex-1 text-v2-base text-[var(--v2-warn)]"

@@ -28,7 +28,7 @@ const str = (v: string | undefined): string | null => (v ? v : null);
 const num = (v: number | undefined): number | null => (v !== undefined && Number.isFinite(v) ? v : null);
 
 /** Open VSX marks a verified namespace owner with `verified` or namespaceAccess "restricted" (#13993). */
-export function mapExtension(raw: RawExt | null): Ext | null {
+function mapExtension(raw: RawExt | null): Ext | null {
   const namespace = str(raw?.namespace), name = str(raw?.name);
   if (!raw || !namespace || !name) return null;
   const rating = num(raw.averageRating);
@@ -50,7 +50,7 @@ export function mapSearch(body: RawSearch | null): SearchResult {
   return { total: num(body.totalSize) ?? items.length, items };
 }
 
-export function mapDetail(body: RawExt | null): ExtDetail {
+function mapDetail(body: RawExt | null): ExtDetail {
   return {
     reviewCount: num(body?.reviewCount), timestamp: str(body?.timestamp), license: str(body?.license),
     repository: str(body?.repository), readmeUrl: str(body?.files?.readme),

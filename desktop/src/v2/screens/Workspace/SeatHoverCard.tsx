@@ -11,7 +11,7 @@ import type { MayDo } from "./useWorkspaceData";
 export type HoverRow = { key: string; value: ReactNode; mono?: boolean };
 
 /** The rows a seat has something to say for, in order; a row with nothing to say is left out. */
-export function hoverRows(seat: SeatView, card: Card | undefined, branch: Branch, changes: ChangeCount, mayDo: MayDo): HoverRow[] {
+function hoverRows(seat: SeatView, card: Card | undefined, branch: Branch, changes: ChangeCount, mayDo: MayDo): HoverRow[] {
   const rows: (HoverRow | null)[] = [
     card ? { key: "Doing", value: <span className="text-[var(--v2-accent)]">#{card.id} {card.title}</span> } : null,
     branch ? { key: "Branch", mono: true, value: `${branch.name}${branch.ahead ? ` ↑${branch.ahead}` : ""}` } : null,

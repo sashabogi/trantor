@@ -83,5 +83,3 @@ export function useDashboardData(client: HubClient) {
   const interrupted = useInterrupted();
   return { knownLoaded: knownRaw !== null, me, cards, peers, proposals, holds, messages, allMessages, econ, machines, overseer, open, known, interrupted };
 }
-
-export type DashboardData = ReturnType<typeof useDashboardData>;

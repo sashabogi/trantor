@@ -11,7 +11,7 @@ import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { keptRows } from "./sections";
 
-export function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
+function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
@@ -23,7 +23,7 @@ export function Row({ title, body, children }: { title: string; body: ReactNode;
   );
 }
 
-export function OpenCodeIn() {
+function OpenCodeIn() {
   const [editor, setEditor] = useState<EditorPref>(editorPref());
   return (
     <Row title="Open code in" body="Choose the app used to open local project checkouts.">

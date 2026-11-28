@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { fetchDetail, fetchReadme, searchOpenVsx, type Ext, type ExtDetail, type SearchResult, type SortKey } from "./openvsx";
 
-export const DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = 300;
 
 export type SearchState =
   | { status: "loading" }

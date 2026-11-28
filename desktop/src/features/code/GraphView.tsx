@@ -31,7 +31,7 @@ const CARD_H = 30;
 const PAD = 40;
 
 export type { GraphLayout };
-export const LAYOUTS: readonly GraphLayout[] = ["flow", "districts"];
+const LAYOUTS: readonly GraphLayout[] = ["flow", "districts"];
 const DEFAULT_PANE = { w: 960, h: 560 };
 
 /** Cluster hue at low saturation, on the card's leading edge only: colour in content, not chrome. */

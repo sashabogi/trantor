@@ -1,7 +1,7 @@
 // The pure half of the graph view (#7954, blueprint §4.1): the checkout's file graph collapsed to
 // one card per top-level directory, expanded in place per cluster, and recoloured per lens. Every
 // lens is a tone over the same cards, never a second drawing.
-import type { CodeGraph, GraphEdge, GraphNode } from "./graphApi";
+import type { CodeGraph, GraphNode } from "./graphApi";
 import { aggregateAgents, type AgentHistory } from "./attribution";
 import type { UnreadState } from "./unread";
 
@@ -10,7 +10,7 @@ export type GraphLens = "clusters" | "activity" | "cycles" | "unread" | "hotspot
 export const LENSES: readonly GraphLens[] = ["clusters", "activity", "cycles", "unread", "hotspots", "who"];
 
 /** Flare's hotspot (insights.ts): complexity × (min(churn, 50) + sessionChurn × 3 + 1). */
-export const CHURN_CAP = 50;
+const CHURN_CAP = 50;
 
 export function hotspotRaw(node: Pick<GraphNode, "complexity" | "churn">, sessionChurn: number): number {
   return node.complexity * (Math.min(node.churn, CHURN_CAP) + sessionChurn * 3 + 1);
@@ -85,10 +85,10 @@ export type GraphView = {
   agentFilter?: string | null;
 };
 
-export const CLUSTER_PREFIX = "@dir:";
+const CLUSTER_PREFIX = "@dir:";
 export const ROOT_CLUSTER = "(root)";
 
-export const clusterName = (node: GraphNode): string => node.cluster || ROOT_CLUSTER;
+const clusterName = (node: GraphNode): string => node.cluster || ROOT_CLUSTER;
 export const clusterId = (cluster: string): string => CLUSTER_PREFIX + cluster;
 export const clusterOfId = (id: string): string | null =>
   id.startsWith(CLUSTER_PREFIX) ? id.slice(CLUSTER_PREFIX.length) : null;
@@ -281,5 +281,3 @@ export function dirtyMarks(rows: readonly { seat: string | null; path: string }[
 export function hiddenEdges(graph: CodeGraph, derived: DerivedGraph): number {
   return graph.edges.length - derived.edges.length;
 }
-
-export type { GraphEdge };

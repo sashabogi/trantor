@@ -27,20 +27,6 @@ export type TierResult = {
   reasons: string[];
 };
 
-export const TIER_ORDER = { careful: 0, read: 1, skim: 2 };
-
-export const TIER_LABEL = {
-  careful: "Read carefully",
-  read: "Read",
-  skim: "Skim",
-};
-
-export const TIER_HINT = {
-  careful: "load-bearing and under-protected, read the whole diff",
-  read: "has real dependents or real complexity, read the diff",
-  skim: "leaf, small or well covered, a glance is enough",
-};
-
 /** Nothing meaningful is checking this file. Null coverage falls back to testedBy, never to 0%. */
 export function uncovered(f: TierInput): boolean {
   return f.coveragePct === null ? f.testedBy === 0 : f.coveragePct < 30;

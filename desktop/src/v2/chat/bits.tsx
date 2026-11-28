@@ -9,7 +9,7 @@ export const COPIED_MS = 1200;
 /** `copied` is true for 1.2s after a copy the clipboard accepted. */
 export type Copier = { copied: boolean; copy: (text: string) => void };
 
-export function useCopied(): Copier {
+function useCopied(): Copier {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);

@@ -21,23 +21,23 @@ import { searchFiles } from "../../../features/code/fileApi";
 type ClassicProps = ComponentProps<typeof Composer>;
 
 // #13984 drill: the same options the classic composer offers, now listed with what each does.
-export const MODEL_CHOICES: readonly Choice[] = [
+const MODEL_CHOICES: readonly Choice[] = [
   { value: "default", label: "Default", description: "Claude Code's own default for this account" },
   { value: "opus", label: "Opus", description: "Complex work and everyday tasks" },
   { value: "fable", label: "Fable", description: "The toughest problems" },
   { value: "sonnet", label: "Sonnet", description: "Most efficient for simpler tasks" },
 ];
-export const EFFORT_CHOICES: readonly Choice[] = [
+const EFFORT_CHOICES: readonly Choice[] = [
   { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
   { value: "xhigh", label: "Extra high" }, { value: "max", label: "Max" },
 ];
 // #14022 trace: harness = the --dangerously-skip-permissions flag on the NEXT orchestrator launch or
 // resume (bin/crew/open.mjs), baton = who fires the handoff at the context warn line. Neither touches a running session.
-export const PERMISSION_CHOICES: readonly Choice[] = [
+const PERMISSION_CHOICES: readonly Choice[] = [
   { value: "ask", label: "Ask me", icon: "lock", description: "The next session starts with permission prompts, and a handoff asks you first." },
   { value: "auto", label: "Full auto", icon: "zap", tone: "warn", description: "The next session starts skipping permission prompts, and hands off on its own." },
 ];
-export const PERMISSION_HEADING = "For new sessions and handoffs";
+const PERMISSION_HEADING = "For new sessions and handoffs";
 
 /** A readable model name for whichever vendor is orchestrating (#14018); Claude keeps the classic label. */
 export function shownModel(model: string | undefined): string {
@@ -51,7 +51,7 @@ export function isClaudeHosted(model: string | undefined): boolean {
 }
 
 /** The picker value the running model corresponds to; "default" is never claimed, since the id cannot say. */
-export function modelChoiceOf(model: string): string | null {
+function modelChoiceOf(model: string): string | null {
   const m = model.toLowerCase();
   return MODEL_CHOICES.find(c => c.value !== "default" && m.includes(c.value))?.value ?? null;
 }

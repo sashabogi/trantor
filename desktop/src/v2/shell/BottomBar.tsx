@@ -15,7 +15,7 @@ const CHIP_TONE = {
   fail: { bg: "var(--v2-bad-soft)", border: "var(--v2-bad-edge)", value: "var(--v2-bad)", bar: "var(--v2-bad)" },
 } as const;
 
-export function balanceChips(report: BalancesReport | null): BalanceChip[] {
+function balanceChips(report: BalancesReport | null): BalanceChip[] {
   // SAFETY: /balances entries carry provider fields the narrow BalanceEntry type omits; classic decodes the same way.
   const rows = (report?.entries ?? []) as BalanceRow[];
   const ts = report?.ts ?? 0;
@@ -80,7 +80,7 @@ export type PlansBarProps = {
 };
 
 /** The footer line for the hub this app started itself (#14322); null when there is nothing to say. */
-export function localHubLine(hub: LocalHub | undefined): { text: string; title?: string; action?: "retry" | "setup" } | null {
+function localHubLine(hub: LocalHub | undefined): { text: string; title?: string; action?: "retry" | "setup" } | null {
   if (!hub) return null;
   if (hub.starting) return { text: "Starting local hub…" };
   switch (hub.state?.state) {

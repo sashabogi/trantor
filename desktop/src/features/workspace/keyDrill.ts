@@ -5,7 +5,7 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { selectProject, type AskDrillDeps } from "../chat/askDrill";
 
-export const TERMINAL_INPUT_SELECTOR = ".xterm-helper-textarea";
+const TERMINAL_INPUT_SELECTOR = ".xterm-helper-textarea";
 const OTHER_TEXTAREA_SELECTOR = `textarea:not(${TERMINAL_INPUT_SELECTOR})`;
 /** The ProjectHeader lens segment carries no aria-label; its button reads the lens name. */
 const WORKSPACE_LENS_TEXT = "Workspace";
@@ -27,12 +27,12 @@ const DEFAULT_DEPS: KeyDrillDeps = {
   },
 };
 
-export type KeyDrillMode = "post" | "throw";
+type KeyDrillMode = "post" | "throw";
 export type KeyDrillPayload = { mode: KeyDrillMode; project: string | null };
 export type FocusDescription = { target: string; editable: boolean };
 
 /** The mode Rust already validated; anything that is not "throw" is a post run. */
-export function parseKeyDrillMode(raw: string): KeyDrillMode {
+function parseKeyDrillMode(raw: string): KeyDrillMode {
   return raw === "throw" ? "throw" : "post";
 }
 
@@ -91,7 +91,7 @@ function log(deps: KeyDrillDeps, line: string): void {
 /** Open the project from the sidebar and land on its Workspace lens, where the first live pane
  *  target is selected on mount and its terminal renders. Throws when a step has nothing to click.
  *  Drill Mode's key step (#6800, drillApi.ts) stages the same way before it posts. */
-export async function stageWorkspaceLens(project: string, deps: KeyDrillDeps): Promise<void> {
+async function stageWorkspaceLens(project: string, deps: KeyDrillDeps): Promise<void> {
   await selectProject(project, deps);
   const lens = await waitFor(() => findLensButton(deps.document, WORKSPACE_LENS_TEXT), 5_000, deps);
   if (!lens) throw new Error(`project=${project} shows no ${WORKSPACE_LENS_TEXT} lens button`);

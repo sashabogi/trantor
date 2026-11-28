@@ -21,7 +21,7 @@ const ChangesTab = lazy(() => import("./ChangesTab"));
 export type { WorkTab };
 
 /** The live terminal for one seat; shared by Focus, Split and Grid so they never drift (#13987). */
-export function SeatTerminal({ project, seat, interactive }: { project: string; seat: SeatView; interactive: boolean }) {
+function SeatTerminal({ project, seat, interactive }: { project: string; seat: SeatView; interactive: boolean }) {
   const { TerminalPane: Terminal } = usePanes();
   return (
     <PaneBoundary key={seat.key}>

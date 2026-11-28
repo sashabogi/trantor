@@ -9,7 +9,7 @@ export type AskEditor = {
   getModel(): { getValueInRange(r: Range): string } | null;
 };
 
-export const MAX_ASK_LINES = 200;
+const MAX_ASK_LINES = 200;
 
 function fenceFor(code: string): string {
   const runs = code.match(/`+/g) ?? [];

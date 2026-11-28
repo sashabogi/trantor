@@ -13,7 +13,7 @@ export type StartProjectDeps = {
 };
 
 /** ⌘N belongs to the shell, never to an input or the terminal: typing keeps every key. */
-export function isEditableTarget(target: EventTarget | null): boolean {
+function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest(".xterm") || target.closest("input, textarea, select")) return true;
   return target instanceof HTMLElement && target.isContentEditable;

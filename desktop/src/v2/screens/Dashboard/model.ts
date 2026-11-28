@@ -26,7 +26,7 @@ export type QueueItem = {
 // A held edit blocks two seats at once, so it outranks a proposal, then a question, then a review.
 const KIND_RANK = { hold: 0, proposal: 1, message: 2, testing: 3 } as const satisfies Record<QueueKind, number>;
 
-export function cardOfSeat(cards: Card[], project: string, seat: string): Card | undefined {
+function cardOfSeat(cards: Card[], project: string, seat: string): Card | undefined {
   const sameSeat = (name: string | undefined) => name === seat || (!!name && seatLabel(name) === seatLabel(seat));
   const mine = cards.filter(c => c.project === project && c.status === "doing" && (sameSeat(c.assignee) || sameSeat(c.workedBy)));
   return mine.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];
@@ -40,7 +40,7 @@ export type QueueInput = {
   now?: number;
 };
 
-export const OLD_TESTING_MS = 7 * 86_400_000;
+const OLD_TESTING_MS = 7 * 86_400_000;
 const cardAge = (c: Card) => c.updated ?? c.ts ?? 0;
 // #13984 drill: a card that has sat in testing for weeks is backlog, not a drill waiting on the operator today.
 const isOldTesting = (c: Card, now: number) => c.status === "testing" && now - cardAge(c) > OLD_TESTING_MS;
@@ -161,7 +161,7 @@ export function dashboardGroups(layout: "project" | "agent", items: QueueItem[],
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export const ACTIVE_PROJECT_MS = 14 * 86_400_000;
+const ACTIVE_PROJECT_MS = 14 * 86_400_000;
 
 export function activeProjects(projects: string[], cards: Card[], live: Iterable<string>, now: number = Date.now()): Set<string> {
   const active = new Set(live);

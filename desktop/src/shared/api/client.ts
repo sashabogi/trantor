@@ -5,8 +5,6 @@
 import { describeTransportFailure } from "./transport-errors";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-
-export type Scope = { project: string; role: "read" | "write" | "owner" };
 type HubRequest = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 
 export type Card = {
@@ -96,7 +94,7 @@ export type Peer = {
   kind?: string;
 };
 
-export type OverseerWarning = {
+type OverseerWarning = {
   project: string; kind: string; sessions: string[]; files: string[]; detail: string;
   /** When this episode STARTED — a standing condition is reported once and dated, not re-fired. */
   since?: number;
@@ -132,7 +130,7 @@ export type DutyHealth = {
   queuedEscalations: number;
 };
 
-export type TelemetryHealth = { lastRowTs: number | null; rows24h: number };
+type TelemetryHealth = { lastRowTs: number | null; rows24h: number };
 
 export type HubHealth = {
   ok: boolean;
@@ -409,7 +407,7 @@ export function policyUnlink(projects: string[]): Promise<string> {
   return invoke<string>("policy_unlink_projects", { projects });
 }
 
-export type EconWindow = {
+type EconWindow = {
   calls: number; tokens_in: number; tokens_out: number;
   cost_usd: number; opus_equiv_usd: number; saved_usd: number;
 };
@@ -455,31 +453,21 @@ export type MachineHealthRow = {
 export type MachinesHealthReport = { machines: MachineHealthRow[]; staleAfterMs: number };
 
 export type Handoff = { project: string; session: string; ts: number; trigger?: string; id?: string };
-export type FileClaim = { project: string; file: string; session: string; ts: number; agoSec: number };
+type FileClaim = { project: string; file: string; session: string; ts: number; agoSec: number };
 
 /** The hub was unreachable or the reply never arrived intact — a transport failure, not a refusal.
  * `detail` keeps the original transport string: the point is to TRANSLATE the failure, never to hide
  * it, so the raw text stays one property away for a bug report. */
-export class HubTransportError extends Error {
+class HubTransportError extends Error {
   readonly detail: string;
   constructor(message: string, detail: string) { super(message); this.detail = detail; }
 }
 
-export class HubAuthError extends Error {}
+class HubAuthError extends Error {}
 
 /** A project resolves to exactly one hub (TDD §12.1) — the mapping comes from Rust. */
 export async function hubForProject(project: string): Promise<string> {
   return invoke<string>("hub_for_project", { project });
-}
-export type DoctorEntry = { section: string; message: string; fix?: string | null };
-export type DoctorReport = {
-  sections: string[]; ok: DoctorEntry[]; issues: DoctorEntry[];
-  notes: DoctorEntry[]; issueCount: number;
-};
-
-/** Harness detection, from the SAME engine `trantor doctor` uses. */
-export async function doctor(): Promise<DoctorReport> {
-  return JSON.parse(await invoke<string>("doctor"));
 }
 
 export type TrantorCliCompatibility = {
@@ -525,7 +513,7 @@ export const setupApi = {
 };
 export type SetupApi = typeof setupApi;
 
-export type AgentCliFeature = {
+type AgentCliFeature = {
   name: string;
   verifiedFrom: string;
   verifiedTo: string;
@@ -566,7 +554,7 @@ export async function agentCliUpdate(cli: string): Promise<AgentCliUpdate> {
  * start is known to predate the binary's change ("before_update") or cannot be known at all
  * ("may_be_old"); `restart` says what the row offers — "handoff" (orchestrator pane),
  * "agents" (crew seat), "none" (a plain terminal window). */
-export type AgentCliStaleSession = {
+type AgentCliStaleSession = {
   project: string;
   seat: string;
   restart: "handoff" | "agents" | "none";

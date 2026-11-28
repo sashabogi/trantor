@@ -6,7 +6,7 @@ import { graphApi, isGraphError, type CodeGraphResponse, type GraphApi } from ".
 import { chipText, fileReview, type FileReview } from "./reviewTier";
 
 /** One graph per scope, kept this long: the chip must not run `graft build` on every tab switch. */
-export const GRAPH_TTL_MS = 30_000;
+const GRAPH_TTL_MS = 30_000;
 const scopeGraphs = new Map<string, { at: number; graph: Promise<CodeGraphResponse> }>();
 
 export function scopeGraph(api: GraphApi, project: string, seat: string | null, now = Date.now()): Promise<CodeGraphResponse> {

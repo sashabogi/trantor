@@ -12,9 +12,9 @@ export const PROVIDER_STATES = [
 ] as const;
 
 export type ProviderState = (typeof PROVIDER_STATES)[number];
-export type ProviderKind = "windows" | "quota" | "prepaid" | "unknown";
-export type ProviderConnect = "cli-login" | "api-key";
-export type ProviderAction = "login" | "paste-key" | "recheck" | "remove";
+type ProviderKind = "windows" | "quota" | "prepaid" | "unknown";
+type ProviderConnect = "cli-login" | "api-key";
+type ProviderAction = "login" | "paste-key" | "recheck" | "remove";
 
 export type ProviderStatus = {
   provider: string;

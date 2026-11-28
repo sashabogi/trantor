@@ -105,5 +105,3 @@ monaco.editor.defineTheme("trantor-calm", {
     "scrollbarSlider.hoverBackground": "#2a2a30",
   },
 });
-
-export { monaco };

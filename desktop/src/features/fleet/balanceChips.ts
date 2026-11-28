@@ -9,7 +9,7 @@ import { dictGet } from "../../shared/dict";
 // adapters spread the raw provider payload (usage/limit/resetTime/via/unlimited/windows) into
 // each entry before POSTing. The boundary cast widens once, here, never scattered through the
 // formatter; kind also widens since the frozen client type predates the Claude "windows" row.
-export type BalanceWindow = {
+type BalanceWindow = {
   name: string;
   usedPct?: number | null;
   resetsAt?: number | string | null;
@@ -84,7 +84,7 @@ const BRAND = {
 
 // Shared with the Usage popover (usageRoster.ts) so the chip and the drill-in can never
 // disagree about what a window is called.
-export const WINDOW_LABEL = { "5h": "5-hour window", "7d": "weekly" } satisfies Record<string, string>;
+const WINDOW_LABEL = { "5h": "5-hour window", "7d": "weekly" } satisfies Record<string, string>;
 
 const SYMBOL = { USD: "$", CNY: "¥", EUR: "€" } satisfies Record<string, string>;
 

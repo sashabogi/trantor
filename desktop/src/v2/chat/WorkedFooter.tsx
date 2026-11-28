@@ -1,7 +1,7 @@
 // "Worked for 6m 05s" under a finished reply (#14327), with a hairline fading out to the right.
 // Hidden under five seconds, where it would only be noise.
 
-export const WORKED_MIN_MS = 5000;
+const WORKED_MIN_MS = 5000;
 
 /** "42s", "6m 05s", "1h 02m". */
 export function workedFor(ms: number): string {

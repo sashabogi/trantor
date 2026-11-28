@@ -3,7 +3,7 @@
 // merely looks like a file or a hash never becomes a dead link.
 import { invoke } from "@tauri-apps/api/core";
 
-export type LinkKind = "url" | "path" | "card" | "commit";
+type LinkKind = "url" | "path" | "card" | "commit";
 
 export type Link = {
   kind: LinkKind;
@@ -122,7 +122,7 @@ export type LinkApi = {
   commitsExist: (project: string, shas: string[]) => Promise<boolean[]>;
 };
 
-export const tauriLinkApi: LinkApi = {
+const tauriLinkApi: LinkApi = {
   pathsExist: (project, paths) => invoke<boolean[]>("paths_exist", { project, paths }),
   commitsExist: (project, shas) => invoke<boolean[]>("commits_exist", { project, shas }),
 };

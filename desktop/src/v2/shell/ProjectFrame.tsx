@@ -20,7 +20,7 @@ const LENS_ICON = {
 
 const CLOSED = new Set(["done", "archived", "cancelled", "rejected"]);
 
-export function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, summary }: {
+function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, summary }: {
   lens: LensScreen; openCards: number | null; onNavigate: Navigate;
   /** Tabs left to right; a mode may put its own lens first (#14070). */
   order?: readonly LensScreen[];

@@ -15,7 +15,7 @@ export class PairRoleUnsupportedError extends Error {
   }
 }
 
-export function enrollLink(hub: string, token: string): string {
+function enrollLink(hub: string, token: string): string {
   return `trantor://enroll?hub=${encodeURIComponent(hub.replace(/\/+$/, ""))}&token=${token}`;
 }
 

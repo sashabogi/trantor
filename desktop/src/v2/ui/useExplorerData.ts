@@ -7,8 +7,8 @@ import { useScopeGit } from "../screens/Code/useScopeGit";
 import { rollUp, type FolderMark } from "./explorerStatus";
 
 const POLL_MS = 10_000;
-export type Row = { entry: FileEntry; depth: number };
-export type Counts = { plus: number | null; minus: number | null };
+type Row = { entry: FileEntry; depth: number };
+type Counts = { plus: number | null; minus: number | null };
 
 export const expandedKey = (project: string, seat: string | null) => `trantor.v2.explorer.expanded.${project}.${seat ?? "project"}`;
 function readExpanded(key: string): string[] {
@@ -19,7 +19,7 @@ function readExpanded(key: string): string[] {
 }
 
 /** The visible rows in order: a folder's children follow it only while it is expanded and loaded. */
-export function flatten(roots: FileEntry[], kids: Record<string, FileEntry[]>, expanded: string[]): Row[] {
+function flatten(roots: FileEntry[], kids: Record<string, FileEntry[]>, expanded: string[]): Row[] {
   const out: Row[] = [];
   const walk = (list: FileEntry[], depth: number) => {
     for (const entry of list) {

@@ -21,7 +21,7 @@ const viewTabs = (seat: SeatView): { id: WorkTab; label: string }[] =>
     : [{ id: "terminal", label: "Terminal" }, { id: "changes", label: "Changes" }, { id: "browser", label: "Browser" }];
 
 /** The items of the seat's "..." menu: Swap agent and Stop seat. The orchestrator has none (it is managed from its own window) and a helper is stopped from its tab. */
-export function seatMenuItems(seat: SeatView, crew: Crew): ActionItem[] {
+function seatMenuItems(seat: SeatView, crew: Crew): ActionItem[] {
   if (seat.isOrchestrator || seat.isHelper || seat.agentInfo) return [];
   const name = seat.label;
   const busy = crew.busy ? "Another seat action is running" : null;

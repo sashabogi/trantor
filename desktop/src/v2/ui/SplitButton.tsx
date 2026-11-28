@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Popover } from "../shell/Popover";
 
-export type SplitItem = {
+type SplitItem = {
   label: string;
   onSelect: () => void;
   /** disables the item and says why */

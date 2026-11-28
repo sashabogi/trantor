@@ -7,10 +7,10 @@ import { seatLabel } from "../../ui/identity";
 
 export type BoardCard = Card;
 
-export const FLOW = ["todo", "doing", "testing", "done"] as const;
+const FLOW = ["todo", "doing", "testing", "done"] as const;
 export const EXCEPTION_LANES = ["failed", "blocked", "stale"] as const;
 export type ExceptionLane = (typeof EXCEPTION_LANES)[number];
-export const DAY_MS = 864e5;
+const DAY_MS = 864e5;
 
 const NEXT = { todo: "doing", doing: "testing", testing: "done" } as const satisfies Record<string, string>;
 export const nextOf = (status: string): string | undefined => dictGet(NEXT, status);
@@ -82,7 +82,7 @@ export const NO_FILTERS: Filters = { query: "", seats: [], needsYou: false, dril
 export const isFiltering = (f: Filters): boolean => f.query.trim() !== "" || f.seats.length > 0 || f.needsYou || f.drillOwed;
 
 /** What waits on the operator: a testing card nobody is driving, or anything failed or blocked. */
-export function needsYou(c: Card, presence: Map<string, PresenceState>): boolean {
+function needsYou(c: Card, presence: Map<string, PresenceState>): boolean {
   return (c.status === "testing" && !isBusy(c, presence)) || c.status === "failed" || c.status === "blocked";
 }
 

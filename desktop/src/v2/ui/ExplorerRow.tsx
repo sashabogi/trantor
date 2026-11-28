@@ -8,7 +8,7 @@ import { TONE_VAR, countsLabel, decorationTitle, folderTitle, type Decoration, t
 
 export type RowMark = { deco: Decoration | null; folder?: FolderMark; plus?: number | null; minus?: number | null };
 
-export function rowTitle(entry: FileEntry, m: RowMark): string {
+function rowTitle(entry: FileEntry, m: RowMark): string {
   if (entry.dir) return m.folder ? `${entry.path} — ${folderTitle(m.folder.count)}` : entry.path;
   const parts = [m.deco ? decorationTitle(m.deco) : "", countsLabel(m.plus, m.minus)].filter(Boolean);
   return parts.length ? `${entry.path} — ${parts.join(" · ")}` : entry.path;

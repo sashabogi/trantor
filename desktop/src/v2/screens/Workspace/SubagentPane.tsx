@@ -6,8 +6,8 @@ import { applyBackfill, emptyChat, type Backfill, type ChatState, type Turn } fr
 import { Transcript } from "../../chat/Transcript";
 import type { SeatView } from "./seatModel";
 
-export const RUNNING_POLL_MS = 2_000;
-export const IDLE_POLL_MS = 15_000;
+const RUNNING_POLL_MS = 2_000;
+const IDLE_POLL_MS = 15_000;
 
 /** Tails the agent's transcript from the last line seen; the poll slows once the agent is done. */
 function useAgentChat(project: string, id: string, running: boolean): ChatState {
@@ -36,7 +36,7 @@ function useAgentChat(project: string, id: string, running: boolean): ChatState 
 }
 
 /** The first line of the agent's last spoken message: what it reported when it finished. */
-export function finalLine(turns: Turn[]): string {
+function finalLine(turns: Turn[]): string {
   for (const t of [...turns].reverse()) {
     if (t.role !== "assistant") continue;
     const text = [...t.blocks].reverse().find(b => b.kind === "text" && b.text.trim())?.text.trim();

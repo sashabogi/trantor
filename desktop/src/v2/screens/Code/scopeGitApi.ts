@@ -11,9 +11,9 @@ export type GitScopeArg = string | null;
 /** #14300: an agent or helper worktree is a scope named `wt:<absolute path>`; Rust only resolves paths git lists. */
 export const WORKTREE_SCOPE_PREFIX = "wt:";
 export const isWorktreeScope = (scope: GitScopeArg): boolean => !!scope && scope.startsWith(WORKTREE_SCOPE_PREFIX);
-export const WORKTREE_REFUSAL = "Agent worktrees are read-only here; the agent changes its own worktree";
+const WORKTREE_REFUSAL = "Agent worktrees are read-only here; the agent changes its own worktree";
 
-export function scopeArgs(agent: GitScopeArg): { agent: string } | { scope: "project" } {
+function scopeArgs(agent: GitScopeArg): { agent: string } | { scope: "project" } {
   return agent ? { agent } : { scope: "project" };
 }
 
@@ -179,9 +179,9 @@ export async function scopeStashChange(project: string, agent: GitScopeArg, refe
 }
 
 /** The one reason the main checkout gives when the mode does not offer a mutation. */
-export const CHECKOUT_REFUSAL = "On the main checkout, pushing and discarding go through the orchestrator";
+const CHECKOUT_REFUSAL = "On the main checkout, pushing and discarding go through the orchestrator";
 
-export const HISTORY_REFUSAL = "On the main checkout, changing a commit goes through the orchestrator. Developer mode allows it.";
+const HISTORY_REFUSAL = "On the main checkout, changing a commit goes through the orchestrator. Developer mode allows it.";
 
 /** Amend and undo rewrite a commit, so they follow the same mode rule as push and discard. */
 export function historyMutationRefusal(agent: GitScopeArg, mode: Mode = readMode()): string | null {

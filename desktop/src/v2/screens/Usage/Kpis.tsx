@@ -4,7 +4,7 @@ import type { AgentStat, DailyBar, EconPick } from "./model";
 
 export type Kpi = { key: string; label: string; value: string; sub: string; spark: number[] | null; warn?: boolean };
 
-export function Sparkline({ values }: { values: number[] }) {
+function Sparkline({ values }: { values: number[] }) {
   const w = 96, h = 24;
   const max = Math.max(...values, 1);
   const step = values.length > 1 ? w / (values.length - 1) : 0;

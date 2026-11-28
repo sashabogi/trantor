@@ -22,7 +22,7 @@ const QUOTE_MAX_DEPTH = 6;
 
 /** Split one text run into inline tokens. An unclosed marker renders as text, since streaming is
  *  often mid-token. SAFETY: only text, code, strong, em and http(s) links can come out. */
-export function inline(text: string, depth = 0): InlineNode[] {
+function inline(text: string, depth = 0): InlineNode[] {
   if (depth >= INLINE_MAX_DEPTH) return [{ t: "text", s: text }];
   const out: InlineNode[] = [];
   let i = 0;
@@ -259,7 +259,7 @@ function parseNested(lines: string[], start: number, parentIndent: number): Curs
   return { blocks, next: i };
 }
 
-export function parseBlocks(text: string): MdBlock[] {
+function parseBlocks(text: string): MdBlock[] {
   return parseAt(text.replace(/\r/g, "").split("\n"), 0).blocks;
 }
 
@@ -267,7 +267,7 @@ export function parseBlocks(text: string): MdBlock[] {
 const NUMERIC = /^[-+]?[$€£]?[\d,]+(?:\.\d+)?%?$/;
 
 // a column whose every cell fits this many characters is a label column: it never wraps
-export const SHORT_CELL = 18;
+const SHORT_CELL = 18;
 
 function Table({ block }: { block: Extract<MdBlock, { kind: "table" }> }) {
   const numeric = block.head.map((_, c) => block.rows.length > 0 && block.rows.every(r => NUMERIC.test(r[c] ?? "")));

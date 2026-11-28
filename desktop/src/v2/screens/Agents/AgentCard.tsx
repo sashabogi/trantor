@@ -20,7 +20,7 @@ const STOP_TITLE = "Its work stays on its branch";
 
 const STATE_COLOR = { working: "var(--v2-accent)", "needs-you": "var(--v2-warn)", ready: "var(--v2-ok)", offline: "var(--v2-muted)" } as const;
 
-export type DutyControls = { busy: boolean; start: () => void; stop: () => void };
+type DutyControls = { busy: boolean; start: () => void; stop: () => void };
 
 export type AgentCardProps = {
   client: HubClient;

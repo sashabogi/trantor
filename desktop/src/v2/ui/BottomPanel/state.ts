@@ -8,9 +8,8 @@ export const HEIGHT_KEY = "trantor.v2.bottomPanel.height";
 export const ACTIVE_TAB_KEY = "trantor.v2.bottomPanel.activeTab";
 export const MAXIMISED_KEY = "trantor.v2.bottomPanel.maximised";
 export const MIN_HEIGHT = 120;
-export const DEFAULT_HEIGHT = 240;
-export const MAX_FRACTION = 0.7;
-export const KEY_STEP = 16;
+const DEFAULT_HEIGHT = 240;
+const MAX_FRACTION = 0.7;
 
 export const BOTTOM_PANEL_EVENT = "v2-bottom-panel";
 export type BottomPanelAction = "toggle" | "show-terminal";

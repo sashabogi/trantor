@@ -2,14 +2,14 @@
 // The watcher (#5474) emits `chat-rows` batches keyed by `after`, the line offset already folded
 // in; a mismatch means a missed batch, so we refetch via `orchestrator_chat` and trust its `total`.
 /** One AskUserQuestion option, straight off the tool's own `input.questions[].options[]`. */
-export type AskOption = { label: string; description: string };
+type AskOption = { label: string; description: string };
 /** One AskUserQuestion question. `ask` on a Block carries an array because the tool CAN ask
  *  several at once, though a single question is the common case. */
 export type AskQuestion = { header: string; question: string; multiSelect: boolean; options: AskOption[] };
 /** What a tool call is, classified by the backend from the tool name and, for Bash, the command (#14327). */
 export type ToolKind = "explore" | "edit" | "write" | "command" | "commit" | "todo" | "other";
 /** One changed line of an edit preview. */
-export type DiffLine = { op: "+" | "-"; text: string };
+type DiffLine = { op: "+" | "-"; text: string };
 /** Tool blocks may carry the backend's facts (#14327), all optional: `tool_kind`, `paths` (absolute
  *  against the row's cwd), and for edits and writes `added`/`removed` counts plus up to 8 `diff` lines. */
 export type Block = {
@@ -247,8 +247,7 @@ export function receiptFor(p: Pick<PendingSend, "text" | "at">, userTexts: strin
 /** An absolute image/document path as the composer splices it (spaces allowed — CleanShot names
  *  carry them), up to a known attachment extension. Shared by the receipt's gap-six judgment and
  *  the composer's auto-retry fence. */
-export const IMAGE_PATH_RE = /(?:\/|~\/)[^\n]*?\.(?:png|jpe?g|gif|webp|heic|pdf)/gi;
-export const hasImagePath = (s: string) => { IMAGE_PATH_RE.lastIndex = 0; return IMAGE_PATH_RE.test(s); };
+const IMAGE_PATH_RE = /(?:\/|~\/)[^\n]*?\.(?:png|jpe?g|gif|webp|heic|pdf)/gi;
 
 /** #5709: CC's attachment conversion drops an image when several paths ride one message inline.
  *  One path per line converts every image, so the composer normalizes at send time: each path
@@ -377,7 +376,7 @@ export function composerSlot(working: boolean, live: boolean, draft: string, bus
  *  disagree about when the window is filling up. */
 export const HANDOFF_WARN_FRAC = 0.90;
 /** After a "keep going", the re-offer waits for one more episode of growth, this much. */
-export const HANDOFF_REARM_STEP = 0.02;
+const HANDOFF_REARM_STEP = 0.02;
 
 /** The handoff banner's visibility rule (#5509 W1): show from the warning threshold; after a
  *  "keep going" stay hidden until frac grows another step, an episode not a timer, so a flat-frac

@@ -169,7 +169,7 @@ export function askLeadIn(suggestions: Suggestion[]): string | null {
 /** The row's lead-in when the first chip is Claude Code's own suggestion (#11649). */
 export const CC_LEAD_IN = "Claude Code suggests";
 
-export type ChipSource = "declared" | "claude-code" | "prose" | "none";
+type ChipSource = "declared" | "claude-code" | "prose" | "none";
 
 export type ChipSelection = { chips: Suggestion[]; source: ChipSource };
 

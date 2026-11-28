@@ -11,17 +11,17 @@ type ModeRead = { mode: string; prompt_showing: boolean };
 type ModeSwitch = { mode: string; seen: string[] };
 
 /** Claude Code's modes. Another harness plugs in its own catalog and always-offered set (#14018). */
-export const CLAUDE_MODES: readonly Choice[] = [
+const CLAUDE_MODES: readonly Choice[] = [
   { value: "default", label: "Agent", short: "Agent", icon: "hand", description: "Asks before edits and commands." },
   { value: "acceptEdits", label: "Agent, accept edits", short: "Accept edits", icon: "pencil", description: "Edits files without asking; still asks before commands." },
   { value: "plan", label: "Plan", short: "Plan", icon: "plan", description: "Reads and plans; changes nothing until you approve the plan." },
   { value: "auto", label: "Auto", short: "Auto", icon: "sparkles", description: "Claude Code decides what is safe to run; most actions go without a prompt." },
   { value: "bypassPermissions", label: "Bypass permissions", short: "Bypass", icon: "zap", tone: "warn", description: "Nothing asks: every edit and command runs." },
 ];
-export const CLAUDE_ALWAYS: readonly string[] = ["default", "acceptEdits", "plan"];
+const CLAUDE_ALWAYS: readonly string[] = ["default", "acceptEdits", "plan"];
 
 /** The rows to offer: the always-there modes plus any this session's cycle has actually shown. */
-export function modeChoicesFor(catalog: readonly Choice[], always: readonly string[], seen: ReadonlySet<string>): Choice[] {
+function modeChoicesFor(catalog: readonly Choice[], always: readonly string[], seen: ReadonlySet<string>): Choice[] {
   return catalog.filter(c => always.includes(c.value) || seen.has(c.value));
 }
 

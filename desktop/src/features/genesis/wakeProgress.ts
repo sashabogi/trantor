@@ -2,7 +2,6 @@
 // workspace/handoffProgress.ts for handoff chains (#6081). Rust marks the chain
 // (wake_in_progress, the mount-time truth) and emits wake-progress at every step, so the sidebar
 // row and chat header never read a woken session as idle. One invoke, one event, owned by genesis.rs.
-import { invoke } from "@tauri-apps/api/core";
 import { WAKE_PENDING_LINE, WAKE_SENT_LINE, type WakeRowState } from "./wakeRow";
 
 export const WAKE_PROGRESS_EVENT = "wake-progress";
@@ -14,13 +13,6 @@ export const WAKE_PROGRESS_EVENT = "wake-progress";
 export type WakePhase = "opened" | "waiting_idle" | "kickoff_sent" | "kickoff_landed" | "ended";
 
 export type WakeProgress = { project: string; phase: WakePhase; detail: string | null };
-
-/** The projects with a wake chain in flight right now. Queried on mount — an event alone would
- *  race a window opened mid-wake, so the mount-time truth comes from Rust state, and the event
- *  keeps it current afterwards. */
-export async function wakeInProgress(): Promise<string[]> {
-  return invoke<string[]>("wake_in_progress");
-}
 
 /** What the chat header says about the chain (#6201): the pending line during the gate and the
  *  send, then the outcome — the landed detail is the same operator-worded label the wake command

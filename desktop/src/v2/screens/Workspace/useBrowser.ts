@@ -11,7 +11,7 @@ import {
   type BrowserHistoryEntry, type BrowserPermission, type BrowserRect, type BrowserState, type BrowserStep,
 } from "./browserModel";
 
-export type BrowserCommands = {
+type BrowserCommands = {
   open: (rect: BrowserRect) => void;
   setRect: (rect: BrowserRect) => void;
   setVisible: (visible: boolean) => void;

@@ -7,7 +7,7 @@ import { ago } from "../../../shared/time";
 import type { Card, HubClient, Peer } from "../../../shared/api/client";
 import type { HoldItem, InboxItem, MessageItem, ProposalItem } from "./model";
 
-export const QUICK_ANSWERS = ["Go ahead", "No", "Hold off for now"] as const;
+const QUICK_ANSWERS = ["Go ahead", "No", "Hold off for now"] as const;
 
 type DetailProps = {
   client: HubClient;

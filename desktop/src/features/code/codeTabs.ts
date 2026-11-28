@@ -6,7 +6,7 @@ export type TabView = "code" | "changes" | "graph";
 
 /** The graph tab's path (#7954): not a file, one pinned tab per scope, never read from disk.
  *  The view is the editor, the live-editable diff vs HEAD, or the scope seen from above. */
-export const GRAPH_PATH = "@graph";
+const GRAPH_PATH = "@graph";
 
 export type CodeTab = {
   /** `${scope}:${path}` — scope is "project" or the seat name. The identity: the same path in
@@ -58,7 +58,7 @@ export function openInTabs(
   return { tabs: [...tabs, { key, scope, path, view, pinned: false, dirty: false }], activeKey: key };
 }
 
-export const isGraphTab = (tab: CodeTab): boolean => tab.view === "graph";
+const isGraphTab = (tab: CodeTab): boolean => tab.view === "graph";
 
 /** What the strip prints for a tab: the file's base name, or the word graph. */
 export function tabLabel(tab: CodeTab): string {
@@ -84,15 +84,6 @@ export function togglePin(tabs: CodeTab[], key: string): CodeTab[] {
 /** Set one tab's dirty dot. Nothing else moves. */
 export function markDirty(tabs: CodeTab[], key: string, dirty: boolean): CodeTab[] {
   return tabs.map(t => (t.key === key ? { ...t, dirty } : t));
-}
-
-/** Set or clear one tab's on-disk conflict flag. Nothing else moves. */
-export function markExternalMutation(
-  tabs: CodeTab[],
-  key: string,
-  externalMutation: "changed" | undefined,
-): CodeTab[] {
-  return tabs.map(t => (t.key === key ? { ...t, externalMutation } : t));
 }
 
 /** Close a tab; if it was active, activation moves to the nearest tab of the same scope. */

@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 
-export type ButtonVariant = "primary" | "ghost" | "quiet" | "danger";
+type ButtonVariant = "primary" | "ghost" | "quiet" | "danger";
 
 const VARIANT = {
   primary: "bg-[var(--v2-text)] text-[var(--v2-ink)] font-semibold border border-transparent hover:bg-[var(--v2-knob)]",

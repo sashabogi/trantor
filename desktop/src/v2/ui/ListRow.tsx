@@ -14,9 +14,9 @@ export const LIST_ROW_SURFACE = [
   "focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[var(--v2-accent)]",
 ].join(" ");
 
-export const ACTIONS_COLUMN = "invisible flex shrink-0 items-center gap-0.5 group-hover:visible group-focus-within:visible group-data-[selected=true]:visible";
+const ACTIONS_COLUMN = "invisible flex shrink-0 items-center gap-0.5 group-hover:visible group-focus-within:visible group-data-[selected=true]:visible";
 
-export type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "children"> & {
+type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "children"> & {
   "data-scope-row"?: string;
   "data-agent-row"?: string;
   "data-agent-file"?: string;
@@ -24,7 +24,7 @@ export type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" 
   "data-new"?: true;
 };
 
-export type RowShellProps = Omit<ComponentPropsWithoutRef<"div">, "className" | "children"> & {
+type RowShellProps = Omit<ComponentPropsWithoutRef<"div">, "className" | "children"> & {
   "data-change"?: string;
   "data-stash"?: string;
 };

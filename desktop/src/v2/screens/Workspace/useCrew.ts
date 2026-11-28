@@ -5,7 +5,7 @@ import { availableAgent, crewApi, startFailureReason, type CrewApi, type CrewCat
 import type { AgentStatus } from "../../../features/settings/agents/agentSettings";
 
 /** `quiet`: a muted line that stays until dismissed (no red, no auto-clear). */
-export type Notice = { text: string; failed: boolean; quiet?: boolean } | null;
+type Notice = { text: string; failed: boolean; quiet?: boolean } | null;
 
 export type Crew = {
   /** Agents that are installed, enabled and have quota: what Add seat and Swap can offer. */

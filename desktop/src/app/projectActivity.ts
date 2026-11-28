@@ -10,7 +10,7 @@ import { ago, ONLINE_MS } from "../shared/presence";
 /** working = a turn is executing right now · needs-you = it stopped and is waiting on the operator ·
  *  idle = something is here and nothing is executing · unknown = present, but nothing reports what
  *  it is doing. `unknown` exists so the row can decline to answer instead of inventing a status. */
-export type ActivityState = "working" | "needs-you" | "idle" | "unknown";
+type ActivityState = "working" | "needs-you" | "idle" | "unknown";
 
 export type ProjectActivity = {
   state: ActivityState;

@@ -1,5 +1,5 @@
 /** Loopback hubs need only the local service, regardless of port or IPv4 spelling. */
-export function isLoopbackHub(baseUrl: string): boolean {
+function isLoopbackHub(baseUrl: string): boolean {
   try {
     const host = new URL(baseUrl).hostname.toLowerCase();
     return host === "localhost" || host === "localhost." || host === "[::1]" || /^127\./.test(host);
