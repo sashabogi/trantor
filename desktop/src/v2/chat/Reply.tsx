@@ -3,7 +3,7 @@
 import { CopyButton } from "./bits";
 import { Markdown } from "./Markdown";
 
-export function ReplyActions({ text }: { text: string }) {
+function ReplyActions({ text }: { text: string }) {
   return (
     <div data-testid="reply-actions"
       className="absolute -bottom-3 right-0 z-[2] flex gap-0.5 rounded-md border border-[var(--v2-edge-2)] bg-[var(--v2-raised)] p-0.5 opacity-0 shadow-[var(--v2-shadow-menu)] transition-opacity duration-[var(--v2-dur-1)] ease-[var(--v2-ease)] focus-within:opacity-100 group-hover:opacity-100">

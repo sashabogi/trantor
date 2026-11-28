@@ -3,7 +3,7 @@ import { readFile, writePlain, type FileBody } from "../../../features/code/file
 import { draftBaseline, draftDrop, draftFlush, draftFor, draftHold, draftKeep, draftResume } from "./drafts";
 import { watchFiles } from "./fileWatch";
 
-export type DocLoad = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ok"; disk: string; truncated: boolean };
+type DocLoad = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ok"; disk: string; truncated: boolean };
 type DocState = { load: DocLoad; draft: string; conflict: FileBody | null; saveError: string | null; saving: boolean };
 export type FileDoc = DocState & {
   dirty: boolean;

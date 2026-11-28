@@ -1,6 +1,6 @@
 // Reading and resolving git's conflict markers in a file's text (#13988). Pure.
-export type TextChunk = { kind: "text"; text: string };
-export type ConflictChunk = { kind: "conflict"; ours: string; theirs: string; oursLabel: string; theirsLabel: string };
+type TextChunk = { kind: "text"; text: string };
+type ConflictChunk = { kind: "conflict"; ours: string; theirs: string; oursLabel: string; theirsLabel: string };
 export type Chunk = TextChunk | ConflictChunk;
 export type Choice = "ours" | "theirs" | "both";
 

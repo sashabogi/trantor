@@ -7,7 +7,7 @@ export type MarkRun = { kind: MarkKind; from: number; to: number };
 /** The table for the differing middle may hold at most this many cells; above it, no markers. */
 export const MAX_DIFF_CELLS = 4_000_000;
 
-export const splitLines = (text: string): string[] => text.split(/\r\n|\n/);
+const splitLines = (text: string): string[] => text.split(/\r\n|\n/);
 
 /** Returns null when the two sides differ too much to diff cheaply. */
 export function diffLines(oldText: string, newText: string): MarkRun[] | null {

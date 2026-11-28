@@ -3,9 +3,9 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export const SHELL_EXIT_EVENT = "term-shell-exit";
-export const SHELL_LABEL = "zsh";
+const SHELL_LABEL = "zsh";
 /** The exit event from shell_terminal.rs; the code is null when the pty could not report one. */
-export type ShellExit = { sub: number; code: number | null };
+type ShellExit = { sub: number; code: number | null };
 
 /** One xterm behind a narrow surface, so the store and its tests never touch xterm itself. */
 export type ShellSession = {
@@ -36,10 +36,10 @@ export type ShellDeps = {
 };
 
 /** `name` is what the list shows: the pty title when it reports one, else the "zsh N" fallback. */
-export type Shell = { sub: number; name: string; fallback: string; session: ShellSession; exited: { code: number | null } | null };
+type Shell = { sub: number; name: string; fallback: string; session: ShellSession; exited: { code: number | null } | null };
 
 /** "me@host:~/code/app" names the folder, "~" stays "~", any other title is the running command. */
-export function titleName(title: string): string {
+function titleName(title: string): string {
   const text = title.trim();
   const path = /^[^@\s]+@[^:\s]+:(.+)$/.exec(text)?.[1] ?? (/^[~/]/.test(text) ? text : null);
   if (path === null) return text;

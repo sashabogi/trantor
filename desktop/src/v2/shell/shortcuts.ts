@@ -22,7 +22,7 @@ export function matchesShortcut(event: KeyboardEvent, shortcut: string): boolean
   return keyMatches(event, chord.key);
 }
 
-export function isMac(): boolean {
+function isMac(): boolean {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
 

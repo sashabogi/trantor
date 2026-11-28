@@ -18,7 +18,7 @@ type Health = "ok" | "warn" | "bad";
 const DOT = { ok: "var(--v2-ok)", warn: "var(--v2-warn)", bad: "var(--v2-bad)" } as const satisfies Record<Health, string>;
 const DOT_LABEL = { ok: "on", warn: "running low", bad: "failed to read" } as const satisfies Record<Health, string>;
 
-export function providerHealth(e: BalanceEntry): Health {
+function providerHealth(e: BalanceEntry): Health {
   if (!e.ok) return "bad";
   return e.low ? "warn" : "ok";
 }

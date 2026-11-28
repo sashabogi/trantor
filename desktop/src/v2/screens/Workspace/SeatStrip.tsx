@@ -24,7 +24,7 @@ const LAYOUTS: readonly { value: Layout; title: string; icon: ReactNode }[] = [
 ];
 
 /** More tabs than this and the inactive labelled tabs (helpers, agents) shrink to a shared width; icon tabs never shrink. */
-export const CROWDED_TABS = 6;
+const CROWDED_TABS = 6;
 
 const TICK_MS = 30_000;
 const TAB_LABEL_CHARS = 28;
@@ -45,10 +45,10 @@ const shortLabel = (s: SeatView) => (s.agentInfo && s.label.length > TAB_LABEL_C
 
 /** #14365: "Preview seat states" walks every tab through the five states, staggered by tab so several
  *  show at once. Pictures only: no agent is touched. Three rounds, then it stops by itself. */
-export const PREVIEW_ORDER = ["working", "waiting", "needs", "ready", "idle"] as const satisfies readonly SeatState[];
-export const PREVIEW_STEP_MS = 3500;
-export const PREVIEW_STEPS = PREVIEW_ORDER.length * 3;
-export const previewState = (step: number, tabIndex: number): SeatState => PREVIEW_ORDER[(step + tabIndex) % PREVIEW_ORDER.length];
+const PREVIEW_ORDER = ["working", "waiting", "needs", "ready", "idle"] as const satisfies readonly SeatState[];
+const PREVIEW_STEP_MS = 3500;
+const PREVIEW_STEPS = PREVIEW_ORDER.length * 3;
+const previewState = (step: number, tabIndex: number): SeatState => PREVIEW_ORDER[(step + tabIndex) % PREVIEW_ORDER.length];
 
 type StatePreview = { step: number | null; start: () => void; stop: () => void };
 function usePreview(): StatePreview {

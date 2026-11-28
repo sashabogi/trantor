@@ -11,7 +11,7 @@ import { span, type QueueItem, type QueueKind } from "./model";
 const KIND_ICON = { hold: FileWarning, proposal: ShieldQuestion, message: MessageCircleQuestion, testing: GitPullRequest } as const satisfies Record<QueueKind, LucideIcon>;
 const KIND_LABEL = { hold: "Collision gate", proposal: "Proposal", message: "Question", testing: "Drill" } as const satisfies Record<QueueKind, string>;
 
-export function ItemMeta({ item }: { item: QueueItem }) {
+function ItemMeta({ item }: { item: QueueItem }) {
   return (
     <div className="mt-0.5 flex items-center gap-1.5 text-v2-body text-[var(--v2-muted)]">
       <ProjectTile name={item.project || "?"} size={16} />

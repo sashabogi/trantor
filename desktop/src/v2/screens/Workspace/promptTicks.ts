@@ -80,5 +80,5 @@ export function workedText(ms: number): string {
 }
 
 /** A tick's width by its distance from the pointer: 24px under it, 20 and 17 beside, 14 beyond (#14250). */
-export const TICK_WIDTHS = [24, 20, 17, 14] as const;
+const TICK_WIDTHS = [24, 20, 17, 14] as const;
 export const tickWidth = (distance: number): number => TICK_WIDTHS[Math.min(Math.abs(distance), TICK_WIDTHS.length - 1)];

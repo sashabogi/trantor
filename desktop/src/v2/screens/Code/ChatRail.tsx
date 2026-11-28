@@ -28,8 +28,8 @@ export function pickTarget(peers: Peer[] | null, project: string, want: string |
   return mine.find(p => isOrchestrator(p, machineId)) ?? null;
 }
 
-export const RUNNING_POLL_MS = 2_000;
-export const IDLE_POLL_MS = 15_000;
+const RUNNING_POLL_MS = 2_000;
+const IDLE_POLL_MS = 15_000;
 /** The rail is narrow: it carries the conversation's tail, not its whole history. */
 const LAST_TURNS = 40;
 

@@ -26,7 +26,7 @@ function subscribeHidden(cb: () => void) {
 }
 
 /** True while the window is hidden: the astronaut pauses its animations then. */
-export function useDocumentHidden(): boolean {
+function useDocumentHidden(): boolean {
   return useSyncExternalStore(subscribeHidden, () => document.hidden, () => false);
 }
 

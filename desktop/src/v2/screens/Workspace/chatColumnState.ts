@@ -5,17 +5,16 @@ import { readMode } from "../../shell/shellMode";
 export const WIDTH_KEY = "trantor.v2.workspace.chatWidth";
 export const OPEN_KEY = "trantor.v2.workspace.chatOpen";
 export const MIN_WIDTH = 320;
-export const DEFAULT_WIDTH = 400;
+const DEFAULT_WIDTH = 400;
 export const RAIL_WIDTH = 44;
-export const KEY_STEP = 16;
-export const MAX_FRACTION = 0.6;
+const MAX_FRACTION = 0.6;
 
 export const FILES_WIDTH_KEY = "trantor.v2.workspace.filesWidth";
 export const FILES_OPEN_KEY = "trantor.v2.workspace.filesOpen";
 export const FILES_MIN_WIDTH = 180;
-export const FILES_DEFAULT_WIDTH = 260;
+const FILES_DEFAULT_WIDTH = 260;
 export const FILES_RAIL_WIDTH = 40;
-export const FILES_MAX_FRACTION = 0.4;
+const FILES_MAX_FRACTION = 0.4;
 
 /** What one side column persists and how far it may stretch. */
 export type ColumnConfig = {
@@ -30,8 +29,6 @@ export const maxFor = (cfg: ColumnConfig, workspace: number): number => Math.max
 // #13987 drill: the workspace is the flex parent; happy-dom and first paint report 0, so fall back to the window.
 export const workspaceWidth = (ref: RefObject<HTMLElement | null>): number =>
   ref.current?.getBoundingClientRect().width || window.innerWidth;
-export const clampFor = (cfg: ColumnConfig, w: number, workspace: number): number =>
-  Math.min(maxFor(cfg, workspace), Math.max(cfg.min, Math.round(w)));
 
 export const CHAT_COLUMN: ColumnConfig = {
   widthKey: WIDTH_KEY, openKey: OPEN_KEY, min: MIN_WIDTH, fallbackWidth: DEFAULT_WIDTH, maxFraction: MAX_FRACTION, defaultOpen: () => true,
@@ -41,9 +38,6 @@ export const FILES_COLUMN: ColumnConfig = {
   widthKey: FILES_WIDTH_KEY, openKey: FILES_OPEN_KEY, min: FILES_MIN_WIDTH, fallbackWidth: FILES_DEFAULT_WIDTH, maxFraction: FILES_MAX_FRACTION,
   defaultOpen: () => readMode() === "developer",
 };
-
-export const maxWidthFor = (workspace: number): number => maxFor(CHAT_COLUMN, workspace);
-export const clampWidth = (w: number, workspace: number): number => clampFor(CHAT_COLUMN, w, workspace);
 
 function readWidth(cfg: ColumnConfig): number {
   try {
@@ -63,7 +57,7 @@ function write(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the choice lasts the session */ }
 }
 
-export function useColumn(cfg: ColumnConfig) {
+function useColumn(cfg: ColumnConfig) {
   const [width, setWidthState] = useState(() => readWidth(cfg));
   const [open, setOpenState] = useState(() => readOpen(cfg));
   const setWidth = useCallback((w: number) => setWidthState(w), []);

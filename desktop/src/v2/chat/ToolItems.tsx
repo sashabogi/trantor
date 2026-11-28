@@ -26,7 +26,7 @@ function Glyph({ icon: Icon, tone = "muted", pulse = false }: { icon: LucideIcon
 }
 
 /** "820ms", "14.2s", "6m 05s". */
-export function duration(ms: number): string {
+function duration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const s = Math.round(ms / 1000);
@@ -74,7 +74,7 @@ function ToolDetail({ call }: { call: Call }) {
 }
 
 /** One call: a verb and what it acted on; running pulses, failed shows its output at once. */
-export function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
+function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = toggled ?? opensItself;
   const toggle = () => setToggled(!open);
@@ -105,7 +105,7 @@ export function ToolRow({ call, open: opensItself }: { call: Call; open: boolean
 }
 
 /** An edit or write that landed: the file, what it added and removed, and the changed lines. */
-export function EditCard({ call }: { call: Call }) {
+function EditCard({ call }: { call: Call }) {
   const { openDiff, locate, project } = useLinks();
   const { block } = call;
   const path = block.paths?.[0] ?? block.path ?? "";
@@ -171,7 +171,7 @@ function Collapsible({ calls, text, running, trail, children }: { calls: Call[];
   );
 }
 
-export function GroupRow({ calls, text, running }: { calls: Call[]; text: string; running: boolean }) {
+function GroupRow({ calls, text, running }: { calls: Call[]; text: string; running: boolean }) {
   return (
     <Collapsible calls={calls} text={text} running={running}>
       {calls.map((c, i) => <CallItem key={i} call={c} open={false} />)}
@@ -180,7 +180,7 @@ export function GroupRow({ calls, text, running }: { calls: Call[]; text: string
 }
 
 /** A finished turn's work, folded above its reply into one row. */
-export function FoldRow({ calls, text, items }: { calls: Call[]; text: string; items: Item[] }) {
+function FoldRow({ calls, text, items }: { calls: Call[]; text: string; items: Item[] }) {
   return (
     <Collapsible calls={calls} text={text} running={false} trail>
       {items.map((it, i) => <ItemView key={i} item={it} />)}
@@ -189,7 +189,7 @@ export function FoldRow({ calls, text, items }: { calls: Call[]; text: string; i
 }
 
 /** Reasoning the model wrote, quiet and closed until asked. */
-export function ThinkingRow({ text }: { text: string }) {
+function ThinkingRow({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div>

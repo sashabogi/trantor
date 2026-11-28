@@ -51,7 +51,7 @@ export function hostPeer(peers: Peer[], project: string, machineId?: string): Pe
 
 const WORDS = { working: "working", "needs-you": "needs you", ready: "ready", offline: "offline" } as const satisfies Record<Presence, string>;
 
-export function presenceOf(t: PaneTarget, holds: FileHold[]): Presence {
+function presenceOf(t: PaneTarget, holds: FileHold[]): Presence {
   if (!t.online) return "offline";
   if (holds.some(h => h.session === t.session)) return "needs-you";
   const a = hubActivity(t.status);
@@ -93,9 +93,9 @@ export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: Her
 }
 
 /** #14265: a finished sub-agent tab folds into the "+N finished" menu this long after its last row. */
-export const FINISHED_COLLAPSE_MS = 10 * 60 * 1000;
+const FINISHED_COLLAPSE_MS = 10 * 60 * 1000;
 
-export const isFinishedAgent = (s: SeatView): boolean => s.agentInfo?.state === "done";
+const isFinishedAgent = (s: SeatView): boolean => s.agentInfo?.state === "done";
 
 /** Finished long enough to fold away; the selected one stays a tab so opening it from the menu shows it. */
 export const isCollapsedAgent = (s: SeatView, now: number, selectedKey?: string): boolean =>
@@ -103,8 +103,6 @@ export const isCollapsedAgent = (s: SeatView, now: number, selectedKey?: string)
 
 /** Split and Grid tiles: every live seat, with sub-agents only while they run. */
 export const tileSeats = (seats: SeatView[]): SeatView[] => liveSeats(seats).filter(s => !isFinishedAgent(s));
-
-export const liveCrewSeats = (seats: SeatView[]) => liveSeats(seats).filter(s => !s.isHelper && !s.agentInfo && !s.isOrchestrator);
 export const liveSeats = (seats: SeatView[]) => seats.filter(s => s.presence !== "offline");
 export const offlineSeats = (seats: SeatView[]) => seats.filter(s => s.presence === "offline");
 

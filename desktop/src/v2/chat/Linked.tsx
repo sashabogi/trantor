@@ -5,7 +5,7 @@ import { tokenize, type Link, type Segment } from "../../shared/linkify";
 import { useLinks } from "./LinkContext";
 
 /** The hover text of a link: what a click will do. */
-export function linkTitle(link: Link): string {
+function linkTitle(link: Link): string {
   if (link.kind === "url") return link.href;
   if (link.kind === "card") return `Open card #${link.href}`;
   if (link.kind === "commit") return `Open commit ${link.href.slice(0, 7)}`;
@@ -25,7 +25,7 @@ export function LinkAnchor({ link, children, className = "" }: { link: Link; chi
 }
 
 /** The text's segments with every pending link resolved or dropped back to text. */
-export function useSegments(text: string): Segment[] {
+function useSegments(text: string): Segment[] {
   const { resolver } = useLinks();
   const first = useMemo(() => tokenize(text), [text]);
   const [confirmed, setConfirmed] = useState<{ from: Segment[]; to: Segment[] } | null>(null);

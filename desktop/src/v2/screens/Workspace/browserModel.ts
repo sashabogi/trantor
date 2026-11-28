@@ -2,7 +2,7 @@
 // Field names are the contract's wire names (snake_case), so the tab and the Rust core never translate.
 export type BrowserRect = { x: number; y: number; w: number; h: number };
 
-export type BrowserDriver = { session: string; label: string; action: string; since: number };
+type BrowserDriver = { session: string; label: string; action: string; since: number };
 
 export type BrowserState = {
   project: string;
@@ -86,8 +86,8 @@ export const DEVICE_PRESETS: readonly BrowserDevice[] = [
   { name: "Desktop", w: 1920, h: 1080, mobile: false },
 ];
 
-export const ZOOM_MIN = 0.3;
-export const ZOOM_MAX = 3;
+const ZOOM_MIN = 0.3;
+const ZOOM_MAX = 3;
 const ZOOM_STEP = 0.1;
 
 /** browser_zoom clamps server-side; the menu clamps the same way so the row never shows a lie. */

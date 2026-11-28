@@ -17,7 +17,7 @@ import { FileHistoryControl } from "./HistoryView";
 
 const NO_SEATS: AskSeat[] = [];
 
-export type Reveal = { line: number; column?: number; nonce: number };
+type Reveal = { line: number; column?: number; nonce: number };
 
 function revealAt(ed: MonacoEditor.IStandaloneCodeEditor, r: Reveal) {
   ed.revealLineInCenter(r.line);
