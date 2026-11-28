@@ -44,7 +44,6 @@ pub trait Backend: Send + Sync {
     fn put_back(&self, project: &str, rect: Rect) -> BrowserResult<Option<Rect>>;
     /// Closes one page; the frame comes back when it was the last page and a pop-out window went with it.
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>>;
-    fn close(&self, project: &str) -> BrowserResult<Option<Rect>>;
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()>;
     fn find(&self, project: &str, page: &str, text: &str, backwards: bool) -> BrowserResult<bool>;
     fn find_clear(&self, project: &str, page: &str) -> BrowserResult<()>;
@@ -1002,22 +1001,6 @@ impl BrowserCore {
         });
         self.apply_layout(project)?;
         self.apply_visibility(project);
-        Ok(())
-    }
-
-    pub fn close(&self, project: &str) -> BrowserResult<()> {
-        lock(&self.hosts).end_visit(project);
-        if self.peek(project, |p| p.pages.iter().any(|r| !r.restored)).unwrap_or(false) {
-            if let Some(frame) = self.backend.close(project)? {
-                lock(&self.frames).set(project, frame);
-            }
-        }
-        self.update(project, |p| {
-            p.pages.clear();
-            p.active.clear();
-            p.state.popped_out = false;
-            p.visible = false;
-        });
         Ok(())
     }
 

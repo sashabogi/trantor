@@ -102,10 +102,6 @@ impl Backend for Fake {
         lock(&self.pages).retain(|(p, g)| !(p == project && g == page));
         Ok(None)
     }
-    fn close(&self, project: &str) -> BrowserResult<Option<Rect>> {
-        lock(&self.pages).retain(|(p, _)| p != project);
-        Ok(None)
-    }
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()> {
         self.log(format!("zoom {project} {page} {zoom:.3}"));
         Ok(())
@@ -566,16 +562,6 @@ fn pop_out_and_put_back_flip_the_flag_and_remember_the_frame() {
     }
     assert!(!r.core.state("p").popped_out);
     assert!(r.fake.calls().iter().any(|c| c == "put_back p 800"));
-}
-
-#[test]
-fn close_clears_the_page_but_keeps_take_over() {
-    let r = rig_at("http://localhost:3000/");
-    r.core.take_over("p");
-    r.core.close("p").expect("close");
-    let st = r.core.state("p");
-    assert_eq!((st.url.as_str(), st.held_by_user), ("", true));
-    assert!(!r.fake.exists("p"));
 }
 
 #[cfg(unix)]
@@ -1212,10 +1198,6 @@ fn closing_the_last_page_clears_the_saved_list() {
     r.core.close_page("p", "pg1").expect("close a");
     assert_eq!(saved(&dir, "p"), SavedPages::default());
     assert!(rig_on(&dir).core.state("p").pages.is_empty());
-    // closing the whole browser clears it too
-    r.core.create_page("p", Some("http://localhost:3000/c"), false, true).expect("c");
-    r.core.close("p").expect("close");
-    assert!(saved(&dir, "p").pages.is_empty());
 }
 
 // ---- real popups (#14517) -----------------------------------------------------------------

@@ -570,18 +570,6 @@ impl Backend for MacBackend {
         Ok(frame)
     }
 
-    fn close(&self, project: &str) -> BrowserResult<Option<Rect>> {
-        let Some(pp) = lock(&self.projects).remove(project) else { return Ok(None) };
-        let frame = pp.popout.as_ref().and_then(frame_of);
-        for p in pp.pages {
-            let _ = p.webview.close();
-        }
-        if let Some(win) = pp.popout {
-            let _ = win.destroy();
-        }
-        Ok(frame)
-    }
-
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()> {
         self.webview(project, page)?.set_zoom(zoom).map_err(tauri_err)
     }

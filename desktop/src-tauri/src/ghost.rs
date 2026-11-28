@@ -77,60 +77,6 @@ pub fn pick_provider(env_file: &HashMap<String, String>) -> Option<Provider> {
     })
 }
 
-/// The FIM-style user prompt: what is before the cursor, what is after, and the file path for
-/// context. The model is told to emit ONLY the missing middle.
-pub fn build_prompt(prefix: &str, suffix: &str, path: &str) -> String {
-    format!(
-        "You are an inline code-completion model in an editor.\n\
-         Complete the code exactly where the cursor is. Do NOT repeat the prefix or the suffix.\n\
-         Return ONLY the code that fills the gap — no commentary, no markdown fences.\n\n\
-         FILE: {path}\n\n\
-         <code before the cursor>\n{prefix}\n</code before the cursor>\n\n\
-         <code after the cursor>\n{suffix}\n</code after the cursor>\n\n\
-         Completion:"
-    )
-}
-
-/// The OpenAI-compatible chat request body for one ghost. Kept small and deterministic.
-pub fn build_request_body(provider: &Provider, prefix: &str, suffix: &str, path: &str) -> Value {
-    let mut body = json!({
-        "model": provider.model,
-        "messages": [{ "role": "user", "content": build_prompt(prefix, suffix, path) }],
-        "max_tokens": MAX_TOKENS,
-        "stop": STOP_BLANK_LINE,
-        "temperature": 0,
-        "stream": false,
-    });
-    if provider.thinking_off {
-        body["enable_thinking"] = Value::Bool(false);
-    }
-    body
-}
-
-/// Pull `choices[0].message.content` out of a chat-completions response.
-pub fn parse_completion(raw: &str) -> Result<String, String> {
-    let v: Value = serde_json::from_str(raw).map_err(|e| format!("ghost: bad json: {e}"))?;
-    let content = v
-        .get("choices")
-        .and_then(|c| c.as_array())
-        .and_then(|c| c.first())
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_str())
-        .ok_or_else(|| "ghost: no completion in response".to_string())?;
-    Ok(content.trim().to_string())
-}
-
-fn trace(ms: u128, model: &str, chars: usize) {
-    let dir = crate::desktop_bus_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app-trace.log")) {
-        use std::io::Write;
-        let _ = writeln!(f, "{ts} ghost: ms={ms} model={model} chars={chars}");
-    }
-}
-
 /// ~/.agent-bus/.env, empty map when unreadable (the pick then falls through to process env).
 fn read_env_file() -> HashMap<String, String> {
     let raw = std::fs::read_to_string(crate::desktop_bus_dir().join(".env")).unwrap_or_default();
@@ -466,41 +412,6 @@ mod tests {
         assert!(ev["reason"].as_str().unwrap().contains("QWEN_API_KEY"));
     }
 
-    #[test]
-    fn request_body_shapes_the_chat_call() {
-        let p = Provider {
-            base: QWEN_BASE, model: QWEN_MODEL, key: "k".into(), thinking_off: true,
-        };
-        let body = build_request_body(&p, "fn a() {", "}", "src/a.ts");
-        assert_eq!(body["model"], "qwen3.8-flash");
-        assert_eq!(body["max_tokens"], 32);
-        assert_eq!(body["enable_thinking"], false);
-        assert_eq!(body["stop"], json!(["\n\n"]));
-        let content = body["messages"][0]["content"].as_str().unwrap();
-        assert!(content.contains("fn a() {"));   // prefix present
-        assert!(content.contains("}"));
-        assert!(content.contains("src/a.ts"));
-        assert!(content.contains("Do NOT repeat the prefix or the suffix"));
-    }
-
-    #[test]
-    fn deepseek_body_omits_the_qwen_thinking_flag() {
-        let p = Provider {
-            base: DEEPSEEK_BASE, model: DEEPSEEK_MODEL, key: "k".into(), thinking_off: false,
-        };
-        let body = build_request_body(&p, "x", "y", "f.ts");
-        assert_eq!(body["model"], "deepseek-v4-flash");
-        assert!(body.get("enable_thinking").is_none());
-    }
-
-    #[test]
-    fn parse_completion_reads_the_first_choice() {
-        let raw = r#"{"choices":[{"message":{"content":"\n  const ok = true;\n\n"}}]}"#;
-        assert_eq!(parse_completion(raw).unwrap(), "const ok = true;");
-        assert!(parse_completion("{}").is_err());
-        assert!(parse_completion("not json").is_err());
-    }
-
     // ── #6160 streaming shapes ────────────────────────────────────────────────────────────────
 
     #[test]
@@ -606,105 +517,6 @@ mod tests {
     fn percentile(sorted: &[u128], p: f64) -> u128 {
         let idx = ((sorted.len() as f64 - 1.0) * p).round() as usize;
         sorted[idx.min(sorted.len().saturating_sub(1))]
-    }
-
-    #[test]
-    #[ignore]
-    fn ghost_latency_matrix() {
-        // tokio is a dependency without the `macros` feature, so the runtime is hand-rolled.
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        rt.block_on(async {
-            let env_file = read_env_file();
-            // Every provider whose key is present, best first (the production order): qwen, then
-            // the deepseek fallback — the matrix runs for EACH, so one invocation compares them.
-            let mut providers: Vec<Provider> = Vec::new();
-            if let Some(key) = env_value(&env_file, "QWEN_API_KEY") {
-                providers.push(Provider { base: QWEN_BASE, model: QWEN_MODEL, key, thinking_off: true });
-            }
-            if let Some(key) = env_value(&env_file, "DEEPSEEK_API_KEY") {
-                providers.push(Provider { base: DEEPSEEK_BASE, model: DEEPSEEK_MODEL, key, thinking_off: false });
-            }
-            if providers.is_empty() {
-                eprintln!("probe: no QWEN_API_KEY or DEEPSEEK_API_KEY in ~/.agent-bus/.env — nothing to measure");
-                return;
-            }
-            for provider in &providers {
-            eprintln!("probe: model={} base={}", provider.model, provider.base);
-            let cases: [(&str, u64, String); 4] = [
-                ("mt32 ctx30", 32, probe_prefix(30)),
-                ("mt32 ctx60", 32, probe_prefix(60)),
-                ("mt64 ctx30", 64, probe_prefix(30)),
-                ("mt64 ctx60", 64, probe_prefix(60)),
-            ];
-            for (name, max_tokens, prefix) in &cases {
-                let mut latencies: Vec<u128> = Vec::with_capacity(RUNS);
-                let mut errors = 0usize;
-                let mut first_lines: Vec<String> = Vec::new();
-                for _ in 0..RUNS {
-                    // The production body, then the one knob this case turns.
-                    let mut body = build_request_body(&provider, prefix, PROBE_SUFFIX, "src/features/code/documents.ts");
-                    body["max_tokens"] = json!(*max_tokens);
-                    let t0 = Instant::now();
-                    // Same per-request client as ghost_complete; a longer timeout only so a slow
-                    // call is RECORDED, not censored at 2 s.
-                    let outcome = async {
-                        let client = reqwest::Client::builder()
-                            .timeout(Duration::from_secs(15))
-                            .build()
-                            .map_err(|e| format!("client: {e}"))?;
-                        let res = client
-                            .post(format!("{}/chat/completions", provider.base.trim_end_matches('/')))
-                            .bearer_auth(&provider.key)
-                            .header("content-type", "application/json")
-                            .body(body.to_string())
-                            .send()
-                            .await
-                            .map_err(|e| format!("send: {e}"))?;
-                        let status = res.status();
-                        let text = res.text().await.map_err(|e| format!("body: {e}"))?;
-                        if !status.is_success() {
-                            return Err(format!("http {status}: {}", text.chars().take(120).collect::<String>()));
-                        }
-                        parse_completion(&text)
-                    }
-                    .await;
-                    match outcome {
-                        Ok(completion) => {
-                            latencies.push(t0.elapsed().as_millis());
-                            let first = completion.lines().next().unwrap_or("").chars().take(70).collect::<String>();
-                            if first_lines.len() < 3 {
-                                first_lines.push(first);
-                            }
-                        }
-                        Err(e) => {
-                            errors += 1;
-                            eprintln!("probe[{name}] error: {e}");
-                        }
-                    }
-                }
-                latencies.sort_unstable();
-                if latencies.is_empty() {
-                    eprintln!("probe[{name}] ALL {errors} calls failed");
-                    continue;
-                }
-                eprintln!(
-                    "probe[{name}] n={} errors={} p50={}ms p95={}ms min={}ms max={}ms",
-                    latencies.len(),
-                    errors,
-                    percentile(&latencies, 0.50),
-                    percentile(&latencies, 0.95),
-                    latencies[0],
-                    latencies[latencies.len() - 1],
-                );
-                for (i, line) in first_lines.iter().enumerate() {
-                    eprintln!("probe[{name}] sample{i}: {line}");
-                }
-            }
-            }
-        });
     }
 
     // ── #6160 streaming probe: p50 time-to-first-line under 600ms is the acceptance item. Same

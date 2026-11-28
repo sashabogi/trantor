@@ -45,9 +45,6 @@ impl Backend for StubBackend {
     fn close_page(&self, _: &str, _: &str) -> BrowserResult<Option<Rect>> {
         no()
     }
-    fn close(&self, _: &str) -> BrowserResult<Option<Rect>> {
-        no()
-    }
     fn set_zoom(&self, _: &str, _: &str, _: f64) -> BrowserResult<()> {
         no()
     }
