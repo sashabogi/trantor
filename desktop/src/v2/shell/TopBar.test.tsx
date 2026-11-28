@@ -14,7 +14,7 @@ const PROJECTS = ["alpha", "Beta-Store", "gamma", "betamax"];
 
 function mount() {
   act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" onMode={vi.fn()}
-    onSearch={vi.fn()} needsYou={0} me="me" onNavigate={vi.fn()} onStartProject={vi.fn()} onBackToClassic={vi.fn()} />));
+    onSearch={vi.fn()} needsYou={0} me="me" onNavigate={vi.fn()} onStartProject={vi.fn()} />));
   act(() => { host.querySelector<HTMLButtonElement>('button[title="Switch project"]')!.click(); });
 }
 const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Find a project"]')!;

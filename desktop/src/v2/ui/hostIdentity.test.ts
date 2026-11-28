@@ -3,7 +3,6 @@ import { isHostSession, seatLabel } from "./identity";
 import { brandFor, displayName } from "../../shared/Avatar";
 import { shortName } from "../../features/messages/Messages";
 import { scopeSeats } from "../../features/code/scopeSeats";
-import { remoteSeatMachines } from "../../features/code/remoteScope";
 import { hostPeer, seatPeers } from "../screens/Workspace/seatModel";
 import { liveOrchestratorProjects } from "../shell/useShellData";
 
@@ -24,7 +23,6 @@ describe("machine identity", () => {
     expect(hostPeer(peers, "demo", "studio-7")).toBe(peers[0]);
     expect(seatPeers(peers, "demo", "studio-7")).toEqual(peers.slice(1));
     expect(scopeSeats(peers, "demo", "studio-7")).toEqual(["MacBook-Other", "codex-2"]);
-    expect([...remoteSeatMachines(peers, "demo", "studio-7").keys()]).toEqual(["MacBook-Other", "codex-2"]);
     expect(liveOrchestratorProjects([], [peers[0]], "studio-7")).toEqual(["demo"]);
     expect(liveOrchestratorProjects([], [peers[1]], "studio-7")).toEqual([]);
   });

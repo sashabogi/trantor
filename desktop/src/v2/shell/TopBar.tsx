@@ -29,7 +29,6 @@ export type TopBarProps = {
   me: string;
   onNavigate: Navigate;
   onStartProject: () => void;
-  onBackToClassic: () => void;
   notice?: ReactNode;
 };
 
@@ -86,7 +85,7 @@ function ProjectSwitcher({ projects, project, onProject, onStartProject }: Pick<
   );
 }
 
-function AccountMenu({ me, onNavigate, onBackToClassic }: Pick<TopBarProps, "me" | "onNavigate" | "onBackToClassic">) {
+function AccountMenu({ me, onNavigate }: Pick<TopBarProps, "me" | "onNavigate">) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -97,7 +96,6 @@ function AccountMenu({ me, onNavigate, onBackToClassic }: Pick<TopBarProps, "me"
       <Popover open={open} onClose={() => setOpen(false)} label="Account" align="right">
         <div className="px-2 py-1.5 text-v2-body text-[var(--v2-muted)]">Signed as <span className="text-[var(--v2-text)]">{me || "unknown"}</span></div>
         <MenuItem onSelect={() => { setOpen(false); onNavigate("settings"); }}>Settings</MenuItem>
-        <MenuItem onSelect={onBackToClassic} title="Switch back to the classic app">Back to classic</MenuItem>
       </Popover>
     </div>
   );
@@ -122,7 +120,7 @@ export function TopBar(p: TopBarProps) {
           variant="outline" size={32} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
           <Bell size={15} aria-hidden />
         </IconButton>
-        <AccountMenu me={p.me} onNavigate={p.onNavigate} onBackToClassic={p.onBackToClassic} />
+        <AccountMenu me={p.me} onNavigate={p.onNavigate} />
       </div>
     </header>
   );

@@ -51,7 +51,7 @@ describe("Settings search reaches rows", () => {
 
   it("General shows every row with no query, and Notifications narrows to the background toggle", async () => {
     await act(async () => { root.render(<GeneralPage />); });
-    expect(titles().join("|")).toMatch(/Open code in.*Updates.*Onboarding.*Back to classic/);
+    expect(titles().join("|")).toMatch(/Open code in.*Updates.*Onboarding/);
     await act(async () => { root.render(<NotificationsPage query="background" />); });
     expect(host.querySelectorAll('[role="switch"]').length).toBe(1);
     expect(host.querySelector('[role="switch"]')?.getAttribute("aria-label")).toBe("Only when Trantor is in the background");

@@ -8,7 +8,6 @@ import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { Toggle } from "../../ui/Toggle";
-import { backToClassic } from "../../toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { keptRows } from "./sections";
 
@@ -115,24 +114,14 @@ function OnboardingRow() {
   );
 }
 
-/** #13984 drill: the operator found no way back; the account menu was the only door, so Settings has one too. */
-export function BackToClassicRow({ onBack = backToClassic }: { onBack?: () => void }) {
-  return (
-    <Row title="Back to classic" body="Switch this app back to the classic interface. Your projects and settings stay as they are.">
-      <Button onClick={onBack}>Back to classic</Button>
-    </Row>
-  );
-}
-
 const GENERAL_WORDS = {
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
   editor: "open code in editor app vs code cursor zed finder repos",
   update: "updates check now release version install",
   onboarding: "onboarding show again walk through providers identity",
-  classic: "back to classic switch interface trantor 2.0",
 } as const;
 
-export function GeneralPage({ onBackToClassic, query = "" }: { onBackToClassic?: () => void; query?: string }) {
+export function GeneralPage({ query = "" }: { query?: string }) {
   const keep = keptRows(query, "General", GENERAL_WORDS);
   return (
     <Section title="General" sub="App behaviour on this machine." flush>
@@ -140,7 +129,6 @@ export function GeneralPage({ onBackToClassic, query = "" }: { onBackToClassic?:
       {keep.has("editor") && <OpenCodeIn />}
       {keep.has("update") && <UpdateRow />}
       {keep.has("onboarding") && <OnboardingRow />}
-      {keep.has("classic") && <BackToClassicRow onBack={onBackToClassic} />}
     </Section>
   );
 }

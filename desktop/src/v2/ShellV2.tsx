@@ -7,7 +7,6 @@ import { shouldShowOnboarding, type OnboardingState } from "../features/onboardi
 import { useLocalHub } from "./shell/useLocalHub";
 import "./theme.css";
 import { Palette, type PaletteScope } from "../features/search/Palette";
-import { backToClassic } from "./toggle";
 import { openBoardCard } from "./shell/boardIntent";
 import { isLensScreen, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
 import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
@@ -179,7 +178,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       <TopBar projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
         mode={mode} onMode={onMode}
         onSearch={() => setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" })}
-        needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject} onBackToClassic={backToClassic}
+        needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />} />
       <TrantorCliBanner />
       <AgentCliBanner />

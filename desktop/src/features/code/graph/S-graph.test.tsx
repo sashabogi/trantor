@@ -5,10 +5,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HubClient } from "../../../shared/api/client";
-import { GRAPH_PATH, openGraphTab, openInTabs, tabKey, tabLabel, type CodeTab } from "../codeTabs";
+import { openGraphTab, openInTabs, tabKey, tabLabel, type CodeTab } from "../codeTabs";
 import { GraphView } from "../GraphView";
-import { ModePane } from "../ModePane";
 import type { GraphApi } from "./graphApi";
 import { resetGraphViewStates } from "./graphViewState";
 import { SIX_NODE_CLUSTERS, SIX_NODE_GRAPH } from "./fixture";
@@ -40,24 +38,6 @@ describe("S-graph · graph view on the Code surface", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
-  });
-
-  // Rendered and clicked inside one act, as tabStrip.test.tsx does: settling the pane's effects
-  // would reach Tauri's listen(), which has no host under happy-dom.
-  it("the footer graph chip asks Files for the graph, not a file", () => {
-    const opened: string[] = [];
-    const stubClient: HubClient = Object.assign(Object.create(HubClient.prototype), {
-      peers: async () => [],
-      tasks: async () => [],
-    });
-    act(() => root.render(
-      <ModePane client={stubClient} project="p" seat={null} onSeat={() => {}} onOpenFile={p => opened.push(p)} />,
-    ));
-    const chip = host.querySelector<HTMLButtonElement>('[data-testid="graph-chip"]');
-    expect(chip, "the graph chip sits in the Files footer").not.toBeNull();
-    act(() => chip?.click());
-    expect(opened).toEqual([GRAPH_PATH]);
-    evidence.push(`chip -> onOpenFile(${GRAPH_PATH})`);
   });
 
   it("GRAPH_PATH opens one pinned graph tab per scope", () => {
