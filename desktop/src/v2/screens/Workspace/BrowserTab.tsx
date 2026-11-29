@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 // The Browser tab: the project's shared page host — address bar, the line that says who is driving,
 // and the placeholder the native webview covers (#14489 contract, #14505). Wave 2 (#14516) adds the
 // page strip (D), the Inspector and Devices buttons, the More menu, the find bar, the device bar and
@@ -17,6 +18,9 @@ import { BrowserMoreMenu } from "./BrowserMoreMenu";
 import { BrowserPageStrip } from "./BrowserPageStrip";
 import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { useBrowser } from "./useBrowser";
+
+/** #14549: what the tab asked the native page to do, in the app log (one line per change). */
+const traceBrowser = (line: string): void => { void invoke("app_log", { line: `browser tab ${line}` }).catch(() => {}); };
 
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
@@ -60,7 +64,9 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
     if (!read || !el || state.popped_out) return;
     if (!openedRef.current) {
       openedRef.current = true;
-      commands.open(rectOf(el));
+      const r = rectOf(el);
+      traceBrowser(`open rect=${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)}x${Math.round(r.h)} url=${state.url ?? "none"}`);
+      commands.open(r);
     }
     // The native page does not move with the DOM: a banner or the seat strip shifting the region
     // without resizing it left the page covering the address bar. Check every frame, send on change.
@@ -82,9 +88,11 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
   // The native page is an OS view above this markup, so it shows only while a page is open in the
   // tab; the unmount cleanup hides it whenever the tab or the Workspace stops showing the browser.
   useEffect(() => {
-    commands.setVisible(state.url !== null && !state.popped_out);
+    const show = state.url !== null && !state.popped_out;
+    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} read=${read}`);
+    commands.setVisible(show);
     return () => commands.setVisible(false);
-  }, [commands, state.url, state.popped_out]);
+  }, [commands, state.url, state.popped_out]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // The Browser tab's own chords (#14516): they live only while this tab is mounted, so another
   // tab's terminal never sees them. Emulation letterboxing keeps the whole region as the rect.

@@ -827,6 +827,13 @@ impl BrowserCore {
                 })
                 .collect()
         };
+        // #14549: a page that never appears was invisible in the logs. Only real show/hide changes are
+        // written, so this stays quiet while nothing changes.
+        if !plan.is_empty() {
+            let why = self.peek(project, |p| format!("active={} visible={} popped={} pages={:?}", p.active, p.visible, p.state.popped_out,
+                p.pages.iter().map(|r| (r.st.id.clone(), r.restored, r.st.url.is_empty())).collect::<Vec<_>>()));
+            let _ = crate::changes::app_log(format!("browser vis {project}: {plan:?} {}", why.unwrap_or_default()));
+        }
         for (id, want) in plan {
             let _ = self.backend.set_visible(project, &id, want);
         }
@@ -926,6 +933,9 @@ impl BrowserCore {
     }
 
     pub fn set_visible(&self, project: &str, visible: bool) -> BrowserResult<()> {
+        if self.peek(project, |p| p.visible != visible).unwrap_or(true) {
+            let _ = crate::changes::app_log(format!("browser vis {project}: tab asks visible={visible}"));
+        }
         self.update_quiet(project, |p| p.visible = visible);
         self.apply_visibility(project);
         Ok(())
