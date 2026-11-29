@@ -19,8 +19,10 @@ let serial = 0;
 let texts: string[];
 let verdicts: Array<(d: PromptVerdict) => void>;
 let sends: InvokeArgs[];
+let rowListener: ((payload: string) => void) | null;
+let paneSuffix: string;
 const meta = { model: "claude-opus-5-5", version: "", branch: "", context: { tokens: null, window: 0, frac: null } };
-function reply(cmd: string, args?: InvokeArgs): unknown {
+function reply(cmd: string, args?: InvokeArgs) {
   if (cmd === "pane_send") { sends.push(args ?? {}); return new Promise<PromptVerdict>(resolve => verdicts.push(resolve)); }
   if (cmd === "orchestrator_chat") return JSON.stringify([texts.map(text => ({ role: "user", blocks: [{ kind: "text", text }] })), [], texts.length, meta, texts]);
   if (cmd === "orchestrator_status") return "idle";
@@ -34,13 +36,21 @@ const deps: ChatDeps = {
     // SAFETY: reply supplies the fixtures for the named IPC commands above.
     return await reply(cmd, args) as T;
   },
-  listen: async () => () => {},
-  orchestratorOf: async project => ({ project, agent: "orch", surface: `pane-${project}`, kind: "orch" }),
+  listen: async <T,>(event: string, callback: (ev: { payload: T }) => void) => {
+    if (event !== "chat-rows") return () => {};
+    const listener = (payload: string) => {
+      // SAFETY: Chat registers chat-rows as a JSON string event.
+      callback({ payload: payload as T });
+    };
+    rowListener = listener;
+    return () => { if (rowListener === listener) rowListener = null; };
+  },
+  orchestratorOf: async project => ({ project, agent: "orch", surface: `pane-${project}${paneSuffix}`, kind: "orch" }),
   answerAtSession: async () => {}, Composer: ComposerAdapter, TerminalPane: () => null,
 };
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
-  project = `echo-${++serial}`; texts = []; verdicts = []; sends = []; draftSlots.reset();
+  project = `echo-${++serial}`; paneSuffix = ""; rowListener = null; texts = []; verdicts = []; sends = []; draftSlots.reset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   mockIPC(reply);
 });
@@ -67,7 +77,9 @@ it("shows a submitted row before herdr answers, then replaces it with its contai
   await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
   expect(rows()).toEqual(["run the drill"]);
   texts = ["prefix run the drill suffix"];
-  await remount();
+  await act(async () => rowListener?.(JSON.stringify({ project, sessionId: "s1", after: 0, total: 1,
+    turns: [{ role: "user", blocks: [{ kind: "text", text: texts[0] }] }], results: [], meta, receiptTexts: texts })));
+
   expect(rows()).toEqual(texts);
 });
 it("clears an image echo when its source record arrives", async () => {
@@ -94,4 +106,44 @@ it("keeps quick sends in order across tab remounts and hides them in another pro
   expect(conversation()?.textContent).toContain("sent, not yet picked up");
   await mount("another-project"); expect(rows()).toEqual([]);
   await remount(); expect(rows()).toEqual(["first", "second"]);
+});
+
+it("does not use one receipt for two identical quick sends", async () => {
+  await mount(); await submit("again"); await submit("again");
+  texts = ["again"];
+  await remount();
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(1);
+  texts = ["again", "again"];
+  await remount();
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(0);
+});
+it("ignores old identical text and applies the bang receipt rule", async () => {
+  texts = ["run again"];
+  await mount(); await submit("!run again");
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(1);
+  texts = ["run again", "<bash-input>run again</bash-input>"];
+  await remount();
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(0);
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(0);
+});
+
+it("keeps an old pane's echo out of the replacement pane", async () => {
+  await mount(); await submit("old pane message");
+  paneSuffix = "-replacement";
+  await remount(); expect(rows()).toEqual([]);
+  paneSuffix = "";
+  await remount(); expect(rows()).toEqual(["old pane message"]);
+});
+it("a new draft survives the previous send's late verdict", async () => {
+  await mount(); await submit("first message");
+  const box = host.querySelector("textarea");
+  if (!box) throw new Error("missing composer");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, "still writing");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
+  expect(box.value).toBe("still writing");
+  expect(rows()).toEqual(["first message"]);
 });

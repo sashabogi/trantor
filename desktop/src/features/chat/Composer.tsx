@@ -10,10 +10,10 @@ import { searchFiles } from "../code/fileApi";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { addChips, formatBytes, makeChip, removeChip, serializeForSend, type AttachmentChip } from "./attachments";
-import { canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, nextChipId, scheduleSave, type ComposerDraft } from "./composerDraft";
+import { useLocalEchoes, dismissEcho, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, nextChipId, scheduleSave, type ComposerDraft } from "./composerDraft";
 import { clampComposerPx, growComposerPx, loadComposerHeight, maxComposerPx, minComposerPx, saveComposerHeight } from "./composerHeight";
 import { FONT_STEPS, type FontStep } from "./prefs";
-import { gaugeLabel, gaugeTone, gaugeUnknownWindow, composerSlot, normalizeAttachments, receiptFor, type ContextGauge, type OpenQuestion, type PendingSend, type PromptVerdict } from "./streaming";
+import { gaugeLabel, gaugeTone, gaugeUnknownWindow, composerSlot, normalizeAttachments, type ContextGauge, type OpenQuestion, type PromptVerdict } from "./streaming";
 import { projectSessions, takeoverAction, type ProjectSessions } from "./takeover";
 import { TakeoverStrip } from "./TakeoverStrip";
 
@@ -30,6 +30,7 @@ type LongRunState = {
   label: string;
 };
 
+import { UserMessage } from "../../v2/chat/UserMessage";
 import { brandFor } from "../../shared/Avatar";
 import { modelLabel } from "./modelLabel";
 
@@ -320,8 +321,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   model: string;
   modelSource: Provenance;
   working: boolean;
-  /** The transcript's user turns (#13913): display only — they clear a "sent, not yet picked
-   *  up" chip when its echo renders. Delivery truth is herdr's own answer, never a row here. */
+  /** Transcript user turns at submit: existing rows cannot acknowledge this new send. */
   userTexts: string[];
   /** The context window as the transcript reports it (#5508) — the gauge beside the dials. */
   context: ContextGauge;
@@ -394,7 +394,6 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   }, []);
   const [effort, setEffortValue] = useState("");
   const [effortSource, setEffortSource] = useState<Provenance>("unknown");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [longRun, setLongRun] = useState<LongRunState>({
     known: false,
@@ -651,63 +650,10 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
     }).catch(err => setError(`pasted image failed: ${err instanceof Error ? err.message : String(err)}`));
   };
 
-  // #13913: delivery truth is herdr's own answer, not the transcript. Delivered records
-  // nothing; a timed-out wait rides a "sent, not yet picked up" chip until the transcript
-  // shows the turn; anything else is a failure with herdr's words verbatim and a MANUAL
-  // retry — a missing transcript row proves nothing and never re-sends anything.
-  const [pendings, setPendings] = useState<PendingSend[]>([]);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!pendings.some(p => p.project === project)) return;
-    const t = setInterval(() => { onSent(); setTick(n => n + 1); }, 2000);
-    return () => clearInterval(t);
-  }, [pendings, project, onSent]);
-  const ownPendings = pendings.filter(p => p.project === project);
-  // The transcript's only remaining job: clear a "sent" chip once its echo renders.
-  useEffect(() => {
-    setPendings(ps => {
-      const kept = ps.filter(p => p.project !== project || receiptFor(p, userTexts, Date.now()) !== "delivered");
-      return kept.length === ps.length ? ps : kept;
-    });
-  }, [project, userTexts, tick]);  // eslint-disable-line react-hooks/exhaustive-deps
-
-  const explain = (p: PendingSend) =>
-    p.outcome === "sent"
-      ? `sent, not yet picked up — “${p.text}”`
-      : p.error
-        ? `not delivered: ${p.error} — “${p.text}”`
-        : `not delivered — “${p.text}”`;
-
-  // One send, one verdict: herdr's answer becomes the pending's own state, in the project and
-  // on the pane it was sent to (#6250).
-  const dispatch = (text: string, to: string, project: string) => {
-    void line(text, to).then(d => {
-      if (d.outcome === "delivered") { setError(null); onSent(); return; }
-      setPendings(ps => [...ps, {
-        text, at: Date.now(), project, target: to,
-        outcome: d.outcome === "sent" ? "sent" : "failed",
-        error: d.error,
-      }]);
-      onSent();
-    });
-  };
-
   const sendText = (raw: string): boolean => {
-    // Multi-image sends are rewritten to one-path-per-line BEFORE delivery (#5709) — CC's
-    // converter drops an image when several paths ride one message inline.
     const text = normalizeAttachments(raw.trim());
     if (!text || !target) return false;
-    setBusy(true);
-    // The verdict can be seconds out (herdr's bounded pickup wait), so busy gates the button.
-    line(text).finally(() => setBusy(false)).then(d => {
-      if (d.outcome === "delivered") { setError(null); onSent(); return; }
-      setPendings(ps => [...ps, {
-        text, at: Date.now(), project, target,
-        outcome: d.outcome === "sent" ? "sent" : "failed",
-        error: d.error,
-      }]);
-      onSent();
-    });
+    void sendEcho(text, project, target, userTexts, () => line(text)).then(onSent);
     return true;
   };
 
@@ -727,19 +673,11 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestion]);
 
-  // A retry is a fresh send to the pending's own pane and project (#6250) — the operator's
-  // click, never an automatic resend: herdr already sent the text once, and only a human
-  // decides to type it again.
-  const retry = (p: PendingSend) => {
-    setPendings(ps => ps.filter(x => x !== p));
-    dispatch(p.text, p.target, p.project);
-  };
-
   // Interrupting is a KEY, not a message. Escape is what stops a turn in the harness.
   const stop = () => { if (target) invoke("pane_keys", { target, keys: "Escape" }).catch(e => setError(String(e))); };
 
   // the slot rule lives in streaming.ts; chips are payload, so an image-only draft can be sent
-  const slot = composerSlot(working, live, draft, busy, chips.length);
+  const slot = composerSlot(working, live, draft, false, chips.length);
 
   // A slash command is typed as a person would, then marked dispatched until the transcript echoes it.
   // #11657: the pick is PER PROJECT (CC writes /model to the user file), so it lands in this
@@ -777,19 +715,6 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
           ))}
         </div>
       )}
-      {ownPendings.map((p, i) => (
-        <div key={`${p.at}-${i}`} className={`mb-1 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] ${p.outcome === "sent" ? "border-tr-edge bg-tr-panel/60" : "border-tr-fail/40 bg-tr-fail/10"}`}>
-          <span className={`min-w-0 flex-1 truncate ${p.outcome === "sent" ? "text-tr-muted" : "text-tr-fail"}`}>
-            {explain(p)}
-          </span>
-          {p.outcome === "failed" && (
-            <>
-              <button type="button" onClick={() => retry(p)} className="shrink-0 text-tr-text hover:underline">retry</button>
-              <button type="button" onClick={() => setPendings(ps => ps.filter(x => x !== p))} className="shrink-0 text-tr-muted hover:underline">dismiss</button>
-            </>
-          )}
-        </div>
-      ))}
       {/* The locked state's one action (#5495): the biggest control explains itself by naming
           what it would take to unlock — start, continue, reopen — instead of sitting grey. */}
       {!live && action && (
@@ -838,7 +763,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
           }}
           placeholder={live ? "Message the orchestrator…  (⇧⏎ for a new line)" : liveWhy}
-          disabled={!live || busy}
+          disabled={!live}
           style={{ height: `${heightPx}px` }}
           className="w-full resize-none overflow-y-auto bg-transparent p-2.5 pr-12 text-[12.5px] leading-relaxed outline-none focus-visible:outline-none focus:outline-none placeholder:text-tr-muted disabled:opacity-50"
         />
@@ -929,4 +854,30 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
       {error && <div className="tr-mono mt-1 text-[11px] text-tr-fail">{error}</div>}
     </div>
   );
+}
+
+export function EchoConversation({ project, target, userTexts, v2 = false, onSent, send = (text, target) => invoke<PromptVerdict>("pane_send", { target, text }) }: {
+  project: string; target: string | null; userTexts: string[]; v2?: boolean; onSent?: () => void;
+  send?: (text: string, target: string) => Promise<PromptVerdict>;
+}) {
+  const echoes = useLocalEchoes(project, target, userTexts);
+  return <>
+        {echoes.map(echo => (
+          <div key={echo.id} className={v2 ? "flex flex-col gap-1" : "mb-3"} data-local-echo={echo.id}>
+            {v2 ? <UserMessage text={echo.text} prompt={{ id: `echo-${echo.id}`, ts: echo.at }} /> : (
+              <><div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">you</div><div data-prompt-id={`echo-${echo.id}`} className="whitespace-pre-wrap break-words rounded-lg bg-tr-panel px-3 py-2 text-[length:calc(12.5px*var(--chat-scale,1))] leading-relaxed">{echo.text}</div></>
+            )}
+            <div role="status" className={v2 ? "flex justify-end gap-2 text-v2-small text-[var(--v2-muted)]" : "flex gap-2 text-tr-muted"}>
+              <span>{echo.outcome === "failed" ? `not delivered: ${echo.error}` : echo.outcome === "sent" ? "sent, not yet picked up" : echo.outcome === "delivered" ? "sent" : "sending"}</span>
+              {echo.outcome === "failed" && <>
+                <button type="button" onClick={() => {
+                  void sendEcho(echo.text, echo.project, echo.target, userTexts,
+                    () => send(echo.text, echo.target), echo.id).then(onSent);
+                }}>retry</button>
+                <button type="button" onClick={() => dismissEcho(echo.id)}>dismiss</button>
+              </>}
+            </div>
+          </div>
+        ))}
+  </>;
 }

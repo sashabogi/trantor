@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
-import { canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
+import { sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
 import { normalizeAttachments, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
 import { parseAutonomy } from "./useWorkspaceData";
 import { useAttachments } from "../../ui/useAttachments";
@@ -54,16 +54,6 @@ export function isClaudeHosted(model: string | undefined): boolean {
 function modelChoiceOf(model: string): string | null {
   const m = model.toLowerCase();
   return MODEL_CHOICES.find(c => c.value !== "default" && m.includes(c.value))?.value ?? null;
-}
-
-type SendResult = { clear: boolean; note: string | null };
-
-/** The classic delivery rules: delivered clears quietly, a pickup timeout clears with a note, anything else keeps the words. */
-export function judge(d: PromptVerdict, blocked: string | null): SendResult {
-  if (d.outcome === "delivered") return { clear: true, note: null };
-  if (d.outcome === "sent") return { clear: true, note: "Sent, not yet picked up by the agent." };
-  if (blocked && d.outcome === "blocked") return { clear: false, note: `The agent is asking a question above. Answer it there: "${blocked}"` };
-  return { clear: false, note: `Not delivered: ${d.error ?? d.outcome}` };
 }
 
 function useHarness(project: string) {
@@ -134,7 +124,6 @@ export function ComposerAdapter(p: ClassicProps) {
   const mode = useAgentMode(p.target, p.working, featureRange(useAgentCliCompatibility(), "Mode menu"));
   const attachments = useAttachments();
   const fileSearch = useCallback((query: string) => searchFiles(p.project, query), [p.project]);
-  const blockedQuestion = p.blockedAsk?.questions[0]?.question ?? null;
   const disabledReason = !p.live ? p.liveWhy : !p.target ? "There is no pane to send to" : null;
   // Chips are born in the attachments hook (drop, paste, pick); the draft mirrors them so the slot
   // and the disk copy carry the whole draft. The ref skips the mount pass: a slot-restored draft's
@@ -181,18 +170,17 @@ export function ComposerAdapter(p: ClassicProps) {
     if (!canSendDraft(current, p.project)) { setNote("This draft belongs to another project — not sent"); return; }
     // #13984 drill: chips serialize at send and clear with the words, the classic order (serializeForSend, then normalize).
     const text = normalizeAttachments(attachments.serialize(raw).trim());
-    void line(text).then(d => {
-      const r = judge(d, blockedQuestion);
-      setNote(r.note);
-      if (r.clear) { setCurrent(c => emptyDraft(c.project)); attachments.clear(); }
-      p.onSent();
-      mode.read();
-    });
+    if (!text || !p.target || disabledReason) return;
+    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text)).then(() => { p.onSent(); mode.read(); });
+    setCurrent(emptyDraft(p.project));
+    attachments.clear();
+    setNote(null);
   };
-  // #13987 drill: Chat's suggestion pills did nothing in 2.0. A suggested reply IS a send, as in the classic composer.
   useEffect(() => {
-    if (!p.suggestion || disabledReason) return;
-    void line(p.suggestion).then(d => { setNote(judge(d, blockedQuestion).note); p.onSent(); });
+    if (!p.suggestion || !p.target || disabledReason) return;
+    const text = normalizeAttachments(p.suggestion.trim());
+    if (!text) return;
+    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text)).then(p.onSent);
     p.onSuggestionHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.suggestion]);

@@ -14,7 +14,7 @@ import { takeOpenIntent } from "../../shell/openIntent";
 import { WorkspaceScreen } from "./index";
 import { tabKey } from "./tabState";
 import type { BrowserState } from "./browserModel";
-import { ComposerAdapter, judge } from "./ComposerAdapter";
+import { ComposerAdapter } from "./ComposerAdapter";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
 import { gridColumns, takesSeatMessage, visibleSeats, type SeatView } from "./seatModel";
 
@@ -475,13 +475,6 @@ const seat = (key: string): SeatView => {
 };
 
 describe("pure model", () => {
-  it("judges herdr verdicts the way the classic composer does", () => {
-    expect(judge({ outcome: "delivered", error: null }, null)).toEqual({ clear: true, note: null });
-    expect(judge({ outcome: "sent", error: null }, null).clear).toBe(true);
-    expect(judge({ outcome: "stalled", error: "no pane" }, null)).toEqual({ clear: false, note: "Not delivered: no pane" });
-    expect(judge({ outcome: "blocked", error: null }, "Which file?").note).toContain("Which file?");
-  });
-
   it("gives the message box to crew seats and not to the orchestrator (#14254)", () => {
     expect(takesSeatMessage(seat("codex-8"))).toBe(true);
     expect(takesSeatMessage({ ...seat("orchestrator"), isOrchestrator: true })).toBe(false);
