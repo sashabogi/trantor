@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { draftSlots, nextChipId } from "./composerDraft";
 import { makeChip } from "./attachments";
-import { Composer, composerTakesDrop } from "./Composer";
+import { Composer, EchoConversation, composerTakesDrop } from "./Composer";
 import { clampComposerPx, maxComposerPx, minComposerPx } from "./composerHeight";
 import { LOST_AFTER_MS, type PromptVerdict } from "./streaming";
 
@@ -46,6 +46,7 @@ let root: Root;
 
 beforeEach(() => {
   installStore();
+  draftSlots.reset();
   host = document.createElement("div");
   document.body.appendChild(host);
   // SAFETY: the pane the composer measures against — happy-dom lays nothing out, so the host's
@@ -224,6 +225,8 @@ describe("a pending send keeps its own project and pane (#6250)", () => {
   // precisely why the pendings survived the switch and were re-judged against the new pane.
   const view = (project: string, target: string, userTexts: string[], working = false) => {
     act(() => root.render(
+      <>
+      <EchoConversation project={project} target={target} userTexts={userTexts} />
       <Composer
         project={project}
         target={target}
@@ -239,7 +242,7 @@ describe("a pending send keeps its own project and pane (#6250)", () => {
         onSent={() => {}}
         onLongRunChange={() => {}}
         onDispatch={() => {}}
-      />,
+      /></>,
     ));
   };
 

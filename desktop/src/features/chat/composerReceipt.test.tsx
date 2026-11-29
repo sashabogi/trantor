@@ -8,7 +8,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
-import { Composer } from "./Composer";
+import { Composer, EchoConversation } from "./Composer";
+import { draftSlots } from "./composerDraft";
 import { type PromptVerdict } from "./streaming";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know
@@ -47,6 +48,7 @@ let delivery: PromptVerdict = { outcome: "delivered", error: null };
 
 beforeEach(() => {
   installStore();
+  draftSlots.reset();
   host = document.createElement("div");
   document.body.appendChild(host);
   Object.defineProperty(host, "clientHeight", { value: 800, configurable: true });
@@ -75,6 +77,8 @@ afterEach(() => {
 describe("herdr's own answer is the delivery receipt (#13913)", () => {
   const view = (userTexts: string[], working = false) => {
     act(() => root.render(
+      <>
+      <EchoConversation project="alpha" target="pane-alpha" userTexts={userTexts} />
       <Composer
         project="alpha"
         target="pane-alpha"
@@ -90,7 +94,7 @@ describe("herdr's own answer is the delivery receipt (#13913)", () => {
         onSent={() => {}}
         onLongRunChange={() => {}}
         onDispatch={() => {}}
-      />,
+      /></>,
     ));
   };
 

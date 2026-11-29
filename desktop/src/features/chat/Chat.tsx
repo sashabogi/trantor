@@ -10,7 +10,8 @@ import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, Pa
 import { orchestratorOf, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
-import { Composer, type Provenance } from "./Composer";
+import { useLocalEchoes } from "./composerDraft";
+import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { MultiAskCard } from "./MultiAskCard";
@@ -445,6 +446,9 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const [target, setTarget] = useState<string | null>(() => history ? "history" : null);
+  const userTexts = chat.receiptTexts.length ? chat.receiptTexts
+    : chat.turns.filter(t => t.role === "user").map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n"));
+  const echoes = useLocalEchoes(project, history ? null : target, userTexts);
   const [error, setError] = useState<string | null>(null);
   // Reading comfort (#5522): the size the last drag left the panel at (null = the designed
   // default), the transcript's S/M/L step, and the terminal tray's fold (#5523) — all persisted
@@ -867,7 +871,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     spokenSeen.current = spoken;
     if (pinnedRef.current) foot.current?.scrollIntoView({ behavior: "smooth" });
     else if (chat.turns.length) { setUnseen(true); if (added) setUnseenCount(n => n + added); }
-  }, [chat.turns.length]);
+  }, [chat.turns.length, echoes.length]);
   // A different session or project starts at its foot.
   useEffect(() => { rePin(); }, [project, history, rePin]);
 
@@ -1289,14 +1293,17 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
         {/* The "session continued" divider is a TURN now (#5646): applySessionChanged keeps the
             predecessor thread and appends a divider item, so a second panel-level rule here would
             draw the same line twice. */}
-        {target && !chat.turns.length && !liveAskList.length && !chat.continued && !error && (
+        {target && !chat.turns.length && !echoes.length && !liveAskList.length && !chat.continued && !error && (
           <div className={`px-1 py-2 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed text-tr-muted ${v2 ? "mx-4 mt-2" : ""}`}>
             {history
               ? "Nothing renderable was written to this session transcript."
               : "Nothing said yet. Type below and it reaches the session exactly as if you had typed it in the terminal."}
           </div>
         )}
-        {v2 && <Transcript turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)} />}
+        {v2 && <Transcript turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)}>
+          {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 onSent={sync}
+            send={(text, target) => invokeFn("pane_send", { target, text })} />}
+        </Transcript>}
         {!v2 && grouped.map((t, i) =>
           // Bookkeeping, not speech (#5502): a /compact record or a harness caveat renders as a
           // centered quiet mono line with no speaker label — never a bubble, never "you".
@@ -1354,6 +1361,8 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             </div>
           ),
         )}
+        {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} onSent={sync}
+          send={(text, target) => invokeFn("pane_send", { target, text })} />}
         {liveAskList.map(ask => (
           <div key={askKey(ask)} className={`mb-3 ${v2 ? "px-4" : ""}`}>
             <div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">
@@ -1456,15 +1465,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
         model={dial.model}
         modelSource={dial.source}
         working={working}
-        userTexts={
-          // The RAW receipt channel (gap five): the record proves arrival, the display filters
-          // it — bash-input rows, /compact records and isMeta rows all vanish from turns yet
-          // all confirm a send. Display turns remain the fallback for an older backend that
-          // does not emit receiptTexts yet.
-          chat.receiptTexts.length
-            ? chat.receiptTexts
-            : chat.turns.filter(t => t.role === "user").map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n"))
-        }
+        userTexts={userTexts}
         context={chat.meta.context}
         fontStep={fontStep}
         onFontStep={pickFont}

@@ -2,6 +2,8 @@
 // in a slot per project, so a draft can never ride into another project and a send refuses it.
 // Durable like lensState.ts (#11597): config.json "composerDrafts", one row per project; chips are paths.
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { useEffect, useSyncExternalStore } from "react";
+import { receiptFor, type PromptVerdict } from "./streaming";
 import { makeChip, type AttachmentChip } from "./attachments";
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
@@ -31,7 +33,7 @@ export const draftSlots = {
   get: (project: string): ComposerDraft | undefined => slots.get(project),
   put: (draft: ComposerDraft): void => { slots.set(draft.project, draft); },
   /** Test seam: forget every slot, the way a fresh app launch starts. */
-  reset: (): void => { slots.clear(); pending.forEach(p => clearTimeout(p.timer)); pending.clear(); },
+  reset: (): void => { publishEchoes([]); slots.clear(); pending.forEach(p => clearTimeout(p.timer)); pending.clear(); },
 };
 
 /** The persisted shape of a draft: the project is the row key, a chip is its path and size. */
@@ -99,4 +101,64 @@ export function flushSaves(invokeFn: InvokeFn = invoke): void {
     void composerDraftApi.set(draft, invokeFn);
   }
   pending.clear();
+}
+
+// Session-local sends outlive a composer unmount; only transcript arrival retires them.
+type LocalEcho = { id: number; text: string; at: number; project: string; target: string;
+  outcome: "sending" | "delivered" | "sent" | "failed"; error?: string | null; before: string[]; ahead: number };
+let echoSeq = 0;
+let echoes: LocalEcho[] = [];
+const echoListeners = new Set<() => void>();
+const subscribeEchoes = (listener: () => void) => { echoListeners.add(listener); return () => { echoListeners.delete(listener); }; };
+const echoSnapshot = () => echoes;
+function publishEchoes(next: LocalEcho[]) {
+  echoes = next;
+  echoListeners.forEach(listener => listener());
+}
+export function dismissEcho(id: number) { publishEchoes(echoes.filter(e => e.id !== id)); }
+
+export function sendEcho(text: string, project: string, target: string, before: string[],
+  send: () => Promise<PromptVerdict>, retryId?: number): Promise<void> {
+  const ahead = echoes.filter(e => e.id !== retryId && e.project === project && e.target === target && e.text === text).length;
+  const echo: LocalEcho = { ahead, id: retryId ?? ++echoSeq, text, project, target, before: [...before], at: Date.now(), outcome: "sending" };
+  publishEchoes(retryId === undefined ? [...echoes, echo] : echoes.map(e => e.id === retryId ? echo : e));
+  return send().catch(error => ({ outcome: "failed", error: String(error) })).then(d => {
+    publishEchoes(echoes.map(e => e.id !== echo.id ? e : { ...e,
+      outcome: d?.outcome === "delivered" ? "delivered" : d?.outcome === "sent" ? "sent" : "failed",
+      error: d?.error ?? (d ? d.outcome : "the desktop did not answer"),
+    }));
+  });
+}
+
+function arrived(echo: LocalEcho, texts: string[]) {
+  // Ignore rows already present at submit, including a ring buffer's retained suffix.
+  let overlap = Math.min(echo.before.length, texts.length);
+  while (overlap > 0 && !echo.before.slice(-overlap).every((text, i) => text === texts[i])) overlap--;
+  const remaining = texts.slice(overlap);
+  const sent = echo.text.trim().replace(/^!/, "").trim();
+  for (let occurrence = 0; occurrence <= echo.ahead; occurrence++) {
+    if (receiptFor(echo, remaining, Date.now()) !== "delivered") return false;
+    // Each occurrence acknowledges one send, even when the operator sends identical words twice.
+    const whole = remaining.findIndex(t => t.includes(sent));
+    if (whole >= 0) { remaining[whole] = remaining[whole].replace(sent, ""); continue; }
+    for (const line of sent.split("\n").map(l => l.trim()).filter(Boolean)) {
+      const at = remaining.findIndex(t => t.includes(line));
+      if (at >= 0) remaining[at] = remaining[at].replace(line, "");
+      else if (line.startsWith("/") || line.startsWith("~/")) {
+        const image = remaining.findIndex(t => /\[Image #\d+\]/.test(t));
+        if (image >= 0) remaining[image] = remaining[image].replace(/\[Image #\d+\]/, "");
+      }
+    }
+  }
+  return true;
+}
+export function useLocalEchoes(project: string, target: string | null, texts: string[]) {
+  const snapshot = useSyncExternalStore(subscribeEchoes, echoSnapshot);
+  const own = snapshot.filter(e => e.project === project && e.target === target);
+  const received = own.filter(e => arrived(e, texts));
+  useEffect(() => {
+    if (received.length) publishEchoes(echoes.filter(e => !received.some(r => r.id === e.id)));
+  }, [snapshot, project, target, texts]);
+  // Filter in render so the real row and echo never coexist for a frame.
+  return own.filter(e => !received.includes(e));
 }
