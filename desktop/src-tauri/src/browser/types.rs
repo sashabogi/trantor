@@ -161,6 +161,9 @@ pub enum BackendEvent {
     /// level, the rest are set only when they changed since the last sample.
     Observed { url: Option<String>, title: Option<String>, loading: bool, can_back: Option<bool>, can_forward: Option<bool> },
     PopoutClosed,
+    /// #14561: the pop-out window's content size changed (sampled by the poller, since its
+    /// resize events stopped arriving); the core rescales a device preset to the new width.
+    PopoutResized { w: f64, h: f64 },
 }
 
 pub fn now_ms() -> u64 {

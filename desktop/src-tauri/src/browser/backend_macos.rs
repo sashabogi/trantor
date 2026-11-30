@@ -216,8 +216,22 @@ impl MacBackend {
                 fwd: bool,
             }
             let mut last: HashMap<(String, String), Last> = HashMap::new();
+            let mut popout_sizes: HashMap<String, (f64, f64)> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_millis(300));
+                // #14561: the pop-out window's size, read from the window itself each tick
+                let popouts: Vec<(String, Window<Wry>)> =
+                    lock(&projects).iter().filter_map(|(proj, pp)| pp.popout.clone().map(|w| (proj.clone(), w))).collect();
+                popout_sizes.retain(|k, _| popouts.iter().any(|(p, _)| p == k));
+                if let Some(sink) = lock(&sink).clone() {
+                    for (proj, win) in &popouts {
+                        let Some(size) = content_size(win) else { continue };
+                        if popout_sizes.get(proj) != Some(&size) {
+                            popout_sizes.insert(proj.clone(), size);
+                            sink(proj, "", BackendEvent::PopoutResized { w: size.0, h: size.1 });
+                        }
+                    }
+                }
                 let list: Vec<(String, String, Webview<Wry>)> = lock(&projects)
                     .iter()
                     .flat_map(|(proj, pp)| pp.pages.iter().map(|p| (proj.clone(), p.id.clone(), p.webview.clone())))
@@ -325,6 +339,34 @@ fn place(wv: &Webview<Wry>, adopted: bool, r: Rect) {
             web.setFrame(CGRect::new(CGPoint::new(r.x, ph - r.y - r.h), CGSize::new(r.w, r.h)));
         }
     });
+}
+
+/// #14561: in a pop-out window the page takes the window's content area (below the title bar)
+/// and stretches with it, so every resize, by hand or by code, keeps it full size without
+/// waiting for a resize event (they stopped arriving after the first). `stretch: false` puts the
+/// page back to hand placement before it returns to the main window.
+fn fit_to_window(wv: &Webview<Wry>, stretch: bool) {
+    let _ = wv.with_webview(move |pw| {
+        // SAFETY: as in `sample`; these closures run on the main thread.
+        let web: &WKWebView = unsafe { &*pw.inner().cast() };
+        if !stretch {
+            web.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
+            return;
+        }
+        if let Some(win) = web.window() {
+            web.setFrame(win.contentLayoutRect());
+            web.setAutoresizingMask(
+                objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+        }
+    });
+}
+
+/// The pop-out window's content size below the title bar, in points (#14561).
+fn content_size(win: &Window<Wry>) -> Option<(f64, f64)> {
+    let scale = win.scale_factor().ok()?;
+    let s = win.inner_size().ok()?.to_logical::<f64>(scale);
+    Some((s.width, s.height))
 }
 
 fn frame_of(win: &Window<Wry>) -> Option<Rect> {
@@ -504,30 +546,19 @@ impl Backend for MacBackend {
         let mut wb = WindowBuilder::new(&self.app, &label).title(format!("Browser - {project}")).inner_size(f.w, f.h);
         wb = if frame.is_some() { wb.position(f.x, f.y) } else { wb.center() };
         let win = wb.build().map_err(tauri_err)?;
-        let inset = title_inset(&win);
-        for (wv, adopted) in &webviews {
+        for (wv, _) in &webviews {
             wv.reparent(&win).map_err(tauri_err)?;
-            place(wv, *adopted, Rect { x: 0.0, y: inset, w: f.w, h: (f.h - inset).max(1.0) });
+            fit_to_window(wv, true);
         }
         let sink = lock(&self.sink).clone();
-        let (projects, w2, p) = (self.projects.clone(), win.clone(), project.to_string());
-        win.on_window_event(move |ev| match ev {
-            WindowEvent::Resized(size) => {
-                let scale = w2.scale_factor().unwrap_or(1.0);
-                let s = size.to_logical::<f64>(scale);
-                let r = Rect { x: 0.0, y: inset, w: s.width, h: (s.height - inset).max(1.0) };
-                let all: Vec<(Webview<Wry>, bool)> = lock(&projects).get(&p).map(|pp| pp.pages.iter().map(|x| (x.webview.clone(), x.adopted)).collect()).unwrap_or_default();
-                for (wv, adopted) in all {
-                    place(&wv, adopted, r);
-                }
-            }
-            WindowEvent::CloseRequested { api, .. } => {
+        let p = project.to_string();
+        win.on_window_event(move |ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
                 if let Some(s) = &sink {
                     s(&p, "", BackendEvent::PopoutClosed);
                 }
             }
-            _ => {}
         });
         let _ = win.set_focus();
         lock(&self.projects).entry(project.to_string()).or_default().popout = Some(win);
@@ -546,6 +577,7 @@ impl Backend for MacBackend {
         let inset = title_inset(&main);
         for (wv, adopted) in &webviews {
             wv.reparent(&main).map_err(tauri_err)?;
+            fit_to_window(wv, false);
             place(wv, *adopted, below_title(rect.sane(), inset));
         }
         let _ = win.destroy();

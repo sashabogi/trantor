@@ -121,6 +121,8 @@ struct Proj {
     visible: bool,
     steps: Vec<Step>,
     next_page: u32,
+    /// The pop-out window's content size while popped out (#14561).
+    popout_size: Option<(f64, f64)>,
 }
 
 impl Proj {
@@ -134,6 +136,7 @@ impl Proj {
             visible: false,
             steps: Vec::new(),
             next_page: 0,
+            popout_size: None,
         };
         for s in saved.pages.iter().filter(|s| savable_url(&s.url)) {
             p.next_page += 1;
@@ -188,6 +191,12 @@ impl Proj {
             (Some(d), false) => {
                 let lb = device::letterbox(self.rect, d);
                 (lb.frame, self.prefs.zoom * lb.scale)
+            }
+            // #14561: popped out, the page fills its window, so the preset's width is scaled to the
+            // window's width (the pane letterboxes the same preset); until the size is known, 1.
+            (Some(d), true) => {
+                let scale = self.popout_size.map(|(w, _)| (w / d.w).min(1.0)).unwrap_or(1.0);
+                (self.rect, self.prefs.zoom * scale)
             }
             _ => (self.rect, self.prefs.zoom),
         }
@@ -486,6 +495,13 @@ impl BrowserCore {
                 std::thread::spawn(move || f(core));
             }
         };
+        if let BackendEvent::PopoutResized { w, h } = ev {
+            if self.peek(project, |p| p.state.popped_out && p.popout_size != Some((w, h))).unwrap_or(false) {
+                self.update_quiet(project, |p| p.popout_size = Some((w, h)));
+                let _ = self.apply_layout(project);
+            }
+            return;
+        }
         if let BackendEvent::PopoutClosed = ev {
             let project = project.to_string();
             spawn(Box::new(move |core| {
@@ -579,7 +595,7 @@ impl BrowserCore {
                     }
                 }
             }
-            BackendEvent::PopoutClosed => {}
+            BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } => {}
         }
         self.apply_visibility(project);
     }
@@ -1000,6 +1016,7 @@ impl BrowserCore {
         self.backend.pop_out(project, frame)?;
         self.update(project, |p| {
             p.state.popped_out = true;
+            p.popout_size = None;
             // the window drives page bounds from now on
             p.pages.iter_mut().for_each(|r| {
                 r.applied_rect = None;
@@ -1023,6 +1040,7 @@ impl BrowserCore {
             p.rect = rect;
             p.visible = true;
             p.state.popped_out = false;
+            p.popout_size = None;
             p.pages.iter_mut().for_each(|r| {
                 r.applied_rect = None;
                 r.shown = false;

@@ -1288,3 +1288,36 @@ fn only_http_pages_are_saved_and_restored() {
     assert_eq!(st.pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["https://crebral.health/"]);
     assert_eq!(st.url, "https://crebral.health/");
 }
+
+/// #14561: with a device preset on, a popped-out page is zoomed so the preset's width fits the
+/// window (the operator saw a 1920 layout cut off in an 1100-wide pop-out), follows each resize,
+/// and goes back to the pane's letterbox when put back.
+#[test]
+fn a_popped_out_page_scales_the_device_preset_to_the_window_width() {
+    let r = rig_at("http://localhost:3000/");
+    r.core.emulate("p", Some(super::super::device::Device { name: "Desktop".into(), w: 1920.0, h: 1080.0, mobile: false })).expect("emulate");
+    r.core.pop_out("p").expect("pop");
+    r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 960.0, h: 600.0 });
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 0.500"), "{:?}", r.fake.calls());
+    r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 1440.0, h: 900.0 });
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 0.750"));
+    r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 2400.0, h: 1300.0 });
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 1.000"), "never zoomed past 100%");
+    r.core.put_back("p", R).expect("back");
+    // the pane letterboxes 1920x1080 into 800x500: scale 800/1920 = 0.417
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 0.417"));
+    // a resize report after it is back changes nothing
+    let before = r.fake.calls().len();
+    r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 700.0, h: 500.0 });
+    assert_eq!(r.fake.calls().len(), before);
+}
+
+/// #14561: without a preset a popped-out page keeps the operator's zoom whatever the window does.
+#[test]
+fn a_popped_out_page_without_a_preset_keeps_its_zoom() {
+    let r = rig_at("http://localhost:3000/");
+    r.core.pop_out("p").expect("pop");
+    let before = r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count();
+    r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 700.0, h: 500.0 });
+    assert_eq!(r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count(), before);
+}
