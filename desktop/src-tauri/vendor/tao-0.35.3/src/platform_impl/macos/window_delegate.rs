@@ -272,17 +272,23 @@ static WINDOW_DELEGATE_CLASS: Lazy<WindowDelegateClass> = Lazy::new(|| unsafe {
 // boilerplate and wouldn't really clarify anything...
 fn with_state<F: FnOnce(&mut WindowDelegateState) -> T, T>(this: &Object, callback: F) {
   #[allow(deprecated)] // TODO: Use define_class!
-  let state_ptr = unsafe {
-    let state_ptr: *mut c_void = *this.get_ivar("taoState");
-    &mut *(state_ptr as *mut WindowDelegateState)
-  };
-  callback(state_ptr);
+  let state_ptr: *mut c_void = unsafe { *this.get_ivar("taoState") };
+  // a delegate whose state was already freed can still be sent a notification: ignore it (#14556)
+  if state_ptr.is_null() {
+    return;
+  }
+  callback(unsafe { &mut *(state_ptr as *mut WindowDelegateState) });
 }
 
 extern "C" fn dealloc(this: &Object, _sel: Sel) {
   with_state(this, |state| unsafe {
     drop(Box::from_raw(state as *mut WindowDelegateState));
   });
+  // clear the ivar so a straggler notification sees no state rather than freed memory (#14556)
+  #[allow(deprecated)]
+  if let Some(ivar) = this.class().instance_variable(c"taoState") {
+    unsafe { *ivar.load_ptr::<*mut c_void>(this) = std::ptr::null_mut() };
+  }
 }
 
 extern "C" fn init_with_tao(this: &Object, _sel: Sel, state: *mut c_void) -> id {
@@ -396,16 +402,19 @@ extern "C" fn window_did_resign_key(this: &Object, _: Sel, _: id) {
     // Object referenced by state.ns_view (an IdRef, which is dereferenced
     // to an id)
     #[allow(deprecated)] // TODO: Use define_class!
-    let view_state: &mut ViewState = unsafe {
+    let state_ptr: *mut c_void = unsafe {
       let ns_view: &Object = &state.ns_view;
-      let state_ptr: *mut c_void = *ns_view.get_ivar("taoState");
-      &mut *(state_ptr as *mut ViewState)
+      *ns_view.get_ivar("taoState")
     };
-
-    // Both update the state and emit a ModifiersChanged event.
-    if !view_state.modifiers.is_empty() {
-      view_state.modifiers = ModifiersState::empty();
-      state.emit_event(WindowEvent::ModifiersChanged(view_state.modifiers));
+    // #14556: a content view torn down before its window (an adopted browser popup) has a null
+    // state since the 2.1.21 view fix; reading it here segfaulted every time the app lost focus.
+    if !state_ptr.is_null() {
+      let view_state = unsafe { &mut *(state_ptr as *mut ViewState) };
+      // Both update the state and emit a ModifiersChanged event.
+      if !view_state.modifiers.is_empty() {
+        view_state.modifiers = ModifiersState::empty();
+        state.emit_event(WindowEvent::ModifiersChanged(view_state.modifiers));
+      }
     }
 
     state.emit_event(WindowEvent::Focused(false));
