@@ -103,7 +103,7 @@ export function Rail({ screen, project, projects = [], live, unread, needsYou, u
                 </RailButton>
                 {onWake && !live.includes(p) && (
                   <IconButton label={`Start ${p}`} title="Start the orchestrator" size={20} onClick={() => onWake(p)}
-                    className={`absolute opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${expanded ? "top-[10px] right-1" : "right-[-2px] bottom-[-2px]"}`}>
+                    className={`absolute group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${expanded ? "opacity-60 top-[10px] right-1" : "opacity-0 right-[-2px] bottom-[-2px]"}`}>
                     <Play size={11} aria-hidden />
                   </IconButton>
                 )}

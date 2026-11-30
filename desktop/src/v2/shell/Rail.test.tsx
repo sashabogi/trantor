@@ -142,3 +142,16 @@ it("lists every project in separate groups and keeps navigation outside the scro
   expect(active?.textContent).toContain("Active now");
   expect(inactive?.textContent).toContain("Projects");
 });
+
+it("keeps Start visible on expanded project rows and reveals it on collapsed hover or focus", () => {
+  mount({ projects: ["alpha", "beta"], live: [], onWake: vi.fn() });
+  const starts = () => [...host.querySelectorAll('section[aria-label="Projects"] button[aria-label^="Start"]')];
+  expect(starts()).toHaveLength(3);
+  for (const button of starts()) expect(button.classList.contains("opacity-0")).toBe(true);
+  toggle();
+  for (const button of starts()) {
+    expect(button.classList.contains("opacity-0")).toBe(false);
+    expect(button.classList.contains("opacity-60")).toBe(true);
+    expect(button.classList.contains("group-hover:opacity-100")).toBe(true);
+  }
+});

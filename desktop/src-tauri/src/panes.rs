@@ -15,7 +15,11 @@ pub(crate) fn orch_pane_from_rows(raw: &str, project: &str) -> Option<String> {
 }
 
 // Only the latest registered orchestrator pane can make a project live; crew panes never do.
-fn live_orchestrators_from_rows(rows: &str, agents: &serde_json::Value) -> Vec<String> {
+fn live_orchestrators_from_rows(
+    rows: &str,
+    agents: &serde_json::Value,
+    mut process_info: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Vec<String> {
     let mut panes = std::collections::BTreeMap::new();
     for line in rows.lines() {
         let fields: Vec<_> = line.split('\t').collect();
@@ -23,22 +27,38 @@ fn live_orchestrators_from_rows(rows: &str, agents: &serde_json::Value) -> Vec<S
             panes.insert(fields[0], fields[3].trim());
         }
     }
-    let running: std::collections::HashSet<&str> = agents
+    let statuses: std::collections::HashMap<&str, &str> = agents
         .get("result")
         .and_then(|result| result.get("agents"))
         .and_then(|agents| agents.as_array())
         .into_iter()
         .flatten()
-        .filter(|agent| matches!(agent.get("agent_status").and_then(|s| s.as_str()), Some("idle" | "working" | "blocked")))
-        .filter_map(|agent| agent.get("pane_id").and_then(|pane| pane.as_str()))
+        .filter_map(|agent| Some((agent.get("pane_id")?.as_str()?, agent.get("agent_status")?.as_str()?)))
         .collect();
+    let mut checked = std::collections::HashMap::new();
     panes.into_iter()
-        .filter(|(_, pane)| running.contains(pane))
+        .filter(|(_, pane)| match statuses.get(pane).copied() {
+            Some("idle" | "working" | "blocked") => true,
+            Some("done") => *checked.entry(*pane).or_insert_with(|| {
+                process_info(pane).as_ref().is_some_and(has_foreground_agent)
+            }),
+            _ => false,
+        })
         .map(|(project, _)| project.to_string())
         .collect()
 }
 
-// Batch disk and subprocess work off the UI thread; agent list proves liveness without pane reads.
+fn has_foreground_agent(reply: &serde_json::Value) -> bool {
+    reply.pointer("/result/process_info/foreground_processes")
+        .and_then(|processes| processes.as_array())
+        .is_some_and(|processes| processes.iter().any(|process| {
+            process.get("name").and_then(|name| name.as_str()).is_some_and(|name| {
+                !name.is_empty() && !matches!(name, "zsh" | "bash" | "sh" | "fish" | "-zsh" | "login")
+            })
+        }))
+}
+
+// Keep registry reads and foreground-process checks off the UI thread.
 #[tauri::command]
 pub(crate) async fn live_orchestrators() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -53,7 +73,16 @@ pub(crate) async fn live_orchestrators() -> Result<Vec<String>, String> {
             return Err("herdr agent list failed".to_string());
         }
         let agents = serde_json::from_slice(&out.stdout).map_err(|e| format!("herdr agent list: {e}"))?;
-        Ok(live_orchestrators_from_rows(&rows, &agents))
+        Ok(live_orchestrators_from_rows(&rows, &agents, |pane| {
+            let output = identity_env::command("herdr")
+                .args(["pane", "process-info", "--pane", pane])
+                .env("PATH", terminal_path())
+                .output().ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            serde_json::from_slice(&output.stdout).ok()
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -63,6 +92,40 @@ pub(crate) async fn live_orchestrators() -> Result<Vec<String>, String> {
 mod live_orchestrator_tests {
     use super::live_orchestrators_from_rows;
     use serde_json::json;
+
+    #[test]
+    fn done_panes_need_a_foreground_agent_and_only_registered_done_panes_are_queried() {
+        let rows = "alive\torch\tw\tnode\nalias\torch\tw\tnode\ndead\torch\tw\tshell\nmissing\torch\tw\tmissing\nidle\torch\tw\tidle\nunknown\torch\tw\tunknown\nseat\tclaude\tw\tseat";
+        let agents = json!({"result": {"agents": [
+            {"pane_id": "node", "agent_status": "done"},
+            {"pane_id": "shell", "agent_status": "done"},
+            {"pane_id": "missing", "agent_status": "done"},
+            {"pane_id": "idle", "agent_status": "idle"},
+            {"pane_id": "unknown", "agent_status": "unknown"},
+            {"pane_id": "seat", "agent_status": "done"}
+        ]}});
+        let mut queried = Vec::new();
+        let live = live_orchestrators_from_rows(rows, &agents, |pane| {
+            queried.push(pane.to_string());
+            match pane {
+                "node" => Some(json!({"result": {"process_info": {"foreground_processes": [{"name": "node"}]}}})),
+                "shell" => Some(json!({"result": {"process_info": {"foreground_processes": [{"name": "zsh"}]}}})),
+                _ => None,
+            }
+        });
+        assert_eq!(live, ["alias", "alive", "idle"]);
+        queried.sort();
+        assert_eq!(queried, ["missing", "node", "shell"]);
+    }
+
+    #[test]
+    fn shell_only_or_missing_process_names_are_not_live() {
+        for processes in [json!([]), json!([{}]), json!([{"name": ""}]),
+            json!([{"name": "zsh"}, {"name": "bash"}, {"name": "sh"}, {"name": "fish"}, {"name": "-zsh"}, {"name": "login"}])] {
+            assert!(!super::has_foreground_agent(&json!({"result": {"process_info": {"foreground_processes": processes}}})));
+        }
+        assert!(!super::has_foreground_agent(&json!({})));
+    }
 
     #[test]
     fn only_running_orchestrator_agents_count() {
@@ -77,7 +140,7 @@ mod live_orchestrator_tests {
             {"pane_id": "p8"},
             {"pane_id": "unregistered", "agent_status": "idle"}
         ]}});
-        assert_eq!(live_orchestrators_from_rows(rows, &agents), ["blocked", "idle", "working"]);
+        assert_eq!(live_orchestrators_from_rows(rows, &agents, |_| None), ["blocked", "idle", "working"]);
     }
 
     #[test]
@@ -87,14 +150,14 @@ mod live_orchestrator_tests {
             {"pane_id": "old", "agent_status": "working"},
             {"pane_id": "seat", "agent_status": "idle"}
         ]}});
-        assert!(live_orchestrators_from_rows(rows, &agents).is_empty());
+        assert!(live_orchestrators_from_rows(rows, &agents, |_| None).is_empty());
     }
 
     #[test]
     fn empty_or_malformed_inputs_never_claim_liveness() {
-        assert!(live_orchestrators_from_rows("demo\torch\tw\tp1", &json!({})).is_empty());
+        assert!(live_orchestrators_from_rows("demo\torch\tw\tp1", &json!({}), |_| None).is_empty());
         let agents = json!({"result": {"agents": [{"pane_id": "p1", "agent_status": "idle"}]}});
-        assert!(live_orchestrators_from_rows("broken\ndemo\torch\tw\t  ", &agents).is_empty());
+        assert!(live_orchestrators_from_rows("broken\ndemo\torch\tw\t  ", &agents, |_| None).is_empty());
     }
 }
 
