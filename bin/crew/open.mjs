@@ -102,9 +102,11 @@ export function takeoverSessionId(ctx, id) {
   return hasPendingHandoff(ctx, id) ? randomUUID() : id;
 }
 
+// #14563: bare `claude` inherits permissions.defaultMode from ~/.claude/settings.json, so a
+// prompt project still ran bypass there — the dial must say its side out loud, both sides.
 function harnessFlag(ctx) {
   const result = call(process.execPath, [join(ctx.root, "bin/autonomy.mjs"), "get", "harness", "--project", ctx.project], { env: ctx.env });
-  return result.stdout === "bypass" ? " --dangerously-skip-permissions" : "";
+  return result.stdout === "bypass" ? " --dangerously-skip-permissions" : " --permission-mode default";
 }
 
 function transcript(ctx, id) {
@@ -120,7 +122,8 @@ function orchestratorCommand(ctx, id) {
 
 function reportOrchestrator(ctx, pane, id) {
   const resumeArgv = ["env", ...STRIP.flatMap(name => ["-u", name]), `TRANTOR_ORCH=${ctx.project}`, "claude"];
-  if (harnessFlag(ctx).trim()) resumeArgv.push("--dangerously-skip-permissions");
+  // #14563: the reported resume argv must be the SAME command the pane runs, dial included.
+  resumeArgv.push(...harnessFlag(ctx).trim().split(" "));
   resumeArgv.push("--resume", id);
   reportAgent(ctx, pane, "claude", { sessionId: id, resumeArgv });
 }
@@ -215,9 +218,8 @@ function hostPane(ctx, chosen, id) {
 }
 
 // #6888: index the project once for the desktop's direct graft CLI reads. Non-blocking — the pane
-// opens now, the ~7s build lands in the background; a no-op
-// if graft isn't installed or the index already exists (the graph self-refreshes per query after the
-// first build). Keeps the 20MB index out of the project's git.
+// opens now, the ~7s build lands in the background; a no-op if graft isn't installed or the index
+// already exists. Keeps the 20MB index out of the project's git.
 // Hide graft/ through .git/info/exclude, never the user's tracked .gitignore (#14322). Returns the file written, "" when not a git checkout.
 export function excludeGraftLocally(dir) {
   try {

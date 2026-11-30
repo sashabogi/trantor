@@ -1,12 +1,8 @@
 #!/usr/bin/env node
-// Genesis PRD-review path drill (#6112). Three layers: (1) the pure kickoff decision — blank vs
-// brief vs adopted-with-PRD vs a board that already carries build work; (2) the REAL path of the
-// CLI selector as a child process against a throwaway hub, the way the app runs it: `trantor new`
-// stands the projects up, then `genesis-kickoff` reads the checkout + the signed board and prints
-// the one line the app relays; (3) the skill text checked against the operator's 23:20 ruling
-// word by word — reviewers, rubric, consensus, gates — because the skill IS the flow the
-// orchestrator runs, and a drift there is a drift in the product. Every spawn pins its env with
-// drillEnv() (#6108) so the drill passes from inside a herdr pane as well as from a shell.
+// Genesis PRD-review path drill (#6112): (1) the pure kickoff decision — blank vs brief vs
+// adopted-with-PRD vs a board that already carries build work; (2) the REAL path as the app runs
+// it: `trantor new` stands the projects up, then `genesis-kickoff` prints the one relayed line;
+// (3) the skill text checked against the operator's ruling word by word (drillEnv #6108).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,7 +74,7 @@ console.log("# genesis PRD-review path");
     ...drillEnv(), HOME: W, AGENT_BUS_DIR: join(W, ".agent-bus"), RELAY_URL: HUB,
     TRANTOR_DEV_ROOT: DEV, TRANTOR_NO_UPDATE_CHECK: "1", ...extra,
   });
-  const runNew = (args) => spawnSync("node", [join(ROOT, "bin", "new.mjs"), ...args, "--json"], { encoding: "utf8", cwd: W, env: env({ RELAY_SESSION: "genesis-test" }) });
+  const runNew = (args) => spawnSync("node", [join(ROOT, "bin", "new.mjs"), ...args, "--permissions", "ask", "--json"], { encoding: "utf8", cwd: W, env: env({ RELAY_SESSION: "genesis-test" }) });
   // The app runs `trantor genesis-kickoff <project>` IN the checkout, with no runner identity.
   const kickoff = (project, dir, extra = {}) => spawnSync("node", [join(ROOT, "bin", "genesis-kickoff.mjs"), project], { encoding: "utf8", cwd: dir, env: env(extra) });
 

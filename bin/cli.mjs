@@ -83,6 +83,24 @@ switch (cmd) {
     run("hub.mjs"); break;
   }
   case "project": {
+    // #14563: the per-project permission mode — the same harness dial `trantor new` asks about
+    // and `trantor open` launches with. Words are the user's (ask|bypass), storage is the
+    // autonomy dial (prompt|bypass).
+    if (args[0] === "permissions") {
+      const { resolveAutonomy, setAutonomy } = await import(join(ROOT, "lib/autonomy.mjs"));
+      const project = args[1];
+      const value = args[2];
+      const describe = (harness) => (harness === "bypass" ? "act without asking" : "ask before acting");
+      if (!project) { console.error("usage: trantor project permissions <name> [ask|bypass]"); process.exit(1); }
+      if (value === undefined) {
+        console.log(`${project}: agents ${describe(resolveAutonomy(project).harness)}`);
+        break;
+      }
+      if (value !== "ask" && value !== "bypass") { console.error(`value must be ask or bypass (got "${value}")`); process.exit(1); }
+      setAutonomy(project, { harness: value === "bypass" ? "bypass" : "prompt" });
+      console.log(`${project}: agents ${describe(value)}`);
+      break;
+    }
     // The checkout's identity (#6724): show where this project's name comes from, or record an id
     // in .trantor/project.json so a directory rename cannot orphan the pin, board and sessions.
     const { resolveProjectInfo, resolveHubInfo, gitRoot, readProjectId, writeProjectId, isProjectId, PROJECT_MARKER } = await import(join(ROOT, "lib/project.mjs"));
@@ -297,6 +315,7 @@ switch (cmd) {
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it)
   trantor project     this checkout's identity: project [<id>] — records .trantor/project.json so a directory rename cannot orphan the board, pin and sessions
+                      project permissions <name> [ask|bypass] — whether <name>'s agents ask before acting or act without asking; no value prints it
   trantor hub         run the hub in the foreground (setup installs it as a service instead)
                       …or manage per-project hub pins: hub list · hub set <project> <url> · hub unset <project>
                       seats: which project lives in which directory — seats · seats add · seats up · seats login install

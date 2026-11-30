@@ -1,24 +1,14 @@
 #!/usr/bin/env node
-// trantor new — project genesis, the CLI half (#5862). One command stands a project up:
-//
-//   trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--json]
-//
-// It makes the project directory at <parent>/<name> — --dir names the PARENT, never the project
-// directory itself (default parent: TRANTOR_DEV_ROOT or ~/development). The name is always
-// appended under it, so `--dir P` with name N creates P/N. Starts git on main (or clones --from,
-// or adopts an existing folder with --adopt), stores the brief in docs/PRD.md and seeds a small
-// CLAUDE.md pointer plus the trantor conventions block, installs the same auto-card hook as
-// `trantor init-hooks`, posts the brief as the hub project brief (POST /project — the same call
-// relay_project_brief makes), and opens the first card "genesis: <name>" on the new board.
-//
-// It NEVER spawns a session: the wake is genesis-2, the app half. A hub that is down downgrades
-// the genesis to a warning (card: null) — the directory is real either way, and a dead hub must
-// not make a made project look unmade.
+// trantor new — project genesis, the CLI half (#5862): one command stands a project up:
+//   trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]
+// It makes <parent>/<name>, starts git, seeds docs/PRD.md + CLAUDE.md + the auto-card hook, posts
+// the brief + first card to the hub, and asks once whether the agents ask before acting (#14563).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 import { ensureEnrolled as enrollTofu, loadIdentity, signedPost } from "../hooks/lib/api.mjs";
 import { ensureEnrolled as enrollViaOwnerInvite } from "../lib/enroll.mjs";
 import { setAutonomy } from "../lib/autonomy.mjs";
@@ -55,7 +45,7 @@ const flag = (n) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i +
 const has = (n) => args.includes("--" + n);
 const json = has("json");
 const name = args.find(a => !a.startsWith("--"));
-if (!name) die("usage: trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--json] — project lands at <parent>/<name>");
+if (!name) die("usage: trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json] — project lands at <parent>/<name>");
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) die(`invalid project name "${name}" — letters, digits, dot, dash, underscore`);
 const from = flag("from");
 const briefFile = flag("brief");
@@ -79,6 +69,35 @@ const existed = existsSync(dir);
 const occupied = existed && readdirSync(dir).length > 0;
 if (occupied && !adopt) die(`"${dir}" already exists and is not empty — pass --adopt to adopt it`);
 if (adopt && !existed) die(`--adopt: "${dir}" does not exist — nothing to adopt`);
+
+// ── the permission mode (#14563): one plain question, answered before anything is created ────────
+// User words are ask|bypass; the stored dial is the harness prompt|bypass. A non-TTY run must say
+// the flag rather than guess — a refused genesis leaves no directory behind.
+const permissionsArg = flag("permissions");
+if (permissionsArg != null && permissionsArg !== "ask" && permissionsArg !== "bypass") {
+  die(`--permissions takes ask or bypass (got "${permissionsArg}")`);
+}
+let permissions;
+if (permissionsArg != null) {
+  permissions = permissionsArg;
+} else if (process.stdin.isTTY) {
+  const say = json ? console.error : console.log;
+  const rl = createInterface({ input: process.stdin, output: json ? process.stderr : process.stdout });
+  const choose = () => new Promise(res => rl.question("Choose [1]: ", res));
+  say(`How should ${name}'s agents work?`);
+  say("  1) Ask before acting (recommended): they ask before commands, edits and installs");
+  say("  2) Act without asking (bypass): they act on their own, as you");
+  let answer = (await choose()).trim();
+  while (answer !== "" && answer !== "1" && answer !== "2") {
+    say("1 = ask before acting · 2 = act without asking (bypass)");
+    answer = (await choose()).trim();
+  }
+  rl.close();
+  permissions = answer === "2" ? "bypass" : "ask";
+} else {
+  die("no terminal to ask in; pass --permissions ask or --permissions bypass");
+}
+
 if (!existed) mkdirSync(dir, { recursive: true });
 
 // ── git ─────────────────────────────────────────────────────────────────────────────────────────
@@ -119,9 +138,9 @@ if (existsSync(claude)) {
 const hook = spawnSync(process.execPath, [join(ROOT, "bin", "init-hooks.mjs")], { cwd: dir, encoding: "utf8" });
 if (hook.status !== 0) die(`hook install failed: ${(hook.stderr || "").trim()}`);
 
-// A new project is a new trust boundary. Pin its harness dial even when the machine-wide default
-// is bypass, so opening it can never inherit another project's permission choice.
-setAutonomy(name, { harness: "prompt" });
+// A new project is a new trust boundary: its harness dial is the operator's explicit #14563
+// answer, so opening it can never inherit another project's — or the machine default's — mode.
+setAutonomy(name, { harness: permissions === "bypass" ? "bypass" : "prompt" });
 
 // ── the hub: pin + brief + first card, signed like every other client ──────────────────────────
 const hub = resolveHub(name);
@@ -134,12 +153,10 @@ const identity = loadIdentity(session);
 let card = null;
 let hubError = null;
 try {
-  // The genesis identity is BRAND NEW — it cannot write to a project on an enforce hub until the
-  // hub knows it. TOFU /enroll only works on a local loopback hub; a remote enforce hub refuses it
-  // (403 "tofu enrollment refused") and the genesis silently records nothing (#6049). So enroll the
-  // way crew seats do: the operator's owner key mints a project-scoped write invite and the genesis
-  // identity spends it. Only when NO owner key is configured (a loopback hub with no owner identity)
-  // do we fall back to the plain TOFU enroll.
+  // The genesis identity is BRAND NEW — TOFU /enroll only works on a loopback hub; a remote
+  // enforce hub refuses it (403) and the genesis silently records nothing (#6049). Enroll like
+  // crew seats: the owner key mints a project-scoped write invite, the genesis spends it; plain
+  // TOFU only when no owner key is configured (a loopback hub with no owner identity).
   const viaOwner = await enrollViaOwnerInvite(hub, identity, name, { timeoutMs: 8000, kind: "tool" });
   if (!viaOwner.ok && viaOwner.reason === "no-owner-key") await enrollTofu(session, identity, name, { kind: "tool" });
   else if (!viaOwner.ok) console.error(`genesis: enrollment via owner invite failed: ${viaOwner.reason}`);
@@ -169,8 +186,11 @@ try {
 // dir is the created project directory <parent>/<name>; parent is the --dir (or default) root the
 // name was appended under — the two together state the parent contract explicitly.
 if (json) {
-  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card }));
+  console.log(JSON.stringify({ name, parent: devRoot, dir, branch, hub, card, permissions }));
 } else {
+  // #14563: the artboard's confirmation — states the choice and the way to change it.
+  console.log(`✓ ${name} created · agents ${permissions === "bypass" ? "act without asking" : "ask before acting"} · change it with:`);
+  console.log(`  trantor project permissions ${name} ask|bypass`);
   console.log(`✓ ${dir} (${branch}${from ? ", cloned" : adopt ? ", adopted" : ""})`);
   console.log(brief
     ? "✓ docs/PRD.md seeded from the brief; CLAUDE.md kept small"

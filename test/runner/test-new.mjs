@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // Project genesis drill (#5862): `trantor new` in all three start-from modes — plain init,
 // clone --from, and --adopt — against a REAL throwaway hub, plus the guarded refusals (occupied
-// dir without --adopt, missing brief file). Asserts the DIRECTORY facts (git branch, CLAUDE.md
-// pointer + durable PRD seeding, hook install), the HUB facts (brief posted, "genesis:" card on
-// the new board), and the --json contract ({name, parent, dir, branch, hub, card}).
+// dir without --adopt, missing brief, #14563 non-TTY without --permissions). Asserts the
+// DIRECTORY, HUB and --json facts ({name, parent, dir, branch, hub, card, permissions}).
 import { spawnSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
@@ -48,12 +47,15 @@ const briefFile = join(W, "client-platform-prd.md");
 writeFileSync(briefFile, BRIEF);
 
 // ── mode 1: plain init ──────────────────────────────────────────────────────────────────────────
-const a = runNew(["genesis-a", "--brief", briefFile, "--json"]);
+// #14563: every spawnSync run here is NON-TTY, so each passes --permissions explicitly; the
+// question itself is a TTY affordance covered by the refusal below.
+const a = runNew(["genesis-a", "--brief", briefFile, "--permissions", "ask", "--json"]);
 ok("init: exit 0", a.status === 0, `status ${a.status}: ${a.stderr.slice(-200)}`);
 let aJson = null;
 try { aJson = JSON.parse(a.stdout); } catch {}
 ok("init: --json shape", !!aJson && aJson.name === "genesis-a" && aJson.branch === "main" && aJson.dir === join(DEV, "genesis-a") && Number.isInteger(aJson.card), JSON.stringify(aJson));
 ok("init: hub in json is the test hub", !!aJson && aJson.hub === HUB);
+ok("init: json carries the permission mode", aJson?.permissions === "ask");
 const aClaude = readFileSync(join(aJson.dir, "CLAUDE.md"), "utf8");
 ok("init: 300k brief is complete in docs/PRD.md", existsSync(aJson.dir) && readFileSync(join(aJson.dir, "docs", "PRD.md"), "utf8") === `${BRIEF}\n`);
 ok("init: CLAUDE.md points to docs/PRD.md and names the imported file", aClaude.includes("docs/PRD.md") && aClaude.includes("client-platform-prd.md"));
@@ -89,12 +91,14 @@ const git = (args) => spawnSync("git", args, { cwd: src, encoding: "utf8" });
 git(["init", "-b", "main"]);
 git(["add", "."]);
 git(["-c", "user.email=drill@trantor", "-c", "user.name=drill", "commit", "-m", "seed"]);
-const b = runNew(["genesis-b", "--from", src, "--json"]);
+const b = runNew(["genesis-b", "--from", src, "--permissions", "bypass", "--json"]);
 ok("clone: exit 0", b.status === 0, `status ${b.status}: ${b.stderr.slice(-200)}`);
 let bJson = null;
 try { bJson = JSON.parse(b.stdout); } catch {}
 ok("clone: dir carries the cloned file", !!bJson && readFileSync(join(bJson.dir, "seed.txt"), "utf8").includes("cloned seed"));
 ok("clone: branch is the clone's main", bJson?.branch === "main");
+ok("clone: bypass lands in the json and the dial", bJson?.permissions === "bypass"
+  && JSON.parse(readFileSync(join(W, ".agent-bus", "autonomy.json"), "utf8")).projects?.["genesis-b"]?.harness === "bypass");
 ok("clone: hook + CLAUDE.md still land", !!bJson && readFileSync(join(bJson.dir, "CLAUDE.md"), "utf8").includes("## Trantor conventions") && readFileSync(join(bJson.dir, ".git", "hooks", "post-commit"), "utf8").includes("trantor auto-card"));
 
 // ── mode 3: --adopt ─────────────────────────────────────────────────────────────────────────────
@@ -106,7 +110,7 @@ const adoptBrief = "Adopted project brief stays out of the existing CLAUDE.md.";
 const adoptBriefFile = join(W, "adopted-prd.md");
 writeFileSync(join(adoptDir, "CLAUDE.md"), existingClaude);
 writeFileSync(adoptBriefFile, adoptBrief);
-const c = runNew(["genesis-c", "--adopt", "--brief", adoptBriefFile, "--json"]);
+const c = runNew(["genesis-c", "--adopt", "--brief", adoptBriefFile, "--permissions", "ask", "--json"]);
 ok("adopt: exit 0", c.status === 0, `status ${c.status}: ${c.stderr.slice(-200)}`);
 ok("adopt: operator file untouched", existsSync(join(adoptDir, "existing.txt")));
 const adoptedClaude = readFileSync(join(adoptDir, "CLAUDE.md"), "utf8");
@@ -123,11 +127,21 @@ const r2 = runNew(["genesis-d", "--brief", join(W, "no-such-brief.md")]);
 ok("refusal: missing brief file exits non-zero", r2.status !== 0);
 ok("refusal: nothing was created for the refused run", !existsSync(join(DEV, "genesis-d")));
 
+// #14563: a non-TTY genesis cannot ask, so it refuses rather than guessing the permission mode.
+const r3 = runNew(["genesis-nt"]);
+ok("refusal: non-TTY without --permissions exits non-zero", r3.status !== 0);
+ok("refusal: it says what to pass", (r3.stderr || "").includes("no terminal to ask in; pass --permissions ask or --permissions bypass"), (r3.stderr || "").slice(-200));
+ok("refusal: a refused genesis creates nothing", !existsSync(join(DEV, "genesis-nt")));
+
+const r4 = runNew(["genesis-iv", "--permissions", "nope"]);
+ok("refusal: --permissions validates its value", r4.status !== 0 && (r4.stderr || "").includes("--permissions takes ask or bypass"));
+ok("refusal: an invalid value creates nothing", !existsSync(join(DEV, "genesis-iv")));
+
 // ── the --dir contract: it is a PARENT, never the project directory itself ───────────────────────
 // #6050: `--dir P` must create P/<name>, not P, and never P/P.
 const ALT = join(W, "alt-dev");
 mkdirSync(ALT, { recursive: true });
-const d = runNew(["genesis-e", "--dir", ALT, "--json"]);
+const d = runNew(["genesis-e", "--dir", ALT, "--permissions", "ask", "--json"]);
 ok("parent: exit 0", d.status === 0, `status ${d.status}: ${d.stderr.slice(-200)}`);
 let dJson = null;
 try { dJson = JSON.parse(d.stdout); } catch {}
@@ -137,14 +151,21 @@ ok("parent: the project directory exists under the parent", !!dJson && existsSyn
 ok("parent: nothing was created AT the parent path itself", !existsSync(join(ALT, ".git")) && dJson?.dir !== ALT);
 ok("parent: CLAUDE.md seeded in the created dir", !!dJson && readFileSync(join(ALT, "genesis-e", "CLAUDE.md"), "utf8").includes("## Trantor conventions"));
 
+// ── #14563: the artboard's confirmation line, both modes, when --permissions is passed ──────────
+const plainAsk = runNew(["genesis-plain-a", "--permissions", "ask"]);
+ok("plain: the ask confirmation is the artboard's line",
+  (plainAsk.stdout || "").includes("✓ genesis-plain-a created · agents ask before acting · change it with:")
+    && (plainAsk.stdout || "").includes("trantor project permissions genesis-plain-a ask|bypass"),
+  (plainAsk.stdout || "").slice(0, 240));
+const plainBypass = runNew(["genesis-plain-b", "--permissions", "bypass"]);
+ok("plain: the bypass confirmation swaps the phrase",
+  (plainBypass.stdout || "").includes("✓ genesis-plain-b created · agents act without asking · change it with:"),
+  (plainBypass.stdout || "").slice(0, 240));
+
 // ── #6049: genesis on an ENFORCE hub enrolls via an owner invite, and signs its posts ───────────
-// Regression for the drill that shipped nothing: `trantor new` enrolled the brand-new genesis
-// identity by TOFU only, which a remote enforce hub refuses ("tofu enrollment refused") — so the
-// identity stayed UNKNOWN and the signed /project POST 401'd with a swallowed reason. The fix
-// enrolls like a crew seat (owner key mints a project-scoped write invite; the genesis identity
-// spends it). This fake hub plays enforce (/peer 401 for the unknown genesis identity, /invite +
-// /enroll succeed) and records every signed request so the test asserts the enrollment call AND
-// the signature headers on the brief/card posts.
+// TOFU-only enrollment was refused by a remote enforce hub, so the identity stayed unknown and
+// the signed /project POST 401'd with a swallowed reason. This fake hub plays enforce (/peer
+// 401, /invite + /enroll succeed) and records every signed request for the assertions below.
 {
   const FW = mkdtempSync(join(tmpdir(), "trantor-new-enforce-"));
   const bus = join(FW, ".agent-bus");
@@ -199,7 +220,7 @@ ok("parent: CLAUDE.md seeded in the created dir", !!dJson && readFileSync(join(A
   const fenv = { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: fhub,
     TRANTOR_DEV_ROOT: join(FW, "dev"), TRANTOR_NO_UPDATE_CHECK: "1" };
   mkdirSync(join(FW, "dev"), { recursive: true });
-  const e = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-e", "--json"], { encoding: "utf8", cwd: FW, env: fenv });
+  const e = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-e", "--permissions", "ask", "--json"], { encoding: "utf8", cwd: FW, env: fenv });
   let eJson = null; try { eJson = JSON.parse(e.stdout); } catch {}
   await sleep(150);   // let the fake hub's file writes drain before we read them back
   try { for (const l of readFileSync(recFile, "utf8").trim().split("\n").filter(Boolean)) recorded.push(JSON.parse(l)); } catch {}
@@ -219,13 +240,9 @@ ok("parent: CLAUDE.md seeded in the created dir", !!dJson && readFileSync(join(A
   try { rmSync(FW, { recursive: true, force: true }); } catch {}
 }
 
-// ── #6110: an owner-invite failure OTHER than "no-owner-key" is logged, not swallowed ───────────
-// Before this fix, when enrollViaOwnerInvite() failed for any reason besides a missing owner key
-// (e.g. the hub's /invite endpoint itself refused or errored), `trantor new` silently fell through
-// to the plain /project POST with no enrollment and no explanation — the operator only ever saw
-// the downstream "hub 401 on /project" with no hint that the OWNER-INVITE step was what broke.
-// This drill makes an owner key present (so the "no-owner-key" branch is NOT taken) but has the
-// fake hub's /invite endpoint fail, forcing enrollViaOwnerInvite() to return
+// #6110: an owner-invite failure OTHER than "no-owner-key" is logged, not swallowed. Before the
+// fix, `trantor new` fell through to the plain /project POST with no hint the OWNER-INVITE step
+// broke. This drill keeps an owner key present but fails the hub's /invite, forcing
 // { ok:false, reason:"invite-500" } — and asserts that exact reason lands on stderr.
 {
   const FW = mkdtempSync(join(tmpdir(), "trantor-new-invite-fail-"));
@@ -261,7 +278,7 @@ ok("parent: CLAUDE.md seeded in the created dir", !!dJson && readFileSync(join(A
   let inviteFailUp = false;
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${IPORT}/x`); inviteFailUp = true; break; } catch { await sleep(50); } }
   ok("invite-fail fake hub is up", inviteFailUp);
-  const ij = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-g", "--json"], {
+  const ij = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-g", "--permissions", "ask", "--json"], {
     encoding: "utf8", cwd: FW,
     env: { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: `http://127.0.0.1:${IPORT}`,
       TRANTOR_DEV_ROOT: join(FW, "dev"), TRANTOR_NO_UPDATE_CHECK: "1" },
@@ -296,7 +313,7 @@ ok("parent: CLAUDE.md seeded in the created dir", !!dJson && readFileSync(join(A
   let refuseUp = false;
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${RPORT}/x`); refuseUp = true; break; } catch { await sleep(50); } }
   ok("refusal fake hub is up", refuseUp);
-  const rj = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-f", "--json"], {
+  const rj = spawnSync("node", [join(ROOT, "bin", "new.mjs"), "genesis-f", "--permissions", "ask", "--json"], {
     encoding: "utf8", cwd: FW,
     env: { ...drillEnv(), HOME: FW, AGENT_BUS_DIR: bus, RELAY_URL: `http://127.0.0.1:${RPORT}`,
       TRANTOR_DEV_ROOT: join(FW, "dev"), TRANTOR_NO_UPDATE_CHECK: "1" },

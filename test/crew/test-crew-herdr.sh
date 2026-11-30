@@ -439,7 +439,7 @@ echo ""
 echo "The pane can die; the conversation should not:"
 echo 0 > "$TMP/herdr.n"; rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; seed ""
 OUT19="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
-ok "a first open starts claude under an id WE chose" 'grep -qE "pane run P-1 env .* claude --session-id [0-9a-f-]{36}" "$TMP/herdr.log"'
+ok "a first open starts claude under an id WE chose" 'grep -qE "pane run P-1 env .* claude --permission-mode default --session-id [0-9a-f-]{36}" "$TMP/herdr.log"'
 # A herdr server started from inside a Claude session poisons every pane it spawns: the child
 # marker turns transcript saving OFF, so --resume would have nothing to resume, and the
 # messaging socket points the new session at the originating one's baton.
@@ -447,15 +447,15 @@ ok "the inherited child-session marker is stripped" 'grep -q "pane run P-1 env .
 ok "…and so is the socket that would steal another session's baton" 'grep -q "pane run P-1 env .*-u CLAUDE_CODE_MESSAGING_SOCKET" "$TMP/herdr.log"'
 ok "the id is recorded against the project" 'grep -q "^testproj	" "$TMP/.agent-bus/orch-sessions.txt" 2>/dev/null'
 SID19="$(cut -f2 < "$TMP/.agent-bus/orch-sessions.txt" 2>/dev/null | head -1)"
-ok "the recorded id is the one claude was given" 'grep -q "claude --session-id $SID19" "$TMP/herdr.log"'
-ok "the orchestrator reports its own exact resume command" 'grep -q "pane report-agent P-1 --source crew --agent claude --state working --agent-session-id $SID19 -- env .* claude .*--resume $SID19" "$TMP/herdr.log"'
+ok "the recorded id is the one claude was given" 'grep -q "claude --permission-mode default --session-id $SID19" "$TMP/herdr.log"'
+ok "the orchestrator reports its own exact resume command" 'grep -q "pane report-agent P-1 --source crew --agent claude --state working --agent-session-id $SID19 -- env .* claude --permission-mode default --resume $SID19" "$TMP/herdr.log"'
 
 # the pane outlives its claude: herdr still answers rename, but process-info shows only its shell
 rm -f "$TMP/herdr.log" "$TMP/herdr.agents"
 SLUG19="$(printf '%s' "$TMP/proj" | tr '/.' '--')"
 mkdir -p "$TMP/.claude/projects/$SLUG19"; : > "$TMP/.claude/projects/$SLUG19/$SID19.jsonl"
 OUT19b="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
-ok "an empty pane is refilled by RESUMING the conversation" 'grep -q "pane run P-1 env .* claude --resume $SID19" "$TMP/herdr.log"'
+ok "an empty pane is refilled by RESUMING the conversation" 'grep -q "pane run P-1 env .* claude --permission-mode default --resume $SID19" "$TMP/herdr.log"'
 ok "…in the same pane, with no second workspace" '! grep -q "workspace create" "$TMP/herdr.log"'
 ok "…and the project still has exactly one orch row" '[ "$(grep -c "	orch	" "$STATE")" = "1" ]'
 ok "…and it mints no second session id" '[ "$(wc -l < "$TMP/.agent-bus/orch-sessions.txt")" -eq 1 ]'
@@ -465,7 +465,7 @@ ok "the reattach still prints the same target" '[ "$OUT19b" = "$OUT19" ]'
 # pane, but process-info is already authoritative: a shell-only pane must be restarted.
 rm -f "$TMP/herdr.log"; echo "P-1" > "$TMP/herdr.agents"
 OUT19lag="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj HERDR_PROCESS_INFO='{"result":{"process_info":{"foreground_processes":[{"name":"zsh","pid":456}]}}}' CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
-ok "a lagging agent-list entry cannot hide a dead foreground process" 'grep -q "herdr pane process-info --pane P-1" "$TMP/herdr.log" && grep -qE "herdr pane run P-1 env .* claude --resume $SID19" "$TMP/herdr.log"'
+ok "a lagging agent-list entry cannot hide a dead foreground process" 'grep -q "herdr pane process-info --pane P-1" "$TMP/herdr.log" && grep -qE "herdr pane run P-1 env .* claude --permission-mode default --resume $SID19" "$TMP/herdr.log"'
 ok "open never consults the lagging agent list during reattach" '! grep -q "herdr agent list" "$TMP/herdr.log"'
 
 # A failed pane run is not a successful reattach: it must leave a loud nonzero result, and must
@@ -487,6 +487,9 @@ echo ""
 echo "The harness dial decides what claude the pane runs:"
 echo 0 > "$TMP/herdr.n"; rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; seed ""
 OUT20="$(cd "$TMP/proj" && CREW_MUX=herdr CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" open </dev/null 2>&1)"
+# #14563: a prompt dial must PIN the safe mode — bare `claude` inherits the machine's
+# permissions.defaultMode (bypassPermissions), which is how a prompt project ran bypass.
+ok "a fresh install PINS the safe permission mode" 'echo "$OUT20" | grep -q "claude --permission-mode default"'
 ok "a fresh install does NOT skip permissions" '! echo "$OUT20" | grep -q "dangerously-skip-permissions"'
 printf '{"defaults":{"harness":"bypass"}}' > "$TMP/.agent-bus/autonomy.json"
 OUT20b="$(cd "$TMP/proj" && CREW_MUX=herdr CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" open </dev/null 2>&1)"
@@ -507,14 +510,14 @@ mkdir -p "$TMP/.agent-bus/handoffs"
 printf '{"id":"testproj-1700000000","projectName":"testproj","session_id":"DEAD-SID","stamp":1700000000,"consumed":false}' > "$TMP/.agent-bus/handoffs/testproj-1700000000.json"
 OUT21="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
 ok "open does NOT resume the handed-off thread" '! grep -q "claude --resume DEAD-SID" "$TMP/herdr.log"'
-ok "open starts a FRESH session id instead" 'grep -qE "claude --session-id [0-9a-f-]{36}" "$TMP/herdr.log"'
+ok "open starts a FRESH session id instead" 'grep -qE "claude --permission-mode default --session-id [0-9a-f-]{36}" "$TMP/herdr.log"'
 ok "the pane command carries the orchestrator badge" 'grep -q "TRANTOR_ORCH=testproj claude" "$TMP/herdr.log"'
 ok "open itself does not rewrite the map (the hook is the writer)" 'grep -q "^testproj	DEAD-SID$" "$TMP/.agent-bus/orch-sessions.txt"'
 # once the handoff is CONSUMED, the recorded thread is live again — resume as before
 printf '{"id":"testproj-1700000000","projectName":"testproj","session_id":"DEAD-SID","stamp":1700000000,"consumed":true}' > "$TMP/.agent-bus/handoffs/testproj-1700000000.json"
 echo 0 > "$TMP/herdr.n"; rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; seed ""
 OUT21b="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"
-ok "a CONSUMED handoff does not block resuming" 'grep -q "claude --resume DEAD-SID" "$TMP/herdr.log"'
+ok "a CONSUMED handoff does not block resuming" 'grep -q "claude --permission-mode default --resume DEAD-SID" "$TMP/herdr.log"'
 rm -f "$TMP/.agent-bus/handoffs/testproj-1700000000.json"
 
 # 22. `open A` from project B must not silently relocate and host A while the launching shell still

@@ -133,6 +133,10 @@ fn project_new_cli_args(
         "--dir".into(),
         parent.to_string_lossy().to_string(),
         "--json".into(),
+        // #14563: `trantor new` refuses non-interactively without a mode, and the app cannot
+        // answer the question yet (slice B adds the real choice) — so pin ask explicitly.
+        "--permissions".into(),
+        "ask".into(),
     ];
     if let Some(source) = args
         .source
@@ -256,8 +260,10 @@ fn container_wake_refusal(project: &str, dir: &Path, nested: &[std::path::PathBu
 }
 
 fn project_wake_reopen_args(project: &str) -> [&str; 2] {
-    // An explicit project beats an inherited RELAY_PROJECT inside crew.sh. Its open path then
-    // resolves `autonomy get harness --project "$PROJ"`; prompt/missing dials add no bypass flag.
+    // An explicit project beats an inherited RELAY_PROJECT inside crew.sh. The CLI's open path
+    // resolves `autonomy get harness --project "$PROJ"` and pins the mode itself (#14563): bypass
+    // adds --dangerously-skip-permissions, prompt pins --permission-mode default. The app passes
+    // neither flag.
     ["open", project]
 }
 
@@ -535,6 +541,8 @@ mod tests {
                 "--dir",
                 "/Users/test/development",
                 "--json",
+                "--permissions",
+                "ask",
                 "--from",
                 "https://example.test/repo.git",
                 "--brief",
@@ -553,10 +561,14 @@ mod tests {
     }
 
     #[test]
-    fn prompt_project_wake_names_the_target_without_a_bypass_flag() {
+    fn project_wake_reopen_args_leave_the_permission_mode_to_the_cli() {
         let cli = project_wake_reopen_args("pros");
         assert_eq!(cli, ["open", "pros"]);
+        // #14563: the CLI's open path resolves the harness dial itself — bypass adds
+        // --dangerously-skip-permissions, prompt pins --permission-mode default — so the app
+        // passes neither flag.
         assert!(!cli.contains(&"--dangerously-skip-permissions"));
+        assert!(!cli.contains(&"--permission-mode"));
     }
 
     // #6842 — the wrapper refusal is the fix itself: the nested project by name, the mv that
