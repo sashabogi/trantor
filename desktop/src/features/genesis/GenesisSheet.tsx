@@ -47,6 +47,7 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
   const { invoke: invokeFn, listenDrops } = deps;
   const [nameInput, setNameInput] = useState("");
   const [parentOverride, setParentOverride] = useState<string | null>(null);
+  const [permissions, setPermissions] = useState<"ask" | "bypass">("ask");
   const [mode, setMode] = useState<StartMode>("empty");
   const [path, setPath] = useState<GenesisPath>("blank");
   const [gitUrl, setGitUrl] = useState("");
@@ -138,6 +139,7 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
           source: chosenPath === "blank" && mode === "clone" ? gitUrl.trim() : null,
           adopt: mode === "adopt",
           brief: briefText,
+          permissions,
         },
       });
       // SAFETY: Rust rejects non-JSON stdout, and `trantor new --json` owns this stable result shape.
@@ -276,6 +278,23 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
               {path === "brief" ? "review → build" : "empty · asks what to build"}
             </span>
           </div>
+          <fieldset disabled={busy} className="mt-4 flex flex-col gap-2">
+            <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--color-tr-muted)]">How its agents work</legend>
+            {([
+              { value: "ask", label: "Ask before acting", badge: "Recommended", description: "The agents ask you before they run a command, edit a file or install anything. You approve each step in Chat, or allow a kind of step for the rest of the session." },
+              { value: "bypass", label: "Act without asking", badge: "bypass", description: "The agents run commands, edit files and use the network on their own, as you. Faster for projects you trust; a bad repository or a hidden instruction in a page can act on this Mac without stopping." },
+            ] as const).map(choice => (
+              <label key={choice.value} className={`flex cursor-pointer items-start gap-2.5 rounded-[10px] border p-3 ${permissions === choice.value ? "border-tr-doing bg-tr-doing/10" : "border-[var(--color-tr-edge)]"}`}>
+                <input type="radio" name="permissions" value={choice.value} checked={permissions === choice.value}
+                  onChange={() => setPermissions(choice.value)} className="mt-1 accent-tr-doing" />
+                <span className="flex flex-col gap-1">
+                  <span className="text-[13px] font-semibold">{choice.label} <span className="ml-1 text-[11px] font-normal text-[var(--color-tr-muted)]">{choice.badge}</span></span>
+                  <span className="text-[12px] leading-relaxed text-[var(--color-tr-muted)]">{choice.description}</span>
+                </span>
+              </label>
+            ))}
+            <span className="text-[11px] text-[var(--color-tr-muted)]">You can change this any time in the project's settings.</span>
+          </fieldset>
           {bannerError && <div role="alert" className="mt-3 rounded-lg bg-tr-danger/10 px-3 py-2 text-[11.5px] text-tr-danger">{bannerError}</div>}
         </div>
 

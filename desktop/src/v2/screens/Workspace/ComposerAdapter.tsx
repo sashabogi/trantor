@@ -31,13 +31,12 @@ const EFFORT_CHOICES: readonly Choice[] = [
   { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
   { value: "xhigh", label: "Extra high" }, { value: "max", label: "Max" },
 ];
-// #14022 trace: harness = the --dangerously-skip-permissions flag on the NEXT orchestrator launch or
-// resume (bin/crew/open.mjs), baton = who fires the handoff at the context warn line. Neither touches a running session.
+// The project harness dial applies on the next launch; it does not change automatic handoffs.
 const PERMISSION_CHOICES: readonly Choice[] = [
-  { value: "ask", label: "Ask me", icon: "lock", description: "The next session starts with permission prompts, and a handoff asks you first." },
-  { value: "auto", label: "Full auto", icon: "zap", tone: "warn", description: "The next session starts skipping permission prompts, and hands off on its own." },
+  { value: "prompt", label: "Ask before acting", short: "Ask first", icon: "lock", description: "The agents ask before they run a command, edit a file or install anything. Takes effect when the session next starts." },
+  { value: "bypass", label: "Act without asking", short: "Bypass", icon: "zap", tone: "warn", description: "The agents run commands, edit files and use the network on their own, as you. Takes effect when the session next starts." },
 ];
-const PERMISSION_HEADING = "For new sessions and handoffs";
+const PERMISSION_HEADING = "Agent permissions · next session";
 
 /** A readable model name for whichever vendor is orchestrating (#14018); Claude keeps the classic label. */
 export function shownModel(model: string | undefined): string {
@@ -57,36 +56,47 @@ function modelChoiceOf(model: string): string | null {
 }
 
 function useHarness(project: string) {
-  const [state, setState] = useState<{ project: string; auto: boolean } | null>(null);
+  const [state, setState] = useState<{ project: string; permission: string; auto: boolean } | null>(null);
   const generation = useRef(0);
-  const read = (raw: string) => {
-    const resolved = parseAutonomy(raw);
-    return resolved?.harness === "bypass" && resolved.baton === "auto";
-  };
   const [error, setError] = useState<string | null>(null);
+  const accept = (raw: string) => {
+    const resolved = parseAutonomy(raw);
+    if (resolved?.harness !== "prompt" && resolved?.harness !== "bypass") {
+      throw new Error("Project permission setting was not returned");
+    }
+    setState({ project, permission: resolved.harness, auto: resolved.harness === "bypass" && resolved.baton === "auto" });
+  };
   useEffect(() => {
     let alive = true;
-    const version = ++generation.current;
+    const read = () => {
+      const version = ++generation.current;
+      invoke<string>("autonomy_get", { project }).then(raw => {
+        if (alive && version === generation.current) { accept(raw); setError(null); }
+      }).catch(e => {
+        if (alive && version === generation.current) { setState(null); setError(String(e)); }
+      });
+    };
     setState(null);
-    setError(null);
-    invoke<string>("autonomy_get", { project })
-      .then(raw => { if (alive && version === generation.current) setState({ project, auto: read(raw) }); })
-      .catch(() => {});
-    return () => { alive = false; generation.current++; };
+    read();
+    window.addEventListener("focus", read);
+    window.addEventListener("project-permissions-changed", read);
+    return () => {
+      alive = false;
+      generation.current++;
+      window.removeEventListener("focus", read);
+      window.removeEventListener("project-permissions-changed", read);
+    };
   }, [project]);
-  const set = (next: boolean) => {
+  const set = (value: string) => {
     const version = ++generation.current;
     setError(null);
-    invoke<string>("autonomy_set", { project, dial: "harness", value: next ? "bypass" : "prompt" })
-      .then(() => invoke<string>("autonomy_set", { project, dial: "baton", value: next ? "auto" : "ask" }))
-      .then(raw => { if (version === generation.current) setState({ project, auto: read(raw) }); })
+    invoke<string>("autonomy_set", { project, dial: "harness", value })
+      .then(raw => { if (version === generation.current) accept(raw); })
       .catch(e => {
-        if (version !== generation.current) return;
-        setState(null);
-        setError(`Permission not changed: ${String(e)}`);
+        if (version === generation.current) setError(`Permission not changed: ${String(e)}`);
       });
   };
-  return { auto: state?.project === project && state.auto, set, error };
+  return { permission: state?.project === project ? state.permission : undefined, auto: state?.project === project && state.auto, set, error };
 }
 
 export function ComposerAdapter(p: ClassicProps) {
@@ -220,7 +230,7 @@ export function ComposerAdapter(p: ClassicProps) {
           agent="orchestrator" model={{ id: p.model || "unknown", label: shownModel(p.model) }}
           modelChoices={claude ? MODEL_CHOICES : undefined} modelValue={modelChoiceOf(p.model || "")} onModelChange={pickModel}
           effort={claude ? effort : undefined} effortChoices={EFFORT_CHOICES} onEffortChange={pickEffort}
-          permission={harness.auto ? "auto" : "ask"} permissionChoices={PERMISSION_CHOICES} onPermissionChange={next => harness.set(next === "auto")}
+          permission={harness.permission} permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.set}
           contextPct={frac == null ? null : Math.round(frac * 100)} attachments={attachments} disabledReason={disabledReason}
           onStop={stoppable ? stop : undefined} />
       </div>

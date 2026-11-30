@@ -99,6 +99,14 @@ pub(crate) struct ProjectNewArgs {
     source: Option<String>,
     adopt: bool,
     brief: String,
+    permissions: ProjectPermissions,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ProjectPermissions {
+    Ask,
+    Bypass,
 }
 
 fn valid_project_name(name: &str) -> bool {
@@ -133,10 +141,11 @@ fn project_new_cli_args(
         "--dir".into(),
         parent.to_string_lossy().to_string(),
         "--json".into(),
-        // #14563: `trantor new` refuses non-interactively without a mode, and the app cannot
-        // answer the question yet (slice B adds the real choice) — so pin ask explicitly.
         "--permissions".into(),
-        "ask".into(),
+        match args.permissions {
+            ProjectPermissions::Ask => "ask",
+            ProjectPermissions::Bypass => "bypass",
+        }.into(),
     ];
     if let Some(source) = args
         .source
@@ -508,6 +517,7 @@ mod tests {
             source: Some("https://example.test/repo.git".into()),
             adopt: false,
             brief: "Build the portal.".into(),
+            permissions: ProjectPermissions::Ask,
         }
     }
 
@@ -549,6 +559,22 @@ mod tests {
                 "/fixture/brief.md",
             ]
         );
+    }
+
+    #[test]
+    fn permissions_are_required_and_forwarded_without_guessing() {
+        let mut input = args();
+        input.permissions = ProjectPermissions::Bypass;
+        let cli = project_new_cli_args(&input, None).unwrap();
+        assert!(cli.windows(2).any(|pair| pair == ["--permissions", "bypass"]));
+        let raw = serde_json::json!({
+            "name": "demo", "target": "/fixture/demo",
+            "source": null, "adopt": false, "brief": ""
+        });
+        assert!(serde_json::from_value::<ProjectNewArgs>(raw.clone()).is_err());
+        let mut invalid = raw;
+        invalid["permissions"] = serde_json::json!("maybe");
+        assert!(serde_json::from_value::<ProjectNewArgs>(invalid).is_err());
     }
 
     #[test]

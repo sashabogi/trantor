@@ -12,7 +12,7 @@ type ModeSwitch = { mode: string; seen: string[] };
 
 /** Claude Code's modes. Another harness plugs in its own catalog and always-offered set (#14018). */
 const CLAUDE_MODES: readonly Choice[] = [
-  { value: "default", label: "Agent", short: "Agent", icon: "hand", description: "Asks before edits and commands." },
+  { value: "default", label: "Agent", short: "Ask first", icon: "hand", description: "Asks before edits and commands." },
   { value: "acceptEdits", label: "Agent, accept edits", short: "Accept edits", icon: "pencil", description: "Edits files without asking; still asks before commands." },
   { value: "plan", label: "Plan", short: "Plan", icon: "plan", description: "Reads and plans; changes nothing until you approve the plan." },
   { value: "auto", label: "Auto", short: "Auto", icon: "sparkles", description: "Claude Code decides what is safe to run; most actions go without a prompt." },

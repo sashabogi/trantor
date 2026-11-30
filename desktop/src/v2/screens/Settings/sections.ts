@@ -22,7 +22,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan"] },
   { id: "phone", group: "You", label: "Phone", desc: "pairing, what it may do", rows: ["pair", "qr", "iphone", "relay chat"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude"] },
-  { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "deploy", "replace a dead seat", "retry a failed turn", "overseer", "your session", "always asks", "force-push", "scope"] },
+  { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "deploy", "replace a dead seat", "retry a failed turn", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "always asks", "force-push", "scope"] },
   { id: "agreements", group: "Crew", label: "Working agreements", desc: "what every seat is held to", rows: ["one card one branch", "drill", "red blocks merge", "blast radius", "commit"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub and machines", desc: "Connections, machines and health", rows: ["hub", "pins", "reachable", "tailnet"] },

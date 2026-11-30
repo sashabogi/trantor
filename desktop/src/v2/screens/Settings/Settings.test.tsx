@@ -162,3 +162,25 @@ describe("boolean dials are switches (#13984 drill)", () => {
     expect(harness?.querySelector('[role="switch"]')).toBeNull();
   });
 });
+
+it("saves agent permissions only for the selected project and offers the existing handoff", async () => {
+  const calls: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "orchestrator_status") return "idle";
+    if (cmd === "handoff_now") return "ok";
+    return JSON.stringify(stateOf({ harness: cmd === "autonomy_set" ? "prompt" : "bypass" }));
+  });
+  await act(async () => root.render(<AutonomyPage client={fakeClient} project="permission-project" query="" />));
+  await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "This project: permission-project")!.click(); });
+  const group = host.querySelector('[aria-label="Agent permissions for permission-project"]')!;
+  expect(group.querySelector('[aria-pressed="true"]')?.textContent).toBe("Act without asking");
+  expect(calls.some(c => c.cmd === "autonomy_set")).toBe(false);
+  await act(async () => { [...group.querySelectorAll("button")].find(b => b.textContent === "Ask before acting")!.click(); });
+  expect(calls.filter(c => c.cmd === "autonomy_set")).toEqual([
+    { cmd: "autonomy_set", args: { project: "permission-project", dial: "harness", value: "prompt" } },
+  ]);
+  expect(host.textContent).toContain("It takes the new one when it next starts.");
+  await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Restart it now")!.click(); });
+  expect(calls).toContainEqual({ cmd: "handoff_now", args: { project: "permission-project", reason: "clicked" } });
+});

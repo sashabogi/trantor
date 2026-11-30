@@ -1,10 +1,11 @@
 // Autonomy and permissions, in full (#13994): the same dials, scopes and CLI path as classic
 // Autonomy.tsx, plus the hub's overseer ladder, in 2.0 chrome.
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HubClient } from "../../../shared/api/client";
 import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
 import { Seg } from "../../ui/Seg";
+import { ProjectPermissions } from "./ProjectPermissions";
 import { DialRow } from "./DialRow";
 import { AlwaysAsks } from "./PolicyCards";
 import { DIALS, autonomyApi, dialBlockedBy, resetPlan, type AutonomyApi, type AutonomyState } from "./autonomyModel";
@@ -30,20 +31,32 @@ const LADDER = [
 export function AutonomyPage({ client, project, query, api = autonomyApi }: AutonomyPageProps) {
   const [scope, setScope] = useState<Scope>("me");
   const target = scope === "project" && project ? project : null;
+  const currentTarget = useRef(target);
+  currentTarget.current = target;
   const [state, setState] = useState<AutonomyState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    api.get(target).then(s => { setState(s); setError(null); }).catch(e => setError(String(e)));
+  useEffect(() => {
+    let alive = true;
+    setState(null);
+    setError(null);
+    setBusy(false);
+    api.get(target).then(s => { if (alive) { setState(s); setError(null); } })
+      .catch(e => { if (alive) setError(String(e)); });
+    return () => { alive = false; };
   }, [api, target]);
-  useEffect(() => { setState(null); load(); }, [load]);
 
   const write = async (dial: string, value: string) => {
     setBusy(true);
-    try { setState(await api.set(target, dial, value)); setError(null); }
-    catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
+    try {
+      const saved = await api.set(target, dial, value);
+      if (currentTarget.current === target) { setState(saved); setError(null); }
+      return true;
+    } catch (e) {
+      if (currentTarget.current === target) setError(String(e));
+      return false;
+    } finally { if (currentTarget.current === target) setBusy(false); }
   };
   const reset = async () => {
     if (!state) return;
@@ -61,6 +74,8 @@ export function AutonomyPage({ client, project, query, api = autonomyApi }: Auto
       <ScopeBar scope={scope} project={project} onScope={setScope} />
       {error && <div role="alert" className="text-v2-base text-[var(--v2-bad)]">{error}</div>}
       {!state && !error && <div className="text-v2-base text-[var(--v2-muted)]">reading the dials…</div>}
+      {state && target && rowMatches(query, "agent permissions", "ask before acting", "act without asking", "harness") &&
+        <ProjectPermissions key={target} project={target} value={state.resolved.harness} busy={busy} onWrite={write} />}
       {state && <Dials state={state} target={target} query={query} busy={busy} onWrite={write} onReset={reset} />}
       <OverseerLadder client={client} project={project} target={target} query={query} />
       {rowMatches(query, "always asks", "force-push", "irreversible", "launch or quit the app") && <AlwaysAsks />}
@@ -90,7 +105,7 @@ function Dials({ state, target, query, busy, onWrite, onReset }: DialsProps) {
   const r = state.resolved;
   const provenance = (key: string) => `now from: ${state.path}${target && state.overridden.includes(key) ? ` · override for ${target}` : target ? " · inherited from your defaults" : ""}`;
   const rows = DIALS.filter(d => rowMatches(query, d.label, d.why, "dials"));
-  const showHarness = rowMatches(query, "your session", "ask me", "skip permission prompts", "harness");
+  const showHarness = !target && rowMatches(query, "your session", "ask me", "skip permission prompts", "harness");
   const dirty = resetPlan(state).length > 0;
   return (
     <Section title="The five dials" flush

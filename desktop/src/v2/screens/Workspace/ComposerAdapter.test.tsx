@@ -14,7 +14,7 @@ import { MODE_READ_RETRY_MS, MODE_READ_WINDOW_MS } from "./useAgentMode";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type Answer = { mode: string; prompt_showing?: boolean; seen?: string[] } | Promise<never> | AgentCliCompatibility[] | null;
+type Answer = string | { mode: string; prompt_showing?: boolean; seen?: string[] } | Promise<never> | AgentCliCompatibility[] | null;
 type Calls = Array<{ cmd: string; args?: InvokeArgs }>;
 type Reply = (cmd: string, args?: InvokeArgs) => Answer | undefined;
 
@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function ipc(reply: Reply) {
-  mockIPC((cmd, args) => { calls.push({ cmd, args }); return reply(cmd, args); });
+  mockIPC((cmd, args) => { calls.push({ cmd, args }); return reply(cmd, args) ?? (cmd === "autonomy_get" ? JSON.stringify({ resolved: { harness: "prompt", baton: "ask" } }) : null); });
 }
 const claudeAt = (mode: string, onSet?: Reply): Reply => (cmd, args) => {
   if (cmd === "pane_mode_get") return { mode, prompt_showing: false };
@@ -82,25 +82,25 @@ describe("ComposerAdapter mode menu", () => {
   it("shows the read mode and offers only the modes every session has, above the relabelled launch section", async () => {
     ipc(claudeAt("default"));
     await mount();
-    expect(chip()?.getAttribute("aria-label")).toBe("orchestrator, mode: Agent, permission: Ask me");
+    expect(chip()?.getAttribute("aria-label")).toBe("orchestrator, mode: Ask first, permission: Ask before acting");
     const readsBeforeOpen = calls.filter(c => c.cmd === "pane_mode_get").length;
     await open();
     expect(calls.filter(c => c.cmd === "pane_mode_get").length).toBe(readsBeforeOpen + 1);
     expect(rows().map(r => r.querySelector("span span")?.textContent)).toEqual(
-      ["Agent", "Agent, accept edits", "Plan", "Ask me", "Full auto"]);
-    expect(headings()).toContain("For new sessions and handoffs");
+      ["Agent", "Agent, accept edits", "Plan", "Ask before acting", "Act without asking"]);
+    expect(headings()).toContain("Agent permissions · next session");
     expect(calls.filter(c => c.cmd === "pane_mode_get")[0]?.args).toEqual({ target: "w4:p1" });
   });
 
   it("switches through pane_mode_set once and then offers the modes the cycle showed", async () => {
     ipc(claudeAt("plan", () => ({ mode: "default", seen: ["plan", "auto", "default"] })));
     await mount();
-    expect(chip()?.textContent).toContain("Plan");
+    expect(chip()?.getAttribute("aria-label")).toContain("Plan");
     await open();
     await pick("Agent");
     await flush();
     expect(calls.filter(c => c.cmd === "pane_mode_set").map(c => c.args)).toEqual([{ target: "w4:p1", mode: "default" }]);
-    expect(chip()?.textContent).toContain("Agent");
+    expect(chip()?.textContent).toContain("Ask first");
     await open();
     expect(rows().map(r => r.querySelector("span span")?.textContent)).toContain("Auto");
     expect(rows().map(r => r.querySelector("span span")?.textContent)).not.toContain("Bypass permissions");
@@ -119,8 +119,8 @@ describe("ComposerAdapter mode menu", () => {
   it("says Reading mode while the pane is still booting", async () => {
     ipc(claudeAt("unknown"));
     await mount();
-    expect(chip()?.textContent).toContain("Reading mode…");
-    expect(chip()?.textContent).not.toContain("Mode unknown");
+    expect(chip()?.getAttribute("aria-label")).toContain("Reading mode…");
+    expect(chip()?.getAttribute("aria-label")).not.toContain("Mode unknown");
   });
 
   it("re-reads every two seconds and stops as soon as a mode arrives, without pressing a key", async () => {
@@ -135,11 +135,11 @@ describe("ComposerAdapter mode menu", () => {
     });
     await mount();
     const bootReads = reads;
-    expect(chip()?.textContent).toContain("Reading mode…");
+    expect(chip()?.getAttribute("aria-label")).toContain("Reading mode…");
     await act(async () => { await vi.advanceTimersByTimeAsync(MODE_READ_RETRY_MS); });
     await flush();
     expect(reads).toBe(bootReads + 1);
-    expect(chip()?.textContent).toContain("Plan");
+    expect(chip()?.getAttribute("aria-label")).toContain("Plan");
     await act(async () => { await vi.advanceTimersByTimeAsync(MODE_READ_WINDOW_MS); });
     expect(reads).toBe(bootReads + 1);
     expect(calls.filter(c => c.cmd === "pane_mode_set")).toEqual([]);
@@ -148,7 +148,7 @@ describe("ComposerAdapter mode menu", () => {
   it("renders no Mode section for a pane that is not Claude Code, or with no pane", async () => {
     ipc(cmd => cmd === "pane_mode_get" ? Promise.reject("not a Claude Code pane") : null);
     await mount();
-    expect(chip()?.getAttribute("aria-label")).toBe("orchestrator, permission: Ask me");
+    expect(chip()?.getAttribute("aria-label")).toBe("orchestrator, permission: Ask before acting");
     await act(async () => { root.render(<ComposerAdapter {...props({ target: null })} />); });
     await flush();
     await open();
@@ -330,7 +330,7 @@ describe("ComposerAdapter Mode menu × the version table", () => {
     await flush();
     // No key is ever pressed below the verified range — not even a stray pane_mode_set.
     expect(calls.filter(c => c.cmd === "pane_mode_set")).toEqual([]);
-    expect(chip()?.textContent).toContain("Mode unknown");
+    expect(chip()?.getAttribute("aria-label")).toContain("Mode unknown");
   });
 
   it("inside the verified range: no change — the closed loop reads and switches as before", async () => {
@@ -341,7 +341,7 @@ describe("ComposerAdapter Mode menu × the version table", () => {
       return null;
     });
     await mount();
-    expect(chip()?.textContent).toContain("Plan");
+    expect(chip()?.getAttribute("aria-label")).toContain("Plan");
     await open();
     expect(rows().map(r => r.querySelector("span span")?.textContent)).toContain("Agent");
     await pick("Agent");
@@ -358,12 +358,12 @@ describe("ComposerAdapter Mode menu × the version table", () => {
     });
     await mount();
     const bootReads = calls.filter(c => c.cmd === "pane_mode_get").length;
-    expect(chip()?.textContent).toContain("Reading mode…");
+    expect(chip()?.getAttribute("aria-label")).toContain("Reading mode…");
     expect(host.querySelector('[role="status"]')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(MODE_READ_WINDOW_MS); });
     await flush();
     expect(calls.filter(c => c.cmd === "pane_mode_get").length).toBe(bootReads + MODE_READ_WINDOW_MS / MODE_READ_RETRY_MS);
-    expect(chip()?.textContent).toContain("Mode unknown");
+    expect(chip()?.getAttribute("aria-label")).toContain("Mode unknown");
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
       "Claude Code 2.1.400 is newer than the version mode switching was checked on (2.1.326), and its mode line could not be read.");
     await act(async () => { await vi.advanceTimersByTimeAsync(MODE_READ_WINDOW_MS); });
@@ -415,5 +415,39 @@ describe("worktree review draft", () => {
     expect(calls.some(c => c.cmd === "pane_send")).toBe(false);
     await act(async () => root.render(<ReviewDraftContext.Provider value={request}><ComposerAdapter {...props({ working: true })} /></ReviewDraftContext.Provider>));
     expect(box?.value).toBe(request.text + "\nAn existing question");
+  });
+});
+
+describe("project permission chip (#14563)", () => {
+  it("shows bypass independently of the automatic-handoff dial and writes only harness", async () => {
+    ipc(cmd => {
+      if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: "bypass", baton: "ask" } });
+      if (cmd === "autonomy_set") return JSON.stringify({ resolved: { harness: "prompt", baton: "ask" } });
+      return claudeAt("default")(cmd);
+    });
+    await mount();
+    expect(chip()?.textContent).toContain("Bypass");
+    await open();
+    await pick("Ask before acting");
+    expect(calls.filter(c => c.cmd === "autonomy_set").map(c => c.args)).toEqual([{ project: "trantor", dial: "harness", value: "prompt" }]);
+    expect(chip()?.textContent).toContain("Ask first");
+  });
+
+  it("does not invent a permission when the saved setting cannot be read", async () => {
+    ipc(cmd => cmd === "autonomy_get" ? Promise.reject(new Error("offline")) : claudeAt("unknown")(cmd));
+    await mount();
+    expect(chip()?.textContent).not.toContain("Ask first");
+    expect(chip()?.textContent).not.toContain("Bypass");
+    expect(host.textContent).toContain("offline");
+  });
+
+  it("refreshes the saved setting after a project-settings change", async () => {
+    let harness = "bypass";
+    ipc(cmd => cmd === "autonomy_get" ? JSON.stringify({ resolved: { harness, baton: "ask" } }) : claudeAt("default")(cmd));
+    await mount();
+    expect(chip()?.textContent).toContain("Bypass");
+    harness = "prompt";
+    await act(async () => { window.dispatchEvent(new Event("project-permissions-changed")); });
+    expect(chip()?.textContent).toContain("Ask first");
   });
 });

@@ -130,3 +130,22 @@ describe("GenesisSheet two paths (#6120)", () => {
     expect(host.querySelector("textarea")).toBeNull();
   });
 });
+
+describe("project permission choice (#14563)", () => {
+  it("defaults to asking and sends the explicit choice on create", async () => {
+    await mount();
+    expect(host.querySelector<HTMLInputElement>('input[value="ask"]')?.checked).toBe(true);
+    await typeInto(host.querySelector<HTMLInputElement>("input")!, "asks-first");
+    await submitForm();
+    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { permissions: "ask" } });
+  });
+
+  it.each(["Git URL", "Existing folder", "From a brief"])("keeps an explicit bypass choice for %s", async label => {
+    await mount();
+    await act(async () => { host.querySelector<HTMLInputElement>('input[value="bypass"]')!.click(); button(label)!.click(); });
+    await typeInto(host.querySelector<HTMLInputElement>("input")!, "trusted");
+    if (label === "Git URL") await typeInto(host.querySelector<HTMLInputElement>('input[aria-label="Git URL"]')!, "https://example.test/repo.git");
+    await submitForm();
+    expect(calls.find(c => c.cmd === "project_new")?.args).toMatchObject({ args: { permissions: "bypass" } });
+  });
+});
