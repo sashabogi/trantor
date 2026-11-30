@@ -87,7 +87,7 @@ describe("ComposerAdapter mode menu", () => {
     await open();
     expect(calls.filter(c => c.cmd === "pane_mode_get").length).toBe(readsBeforeOpen + 1);
     expect(rows().map(r => r.querySelector("span span")?.textContent)).toEqual(
-      ["Agent", "Agent, accept edits", "Plan", "Ask before acting", "Act without asking"]);
+      ["Agent", "Agent, accept edits", "Plan", "Ask before acting", "Act without asking", "Full auto"]);
     expect(headings()).toContain("Agent permissions · next session");
     expect(calls.filter(c => c.cmd === "pane_mode_get")[0]?.args).toEqual({ target: "w4:p1" });
   });
@@ -419,7 +419,7 @@ describe("worktree review draft", () => {
 });
 
 describe("project permission chip (#14563)", () => {
-  it("shows bypass independently of the automatic-handoff dial and writes only harness", async () => {
+  it("shows bypass with manual handoffs and saves both dials when selecting Ask before acting", async () => {
     ipc(cmd => {
       if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: "bypass", baton: "ask" } });
       if (cmd === "autonomy_set") return JSON.stringify({ resolved: { harness: "prompt", baton: "ask" } });
@@ -429,7 +429,10 @@ describe("project permission chip (#14563)", () => {
     expect(chip()?.textContent).toContain("Bypass");
     await open();
     await pick("Ask before acting");
-    expect(calls.filter(c => c.cmd === "autonomy_set").map(c => c.args)).toEqual([{ project: "trantor", dial: "harness", value: "prompt" }]);
+    expect(calls.filter(c => c.cmd === "autonomy_set").map(c => c.args)).toEqual([
+      { project: "trantor", dial: "harness", value: "prompt" },
+      { project: "trantor", dial: "baton", value: "ask" },
+    ]);
     expect(chip()?.textContent).toContain("Ask first");
   });
 

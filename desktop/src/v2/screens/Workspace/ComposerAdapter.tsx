@@ -31,10 +31,11 @@ const EFFORT_CHOICES: readonly Choice[] = [
   { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
   { value: "xhigh", label: "Extra high" }, { value: "max", label: "Max" },
 ];
-// The project harness dial applies on the next launch; it does not change automatic handoffs.
+// The harness dial applies on the next launch; the baton dial controls automatic handoffs.
 const PERMISSION_CHOICES: readonly Choice[] = [
   { value: "prompt", label: "Ask before acting", short: "Ask first", icon: "lock", description: "The agents ask before they run a command, edit a file or install anything. Takes effect when the session next starts." },
   { value: "bypass", label: "Act without asking", short: "Bypass", icon: "zap", tone: "warn", description: "The agents run commands, edit files and use the network on their own, as you. Takes effect when the session next starts." },
+  { value: "auto", label: "Full auto", short: "Full auto", icon: "zap", tone: "warn", description: "The next session starts skipping permission prompts, and hands off on its own." },
 ];
 const PERMISSION_HEADING = "Agent permissions · next session";
 
@@ -64,7 +65,7 @@ function useHarness(project: string) {
     if (resolved?.harness !== "prompt" && resolved?.harness !== "bypass") {
       throw new Error("Project permission setting was not returned");
     }
-    setState({ project, permission: resolved.harness, auto: resolved.harness === "bypass" && resolved.baton === "auto" });
+    setState({ project, permission: resolved.harness === "bypass" && resolved.baton === "auto" ? "auto" : resolved.harness, auto: resolved.harness === "bypass" && resolved.baton === "auto" });
   };
   useEffect(() => {
     let alive = true;
@@ -90,7 +91,8 @@ function useHarness(project: string) {
   const set = (value: string) => {
     const version = ++generation.current;
     setError(null);
-    invoke<string>("autonomy_set", { project, dial: "harness", value })
+    invoke<string>("autonomy_set", { project, dial: "harness", value: value === "auto" ? "bypass" : value })
+      .then(() => invoke<string>("autonomy_set", { project, dial: "baton", value: value === "auto" ? "auto" : "ask" }))
       .then(raw => { if (version === generation.current) accept(raw); })
       .catch(e => {
         if (version === generation.current) setError(`Permission not changed: ${String(e)}`);

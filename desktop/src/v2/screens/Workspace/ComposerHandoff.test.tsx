@@ -103,17 +103,17 @@ it("restores each project's setting without carrying Full auto into another proj
   settings.set("p", { harness: "bypass", baton: "auto" });
   await mount();
   await mount("other");
-  expect(permission()).toContain("permission: Ask me");
+  expect(permission()).toContain("permission: Ask before acting");
   expect(handoffs().some(c => JSON.stringify(c.args).includes("other"))).toBe(false);
 });
 
 it("mixed dials and a failed baton write never enable Chat's unattended handoff", async () => {
   settings.set("p", { harness: "bypass", baton: "ask" });
   await mount();
-  expect(permission()).toContain("permission: Ask me");
+  expect(permission()).toContain("permission: Act without asking");
   failBaton = true;
   await pick("Full auto");
   expect(handoffs()).toEqual([]);
   expect(host.textContent).toContain("baton write failed");
-  expect(permission()).toContain("permission: Ask me");
+  expect(permission()).toContain("permission: Act without asking");
 });
