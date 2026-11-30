@@ -89,7 +89,9 @@ describe("remote seat Code", () => {
   it("carries the Workspace remote seat through to its real changes, diff and read-only file", async () => {
     const navigate = vi.fn();
     await act(async () => root.render(<SeatBar project="trantor" seat={seat} crew={crew} card={undefined} tab="terminal" onTab={() => {}} changed={2} onNavigate={navigate} onMessage={() => {}} />));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Open codex-8\'s worktree in Code"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More actions for codex-8"]')?.click());
+    // #14554: Open in Code moved into the seat's "..." menu.
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("worktree in Code"))?.click());
     expect(navigate).toHaveBeenCalledWith("code");
     await mount();
     expect(host.textContent).toContain("codex-8's worktree on netcup, read only");
@@ -108,7 +110,9 @@ describe("remote seat Code", () => {
 
   it("keeps local seats on the existing git view", async () => {
     await act(async () => root.render(<SeatBar project="trantor" seat={{ ...seat, machine: undefined }} crew={crew} card={undefined} tab="terminal" onTab={() => {}} changed={0} onNavigate={() => {}} onMessage={() => {}} />));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Open codex-8\'s worktree in Code"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More actions for codex-8"]')?.click());
+    // #14554: Open in Code moved into the seat's "..." menu.
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("worktree in Code"))?.click());
     expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8", machine: undefined });
     setOpenIntent("trantor", { kind: "source-control", seat: "codex-8" });
     await mount();

@@ -200,8 +200,10 @@ describe("panes as panels (#14250)", () => {
     expect(centre?.className).toContain("overflow-hidden");
     expect(centre?.querySelector('[data-testid="terminal"]')).not.toBeNull();
     // SAFETY: closest walks up from the terminal; the work area root is the nearest min-h-0 column.
-    const work = centre?.querySelector('[data-testid="terminal"]')?.closest("div.flex.min-h-0.flex-1.flex-col");
-    // The work area carries no frame of its own inside the panel.
+    // #14554: the seat's view sits in one inset frame (artboard 24); the work area around it has none.
+    const frame = centre?.querySelector('[data-testid="terminal"]')?.closest("[data-seat-content]");
+    expect(frame?.className).toContain("border");
+    const work = frame?.parentElement;
     expect(work?.className).not.toContain("rounded-xl");
     expect(work?.className).not.toContain("border");
   });

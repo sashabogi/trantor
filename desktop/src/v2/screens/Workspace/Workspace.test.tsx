@@ -231,7 +231,7 @@ describe("selection and inspector", () => {
       return json({ ok: true, id: 1 });
     });
     await mountScreen(client);
-    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Terminal", "Browser"]);
+    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Terminal", "Changes", "Browser"]);
     // The orchestrator leads the strip and is picked first: its row reads the touched-last card.
     expect(host.textContent).toContain("#14516");
     expect(host.textContent).toContain("The browser contract, wave 2");
