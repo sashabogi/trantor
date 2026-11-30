@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent permissions on a new project</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.pp button{font-family:inherit;cursor:pointer}
+.pp button:focus-visible,.pp input:focus-visible+span{outline:1px solid #8AA8FF;outline-offset:2px}
+.pp .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.pp .choice{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #2A2E36;border-radius:10px;background:#16181C;cursor:pointer}
+.pp .choice.on{border-color:#8AA8FF;background:rgba(138,168,255,.08)}
+.pp .lbl{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#9AA0A8}
+</style>
+</helmet>
+<div class="pp" style="width:1440px;background:#0E0F12;color:#E7E9EC;font-family:Inter,system-ui,sans-serif;font-size:13px;padding:40px 48px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:44px;">
+
+  <div style="max-width:1080px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">PROPOSAL · CARD #14563 · AGENT PERMISSIONS ON A NEW PROJECT · NOTHING HERE IS BUILT YET</div>
+    <h1 style="margin:10px 0 8px;font-size:28px;font-weight:600;letter-spacing:-.01em;">Every project asks once: should its agents ask before acting?</h1>
+    <p style="margin:0;color:#C4C8CE;font-size:14px;line-height:1.55;">Today Trantor starts every orchestrator with permission prompts off, and nobody is asked. The delete-me session cloned a stranger's repository and ran its code on this Mac without checking first. Starting a project now asks the question plainly, saves the answer with the project, and lets you change it later.</p>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">A · IN "START A PROJECT": ONE QUESTION, ABOVE THE CREATE BUTTON</div>
+    <div style="display:grid;grid-template-columns:590px minmax(0,1fr);gap:40px;align-items:start;">
+      <form style="border:1px solid #2A2E36;border-radius:14px;background:#121317;overflow:hidden;" aria-label="Start a project">
+        <div style="display:flex;gap:12px;align-items:flex-start;padding:16px 20px;border-bottom:1px solid #22252B;">
+          <span aria-hidden="true" style="padding:8px;border-radius:8px;background:rgba(138,168,255,.12);color:#8AA8FF;font-size:14px;line-height:1;">✦</span>
+          <span style="flex:1;">
+            <span style="display:block;font-size:14px;font-weight:600;">Start a project</span>
+            <span style="display:block;margin-top:2px;font-size:11.5px;color:#9AA0A8;">Create the repo, post its brief, and wake Claude inside Trantor.</span>
+          </span>
+        </div>
+        <div style="padding:16px 20px;display:flex;flex-direction:column;gap:6px;">
+          <span class="lbl">Name</span>
+          <span style="height:30px;border:1px solid #22252B;border-radius:6px;background:#16181C;display:flex;align-items:center;padding:0 10px;color:#E7E9EC;">delete-me</span>
+          <span class="lbl" style="margin-top:8px;">Start from</span>
+          <span style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:2px;border:1px solid #22252B;border-radius:8px;background:#16181C;font-size:12px;text-align:center;">
+            <span style="padding:5px;border-radius:6px;color:#9AA0A8;">Empty repo</span>
+            <span style="padding:5px;border-radius:6px;background:#2A2E36;color:#E7E9EC;">Git URL</span>
+            <span style="padding:5px;border-radius:6px;color:#9AA0A8;">Existing folder</span>
+          </span>
+
+          <fieldset style="margin:14px 0 0;padding:0;border:0;display:flex;flex-direction:column;gap:8px;">
+            <legend class="lbl" style="padding:0;margin-bottom:8px;">How its agents work</legend>
+            <label class="choice on">
+              <input type="radio" name="perm" checked style="margin:3px 0 0;accent-color:#8AA8FF;">
+              <span style="display:flex;flex-direction:column;gap:3px;">
+                <span style="font-weight:600;">Ask before acting <span style="font-weight:500;font-size:11px;color:#8AA8FF;margin-left:4px;">Recommended</span></span>
+                <span style="font-size:12px;color:#C4C8CE;line-height:1.5;">The agents ask you before they run a command, edit a file or install anything. You approve each step in Chat, or allow a kind of step for the rest of the session.</span>
+              </span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="perm" style="margin:3px 0 0;accent-color:#8AA8FF;">
+              <span style="display:flex;flex-direction:column;gap:3px;">
+                <span style="font-weight:600;">Act without asking <span class="mono" style="font-weight:400;font-size:11px;color:#9AA0A8;margin-left:4px;">bypass</span></span>
+                <span style="font-size:12px;color:#C4C8CE;line-height:1.5;">The agents run commands, edit files and use the network on their own, as you. Faster for projects you trust; a bad repository or a hidden instruction in a page can act on this Mac without stopping.</span>
+              </span>
+            </label>
+            <span style="font-size:11px;color:#9AA0A8;">You can change this any time in the project's settings.</span>
+          </fieldset>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid #22252B;">
+          <button type="button" style="height:30px;padding:0 12px;border:1px solid #2A2E36;border-radius:6px;background:transparent;color:#C4C8CE;font-size:12px;">Cancel</button>
+          <button type="button" style="height:30px;padding:0 14px;border:0;border-radius:6px;background:#8AA8FF;color:#0E0F12;font-size:12px;font-weight:600;">Create and wake</button>
+        </div>
+      </form>
+      <ul style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px;">
+        <li><b style="color:#E7E9EC;">Asked every time, never skipped.</b> The question sits in the sheet for every new project, blank or from a brief, empty, cloned or adopted.</li>
+        <li><b style="color:#E7E9EC;">The safe answer is preselected.</b> "Ask before acting" is chosen until you pick the other one, so pressing Create without reading keeps you safe.</li>
+        <li><b style="color:#E7E9EC;">Both answers say what they mean.</b> The bypass option names the real risk in one sentence, so nobody picks it without knowing.</li>
+        <li><b style="color:#E7E9EC;">Saved with the project.</b> The answer decides how the orchestrator and every session Trantor starts for this project are launched, from now on.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">B · CHANGING IT LATER: THE PROJECT'S SETTINGS</div>
+    <div style="display:grid;grid-template-columns:680px minmax(0,1fr);gap:40px;align-items:start;">
+      <div style="border:1px solid #22252B;border-radius:12px;background:#121317;padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:13px;font-weight:600;">Agent permissions</span>
+          <span style="font-size:11px;color:#9AA0A8;">delete-me</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:2px;border:1px solid #22252B;border-radius:8px;background:#16181C;font-size:12px;text-align:center;" role="group" aria-label="Agent permissions for delete-me">
+          <button type="button" aria-pressed="true" style="padding:6px;border:0;border-radius:6px;background:#2A2E36;color:#E7E9EC;font-weight:500;">Ask before acting</button>
+          <button type="button" aria-pressed="false" style="padding:6px;border:0;border-radius:6px;background:transparent;color:#9AA0A8;font-weight:500;">Act without asking</button>
+        </div>
+        <span style="font-size:12px;color:#C4C8CE;line-height:1.5;">The agents ask before they run a command, edit a file or install anything.</span>
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #3A3220;border-radius:8px;background:#18160E;">
+          <span style="font-size:12px;color:#E7E9EC;flex:1;">The orchestrator is running with the old setting. It takes the new one when it next starts.</span>
+          <button type="button" style="height:28px;padding:0 10px;border:1px solid #2A2E36;border-radius:6px;background:transparent;color:#E7E9EC;font-size:12px;">Restart it now</button>
+        </div>
+      </div>
+      <ul style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px;">
+        <li><b style="color:#E7E9EC;">The same two choices, the same words.</b> One control in each project's settings, under the project's name.</li>
+        <li><b style="color:#E7E9EC;">Honest about running sessions.</b> A session already running keeps the mode it started with; the note says so and offers a restart, which hands the conversation over so nothing is lost.</li>
+        <li><b style="color:#E7E9EC;">Projects that exist today</b> keep running as they do now (without asking) until you change them, so nothing you rely on stops working; each one shows this setting so the choice is visible.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">C · WHAT "ASK BEFORE ACTING" LOOKS LIKE WHILE YOU WORK</div>
+    <div style="display:grid;grid-template-columns:680px minmax(0,1fr);gap:40px;align-items:start;">
+      <div style="border:1px solid #22252B;border-radius:12px;background:#121317;padding:16px;display:flex;flex-direction:column;gap:12px;">
+        <div style="padding:12px;border:1px solid #2A2E36;border-radius:10px;background:#16181C;display:flex;flex-direction:column;gap:8px;">
+          <span style="font-size:12px;color:#9AA0A8;">The orchestrator wants to run a command</span>
+          <span class="mono" style="font-size:12px;color:#E7E9EC;background:#111316;border:1px solid #1D2025;border-radius:6px;padding:8px 10px;">git clone --depth 50 https://github.com/…/f-ck_data_brokers.git</span>
+          <span style="display:flex;gap:8px;">
+            <button type="button" style="height:28px;padding:0 12px;border:0;border-radius:6px;background:#8AA8FF;color:#0E0F12;font-size:12px;font-weight:600;">Allow once</button>
+            <button type="button" style="height:28px;padding:0 12px;border:1px solid #2A2E36;border-radius:6px;background:transparent;color:#E7E9EC;font-size:12px;">Allow git for this session</button>
+            <button type="button" style="height:28px;padding:0 12px;border:1px solid #2A2E36;border-radius:6px;background:transparent;color:#C4C8CE;font-size:12px;">Deny</button>
+          </span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid #2A2E36;border-radius:999px;font-size:12px;color:#E7E9EC;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7CC49A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Ask first</span>
+          <span style="font-size:12px;color:#9AA0A8;">the composer's mode chip, where it reads "Bypass" today</span>
+        </div>
+      </div>
+      <ul style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px;">
+        <li><b style="color:#E7E9EC;">Approvals use what exists.</b> The question card that already sits above the composer shows the step, with Allow once, allow for the session, or Deny. No new approval system.</li>
+        <li><b style="color:#E7E9EC;">The chip tells the truth.</b> The composer's mode chip reads "Ask first" or "Bypass", the project's real setting, so you always know which mode a session is in.</li>
+        <li><b style="color:#E7E9EC;">Seats follow the project.</b> Crew seats started for an "Ask before acting" project run with their own CLI's approval mode on.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">D · FROM THE TERMINAL: <span class="mono" style="text-transform:none;letter-spacing:0;">trantor new</span> ASKS THE SAME QUESTION</div>
+    <div style="display:grid;grid-template-columns:680px minmax(0,1fr);gap:40px;align-items:start;">
+      <pre class="mono" style="margin:0;padding:16px;border:1px solid #22252B;border-radius:12px;background:#111316;color:#C4C8CE;font-size:12px;line-height:1.7;white-space:pre-wrap;">$ trantor new delete-me
+How should delete-me's agents work?
+  1) Ask before acting (recommended): they ask before commands, edits and installs
+  2) Act without asking (bypass): they act on their own, as you
+Choose [1]:
+✓ delete-me created · agents ask before acting · change it with:
+  trantor project permissions delete-me ask|bypass</pre>
+      <ul style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px;">
+        <li><b style="color:#E7E9EC;">Enter means the safe answer.</b> The default is 1.</li>
+        <li><b style="color:#E7E9EC;">Scripts say it outright.</b> With no terminal to ask in, <span class="mono">trantor new</span> refuses unless <span class="mono">--permissions ask</span> or <span class="mono">--permissions bypass</span> is given, so automation can never pick bypass by accident.</li>
+        <li><b style="color:#E7E9EC;">One place to change it.</b> <span class="mono">trantor project permissions</span> reads or sets the same saved value the app's setting shows.</li>
+      </ul>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
