@@ -4,19 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 // page strip (D), the Inspector and Devices buttons, the More menu, the find bar, the device bar and
 // the history/favorites/permissions panel (F); every action is one Tauri command.
 import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Code2, Lock, PictureInPicture2, RotateCw, Smartphone, X,
-} from "lucide-react";
-import { IconButton } from "../../ui/IconButton";
-import { PanelToggle } from "../../ui/PanelToggle";
-import { useEscape } from "../../ui/useEscape";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { addressToUrl, drivingLine, rectOf, type BrowserPreview } from "./browserModel";
-import { BrowserDeviceBar } from "./BrowserDeviceBar";
-import { BrowserFindBar } from "./BrowserFindBar";
-import { BrowserMoreMenu } from "./BrowserMoreMenu";
-import { BrowserPageStrip } from "./BrowserPageStrip";
-import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
+import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowser } from "./useBrowser";
 
 /** #14549: what the tab asked the native page to do, in the app log (one line per change). */
@@ -37,26 +27,13 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
   onScreenshot?: () => void;
   onPickElement?: () => void;
 }) {
-  const { state, ask, read, steps, commands, load } = useBrowser(project);
+  const browser = useBrowser(project);
+  const { state, ask, read, steps, commands } = browser;
   const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
   useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
   const [stepsOpen, setStepsOpen] = useState(false);
-  const [findOpen, setFindOpen] = useState(false);
-  const [devicesOn, setDevicesOn] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<BrowserPanelTab | null>(null);
-  const [inspectError, setInspectError] = useState<string | null>(null);
-
-  // Esc serves whoever is on top: the find bar, then the popovers, then the maximize restore.
-  useEscape(() => {
-    if (findOpen) { setFindOpen(false); commands.findClear(); return; }
-    if (moreOpen || panelTab !== null) return;
-    onMaximize(false);
-  }, maximized || findOpen || moreOpen || panelTab !== null);
   const regionRef = useRef<HTMLDivElement | null>(null);
   const openedRef = useRef(false);
-  const [draft, setDraft] = useState<string | null>(null);
-  const shown = draft ?? state.url ?? "";
   const line = drivingLine(state);
 
   // The region is where the native page sits: once the state is known, open the browser into it
@@ -97,86 +74,10 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
     return () => commands.setVisible(false);
   }, [commands, state.url, state.popped_out]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The Browser tab's own chords (#14516): they live only while this tab is mounted, so another
-  // tab's terminal never sees them. Emulation letterboxing keeps the whole region as the rect.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (!e.metaKey || e.altKey || e.ctrlKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "t") { e.preventDefault(); commands.newPage(null); }
-      else if (key === "w") { e.preventDefault(); if (state.active_page) commands.closePage(state.active_page); }
-      else if (key === "d") { e.preventDefault(); if (state.url) void commands.favoriteToggle(state.url, state.title); }
-      else if (key === "f") { e.preventDefault(); setFindOpen(true); }
-      else if (key === "m" && e.shiftKey) { e.preventDefault(); setDevicesOn(o => !o); }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [commands, state.active_page, state.url, state.title]);
-
-  const submitAddress = () => {
-    const url = addressToUrl(shown);
-    if (url !== "") { commands.navigate(url); setDraft(null); }
-  };
-  const openExternal = () => { if (state.url) void openUrl(state.url).catch(() => {}); };
-  const inspect = () => { void commands.inspect().then(err => setInspectError(err)); };
-  const closeFind = () => { setFindOpen(false); commands.findClear(); };
-  const doneDevices = () => { commands.emulate(null); setDevicesOn(false); };
-  const navigateFromPanel = (url: string) => { setPanelTab(null); commands.navigate(url); };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {state.pages.length >= 2 && (
-        <BrowserPageStrip pages={state.pages} activePage={state.active_page}
-          onSelect={commands.selectPage} onClose={commands.closePage} onNew={() => commands.newPage(null)} />
-      )}
-
-      <div className="flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1.5">
-        <IconButton label="Back" title={state.can_back ? "Go back one page" : "Nothing to go back to"} size={28} disabled={!state.can_back} onClick={commands.back}><ArrowLeft size={14} aria-hidden /></IconButton>
-        <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><ArrowRight size={14} aria-hidden /></IconButton>
-        <IconButton label="Reload" title="Reload the page" size={28} onClick={commands.reload}><RotateCw size={14} aria-hidden /></IconButton>
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
-          {state.url !== null && <Lock size={12} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />}
-          <input aria-label="Address" placeholder="Type an address or search" value={shown}
-            className="v2-mono min-w-0 flex-1 border-0 bg-transparent text-v2-small text-[var(--v2-text-2)] outline-none"
-            onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitAddress(); } }} />
-        </label>
-        <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><Code2 size={14} aria-hidden /></IconButton>
-        <IconButton label="Devices" title="Device emulation" size={28} aria-pressed={devicesOn} onClick={() => setDevicesOn(o => !o)}><Smartphone size={14} aria-hidden /></IconButton>
-        <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />
-        {/* #14512: the Focus icon from the panel-toggle language; the fill means maximized. */}
-        {maximized
-          ? <PanelToggle side="focus" open tooltip="Restore" onToggle={() => onMaximize(false)} />
-          : <PanelToggle side="focus" open={false} tooltip="Maximize the browser" onToggle={() => onMaximize(true)} />}
-        <IconButton label="Pop out into its own window" title="Pop out into its own window" size={28} onClick={commands.popOut}><PictureInPicture2 size={14} aria-hidden /></IconButton>
-        <span className="relative inline-flex">
-          <BrowserMoreMenu open={moreOpen} onOpen={() => setMoreOpen(true)} onClose={() => setMoreOpen(false)} state={state}
-            onNewPage={() => commands.newPage(null)}
-            onClosePage={() => { if (state.active_page) commands.closePage(state.active_page); }}
-            onZoom={commands.zoom} onUserAgent={commands.setUserAgent}
-            onFind={() => setFindOpen(true)} onDevices={() => setDevicesOn(o => !o)}
-            onPanel={tab => { setMoreOpen(false); setPanelTab(tab); }}
-            onFavorite={() => { if (state.url) void commands.favoriteToggle(state.url, state.title); }}
-            onClearStorage={commands.clearStorage}
-            onScreenshot={() => onScreenshot?.()} onPickElement={() => onPickElement?.()} onOpenExternal={openExternal} />
-          {panelTab !== null && (
-            <BrowserPanel tab={panelTab} onTab={setPanelTab} load={load}
-              onNavigate={navigateFromPanel} onRevoke={commands.permissionRevoke} onClose={() => setPanelTab(null)} />
-          )}
-        </span>
-      </div>
-
-      {inspectError !== null && (
-        <div className="flex min-h-[30px] shrink-0 items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1" role="alert">
-          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--v2-warn)]" />
-          <span className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-text-2)]">The Inspector could not open: {inspectError}</span>
-          <IconButton label="Dismiss the notice" title="Dismiss the notice" size={18} onClick={() => setInspectError(null)}><X size={11} aria-hidden /></IconButton>
-        </div>
-      )}
-
-      {findOpen && <BrowserFindBar onFind={commands.find} onClose={closeFind} />}
-
-      {devicesOn && <BrowserDeviceBar device={state.emulation} onEmulate={commands.emulate} onDone={doneDevices} />}
+      <BrowserToolbar browser={browser} maximized={maximized} onMaximize={onMaximize}
+        onScreenshot={onScreenshot} onPickElement={onPickElement} />
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">

@@ -34,7 +34,10 @@ function ActionRow({ label, kbd, title, disabled, onPick, trailing }: {
 }
 
 export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClosePage, onZoom, onUserAgent,
-  onFind, onDevices, onPanel, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
+  maxHeight, onForward, onInspect, onFind, onDevices, onPanel, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
+  maxHeight?: number;
+  onForward?: () => void;
+  onInspect?: () => void;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -77,7 +80,7 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
         <MoreHorizontal size={14} aria-hidden />
       </IconButton>
       {open && (
-        <div role="menu" aria-label="More browser actions" className={MENU}>
+        <div role="menu" aria-label="More browser actions" className={MENU} style={maxHeight ? { maxHeight, overflowY: "auto" } : undefined}>
           {view === "ua" ? (
             <>
               <div className="px-2.5 pb-1 pt-1.5 text-v2-small font-semibold uppercase tracking-wider text-[var(--v2-muted)]">User agent</div>
@@ -90,6 +93,8 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
             </>
           ) : (
             <>
+              {onForward && <ActionRow label="Forward" disabled={!state.can_forward} onPick={() => { onForward(); onClose(); }} />}
+              {onInspect && <ActionRow label="Inspect the page" onPick={() => { onInspect(); onClose(); }} />}
               <ActionRow label="New page" kbd="⌘T" onPick={() => { onNewPage(); onClose(); }} />
               <ActionRow label="Close page" kbd="⌘W" title={state.active_page ? "Close the open page" : "Nothing to close"}
                 disabled={!state.active_page} onPick={() => { onClosePage(); onClose(); }} />
