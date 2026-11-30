@@ -14,12 +14,15 @@ export type IconButtonProps = Omit<ComponentPropsWithoutRef<"button">, "aria-lab
   badgeTone?: "warn" | "info";
 };
 
+// note: Tailwind emits .relative after .absolute, so forcing relative would beat a caller's absolute
+const POSITIONED = /(^|\s)(absolute|fixed|sticky)(\s|$)/;
+
 export function IconButton({ label, title, children, size = 28, variant = "plain", round, badge, badgeTone = "warn",
   className = "", type = "button", ...rest }: IconButtonProps) {
   const border = variant === "outline" ? "1px solid var(--v2-edge-2)" : "0";
   return (
     <button {...rest} type={type} aria-label={label} title={title}
-      className={`v2-hover relative inline-flex shrink-0 items-center justify-center bg-transparent text-[var(--v2-text-2)] disabled:opacity-45 ${className}`}
+      className={`v2-hover ${POSITIONED.test(className) ? "" : "relative"} inline-flex shrink-0 items-center justify-center bg-transparent text-[var(--v2-text-2)] disabled:opacity-45 ${className}`}
       style={{ width: size, height: size, borderRadius: round ? "50%" : Math.round(size / 4), border }}>
       {children}
       {!!badge && (
