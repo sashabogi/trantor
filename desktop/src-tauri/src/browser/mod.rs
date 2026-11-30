@@ -150,7 +150,15 @@ fn drill(app: &AppHandle<Wry>, core: Arc<BrowserCore>) {
             };
             std::thread::sleep(std::time::Duration::from_secs(8));
             step("pop_out", core.pop_out(&project));
-            std::thread::sleep(std::time::Duration::from_secs(15));
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            #[cfg(target_os = "macos")]
+            for (label, wv) in probe_app.webviews() {
+                if label.starts_with("bv-") {
+                    let win = wv.window();
+                    let _ = crate::changes::app_log(format!("browser drill: popped {label} in window {:?} visible={:?}: {}", win.label(), win.is_visible(), backend_macos::frame_in_window(&wv)));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(13));
             step("put_back", core.put_back(&project, Rect { x: 40.0, y: 80.0, w: 700.0, h: 500.0 }));
             std::thread::sleep(std::time::Duration::from_secs(8));
             core.take_over(&project);

@@ -179,6 +179,14 @@ pub struct FrameStore {
     frames: HashMap<String, Rect>,
 }
 
+/// A pop-out window someone can see and use: below this the frame is a teardown artefact.
+const MIN_FRAME_W: f64 = 320.0;
+const MIN_FRAME_H: f64 = 240.0;
+
+fn usable_frame(f: &Rect) -> bool {
+    f.w.is_finite() && f.h.is_finite() && f.w >= MIN_FRAME_W && f.h >= MIN_FRAME_H
+}
+
 impl FrameStore {
     #[cfg(test)]
     pub fn in_memory() -> Self {
@@ -191,10 +199,14 @@ impl FrameStore {
     }
 
     pub fn get(&self, project: &str) -> Option<Rect> {
-        self.frames.get(project).copied()
+        self.frames.get(project).copied().filter(|f| usable_frame(f))
     }
 
     pub fn set(&mut self, project: &str, frame: Rect) {
+        // #14557: a 1100x1 frame was saved once and every pop-out after it opened an invisible sliver
+        if !usable_frame(&frame) {
+            return;
+        }
         self.frames.insert(project.to_string(), frame);
         let Some(path) = &self.path else { return };
         if let Some(dir) = path.parent() {
@@ -209,6 +221,23 @@ impl FrameStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #14557: a degenerate pop-out frame is neither saved nor reused, so the window opens at the
+    /// default size instead of as a 1px sliver nobody can see.
+    #[test]
+    fn a_degenerate_pop_out_frame_is_never_saved_or_reused() {
+        let mut fs = FrameStore::in_memory();
+        fs.set("p", Rect { x: 10.0, y: 20.0, w: 1100.0, h: 760.0 });
+        assert_eq!(fs.get("p"), Some(Rect { x: 10.0, y: 20.0, w: 1100.0, h: 760.0 }));
+        fs.set("p", Rect { x: 1122.0, y: 31.0, w: 1100.0, h: 1.0 });
+        assert_eq!(fs.get("p"), Some(Rect { x: 10.0, y: 20.0, w: 1100.0, h: 760.0 }), "the sliver does not replace a good frame");
+        // one already on disk from before this fix is ignored on load
+        let dir = std::env::temp_dir().join(format!("trantor-frames-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("frames.json");
+        std::fs::write(&path, r#"{"trantor":{"x":1122.0,"y":31.0,"w":1100.0,"h":1.0}}"#).expect("write");
+        assert_eq!(FrameStore::load(path).get("trantor"), None);
+    }
 
     fn id() -> String {
         "a1".to_string()
