@@ -108,6 +108,10 @@ impl Backend for Fake {
         self.log(format!("put_back {project} {}", rect.w));
         Ok(*lock(&self.frame))
     }
+    fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()> {
+        self.log(format!("bar {project} {height}"));
+        Ok(())
+    }
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         self.log(format!("close_page {project} {page}"));
         lock(&self.pages).retain(|(p, g)| !(p == project && g == page));
@@ -1320,4 +1324,23 @@ fn a_popped_out_page_without_a_preset_keeps_its_zoom() {
     let before = r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count();
     r.core.apply_page_event("p", "", BackendEvent::PopoutResized { w: 700.0, h: 500.0 });
     assert_eq!(r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count(), before);
+}
+
+/// #14561: the pop-out's Put back returns the pages to the pane's last rect, and the toolbar's
+/// height requests are clamped and only reach the backend while popped out.
+#[test]
+fn the_pop_out_toolbar_puts_back_and_resizes_within_bounds() {
+    let r = rig_at("http://localhost:3000/");
+    r.core.set_bar_height("p", 300.0).expect("ignored");
+    assert!(r.fake.last("bar ").is_none(), "no bar while in the pane");
+    r.core.pop_out("p").expect("pop");
+    r.core.set_bar_height("p", 300.0).expect("grow");
+    assert_eq!(r.fake.last("bar ").as_deref(), Some("bar p 300"));
+    r.core.set_bar_height("p", 10.0).expect("floor");
+    assert_eq!(r.fake.last("bar ").as_deref(), Some("bar p 72"));
+    r.core.set_bar_height("p", 5000.0).expect("ceiling");
+    assert_eq!(r.fake.last("bar ").as_deref(), Some("bar p 640"));
+    r.core.put_back_to_pane("p").expect("back");
+    assert_eq!(r.fake.last("put_back ").as_deref(), Some(format!("put_back p {}", R.w).as_str()));
+    assert!(!r.core.state("p").popped_out);
 }

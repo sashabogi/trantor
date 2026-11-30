@@ -52,6 +52,18 @@ pub async fn browser_pop_out(h: State<'_, BrowserHandle>, project: String) -> Re
     msg(h.0.pop_out(&project))
 }
 
+/// #14561: the pop-out window's Put back button.
+#[tauri::command]
+pub async fn browser_put_back(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
+    msg(h.0.put_back_to_pane(&project))
+}
+
+/// #14561: the pop-out toolbar grows while a menu is open and shrinks back.
+#[tauri::command]
+pub async fn browser_bar_resize(h: State<'_, BrowserHandle>, project: String, height: f64) -> Res<()> {
+    msg(h.0.set_bar_height(&project, height))
+}
+
 #[tauri::command]
 pub async fn browser_state(h: State<'_, BrowserHandle>, project: String) -> Res<BrowserState> {
     Ok(h.0.state(&project))

@@ -401,6 +401,8 @@ pub fn run() {
             browser::commands::browser_forward,
             browser::commands::browser_reload,
             browser::commands::browser_pop_out,
+            browser::commands::browser_put_back,
+            browser::commands::browser_bar_resize,
             browser::commands::browser_state,
             browser::commands::browser_take_over,
             browser::commands::browser_give_back,

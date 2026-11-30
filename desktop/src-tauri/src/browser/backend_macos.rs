@@ -173,6 +173,8 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
 struct ProjectPages {
     pages: Vec<PageWv>,
     popout: Option<Window<Wry>>,
+    /// #14561: the pop-out window's toolbar webview (page strip and toolbar, the app's own UI).
+    bar: Option<Webview<Wry>>,
 }
 
 type Projects = Arc<Mutex<HashMap<String, ProjectPages>>>;
@@ -354,12 +356,38 @@ fn fit_to_window(wv: &Webview<Wry>, stretch: bool) {
             return;
         }
         if let Some(win) = web.window() {
-            web.setFrame(win.contentLayoutRect());
+            // the top POPOUT_BAR_H points belong to the toolbar webview
+            let r = win.contentLayoutRect();
+            let h = (r.size.height - super::core::POPOUT_BAR_H).max(1.0);
+            web.setFrame(CGRect::new(r.origin, CGSize::new(r.size.width, h)));
             web.setAutoresizingMask(
                 objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
             );
         }
     });
+}
+
+/// #14561: the toolbar webview sits on the top `h` points of the window's content area, pinned to
+/// the top and as wide as the window; growing it (a menu is open) overlays the page below.
+fn fit_bar(bar: &Webview<Wry>, h: f64) {
+    let _ = bar.with_webview(move |pw| {
+        // SAFETY: as in `sample`; these closures run on the main thread.
+        let web: &WKWebView = unsafe { &*pw.inner().cast() };
+        if let Some(win) = web.window() {
+            let r = win.contentLayoutRect();
+            let h = h.min(r.size.height);
+            web.setFrame(CGRect::new(CGPoint::new(r.origin.x, r.origin.y + r.size.height - h), CGSize::new(r.size.width, h)));
+            web.setAutoresizingMask(
+                objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewMinYMargin,
+            );
+        }
+    });
+}
+
+/// The query value naming the project for the toolbar page (project ids are canonical already).
+fn bar_url(project: &str) -> String {
+    let q: String = project.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c.to_string() } else { format!("%{:02X}", c as u32 & 0xFF) }).collect();
+    format!("index.html?browser-bar={q}")
 }
 
 /// The pop-out window's content size below the title bar, in points (#14561).
@@ -550,6 +578,15 @@ impl Backend for MacBackend {
             wv.reparent(&win).map_err(tauri_err)?;
             fit_to_window(wv, true);
         }
+        // #14561: the window's own page strip and toolbar, built from the app's UI
+        let bar = win
+            .add_child(
+                WebviewBuilder::new(format!("bvbar-{}", slug(project)), WebviewUrl::App(bar_url(project).into())),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(f.w, super::core::POPOUT_BAR_H),
+            )
+            .map_err(tauri_err)?;
+        fit_bar(&bar, super::core::POPOUT_BAR_H);
         let sink = lock(&self.sink).clone();
         let p = project.to_string();
         win.on_window_event(move |ev| {
@@ -561,7 +598,10 @@ impl Backend for MacBackend {
             }
         });
         let _ = win.set_focus();
-        lock(&self.projects).entry(project.to_string()).or_default().popout = Some(win);
+        let mut g = lock(&self.projects);
+        let pp = g.entry(project.to_string()).or_default();
+        pp.popout = Some(win);
+        pp.bar = Some(bar);
         Ok(())
     }
 
@@ -570,9 +610,13 @@ impl Backend for MacBackend {
         let (webviews, win) = {
             let mut g = lock(&self.projects);
             let pp = g.get_mut(project).ok_or_else(|| BrowserError::new("not_found", "no page is open in this project's browser"))?;
-            (pp.pages.iter().map(|p| (p.webview.clone(), p.adopted)).collect::<Vec<_>>(), pp.popout.take())
+            let bar = pp.bar.take();
+            (pp.pages.iter().map(|p| (p.webview.clone(), p.adopted)).collect::<Vec<_>>(), pp.popout.take().map(|w| (w, bar)))
         };
-        let Some(win) = win else { return Ok(None) };
+        let Some((win, bar)) = win else { return Ok(None) };
+        if let Some(bar) = bar {
+            let _ = bar.close();
+        }
         let frame = frame_of(&win);
         let inset = title_inset(&main);
         for (wv, adopted) in &webviews {
@@ -584,6 +628,14 @@ impl Backend for MacBackend {
         Ok(frame)
     }
 
+    fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()> {
+        let bar = lock(&self.projects).get(project).and_then(|pp| pp.bar.clone());
+        if let Some(bar) = bar {
+            fit_bar(&bar, height);
+        }
+        Ok(())
+    }
+
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         let (webview, last_window) = {
             let mut g = lock(&self.projects);
@@ -591,7 +643,16 @@ impl Backend for MacBackend {
             let Some(at) = pp.pages.iter().position(|p| p.id == page) else { return Ok(None) };
             let wv = pp.pages.remove(at).webview;
             let empty = pp.pages.is_empty();
-            let win = if empty { g.remove(project).and_then(|pp| pp.popout) } else { None };
+            let win = if empty {
+                g.remove(project).and_then(|pp| {
+                    if let Some(bar) = pp.bar {
+                        let _ = bar.close();
+                    }
+                    pp.popout
+                })
+            } else {
+                None
+            };
             (wv, win)
         };
         let frame = last_window.as_ref().and_then(frame_of);

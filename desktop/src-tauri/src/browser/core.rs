@@ -42,6 +42,8 @@ pub trait Backend: Send + Sync {
     fn pop_out(&self, project: &str, frame: Option<Rect>) -> BrowserResult<()>;
     /// Returns the popped-out window's frame so the core can remember it.
     fn put_back(&self, project: &str, rect: Rect) -> BrowserResult<Option<Rect>>;
+    /// #14561: the pop-out's toolbar webview grows while a menu or the find bar is open, then shrinks back.
+    fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()>;
     /// Closes one page; the frame comes back when it was the last page and a pop-out window went with it.
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>>;
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()>;
@@ -307,6 +309,10 @@ pub fn normalize_url(raw: &str) -> BrowserResult<String> {
     let scheme = if super::hosts::is_local(&host_of(t)) { "http" } else { "https" };
     Ok(format!("{scheme}://{t}"))
 }
+
+/// #14561: the pop-out window's toolbar (page strip 32 + toolbar 40) and how far it may grow.
+pub const POPOUT_BAR_H: f64 = 72.0;
+pub const POPOUT_BAR_MAX: f64 = 640.0;
 
 fn real_url(u: &str) -> bool {
     !u.is_empty() && u != "about:blank"
@@ -1025,6 +1031,22 @@ impl BrowserCore {
         });
         self.apply_visibility(project);
         self.apply_layout(project)
+    }
+
+    /// #14561: the pop-out's Put back button: every page returns to the Browser tab at its last rect.
+    pub fn put_back_to_pane(&self, project: &str) -> BrowserResult<()> {
+        let rect = self.peek(project, |p| p.rect).unwrap_or(Rect::DEFAULT);
+        self.put_back(project, rect)
+    }
+
+    /// #14561: the pop-out toolbar's height, clamped to [POPOUT_BAR_H, POPOUT_BAR_MAX]; a no-op
+    /// unless the project is popped out.
+    pub fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()> {
+        if !self.peek(project, |p| p.state.popped_out).unwrap_or(false) {
+            return Ok(());
+        }
+        let h = if height.is_finite() { height.clamp(POPOUT_BAR_H, POPOUT_BAR_MAX) } else { POPOUT_BAR_H };
+        self.backend.set_bar_height(project, h)
     }
 
     pub fn put_back(&self, project: &str, rect: Rect) -> BrowserResult<()> {

@@ -42,6 +42,9 @@ impl Backend for StubBackend {
     fn put_back(&self, _: &str, _: Rect) -> BrowserResult<Option<Rect>> {
         no()
     }
+    fn set_bar_height(&self, _: &str, _: f64) -> BrowserResult<()> {
+        no()
+    }
     fn close_page(&self, _: &str, _: &str) -> BrowserResult<Option<Rect>> {
         no()
     }
