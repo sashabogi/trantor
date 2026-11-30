@@ -135,7 +135,7 @@ impl Proj {
             steps: Vec::new(),
             next_page: 0,
         };
-        for s in saved.pages.iter().filter(|s| real_url(&s.url)) {
+        for s in saved.pages.iter().filter(|s| savable_url(&s.url)) {
             p.next_page += 1;
             let mut rec = PageRec::blank(&format!("pg{}", p.next_page));
             rec.restored = true;
@@ -151,7 +151,7 @@ impl Proj {
 
     /// What survives a relaunch: real, non-popup pages and the active one's place among them.
     fn saved(&self, prior_active: usize) -> SavedPages {
-        let keep: Vec<&PageRec> = self.pages.iter().filter(|r| !r.popup && real_url(&r.st.url)).collect();
+        let keep: Vec<&PageRec> = self.pages.iter().filter(|r| !r.popup && savable_url(&r.st.url)).collect();
         let active = keep.iter().position(|r| r.st.id == self.active).unwrap_or(prior_active.min(keep.len().saturating_sub(1)));
         SavedPages { pages: keep.iter().map(|r| SavedPage { url: r.st.url.clone(), title: r.st.title.clone() }).collect(), active }
     }
@@ -301,6 +301,14 @@ pub fn normalize_url(raw: &str) -> BrowserResult<String> {
 
 fn real_url(u: &str) -> bool {
     !u.is_empty() && u != "about:blank"
+}
+
+/// #14555: what may survive a relaunch. Only http(s) pages can be reopened; an about:srcdoc or
+/// data: page made by an embedded frame or a script is blank once restored, so it is neither
+/// saved nor brought back (an old saved list carrying one is cleaned on the next load).
+fn savable_url(u: &str) -> bool {
+    let l = u.trim_start().to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://")
 }
 
 /// Folds one webview sample into a page. Returns (changed, a load just finished, the url moved

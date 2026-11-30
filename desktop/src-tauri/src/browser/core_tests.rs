@@ -1263,3 +1263,28 @@ fn a_show_that_races_the_restored_page_being_built_still_shows_it() {
     opening.join().expect("join").expect("open");
     assert_eq!(b.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"), "{:?}", b.fake.calls());
 }
+
+/// #14555: a page with no address to reopen (about:srcdoc from an embedded frame, data:, about:)
+/// is never saved, and an old saved list that carries one comes back without it.
+#[test]
+fn only_http_pages_are_saved_and_restored() {
+    assert!(savable_url("https://crebral.health/") && savable_url("http://localhost:3000/a"));
+    assert!(!savable_url("about:srcdoc") && !savable_url("about:blank") && !savable_url("data:text/html,hi") && !savable_url(""));
+    let dir = tmp("srcdoc");
+    let a = rig_on(&dir);
+    a.core.create_page("p", Some("http://localhost:3000/a"), false, true).expect("a");
+    a.core.create_page("p", Some("http://localhost:3000/b"), false, true).expect("b");
+    a.core.update("p", |p| { if let Some(r) = p.page_mut("pg2") { r.st.url = "about:srcdoc".into(); } });
+    let s = saved(&dir, "p");
+    assert_eq!(s.pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["http://localhost:3000/a"]);
+    drop(a);
+    // an old list written before this fix, with the srcdoc page active
+    Store::<SavedPages>::load(dir.join("data").join("pages.json")).set("q", SavedPages {
+        pages: vec![SavedPage { url: "https://crebral.health/".into(), title: "Crebral".into() }, SavedPage { url: "about:srcdoc".into(), title: "Canvas".into() }],
+        active: 1,
+    });
+    let b = rig_on(&dir);
+    let st = b.core.state("q");
+    assert_eq!(st.pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["https://crebral.health/"]);
+    assert_eq!(st.url, "https://crebral.health/");
+}
