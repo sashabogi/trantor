@@ -66,7 +66,9 @@ impl Route {
                 }
             }
         };
-        if let Some(sink) = lock(&self.sink).clone() {
+        // #14564: never call the sink while holding its lock (the sink can wait on the main thread)
+        let current_sink = lock(&self.sink).clone();
+        if let Some(sink) = current_sink {
             sink(&self.project, &id, ev);
         }
     }
@@ -78,7 +80,9 @@ impl Route {
             s.id = Some(id.to_string());
             std::mem::take(&mut s.backlog)
         };
-        if let Some(sink) = lock(&self.sink).clone() {
+        // #14564: never call the sink while holding its lock (the sink can wait on the main thread)
+        let current_sink = lock(&self.sink).clone();
+        if let Some(sink) = current_sink {
             for ev in backlog {
                 sink(&self.project, id, ev);
             }
@@ -225,7 +229,11 @@ impl MacBackend {
                 let popouts: Vec<(String, Window<Wry>)> =
                     lock(&projects).iter().filter_map(|(proj, pp)| pp.popout.clone().map(|w| (proj.clone(), w))).collect();
                 popout_sizes.retain(|k, _| popouts.iter().any(|(p, _)| p == k));
-                if let Some(sink) = lock(&sink).clone() {
+                // #14564: copy the sink out first. `if let Some(x) = lock(..).clone()` keeps the guard
+                // alive for the whole block, and content_size() waits on the main thread, which in turn
+                // waited on this lock to report a navigation: a deadlock that froze the app on resize.
+                let current_sink = lock(&sink).clone();
+                if let Some(sink) = current_sink {
                     for (proj, win) in &popouts {
                         let Some(size) = content_size(win) else { continue };
                         if popout_sizes.get(proj) != Some(&size) {

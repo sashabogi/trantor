@@ -1344,3 +1344,17 @@ fn the_pop_out_toolbar_puts_back_and_resizes_within_bounds() {
     assert_eq!(r.fake.last("put_back ").as_deref(), Some(format!("put_back p {}", R.w).as_str()));
     assert!(!r.core.state("p").popped_out);
 }
+
+/// #14564: the macOS backend must never hold a lock across a call that waits on the main thread.
+/// `if let Some(x) = lock(..)…` keeps the guard for the whole block (the 2.1.33/2.1.34 freeze: the
+/// poller held the sink lock while asking the pop-out window its scale factor, and the main thread
+/// waited on that lock). A source scan keeps the pattern out.
+#[test]
+fn the_macos_backend_never_holds_a_lock_in_an_if_let_scrutinee() {
+    let src = include_str!("backend_macos.rs");
+    let bad: Vec<&str> = src.lines().filter(|l| {
+        let t = l.trim_start();
+        (t.starts_with("if let ") || t.starts_with("while let ")) && t.contains("= lock(")
+    }).collect();
+    assert!(bad.is_empty(), "a lock guard held across an if-let/while-let block: {bad:?}");
+}
