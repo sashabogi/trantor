@@ -73,27 +73,23 @@ function useUnread(client: HubClient, me: string) {
   return unread;
 }
 
-/** The chat status command resolves the registered orch pane and checks that it is alive. */
-export async function liveOrchestratorProjects(projects: string[]): Promise<string[]> {
-  const statuses = await Promise.all(projects.map(async project => {
-    const status = await invoke<string>("orchestrator_status", { project }).catch(() => "none");
-    return status && status !== "none" ? project : null;
-  }));
-  return statuses.filter((project): project is string => project !== null).sort();
+/** One background snapshot for every project's registered orchestrator agent. */
+export async function liveOrchestratorProjects(): Promise<string[]> {
+  return invoke<string[]>("live_orchestrators").catch(() => []);
 }
 
-function useLiveProjects(projects: string[]) {
+export function useLiveProjects() {
   const [live, setLive] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     const pull = async () => {
-      const found = await liveOrchestratorProjects(projects);
+      const found = await liveOrchestratorProjects();
       if (alive) setLive(found);
     };
     void pull();
-    const t = setInterval(() => void pull(), 5_000);
+    const t = setInterval(() => void pull(), 10_000);
     return () => { alive = false; clearInterval(t); };
-  }, [projects]);
+  }, []);
   return live;
 }
 
@@ -106,7 +102,7 @@ export function useShellData() {
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
   const unread = useUnread(client, me);
   const needsYou = usePendingProposals(client).length + usePendingHolds(client).length;
-  const live = useLiveProjects(projects);
+  const live = useLiveProjects();
   const update = useAppUpdate();
   useNotifications(client, me);
   return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, update };

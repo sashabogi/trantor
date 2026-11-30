@@ -9,7 +9,7 @@ import { PLAIN_WAKE_KICKOFF } from "../../../features/genesis/genesis";
 import { useWakeStatus } from "../Projects/useWakeStatus";
 import { Rail } from "../../shell/Rail";
 import { AllProjects } from "../../shell/ClassicLenses";
-import { liveOrchestratorProjects } from "../../shell/useShellData";
+import { liveOrchestratorProjects, useLiveProjects } from "../../shell/useShellData";
 import { RightPanel } from "./RightPanel";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -124,21 +124,42 @@ describe("Start on a project row", () => {
 });
 
 describe("what counts as a live orchestrator", () => {
-  it("excludes a seat-only project and includes hosted idle, working and unknown orch panes", async () => {
-    const statuses = new Map([["seatOnly", "none"], ["idle", "idle"], ["busy", "working"], ["hosted", "unknown"]]);
+  it("reads the single background snapshot without per-project status calls", async () => {
     const commands: string[] = [];
-    mockIPC((command, args) => {
+    mockIPC(command => {
       commands.push(command);
-      // SAFETY: orchestrator_status receives the project name from the production helper.
-      const { project } = args as { project: string };
-      if (command === "orchestrator_status") return statuses.get(project);
-      return [{ project: "seatOnly", status: "working", session: "claude:seatOnly", online: true }];
+      return ["blocked", "idle", "working"];
     });
-    expect(await liveOrchestratorProjects([...statuses.keys()])).toEqual(["busy", "hosted", "idle"]);
-    expect(commands).toEqual(Array(4).fill("orchestrator_status"));
+    expect(await liveOrchestratorProjects()).toEqual(["blocked", "idle", "working"]);
+    expect(commands).toEqual(["live_orchestrators"]);
   });
   it("does not claim a project is live when status cannot be read", async () => {
     mockIPC(() => { throw new Error("unavailable"); });
-    expect(await liveOrchestratorProjects(["offline"])).toEqual([]);
+    expect(await liveOrchestratorProjects()).toEqual([]);
   });
+});
+
+it("refreshes all live projects once every ten seconds and stops on unmount", async () => {
+  vi.useFakeTimers();
+  let calls = 0;
+  mockIPC(command => {
+    if (command === "live_orchestrators") { calls += 1; return calls === 1 ? ["alpha"] : []; }
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  function Probe() { return <div>{useLiveProjects().join(",")}</div>; }
+  try {
+    await act(async () => { root.render(<Probe />); });
+    expect(calls).toBe(1);
+    expect(host.textContent).toBe("alpha");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    expect(calls).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(calls).toBe(2);
+    expect(host.textContent).toBe("");
+    await act(async () => { root.render(null); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(calls).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

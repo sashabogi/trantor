@@ -14,6 +14,90 @@ pub(crate) fn orch_pane_from_rows(raw: &str, project: &str) -> Option<String> {
         .next_back()
 }
 
+// Only the latest registered orchestrator pane can make a project live; crew panes never do.
+fn live_orchestrators_from_rows(rows: &str, agents: &serde_json::Value) -> Vec<String> {
+    let mut panes = std::collections::BTreeMap::new();
+    for line in rows.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() >= 4 && fields[1] == "orch" && !fields[3].trim().is_empty() {
+            panes.insert(fields[0], fields[3].trim());
+        }
+    }
+    let running: std::collections::HashSet<&str> = agents
+        .get("result")
+        .and_then(|result| result.get("agents"))
+        .and_then(|agents| agents.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|agent| matches!(agent.get("agent_status").and_then(|s| s.as_str()), Some("idle" | "working" | "blocked")))
+        .filter_map(|agent| agent.get("pane_id").and_then(|pane| pane.as_str()))
+        .collect();
+    panes.into_iter()
+        .filter(|(_, pane)| running.contains(pane))
+        .map(|(project, _)| project.to_string())
+        .collect()
+}
+
+// Batch disk and subprocess work off the UI thread; agent list proves liveness without pane reads.
+#[tauri::command]
+pub(crate) async fn live_orchestrators() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let rows = std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt"))
+            .unwrap_or_default();
+        let out = identity_env::command("herdr")
+            .args(["agent", "list"])
+            .env("PATH", terminal_path())
+            .output()
+            .map_err(|e| format!("herdr is not answering: {e}"))?;
+        if !out.status.success() {
+            return Err("herdr agent list failed".to_string());
+        }
+        let agents = serde_json::from_slice(&out.stdout).map_err(|e| format!("herdr agent list: {e}"))?;
+        Ok(live_orchestrators_from_rows(&rows, &agents))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod live_orchestrator_tests {
+    use super::live_orchestrators_from_rows;
+    use serde_json::json;
+
+    #[test]
+    fn only_running_orchestrator_agents_count() {
+        let rows = "idle\torch\tw\tp1\nworking\torch\tw\tp2\nblocked\torch\tw\tp3\nunknown\torch\tw\tp4\ndone\torch\tw\tp5\nmissing\torch\tw\tp6\nseat-only\tclaude\tw\tp7\nno-status\torch\tw\tp8";
+        let agents = json!({"result": {"agents": [
+            {"pane_id": "p1", "agent_status": "idle"},
+            {"pane_id": "p2", "agent_status": "working"},
+            {"pane_id": "p3", "agent_status": "blocked"},
+            {"pane_id": "p4", "agent_status": "unknown"},
+            {"pane_id": "p5", "agent_status": "done"},
+            {"pane_id": "p7", "agent_status": "working"},
+            {"pane_id": "p8"},
+            {"pane_id": "unregistered", "agent_status": "idle"}
+        ]}});
+        assert_eq!(live_orchestrators_from_rows(rows, &agents), ["blocked", "idle", "working"]);
+    }
+
+    #[test]
+    fn latest_orchestrator_row_wins_over_old_running_pane() {
+        let rows = "demo\torch\tw\told\ndemo\torch\tw\tnew\ndemo\tclaude\tw\tseat";
+        let agents = json!({"result": {"agents": [
+            {"pane_id": "old", "agent_status": "working"},
+            {"pane_id": "seat", "agent_status": "idle"}
+        ]}});
+        assert!(live_orchestrators_from_rows(rows, &agents).is_empty());
+    }
+
+    #[test]
+    fn empty_or_malformed_inputs_never_claim_liveness() {
+        assert!(live_orchestrators_from_rows("demo\torch\tw\tp1", &json!({})).is_empty());
+        let agents = json!({"result": {"agents": [{"pane_id": "p1", "agent_status": "idle"}]}});
+        assert!(live_orchestrators_from_rows("broken\ndemo\torch\tw\t  ", &agents).is_empty());
+    }
+}
+
 /// Is the orchestrator mid-turn? Resolved by PANE id rather than by agent label, because "claude"
 /// is not unique — a crew could run one as a seat. The pane is.
 #[tauri::command]
@@ -88,11 +172,8 @@ pub(crate) fn ask_answer(target: String, data: String) -> Result<(), String> {
     herdr::send_text(&target, &data)
 }
 
-/// Deliver the operator's message to the agent in a pane through herdr's `agent.prompt`, never as
-/// keystrokes: herdr honors paste mode, encodes Enter, refuses a blocked agent before any bytes land.
-/// Delivery truth is herdr's own answer (#13913): `Delivered` means herdr observed the prompt
-/// register, `sent` means the bytes landed but the session has not picked them up yet — the
-/// transcript is display, never the judge, so nothing is ever re-sent on a missing echo row.
+// herdr agent.prompt owns delivery truth and refuses blocked agents before bytes land.
+// Never resend based on a missing transcript echo (#13913).
 #[tauri::command]
 pub(crate) fn pane_send(target: String, text: String) -> PromptDelivery {
     deliver_prompt(&target, &text)

@@ -101,12 +101,8 @@ pub(crate) fn redirect_stderr_to_log() {
     }
 }
 
-/// launchd starts every GUI app with a soft open-file limit of 256. Trantor holds PTYs, sockets,
-/// WebKit stores and git children at once, and on 2026-11-27 a long-running app hit the cap: the
-/// terminal died with "spawn attach: dup of fd 222 failed", the seat catalog with "Too many open
-/// files (os error 24)", and the handoff could not even spawn `kill`. Raise the soft limit at
-/// startup to the most the hard limit allows, capped where macOS accepts it (Zed and VS Code do
-/// the same). Children inherit it, which is what a terminal shell expects.
+// Raise launchd's low soft FD limit so PTYs, sockets, WebKit and child processes can coexist.
+// Children inherit the limit, capped by both the hard limit and what macOS accepts.
 const OPEN_FILE_TARGET: u64 = 10240;
 
 pub(crate) fn open_file_soft_target(soft: u64, hard: u64) -> u64 {
@@ -324,6 +320,7 @@ pub fn run() {
             handoff_drill::handoff_drill_finish,
             asks::ask_drill_close,
             orchestrator_status,
+            live_orchestrators,
             genesis::project_dev_root,
             genesis::genesis_read_brief,
             genesis::project_new,
