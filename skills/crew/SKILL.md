@@ -32,7 +32,7 @@ PRD.md + TDD.md. The TDD MUST define one file-set per agent (no merge conflicts)
 explicit EVENT/INTERFACE CONTRACT — cross-agent bugs come from contract drift.
 
 ## Phase 1 — board setup
-0. No project yet? `trantor new <name> --brief <file>` stands one up (dir, git main, CLAUDE.md
+0. No project yet? `trantor new <name> --brief <file> --permissions ask` stands one up (`--permissions` is required without a terminal: `ask` unless the operator said bypass) (dir, git main, CLAUDE.md
    from the brief, hooks, hub brief + first card) — it never spawns a session; firing the crew
    is this phase's job.
 1. `relay_project_brief("<what + why + goal>")`

@@ -445,7 +445,7 @@ trantor setup | doctor | connect | profile | provider | models
   (`TRANTOR_DEV_ROOT`, else the Projects folder chosen in the app's Settings, stored as
   `projectsRoot` in `~/.agent-bus/config.json`, else `~/development`), git on main (or `--from <git-url>`, or `--adopt` an
   existing folder), installs the auto-card hook, posts the brief to the hub, and opens the first
-  card "genesis: <name>". `--json` for machines. It never spawns a session — firing the crew
+  card "genesis: <name>". It asks once whether the project's agents ask before acting (the default) or act without asking (bypass); without a terminal it refuses unless `--permissions ask|bypass` is given. Change it later with `trantor project permissions <name> ask|bypass`. `--json` for machines. It never spawns a session — firing the crew
   stays your call. Two paths in: **blank** (no brief) wakes the orchestrator plainly and you work
   with it iteratively; **from a brief** (`--brief <file>`, or a PRD dropped on the app's Genesis
   sheet) stores it in `docs/PRD.md` with a small CLAUDE.md pointer, and the wake runs
