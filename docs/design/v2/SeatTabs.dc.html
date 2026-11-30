@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seat view tabs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+:root{--v2-ease:cubic-bezier(.2,.7,.3,1)}
+.st button{font-family:inherit;cursor:pointer}
+.st button:focus-visible{outline:1px solid #8AA8FF;outline-offset:1px;border-radius:6px}
+.st .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.st .seg button{transition:background-color 120ms var(--v2-ease),color 120ms var(--v2-ease)}
+.st .seg button[aria-pressed="false"]:hover{color:#E7E9EC;background:rgba(231,233,236,.06)}
+.st .chip{transition:color 120ms var(--v2-ease),border-color 120ms var(--v2-ease)}
+.st .chip:hover{color:#E7E9EC;border-color:#3A3F47}
+@keyframes st-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.st .busy{animation:st-pulse 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.st *{transition:none !important;animation:none !important}}
+</style>
+</helmet>
+<div class="st" style="width:1440px;background:#0E0F12;color:#E7E9EC;font-family:Inter,system-ui,sans-serif;font-size:13px;padding:40px 48px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:44px;">
+
+  <div style="max-width:1080px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">PROPOSAL · CARD #14554 · SEAT VIEW TABS · NOTHING HERE IS BUILT YET</div>
+    <h1 style="margin:10px 0 8px;font-size:28px;font-weight:600;letter-spacing:-.01em;">Terminal, Changes and Browser read as one control you can find at a glance</h1>
+    <p style="margin:0;color:#C4C8CE;font-size:14px;line-height:1.55;">The three views of a seat are drawn as faint text with a thin underline, and the card link beside them is louder than they are. The app already has one way to say "pick one of these views": the segmented control used for the modes and for Changes and History. This puts the seat's views in it, names the seat they belong to, quiets the card link, and draws a seam so the browser's address bar stops looking like a third stacked bar.</p>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">A · TODAY: THREE BARS IN A ROW, AND THE TABS ARE THE QUIETEST THING IN THEM</div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;align-items:start;">
+      <div style="border:1px solid #22252B;border-radius:12px;background:#121317;overflow:hidden;">
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #22252B;">
+          <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #F2B544;"></span>
+          <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+          <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+          <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+          <span style="color:#6B717A;font-size:12px;">seat strip</span>
+        </div>
+        <div style="display:flex;align-items:stretch;gap:14px;height:32px;padding:0 12px;border-bottom:1px solid #22252B;">
+          <span style="display:inline-flex;align-items:center;color:#C4C8CE;font-size:12px;font-weight:500;">Terminal</span>
+          <span style="display:inline-flex;align-items:center;color:#C4C8CE;font-size:12px;font-weight:500;">Changes</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;color:#E7E9EC;font-size:12px;font-weight:500;border-bottom:2px solid #8AA8FF;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;color:#8AA8FF;font-size:12px;"><span class="mono">#14536</span>Dead-code and obsolete-feature audit: find …</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;height:34px;padding:0 12px;border-bottom:1px solid #22252B;color:#9AA0A8;font-size:12px;">
+          <span>‹ › ⟳</span><span style="flex:1;height:22px;border-radius:6px;background:#16181C;display:inline-flex;align-items:center;padding:0 8px;" class="mono">https://crebral.health/</span>
+        </div>
+        <div style="height:150px;background:#0E0F12;"></div>
+      </div>
+      <ol style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:10px;">
+        <li><b style="color:#E7E9EC;">Grey text, no shape.</b> Unselected tabs are mid grey on near black with nothing around them, so the eye skips them.</li>
+        <li><b style="color:#E7E9EC;">A 2px underline is the only sign of the choice.</b> It is the thinnest mark on the screen.</li>
+        <li><b style="color:#E7E9EC;">The card link outshines the tabs.</b> It is the only accent-blue thing in the row, so it reads as the row's main control.</li>
+        <li><b style="color:#E7E9EC;">Three bars stack with nothing between them.</b> Seat strip, tab row and the browser's address bar run together.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">B · THE CONTROL: THE APP'S SEGMENTED CONTROL, AN ICON PER VIEW, AND A SMALL SIGNAL WHEN A VIEW HAS NEWS</div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;">
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:inline-flex;align-self:flex-start;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views">
+          <button type="button" aria-pressed="true" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:#2A2E36;color:#E7E9EC;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>Terminal</button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes</button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser</button>
+        </div>
+        <div style="font-size:12px;color:#E7E9EC;font-weight:600;">Resting</div>
+        <div style="font-size:12px;color:#9AA0A8;line-height:1.5;">The chosen view sits on a raised thumb. The others are muted with an icon, and lift to full text on hover.</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:inline-flex;align-self:flex-start;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views, with changes">
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>Terminal</button>
+          <button type="button" aria-pressed="true" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:#2A2E36;color:#E7E9EC;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes<span class="mono" style="font-size:11px;color:#C4C8CE;background:#1E2128;border-radius:999px;padding:0 6px;line-height:16px;">12</span></button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser</button>
+        </div>
+        <div style="font-size:12px;color:#E7E9EC;font-weight:600;">Changes has a count</div>
+        <div style="font-size:12px;color:#9AA0A8;line-height:1.5;">The number of changed files rides in a small pill, the same on every tab state. No count when there is nothing to review.</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:inline-flex;align-self:flex-start;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views, seat working">
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>Terminal<span class="busy" aria-label="working" role="img" style="width:6px;height:6px;border-radius:999px;background:#8AA8FF;"></span></button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes</button>
+          <button type="button" aria-pressed="true" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:#2A2E36;color:#E7E9EC;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser</button>
+        </div>
+        <div style="font-size:12px;color:#E7E9EC;font-weight:600;">The seat is working</div>
+        <div style="font-size:12px;color:#9AA0A8;line-height:1.5;">While you look at the browser, a slow blue pulse on Terminal says the seat is mid-turn. It stops the moment the turn ends.</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:inline-flex;align-self:flex-start;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views, seat needs you">
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>Terminal<span aria-label="needs you" role="img" style="width:6px;height:6px;border-radius:999px;background:#F2B544;"></span></button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes</button>
+          <button type="button" aria-pressed="true" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:#2A2E36;color:#E7E9EC;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser<span class="busy" aria-label="page loading" role="img" style="width:6px;height:6px;border-radius:999px;background:#9AA0A8;"></span></button>
+        </div>
+        <div style="font-size:12px;color:#E7E9EC;font-weight:600;">The seat needs you</div>
+        <div style="font-size:12px;color:#9AA0A8;line-height:1.5;">A steady amber dot on Terminal: an approval or a question is waiting there. A grey pulse on Browser while a page loads. Dots are state, never decoration.</div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">C · IN PLACE: THE SEAT NAMED FIRST, THE CONTROL NEXT, CONTEXT QUIET ON THE RIGHT, A SEAM ABOVE THE CONTENT</div>
+    <div style="border:1px solid #22252B;border-radius:12px;background:#121317;overflow:hidden;">
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;">
+        <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #F2B544;"></span>
+        <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+        <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+        <span aria-hidden="true" style="width:40px;height:40px;border-radius:10px;background:#1E2128;border-top:2px solid #8AA8FF;"></span>
+        <span style="color:#6B717A;font-size:12px;">seat strip (unchanged)</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;height:44px;padding:0 14px;border-top:1px solid #22252B;">
+        <span style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:#E7E9EC;white-space:nowrap;">
+          <span aria-hidden="true" style="width:18px;height:18px;border-radius:999px;background:#1E2128;display:inline-flex;align-items:center;justify-content:center;font-size:9px;color:#8AA8FF;">C</span>codex-8<span style="font-weight:400;color:#9AA0A8;">· codex</span></span>
+        <span aria-hidden="true" style="width:1px;height:18px;background:#2A2E36;"></span>
+        <div style="display:inline-flex;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views in place">
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>Terminal<span class="busy" aria-label="working" role="img" style="width:6px;height:6px;border-radius:999px;background:#8AA8FF;"></span></button>
+          <button type="button" aria-pressed="false" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:transparent;color:#9AA0A8;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes<span class="mono" style="font-size:11px;color:#C4C8CE;background:#1E2128;border-radius:999px;padding:0 6px;line-height:16px;">4</span></button>
+          <button type="button" aria-pressed="true" style="display:inline-flex;align-items:center;gap:6px;border:0;border-radius:6px;padding:5px 11px;background:#2A2E36;color:#E7E9EC;font-size:12px;font-weight:500;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Browser</button>
+        </div>
+        <span style="flex:1;"></span>
+        <button type="button" class="chip" style="display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:340px;border:1px solid #2A2E36;border-radius:6px;background:transparent;padding:3px 8px;color:#9AA0A8;font-size:11px;">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v7M12 7v4M16 7v9"/></svg><span class="mono">#14536</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Dead-code and obsolete-feature audit</span></button>
+        <button type="button" class="chip mono" style="display:inline-flex;align-items:center;gap:6px;border:1px solid #2A2E36;border-radius:6px;background:transparent;padding:3px 8px;color:#9AA0A8;font-size:11px;">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6M18 11a6 6 0 0 1-6 6H9"/></svg>wave7</button>
+        <button type="button" aria-label="More seat actions" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:#9AA0A8;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+      </div>
+      <div style="margin:0 10px 10px;border:1px solid #22252B;border-radius:10px;background:#111316;overflow:hidden;">
+        <div style="display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-bottom:1px solid #1D2025;color:#9AA0A8;font-size:12px;">
+          <span aria-hidden="true">‹</span><span aria-hidden="true">›</span><span aria-hidden="true">⟳</span>
+          <span class="mono" style="flex:1;height:24px;border-radius:6px;background:#16181C;border:1px solid #22252B;display:inline-flex;align-items:center;padding:0 8px;color:#C4C8CE;">https://crebral.health/</span>
+        </div>
+        <div style="height:220px;display:flex;align-items:center;justify-content:center;color:#6B717A;font-size:12px;">the page</div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;color:#C4C8CE;font-size:13px;line-height:1.55;">
+      <div><b style="color:#E7E9EC;">Whose views these are.</b> The row opens with the selected seat's name and harness, so Terminal, Changes and Browser plainly belong to the seat you picked in the strip above.</div>
+      <div><b style="color:#E7E9EC;">The card and branch step back.</b> They are context for the seat, not views of it: bordered muted chips on the right, the same chip language as the branch today. Hover brightens them; the card chip still opens the card.</div>
+      <div><b style="color:#E7E9EC;">A seam, then the content.</b> The view sits in its own inset panel with a 1px edge, so the browser's address bar reads as part of the page, and the terminal gets the same frame.</div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">D · NARROW: THE LABELS FOLD TO ICONS, THE SIGNALS STAY</div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:center;">
+      <div style="display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border:1px solid #22252B;border-radius:10px;background:#121317;width:420px;box-sizing:border-box;">
+        <span style="font-size:12px;font-weight:600;color:#E7E9EC;white-space:nowrap;">codex-8</span>
+        <div style="display:inline-flex;border:1px solid #22252B;border-radius:8px;background:#16181C;padding:2px;" class="seg" role="group" aria-label="Seat views, narrow">
+          <button type="button" aria-pressed="true" aria-label="Terminal" title="Terminal" style="display:inline-flex;align-items:center;gap:4px;border:0;border-radius:6px;padding:5px 8px;background:#2A2E36;color:#E7E9EC;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg></button>
+          <button type="button" aria-pressed="false" aria-label="Changes, 3 files" title="Changes · 3 files" style="display:inline-flex;align-items:center;gap:4px;border:0;border-radius:6px;padding:5px 8px;background:transparent;color:#9AA0A8;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></svg><span class="mono" style="font-size:11px;">3</span></button>
+          <button type="button" aria-pressed="false" aria-label="Browser" title="Browser" style="display:inline-flex;align-items:center;gap:4px;border:0;border-radius:6px;padding:5px 8px;background:transparent;color:#9AA0A8;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></button>
+        </div>
+        <span style="flex:1;"></span>
+        <button type="button" class="chip mono" aria-label="Card #14548" style="display:inline-flex;align-items:center;border:1px solid #2A2E36;border-radius:6px;background:transparent;padding:3px 8px;color:#9AA0A8;font-size:11px;">#14548</button>
+      </div>
+      <div style="color:#C4C8CE;font-size:13px;line-height:1.55;">Below about 560px of column (a split or grid layout), the labels fold away and each tab keeps its icon, its count and its dot, with the name in the tooltip and in its accessible label. The card chip shrinks to its number. The control never wraps onto a second line.</div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:10px;max-width:1080px;">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8;">E · WHAT IT REUSES AND WHAT IT CHANGES</div>
+    <ul style="margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:6px;">
+      <li>The control is the app's own <span class="mono">Seg</span> (the one behind the modes and Changes/History), extended with an optional count and a status dot per option. No new primitive.</li>
+      <li>The row grows from 32px to 44px so a 28px control fits with room around it. The seat strip above does not change.</li>
+      <li>The dots come from state the seat bar already has: the seat's turn status (working, needs you) and the browser's loading flag. Nothing new is invented to fill them.</li>
+      <li>Orchestrator rows keep their two views (Terminal and Browser); helper rows show the same control with their own views.</li>
+    </ul>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1760}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
