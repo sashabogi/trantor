@@ -694,6 +694,7 @@ impl BrowserCore {
         self.update(project, |_| {});
         for (id, url, spec) in plan {
             if let Err(e) = self.backend.open_page(project, &id, &url, spec) {
+                let _ = crate::changes::app_log(format!("browser vis {project}: loading restored {id} failed: {}", e.message));
                 // keep the page listed and unloaded so a later try can load it
                 self.update(project, |p| {
                     if let Some(r) = p.page_mut(&id) {
@@ -835,7 +836,17 @@ impl BrowserCore {
             let _ = crate::changes::app_log(format!("browser vis {project}: {plan:?} {}", why.unwrap_or_default()));
         }
         for (id, want) in plan {
-            let _ = self.backend.set_visible(project, &id, want);
+            if let Err(e) = self.backend.set_visible(project, &id, want) {
+                let _ = crate::changes::app_log(format!("browser vis {project}: native show={want} for {id} failed: {}", e.message));
+                // #14549: not shown until the backend says so. The tab's show can land while a restored
+                // page's webview is still being built; recording it as shown anyway left the page
+                // hidden for good. Undo it so the next pass (ensure_live ends with one) retries.
+                self.update_quiet(project, |p| {
+                    if let Some(r) = p.page_mut(&id) {
+                        r.shown = !want;
+                    }
+                });
+            }
         }
     }
 

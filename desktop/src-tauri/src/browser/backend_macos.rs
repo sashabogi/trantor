@@ -664,7 +664,16 @@ pub fn frame_in_window(wv: &Webview) -> String {
         let content_h = web.window().and_then(|w| w.contentView()).map(|v| v.frame().size.height).unwrap_or(-1.0);
         let layout_h = web.window().map(|w| w.contentLayoutRect().size.height).unwrap_or(-1.0);
         let inset_top = web.safeAreaInsets().top;
-        let _ = tx.send(format!("x={} y={} w={} h={} content_h={} layout_h={} safe_top={}", f.origin.x, f.origin.y, f.size.width, f.size.height, content_h, layout_h, inset_top));
+        let view: &objc2_app_kit::NSView = web;
+        let stack = match unsafe { view.superview() } {
+            Some(parent) => {
+                let subs = parent.subviews();
+                let at = subs.iter().position(|v| std::ptr::eq(&*v as *const objc2_app_kit::NSView, view as *const objc2_app_kit::NSView));
+                format!("index={:?} of {} (last is on top) parent_hidden={}", at, subs.len(), parent.isHidden())
+            }
+            None => "no superview".into(),
+        };
+        let _ = tx.send(format!("x={} y={} w={} h={} content_h={} layout_h={} safe_top={} hidden={} alpha={} {stack}", f.origin.x, f.origin.y, f.size.width, f.size.height, content_h, layout_h, inset_top, view.isHidden(), view.alphaValue()));
     });
     rx.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| "no frame".into())
 }

@@ -15,6 +15,10 @@ struct Fake {
     /// When set, a page never reports its load finishing (as a hidden page did in the field).
     mute_loads: std::sync::atomic::AtomicBool,
     found: std::sync::atomic::AtomicBool,
+    /// #14549: like the real backend, refuse to show or hide a page whose webview does not exist yet.
+    strict_visible: std::sync::atomic::AtomicBool,
+    /// #14549: how long building a webview takes (the real one took ~60 ms in the field).
+    open_delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Fake {
@@ -53,6 +57,10 @@ impl Backend for Fake {
     }
     fn open_page(&self, project: &str, page: &str, url: &str, spec: PageSpec) -> BrowserResult<()> {
         self.log(format!("open {project} {page} {url} {} visible={} popup={} zoom={}", spec.rect.w, spec.visible, spec.popup, spec.zoom));
+        let delay = self.open_delay_ms.load(std::sync::atomic::Ordering::SeqCst);
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
         lock(&self.pages).push((project.to_string(), page.to_string()));
         self.load(project, page, url);
         Ok(())
@@ -62,6 +70,9 @@ impl Backend for Fake {
         Ok(())
     }
     fn set_visible(&self, project: &str, page: &str, visible: bool) -> BrowserResult<()> {
+        if self.strict_visible.load(std::sync::atomic::Ordering::SeqCst) && !lock(&self.pages).iter().any(|(p, g)| p == project && g == page) {
+            return Err(BrowserError::new("not_found", format!("no page {page} in this project's browser")));
+        }
         self.log(format!("visible {project} {page} {visible}"));
         Ok(())
     }
@@ -1236,3 +1247,19 @@ fn an_about_blank_popup_is_a_page_and_a_page_opened_from_a_popup_links_to_it() {
     assert_eq!(r.core.state("p").active_page, "pg2");
 }
 
+
+/// #14549: the tab's open and its show arrive together. The show used to land while the restored
+/// page's webview was still being built, failed on the backend, and was recorded as shown anyway,
+/// so the page stayed hidden for good: "native show=true for pg1 failed: no page pg1".
+#[test]
+fn a_show_that_races_the_restored_page_being_built_still_shows_it() {
+    let (_dir, b) = relaunched("race");
+    b.fake.strict_visible.store(true, std::sync::atomic::Ordering::SeqCst);
+    b.fake.open_delay_ms.store(150, std::sync::atomic::Ordering::SeqCst);
+    let core = b.core.clone();
+    let opening = std::thread::spawn(move || core.open("p", None, R));
+    std::thread::sleep(Duration::from_millis(40));
+    b.core.set_visible("p", true).expect("visible");
+    opening.join().expect("join").expect("open");
+    assert_eq!(b.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"), "{:?}", b.fake.calls());
+}
