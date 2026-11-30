@@ -1,10 +1,8 @@
 // The shell's data, built exactly the way classic AppShell builds it: known projects, the active
 // project's hub, the signed identity, and the same peek-only inbox count (#v2-F).
-import { useOwnMachineId } from "../ui/useMachineId";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { HubClient, hubForProject, knownProjects, localSessions, type LocalSession, type Peer } from "../../shared/api/client";
-import { isHostSession } from "../screens/Workspace/seatModel";
+import { HubClient, hubForProject, knownProjects } from "../../shared/api/client";
 import { countUnseen, onSeenChange } from "../../shared/seen";
 import { usePendingHolds } from "../../shared/FileHolds";
 import { usePendingProposals } from "../../shared/Proposals";
@@ -75,33 +73,27 @@ function useUnread(client: HubClient, me: string) {
   return unread;
 }
 
-/** #14271: a project has an orchestrator only for a herdr-confirmed local pane or its online host session; a crew seat or tool peer is not one. */
-export function liveOrchestratorProjects(open: LocalSession[], peers: Peer[], machineId?: string): string[] {
-  const names = new Set<string>();
-  for (const s of open) if (s.status) names.add(s.project);
-  for (const p of peers) if (p.online && p.project && isHostSession(p.session, machineId) && p.session.endsWith(`:${p.project}`)) names.add(p.project);
-  return [...names].sort();
+/** The chat status command resolves the registered orch pane and checks that it is alive. */
+export async function liveOrchestratorProjects(projects: string[]): Promise<string[]> {
+  const statuses = await Promise.all(projects.map(async project => {
+    const status = await invoke<string>("orchestrator_status", { project }).catch(() => "none");
+    return status && status !== "none" ? project : null;
+  }));
+  return statuses.filter((project): project is string => project !== null).sort();
 }
 
-/** Projects with a live orchestrator: the rail's "active now" tiles. */
-function useLiveProjects(client: HubClient) {
-  const machineId = useOwnMachineId();
+function useLiveProjects(projects: string[]) {
   const [live, setLive] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     const pull = async () => {
-      const urls = [...new Set([client.baseUrl, LOCAL_HUB])];
-      const [open, ...lists] = await Promise.all([
-        localSessions().catch(() => []),
-        ...urls.map(u => new HubClient(u).peers().catch((): Peer[] => [])),
-      ]);
-      if (!alive) return;
-      setLive(liveOrchestratorProjects(open, lists.flat(), machineId));
+      const found = await liveOrchestratorProjects(projects);
+      if (alive) setLive(found);
     };
     void pull();
-    const t = setInterval(() => void pull(), 30_000);
+    const t = setInterval(() => void pull(), 5_000);
     return () => { alive = false; clearInterval(t); };
-  }, [client, machineId]);
+  }, [projects]);
   return live;
 }
 
@@ -114,7 +106,7 @@ export function useShellData() {
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
   const unread = useUnread(client, me);
   const needsYou = usePendingProposals(client).length + usePendingHolds(client).length;
-  const live = useLiveProjects(client);
+  const live = useLiveProjects(projects);
   const update = useAppUpdate();
   useNotifications(client, me);
   return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, update };

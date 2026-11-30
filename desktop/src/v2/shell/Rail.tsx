@@ -37,7 +37,9 @@ function RailButton({ label, title, active, onClick, badge, dot, expanded, class
 export type RailProps = {
   screen: Screen;
   project: string;
-  /** Projects with live sessions; the active project is always shown. */
+  /** All known projects, including those without an orchestrator. */
+  projects?: string[];
+  /** Projects with hosted orchestrator panes. */
   live: string[];
   unread: number;
   needsYou: number;
@@ -56,13 +58,14 @@ const FLEET: { screen: Screen; label: string; icon: ReactNode }[] = [
   { screen: "extensions", label: "Extensions", icon: <Blocks size={18} aria-hidden /> },
 ];
 
-export function Rail({ screen, project, live, unread, needsYou, update, onNavigate, onWake }: RailProps) {
+export function Rail({ screen, project, projects = [], live, unread, needsYou, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey, landing } = MODE_CONFIG[useShellMode()];
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const expanded = picked[railKey] ?? readExpanded(railKey);
-  const tiles = [...new Set([project, ...live].filter(Boolean))].slice(0, 6);
+  const active = [...new Set(live)];
+  const inactive = [...new Set([...projects, project].filter(Boolean))].filter(p => !live.includes(p));
   const inProject = isLensScreen(screen);
   const toggle = () => {
     const next = !expanded;
@@ -72,7 +75,7 @@ export function Rail({ screen, project, live, unread, needsYou, update, onNaviga
   const action = expanded ? "Collapse the sidebar" : "Expand the sidebar";
   useRegisterCommands([{ id: "view.rail", title: expanded ? "Collapse main rail" : "Expand main rail", group: "View", run: toggle }]);
   return (
-    <nav aria-label="Primary" data-expanded={expanded} className={`flex ${expanded ? "w-[200px] items-stretch px-2" : "w-[58px] items-center"} shrink-0 flex-col gap-1 overflow-y-auto overflow-x-hidden border-r border-[var(--v2-edge)] bg-[var(--v2-chrome)] pt-2.5`}>
+    <nav aria-label="Primary" data-expanded={expanded} className={`flex ${expanded ? "w-[200px] items-stretch px-2" : "w-[58px] items-center"} shrink-0 min-h-0 flex-col gap-1 overflow-hidden border-r border-[var(--v2-edge)] bg-[var(--v2-chrome)] pt-2.5`}>
       {FLEET.map(f => {
         const isInbox = f.screen === "inbox";
         return (
@@ -83,27 +86,37 @@ export function Rail({ screen, project, live, unread, needsYou, update, onNaviga
         );
       })}
       <div aria-hidden className="my-1.5 h-px w-[26px] shrink-0 self-center bg-[var(--v2-edge)]" />
-      {tiles.map(p => {
-        const open = inProject && p === project;
-        const needs = p === project && !!needsYou;
-        return (
-          <div key={p} className={`group relative flex shrink-0 ${expanded ? "w-full" : "w-10"}`}>
-            <RailButton label={open ? `${p}, open` : p} title={p} active={open} expanded={expanded} dot={needs} onClick={() => onNavigate(landing, p)}>
-              <ProjectTile name={p} size={26} dot={!expanded && needs ? "needs-you" : undefined} />
-            </RailButton>
-            {onWake && !live.includes(p) && (
-              <IconButton label={`Start ${p}`} title="Start the orchestrator" size={20} onClick={() => onWake(p)}
-                className={`absolute opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${expanded ? "top-[10px] right-1" : "right-[-2px] bottom-[-2px]"}`}>
-                <Play size={11} aria-hidden />
-              </IconButton>
-            )}
-          </div>
-        );
-      })}
+      <div data-project-list className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${expanded ? "" : "w-full"}`}>
+      {[{ label: "Active now", names: active }, { label: "Projects", names: inactive }].map(group => (
+        <section key={group.label} aria-label={group.label} className="flex flex-col items-center gap-1">
+          {expanded && <h2 className="my-2 w-full px-2 text-v2-micro font-semibold uppercase tracking-[0.08em] text-[var(--v2-muted)]">{group.label}</h2>}
+          {group.names.map(p => {
+            const open = inProject && p === project;
+            const needs = p === project && !!needsYou;
+            return (
+              <div key={p} className={`group relative flex shrink-0 ${expanded ? "w-full" : "w-10"}`}>
+                <RailButton label={open ? `${p}, open` : p} title={p} active={open} expanded={expanded} dot={needs} className={open ? "!bg-[var(--v2-raised)] !text-[var(--v2-text)]" : ""} onClick={() => onNavigate(landing, p)}>
+                  <span className={`relative ${live.includes(p) ? "" : "opacity-50"}`}>
+                    <span className="grayscale"><ProjectTile name={p} size={26} /></span>
+                    {live.includes(p) && <span data-dot={!expanded && needs ? "needs-you" : "ready"} className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border-2 border-[var(--v2-chrome)]" style={{ background: PRESENCE_COLOR[!expanded && needs ? "needs-you" : "ready"] }} />}
+                  </span>
+                </RailButton>
+                {onWake && !live.includes(p) && (
+                  <IconButton label={`Start ${p}`} title="Start the orchestrator" size={20} onClick={() => onWake(p)}
+                    className={`absolute opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${expanded ? "top-[10px] right-1" : "right-[-2px] bottom-[-2px]"}`}>
+                    <Play size={11} aria-hidden />
+                  </IconButton>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      ))}
+      </div>
       <RailButton label="All projects" title="All projects" active={screen === "projects"} expanded={expanded} onClick={() => onNavigate("projects")}>
         <FolderOpen size={18} aria-hidden />
       </RailButton>
-      <div className="mt-auto flex flex-col gap-1">
+      <div className="mt-auto flex shrink-0 flex-col gap-1">
         {update?.updateAvailable && (
           <RailButton label={`Update v${update.latest}`} title={`Update v${update.latest}`} expanded={expanded} onClick={() => { openSettingsAt("general"); onNavigate("settings"); }}>
             <ArrowDownToLine size={18} aria-hidden className="text-[var(--v2-accent)]" />

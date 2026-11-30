@@ -84,7 +84,7 @@ describe("Rail", () => {
   it("keeps the Inbox count and needs-you dot visible in both states", () => {
     mount({ unread: 7, needsYou: 2 });
     expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
-    expect(host.querySelector('[data-project-tile="trantor"] [data-dot="needs-you"]')).not.toBeNull();
+    expect(host.querySelector('[data-dot="needs-you"]')).not.toBeNull();
     toggle();
     expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
     expect(host.querySelector('button[aria-label="trantor"] > [data-dot="needs-you"]')).not.toBeNull();
@@ -119,4 +119,26 @@ it("navigates to Settings when a banner requests Accounts", () => {
   act(() => openSettingsAt("accounts"));
   expect(onNavigate).toHaveBeenCalledWith("settings");
   expect(takeSettingsSection()).toBe("accounts");
+});
+
+it("lists every project in separate groups and keeps navigation outside the scroll area", () => {
+  const projects = Array.from({ length: 12 }, (_, i) => `project-${i}`);
+  const onWake = vi.fn();
+  mount({ projects, project: projects[11], live: [projects[0]], screen: "workspace", onWake });
+  const active = host.querySelector('section[aria-label="Active now"]');
+  const inactive = host.querySelector('section[aria-label="Projects"]');
+  expect(active?.querySelectorAll("[data-project-tile]")).toHaveLength(1);
+  expect(inactive?.querySelectorAll("[data-project-tile]")).toHaveLength(11);
+  expect(active?.querySelector("[data-dot]")).not.toBeNull();
+  expect(active?.querySelector('button[aria-label^="Start"]')).toBeNull();
+  expect(inactive?.querySelector('button[aria-current="page"]')?.getAttribute("aria-label")).toBe("project-11, open");
+  act(() => inactive?.querySelector<HTMLButtonElement>('button[aria-label="Start project-11"]')?.click());
+  expect(onWake).toHaveBeenCalledWith("project-11");
+  const scroll = host.querySelector("[data-project-list]");
+  expect(scroll?.className).toContain("overflow-y-auto");
+  expect(scroll?.contains(host.querySelector('button[aria-label="Settings"]'))).toBe(false);
+  expect(scroll?.contains(host.querySelector('button[aria-label="Dashboard"]'))).toBe(false);
+  toggle();
+  expect(active?.textContent).toContain("Active now");
+  expect(inactive?.textContent).toContain("Projects");
 });

@@ -166,7 +166,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   // #14271: one wake path for the Start buttons and the chat panel; it also makes the project active and opens its Workspace.
   const wakeProject = useCallback((project: string) => { void start.retry(project); onNavigate("workspace", project); }, [start, onNavigate]);
   const wake = { wakes: start.wakes, start: wakeProject };
-  const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake };
+  const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake, orchestratorLive: data.live.includes(data.active) };
   const notice = data.active ? (
     <WakeLine project={data.active} state={start.wakes.get(data.active)} startedAt={start.wakeStarts.get(data.active)}
       hint={start.planHint === data.active} onRetry={p => void start.retry(p)} onDismiss={start.dismissWake}
@@ -183,7 +183,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">
-        <Rail screen={screen} project={data.active} live={data.live} unread={data.unread} needsYou={data.needsYou} update={data.update} onNavigate={onNavigate} onWake={wakeProject} />
+        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} unread={data.unread} needsYou={data.needsYou} update={data.update} onNavigate={onNavigate} onWake={wakeProject} />
         <main data-screen={screen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {isLensScreen(screen)
             ? <LensScreenView screen={screen} props={props} me={data.me} notice={notice} />

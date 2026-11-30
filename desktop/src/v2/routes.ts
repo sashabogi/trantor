@@ -23,6 +23,7 @@ export type ScreenProps = {
   onStartProject?: () => void;
   /** #14271: the shared wake, so a project with no orchestrator can start one from its own screens. */
   wake?: WakeApi;
+  orchestratorLive?: boolean;
 };
 
 export type WakeApi = { wakes: Map<string, WakeRowState>; start: (project: string) => void };

@@ -5,7 +5,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { LocalSession, Peer } from "../../../shared/api/client";
 import { PLAIN_WAKE_KICKOFF } from "../../../features/genesis/genesis";
 import { useWakeStatus } from "../Projects/useWakeStatus";
 import { Rail } from "../../shell/Rail";
@@ -125,14 +124,21 @@ describe("Start on a project row", () => {
 });
 
 describe("what counts as a live orchestrator", () => {
-  const open = (project: string, status: string | null): LocalSession => ({ project, status });
-  const peer = (session: string, project: string, extra: Partial<Peer> = {}): Peer => ({ session, project, online: true, ...extra });
-
-  it("counts a herdr-confirmed local pane and an online host session, nothing else", () => {
-    const names = liveOrchestratorProjects(
-      [open("a", "idle"), open("b", null)],
-      [peer("MacBook-Pro:c", "c"), peer("codex-8:d", "d", { kind: "agent" }), peer("brief:e", "e", { kind: "tool" }), peer("MacBook-Pro:f", "f", { online: false })],
-    );
-    expect(names).toEqual(["a", "c"]);
+  it("excludes a seat-only project and includes hosted idle, working and unknown orch panes", async () => {
+    const statuses = new Map([["seatOnly", "none"], ["idle", "idle"], ["busy", "working"], ["hosted", "unknown"]]);
+    const commands: string[] = [];
+    mockIPC((command, args) => {
+      commands.push(command);
+      // SAFETY: orchestrator_status receives the project name from the production helper.
+      const { project } = args as { project: string };
+      if (command === "orchestrator_status") return statuses.get(project);
+      return [{ project: "seatOnly", status: "working", session: "claude:seatOnly", online: true }];
+    });
+    expect(await liveOrchestratorProjects([...statuses.keys()])).toEqual(["busy", "hosted", "idle"]);
+    expect(commands).toEqual(Array(4).fill("orchestrator_status"));
+  });
+  it("does not claim a project is live when status cannot be read", async () => {
+    mockIPC(() => { throw new Error("unavailable"); });
+    expect(await liveOrchestratorProjects(["offline"])).toEqual([]);
   });
 });

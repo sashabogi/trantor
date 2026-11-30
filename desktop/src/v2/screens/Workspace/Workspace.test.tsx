@@ -597,3 +597,15 @@ describe("reopen state", () => {
     expect(mem.has(tabKey("other"))).toBe(false);
   });
 });
+
+it("offers Start inside Workspace with crew seats but no hosted orchestrator", async () => {
+  const start = vi.fn();
+  const props = { client: fakeClient([]), project: "trantor", onNavigate: vi.fn(), wake: { wakes: new Map(), start } };
+  await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive={false} />)); });
+  const button = [...host.querySelectorAll("button")].find(b => b.textContent === "Start orchestrator");
+  expect(button).toBeDefined();
+  await act(async () => button?.click());
+  expect(start).toHaveBeenCalledWith("trantor");
+  await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive />)); });
+  expect([...host.querySelectorAll("button")].find(b => b.textContent === "Start orchestrator")).toBeUndefined();
+});

@@ -4,7 +4,6 @@ import { brandFor, displayName } from "../../shared/Avatar";
 import { shortName } from "../../features/messages/Messages";
 import { scopeSeats } from "../../features/code/scopeSeats";
 import { hostPeer, seatPeers } from "../screens/Workspace/seatModel";
-import { liveOrchestratorProjects } from "../shell/useShellData";
 
 const peers = [
   { session: "studio-7:demo", project: "demo", machine: "studio-7", online: true },
@@ -23,8 +22,6 @@ describe("machine identity", () => {
     expect(hostPeer(peers, "demo", "studio-7")).toBe(peers[0]);
     expect(seatPeers(peers, "demo", "studio-7")).toEqual(peers.slice(1));
     expect(scopeSeats(peers, "demo", "studio-7")).toEqual(["MacBook-Other", "codex-2"]);
-    expect(liveOrchestratorProjects([], [peers[0]], "studio-7")).toEqual(["demo"]);
-    expect(liveOrchestratorProjects([], [peers[1]], "studio-7")).toEqual([]);
   });
   it("labels and brands the known host and preserves unrelated host-looking identities", () => {
     expect(seatLabel("studio-7:demo", "studio-7")).toBe("orchestrator");

@@ -27,6 +27,7 @@ import { useCrew } from "./useCrew";
 import { useSeatDiff } from "./useSeatDiff";
 import { browserHasPage, readStoredTab, restoredTab, storeTab } from "./tabState";
 import { cardOf, useMayDo, useWorkspaceData } from "./useWorkspaceData";
+import { StartOrchestrator } from "./StartOrchestrator";
 import { WorkArea, type WorkTab } from "./WorkArea";
 
 const LAYOUT_KEY = "trantor.v2.workspace.layout";
@@ -58,7 +59,7 @@ function EmptyCrew() {
   );
 }
 
-export function WorkspaceScreen({ client, project, onNavigate, wake }: ScreenProps) {
+export function WorkspaceScreen({ client, project, onNavigate, wake, orchestratorLive }: ScreenProps) {
   const { RightPanel } = usePanes();
   const data = useWorkspaceData(client, project);
   const [selKey, setSelKeyState] = useState<string | null>(() => readSeat(project));
@@ -214,6 +215,9 @@ export function WorkspaceScreen({ client, project, onNavigate, wake }: ScreenPro
         {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
         {!browserFull && <SeatStrip previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={setSelKey} layout={layout} onLayout={pickLayout}
           crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} />}
+        {orchestratorLive === false && wake && !browserFull && (
+          <div className="m-5"><StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /></div>
+        )}
         {body}
       </div>
       {!browserFull && <ChatColumn col={chatCol} workspace={workspaceRef}>
