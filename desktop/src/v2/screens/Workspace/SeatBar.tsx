@@ -19,7 +19,7 @@ export type WorkTab = "terminal" | "changes" | "browser";
 
 // #14505: the browser is the project's, not one seat's, so every seat row — helpers included — gets it.
 const viewTabs = (seat: SeatView): { id: WorkTab; label: string }[] =>
-  seat.isHelper || seat.isOrchestrator
+  seat.isHelper
     ? [{ id: "terminal", label: "Terminal" }, { id: "browser", label: "Browser" }]
     : [{ id: "terminal", label: "Terminal" }, { id: "changes", label: "Changes" }, { id: "browser", label: "Browser" }];
 
