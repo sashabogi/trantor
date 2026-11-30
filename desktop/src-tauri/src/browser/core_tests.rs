@@ -396,10 +396,19 @@ fn screenshot_writes_a_png_under_the_bus_and_clips_to_an_element() {
     assert_eq!(v["ok"], true, "{v}");
     let path = PathBuf::from(v["path"].as_str().expect("path"));
     assert!(path.starts_with(r.bus.join("browser-shots")));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Catch a concurrent socket umask even when the test runs as root (#14562).
+        for dir in [r.bus.as_path(), path.parent().expect("shot directory")] {
+            assert_ne!(std::fs::metadata(dir).expect("directory").permissions().mode() & 0o100, 0, "{} is not traversable", dir.display());
+        }
+    }
     assert_eq!(path.extension().and_then(|e| e.to_str()), Some("png"));
     assert_eq!(std::fs::read(&path).expect("file"), vec![0x89, b'P', b'N', b'G']);
     assert!(r.fake.calls().iter().any(|c| c == "snapshot clip=true"));
     let v = r.core.handle_request(&req("screenshot", json!({})));
+    assert_eq!(v["ok"], true, "{v}");
     assert!(r.fake.calls().iter().any(|c| c == "snapshot clip=false"), "{v}");
     let _ = std::fs::remove_dir_all(&r.bus);
 }
@@ -582,6 +591,20 @@ fn pop_out_and_put_back_flip_the_flag_and_remember_the_frame() {
 #[cfg(unix)]
 #[test]
 fn the_socket_serves_json_lines_with_mode_0600() {
+    // socket::serve changes the process umask; isolate it from parallel filesystem tests (#14562).
+    const CHILD: &str = "TRANTOR_BROWSER_SOCKET_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let current = std::thread::current();
+        let test = current.name().expect("test thread name");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("isolated socket test");
+        assert!(output.status.success(), "socket test failed: {}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "socket test did not run: {}", String::from_utf8_lossy(&output.stdout));
+        return;
+    }
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::fs::PermissionsExt;
     let r = rig();
