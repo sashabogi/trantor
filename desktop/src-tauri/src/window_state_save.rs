@@ -11,6 +11,14 @@ use tauri_plugin_window_state::AppHandleExt;
 /// once after it settles instead of on every mouse move.
 pub(crate) const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
+/// #14557: only the app's main window is remembered by the window-state plugin. It tracked every
+/// window, so the browser's pop-out ("browser-<project>") and site popups ("bv-…") were restored
+/// over the browser's own sizing: the pop-out reopened squashed to a 1px sliver at an old spot.
+/// The browser keeps its windows' frames itself, and site popups are not remembered at all.
+pub(crate) fn tracks_window_state(label: &str) -> bool {
+    label == "main"
+}
+
 /// The window events that carry new geometry: Moved and Resized. Fullscreen has no event of
 /// its own — enter and exit arrive as Resized — so it rides along, and a save reads the live
 /// fullscreen state anyway. Pure over the event so cargo test can pin the rule.
@@ -58,6 +66,14 @@ mod tests {
         assert!(!is_geometry_event(&WindowEvent::Focused(true)));
         assert!(!is_geometry_event(&WindowEvent::Focused(false)));
         assert!(!is_geometry_event(&WindowEvent::Destroyed));
+    }
+
+    #[test]
+    fn only_the_main_window_is_remembered() {
+        assert!(tracks_window_state("main"));
+        for label in ["browser-trantor", "bv-trantor-pop0", "bv-trantor-pg1", "browser-drill-browser"] {
+            assert!(!tracks_window_state(label), "{label} must not be restored by the window-state plugin");
+        }
     }
 
     #[test]
