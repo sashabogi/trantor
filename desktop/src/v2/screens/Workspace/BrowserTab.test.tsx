@@ -336,3 +336,16 @@ describe("the Browser tab against the Rust core's real shapes", () => {
     expect(host.textContent).toContain("clicked e1 · failed");
   });
 });
+
+
+it("reports the active page's loading state to the seat row", async () => {
+  const onLoadingChange = vi.fn();
+  cur = state({ loading: false, active_page: "active", pages: [
+    { id: "active", title: "Page", url: "https://example.com", loading: true, driver: null },
+  ] });
+  await act(async () => { root.render(<BrowserTab project="trantor" onMaximize={() => {}} onLoadingChange={onLoadingChange} />); });
+  expect(onLoadingChange).toHaveBeenLastCalledWith(true);
+  cur = state({ loading: false });
+  await act(async () => { await emit("browser://state", cur); });
+  expect(onLoadingChange).toHaveBeenLastCalledWith(false);
+});

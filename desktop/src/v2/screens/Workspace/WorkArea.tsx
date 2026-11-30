@@ -1,5 +1,5 @@
 // The work area for one seat: the seat bar, Terminal or Changes full bleed, the approval, the message bar (#13987, #14053, #14351).
-import { lazy, Suspense, type RefObject } from "react";
+import { lazy, Suspense, useState, type RefObject } from "react";
 import type { Card, FileHold, HubClient } from "../../../shared/api/client";
 import { PaneBoundary } from "../../../features/workspace/PaneBoundary";
 import { NotWired } from "../../shell/ClassicLenses";
@@ -51,18 +51,21 @@ export function WorkArea({ client, project, seat, card, crew, holds, diff, tab, 
   tab: WorkTab; onTab: (t: WorkTab) => void; messageRef: RefObject<HTMLInputElement | null>; onDecided: () => void;
   onNavigate: Navigate; onMessage: () => void; browserMax: boolean; onBrowserMax: (m: boolean) => void;
 }) {
+  const [browserLoading, setBrowserLoading] = useState(false);
   const changed = diff.diff?.files.length ?? 0;
   // #14265: a sub-agent is read-only, so its pane has no Terminal and Changes tabs, no approval and no message box.
   if (seat.agentInfo && tab !== "browser") return <div className="flex min-h-0 flex-1 flex-col"><SubagentPane key={seat.key} project={project} seat={seat} /></div>;
   // #14505: maximized, the browser is the whole column — no seat bar, no approval, no message line.
   const browserOnly = browserMax && tab === "browser";
   return (
-    // #14250: the centre column is the panel, so the work area carries no frame of its own.
     <div className="flex min-h-0 flex-1 flex-col">
-      {!browserOnly && <SeatBar project={project} seat={seat} card={card} crew={crew} tab={tab} onTab={onTab} changed={changed} onNavigate={onNavigate} onMessage={onMessage} />}
-      {tab === "browser"
-        ? <BrowserTab previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
-        : <TabBody tab={tab} project={project} seat={seat} diff={diff} />}
+      {!browserOnly && <SeatBar browserLoading={tab === "browser" && browserLoading} project={project} seat={seat} card={card} crew={crew} tab={tab} onTab={onTab} changed={changed} onNavigate={onNavigate} onMessage={onMessage} />}
+      {/* SeatTabs artboard 24 specifies a 10px frame, between the standard 8px and 12px radii. */}
+      <div data-seat-content style={{ borderRadius: 10 }} className="mx-2.5 mb-2.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-[var(--v2-edge)]">
+        {tab === "browser"
+          ? <BrowserTab onLoadingChange={setBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
+          : <TabBody tab={tab} project={project} seat={seat} diff={diff} />}
+      </div>
       {!browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}
       {/* #14254: the orchestrator is spoken to in the chat panel, so its pane carries no message box. */}
       {!browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} />}

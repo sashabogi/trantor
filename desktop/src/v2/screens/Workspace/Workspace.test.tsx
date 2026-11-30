@@ -201,7 +201,7 @@ describe("selection and inspector", () => {
   it("selecting a seat swaps the inspector, the terminal and the card chip", async () => {
     await mountScreen(fakeClient([]));
     expect(terminalAgents()).toEqual(["codex-8"]);
-    expect(host.querySelector('button[aria-label="Message codex-8"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="More actions for codex-8"]')).not.toBeNull();
     expect(host.textContent).toContain("#13970");
     expect(host.textContent).toContain("seat/codex-8 ↑1");
     // #14351: the project-wide autonomy chip, hub status and "context not reported" left the seat bar for the hover card.
@@ -209,7 +209,7 @@ describe("selection and inspector", () => {
     expect(host.textContent).not.toContain("context not reported");
     await click(chipFor("glm-5"));
     expect(terminalAgents()).toEqual(["glm-5"]);
-    expect(host.querySelector('button[aria-label="Message glm-5"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="More actions for glm-5"]')).not.toBeNull();
     expect(host.textContent).not.toContain("#13970");
   });
 
@@ -231,6 +231,7 @@ describe("selection and inspector", () => {
       return json({ ok: true, id: 1 });
     });
     await mountScreen(client);
+    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Terminal", "Browser"]);
     // The orchestrator leads the strip and is picked first: its row reads the touched-last card.
     expect(host.textContent).toContain("#14516");
     expect(host.textContent).toContain("The browser contract, wave 2");
@@ -261,7 +262,8 @@ describe("selection and inspector", () => {
   it("opens the worktree in Code through onNavigate", async () => {
     const go = vi.fn();
     await mountScreen(fakeClient([]), go);
-    await click(host.querySelector('button[aria-label="Open codex-8\'s worktree in Code"]'));
+    await click(host.querySelector('button[aria-label="More actions for codex-8"]'));
+    await click([...host.querySelectorAll('[role="menuitem"]')].find(e => e.textContent === "Open codex-8's worktree in Code") ?? null);
     expect(go).toHaveBeenCalledWith("code");
     // #14351: the button carries a scope intent for THIS seat's worktree.
     expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8" });
@@ -378,17 +380,54 @@ describe("middle column (#14351)", () => {
 
   it("the seat bar replaces the inspector: view tabs, card link, Message focuses the input, no disabled hand off", async () => {
     await mountScreen(fakeClient([]));
-    const views = [...host.querySelectorAll('[role="tablist"][aria-label="Seat views"] [role="tab"]')];
+    const views = [...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')];
     expect(views.map(v => v.textContent)).toEqual(["Terminal", "Changes1", "Browser"]);
     expect(host.querySelector('button[aria-label="Hand off codex-8\'s session"]')).toBeNull();
     expect(host.textContent).not.toContain("Hand off");
-    await click(host.querySelector('button[title="Open the card"]'));
+    await click(host.querySelector('button[aria-label="Card #13970"]'));
     expect(currentCardSheet()).toEqual({ project: "trantor", id: 13970 });
     closeCardSheet();
-    await click(host.querySelector('button[aria-label="Message codex-8"]'));
+    await click(host.querySelector('button[aria-label="More actions for codex-8"]'));
+    await click([...host.querySelectorAll('[role="menuitem"]')].find(e => e.textContent === "Message codex-8") ?? null);
     await act(async () => { await new Promise(r => requestAnimationFrame(() => r(null))); });
     expect(document.activeElement?.id).toBe("v2-seatmsg");
     expect(host.querySelector<HTMLInputElement>("input#v2-seatmsg")?.placeholder).toBe("Message codex-8 at its next turn");
+  });
+
+  it("folds only the narrow column, retaining signals, counts and the card action", async () => {
+    const observers: { callback: ResizeObserverCallback; element?: Element }[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      record: { callback: ResizeObserverCallback; element?: Element };
+      constructor(callback: ResizeObserverCallback) { this.record = { callback }; observers.push(this.record); }
+      observe(element: Element) { this.record.element = element; }
+      disconnect() {}
+      unobserve() {}
+    });
+    await mountScreen(fakeClient([], [HOLD]));
+    const group = host.querySelector('[role="group"][aria-label="Seat views"]')!;
+    const observer = observers.find(o => o.element?.contains(group));
+    expect(observer).toBeDefined();
+    await act(async () => {
+      // SAFETY: SeatBar reads only contentRect.width; this observer fixture supplies that field.
+      observer!.callback([{ contentRect: { width: 420 } } as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    const buttons = [...group.querySelectorAll("button")];
+    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser"]);
+    expect(buttons.map(b => b.textContent)).toEqual(["", "1", ""]);
+    expect(buttons[0].title).toBe("Terminal");
+    expect(buttons[0].querySelector('[role="img"][aria-label="needs you"]')).not.toBeNull();
+    const card = host.querySelector('button[aria-label="Card #13970"]');
+    expect(card?.textContent).toBe("#13970");
+    await click(card);
+    expect(currentCardSheet()).toEqual({ project: "trantor", id: 13970 });
+    closeCardSheet();
+    expect(host.querySelector('[data-seat-content] [data-testid="terminal"]')).not.toBeNull();
+    await act(async () => {
+      // SAFETY: SeatBar reads only contentRect.width; this observer fixture supplies that field.
+      observer!.callback([{ contentRect: { width: 800 } } as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    expect(buttons[0].textContent).toBe("Terminal");
+    expect(card?.textContent).toContain("Restore at login");
   });
 
   it("Stop seat asks for confirmation before the crew stops it", async () => {
@@ -415,7 +454,7 @@ describe("middle column (#14351)", () => {
   // #14505: the Browser tab is the project's; maximize fills the Workspace and Esc restores it.
   it("the Browser tab opens, maximizes over the Workspace and Esc puts the columns back", async () => {
     await mountScreen(fakeClient([]));
-    await click([...host.querySelectorAll('[role="tablist"][aria-label="Seat views"] [role="tab"]')].find(v => v.textContent === "Browser") ?? null);
+    await click([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].find(v => v.textContent === "Browser") ?? null);
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
     expect(host.textContent).toContain("Nothing open");
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
@@ -424,7 +463,7 @@ describe("middle column (#14351)", () => {
     await click(host.querySelector('button[aria-label="Maximize the browser"]'));
     expect(host.querySelector("aside[aria-label='Chat column']")).toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).toBeNull();
-    expect(host.querySelector('[role="tablist"][aria-label="Seat views"]')).toBeNull();
+    expect(host.querySelector('[role="group"][aria-label="Seat views"]')).toBeNull();
     expect(ipc.filter(c => c.command === "browser_set_rect").length).toBeGreaterThanOrEqual(1);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(host.querySelector("aside[aria-label='Chat column']")).not.toBeNull();
@@ -511,9 +550,9 @@ it("shows a peer-list failure with its reason and recovers when reopened", async
 // #14513: the Workspace's last tab reopens per project, and a Browser tab only when the
 // project's browser really has a page.
 describe("reopen state", () => {
-  const selected = () => [...host.querySelectorAll('[role="tablist"][aria-label="Seat views"] [role="tab"]')]
-    .find(t => t.getAttribute("aria-selected") === "true")?.textContent ?? "";
-  const workTab = (label: string) => [...host.querySelectorAll('[role="tablist"][aria-label="Seat views"] [role="tab"]')]
+  const selected = () => [...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')]
+    .find(t => t.getAttribute("aria-pressed") === "true")?.textContent ?? "";
+  const workTab = (label: string) => [...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')]
     .find(t => (t.textContent ?? "").startsWith(label)) ?? null;
 
   it("a remembered tab reopens for the project", async () => {

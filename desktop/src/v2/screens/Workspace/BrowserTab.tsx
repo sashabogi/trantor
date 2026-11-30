@@ -25,8 +25,9 @@ const traceBrowser = (line: string): void => { void invoke("app_log", { line: `b
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
 
-export function BrowserTab({ project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement }: {
+export function BrowserTab({ project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange }: {
   project: string;
+  onLoadingChange?: (loading: boolean) => void;
   /** Esc restores a maximized browser from anywhere in the tab. */
   maximized?: boolean;
   onMaximize: (maximized: boolean) => void;
@@ -37,6 +38,8 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
   onPickElement?: () => void;
 }) {
   const { state, ask, read, steps, commands, load } = useBrowser(project);
+  const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
+  useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [devicesOn, setDevicesOn] = useState(false);
