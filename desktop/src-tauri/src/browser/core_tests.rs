@@ -590,8 +590,8 @@ fn pop_out_and_put_back_flip_the_flag_and_remember_the_frame() {
 
 #[cfg(unix)]
 #[test]
-fn the_socket_serves_json_lines_with_mode_0600() {
-    // socket::serve changes the process umask; isolate it from parallel filesystem tests (#14562).
+fn the_socket_serves_json_lines_with_mode_0600_and_preserves_umask() {
+    // The umask probe itself changes process state, so run it outside parallel tests (#14562).
     const CHILD: &str = "TRANTOR_BROWSER_SOCKET_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let current = std::thread::current();
@@ -611,7 +611,11 @@ fn the_socket_serves_json_lines_with_mode_0600() {
     let short = PathBuf::from(format!("/tmp/trb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&short);
     let core = BrowserCore::new(r.fake.clone(), r.rec.clone(), HostRules::in_memory(), FrameStore::in_memory(), CoreConfig::new(short.clone()));
+    let original_mask = unsafe { libc::umask(0o027) };
     let path = super::super::socket::serve(core.clone()).expect("serve");
+    let after_serve = unsafe { libc::umask(original_mask) };
+    assert_eq!(after_serve, 0o027, "serve changed the process umask");
+    assert_eq!(std::fs::read_dir(&short).expect("bus contents").count(), 1, "temporary bind directory leaked");
     assert_eq!(path, short.join("browser.sock"));
     let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);

@@ -2,9 +2,10 @@
 
 use super::core::BrowserCore;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const MAX_LINE: u64 = 1 << 20;
@@ -25,12 +26,32 @@ pub fn serve(core: Arc<BrowserCore>) -> std::io::Result<PathBuf> {
         }
         let _ = std::fs::remove_file(&path);
     }
-    // owner-only from creation: the bus dir is world-readable, so a chmod after bind leaves a gap
-    let old_mask = unsafe { libc::umask(0o177) };
-    let bound = UnixListener::bind(&path);
-    unsafe { libc::umask(old_mask) };
+    // Keep the socket inaccessible until its permissions are set, without changing other threads' umask.
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+    let private = loop {
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = bus.join(format!(".sock-{}-{n}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let temporary = private.join("s");
+    let bound = (|| {
+        // Restore owner access if the caller's umask removed it from the private directory.
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700))?;
+        let listener = UnixListener::bind(&temporary)?;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&temporary, &path)?;
+        Ok::<_, std::io::Error>(listener)
+    })();
+    if bound.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    let cleanup = std::fs::remove_dir(&private);
     let listener = bound?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    cleanup?;
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
             let core = core.clone();
