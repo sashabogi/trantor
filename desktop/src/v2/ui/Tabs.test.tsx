@@ -3,7 +3,7 @@
 // lead/actions/end slots around the tablist.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Tabs, type TabSpec } from "./Tabs";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -111,5 +111,37 @@ describe("Tabs", () => {
     expect(crowded[0].textContent).toBe("Alpharunning tests");
     expect(crowded[1].textContent).toBe("Beta");
     expect(crowded[1].parentElement?.style.minWidth).toBe("96px");
+  });
+
+  // #14635: a full strip squeezes tabs to a readable floor instead of clipping a label mid-word.
+  it("gives every tab a min-width floor and an end-ellipsis label when a floor is asked", async () => {
+    const specs: TabSpec[] = [{ id: "a", label: "Alpha", close: true }, { id: "b", label: "README.md", close: true }];
+    await act(async () => { root.render(<Tabs label="Squeeze" pane="var(--v2-bg)" tabs={specs} activeId="a" onSelect={() => {}} minTabWidth={96} />); });
+    for (const b of tabs()) {
+      const box = b.parentElement;
+      expect(box?.style.minWidth).toBe("96px");
+      expect(box?.className.split(" ")).toContain("shrink");
+      expect(box?.className.split(" ")).not.toContain("shrink-0");
+      expect(b.querySelector("span.truncate")).not.toBeNull();
+    }
+  });
+
+  it("keeps tabs fixed-width when no floor is asked", async () => {
+    await mount();
+    const box = tab("Alpha")?.parentElement;
+    expect(box?.className.split(" ")).toContain("shrink-0");
+    expect(box?.style.minWidth).toBe("");
+  });
+
+  // #14635: a scrolling strip keeps its active tab whole, so the active label is never the clipped edge.
+  it("scrolls the newly active tab into view", async () => {
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    await mount();
+    into.mockClear();
+    await click(tab("Beta"));
+    expect(into).toHaveBeenCalledTimes(1);
+    expect(into).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(into.mock.contexts[0]).toBe(tab("Beta"));
+    into.mockRestore();
   });
 });

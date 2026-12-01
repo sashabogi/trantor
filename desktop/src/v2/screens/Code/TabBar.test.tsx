@@ -13,7 +13,7 @@ const FILE_TAB: CodeTab = { id: "file::src/a.ts", kind: "file", label: "a.ts", s
 const DIFF_TAB: CodeTab = { id: "diff::src/b.ts", kind: "diff", label: "b.ts", scope: null, path: "src/b.ts" };
 const TABS: CodeTab[] = [DIFF_TAB, FILE_TAB];
 
-type Over = { dirty?: ReadonlySet<string>; confirmId?: string | null };
+type Over = { dirty?: ReadonlySet<string>; confirmId?: string | null; activeId?: string };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -35,7 +35,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 10)); });
 const render = async (over: Over = {}) => {
   await act(async () => {
-    root.render(<TabBar tabs={TABS} activeId={FILE_TAB.id}
+    root.render(<TabBar tabs={TABS} activeId={over.activeId ?? FILE_TAB.id}
       dirty={over.dirty ?? new Set<string>()} confirmId={over.confirmId ?? null}
       onActivate={onActivate} onRequestClose={onRequestClose} onConfirmClose={onConfirmClose} onCancelClose={onCancelClose}
       onNew={() => undefined} />);
@@ -97,5 +97,29 @@ describe("the scattered controls are gone (#14512)", () => {
   it("no PanelLeftOpen lead button: the top bar's left toggle brings the sidebar back", async () => {
     await render();
     expect(host.querySelector('button[aria-label="Show the source control sidebar"]')).toBeNull();
+  });
+});
+
+describe("TabBar keeps labels readable in a full row (#14635)", () => {
+  it("gives every document tab a min-width floor and an end-ellipsis label", async () => {
+    await render();
+    for (const b of host.querySelectorAll<HTMLButtonElement>('[role="tab"]')) {
+      const box = b.parentElement;
+      expect(box?.style.minWidth).toBe("96px");
+      expect(box?.className.split(" ")).toContain("shrink");
+      expect(box?.className.split(" ")).not.toContain("shrink-0");
+      expect(b.querySelector("span.truncate")).not.toBeNull();
+    }
+  });
+
+  it("scrolls the newly active document tab into view", async () => {
+    const into = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    await render();
+    into.mockClear();
+    await render({ activeId: DIFF_TAB.id });
+    expect(into).toHaveBeenCalledTimes(1);
+    expect(into).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(into.mock.contexts[0]).toBe(host.querySelector('[role="tab"][id="doc-tab-diff::src/b.ts"]'));
+    into.mockRestore();
   });
 });

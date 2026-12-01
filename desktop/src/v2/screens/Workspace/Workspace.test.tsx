@@ -404,6 +404,16 @@ describe("middle column (#14351)", () => {
     expect(host.querySelector<HTMLInputElement>("input#v2-seatmsg")?.placeholder).toBe("Message codex-8 at its next turn");
   });
 
+  // #14635: the card tab yields its width before the document tabs squeeze their labels.
+  it("gives the card tab the row's first squeeze, the doc strip a content basis", async () => {
+    await mountScreen(fakeClient([]));
+    const cluster = host.querySelector('button[aria-label="Card #13970"]')?.parentElement;
+    expect(cluster?.className.split(" ")).toContain("shrink-[6]");
+    const strip = host.querySelector('[role="tablist"][aria-label="Open documents"]')?.parentElement?.parentElement;
+    expect(strip?.className.split(" ")).toContain("grow");
+    expect(strip?.className.split(" ")).not.toContain("flex-1");
+  });
+
   it("folds only the narrow column, retaining signals, counts and the card action", async () => {
     const observers: { callback: ResizeObserverCallback; element?: Element }[] = [];
     vi.stubGlobal("ResizeObserver", class {
