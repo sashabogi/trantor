@@ -7,6 +7,8 @@ import { call, parseJsonOutput } from "./core.mjs";
 import { createWorkspace, herdrCall, paneAlive, reportAgent, splitPane, workspaceList, workspacePane } from "./herdr.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
+import { herdrBin } from "../herdr-agent.mjs";
+import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
 
 const STRIP = [
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
@@ -257,6 +259,20 @@ export function maybeBuildGraft(dir) {
   } catch {}
 }
 
+// #14579: herdr updates itself outside Trantor (herdr.dev), so every open re-checks the binary's
+// code identity before it hosts a pane — the orchestrator session will need Screen Recording under
+// it. One cheap codesign read, a re-sign ONLY when the binary is ad-hoc, and a failure NEVER blocks
+// the open: it costs one warning line. Dry runs and non-mac hosts touch nothing.
+export function ensureHerdrSignedForOpen({ dry = false, platform = process.platform, bin = herdrBin(), ensure = ensureHerdrSigned, log = console.error } = {}) {
+  if (dry || platform !== "darwin") return { outcome: "skipped" };
+  let result;
+  try { result = ensure(bin, { onlyAdhoc: true, platform }); }
+  catch (error) { result = { outcome: "failed", reason: error?.message || String(error) }; }
+  if (result.outcome === "resigned") log(`— herdr re-signed as ${HERDR_SIGN_IDENTIFIER} with ${result.identity} — Screen Recording survives herdr updates —`);
+  else if (result.outcome === "failed") log(`warning: herdr is ad-hoc signed and was not re-signed — Screen Recording breaks on the next herdr update — ${result.reason}`);
+  return result;
+}
+
 export function openOrchestrator(ctx, args) {
   let parsed;
   try { parsed = parseArgs(args); }
@@ -266,6 +282,7 @@ export function openOrchestrator(ctx, args) {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project));
     if (!ctx.dry) maybeBuildGraft(ctx.dir);
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");
+    ensureHerdrSignedForOpen({ dry: ctx.dry });
     let id = sessionId(ctx);
     const stale = supersededHandoff(ctx, id);
     if (stale) {

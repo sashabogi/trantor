@@ -1,13 +1,15 @@
-// #14579: `trantor herdr install` re-signs herdr with the operator's Developer ID under the
-// fixed identifier com.trantor.herdr, so the macOS Screen Recording grant survives herdr updates.
-// codesign/security are stubbed on PATH; the real module code runs unchanged.
+// #14579: herdr re-signing is ONE idempotent ensureHerdrSigned — install and `doctor --fix`
+// re-sign any non-trusted binary, `trantor open` (cheap check, ad-hoc only, never blocks)
+// re-checks before hosting a pane, and com.trantor.herdr + TeamIdentifier is left alone: that
+// is what macOS TCC keeps matching across herdr self-updates. codesign/security stubbed on PATH.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { HERDR_SIGN_IDENTIFIER, developerIdIdentity, herdrSigningState, probeHerdrSigning, resignHerdrBinary } from "../../lib/herdr-signing.mjs";
+import { HERDR_SIGN_IDENTIFIER, developerIdIdentity, ensureHerdrSigned, herdrSigningState, probeHerdrSigning, resignHerdrBinary } from "../../lib/herdr-signing.mjs";
+import { ensureHerdrSignedForOpen } from "../../bin/crew/open.mjs";
 import { herdrBin } from "../../bin/herdr-agent.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -69,8 +71,12 @@ case "$1" in
     if [ -f "$dir/show-adhoc" ]; then
       echo "Identifier=herdr-3f9a2c" >&2
       echo "Signature=adhoc" >&2
+    elif [ -f "$dir/show-ours-adhoc" ]; then
+      echo "Identifier=com.trantor.herdr" >&2
+      echo "Signature=adhoc" >&2
     else
       echo "Identifier=com.trantor.herdr" >&2
+      echo "TeamIdentifier=TEAM1234" >&2
     fi
     [ -f "$dir/show-authority" ] && echo "Authority=Developer ID Application: Example Corp (TEAM1234)" >&2
     exit 0 ;;
@@ -163,6 +169,114 @@ try {
   assert.deepEqual(probeHerdrSigning(herdr, { platform: "linux" }), { state: "skipped", detail: "not macOS" });
   assert.deepEqual(probeHerdrSigning("", { platform: "darwin" }), { state: "absent", detail: "herdr is not installed" });
 
+  // 7b. ensureHerdrSigned — the ONE idempotent entry every touchpoint calls: a single cheap
+  // codesign read of the LIVE binary first, and nothing at all to do when it already carries the
+  // fixed identifier with a TeamIdentifier (herdr self-updates outside Trantor, so the earlier
+  // re-sign must be recognized, not redone).
+  clearCalls();
+  const snap = original();
+  const already = ensureHerdrSigned(herdr, { platform: "darwin", tempFile });
+  assert.deepEqual(already, { outcome: "already", state: "unknown", detail: "Identifier=com.trantor.herdr, TeamIdentifier=TEAM1234" });
+  assert.deepEqual(calls(), [`-dvv ${herdr}`], "the check is exactly one codesign read of the live binary");
+  assert.equal(original(), snap, "already-trusted: the binary is untouched");
+  setMarker("show-authority");
+  assert.deepEqual(ensureHerdrSigned(herdr, { platform: "darwin", tempFile }).outcome, "already");
+  dropMarker("show-authority");
+
+  // stock ad-hoc herdr → re-signed through the safe path, pre-state reported
+  setMarker("show-adhoc");
+  clearCalls();
+  const reEnsured = ensureHerdrSigned(herdr, { platform: "darwin", tempFile });
+  assert.equal(reEnsured.outcome, "resigned");
+  assert.equal(reEnsured.was, "adhoc");
+  assert.ok(readFileSync(herdr, "utf8").includes(`SIGNED-BY ${SHA1}`), "the re-signed copy took over the real path");
+  assert.ok(!existsSync(tempFile), "no temp file is left behind after the rename");
+
+  // onlyAdhoc (the `trantor open` mode): an ad-hoc binary still re-signs
+  assert.equal(ensureHerdrSigned(herdr, { platform: "darwin", tempFile, onlyAdhoc: true }).outcome, "resigned");
+  dropMarker("show-adhoc");
+
+  // onlyAdhoc leaves every OTHER non-trusted state untouched — an open never grows opinions
+  setMarker("fail-dvv");
+  clearCalls();
+  const quietSnap = original();
+  const left = ensureHerdrSigned(herdr, { platform: "darwin", tempFile, onlyAdhoc: true });
+  assert.deepEqual(left, { outcome: "untouched", state: "unsigned", detail: "code object is not signed at all" });
+  assert.deepEqual(calls(), [`-dvv ${herdr}`], "no signing ran");
+  assert.equal(original(), quietSnap, "the unsigned binary was left alone in open mode");
+
+  // default mode (install / doctor --fix) DOES re-sign an unsigned binary
+  clearCalls();
+  const unsignedFixed = ensureHerdrSigned(herdr, { platform: "darwin", tempFile });
+  assert.equal(unsignedFixed.outcome, "resigned");
+  assert.equal(unsignedFixed.was, "unsigned");
+  dropMarker("fail-dvv");
+
+  // our identifier but ad-hoc (no TeamIdentifier) is NOT trusted — re-signed
+  setMarker("show-ours-adhoc");
+  const oursSnap = original();
+  const ours = ensureHerdrSigned(herdr, { platform: "darwin", tempFile });
+  assert.equal(ours.outcome, "resigned");
+  assert.equal(ours.was, "adhoc");
+  assert.notEqual(original(), oursSnap, "the copy-verify-rename path ran");
+  dropMarker("show-ours-adhoc");
+
+  // no identity to sign with → failure, original untouched (both modes)
+  setMarker("show-adhoc");
+  const noIdSnap = original();
+  const noId = ensureHerdrSigned(herdr, { platform: "darwin", security: join(stubDir, "security-no-id"), tempFile });
+  assert.equal(noId.outcome, "failed");
+  assert.match(noId.reason, /no Developer ID Application identity/);
+  assert.equal(original(), noIdSnap, "the original binary is untouched");
+  assert.equal(ensureHerdrSigned(herdr, { platform: "darwin", security: join(stubDir, "security-no-id"), tempFile, onlyAdhoc: true }).outcome, "failed");
+  assert.equal(original(), noIdSnap, "the original binary is untouched in open mode too");
+  dropMarker("show-adhoc");
+
+  // platform and absent guards
+  assert.deepEqual(ensureHerdrSigned(herdr, { platform: "linux", tempFile }), { outcome: "skipped", reason: "not macOS" });
+  assert.deepEqual(ensureHerdrSigned("", { platform: "darwin" }), { outcome: "absent", reason: "herdr is not installed" });
+
+  // 7c. the `trantor open` wrapper: cheap check, ad-hoc only, never blocks the open, at most
+  // one line — and dry runs / non-mac hosts never even start the check.
+  const lines = [];
+  const collect = (line) => lines.push(line);
+  let seen = null;
+  const untouched = ensureHerdrSignedForOpen({ platform: "darwin", bin: "/x/herdr", ensure: (bin, opts) => { seen = { bin, opts }; return { outcome: "untouched", state: "unsigned", detail: "x" }; }, log: collect });
+  assert.deepEqual(seen, { bin: "/x/herdr", opts: { onlyAdhoc: true, platform: "darwin" } }, "open asks for the ad-hoc-only mode");
+  assert.equal(untouched.outcome, "untouched");
+  assert.deepEqual(lines, [], "untouched prints nothing");
+  seen = null;
+  assert.deepEqual(ensureHerdrSignedForOpen({ dry: true, platform: "darwin", bin: "/x/herdr", ensure: (bin, opts) => { seen = { bin, opts }; return { outcome: "resigned" }; }, log: collect }), { outcome: "skipped" });
+  assert.deepEqual(ensureHerdrSignedForOpen({ platform: "linux", bin: "/x/herdr", ensure: (bin, opts) => { seen = { bin, opts }; return { outcome: "resigned" }; }, log: collect }), { outcome: "skipped" });
+  assert.equal(seen, null, "dry and non-mac hosts never even start the check");
+
+  lines.length = 0;
+  ensureHerdrSignedForOpen({ platform: "darwin", bin: "/x/herdr", ensure: () => ({ outcome: "resigned", identity: "Developer ID Application: Example Corp (TEAM1234)" }), log: collect });
+  assert.deepEqual(lines, [`— herdr re-signed as ${HERDR_SIGN_IDENTIFIER} with Developer ID Application: Example Corp (TEAM1234) — Screen Recording survives herdr updates —`]);
+
+  lines.length = 0;
+  ensureHerdrSignedForOpen({ platform: "darwin", bin: "/x/herdr", ensure: () => ({ outcome: "failed", reason: "codesign failed: x" }), log: collect });
+  assert.equal(lines.length, 1, "a failed re-sign costs exactly one warning line");
+  assert.match(lines[0], /warning: herdr is ad-hoc signed and was not re-signed — Screen Recording breaks on the next herdr update — codesign failed: x$/);
+  lines.length = 0;
+  ensureHerdrSignedForOpen({ platform: "darwin", bin: "/x/herdr", ensure: () => { throw new Error("boom"); }, log: collect });
+  assert.equal(lines.length, 1, "a throwing check still never blocks the open");
+  assert.match(lines[0], /warning: herdr is ad-hoc signed .*boom$/);
+  for (const outcome of ["already", "absent", "skipped"]) {
+    lines.length = 0;
+    ensureHerdrSignedForOpen({ platform: "darwin", bin: "/x/herdr", ensure: () => ({ outcome }), log: collect });
+    assert.deepEqual(lines, [], `${outcome} prints nothing`);
+  }
+
+  // the real ensure runs end-to-end under the stubs from the open wrapper: ad-hoc → re-signed + one line
+  lines.length = 0;
+  setMarker("show-adhoc");
+  const openReal = ensureHerdrSignedForOpen({ platform: "darwin", bin: herdr, log: collect });
+  dropMarker("show-adhoc");
+  assert.equal(openReal.outcome, "resigned");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], new RegExp(`— herdr re-signed as ${HERDR_SIGN_IDENTIFIER.replaceAll(".", "\\.")} .* Screen Recording survives`));
+
   // 8. entrypoint smoke: the login-agent CLI and doctor still run with the new imports wired
   const found = herdrBin();
   assert.ok(!found || found.startsWith("/"), `herdrBin() returns a path or empty: ${found}`);
@@ -175,6 +289,16 @@ try {
   assert.ok(report.sections.includes("herdr"), `the herdr section is in the doctor report: ${JSON.stringify(report.sections)}`);
   const signingRow = [...(report.ok || []), ...(report.issues || []), ...(report.notes || [])].find((r) => r.section === "herdr" && /signing|Developer-ID/i.test(r.message));
   assert.ok(!signingRow || signingRow.message.includes("skipped (not macOS)"), `on this platform the signing row says skipped: ${JSON.stringify(signingRow)}`);
+  // --fix changes nothing on a platform where the probe skips (and must not corrupt the report;
+  // the exit code still tracks the issue count, like the plain run above)
+  const doctorFixRun = spawnSync(process.execPath, [join(ROOT, "bin", "doctor.mjs"), "--json", "--fix"], { encoding: "utf8", env: { ...process.env, HOME: root }, timeout: 120_000 });
+  assert.ok(doctorFixRun.stdout.trim().startsWith("{"), `doctor --json --fix produced a report: ${String(doctorFixRun.stderr).slice(0, 200)}`);
+  const fixReport = JSON.parse(doctorFixRun.stdout);
+  assert.ok(fixReport.sections.includes("herdr"), "doctor --fix still reports the herdr section");
+  // the open entrypoint imports cleanly end-to-end (the check itself is platform-guarded)
+  const openRun = spawnSync(process.execPath, [join(ROOT, "bin", "crew.mjs"), "open", "--help"], { encoding: "utf8", env: { ...process.env, HOME: root }, timeout: 60_000 });
+  assert.equal(openRun.status, 0, openRun.stderr);
+  assert.match(openRun.stdout, /usage: trantor open/);
 } finally {
   process.env.PATH = realPath;
   rmSync(root, { recursive: true, force: true });

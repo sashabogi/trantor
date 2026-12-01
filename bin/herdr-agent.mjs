@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HERDR_SIGN_IDENTIFIER, resignHerdrBinary } from "../lib/herdr-signing.mjs";
+import { HERDR_SIGN_IDENTIFIER, ensureHerdrSigned } from "../lib/herdr-signing.mjs";
 
 const LABEL = "com.trantor.herdr";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -111,10 +111,13 @@ if (cmd === "install") {
     process.exit(1);
   }
   // #14579: re-sign under a FIXED identifier so macOS TCC keeps matching the Screen Recording
-  // grant across herdr updates (ad-hoc identifiers change on every release). Failure is non-fatal.
-  const resign = resignHerdrBinary(bin);
+  // grant across herdr updates (ad-hoc identifiers change on every release; herdr self-updates
+  // outside Trantor, so the check is idempotent — already-signed is a no-op). Failure is non-fatal.
+  const resign = ensureHerdrSigned(bin);
   if (resign.outcome === "resigned") {
     console.log(`herdr re-signed as ${HERDR_SIGN_IDENTIFIER} with ${resign.identity} — Screen Recording survives herdr updates`);
+  } else if (resign.outcome === "already") {
+    console.log(`herdr is already signed as ${HERDR_SIGN_IDENTIFIER} — Screen Recording survives herdr updates`);
   } else if (resign.outcome === "failed") {
     console.error(`warning: herdr was NOT re-signed — ${resign.reason}`);
   }

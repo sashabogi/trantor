@@ -278,7 +278,7 @@ switch (cmd) {
     console.log(`trantor — the hub-world for AI agent crews
 
   trantor setup       one-shot install: hub as an always-on service + config + CLI wiring + doctor
-  trantor doctor      where do I stand? hub/plugin/CLIs/auth/keys/profile, with copy-paste fixes
+  trantor doctor      where do I stand? hub/plugin/CLIs/auth/keys/profile, with copy-paste fixes (--fix: also re-signs herdr so Screen Recording survives its updates)
   trantor sim         drive the owned iOS Simulator through AXe: boot|install|launch|screen|tap|swipe|type|shutdown
   trantor connect     (re)wire every installed AI CLI to the bus
   trantor profile     declare your plans:  trantor profile set claude=max codex=plus deepseek=api

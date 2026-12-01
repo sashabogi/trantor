@@ -15,7 +15,7 @@ import { scan } from "../lib/splitbrain.mjs";
 import { resolveSecrets, envFileSecrets, backendFor } from "../lib/secrets.mjs";
 import { resolveStateFlags } from "../lib/state/flags.mjs";
 import { probeClaudeIntegration, HERDR_CLAUDE_INSTALL } from "../lib/herdr-integration.mjs";
-import { probeHerdrSigning } from "../lib/herdr-signing.mjs";
+import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER, probeHerdrSigning } from "../lib/herdr-signing.mjs";
 import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
 
@@ -34,6 +34,9 @@ const read = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch 
 // detection (or parse this text), and the two would drift — the CLI would say a seat is wired while
 // the app said otherwise, with no way to tell which was right.
 const JSON_MODE = process.argv.includes("--json");
+// --fix lets the doctor ACT on the one issue it can fix itself: re-signing herdr (#14579). Every
+// other row stays read-only with its copy-paste fix, so the flag changes exactly one behaviour.
+const FIX_MODE = process.argv.includes("--fix");
 const REPORT = { ok: [], issues: [], notes: [], sections: [] };
 let SECTION = "";
 const say = (line) => { if (!JSON_MODE) console.log(line); };
@@ -208,14 +211,23 @@ section("herdr");
   else if (h.state === "unknown") note(`herdr claude integration: unknown (${h.detail})`);
   else warn(h.state === "outdated" ? `herdr claude integration is outdated (${h.detail})` : "herdr claude integration is not installed", HERDR_CLAUDE_INSTALL);
   // #14579: Screen Recording follows the binary's code identity, and herdr's stock ad-hoc
-  // signature changes on every update — silently orphaning the TCC grant.
+  // signature changes on every update — silently orphaning the TCC grant. Report-only unless
+  // --fix: the re-sign is the same idempotent ensureHerdrSigned the install path runs.
   const s = probeHerdrSigning(herdrBin());
   if (s.state === "developer-id") ok(`herdr is Developer-ID signed (${s.detail})`);
   else if (s.state === "skipped") note("herdr signing: skipped (not macOS)");
   else if (s.state === "unknown") note(`herdr signing: unknown (${s.detail})`);
-  else if (s.state !== "absent") {
+  else if (s.state === "absent") { /* the integration rows above already said herdr is absent */ }
+  else if (FIX_MODE) {
+    const fixed = ensureHerdrSigned(herdrBin());
+    if (fixed.outcome === "resigned") ok(`herdr re-signed as ${HERDR_SIGN_IDENTIFIER} with ${fixed.identity} — Screen Recording survives herdr updates`);
+    else if (fixed.outcome === "already") ok(`herdr is already signed as ${HERDR_SIGN_IDENTIFIER}`);
+    else if (fixed.outcome === "failed") warn(`herdr re-sign failed — ${fixed.reason}`, "trantor herdr install   (re-runs the same re-sign)");
+    else warn(`herdr is ${s.state === "adhoc" ? `ad-hoc signed (${s.detail})` : "not Developer-ID signed"} — Screen Recording breaks on every herdr update while the toggle still shows ON`, "trantor herdr install   (re-signs herdr with your Developer ID under com.trantor.herdr)");
+  }
+  else {
     warn(`herdr is ${s.state === "adhoc" ? `ad-hoc signed (${s.detail})` : "not Developer-ID signed"} — Screen Recording breaks on every herdr update while the toggle still shows ON`,
-      "trantor herdr install   (re-signs herdr with your Developer ID under com.trantor.herdr)");
+      "trantor doctor --fix   (re-signs herdr with your Developer ID under com.trantor.herdr; or: trantor herdr install)");
   }
 }
 
