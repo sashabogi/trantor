@@ -3,6 +3,7 @@
 pub mod commands;
 mod core;
 mod app_screenshot;
+mod app_snapshot_plan;
 #[cfg(target_os = "macos")]
 mod app_snapshot_macos;
 mod device;

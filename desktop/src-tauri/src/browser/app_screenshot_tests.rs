@@ -218,3 +218,17 @@ fn app_control_round_trips_over_the_socket() {
     worker.join().unwrap();
     let _ = std::fs::remove_dir_all(&r.bus);
 }
+
+#[test]
+fn app_screenshot_reports_webviews_left_out_of_a_partial_picture() {
+    let r = screenshot_rig();
+    let whole = r.core.handle_request(&req("app_screenshot", json!({"window": "main"})));
+    assert_eq!(whole["ok"], true);
+    assert!(whole.get("skipped").is_none() && whole.get("warning").is_none(), "{whole}");
+    let partial = r.core.handle_request(&json!({"op": "app_screenshot", "window": "popout", "project": "partial"}));
+    assert_eq!(partial["ok"], true, "{partial}");
+    assert!(partial["skipped"][0].as_str().unwrap().contains("did not answer in time"));
+    assert!(partial["warning"].as_str().unwrap().contains("see skipped"));
+    assert_eq!(std::fs::read(partial["path"].as_str().unwrap()).unwrap(), vec![0x89, b'P', b'N', b'G']);
+    std::fs::remove_dir_all(r.bus).unwrap();
+}

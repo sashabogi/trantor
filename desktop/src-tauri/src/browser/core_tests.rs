@@ -97,12 +97,17 @@ impl Backend for Fake {
     fn history(&self, _: &str, _: &str) -> (bool, bool) {
         (true, false)
     }
-    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<Vec<u8>> {
+    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<crate::browser::app_snapshot_plan::AppShot> {
         self.log(format!("app_snapshot {window} {project}"));
-        if window == "popout" && project != "p" {
+        let png = vec![0x89, b'P', b'N', b'G'];
+        if window == "popout" && project != "p" && project != "partial" {
             return Err(BrowserError::new("window_not_open", format!("popout window is not open for project {project}")));
         }
-        Ok(vec![0x89, b'P', b'N', b'G'])
+        if project == "partial" {
+            let skipped = vec!["https://example.com/ at 40,80 900x600 (did not answer in time)".to_string()];
+            return Ok(crate::browser::app_snapshot_plan::AppShot { png, skipped, warning: Some("1 of 2 webviews left out of the picture; see skipped".into()) });
+        }
+        Ok(crate::browser::app_snapshot_plan::AppShot { png, skipped: vec![], warning: None })
     }
     fn app_window(&self, window: &str, project: &str, action: &str) -> BrowserResult<Value> {
         self.log(format!("app_window {window} {project} {action}"));

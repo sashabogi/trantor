@@ -566,7 +566,7 @@ impl Backend for MacBackend {
         .unwrap_or((false, false))
     }
 
-    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<Vec<u8>> {
+    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<super::app_snapshot_plan::AppShot> {
         let win = if window == "main" {
             self.app.get_window("main")
         } else {

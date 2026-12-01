@@ -39,7 +39,7 @@ fn window_of(req: &Value) -> BrowserResult<(String, String)> {
 pub fn capture(backend: &dyn Backend, bus: &Path, req: &Value) -> BrowserResult<Value> {
     let (window, project) = window_of(req)?;
     // No core state lock or browser control lease is needed to observe the app's own window.
-    let png = backend.app_snapshot(&window, &project)?;
+    let shot = backend.app_snapshot(&window, &project)?;
     let dir = bus.join("app-shots");
     let io_error = |e| BrowserError::new("write_failed", format!("cannot write app screenshot: {e}"));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(io_error)?;
@@ -53,11 +53,19 @@ pub fn capture(backend: &dyn Backend, bus: &Path, req: &Value) -> BrowserResult<
             Err(e) => return Err(io_error(e)),
         }
     };
-    if let Err(e) = file.write_all(&png) {
+    if let Err(e) = file.write_all(&shot.png) {
         let _ = std::fs::remove_file(&path);
         return Err(io_error(e));
     }
-    Ok(json!({ "path": path, "window": window }))
+    let mut out = json!({ "path": path, "window": window });
+    // #14604: a webview that never answered is left out of the picture, and the answer says which
+    if !shot.skipped.is_empty() {
+        out["skipped"] = json!(shot.skipped);
+    }
+    if let Some(warning) = shot.warning {
+        out["warning"] = json!(warning);
+    }
+    Ok(out)
 }
 
 /// #14584: the in-app control verbs — `app_window`, `app_navigate`, `app_click`, `app_read`.
@@ -108,7 +116,7 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
             let (window, project) = window_of(req)?;
             let selector = req.get("selector").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
             let max = req.get("max_chars").and_then(Value::as_u64).unwrap_or(20_000) as usize;
-            let raw = backend.app_eval(&window, &project, &scripts::app_read(selector.as_deref(), max), eval_timeout)?;
+            let raw = backend.app_eval(&window, &project, &scripts::app_read(selector, max), eval_timeout)?;
             let v = script_result(&raw)?;
             Ok(json!({ "screen": v["screen"], "text": v["text"] }))
         }

@@ -38,7 +38,7 @@ pub trait Backend: Send + Sync {
     fn run_script(&self, project: &str, page: &str, js: &str) -> BrowserResult<()>;
     fn history(&self, project: &str, page: &str) -> (bool, bool);
     fn snapshot(&self, project: &str, page: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>>;
-    fn app_snapshot(&self, _window: &str, _project: &str) -> BrowserResult<Vec<u8>> {
+    fn app_snapshot(&self, _window: &str, _project: &str) -> BrowserResult<super::app_snapshot_plan::AppShot> {
         Err(BrowserError::new("unsupported", "app snapshots are only available on macOS"))
     }
     /// #14584: fullscreens, unfullscreens or focuses the app's own window (main or a pop-out).
