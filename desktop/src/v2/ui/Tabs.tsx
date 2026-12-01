@@ -57,8 +57,6 @@ export type TabsProps<T extends string> = {
   stacked?: boolean;
   /** Stacked and crowded: inactive tabs shrink to a shared narrow width and hide line 2. */
   crowded?: boolean;
-  /** #14635: the width each tab squeezes down to (label ends in a clean ellipsis) before the strip scrolls. */
-  minTabWidth?: number;
 };
 
 const REST_MS = 400;
@@ -130,11 +128,6 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
     buttons.current[to]?.focus();
   };
   const tabbable = Math.max(p.tabs.findIndex(t => t.id === p.activeId), 0);
-  // #14635: a full strip scrolls; the active tab scrolls into view so its label is never the clipped edge.
-  useEffect(() => {
-    if (p.stacked) return;
-    buttons.current[tabbable]?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [tabbable, p.tabs.length, p.stacked]);
   return (
     <div className={`flex min-w-0 shrink-0 items-stretch gap-1.5 border-b border-[var(--v2-edge)] bg-[var(--v2-chrome)] ${p.barClassName ?? ""}`}>
       {p.lead && <div className="flex shrink-0 items-center">{p.lead}</div>}
@@ -142,11 +135,9 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
         {p.tabs.map((t, i) => {
           const on = t.id === p.activeId;
           if (p.stacked) return <StackedTab key={t.id} t={t} on={on} i={i} tabbable={tabbable} p={p} buttons={buttons} onKeyNav={key} />;
-          const style: CSSProperties = { minWidth: p.minTabWidth };
-          if (on) Object.assign(style, { background: p.pane, borderBottom: `1px solid ${p.pane}`, marginBottom: "-1px" });
           return (
-            <div key={t.id} className={`flex ${p.minTabWidth === undefined ? "shrink-0" : "shrink"} items-center rounded-t-md border-x border-t-2 ${on ? "border-x-[var(--v2-edge)] border-t-[var(--v2-accent)]" : "border-x-transparent border-t-transparent hover:bg-[var(--v2-raised)]"}`}
-              style={style}>
+            <div key={t.id} className={`flex shrink-0 items-center rounded-t-md border-x border-t-2 ${on ? "border-x-[var(--v2-edge)] border-t-[var(--v2-accent)]" : "border-x-transparent border-t-transparent hover:bg-[var(--v2-raised)]"}`}
+              style={on ? { background: p.pane, borderBottom: `1px solid ${p.pane}`, marginBottom: "-1px" } : undefined}>
               <button type="button" role="tab" id={t.buttonId} aria-selected={on} aria-controls={t.controls} aria-label={t.ariaLabel} title={t.title}
                 tabIndex={i === tabbable ? 0 : -1} ref={el => { buttons.current[i] = el; }}
                 onClick={() => p.onSelect(t.id)} onKeyDown={e => key(e, i)}

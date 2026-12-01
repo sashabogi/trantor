@@ -43,10 +43,8 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
   card: Card | undefined; project: string; compact: boolean;
   branch: ReturnType<typeof useBranch>; openInCode: () => void;
 }) {
-  // #14635: this cluster carries a high shrink priority, so the card tab collapses (title, then branch)
-  // before the document tabs in the same row start squeezing their labels.
   return (
-    <div className="flex min-w-0 shrink-[6] items-center justify-end gap-2">
+    <div className="flex min-w-0 items-center justify-end gap-2">
       {card && (
         <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
           className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 py-[3px] text-v2-small text-[var(--v2-muted)] hover:text-[var(--v2-text)] hover:border-[var(--v2-faint)]">
