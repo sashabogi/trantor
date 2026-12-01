@@ -38,6 +38,9 @@ pub trait Backend: Send + Sync {
     fn run_script(&self, project: &str, page: &str, js: &str) -> BrowserResult<()>;
     fn history(&self, project: &str, page: &str) -> (bool, bool);
     fn snapshot(&self, project: &str, page: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>>;
+    fn app_snapshot(&self, _window: &str, _project: &str) -> BrowserResult<Vec<u8>> {
+        Err(BrowserError::new("unsupported", "app snapshots are only available on macOS"))
+    }
     /// Moves every page of the project into its own window.
     fn pop_out(&self, project: &str, frame: Option<Rect>) -> BrowserResult<()>;
     /// Returns the popped-out window's frame so the core can remember it.
@@ -1181,6 +1184,9 @@ impl BrowserCore {
 
     fn run_op(self: &Arc<Self>, req: &Value) -> BrowserResult<Value> {
         let s = |k: &str| req.get(k).and_then(Value::as_str).map(str::to_string);
+        if s("op").as_deref() == Some("app_screenshot") {
+            return super::app_screenshot::capture(self.backend.as_ref(), &self.bus_dir, req);
+        }
         let project = s("project").filter(|p| !p.is_empty()).ok_or_else(|| BrowserError::new("bad_request", "project is required"))?;
         let op = s("op").ok_or_else(|| BrowserError::new("bad_request", "op is required"))?;
         let session = s("session").unwrap_or_else(|| "unknown".into());

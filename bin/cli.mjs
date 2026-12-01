@@ -301,7 +301,7 @@ switch (cmd) {
   trantor restore     after a reboot, reopen only the orchestrators you opted in: restore [--dry-run] · restore enable|disable <project>
   trantor ui          open the live dashboard (board + flow views)
   trantor pair        pair a phone: mint a trantor://enroll link for the companion app — [--role owner] [--sim] [--json]
-  trantor app         the DESKTOP app: status | install | update — pulls the latest DMG from GitHub Releases
+  trantor app         the DESKTOP app: status | install | update | screenshot — install releases or capture the app window
   trantor catchup     "where are we?" — the continuous board + git, with a synthesized brief
   trantor agents      what this session's sub-agents did (task · returned? · files written · survived on disk) — [<sessionId>] [--json]
   trantor gate go|nogo <id>   decide a conflicting file edit

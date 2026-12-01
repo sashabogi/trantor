@@ -2,6 +2,9 @@
 
 pub mod commands;
 mod core;
+mod app_screenshot;
+#[cfg(target_os = "macos")]
+mod app_snapshot_macos;
 mod device;
 mod hosts;
 mod scripts;

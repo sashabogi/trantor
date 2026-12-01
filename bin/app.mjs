@@ -14,19 +14,27 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cleanLaunchEnv } from "../lib/launch-env.mjs";
 import { newestDmgRelease } from "../lib/app-release.mjs";
+import { appScreenshot, parseScreenshotArgs } from "../lib/app-screenshot.mjs";
 
 const REPO = "sashabogi/trantor";
 const APP = "/Applications/Trantor.app";
 const ARCH_TAG = process.arch === "arm64" ? "aarch64" : "x64";
 const cmd = process.argv[2] || "status";
 
+if (cmd === "screenshot") {
+  try { console.log((await appScreenshot(parseScreenshotArgs(process.argv.slice(3)))).path); }
+  catch (error) { console.error(`trantor app: ${error.message}`); process.exit(1); }
+  process.exit(0);
+}
+
 if (process.platform !== "darwin") { console.error("trantor app: the desktop app is macOS-only for now"); process.exit(1); }
 if (!["status", "install", "update"].includes(cmd)) {
   console.error([
-    "usage: trantor app [status|install|update]",
+    "usage: trantor app [status|install|update|screenshot]",
     "  status   installed version vs latest release (default)",
     "  install  download the latest release DMG and install to /Applications",
     "  update   same as install, then relaunch the app from a clean env",
+    "  screenshot [--window main|popout] [--project name] [--out file.png]",
   ].join("\n"));
   process.exit(1);
 }

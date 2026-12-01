@@ -18,6 +18,7 @@ import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
 import { markDoing, hollowVerdict, blastRadius, blastLine } from "./hooks/lib/hollow-move.mjs";
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
+import { appScreenshotTool } from "./lib/app-screenshot.mjs";
 import { readFile } from "node:fs/promises";
 
 import { dep } from "./lib/dep.mjs";
@@ -154,6 +155,9 @@ server.tool("browser_scroll", "Scroll the page vertically by dy pixels.",
 server.tool("browser_screenshot", "Capture a PNG of the page or element ref; returns the image and its saved path.",
   { ...browserPage, ref: z.string().min(1).optional() },
   ({ ref, ...args }, extra) => browserCall("screenshot", { ...args, element: ref }, extra));
+server.tool("app_screenshot", "Capture the desktop app's main window or a project's pop-out as a PNG. No Screen Recording permission needed.",
+  { window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
+  args => appScreenshotTool(args));
 server.tool("browser_resize", "Emulate a device or set width and height in pixels. Omit both to reset.",
   { ...browserPage, device: z.enum(["iPhone 15", "iPhone SE", "Pixel 8", "iPad", "Laptop", "Desktop"]).optional(),
     w: z.number().positive().optional(), h: z.number().positive().optional() },

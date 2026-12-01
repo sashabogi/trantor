@@ -533,6 +533,15 @@ impl Backend for MacBackend {
         .unwrap_or((false, false))
     }
 
+    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<Vec<u8>> {
+        let win = if window == "main" {
+            self.app.get_window("main")
+        } else {
+            lock(&self.projects).get(project).and_then(|p| p.popout.clone())
+        }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
+        super::app_snapshot_macos::snapshot(&self.app, win)
+    }
+
     fn snapshot(&self, project: &str, page: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>> {
         let (tx, rx) = channel();
         self.webview(project, page)?
@@ -746,7 +755,7 @@ impl Backend for MacBackend {
 }
 
 /// NSImage -> TIFF -> bitmap rep -> PNG bytes.
-fn png_of(img: &NSImage) -> Option<Vec<u8>> {
+pub(super) fn png_of(img: &NSImage) -> Option<Vec<u8>> {
     let tiff = img.TIFFRepresentation()?;
     let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
     let props = NSDictionary::new();

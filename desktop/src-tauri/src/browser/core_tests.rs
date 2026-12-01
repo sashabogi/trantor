@@ -95,6 +95,13 @@ impl Backend for Fake {
     fn history(&self, _: &str, _: &str) -> (bool, bool) {
         (true, false)
     }
+    fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<Vec<u8>> {
+        self.log(format!("app_snapshot {window} {project}"));
+        if window == "popout" && project != "p" {
+            return Err(BrowserError::new("window_not_open", format!("popout window is not open for project {project}")));
+        }
+        Ok(vec![0x89, b'P', b'N', b'G'])
+    }
     fn snapshot(&self, _: &str, _: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>> {
         self.log(format!("snapshot clip={}", clip.is_some()));
         Ok(vec![0x89, b'P', b'N', b'G'])
@@ -1385,3 +1392,6 @@ fn the_macos_backend_never_holds_a_lock_in_an_if_let_scrutinee() {
     }).collect();
     assert!(bad.is_empty(), "a lock guard held across an if-let/while-let block: {bad:?}");
 }
+
+#[path = "app_screenshot_tests.rs"]
+mod app_screenshot_tests;
