@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../shared/api/client";
 import { FilesColumn } from "../screens/Workspace/FilesColumn";
-import { FILES_OPEN_KEY, useFilesColumn } from "../screens/Workspace/chatColumnState";
 import { Sidebar } from "../screens/Code/Sidebar";
 import { ExplorerTree } from "./ExplorerTree";
 
@@ -218,12 +217,10 @@ describe("behaviour", () => {
 
 describe("both screens use it", () => {
   it("the Workspace Files column renders the new tree", async () => {
-    localStorage.setItem(FILES_OPEN_KEY, "true");
     localStorage.setItem("trantor.v2.scm.view", "files");
-    const ref = { current: null };
+    const frame = { placement: "open" as const, width: 240, min: 180, max: 400, onLive: () => {}, onCommit: () => {}, onReset: () => {}, onExpand: () => {} };
     function Column() {
-      const col = useFilesColumn();
-      return <FilesColumn col={col} workspace={ref} project="trantor" scope={null} scopeName="project checkout" seats={[]}
+      return <FilesColumn frame={frame} project="trantor" scope={null} scopeName="project checkout" seats={[]}
         onPickScope={() => undefined}
         onOpenFile={() => undefined} onOpenChange={() => undefined} onOpenCommit={() => undefined} />;
     }

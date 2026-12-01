@@ -183,15 +183,15 @@ describe("controls", () => {
 });
 
 describe("resizing and persistence", () => {
-  it("uses arrow keys and clamps between 120px and 70% of the column", async () => {
+  it("uses arrow keys and clamps between 120px and the height that leaves the editor 240px (#14618)", async () => {
     // SAFETY: the panel's column clamp reads only the rectangle's height.
     vi.spyOn(host, "getBoundingClientRect").mockReturnValue({ height: 1000 } as DOMRect);
     await mountPanel();
     await arrow("ArrowUp");
-    expect(handle()?.getAttribute("aria-valuenow")).toBe("256");
-    expect(localStorage.getItem(HEIGHT_KEY)).toBe("256");
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("236");
+    expect(localStorage.getItem(HEIGHT_KEY)).toBe("236");
     for (let i = 0; i < 40; i++) await arrow("ArrowUp");
-    expect(handle()?.getAttribute("aria-valuenow")).toBe("700");
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("754");
     for (let i = 0; i < 60; i++) await arrow("ArrowDown");
     expect(handle()?.getAttribute("aria-valuenow")).toBe("120");
   });
@@ -204,15 +204,15 @@ describe("resizing and persistence", () => {
     await pointer("pointerdown", 500, handle() as HTMLElement);
     await pointer("pointermove", 400, window);
     await pointer("pointerup", 400, window);
-    expect(handle()?.getAttribute("aria-valuenow")).toBe("340");
-    expect(localStorage.getItem(HEIGHT_KEY)).toBe("340");
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("320");
+    expect(localStorage.getItem(HEIGHT_KEY)).toBe("320");
     await click(tab("Output"));
     await click(byLabel("Close bottom panel"));
     await remountPanel();
     expect(panel()).toBeNull();
     // #14512: the chord opens it again; the open button is gone with the closed strip.
     await ctrlBacktick();
-    expect(handle()?.getAttribute("aria-valuenow")).toBe("340");
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("320");
     expect(tab("Output")?.getAttribute("aria-selected")).toBe("true");
   });
 });

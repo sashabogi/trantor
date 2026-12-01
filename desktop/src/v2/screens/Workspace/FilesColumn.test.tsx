@@ -13,7 +13,8 @@ import { takeOpenIntent } from "../../shell/openIntent";
 import { getPanelSlot, togglePanel } from "../../shell/panelSlots";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { OPEN_KEY, FILES_OPEN_KEY, FILES_WIDTH_KEY } from "./chatColumnState";
+import { OPEN_KEY, FILES_OPEN_KEY } from "./chatColumnState";
+import { LEGACY_KEYS, sizeKey } from "./layoutState";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -131,38 +132,60 @@ describe("collapse and persistence", () => {
 });
 
 describe("resizing", () => {
-  beforeEach(() => { localStorage.setItem(FILES_OPEN_KEY, "true"); });
+  // #14618: a 1024px window with chat open at 340 leaves files 1000 - 360 - 340 = 300 at most.
+  beforeEach(() => { localStorage.setItem(FILES_OPEN_KEY, "true"); vi.stubGlobal("innerWidth", 1024); });
 
-  it("is a vertical separator on the right edge with min 180 and 40% max", async () => {
+  it("is a vertical separator on the right edge with min 180 and the max the other panes leave", async () => {
     await mountScreen();
     expect(handle()?.getAttribute("aria-orientation")).toBe("vertical");
     expect(handle()?.getAttribute("aria-valuemin")).toBe("180");
-    expect(Number(handle()?.getAttribute("aria-valuemax"))).toBe(Math.floor(window.innerWidth * 0.4));
-    expect(widthNow()).toBe(260);
+    expect(handle()?.getAttribute("aria-valuemax")).toBe("300");
+    expect(widthNow()).toBe(240);
   });
 
-  it("dragging right widens it and the width persists", async () => {
+  it("dragging right widens it and the width persists per project and layout", async () => {
     await mountScreen();
     const h = handle();
     if (!h) throw new Error("no handle");
     await pointer("pointerdown", 300, h);
-    await pointer("pointermove", 360, window);
-    await pointer("pointerup", 360, window);
-    expect(widthNow()).toBe(320);
-    expect(localStorage.getItem(FILES_WIDTH_KEY)).toBe("320");
+    await pointer("pointermove", 340, window);
+    await pointer("pointerup", 340, window);
+    expect(widthNow()).toBe(280);
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "left"))).toBe("280");
   });
 
   it("arrow keys move it 16px, double-click resets, and the clamps hold", async () => {
     await mountScreen();
     await key("ArrowRight");
-    expect(widthNow()).toBe(276);
+    expect(widthNow()).toBe(256);
     await key("ArrowLeft");
     await key("ArrowLeft");
-    expect(widthNow()).toBe(244);
+    expect(widthNow()).toBe(224);
     await act(async () => { handle()?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
-    expect(widthNow()).toBe(260);
+    expect(widthNow()).toBe(240);
     for (let i = 0; i < 20; i++) await key("ArrowLeft");
     expect(widthNow()).toBe(180);
+  });
+
+  it("Developer mode keeps its own width, seeded once from the old global key", async () => {
+    localStorage.setItem(LEGACY_KEYS.left, "260");
+    localStorage.setItem(sizeKey("orchestrator", "trantor", "left"), "200");
+    localStorage.setItem(MODE_KEY, "developer");
+    await mountScreen();
+    expect(widthNow()).toBe(260);
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "left"))).toBe("260");
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "left"))).toBe("200");
+  });
+
+  it("opens as a drawer from the rail when the window is below the sum of the minima", async () => {
+    vi.stubGlobal("innerWidth", 800);
+    await mountScreen();
+    expect(column()).toBeNull();
+    await click(byLabel("Open files"));
+    const drawer = host.querySelector<HTMLElement>('aside[aria-label="Source control drawer"]');
+    expect(drawer?.style.width).toBe("240px");
+    expect(drawer?.querySelector('[data-testid="scm-sidebar"]')).not.toBeNull();
+    expect(localStorage.getItem(FILES_OPEN_KEY)).toBe("true");
   });
 });
 

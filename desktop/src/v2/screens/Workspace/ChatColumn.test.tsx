@@ -9,7 +9,9 @@ import { HubClient } from "../../../shared/api/client";
 import { WorkspaceScreen } from "./index";
 import { RightPanel } from "./RightPanel";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { OPEN_KEY, WIDTH_KEY } from "./chatColumnState";
+import { OPEN_KEY } from "./chatColumnState";
+import { LEGACY_KEYS, sizeKey } from "./layoutState";
+import { getCommands } from "../../shell/commands";
 import { takeOpenIntent } from "../../shell/openIntent";
 import { getPanelSlot, togglePanel } from "../../shell/panelSlots";
 import type { SeatView } from "./seatModel";
@@ -62,6 +64,7 @@ const pointer = (type: string, clientX: number, target: EventTarget) => act(asyn
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX }));
 });
 const key = (k: string) => act(async () => { handle()?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+const resize = (width: number) => act(async () => { vi.stubGlobal("innerWidth", width); window.dispatchEvent(new Event("resize")); });
 const drag = async (from: number, to: number) => {
   const h = handle();
   if (!h) throw new Error("no resize handle");
@@ -71,47 +74,117 @@ const drag = async (from: number, to: number) => {
 };
 
 describe("resizing", () => {
+  // #14618: a 1024px window in Orchestrator mode: files are a 40px rail, so chat may take 1000 - 360 - 40 = 600.
+  beforeEach(() => { vi.stubGlobal("innerWidth", 1024); });
+
   it("is a focusable vertical separator with its range", async () => {
     await mountScreen();
     const h = handle();
     expect(h?.getAttribute("aria-orientation")).toBe("vertical");
     expect(h?.tabIndex).toBe(0);
-    expect(widthNow()).toBe(400);
+    expect(widthNow()).toBe(340);
     expect(h?.getAttribute("aria-valuemin")).toBe("320");
-    expect(Number(h?.getAttribute("aria-valuemax"))).toBe(Math.floor(window.innerWidth * 0.6));
+    expect(h?.getAttribute("aria-valuemax")).toBe("600");
   });
 
-  it("dragging left widens it and the width persists", async () => {
+  it("dragging left widens it and the width persists for this project and layout", async () => {
     await mountScreen();
     await drag(600, 500);
-    expect(widthNow()).toBe(500);
-    expect(column()?.style.width).toBe("500px");
-    expect(localStorage.getItem(WIDTH_KEY)).toBe("500");
+    expect(widthNow()).toBe(440);
+    expect(column()?.style.width).toBe("440px");
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "chat"))).toBe("440");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "chat"))).toBeNull();
   });
 
   it("arrow keys move it 16px and double-click resets", async () => {
     await mountScreen();
     await key("ArrowLeft");
-    expect(widthNow()).toBe(416);
+    expect(widthNow()).toBe(356);
     await key("ArrowRight");
     await key("ArrowRight");
-    expect(widthNow()).toBe(384);
+    expect(widthNow()).toBe(324);
     await act(async () => { handle()?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
-    expect(widthNow()).toBe(400);
+    expect(widthNow()).toBe(340);
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "chat"))).toBe("340");
   });
 
-  it("clamps to the minimum and to 60% of the workspace", async () => {
+  it("clamps to the minimum and to the room the centre's 360px leaves", async () => {
     await mountScreen();
     await drag(100, 900);
     expect(widthNow()).toBe(320);
     await drag(900, 0);
-    expect(widthNow()).toBe(Math.floor(window.innerWidth * 0.6));
+    expect(widthNow()).toBe(600);
   });
 
   it("reads the saved width on mount", async () => {
-    localStorage.setItem(WIDTH_KEY, "470");
+    localStorage.setItem(sizeKey("orchestrator", "trantor", "chat"), "470");
     await mountScreen();
     expect(widthNow()).toBe(470);
+  });
+
+  it("a smaller window clamps the width without overwriting the saved one, and a bigger one restores it", async () => {
+    localStorage.setItem(sizeKey("orchestrator", "trantor", "chat"), "560");
+    await mountScreen();
+    expect(widthNow()).toBe(560);
+    await resize(900);
+    expect(widthNow()).toBe(476);
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "chat"))).toBe("560");
+    await resize(1024);
+    expect(widthNow()).toBe(560);
+  });
+
+  it("Reset layout in the command palette puts this project and layout back to the defaults", async () => {
+    localStorage.setItem(sizeKey("orchestrator", "trantor", "chat"), "520");
+    localStorage.setItem(sizeKey("developer", "trantor", "chat"), "500");
+    await mountScreen();
+    expect(widthNow()).toBe(520);
+    const reset = getCommands().find(c => c.id === "view.resetLayout");
+    expect(reset?.title).toBe("Reset layout");
+    await act(async () => { reset?.run(); });
+    expect(widthNow()).toBe(340);
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "chat"))).toBe("340");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "chat"))).toBe("500");
+  });
+
+  it("migrates the old global width once and never over a saved per-project one", async () => {
+    localStorage.setItem(LEGACY_KEYS.chat, "470");
+    await mountScreen();
+    expect(widthNow()).toBe(470);
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "chat"))).toBe("470");
+  });
+});
+
+describe("narrow windows (#14618)", () => {
+  // 860px workspace: under 180 + 360 + 320 + 24 = 884, so both side columns become drawers.
+  beforeEach(() => { vi.stubGlobal("innerWidth", 860); });
+  const drawer = () => host.querySelector<HTMLElement>('aside[aria-label="Chat drawer"]');
+
+  it("docks chat as a rail and opens it as an overlay drawer from the rail and the top-bar toggle", async () => {
+    await mountScreen();
+    expect(column()).toBeNull();
+    expect(host.querySelector('aside[aria-label="Chat rail"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Files rail"]')).not.toBeNull();
+    expect(getPanelSlot("right")?.open).toBe(false);
+    await click(byLabel("Open chat"));
+    expect(drawer()).not.toBeNull();
+    expect(drawer()?.className).toContain("absolute");
+    expect(drawer()?.style.width).toBe("340px");
+    expect(getPanelSlot("right")?.open).toBe(true);
+    await act(async () => { togglePanel("right"); });
+    expect(drawer()).toBeNull();
+    expect(localStorage.getItem(OPEN_KEY)).toBeNull();
+  });
+
+  it("Esc closes the drawer, and a roomy window restores the docked column", async () => {
+    await mountScreen();
+    await click(byLabel("Open chat"));
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(drawer()).toBeNull();
+    await click(byLabel("Open chat"));
+    await resize(1024);
+    expect(drawer()).toBeNull();
+    expect(column()).not.toBeNull();
+    expect(widthNow()).toBe(340);
   });
 });
 
@@ -149,7 +222,7 @@ describe("collapsing", () => {
     expect(localStorage.getItem(OPEN_KEY)).toBe("false");
     expect(getPanelSlot("right")?.open).toBe(false);
     await click(byLabel("Open chat"));
-    expect(widthNow()).toBe(480);
+    expect(widthNow()).toBe(420);
     expect(localStorage.getItem(OPEN_KEY)).toBe("true");
   });
 

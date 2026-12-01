@@ -16,6 +16,7 @@ import { ChatLinks } from "../../chat/LinkContext";
 import { ChatColumn } from "./ChatColumn";
 import { useChatColumn, useFilesColumn } from "./chatColumnState";
 import { FilesColumn } from "./FilesColumn";
+import { useWorkspaceColumns } from "./layoutState";
 import { setOpenIntent } from "../../shell/openIntent";
 import { usePanelSlot } from "../../shell/panelSlots";
 import { usePanes } from "./panes";
@@ -78,11 +79,11 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
   const [browserMax, setBrowserMax] = useState(false);
   const messageRef = useRef<HTMLInputElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const chatCol = useChatColumn();
-  const filesCol = useFilesColumn();
+  // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
+  const { files: filesCol, chat: chatCol } = useWorkspaceColumns(project, workspaceRef, useFilesColumn(), useChatColumn());
   // #14512: the top-bar cluster drives these columns; the old chevron and X controls are gone.
-  usePanelSlot("left", { open: filesCol.open, toggle: () => filesCol.setOpen(!filesCol.open) });
-  usePanelSlot("right", { open: chatCol.open, toggle: () => chatCol.setOpen(!chatCol.open) });
+  usePanelSlot("left", { open: filesCol.shown, toggle: () => filesCol.show(!filesCol.shown) });
+  usePanelSlot("right", { open: chatCol.shown, toggle: () => chatCol.show(!chatCol.shown) });
   const mayDo = useMayDo(project);
   const crew = useCrew(project, data.refresh);
 
@@ -138,7 +139,7 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
     if (isWorktreeScope(review.scope)) {
       if (!seats.some(s => s.isOrchestrator)) return;
       setBrowserMax(false);
-      chatCol.setOpen(true);
+      chatCol.show(true);
       setReviewDraft({ project, text: `About ${review.name}'s worktree (${review.files} files): ` });
     } else {
       const seat = seats.find(s => s.agent === review.scope);
@@ -205,8 +206,8 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
-    <div ref={workspaceRef} className="flex min-h-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]">
-      {!browserFull && <FilesColumn col={filesCol} workspace={workspaceRef} project={project} scope={scope}
+    <div ref={workspaceRef} className="relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]">
+      {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
         scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
@@ -220,9 +221,9 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
         )}
         {body}
       </div>
-      {!browserFull && <ChatColumn col={chatCol} workspace={workspaceRef}>
+      {!browserFull && <ChatColumn frame={chatCol.frame}>
         <RightPanel reviewDraft={reviewDraft} project={project} seat={selected?.isHelper || selected?.agentInfo ? undefined : selected} orchestrator={seats.find(s => s.isOrchestrator)}
-          changed={diff.diff?.files.length ?? 0} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.setOpen(false)} />
+          changed={diff.diff?.files.length ?? 0} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
       </ChatColumn>}
     </div>
     </ChatLinks>

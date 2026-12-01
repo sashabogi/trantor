@@ -1,15 +1,15 @@
 // Bottom panel state: mode-aware defaults and per-user choices remembered across app restarts (#14071).
 import { useCallback, useState } from "react";
 import type { Mode } from "../../shell/shellMode";
+import { DEFAULT_SIZES, MINIMA, allocateBottom } from "../layoutAllocator";
 
 export type BottomPanelTab = "terminal" | "output" | "problems";
 export const OPEN_KEY = "trantor.v2.bottomPanel.open";
 export const HEIGHT_KEY = "trantor.v2.bottomPanel.height";
 export const ACTIVE_TAB_KEY = "trantor.v2.bottomPanel.activeTab";
 export const MAXIMISED_KEY = "trantor.v2.bottomPanel.maximised";
-export const MIN_HEIGHT = 120;
-const DEFAULT_HEIGHT = 240;
-const MAX_FRACTION = 0.7;
+export const MIN_HEIGHT = MINIMA.bottom;
+const DEFAULT_HEIGHT = DEFAULT_SIZES.bottom;
 
 export const BOTTOM_PANEL_EVENT = "v2-bottom-panel";
 export type BottomPanelAction = "toggle" | "show-terminal";
@@ -18,9 +18,9 @@ export function sendBottomPanel(action: BottomPanelAction) {
   window.dispatchEvent(new CustomEvent<BottomPanelAction>(BOTTOM_PANEL_EVENT, { detail: action }));
 }
 
-export const maxHeight = (column: number): number => Math.max(MIN_HEIGHT, Math.floor(column * MAX_FRACTION));
-export const clampHeight = (height: number, column: number): number =>
-  Math.min(maxHeight(column), Math.max(MIN_HEIGHT, Math.round(height)));
+// #14618: the shared allocator bounds the editor|bottom divider, leaving the editor its 240px.
+export const maxHeight = (column: number): number => allocateBottom(column, MIN_HEIGHT).max;
+export const clampHeight = (height: number, column: number): number => allocateBottom(column, height).height;
 
 function write(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage blocked: the choice lasts the session */ }

@@ -405,7 +405,9 @@ describe("middle column (#14351)", () => {
     });
     await mountScreen(fakeClient([], [HOLD]));
     const group = host.querySelector('[role="group"][aria-label="Seat views"]')!;
-    const observer = observers.find(o => o.element?.contains(group));
+    // #14618: the workspace observes its own width too; the seat bar's observer is the innermost one.
+    const around = observers.filter(o => o.element?.contains(group));
+    const observer = around.find(o => around.every(m => m === o || !o.element?.contains(m.element ?? null)));
     expect(observer).toBeDefined();
     await act(async () => {
       // SAFETY: SeatBar reads only contentRect.width; this observer fixture supplies that field.

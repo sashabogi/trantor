@@ -65,5 +65,9 @@ export function useShellMode(): Mode {
   return useSyncExternalStore(subscribe, readMode);
 }
 
+/** #14618: the layout whose column sizes a mode uses; Mixed would share Orchestrator's regions. */
+export type LayoutName = "orchestrator" | "developer";
+export const layoutOf = (m: Mode): LayoutName => (m === "developer" ? "developer" : "orchestrator");
+
 /** The lens a project opens on right now, for click handlers outside the shell. */
 export const landingLens = (): LensScreen => MODE_CONFIG[readMode()].landing;
