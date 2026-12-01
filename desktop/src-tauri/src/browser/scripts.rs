@@ -185,6 +185,11 @@ return JSON.stringify({ok:true,name:nameOf(el)});
     wrap(target, body)
 }
 
+/// Input events for the app's own webview, shared verbatim with the DOM tests.
+pub fn app_input(args: &Value) -> String {
+    wrap(args, include_str!("app_input.js"))
+}
+
 /// #14584: reads the app's own UI (not a page): the visible text of the window, or of one element
 /// by selector, plus the screen the shell is showing.
 pub fn app_read(selector: Option<&str>, max_chars: usize) -> String {

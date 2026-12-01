@@ -446,6 +446,17 @@ trantor setup | doctor | connect | profile | provider | models
   built without macOS Screen Recording permission. Agents get the same as the `app_screenshot`
   tool. The pop-out window is picked by project (default: the caller's).
 
+- **`trantor app click <name> [--selector css]`** — click the app's own UI by name, or
+  use `click --selector css` for an exact target. `app read [--selector css]` reads its text.
+  `app type <text> [--selector css]` replaces the focused input or textarea's value (including
+  empty text), firing input and change events so React state updates. A missing selector errors
+  without touching another element. `app key <chord>` dispatches keydown and keyup to the focused
+  element; for example `app key "Mod+N"`, `app type "src/hello.ts"`, then `app key Enter`.
+  `Esc` aliases Escape; Mod is Command on macOS and Control elsewhere. Ctrl, Meta, Alt and Shift
+  modifiers are also supported. These commands accept `--window main|popout` and `--project name`.
+  They use the app socket and DOM events; they do not synthesize OS keyboard events or browser
+  default actions such as Tab focus traversal.
+
 - **herdr signing** — herdr ships ad-hoc signed, so each herdr update used to orphan its Screen
   Recording toggle while it still showed on. `trantor herdr install` and `trantor open` re-sign an
   ad-hoc herdr with your Developer ID under the fixed identifier `com.trantor.herdr`, so the grant

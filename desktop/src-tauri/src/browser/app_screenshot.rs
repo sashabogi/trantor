@@ -112,6 +112,20 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
             };
             Ok(json!({ "name": v["name"] }))
         }
+        "app_type" | "app_key" => {
+            let (window, project) = window_of(req)?;
+            let field = if op == "app_type" { "text" } else { "chord" };
+            let value = req.get(field).and_then(Value::as_str)
+                .ok_or_else(|| BrowserError::new("bad_request", format!("{field} must be a string")))?;
+            if let Some(selector) = req.get("selector") {
+                if !selector.is_string() || selector.as_str().unwrap_or("").trim().is_empty() {
+                    return Err(BrowserError::new("bad_request", "selector must be a nonempty string"));
+                }
+            }
+            let args = json!({ "op": op, "value": value, "selector": req.get("selector") });
+            let raw = backend.app_eval(&window, &project, &scripts::app_input(&args), eval_timeout)?;
+            script_result(&raw)
+        }
         "app_read" => {
             let (window, project) = window_of(req)?;
             let selector = req.get("selector").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());

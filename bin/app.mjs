@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { cleanLaunchEnv } from "../lib/launch-env.mjs";
 import { newestDmgRelease } from "../lib/app-release.mjs";
 import {
-  appClick, appNavigate, appRead, appScreenshot, appWindow,
-  parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
+  appType, appKey, appClick, appNavigate, appRead, appScreenshot, appWindow,
+  parseTypeArgs, parseKeyArgs, parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
 } from "../lib/app-screenshot.mjs";
 
 const REPO = "sashabogi/trantor";
@@ -32,7 +32,7 @@ if (cmd === "screenshot") {
 
 // #14584: agents drive the app's own UI over the same socket as app_screenshot — no macOS
 // permissions, and an explicit error when the app is not running.
-if (["window", "navigate", "click", "read"].includes(cmd)) {
+if (["window", "navigate", "click", "read", "type", "key"].includes(cmd)) {
   try { console.log(await appControl(cmd, process.argv.slice(3))); }
   catch (error) { console.error(`trantor app: ${error.message}`); process.exit(1); }
   process.exit(0);
@@ -55,6 +55,14 @@ async function appControl(verb, argv) {
     const result = await appClick({ name, selector, window, project });
     return `clicked ${JSON.stringify(result.name ?? name ?? selector)}`;
   }
+  if (verb === "type") {
+    await appType(parseTypeArgs(argv));
+    return "typed into the app";
+  }
+  if (verb === "key") {
+    await appKey(parseKeyArgs(argv));
+    return "sent key to the app";
+  }
   const options = parseReadArgs(argv);
   const result = await appRead(options);
   return (result.text ?? "").replace(/\n+$/, "");
@@ -63,7 +71,7 @@ async function appControl(verb, argv) {
 if (process.platform !== "darwin") { console.error("trantor app: the desktop app is macOS-only for now"); process.exit(1); }
 if (!["status", "install", "update"].includes(cmd)) {
   console.error([
-    "usage: trantor app [status|install|update|screenshot|window|navigate|click|read]",
+    "usage: trantor app [status|install|update|screenshot|window|navigate|click|read|type|key]",
     "  status    installed version vs latest release (default)",
     "  install   download the latest release DMG and install to /Applications",
     "  update    same as install, then relaunch the app from a clean env",
@@ -71,6 +79,8 @@ if (!["status", "install", "update"].includes(cmd)) {
     "  window <fullscreen|unfullscreen|focus> [--window main|popout] [--project name]",
     "  navigate <screen> [--project name]",
     "  click <name> [--selector css] [--window main|popout] [--project name]",
+    "  type <text> [--selector css] [--window main|popout] [--project name]",
+    "  key <chord> [--window main|popout] [--project name]",
     "  read [--selector css] [--window main|popout] [--project name]",
   ].join("\n"));
   process.exit(1);
