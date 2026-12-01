@@ -1,7 +1,7 @@
 // The document preview's markdown (#14631): the chat parser's blocks plus two document-only
-// powers — inline images, and raw HTML blocks rebuilt as React elements from an allowlist.
-// Nothing raw reaches the DOM: script/style bodies vanish, on* handlers, style, id and class
-// never pass the attr allowlist, and a URL must be http(s) (an image may be a base64 data: URL).
+// powers — inline images, and raw HTML blocks. The platform parser (DOMParser) shapes the tree,
+// an allowlist walk rebuilds it as React elements (never dangerouslySetInnerHTML), and attrs pass
+// a small contract with http(s)-only URLs — script bodies never reach the DOM.
 import { createElement, type MouseEvent, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { parseBlocks, type Block, type ListItem } from "../../../features/chat/MarkdownText";
@@ -134,180 +134,89 @@ function renderDocInline(nodes: DocInline[]): ReactNode {
 const inlineText = (s: string): ReactNode => renderDocInline(docInline(s));
 
 // ---- html blocks ----------------------------------------------------------------
-type HtmlTag = { name: string; closing: boolean; selfClosing: boolean; attrs: Record<string, string> };
-type HtmlItem = { kind: "tag"; tag: HtmlTag } | { kind: "text"; s: string };
-
 // These lose their content too: script/style bodies are code, the rest can trick a layout.
 const DROPPED_WITH_CONTENT = new Set(["script", "style", "iframe", "object", "embed", "noscript", "template"]);
 const ALLOWED_TAGS = new Set(["a", "b", "blockquote", "br", "center", "code", "dd", "details", "div", "dl", "dt",
   "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "mark", "ol", "p",
   "pre", "s", "small", "span", "strong", "sub", "sup", "summary", "table", "tbody", "td", "tfoot", "th", "thead",
   "tr", "u", "ul"]);
-const VOID_TAGS = new Set(["br", "hr", "img"]);
 
-/** The element props a sanitized tag may carry: the attribute allowlist as an owner contract. */
-type SafeProps = {
-  key?: number; align?: string; alt?: string; title?: string; width?: string; height?: string;
-  dir?: string; lang?: string; colspan?: string; rowspan?: string; href?: string; src?: string;
+// The attr contract: only these are read off a parsed element, so on*, style, class and id can
+// never ride along; href/src must additionally pass the scheme check.
+const ALLOWED_ATTRS = ["align", "alt", "colspan", "dir", "height", "href", "lang", "rowspan", "src", "title", "width"] as const;
+type SafeProps = Partial<Record<(typeof ALLOWED_ATTRS)[number], string>> & {
+  key?: number;
   onClick?: (e: MouseEvent) => void;
 };
 
-const ATTR_NAME_RE = /^[a-zA-Z-]+/;
+const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
 
-/** Parses the tag starting at `<`; null when malformed, so the `<` renders as text instead. */
-function scanTag(text: string, at: number): { tag: HtmlTag; end: number } | null {
-  let i = at + 1;
-  let closing = false;
-  if (text[i] === "/") { closing = true; i++; }
-  const name = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(text.slice(i))?.[0];
-  if (!name) return null;
-  i += name.length;
-  const attrs: Record<string, string> = {};
-  let selfClosing = false;
-  let closed = false;
-  while (i < text.length) {
-    while (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r") i++;
-    if (text[i] === ">") { closed = true; i++; break; }
-    if (text[i] === "/" && text[i + 1] === ">") { selfClosing = true; closed = true; i += 2; break; }
-    const attr = ATTR_NAME_RE.exec(text.slice(i))?.[0];
-    if (!attr) return null;
-    i += attr.length;
-    let value = "";
-    if (text[i] === "=") {
-      i++;
-      const q = text[i];
-      if (q === '"' || q === "'") {
-        const quote = text.indexOf(q, i + 1);
-        if (quote < 0) return null;
-        value = text.slice(i + 1, quote);
-        i = quote + 1;
-      } else {
-        const run = /^[^\s>]+/.exec(text.slice(i))?.[0] ?? "";
-        value = run;
-        i += run.length;
-      }
-    }
-    attrs[attr.toLowerCase()] = value;
-  }
-  if (!closed) return null;
-  return { tag: { name: name.toLowerCase(), closing, selfClosing, attrs }, end: i };
-}
+// A non-html block stands in as <mdblk data-i="n"> in the document-level parse. An injected
+// <mdblk> written by the document's author can at worst re-render a block elsewhere — block
+// content is sanitized on the same terms wherever it lands.
+const MD_BLOCK = "mdblk";
 
-/** One pass over an HTML block: tags become typed tokens, dropped-with-content tags vanish whole. */
-function scanHtml(text: string): HtmlItem[] {
-  const out: HtmlItem[] = [];
-  const pushText = (s: string) => {
-    if (!s) return;
-    const last = out[out.length - 1];
-    if (last?.kind === "text") last.s += s;
-    else out.push({ kind: "text", s });
-  };
-  let i = 0;
-  while (i < text.length) {
-    const open = text.indexOf("<", i);
-    if (open < 0) { pushText(text.slice(i)); break; }
-    if (open > i) pushText(text.slice(i, open));
-    const scanned = scanTag(text, open);
-    if (!scanned) { pushText("<"); i = open + 1; continue; }
-    const { tag, end } = scanned;
-    if (DROPPED_WITH_CONTENT.has(tag.name)) {
-      const closer = new RegExp(`</\\s*${tag.name}\\s*>`, "i").exec(text.slice(end));
-      i = closer ? end + closer.index + closer[0].length : text.length;
-      continue;
-    }
-    out.push({ kind: "tag", tag });
-    i = end;
-  }
-  return out;
-}
-
-/** A tag's React element: an allowed tag keeps its allowlisted attrs (URLs scheme-checked), any
- *  other collapses to its children — the allowlist is the sanitizer, not a pass after it. */
-function tagElement(tag: HtmlTag, children: ReactNode, key: number): ReactNode {
-  if (!ALLOWED_TAGS.has(tag.name)) return children;
+/** A parsed element's allowlisted attrs; an <a> opens through the shell opener, not the webview. */
+function safeProps(el: Element, tag: string, key: number): SafeProps {
   const props: SafeProps = { key };
-  for (const [name, value] of Object.entries(tag.attrs)) {
-    switch (name) {
-      case "href":
-      case "src": {
-        const url = safeUrl(value, name === "src");
-        if (url) props[name] = url;
-        break;
-      }
-      case "align":
-      case "alt":
-      case "title":
-      case "width":
-      case "height":
-      case "dir":
-      case "lang":
-      case "colspan":
-      case "rowspan":
-        props[name] = value;
-        break;
-    }
+  for (const name of ALLOWED_ATTRS) {
+    const value = el.getAttribute(name);
+    if (value === null || value === "") continue;
+    if ((name === "href" || name === "src") && !safeUrl(value, name === "src")) continue;
+    props[name] = value;
   }
-  if (tag.name === "a" && props.href) {
+  if (tag === "a" && props.href) {
     const href = props.href;
     props.onClick = (e: MouseEvent) => { e.preventDefault(); void openUrl(href).catch(() => {}); };
   }
-  return createElement(tag.name, props, children);
+  return props;
+}
+
+/** One sanitized node: text becomes a string (React escapes it), a dropped tag vanishes with its
+ *  subtree, any other disallowed tag collapses to its children, and an allowed tag keeps only
+ *  its allowlisted attrs. */
+function sanitizeNode(node: Node, md: Block[], key: number): ReactNode {
+  if (node.nodeType === TEXT_NODE) {
+    const s = node.textContent ?? "";
+    return s.trim() ? s : null;
+  }
+  if (node.nodeType !== ELEMENT_NODE) return null;
+  // SAFETY: nodeType 1 is an Element per the DOM spec; TS cannot narrow Node by nodeType.
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (tag === MD_BLOCK) {
+    const i = Number(el.getAttribute("data-i"));
+    return Number.isInteger(i) && i >= 0 && i < md.length ? renderBlock(md[i], key) : null;
+  }
+  if (DROPPED_WITH_CONTENT.has(tag)) return null;
+  const children = walkChildNodes(el.childNodes, md);
+  return ALLOWED_TAGS.has(tag) ? createElement(tag, safeProps(el, tag, key), ...children) : children;
+}
+
+function walkChildNodes(nodes: ArrayLike<Node>, md: Block[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const node = sanitizeNode(nodes[i], md, i);
+    if (node !== null) out.push(node);
+  }
+  return out;
 }
 
 // ---- the rendered tree ------------------------------------------------------------
-type Item =
-  | { kind: "block"; block: Block }
-  | { kind: "text"; s: string }
-  | { kind: "open"; tag: HtmlTag }
-  | { kind: "close"; tag: HtmlTag }
-  | { kind: "void"; tag: HtmlTag };
-
-/** Blocks plus html tokens flattened in document order, so an open tag can pair with a close
- *  that sits in a later block — exactly how a browser pairs the README's <div> and </div>. */
-function flatten(blocks: Block[]): Item[] {
-  const out: Item[] = [];
+/** The whole document in one platform parse: each html block contributes its raw text, every
+ *  other block an <mdblk> placeholder, so DOMParser pairs a <div> opened in one block with its
+ *  close in a later one — exactly how a browser reads the file. */
+function renderDocument(text: string): ReactNode[] {
+  const blocks = parseBlocks(text);
+  const md: Block[] = [];
+  let html = "";
   for (const b of blocks) {
-    if (b.kind !== "html") { out.push({ kind: "block", block: b }); continue; }
-    for (const item of scanHtml(b.text)) {
-      if (item.kind === "text") { out.push(item); continue; }
-      const tag = item.tag;
-      if (VOID_TAGS.has(tag.name) || tag.selfClosing) out.push({ kind: "void", tag });
-      else if (tag.closing) out.push({ kind: "close", tag });
-      else out.push({ kind: "open", tag });
-    }
+    if (b.kind === "html") html += b.text;
+    else { html += `<${MD_BLOCK} data-i="${md.length}"></${MD_BLOCK}>`; md.push(b); }
   }
-  return out;
-}
-
-function renderItems(items: Item[]): ReactNode[] {
-  const out: ReactNode[] = [];
-  let i = 0;
-  let n = 0;
-  while (i < items.length) {
-    const it = items[i];
-    if (it.kind === "open") {
-      let depth = 0;
-      let end = items.length;
-      let closed = false;
-      for (let j = i + 1; j < items.length; j++) {
-        const t = items[j];
-        if (t.kind === "open" && t.tag.name === it.tag.name) depth++;
-        else if (t.kind === "close" && t.tag.name === it.tag.name) {
-          if (depth === 0) { end = j; closed = true; break; }
-          depth--;
-        }
-      }
-      out.push(tagElement(it.tag, renderItems(items.slice(i + 1, end)), n++));
-      i = closed ? end + 1 : end;
-      continue;
-    }
-    if (it.kind === "close") { i++; continue; }
-    if (it.kind === "void") { out.push(tagElement(it.tag, null, n++)); i++; continue; }
-    if (it.kind === "text") { if (it.s.trim()) out.push(it.s); i++; continue; }
-    out.push(renderBlock(it.block, n++));
-    i++;
-  }
-  return out;
+  if (!html) return blocks.map(renderBlock);
+  return walkChildNodes(new DOMParser().parseFromString(html, "text/html").body.childNodes, md);
 }
 
 function renderBlock(b: Block, k: number): ReactNode {
@@ -335,7 +244,9 @@ function renderBlock(b: Block, k: number): ReactNode {
         <ul key={k} className="list-disc space-y-0.5 pl-5">{b.items.map(renderItem)}</ul>
       );
     case "html":
-      return renderItems(flatten([b]));
+      // Deep-indented html inside a list item is not part of the document-level join above; it
+      // gets its own sanitized walk (no placeholders exist inside a single block's html).
+      return walkChildNodes(new DOMParser().parseFromString(b.text, "text/html").body.childNodes, []);
   }
 }
 
@@ -350,5 +261,5 @@ function renderItem(item: ListItem, k: number): ReactNode {
 
 /** A markdown document with sanitized HTML blocks and inline images; never dangerouslySetInnerHTML. */
 export function DocMarkdown({ text }: { text: string }) {
-  return <div className="space-y-1.5">{renderItems(flatten(parseBlocks(text)))}</div>;
+  return <div className="space-y-1.5">{renderDocument(text)}</div>;
 }

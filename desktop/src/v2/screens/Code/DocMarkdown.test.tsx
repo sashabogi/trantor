@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// #14631: the document markdown renders HTML blocks as sanitized React elements — tags come from
-// an allowlist, attrs from a smaller one, scripts and their bodies never reach the DOM.
+// #14631: the document markdown renders HTML blocks as sanitized React elements — the platform
+// parser shapes the tree, the walk keeps allowlisted tags/attrs, scripts never reach the DOM.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -67,6 +67,24 @@ describe("DocMarkdown html blocks", () => {
     expect(host.textContent).toContain("bad");
     expect(host.querySelector("marquee")).toBeNull();
     expect(host.textContent).toContain("loop");
+  });
+
+  it("renders a split <scr<script>ipt> payload with no script element and no handler", async () => {
+    await render("<div>\n<scr<script>ipt>alert(1)</scr</script>ipt>\n</div>");
+    expect(host.querySelector("script")).toBeNull();
+    const attrs = [...host.querySelectorAll("*")].flatMap(el => [...el.attributes].map(a => a.name));
+    expect(attrs.filter(name => name.startsWith("on"))).toEqual([]);
+    expect(host.textContent).toContain("alert(1)");
+    await render("<scr<script>ipt>alert(1)</scr</script>ipt>");
+    expect(host.querySelector("script")).toBeNull();
+  });
+
+  it("renders an unclosed <div onclick=x>text with the handler gone and the text kept", async () => {
+    await render("<div onclick=x>text");
+    const div = host.firstElementChild?.firstElementChild;
+    expect(div?.tagName).toBe("DIV");
+    expect(div?.getAttribute("onclick")).toBeNull();
+    expect(div?.textContent).toBe("text");
   });
 });
 
