@@ -165,7 +165,7 @@ server.tool("app_window", "Fullscreen, unfullscreen or focus the Trantor app's o
 server.tool("app_navigate", "Navigate the Trantor app to a screen (dashboard, inbox, code, board, settings, ...) and optionally switch the active project.",
   { screen: z.string().min(1).optional(), project: z.string().min(1).optional(), lens: z.string().min(1).optional() },
   args => appControlTool(() => appNavigate(args)));
-server.tool("app_click", "Click the Trantor app's own UI by accessible name or text (exact first), or a CSS selector. Returns the clicked element's name.",
+server.tool("app_click", "Click the Trantor app's own UI by accessible name (aria-label, else trimmed text; an exact match, then a unique prefix over buttons, links, tabs, treeitems, menuitems and options) or a CSS selector. No match, or several equal matches, is an error naming the candidates.",
   { name: z.string().min(1).optional(), selector: z.string().min(1).optional(), window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
   args => appControlTool(() => appClick(args)));
 server.tool("app_read", "Read the Trantor app's visible text and the screen it is showing, or one element's text by CSS selector.",

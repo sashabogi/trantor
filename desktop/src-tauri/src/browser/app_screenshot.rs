@@ -142,7 +142,12 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
 fn script_result(raw: &str) -> BrowserResult<Value> {
     let v = scripts::parse_result(raw).ok_or_else(|| BrowserError::new("timeout", "the app window returned no result"))?;
     if v["ok"].as_bool() == Some(false) {
-        let code = if v["error"].as_str() == Some("not_found") { "not_found" } else { "bad_request" };
+        // not_found and ambiguous are the script's own answers; anything else is a bad request
+        let code = match v["error"].as_str() {
+            Some("not_found") => "not_found",
+            Some("ambiguous") => "ambiguous",
+            _ => "bad_request",
+        };
         return Err(BrowserError::new(code, v["message"].as_str().unwrap_or("the app window refused the script").to_string()));
     }
     Ok(v)

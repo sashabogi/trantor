@@ -182,6 +182,11 @@ try {
     assert.equal(requests.at(-1).op, "app_click");
     assert.equal(requests.at(-1).name, "Side by side");
     assert.equal(requests.at(-1).window, "main");
+    // #14629: several equal matches are an error naming the candidates, never a click
+    response = { ok: false, error: "ambiguous", message: '"README.md" matches 2 elements in this window: treeitem "README.md", tab "README.md"' };
+    await assert.rejects(appClick({ name: "README.md", busDir: bus }), { code: "ambiguous", message: '"README.md" matches 2 elements in this window: treeitem "README.md", tab "README.md"' });
+    await assert.rejects(appCli(["click", "README.md"]), error => error.code === 1 && error.stderr.includes('treeitem "README.md"'));
+    assert.equal(requests.at(-1).op, "app_click");
     response = { screen: "code", text: "Trantor on the code screen\n" };
     assert.equal((await appCli(["read", "--selector", "main h1"])).stdout, "Trantor on the code screen\n");
     assert.equal(requests.at(-1).op, "app_read");

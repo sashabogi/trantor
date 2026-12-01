@@ -180,6 +180,24 @@ fn app_click_reports_a_missing_element_and_read_a_missing_selector() {
 }
 
 #[test]
+fn app_click_ambiguity_names_the_candidates_and_fails_fast() {
+    let r = screenshot_rig();
+    let evals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = evals.clone();
+    set_app_eval(&r, move |_| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        r#"{"ok":false,"error":"ambiguous","message":"\"README.md\" matches 2 elements in this window: treeitem \"README.md\", tab \"README.md\""}"#.into()
+    });
+    let click = r.core.handle_request(&req("app_click", json!({"name": "README.md"})));
+    // several equal matches keep their own error code and never ride the not-found retry window
+    assert_eq!(click["error"], "ambiguous");
+    assert!(click["message"].as_str().unwrap().contains("treeitem \"README.md\""));
+    assert!(click["message"].as_str().unwrap().contains("tab \"README.md\""));
+    assert_eq!(evals.load(std::sync::atomic::Ordering::SeqCst), 1, "ambiguity must fail on the first eval, not retry");
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
 fn app_click_retries_while_the_shell_renders_what_navigate_asked_for() {
     let r = screenshot_rig();
     let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

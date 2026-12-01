@@ -123,65 +123,12 @@ return JSON.stringify({ok:true,rect:{x:r.left,y:r.top,w:r.width,h:r.height}});
     wrap(target, body)
 }
 
-/// #14584: clicks the app's own UI (not a page): by accessible name or text first, CSS selector
-/// second. The name matches aria-label, title, text or value, exact before substring, visible
-/// elements only; the answer names what was clicked.
+/// #14629: clicks the app's own UI (not a page): by accessible name or CSS selector. Candidates
+/// are named controls — buttons, links, tabs, treeitems, menuitems, options — never containers;
+/// the name is the aria-label, else the trimmed text, exact before a unique prefix, and no match
+/// or several equal matches is an error naming the candidates. Shared with the DOM tests.
 pub fn app_click(target: &Value) -> String {
-    let body = r#"
-var el=null;
-function namesOf(e){
-  var out=[e.getAttribute('aria-label'),e.getAttribute('title'),e.innerText,e.textContent,e.getAttribute('placeholder')];
-  if(typeof e.value==='string'){out.push(e.value);}
-  return out;
-}
-function vis(e){var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0){return false;}var s=getComputedStyle(e);return s.visibility!=='hidden'&&s.display!=='none';}
-if(a.name){
-  var want=String(a.name).replace(/\s+/g,' ').trim().toLowerCase();
-  var SEL='a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[role=option],[aria-label]';
-  var els=document.querySelectorAll(SEL);
-  var exact=null,partial=null;
-  for(var i=0;i<els.length;i++){
-    var e=els[i];
-    if(!vis(e)){continue;}
-    var names=namesOf(e);
-    for(var j=0;j<names.length;j++){
-      var v=(names[j]||'').replace(/\s+/g,' ').trim().toLowerCase();
-      if(v&&v===want){exact=e;break;}
-    }
-    if(exact){break;}
-  }
-  if(!exact){
-    for(var i=0;i<els.length;i++){
-      var e=els[i];
-      if(!vis(e)||e===partial){continue;}
-      var names=namesOf(e);
-      for(var j=0;j<names.length;j++){
-        var v=(names[j]||'').replace(/\s+/g,' ').trim().toLowerCase();
-        if(v&&v.indexOf(want)>=0){partial=e;break;}
-      }
-      if(partial){break;}
-    }
-  }
-  el=exact||partial;
-}else if(a.selector){
-  el=document.querySelector(a.selector);
-}
-if(!el){
-  var why=a.name?('no element is named "'+String(a.name)+'" in this window'):(a.selector?('no element matches '+String(a.selector)+' in this window'):'give a name or a selector');
-  return JSON.stringify({ok:false,error:'not_found',message:why});
-}
-if(el.scrollIntoView){el.scrollIntoView({block:'center',inline:'center'});}
-var r=el.getBoundingClientRect();
-var cx=r.left+r.width/2,cy=r.top+r.height/2;
-function fire(type,C,down){el.dispatchEvent(new C(type,{bubbles:true,cancelable:true,composed:true,view:window,clientX:cx,clientY:cy,button:0,buttons:down?1:0,pointerId:1,pointerType:'mouse',isPrimary:true}));}
-fire('pointerdown',window.PointerEvent||MouseEvent,true);
-fire('mousedown',MouseEvent,true);
-if(el.focus){el.focus();}
-fire('pointerup',window.PointerEvent||MouseEvent,false);
-fire('mouseup',MouseEvent,false);
-fire('click',MouseEvent,false);
-return JSON.stringify({ok:true,name:nameOf(el)});
-"#;
+    let body = include_str!("app_click.js");
     wrap(target, body)
 }
 
@@ -264,6 +211,10 @@ mod tests {
         // the click runs the same event sequence as the page click, the read reports the screen
         assert!(app_click(&evil).contains("dispatchEvent"));
         assert!(app_read(None, 10).contains("data-screen"));
+        // #14629: the click body is the shared app_click.js — treeitems are candidates and an
+        // ambiguous name is an error, not a click on whatever contains the text
+        assert!(app_click(&evil).contains("[role=treeitem]"));
+        assert!(app_click(&evil).contains("ambiguous"));
     }
 
     #[test]
