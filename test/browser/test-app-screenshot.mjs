@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 import { shortSocketDir } from "../lib/socket-dir.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import {
-  appClick, appNavigate, appRead, appScreenshot, appScreenshotTool, appWindow,
-  parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
+  appType, appKey, appClick, appNavigate, appRead, appScreenshot, appScreenshotTool, appWindow,
+  parseTypeArgs, parseKeyArgs, parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
 } from "../../lib/app-screenshot.mjs";
 import { dep } from "../../lib/dep.mjs";
 
@@ -42,6 +42,13 @@ const cli = args => promisify(execFile)(process.execPath, [join(root, "bin/cli.m
 const appCli = args => promisify(execFile)(process.execPath, [join(root, "bin/cli.mjs"), "app", ...args], { cwd: root, env });
 
 try {
+  await test("type/key argument parsing preserves text and rejects bad flags", () => {
+    assert.deepEqual(parseTypeArgs(["", "--selector", "#name"]), { text: "", selector: "#name" });
+    assert.deepEqual(parseTypeArgs(["src/hello.ts"]), { text: "src/hello.ts" });
+    assert.deepEqual(parseKeyArgs(["Mod+N", "--window", "popout", "--project", "rail"]), { chord: "Mod+N", window: "popout", project: "rail" });
+    for (const args of [[], ["x", "y"], ["x", "--selector"], ["x", "--selector", "a", "--selector", "b"]]) assert.throws(() => parseTypeArgs(args));
+    for (const args of [[], [""], ["Enter", "Escape"], ["Enter", "--selector", "x"]]) assert.throws(() => parseKeyArgs(args));
+  });
   await test("missing app is explicit", async () => {
     await assert.rejects(appScreenshot({ busDir: bus }), { code: "no_app" });
     await assert.rejects(appWindow({ action: "focus", busDir: bus }), { code: "no_app" });
@@ -112,6 +119,25 @@ try {
     assert.match(result.content[0].text, /project rail/);
     response = { path, window: "main" };
   });
+  await test("type/key CLI and clients send input through the app socket", async () => {
+    const previousResponse = response;
+    response = {};
+    await appType({ text: "", selector: "#name", busDir: bus });
+    assert.equal(requests.at(-1).op, "app_type");
+    assert.equal(requests.at(-1).text, "");
+    await appKey({ chord: "Esc", busDir: bus });
+    assert.equal(requests.at(-1).op, "app_key");
+    assert.equal(requests.at(-1).chord, "Esc");
+    await appCli(["type", "src/hello.ts", "--selector", "#name"]);
+    assert.equal(requests.at(-1).text, "src/hello.ts");
+    assert.equal(requests.at(-1).selector, "#name");
+    await appCli(["key", "Mod+N"]);
+    assert.equal(requests.at(-1).chord, "Mod+N");
+    await assert.rejects(() => appType({}), /text is required/);
+    await assert.rejects(() => appKey({}), /chord is required/);
+    response = previousResponse;
+  });
+
   await test("MCP registers app_screenshot and returns PNG image and path", async () => {
     const { Client } = await dep("@modelcontextprotocol/sdk/client/index.js");
     const { StdioClientTransport } = await dep("@modelcontextprotocol/sdk/client/stdio.js");

@@ -1203,7 +1203,7 @@ impl BrowserCore {
         if let Some(op) = s("op").as_deref() {
             match op {
                 "app_screenshot" => return super::app_screenshot::capture(self.backend.as_ref(), &self.bus_dir, req),
-                "app_window" | "app_navigate" | "app_click" | "app_read" => {
+                "app_window" | "app_navigate" | "app_click" | "app_read" | "app_type" | "app_key" => {
                     return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout)
                 }
                 _ => {}
