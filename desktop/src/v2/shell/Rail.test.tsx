@@ -92,7 +92,7 @@ describe("Rail", () => {
     expect(nav()?.lastElementChild?.querySelector('button[aria-label="Extensions"]')).not.toBeNull();
   });
 
-  // #14070: Developer starts on icons whatever Orchestrator stored, keeps its own choice, and opens a project on Code.
+  // #14070: Developer starts on icons whatever Orchestrator stored, keeps its own choice; #14619: it opens a project on the Workspace.
   it("keeps a separate choice per mode and opens a project on the mode's lens", () => {
     localStorage.setItem("trantor.v2.rail.expanded", "true");
     localStorage.setItem("trantor.v2.mode", "developer");
@@ -100,7 +100,7 @@ describe("Rail", () => {
     mount({ onNavigate });
     expect(nav()?.dataset.expanded).toBe("false");
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="trantor"]')?.click());
-    expect(onNavigate).toHaveBeenCalledWith("code", "trantor");
+    expect(onNavigate).toHaveBeenCalledWith("workspace", "trantor");
     toggle();
     expect(localStorage.getItem("trantor.v2.rail.expanded.developer")).toBe("true");
     expect(localStorage.getItem("trantor.v2.rail.expanded")).toBe("true");

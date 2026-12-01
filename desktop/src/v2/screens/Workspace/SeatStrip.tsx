@@ -65,8 +65,10 @@ function usePreview(): StatePreview {
 /** A sub-agent has no presence of its own: running reads as working, finished as ready. */
 const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : "ready");
 
-export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, previews = [] }: {
+export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, previews = [], compact = false }: {
   previews?: SeatPreview[];
+  /** #14619: Developer's 36px strip: a small mark and short name per seat, no Focus / Split / Grid. */
+  compact?: boolean;
   project: string; seats: SeatView[]; selectedKey: string | undefined; onSelect: (key: string) => void;
   layout: Layout; onLayout: (l: Layout) => void; crew: Crew;
   cards: Card[]; mayDo: MayDo;
@@ -91,19 +93,22 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     const hover = s.agentInfo ? undefined : <SeatHoverCard project={project} seat={s} card={cardOf(cards, s)} mayDo={mayDo} />;
     const offers = previews.filter(p => p.seat === s.agent && p.running && p.offered);
     return {
-      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: true,
+      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact,
       ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}, ${line}`,
       topColor: seatBrandColor(vendor) ?? undefined,
       close: s.isHelper && !crew.busy,
       closeLabel: s.isHelper ? `Stop ${s.label}` : undefined,
-      leading: <SeatAstronaut vendor={vendor} name={s.label} state={state} size={64} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />,
+      leading: compact
+        ? <SeatAstronaut vendor={vendor} name={s.label} state={state} size={18} surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />
+        : <SeatAstronaut vendor={vendor} name={s.label} state={state} size={64} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />,
+      sub: compact && needs[s.key] ? <span data-needs-you role="img" aria-label="needs you" title={needs[s.key]} className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--v2-warn)]" /> : undefined,
       hoverCard: hover,
       beside: offers.length ? offers.map(p => <PreviewChip key={p.url} project={project} preview={p} />) : undefined,
     };
   });
   return (
-    <Tabs label="Seats" pane="var(--v2-bg)" barClassName="h-22 px-3" tabs={tabs} activeId={selectedKey} onSelect={onSelect}
-      stacked crowded={tabs.length > CROWDED_TABS}
+    <Tabs label="Seats" pane="var(--v2-bg)" barClassName={compact ? "h-9 px-2" : "h-22 px-3"} tabs={tabs} activeId={selectedKey} onSelect={onSelect}
+      stacked={!compact} crowded={tabs.length > CROWDED_TABS}
       onClose={key => { const helper = seats.find(s => s.key === key && s.isHelper); if (helper) void crew.stopHelper(helper.agent.slice("helper:".length)); }}
       actions={<>
         {folded.length > 0 && (
@@ -136,13 +141,13 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
           )} />
       </>}
       end={<>
-        <div role="group" aria-label="Layout" className="flex shrink-0 gap-px rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-px">
+        {!compact && <div role="group" aria-label="Layout" className="flex shrink-0 gap-px rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-px">
           {LAYOUTS.map(o => (
             <button key={o.value} type="button" aria-pressed={o.value === layout} aria-label={o.title.split(":")[0]} title={o.title} onClick={() => onLayout(o.value)}
               className={`inline-flex size-6 items-center justify-center rounded-sm border-0 transition-colors ${o.value === layout ? "bg-[var(--v2-hover)] text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-muted)] hover:text-[var(--v2-text)]"}`}
               style={{ transitionDuration: "var(--v2-dur-2)" }}>{o.icon}</button>
           ))}
-        </div>
+        </div>}
         <ActionMenu label="Strip actions"
           items={[
             preview.step === null

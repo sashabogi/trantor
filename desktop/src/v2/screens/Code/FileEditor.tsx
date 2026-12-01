@@ -65,8 +65,10 @@ function TextFileEditor({ project, scope, path, reveal, headRev = null, onOpenFi
   );
 }
 
+export type FileEditorProps = Parameters<typeof TextFileEditor>[0];
+
 /** Markdown and images open in a preview; every other file is the text editor above. */
-export default function FileEditor(props: Parameters<typeof TextFileEditor>[0]) {
+export default function FileEditor(props: FileEditorProps) {
   const kind = previewKind(props.path);
   if (!kind) return <TextFileEditor {...props} />;
   return <FilePreview kind={kind} project={props.project} scope={props.scope} path={props.path} source={<TextFileEditor {...props} />} />;

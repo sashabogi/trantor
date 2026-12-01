@@ -10,10 +10,12 @@ import type { Letter } from "./model";
 export type ChipFile = { path: string; letter: Letter | "U"; plus: number | null; minus: number | null };
 export type PatchState = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ok"; patch: string; stagedPatch?: string; truncated?: boolean };
 
-export function DiffPane({ chips, selected, onSelect, patch, onAddToChat, onOpenFile, onApply, empty, project, scope }: {
+export function DiffPane({ chips, selected, onSelect, patch, onAddToChat, onOpenFile, onApply, empty, project, scope, strip = true }: {
   chips: ChipFile[]; selected: string | null; onSelect: (path: string) => void; patch: PatchState;
   onAddToChat: (text: string) => void; onOpenFile?: (path: string) => void; onApply?: ApplyPatch; empty: string;
   project?: string; scope?: string | null;
+  /** #14619: a one-file diff document draws no chip strip; the left column already lists the changes. */
+  strip?: boolean;
 }) {
   const [layout, setLayout] = useState<DiffLayout>("combined");
   const [all, setAll] = useState(false);
@@ -28,7 +30,7 @@ export function DiffPane({ chips, selected, onSelect, patch, onAddToChat, onOpen
   const shown = all || !selected ? parsed : parsed.filter(f => f.path === selected);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-[var(--v2-edge)] px-3 py-1.5">
+      {strip && <div className="flex items-center gap-1 border-b border-[var(--v2-edge)] px-3 py-1.5">
         <span className="shrink-0 whitespace-nowrap pr-1 text-v2-body text-[var(--v2-muted)]">{chips.length} {chips.length === 1 ? "file" : "files"}</span>
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label="Changed files">
           {chips.map(c => (
@@ -40,7 +42,7 @@ export function DiffPane({ chips, selected, onSelect, patch, onAddToChat, onOpen
           ))}
         </div>
         <IconButton label="Open every changed file in one diff" title="Open all in one diff" size={24} aria-pressed={all} onClick={() => setAll(a => !a)}><Rows3 size={13} aria-hidden /></IconButton>
-      </div>
+      </div>}
       {patch.kind === "loading" && <div className="px-4 py-6 text-v2-base text-[var(--v2-muted)]">Reading the diff</div>}
       {patch.kind === "error" && <div role="alert" className="px-4 py-6 text-v2-base text-[var(--v2-bad)]">{patch.reason}</div>}
       {patch.kind === "ok" && patch.truncated && <div className="border-b border-[var(--v2-edge)] px-4 py-1.5 text-v2-body text-[var(--v2-warn)]">The patch is capped at 400 KB, so this diff is partial.</div>}

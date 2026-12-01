@@ -1,6 +1,6 @@
 // The lens tabs row from the Workspace artboard, shared by every in-project screen (#v2-F). #14590: no header band above it.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Code2, Columns3, LayoutPanelLeft, Network, Radio, Rss } from "lucide-react";
+import { Columns3, LayoutPanelLeft, Network, Radio, Rss } from "lucide-react";
 import type { HubClient } from "../../shared/api/client";
 import { useTasks } from "../../shared/tasks";
 import { LENS_LABEL, LENS_SCREENS, type LensScreen, type Navigate } from "../routes";
@@ -11,7 +11,6 @@ import { setInboxProject } from "./inboxIntent";
 
 const LENS_ICON = {
   workspace: <LayoutPanelLeft size={13} aria-hidden />,
-  code: <Code2 size={13} aria-hidden />,
   graph: <Network size={13} aria-hidden />,
   board: <Columns3 size={13} aria-hidden />,
   feed: <Rss size={13} aria-hidden />,
@@ -24,7 +23,7 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, ciRed, su
   lens: LensScreen; openCards: number | null; onNavigate: Navigate;
   /** Tabs left to right; a mode may put its own lens first (#14070). */
   order?: readonly LensScreen[];
-  /** #14590: the project's CI run failed; a small red mark on Code points at the details. */
+  /** #14590: the project's CI run failed; #14619: the red mark rides Workspace, where the checkout health line has the details. */
   ciRed?: boolean;
   summary?: ReactNode;
 }) {
@@ -66,7 +65,7 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, ciRed, su
                 on ? "bg-[var(--v2-hover)] font-semibold text-[var(--v2-text)] shadow-[inset_0_-2px_0_var(--v2-accent)]"
                   : "bg-transparent font-normal text-[var(--v2-text-2)] hover:bg-[var(--v2-row-hover)] hover:text-[var(--v2-text)]"}`}>
               {LENS_ICON[l]}{LENS_LABEL[l]}
-              {l === "code" && ciRed && <span data-ci-failed role="img" aria-label="CI failed" title="CI failed on the project's last run"
+              {l === "workspace" && ciRed && <span data-ci-failed role="img" aria-label="CI failed" title="CI failed on the project's last run"
                 className="h-[7px] w-[7px] rounded-full bg-[var(--v2-bad)]" />}
               {l === "board" && openCards != null && (
                 <span className="rounded-lg bg-[var(--v2-edge)] px-1.5 text-v2-micro">{openCards}</span>

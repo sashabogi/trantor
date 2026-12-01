@@ -8,7 +8,7 @@ import { isUnmerged, lineCountFor, stageableChanges, type GitStatusEntry } from 
 import { IconButton } from "../IconButton";
 import { ListRow } from "../ListRow";
 import { Popover } from "../../shell/Popover";
-import { CommitBox } from "../../screens/Code/ChangesList";
+import { CommitBox } from "./CommitBox";
 import { fileChipLabel, type Letter } from "../../screens/Code/model";
 import { Counts, StatusLetter } from "../../screens/Code/parts";
 import { checkoutMutationRefusal, scopeStage } from "../../screens/Code/scopeGitApi";

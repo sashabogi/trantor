@@ -14,11 +14,14 @@ export function writeScmSectionOpen(section: string, open: boolean): void {
   try { localStorage.setItem(`${SCM_KEY_PREFIX}.${section}`, String(open)); } catch { /* storage blocked: the choice lasts the session */ }
 }
 
-export type ScmView = "changes" | "files";
+export type ScmView = "changes" | "files" | "search";
 
-/** #14344: which of the two views the column shows. */
+/** #14344: which view the column shows; #14619 adds Search. */
 export function readScmView(): ScmView {
-  try { return localStorage.getItem(`${SCM_KEY_PREFIX}.view`) === "files" ? "files" : "changes"; } catch { return "changes"; }
+  try {
+    const stored = localStorage.getItem(`${SCM_KEY_PREFIX}.view`);
+    return stored === "files" || stored === "search" ? stored : "changes";
+  } catch { return "changes"; }
 }
 
 export function writeScmView(view: ScmView): void {

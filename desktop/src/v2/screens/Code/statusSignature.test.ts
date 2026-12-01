@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statusSignature } from "./SourceControlTab";
+import { statusSignature } from "./SourceDocuments";
 import type { ScopeSnapshot } from "./useScopeGit";
 
 const snap = (plus: number, minus: number): ScopeSnapshot => ({

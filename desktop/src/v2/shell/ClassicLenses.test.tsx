@@ -71,7 +71,7 @@ describe("embedded classic lenses", () => {
     act(() => { file?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(takeOpenIntent("trantor")).toEqual({ kind: "file", path, fromGraph: true });
     expect(currentGraphBack()).toEqual({ project: "trantor", path });
-    expect(gone).toEqual([["code", undefined]]);
+    expect(gone).toEqual([["workspace", undefined]]);
   });
 });
 

@@ -25,7 +25,6 @@ import { ProjectFrame } from "./shell/ProjectFrame";
 import { AllProjects, ClassicLens, MessagesLens } from "./shell/ClassicLenses";
 import { DashboardScreen } from "./screens/Dashboard";
 import { WorkspaceScreen } from "./screens/Workspace";
-import { CodeScreen } from "./screens/Code";
 import { BoardScreen } from "./screens/Board";
 import { InboxScreen } from "./screens/Inbox";
 import { UsageScreen } from "./screens/Usage";
@@ -95,7 +94,6 @@ export function LensScreenView({ screen, props, me, notice }: { screen: Screen; 
     );
   }
   const body = screen === "workspace" ? <WorkspaceScreen {...props} />
-    : screen === "code" ? <CodeScreen {...props} />
     : screen === "board" ? <BoardScreen {...props} />
     : <ClassicLens client={props.client} project={props.project} me={me} lens={screen} onNavigate={props.onNavigate} />;
   return <ProjectFrame client={props.client} project={props.project} lens={screen} onNavigate={props.onNavigate} notice={screen === "workspace" ? notice : undefined}>{body}</ProjectFrame>;
@@ -169,14 +167,11 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     rememberScreen(next, project ?? data.active);
     setScreen(next);
   }, [setActive, data.active]);
-  // #14070: a mode moves the project on screen to its own landing lens; Developer also leaves a fleet screen for the code.
+  // #14619: a mode rearranges the Workspace and never navigates; on another page it is only recorded,
+  // so a review elsewhere is not pulled away. Both modes land on the Workspace when a project opens.
   const onMode = (next: Mode) => {
     if (next === mode || MODE_CONFIG[next].unavailable) return;
     saveMode(next);
-    if (data.active && (isLensScreen(screen) || next === "developer")) {
-      rememberScreen(MODE_CONFIG[next].landing, data.active);
-      setScreen(MODE_CONFIG[next].landing);
-    }
   };
   const togglePalette = useCallback(() => setPalette(cur => (cur ? null : { kind: "global" })), []);
   usePaletteKey(togglePalette);

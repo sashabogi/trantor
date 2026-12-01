@@ -87,21 +87,22 @@ describe("ShellV2", () => {
     await click('nav button[aria-label="trantor"]');
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     const tabs = [...host.querySelectorAll('[role="tablist"][aria-label="Lenses"] [role="tab"]')].map(t => t.textContent?.replace(/\d+$/, ""));
-    expect(tabs).toEqual(["Workspace", "Code", "Graph", "Board", "Feed", "Bus"]);
-    await click('[role="tab"]:nth-child(4)');
+    expect(tabs).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
+    await click('[role="tab"]:nth-child(3)');
     expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("Board");
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("board");
   });
 
-  // #14070: the mode switch was a dead control; it now moves the project on screen and reorders the tabs.
-  it("opens the project on Code in Developer mode and goes back in Orchestrator", async () => {
+  // #14070: the mode switch was a dead control. #14619: it rearranges the Workspace in place and keeps one lens order.
+  it("keeps the Workspace on screen in Developer and Orchestrator, with the same five lenses", async () => {
     await mount();
     await click('nav button[aria-label="trantor"]');
     const mode = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Mode"] button')].find(b => b.textContent === name);
     const tabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Lenses"] [role="tab"]')].map(t => t.textContent?.replace(/\d+$/, ""));
     await act(async () => { mode("Developer")?.click(); });
-    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("code");
-    expect(tabs()[0]).toBe("Code");
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+    expect(host.querySelector('[data-layout="developer"]')).not.toBeNull();
+    expect(tabs()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
     expect(host.querySelector("main h1")).toBeNull();
     expect(mode("Developer")?.getAttribute("aria-pressed")).toBe("true");
     await act(async () => { mode("Mixed")?.click(); });
@@ -110,7 +111,8 @@ describe("ShellV2", () => {
     expect(mode("Developer")?.getAttribute("aria-pressed")).toBe("true");
     await act(async () => { mode("Orchestrator")?.click(); });
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
-    expect(tabs()).toEqual(["Workspace", "Code", "Graph", "Board", "Feed", "Bus"]);
+    expect(host.querySelector('[data-layout="orchestrator"]')).not.toBeNull();
+    expect(tabs()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
     expect(host.querySelector("main h1")).toBeNull();
   });
 
@@ -127,10 +129,11 @@ describe("ShellV2", () => {
     await mount();
     await act(async () => {});
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("dashboard");
+    // #14619: an old Code name lands on the Workspace that replaced it
     await act(async () => { await emit("app://navigate", { screen: "code", project: "trantor" }); });
-    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("code");
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     await act(async () => { await emit("app://navigate", { screen: "bogus" }); });
-    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("code");
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     await act(async () => { await emit("app://navigate", { screen: "settings" }); });
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
   });
@@ -244,10 +247,10 @@ describe("ShellV2", () => {
 describe("ShellV2 reopen state", () => {
   const screenShown = () => host.querySelector("main")?.getAttribute("data-screen");
 
-  it("reopens on the active project's remembered lens", async () => {
+  it("reopens on the active project's remembered lens, an old Code lens as the Workspace", async () => {
     overrides.set("project_lens_get", '"code"');
     await mount();
-    expect(screenShown()).toBe("code");
+    expect(screenShown()).toBe("workspace");
   });
 
   it("the last fleet screen wins over the project's lens", async () => {

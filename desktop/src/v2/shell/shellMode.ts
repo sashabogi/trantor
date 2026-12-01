@@ -20,16 +20,17 @@ export type ModeConfig = {
 
 const ORCHESTRATOR: ModeConfig = {
   landing: "workspace",
-  lenses: ["workspace", "code", "graph", "board", "feed", "bus"],
+  lenses: ["workspace", "graph", "board", "feed", "bus"],
   railKey: "trantor.v2.rail.expanded",
   ownCheckoutMutations: false,
 };
 
 const MIXED: ModeConfig = { ...ORCHESTRATOR, unavailable: "Mixed mode comes next: it needs keep or undo per change and approval rules on the hub" };
 
+// #14619: Developer rearranges the Workspace into the IDE layout instead of landing on a Code lens.
 const DEVELOPER: ModeConfig = {
-  landing: "code",
-  lenses: ["code", "workspace", "graph", "board", "feed", "bus"],
+  landing: "workspace",
+  lenses: ["workspace", "graph", "board", "feed", "bus"],
   railKey: "trantor.v2.rail.expanded.developer",
   ownCheckoutMutations: true,
 };

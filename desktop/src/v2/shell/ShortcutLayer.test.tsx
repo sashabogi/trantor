@@ -40,7 +40,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); });
 
 describe("Go to file", () => {
-  it("opens on Cmd+P, finds files and opens the chosen one on the Code screen of the active project", async () => {
+  it("opens on Cmd+P, finds files and opens the chosen one in the Workspace of the active project (#14619: no Code lens)", async () => {
     mount();
     press({ key: "p", metaKey: true });
     expect(dialog("Go to file")).not.toBeNull();
@@ -50,7 +50,7 @@ describe("Go to file", () => {
     expect(options.map(o => o.textContent)).toEqual(["main.tssrc/app", "util.tssrc/lib"]);
     press({ key: "ArrowDown" }, field("Go to file")!);
     press({ key: "Enter" }, field("Go to file")!);
-    expect(onNavigate).toHaveBeenCalledWith("code", "demo");
+    expect(onNavigate).toHaveBeenCalledWith("workspace", "demo");
     expect(takeOpenIntent("demo")).toEqual({ kind: "file", path: "src/lib/util.ts" });
     expect(dialog("Go to file")).toBeNull();
   });
@@ -75,11 +75,11 @@ describe("Go to file", () => {
 
 describe("command palette", () => {
   it("opens on Cmd+Shift+P, filters by when, fuzzy matches and runs on Enter", () => {
-    mount({ screen: "code", mode: "orchestrator" });
+    mount({ screen: "workspace", mode: "developer" });
     press({ key: "P", metaKey: true, shiftKey: true });
     const titles = () => [...document.querySelectorAll('[role="option"]')].map(o => o.textContent ?? "");
-    expect(titles().some(t => t.startsWith("Switch to Developer mode"))).toBe(true);
-    expect(titles().some(t => t.startsWith("Switch to Orchestrator mode"))).toBe(false);
+    expect(titles().some(t => t.startsWith("Switch to Orchestrator mode"))).toBe(true);
+    expect(titles().some(t => t.startsWith("Switch to Developer mode"))).toBe(false);
     expect(titles().some(t => t.startsWith("Go to Code"))).toBe(false);
     expect(titles().some(t => t.startsWith("Toggle bottom panel"))).toBe(true);
     type(field("Command palette")!, "gtbo");
@@ -89,7 +89,7 @@ describe("command palette", () => {
     expect(dialog("Command palette")).toBeNull();
   });
 
-  it("hides the bottom panel toggle away from the Code screen and shows each shortcut", () => {
+  it("hides the bottom panel toggle away from the Developer Workspace and shows each shortcut", () => {
     mount({ screen: "dashboard" });
     press({ key: "P", metaKey: true, shiftKey: true });
     const text = document.body.textContent ?? "";
@@ -138,7 +138,7 @@ describe("where the chords apply", () => {
   });
 
   it("leaves Cmd+K and Ctrl+backtick to their owners", () => {
-    mount({ screen: "code" });
+    mount({ screen: "workspace" });
     const event = new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true });
     act(() => { window.dispatchEvent(event); });
     expect(event.defaultPrevented).toBe(false);

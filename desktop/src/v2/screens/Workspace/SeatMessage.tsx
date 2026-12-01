@@ -1,13 +1,16 @@
 // The one-line message to a seat, delivered through the hub bus at its next turn boundary (#13987).
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { CornerDownLeft, TerminalSquare } from "lucide-react";
 import type { HubClient } from "../../../shared/api/client";
 import type { SeatView } from "./seatModel";
 
-export function SeatMessage({ client, project, seat, inputRef }: {
+export function SeatMessage({ client, project, seat, inputRef, draft }: {
   client: HubClient; project: string; seat: SeatView; inputRef: RefObject<HTMLInputElement | null>;
+  /** #14619: words the editor's Send to seat put here; never sent until the operator presses Enter */
+  draft?: { text: string; nonce: number };
 }) {
   const [text, setText] = useState("");
+  useEffect(() => { if (draft) setText(t => (t.trim() ? `${t}\n${draft.text}` : draft.text)); }, [draft]);
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   const body = text.trim();
   const send = async () => {

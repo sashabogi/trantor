@@ -65,7 +65,7 @@ it("draws the lens row as its own 44px band: body-contrast labels, filled bold a
   const band = list.parentElement!;
   expect(band.className).toContain("bg-[var(--v2-panel-2)]");
   expect(band.className).toContain("border-[var(--v2-edge-2)]");
-  expect(labels()).toEqual(["Workspace", "Code", "Graph", "Board", "Feed", "Bus"]);
+  expect(labels()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
   for (const t of tabs()) {
     expect(t.querySelector("svg"), "icons stay beside the labels").not.toBeNull();
     expect(t.className).toContain("whitespace-nowrap");
@@ -91,22 +91,23 @@ it("arrow keys move the selection and the focus, wrapping at both ends", async (
   await act(async () => { first.focus(); });
   expect(document.activeElement?.textContent).toBe("Workspace");
   await press(first, "ArrowRight");
-  expect(active()?.textContent).toContain("Code");
-  expect(document.activeElement?.textContent).toBe("Code");
-  await press(document.activeElement!, "ArrowRight");
   expect(active()?.textContent).toContain("Graph");
+  expect(document.activeElement?.textContent).toBe("Graph");
+  await press(document.activeElement!, "ArrowRight");
+  expect(active()?.textContent).toContain("Board");
   await press(document.activeElement!, "ArrowLeft");
-  expect(active()?.textContent).toContain("Code");
+  expect(active()?.textContent).toContain("Graph");
   await press(tabs().find(t => t.textContent === "Workspace")!, "ArrowLeft");
   expect(active()?.textContent).toContain("Bus");
   expect(document.activeElement?.textContent).toBe("Bus");
 });
 
-it("keeps Developer's lens order with no header band above the row", async () => {
+// #14619: Developer keeps the same five lenses in the same order; there is no Code lens to put first.
+it("keeps the one lens order in Developer with no header band above the row", async () => {
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "trantor.v2.mode" ? "developer" : null), setItem: () => undefined, removeItem: () => undefined });
-  await mount("code");
-  expect(labels()).toEqual(["Code", "Workspace", "Graph", "Board", "Feed", "Bus"]);
-  expect(active()?.textContent).toContain("Code");
+  await mount("workspace");
+  expect(labels()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
+  expect(active()?.textContent).toContain("Workspace");
   expect(host.querySelector('[aria-label="Project overview"]')).toBeNull();
   expect(host.querySelector("h1")).toBeNull();
 });

@@ -63,11 +63,11 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   const branch = useBranch(project, seat);
   const name = seat.label;
   const harness = crew.available.find(a => a.id === seatAgent(seat.session))?.cli;
-  // Remote seats keep their machine so Code reads their real worktree over SSH.
-  const openInCode = () => { setOpenIntent(project, { kind: "source-control", seat: seat.machine ? seat.agent : worktreeAgent(seat) ?? undefined, machine: seat.machine }); onNavigate("code"); };
+  // Remote seats keep their machine so the review document reads their real worktree over SSH.
+  const openInCode = () => { setOpenIntent(project, { kind: "source-control", seat: seat.machine ? seat.agent : worktreeAgent(seat) ?? undefined, machine: seat.machine }); onNavigate("workspace"); };
   const items: ActionItem[] = [
     ...(takesSeatMessage(seat) ? [{ id: "message", label: `Message ${name}`, icon: <MessageCircle size={12} aria-hidden />, onPick: onMessage }] : []),
-    ...(!seat.isHelper ? [{ id: "code", label: `Open ${name}'s worktree in Code`, icon: <Code2 size={14} aria-hidden />, onPick: openInCode }] : []),
+    ...(!seat.isHelper ? [{ id: "code", label: `Review ${name}'s worktree`, icon: <Code2 size={14} aria-hidden />, onPick: openInCode }] : []),
     ...seatMenuItems(seat, crew),
   ];
   return (
@@ -90,7 +90,7 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
             </button>
           )}
           {branch && !compact && (
-            <button type="button" title="Open this seat's worktree in Code" onClick={openInCode}
+            <button type="button" title="Review this seat's worktree" onClick={openInCode}
               className="v2-mono v2-hover inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border border-[var(--v2-edge)] bg-transparent px-1.5 py-px text-v2-small text-[var(--v2-text-2)]">
               <GitBranch size={11} aria-hidden className="shrink-0" /><span className="truncate">{branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
             </button>

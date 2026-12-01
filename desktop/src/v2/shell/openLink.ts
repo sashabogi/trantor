@@ -1,5 +1,5 @@
-// One place a chat link goes to when clicked (#14327): a url opens in the browser, a path opens in
-// Code (at its line, or revealed when it is a folder), a commit opens in History, a card opens in
+// One place a chat link goes to when clicked (#14327): a url opens in the browser, a path opens as a
+// Workspace document (at its line, or revealed when a folder), a commit in History, a card in
 // the card sheet. Every effect is a dependency, so the routing is testable without a shell.
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -42,7 +42,7 @@ export async function openLink(project: string, link: Link, deps: OpenLinkDeps, 
   if (link.kind === "card") { deps.openCard(project, Number(link.href)); return; }
   if (link.kind === "commit") {
     deps.setIntent(project, { kind: "commit", sha: link.href, seat });
-    deps.navigate("code", project);
+    deps.navigate("workspace", project);
     return;
   }
   const where = await deps.resolvePath(project, link.href);
@@ -51,5 +51,5 @@ export async function openLink(project: string, link: Link, deps: OpenLinkDeps, 
   deps.setIntent(project, where.dir
     ? { kind: "folder", path: where.path, seat }
     : { kind: "file", path: where.path, line: link.line, col: link.col, seat });
-  deps.navigate("code", project);
+  deps.navigate("workspace", project);
 }

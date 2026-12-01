@@ -25,6 +25,7 @@ import { StashesSection } from "./StashesSection";
 import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
 import { readScmView, writeScmView, type ScmView } from "./sectionState";
+import { SearchPane } from "../../screens/Code/SearchPane";
 
 export type ScmSidebarProps = {
   onReviewMessage?: (message: ReviewMessage) => void;
@@ -39,7 +40,8 @@ export type ScmSidebarProps = {
   /** a Branches and seats row click: null is the main checkout */
   onPickScope: (seat: string | null) => void;
   onMutated: () => void;
-  onOpenFile: (path: string) => void;
+  /** a tree row, or a search match at its line and column */
+  onOpenFile: (path: string, line?: number, column?: number) => void;
   onOpenChange: (path: string) => void;
   onOpenCommit: (sha: string) => void;
   onOpenConflict?: (path: string) => void;
@@ -53,6 +55,11 @@ export type ScmSidebarProps = {
   onNavigate?: Navigate;
   /** header-row extras: the column's collapse button, the open-full-tab button */
   actions?: ReactNode;
+  /** #14619: the host drives Changes / Files / Search (a folder reveal, Focus search); else the column keeps its own */
+  view?: ScmView;
+  onView?: (view: ScmView) => void;
+  /** bumped by the host after a folder reveal, so the tree reads the folders now left open */
+  explorerKey?: number;
 };
 
 /** What a git-dependent section shows while the panel has no snapshot. */
@@ -115,7 +122,7 @@ export function ScmSidebar(p: ScmSidebarProps) {
   return <ScmSidebarView {...view} scopeName={scopeName} />;
 }
 
-const VIEWS = [{ value: "changes", label: "Changes" }, { value: "files", label: "Files" }] as const satisfies readonly { value: ScmView; label: string }[];
+const VIEWS = [{ value: "changes", label: "Changes" }, { value: "files", label: "Files" }, { value: "search", label: "Search" }] as const satisfies readonly { value: ScmView; label: string }[];
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -156,9 +163,13 @@ function ScmSidebarView(p: ViewProps) {
   const folder = worktree?.path ?? p.scope ?? "";
   const files = snap?.status.length ?? worktree?.changed;
   const fetch = useFetch(p.project, p.scope, p.onMutated);
-  const [view, setViewState] = useState<ScmView>(readScmView);
+  const [ownView, setViewState] = useState<ScmView>(readScmView);
+  const view = p.view ?? ownView;
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
-  const setView = (next: ScmView) => { setViewState(next); writeScmView(next); };
+  const setView = (next: ScmView) => { setViewState(next); writeScmView(next); p.onView?.(next); };
+  // #14619: Search keeps its query, options and results while another view shows.
+  const [searched, setSearched] = useState(view === "search");
+  if (view === "search" && !searched) setSearched(true);
   const upstreamTitle = snap?.upstream ? `upstream ${snap.upstream}` : "no upstream: ahead counts unlanded work against main";
   const aheadTitle = `${upstreamTitle}${fetch.fetchedAt ? ` · fetched ${ago(fetch.fetchedAt)}` : ""}`;
   const away = snap ? arrows(snap) : "";
@@ -205,11 +216,14 @@ function ScmSidebarView(p: ViewProps) {
       </div>
       {view === "files" && <div ref={setToolbarSlot} data-files-toolbar className="shrink-0" />}
       {/* #14344: one scroller for the whole column; groups open and close in it, none scrolls inside itself. */}
-      <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {view !== "search" && <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {view === "files"
-          ? toolbarSlot && <ExplorerTree project={p.project} seat={p.scope} onOpen={p.onOpenFile} openPath={p.selectedPath ?? null} toolbarSlot={toolbarSlot} />
+          ? toolbarSlot && <ExplorerTree key={p.explorerKey ?? 0} project={p.project} seat={p.scope} onOpen={p.onOpenFile} openPath={p.selectedPath ?? null} toolbarSlot={toolbarSlot} />
           : <ChangesView {...p} snap={snap} />}
-      </div>
+      </div>}
+      {searched && <div data-scm-search className={view === "search" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <SearchPane project={p.project} scope={p.scope} onOpen={p.onOpenFile} onMutated={p.onMutated} />
+      </div>}
     </div>
   );
 }

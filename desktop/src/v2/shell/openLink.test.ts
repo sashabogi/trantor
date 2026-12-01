@@ -35,17 +35,17 @@ describe("openLink", () => {
     expect(h.intents).toEqual([]);
   });
 
-  it("a commit leaves a commit intent and goes to Code, in the seat's scope", async () => {
+  it("a commit leaves a commit intent and goes to the Workspace (#14619), in the seat's scope", async () => {
     const h = harness();
     await openLink("trantor", link("commit", "9fabcb92"), h.deps, "codex-8");
     expect(h.intents).toEqual([{ project: "trantor", intent: { kind: "commit", sha: "9fabcb92", seat: "codex-8" } }]);
-    expect(h.log).toEqual(["navigate:code:trantor"]);
+    expect(h.log).toEqual(["navigate:workspace:trantor"]);
   });
 
   it("a file in the checkout opens at its line and column, by its checkout-relative name", async () => {
     const h = harness({ path: "desktop/src/a.ts", dir: false, inside: true });
     await openLink("trantor", link("path", "/Users/me/trantor/desktop/src/a.ts", { line: 42, col: 7 }), h.deps);
-    expect(h.log).toEqual(["resolve:trantor:/Users/me/trantor/desktop/src/a.ts", "navigate:code:trantor"]);
+    expect(h.log).toEqual(["resolve:trantor:/Users/me/trantor/desktop/src/a.ts", "navigate:workspace:trantor"]);
     expect(h.intents).toEqual([{ project: "trantor", intent: { kind: "file", path: "desktop/src/a.ts", line: 42, col: 7, seat: undefined } }]);
   });
 
@@ -59,10 +59,10 @@ describe("openLink", () => {
     const h = harness({ path: "desktop/src", dir: true, inside: true });
     await openLink("trantor", link("path", "desktop/src", { line: 3 }), h.deps, "codex-8");
     expect(h.intents).toEqual([{ project: "trantor", intent: { kind: "folder", path: "desktop/src", seat: "codex-8" } }]);
-    expect(h.log).toContain("navigate:code:trantor");
+    expect(h.log).toContain("navigate:workspace:trantor");
   });
 
-  it("a path outside the checkout is only revealed in Finder, never opened, and not in Code", async () => {
+  it("a path outside the checkout is only revealed in Finder, never opened, and not in the Workspace", async () => {
     const h = harness({ path: "/Users/me/notes.md", dir: false, inside: false });
     await openLink("trantor", link("path", "~/notes.md"), h.deps);
     expect(h.log).toEqual(["resolve:trantor:~/notes.md", "reveal:/Users/me/notes.md"]);

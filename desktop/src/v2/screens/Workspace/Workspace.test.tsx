@@ -12,6 +12,7 @@ import type { PaneTarget } from "../../../features/workspace/paneTargets";
 import { closeCardSheet, currentCardSheet } from "../../shell/cardIntent";
 import { takeOpenIntent } from "../../shell/openIntent";
 import { WorkspaceScreen } from "./index";
+import { resetOpenTabs } from "../Code/useTabs";
 import { tabKey } from "./tabState";
 import type { BrowserState } from "./browserModel";
 import { ComposerAdapter } from "./ComposerAdapter";
@@ -21,7 +22,7 @@ import { gridColumns, takesSeatMessage, visibleSeats, type SeatView } from "./se
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const PANES: WorkspacePanes = {
+const PANES: Pick<WorkspacePanes, "TerminalPane" | "RightPanel"> = {
   TerminalPane: ({ agent }) => <div data-testid="terminal" data-agent={agent} />,
   RightPanel: () => <aside aria-label="Project panel" />,
 };
@@ -98,7 +99,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetOpenTabs(); });
 
 const mountScreen = async (client: HubClient, onNavigate: ComponentProps<typeof WorkspaceScreen>["onNavigate"] = () => {}) => {
   await act(async () => { root.render(withPanes(<WorkspaceScreen client={client} project="trantor" onNavigate={onNavigate} />)); });
@@ -259,14 +260,19 @@ describe("selection and inspector", () => {
     expect(head?.querySelectorAll('[role="img"]')).toHaveLength(1);
   });
 
-  it("opens the worktree in Code through onNavigate", async () => {
+  // #14619: the review opens here, in the centre, on THIS seat's worktree history; no Code lens.
+  it("reviews the seat's worktree as a document with Back to seat", async () => {
     const go = vi.fn();
     await mountScreen(fakeClient([]), go);
     await click(host.querySelector('button[aria-label="More actions for codex-8"]'));
-    await click([...host.querySelectorAll('[role="menuitem"]')].find(e => e.textContent === "Open codex-8's worktree in Code") ?? null);
-    expect(go).toHaveBeenCalledWith("code");
-    // #14351: the button carries a scope intent for THIS seat's worktree.
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8" });
+    await click([...host.querySelectorAll('[role="menuitem"]')].find(e => e.textContent === "Review codex-8's worktree") ?? null);
+    expect(go).toHaveBeenCalledWith("workspace");
+    expect(takeOpenIntent("trantor")).toBeUndefined();
+    expect(host.querySelector('[role="tab"][id="doc-tab-history:codex-8"]')).not.toBeNull();
+    const back = [...host.querySelectorAll('button')].find(b => b.textContent === "Back to seat");
+    expect(back).toBeDefined();
+    await click(back ?? null);
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
   });
 
   it("Swap on a seat offers every agent but its own: no GLM row on glm-5, and the CLI swaps the seat (#14062)", async () => {

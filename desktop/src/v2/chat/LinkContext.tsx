@@ -48,7 +48,7 @@ export function ChatLinks({ project, navigate, seat, deps, browserOpen = openInB
           : openLink(project, link, wired, seat);
         void action.catch(() => {});
       },
-      openDiff: path => { setOpenIntent(project, { kind: "change", path, seat }); navigate("code", project); },
+      openDiff: path => { setOpenIntent(project, { kind: "change", path, seat }); navigate("workspace", project); },
       locate: async path => {
         try { return (await wired.resolvePath(project, path))?.inside ? "inside" : "outside"; }
         catch { return "unknown"; }

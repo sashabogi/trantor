@@ -62,7 +62,7 @@ describe("ChatLinks", () => {
     });
     await act(async () => { host.querySelector("a")?.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(intents).toEqual([{ kind: "file", path: "src/a.ts", line: 7, col: undefined, seat: undefined }]);
-    expect(went).toEqual(["code:p"]);
+    expect(went).toEqual(["workspace:p"]);
   });
 
   it("opens a card from a card link", async () => {
@@ -74,7 +74,7 @@ describe("ChatLinks", () => {
     expect(went).toEqual(["card:14306"]);
   });
 
-  it("Open diff sets the change intent for the path and goes to Code", async () => {
+  it("Open diff sets the change intent for the path and goes to the Workspace (#14619)", async () => {
     const { deps, went } = fakeDeps();
     function Probe() {
       const { openDiff } = useLinks();
@@ -83,7 +83,7 @@ describe("ChatLinks", () => {
     await act(async () => { root.render(<ChatLinks project="proj-diff" navigate={deps.navigate} deps={deps}><Probe /></ChatLinks>); });
     await act(async () => { host.querySelector("button")?.click(); });
     expect(takeOpenIntent("proj-diff")).toEqual({ kind: "change", path: "src/b.ts", seat: undefined });
-    expect(went).toEqual(["code:proj-diff"]);
+    expect(went).toEqual(["workspace:proj-diff"]);
   });
 });
 

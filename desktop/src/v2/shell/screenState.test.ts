@@ -47,7 +47,8 @@ beforeEach(() => {
 describe("screenState validators", () => {
   it("lensScreenOf takes only lens screens the shell can show", () => {
     expect(lensScreenOf("workspace")).toBe("workspace");
-    expect(lensScreenOf("code")).toBe("code");
+    // #14619: a stored Code lens is an old choice; it reopens the Workspace that replaced it
+    expect(lensScreenOf("code")).toBe("workspace");
     expect(lensScreenOf("board")).toBe("board");
     // a classic-only lens, a fleet screen and junk never become a screen
     expect(lensScreenOf("chat")).toBeNull();
@@ -66,11 +67,11 @@ describe("screenState validators", () => {
 
 describe("initialScreen restore order and fallbacks", () => {
   it("the fleet screen you left wins over the project's lens", () => {
-    expect(initialScreen("inbox", "code", "trantor")).toBe("inbox");
+    expect(initialScreen("inbox", "graph", "trantor")).toBe("inbox");
   });
 
   it("with no fleet screen the project's remembered lens reopens", () => {
-    expect(initialScreen(null, "code", "trantor")).toBe("code");
+    expect(initialScreen(null, "graph", "trantor")).toBe("graph");
   });
 
   it("nothing stored lands on Dashboard, with or without a project", () => {
@@ -78,7 +79,7 @@ describe("initialScreen restore order and fallbacks", () => {
   });
 
   it("a missing project lands on Dashboard even with a lens stored", () => {
-    expect(initialScreen(null, "code", "")).toBe("dashboard");
+    expect(initialScreen(null, "graph", "")).toBe("dashboard");
     expect(initialScreen(null, null, "")).toBe("dashboard");
   });
 });
@@ -87,7 +88,7 @@ describe("projectLens round-trip", () => {
   it("reads the stored lens and drops values the shell cannot show", async () => {
     const store = fakeLensStore();
     store.rows.set("trantor", "code");
-    expect(await projectLensGet("trantor", store.invokeFn)).toBe("code");
+    expect(await projectLensGet("trantor", store.invokeFn)).toBe("workspace");
     store.rows.set("trantor", "chat");
     expect(await projectLensGet("trantor", store.invokeFn)).toBeNull();
     store.rows.delete("trantor");
@@ -97,7 +98,7 @@ describe("projectLens round-trip", () => {
   it("a refusing command reads as null and a refusing store stays quiet", async () => {
     const refusing = fakeLensStore("refuse");
     expect(await projectLensGet("trantor", refusing.invokeFn)).toBeNull();
-    await expect(projectLensSet("trantor", "code", refusing.invokeFn)).resolves.toBeUndefined();
+    await expect(projectLensSet("trantor", "graph", refusing.invokeFn)).resolves.toBeUndefined();
   });
 });
 
@@ -110,16 +111,16 @@ describe("rememberScreen writes", () => {
   it("a lens screen is remembered per project and retires the fleet key", () => {
     mem.set(SCREEN_KEY, "inbox");
     const store = fakeLensStore();
-    rememberScreen("code", "trantor", store.invokeFn);
+    rememberScreen("graph", "trantor", store.invokeFn);
     expect(mem.has(SCREEN_KEY)).toBe(false);
-    expect(store.rows.get("trantor")).toBe("code");
-    expect(store.sets).toEqual([{ project: "trantor", lens: "code" }]);
+    expect(store.rows.get("trantor")).toBe("graph");
+    expect(store.sets).toEqual([{ project: "trantor", lens: "graph" }]);
   });
 
   it("a lens screen with no project only retires the fleet key", () => {
     mem.set(SCREEN_KEY, "inbox");
     const store = fakeLensStore();
-    rememberScreen("code", "", store.invokeFn);
+    rememberScreen("graph", "", store.invokeFn);
     expect(mem.has(SCREEN_KEY)).toBe(false);
     expect(store.sets).toEqual([]);
   });
@@ -130,6 +131,6 @@ describe("rememberScreen writes", () => {
       removeItem: () => { throw new Error("blocked"); }, clear: () => {}, key: () => null, length: 0,
     });
     expect(() => rememberScreen("inbox", "trantor")).not.toThrow();
-    expect(() => rememberScreen("code", "trantor")).not.toThrow();
+    expect(() => rememberScreen("graph", "trantor")).not.toThrow();
   });
 });

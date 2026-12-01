@@ -138,7 +138,7 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
           return (
             <div key={t.id} className={`flex shrink-0 items-center rounded-t-md border-x border-t-2 ${on ? "border-x-[var(--v2-edge)] border-t-[var(--v2-accent)]" : "border-x-transparent border-t-transparent hover:bg-[var(--v2-raised)]"}`}
               style={on ? { background: p.pane, borderBottom: `1px solid ${p.pane}`, marginBottom: "-1px" } : undefined}>
-              <button type="button" role="tab" id={t.buttonId} aria-selected={on} aria-controls={t.controls} title={t.title}
+              <button type="button" role="tab" id={t.buttonId} aria-selected={on} aria-controls={t.controls} aria-label={t.ariaLabel} title={t.title}
                 tabIndex={i === tabbable ? 0 : -1} ref={el => { buttons.current[i] = el; }}
                 onClick={() => p.onSelect(t.id)} onKeyDown={e => key(e, i)}
                 className={`flex h-full min-w-0 items-center gap-1.5 border-0 px-3 py-1.5 text-v2-body font-medium ${on ? "text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-muted)] hover:text-[var(--v2-text)]"}`}>

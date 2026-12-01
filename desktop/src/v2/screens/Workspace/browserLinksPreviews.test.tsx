@@ -24,7 +24,7 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); });
 
 describe("B4 chat links", () => {
-  it("routes plain markdown and autolinks into the project browser, Cmd-click externally, paths into Code", async () => {
+  it("routes plain markdown and autolinks into the project browser, Cmd-click externally, paths into the Workspace", async () => {
     const calls: string[] = [];
     const deps: OpenLinkDeps = {
       navigate: screen => { calls.push(screen); }, openUrl: url => { calls.push(`external:${url}`); },
@@ -40,7 +40,7 @@ describe("B4 chat links", () => {
     await act(async () => { anchors[0].click(); anchors[1].click(); });
     await act(async () => { anchors[0].dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })); });
     await act(async () => { anchors[2].click(); });
-    expect(calls).toEqual(["b4:http://localhost:5173/", "b4:https://example.com", "external:http://localhost:5173/", "code"]);
+    expect(calls).toEqual(["b4:http://localhost:5173/", "b4:https://example.com", "external:http://localhost:5173/", "workspace"]);
   });
 
   it("creates the first page, navigates an existing page, and reveals only after the command succeeds", async () => {

@@ -1,5 +1,5 @@
 // The source-control toolbar (#13988): branch pill and picker, the Fetch/Pull/Push Sync menu,
-// how long ago git was read, and the Changes / History switch.
+// how long ago git was read, and (when the host has both views) the Changes / History switch.
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, GitBranch, RefreshCw } from "lucide-react";
 import { aheadLabel } from "../../../features/code/gitApi";
@@ -74,7 +74,8 @@ function SyncMenu({ project, snap, scope, onDone, onError }: {
 
 export function Toolbar({ project, snap, seats, scope, acts, view, onView, onMutated, onError, onOpenConflict }: {
   project: string; snap: ScopeSnapshot | null; seats: SeatInfo[]; scope: string | null; acts: PickerActions;
-  view: ScmView; onView: (v: ScmView) => void; onMutated: () => void; onError: (m: string) => void; onOpenConflict: (path: string | null) => void;
+  /** #14619: the history document has no Changes view to switch to, so it passes no view. */
+  view?: ScmView; onView?: (v: ScmView) => void; onMutated: () => void; onError: (m: string) => void; onOpenConflict: (path: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
@@ -101,7 +102,7 @@ export function Toolbar({ project, snap, seats, scope, acts, view, onView, onMut
       <SyncMenu project={project} snap={snap} scope={scope} onDone={onMutated} onError={onError} />
       {snap && <span className="text-v2-body text-[var(--v2-muted)]" title="When git was last read for this view">read {readAgo(snap.readAt, now)}</span>}
       <span className="flex-1" />
-      <Seg label="View" value={view} onChange={onView} options={[{ value: "changes", label: "Changes" }, { value: "history", label: "History" }]} />
+      {view && onView && <Seg label="View" value={view} onChange={onView} options={[{ value: "changes", label: "Changes" }, { value: "history", label: "History" }]} />}
     </div>
   );
 }

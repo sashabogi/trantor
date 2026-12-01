@@ -4,13 +4,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SOURCE_TAB, TabBar, type CodeTab } from "./TabBar";
+import { TabBar, type CodeTab } from "./TabBar";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FILE_TAB: CodeTab = { id: "file::src/a.ts", kind: "file", label: "a.ts", scope: null, path: "src/a.ts" };
-const TABS: CodeTab[] = [SOURCE_TAB, FILE_TAB];
+const DIFF_TAB: CodeTab = { id: "diff::src/b.ts", kind: "diff", label: "b.ts", scope: null, path: "src/b.ts" };
+const TABS: CodeTab[] = [DIFF_TAB, FILE_TAB];
 
 type Over = { dirty?: ReadonlySet<string>; confirmId?: string | null };
 
@@ -55,11 +56,11 @@ describe("TabBar dirty dot (#14072)", () => {
     expect(host.querySelector('[title="Unsaved changes"]')).toBeNull();
   });
 
-  it("the dot rides a clickable tab, and the Source control tab never closes", async () => {
+  it("the dot rides a clickable tab, and every document (#14619: no permanent Source control tab) closes", async () => {
     await render({ dirty: new Set([FILE_TAB.id]) });
     await click('[role="tab"][aria-selected="true"]');
     expect(onActivate).toHaveBeenCalledWith(FILE_TAB.id);
-    expect(host.querySelector('button[aria-label="Close Source control"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Close b.ts"]')).not.toBeNull();
   });
 });
 

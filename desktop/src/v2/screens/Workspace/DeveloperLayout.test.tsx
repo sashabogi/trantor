@@ -1,0 +1,270 @@
+// @vitest-environment happy-dom
+// #14619: Developer rearranges the Workspace into the IDE layout and the Code lens is gone. Every
+// intent that once opened Code lands here; a mode switch keeps documents and the chat in place.
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { HubClient, type Peer } from "../../../shared/api/client";
+import { LENS_SCREENS, screenOf } from "../../routes";
+import { getCommands } from "../../shell/commands";
+import { clearGraphBack, currentGraphBack } from "../../shell/graphBack";
+import { setOpenIntent, takeOpenIntent } from "../../shell/openIntent";
+import { MODE_CONFIG, MODE_KEY, saveMode } from "../../shell/shellMode";
+import { expandedKey } from "../../ui/useExplorerData";
+import type { FileEditorProps } from "../Code/FileEditor";
+import { resetOpenTabs } from "../Code/useTabs";
+import { WorkspaceScreen } from "./index";
+import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
+
+// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A chat stand-in with a draft of its own: it keeps the words only while it stays mounted. */
+function DraftChat() {
+  const [text, setText] = useState("");
+  return <section aria-label="Project panel"><textarea aria-label="Chat draft" value={text} onChange={e => setText(e.target.value)} /></section>;
+}
+/** An editor stand-in: its text lives in the mounted component, like a live Monaco model and its undo. */
+function FakeEditor({ path, onDirty }: FileEditorProps) {
+  const [text, setText] = useState("hello");
+  return <textarea aria-label={`Editor ${path}`} value={text} onChange={e => { setText(e.target.value); onDirty?.(e.target.value !== "hello"); }} />;
+}
+const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: ({ agent }) => <div data-testid="terminal" data-agent={agent} />, RightPanel: DraftChat, FileEditor: FakeEditor };
+
+const now = Date.now();
+const PEERS: Peer[] = [
+  { session: "orchestrator:trantor", project: "trantor", online: true, lastSeen: now, kind: "agent", llm: "claude" },
+  { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now, status: "working", kind: "agent", llm: "codex" },
+];
+const client = () => new HubClient("http://hub.test", async ({ path }) => {
+  if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+  return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
+});
+const CHECKOUT = {
+  branch: "main", upstream: "origin/main", ahead: 0, behind: 0,
+  status: [{ path: "bin/a.mjs", x: " ", y: "M" }], counts: [{ path: "bin/a.mjs", plus: 4, minus: 1 }],
+  log: [{ sha: "fedcba9", author: "orchestrator", when: "5 minutes ago", subject: "#13988 Land the checkout panel" }],
+};
+const SHOW = {
+  sha: "fedcba9000000000000000000000000000000000", truncated: false,
+  files: [{ path: "src/landed.ts", status: "M", plus: 1, minus: 1 }],
+  patch: "diff --git a/src/landed.ts b/src/landed.ts\n--- a/src/landed.ts\n+++ b/src/landed.ts\n@@ -1,1 +1,1 @@\n-before\n+after landing\n",
+};
+const ROOTS = JSON.stringify([{ name: "README.md", path: "README.md", dir: false }]);
+
+let host: HTMLDivElement;
+let root: Root;
+let calls: string[];
+let mem: Map<string, string>;
+beforeEach(() => {
+  calls = [];
+  mem = new Map([[MODE_KEY, "developer"], ["trantor.v2.workspace.filesOpen", "true"]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
+  });
+  mockIPC((command, args) => {
+    calls.push(command);
+    // SAFETY: mockIPC types args as unknown; the git commands are invoked with an object of named args.
+    const named = (args ?? {}) as { path?: string; side?: string };
+    if (command === "herdr_seats") return "[]";
+    if (command === "identity_name") return "sasha";
+    if (command === "project_files") return ROOTS;
+    if (command === "read_file") return JSON.stringify({ text: "hello", truncated: false, bytes: 5 });
+    if (command === "git_panel") return JSON.stringify(CHECKOUT);
+    if (command === "git_show") return JSON.stringify(SHOW);
+    if (command === "file_diff" && named.side === "staged") return "";
+    if (command === "file_diff") return `diff --git a/${named.path} b/${named.path}\n--- a/${named.path}\n+++ b/${named.path}\n@@ -1,1 +1,1 @@\n-old\n+new\n`;
+    if (command === "text_search") return JSON.stringify({ files: [], truncated: false });
+    if (command === "plugin:event|listen") return 1;
+    return null;
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals();
+  takeOpenIntent("trantor"); resetOpenTabs(); clearGraphBack();
+});
+
+const flush = () => act(async () => { await new Promise(r => setTimeout(r, 30)); });
+const mount = async (onNavigate: (s: string) => void = () => undefined) => {
+  await act(async () => {
+    root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={onNavigate} /></WorkspacePanesContext.Provider>);
+  });
+  await flush(); await flush();
+};
+const docTabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Open documents"] [role="tab"]')].map(t => t.id.replace(/^doc-tab-/, ""));
+const activeDoc = () => host.querySelector('[role="tablist"][aria-label="Open documents"] [role="tab"][aria-selected="true"]')?.id.replace(/^doc-tab-/, "") ?? null;
+const column = () => host.querySelector('aside[aria-label="Source control"]');
+const button = (text: string, scope: ParentNode = host) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === text) ?? null;
+const click = async (el: Element | null) => { expect(el).not.toBeNull(); await act(async () => { if (el instanceof HTMLElement) el.click(); }); await flush(); };
+const typeInto = async (field: HTMLTextAreaElement | null, text: string) => {
+  expect(field).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const setMode = async (mode: "developer" | "orchestrator") => { await act(async () => { saveMode(mode); }); await flush(); };
+
+describe("lenses without Code", () => {
+  it("has five lenses in one order in every mode, and Developer and Mixed land on the Workspace", () => {
+    expect(LENS_SCREENS).toEqual(["workspace", "graph", "board", "feed", "bus"]);
+    expect(MODE_CONFIG.developer.lenses).toEqual(MODE_CONFIG.orchestrator.lenses);
+    expect(MODE_CONFIG.developer.landing).toBe("workspace");
+    expect(MODE_CONFIG.mixed.landing).toBe("workspace");
+    expect(screenOf("code")).toBe("workspace");
+  });
+});
+
+describe("the Developer layout", () => {
+  it("renders the left column, the centre with a compact seat strip and documents, the bottom tools and the chat", async () => {
+    await mount();
+    const ws = host.querySelector('[data-layout="developer"]');
+    expect(ws).not.toBeNull();
+    expect(column()).not.toBeNull();
+    const centre = ws?.querySelector('[data-region="center"]');
+    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')?.parentElement?.className ?? "").toBeDefined();
+    expect(centre?.querySelector('[role="tablist"][aria-label="Open documents"]')).not.toBeNull();
+    expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
+    expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
+    expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
+      .toEqual(["Terminal", "Activity", "Output", "Problems"]);
+    expect(host.querySelector('aside[aria-label="Chat column"] section[aria-label="Project panel"]')).not.toBeNull();
+    // Developer draws no seat work area: the seat's session shows only in Activity.
+    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+  });
+
+  it("opens documents in the centre from the changes, the tree and a search match", async () => {
+    await mount();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
+    expect(host.querySelector('[data-testid="document-body"]')?.textContent).toContain("new");
+    await click(button("Files", column() ?? host));
+    await flush();
+    await click(column()?.querySelector('[role="treeitem"][data-path="README.md"]') ?? null);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs", "file::README.md"]);
+    expect(activeDoc()).toBe("file::README.md");
+    await click(button("Search", column() ?? host));
+    expect(column()?.querySelector("#v2-text-search")).not.toBeNull();
+  });
+
+  it("Activity shows the selected seat's own session, read only, and follows the strip", async () => {
+    await mount();
+    await click(host.querySelector('[role="tab"][id="bottom-panel-tab-activity"]'));
+    const activity = () => host.querySelector('[data-testid="seat-activity"]');
+
+    expect(activity()?.getAttribute("data-seat")).toBe("orchestrator:trantor");
+    const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
+    await click(codex ?? null);
+    expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
+    expect(host.querySelectorAll('[data-testid="terminal"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+  });
+
+  it("registers Focus search in files, which shows the Search view", async () => {
+    await mount();
+    await click(button("Changes", column() ?? host));
+    await act(async () => { getCommands().find(c => c.id === "search.inFiles")?.run(); await new Promise(r => setTimeout(r, 10)); });
+    expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Search");
+  });
+});
+
+describe("switching modes keeps work", () => {
+  it("keeps an open dirty document and the chat draft mounted across Developer and Orchestrator", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts" });
+    await mount();
+    const dot = () => host.querySelector('[role="tab"][id="doc-tab-file::src/a.ts"] [title="Unsaved changes"]');
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor src/a.ts"]');
+    await typeInto(editor, "unsaved words");
+    const doc = host.querySelector('[data-slot="documents"]');
+    expect(docTabs()).toEqual(["file::src/a.ts"]);
+    expect(dot()).not.toBeNull();
+    const chat = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]');
+    await typeInto(chat, "half a thought");
+    await setMode("orchestrator");
+    expect(host.querySelector('[data-layout="orchestrator"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')).toBe(doc);
+    expect(host.querySelector('textarea[aria-label="Editor src/a.ts"]')).toBe(editor);
+    expect(host.querySelector('textarea[aria-label="Chat draft"]')).toBe(chat);
+    expect(chat?.value).toBe("half a thought");
+    await setMode("developer");
+    expect(host.querySelector('[data-slot="documents"]')).toBe(doc);
+    expect(docTabs()).toEqual(["file::src/a.ts"]);
+    expect(dot()).not.toBeNull();
+    expect(host.querySelector('textarea[aria-label="Editor src/a.ts"]')).toBe(editor);
+    expect(editor?.value).toBe("unsaved words");
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]')?.value).toBe("half a thought");
+  });
+
+  it("in Orchestrator a document opens over the seat with Back to seat, which returns to the seat", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    await mount();
+    const docs = () => host.querySelector('[data-slot="documents"]');
+    expect(docs()?.classList.contains("hidden")).toBe(true);
+    expect(docs()?.hasAttribute("inert")).toBe(true);
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(docs()?.classList.contains("hidden")).toBe(false);
+    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(true);
+    await click(button("Back to seat"));
+    expect(docs()?.classList.contains("hidden")).toBe(true);
+    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
+  });
+});
+
+describe("intents that opened Code land in the Workspace", () => {
+  it("a file intent opens its editor tab at the line, in the seat's scope, and is consumed", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts", line: 4, col: 2, seat: "codex-8" });
+    await mount();
+    expect(docTabs()).toEqual(["file:codex-8:src/a.ts"]);
+    expect(takeOpenIntent("trantor")).toBeUndefined();
+  });
+
+  it("change, conflict and commit intents open the diff, the merge view and the history document", async () => {
+    await mount();
+    await act(async () => { setOpenIntent("trantor", { kind: "change", path: "bin/a.mjs" }); });
+    await flush();
+    await act(async () => { setOpenIntent("trantor", { kind: "conflict", path: "src/c.ts" }); });
+    await flush();
+    await act(async () => { setOpenIntent("trantor", { kind: "commit", sha: "fedcba9" }); });
+    await flush();
+    expect(docTabs()).toEqual(["diff::bin/a.mjs", "conflict:", "history:"]);
+    expect(host.querySelector('[data-testid="history-document"]')?.textContent).toContain("Land the checkout panel");
+  });
+
+  it("a change intent for a file with no uncommitted change opens the file itself", async () => {
+    setOpenIntent("trantor", { kind: "change", path: "src/clean.ts" });
+    await mount();
+    await flush();
+    expect(docTabs()).toEqual(["file::src/clean.ts"]);
+  });
+
+  it("a folder intent opens Files with that folder and the ones above it left open", async () => {
+    setOpenIntent("trantor", { kind: "folder", path: "src/lib" });
+    await mount();
+    expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Files");
+    expect(JSON.parse(mem.get(expandedKey("trantor", null)) ?? "[]")).toEqual(["src", "src/lib"]);
+  });
+
+  it("a remote source-control intent opens the read-only remote review document", async () => {
+    await mount();
+    await act(async () => { setOpenIntent("trantor", { kind: "source-control", seat: "kimi-9", machine: "other-host" }); });
+    await flush();
+    expect(docTabs()).toEqual(["remote:other-host:kimi-9"]);
+    expect(host.querySelector('[data-testid="remote-code"]')).not.toBeNull();
+  });
+
+  it("a graph file offers the way back, and Cmd+[ returns to the graph", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts", fromGraph: true });
+    const gone: string[] = [];
+    await mount(s => gone.push(s));
+    expect(currentGraphBack()).toEqual({ project: "trantor", path: "src/a.ts" });
+    expect(host.querySelector('[data-testid="back-to-graph"]')).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "[", metaKey: true, cancelable: true })); });
+    expect(gone).toEqual(["graph"]);
+    expect(currentGraphBack()).toBeNull();
+  });
+});

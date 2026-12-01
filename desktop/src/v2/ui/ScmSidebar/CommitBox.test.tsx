@@ -3,9 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { CommitBox } from "./ChangesList";
+import { CommitBox } from "./CommitBox";
 import { MODE_KEY } from "../../shell/shellMode";
-import type { ScopeSnapshot } from "./useScopeGit";
+import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

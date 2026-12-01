@@ -141,6 +141,10 @@
 .v2-fade-in { animation: v2-fade-in 120ms ease; }
 @keyframes v2-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .v2-tick, .v2-fade-in { transition: none; animation: none; } }
+/* #14619: a mode switch rearranges the Workspace; the regions settle over one short fade, never a pixel animation. */
+.v2-layout-settle { transition: opacity var(--v2-dur-2) var(--v2-ease); }
+.v2-layout-settle[data-settling] { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-layout-settle { transition: none; } .v2-layout-settle[data-settling] { opacity: 1; } }
 
 /* #13984 drill: the shell root takes focus on click so a shortcut reaches it; it draws no ring. */
 .v2-root:focus { outline: none; }

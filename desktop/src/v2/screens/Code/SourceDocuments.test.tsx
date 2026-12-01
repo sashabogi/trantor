@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { SourceDetail } from "./SourceControlTab";
+import { DiffDocument } from "./SourceDocuments";
 import type { ScopeSnapshot } from "./useScopeGit";
 
 // SAFETY: #14268 React uses this test-only flag to flush asynchronous fixture updates.
@@ -50,9 +50,8 @@ afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.uns
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
 const mount = async () => {
   await act(async () => {
-    root.render(<SourceDetail project="trantor" snap={snap} view="changes" cards={[]} chips={[{ path: "a.txt", letter: "M", plus: 1, minus: 1 }]}
-      selected="a.txt" onPick={() => {}} historyRows={[]} selectedKey={null} onSelectKey={() => {}}
-      acts={{ addToChat: () => {}, copy: () => {}, branchRefusal: null }} onNavigate={() => {}} onMutated={mutated} onError={() => {}} onOpenFile={() => {}} />);
+    root.render(<DiffDocument project="trantor" snap={snap} path="a.txt"
+      acts={{ addToChat: () => {}, copy: () => {}, branchRefusal: null }} onMutated={mutated} onOpenFile={() => {}} />);
   });
   await flush();
 };
@@ -65,7 +64,7 @@ const click = async (element: Element) => {
   await flush();
 };
 
-describe("Source control diff sides", () => {
+describe("Diff document sides (#14619: one file, no chip strip)", () => {
   it.each(["Combined", "Side by side"])("renders independent sections, actions and line selections in %s", async layout => {
     await mount();
     if (layout === "Side by side") await click(button(layout));

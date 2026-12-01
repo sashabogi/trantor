@@ -262,7 +262,7 @@ describe("header", () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("Git sets a source-control intent for the selected crew seat and opens Code", async () => {
+  it("Git sets a source-control intent for the selected crew seat and goes to the Workspace (#14619)", async () => {
     const nav: string[] = [];
     const target = { key: "codex-8", label: "codex-8", agent: "codex-8", brand: "codex", session: "codex-8:trantor", online: true, isOrchestrator: false };
     const seat: SeatView = { ...target, presence: "working", words: "working", target };
@@ -270,7 +270,7 @@ describe("header", () => {
     await click(byLabel("Git"));
     expect(byLabel("Git")?.title).toBe("Open source control");
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(nav).toEqual(["code"]);
+    expect(nav).toEqual(["workspace"]);
     expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8" });
   });
 

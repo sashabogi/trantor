@@ -11,13 +11,13 @@ import { Messages } from "../../features/messages/Messages";
 import { Play } from "lucide-react";
 import { ProjectTile } from "../ui/ProjectTile";
 import { IconButton } from "../ui/IconButton";
-import type { LensScreen, Navigate } from "../routes";
+import { screenOf, type LensScreen, type Navigate } from "../routes";
 import { landingLens } from "./shellMode";
 import { setOpenIntent } from "./openIntent";
 import { setGraphBack } from "./graphBack";
 import { takeMessagesFocus, watchMessagesFocus } from "./messagesFocus";
 
-export type ClassicLensProps = { client: HubClient; project: string; me: string; lens: Exclude<LensScreen, "workspace" | "code" | "board">; onNavigate: Navigate };
+export type ClassicLensProps = { client: HubClient; project: string; me: string; lens: Exclude<LensScreen, "workspace" | "board">; onNavigate: Navigate };
 
 /** #13984 drill: the classic components draw their own ProjectHeader (title + lens row) under the 2.0 tabs;
  *  theme.css hides exactly that header inside this wrapper, leaving each lens's own filters. */
@@ -27,12 +27,13 @@ export function ClassicLens(p: ClassicLensProps) {
 
 function ClassicLensBody({ client, project, me, lens, onNavigate }: ClassicLensProps) {
   const [seat, setSeat] = useState<string | null>(null);
-  const onLens = (l: Lens) => onNavigate(l);
+  // #14619: the classic lens row still names Code; it lands on the Workspace like every Code link.
+  const onLens = (l: Lens) => onNavigate(screenOf(l) ?? "workspace");
   if (lens === "graph") {
-    // #14495: the file the graph opens lands in Code on its own tab, with the origin recorded so
-    // Code can offer the classic "back to graph" return.
+    // #14495: the file the graph opens lands in the Workspace on its own tab, with the origin recorded so
+    // the document can offer the classic "back to graph" return.
     return <GraphLens client={client} project={project} lens="graph" onLens={onLens} seat={seat} onSeat={setSeat}
-      onOpenFile={p => { setOpenIntent(project, { kind: "file", path: p, fromGraph: true }); setGraphBack({ project, path: p }); onNavigate("code"); }} />;
+      onOpenFile={p => { setOpenIntent(project, { kind: "file", path: p, fromGraph: true }); setGraphBack({ project, path: p }); onNavigate("workspace"); }} />;
   }
   if (lens === "feed") return <Feed client={client} project={project} lens="feed" onLens={onLens} />;
   // The Bus lens: it needs the signed identity before the conversation can be read.

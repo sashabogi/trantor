@@ -1,10 +1,9 @@
 // #13988: the pure rules of the Code screen.
 import { describe, expect, it } from "vitest";
-import { deriveSeat, filterHistory, changeSide, groupBranches, parseCardRef, parseSearch, pickChange, sidebarVisible, toRow, type SeatInfo } from "./model";
+import { deriveSeat, filterHistory, changeSide, groupBranches, parseCardRef, parseSearch, pickChange, toRow, type SeatInfo } from "./model";
 import { pairHunk, parseUnifiedDiff } from "./diff";
 import { countConflicts, parseConflicts, resolveChunks } from "./conflicts";
 import { closeTab, openTab } from "./useTabs";
-import { SOURCE_TAB } from "./TabBar";
 
 describe("parseCardRef", () => {
   it("reads the first #card in a subject", () => {
@@ -65,14 +64,6 @@ describe("branch picker grouping", () => {
   });
 });
 
-describe("sidebar fold rule", () => {
-  it("folds while the full Source control tab is open, unless the operator brings it back", () => {
-    expect(sidebarVisible("source", false)).toBe(false);
-    expect(sidebarVisible("source", true)).toBe(true);
-    expect(sidebarVisible("file", false)).toBe(true);
-  });
-});
-
 describe("pickChange (#14044)", () => {
   const paths = ["bin/a.mjs", "src/a.ts"];
   it("the operator's pick wins, then the intent's focus, then the first chip", () => {
@@ -88,12 +79,16 @@ describe("pickChange (#14044)", () => {
 });
 
 describe("tabs", () => {
-  it("never closes the Source control tab and falls back to the left neighbour", () => {
+  // #14619: no permanent Source control tab, so the last close leaves an empty strip.
+  it("falls back to the left neighbour, then to nothing, and refreshes an open tab in place", () => {
+    const diff = { id: "d", kind: "diff" as const, label: "b.ts", scope: null, path: "b.ts" };
     const file = { id: "f", kind: "file" as const, label: "a.ts", scope: null, path: "a.ts" };
-    const tabs = openTab([SOURCE_TAB], file);
-    expect(closeTab(tabs, "f", "source").tabs).toHaveLength(2);
-    expect(closeTab(tabs, "f", "f")).toEqual({ tabs: [SOURCE_TAB], activeId: "source" });
+    const tabs = openTab(openTab([], diff), file);
+    expect(closeTab(tabs, "f", "f")).toEqual({ tabs: [diff], activeId: "d" });
+    expect(closeTab([file], "f", "f")).toEqual({ tabs: [], activeId: null });
     expect(openTab(tabs, file)).toBe(tabs);
+    const history = { id: "h", kind: "history" as const, label: "History", scope: null };
+    expect(openTab([history], { ...history, sha: "abc" })[0].sha).toBe("abc");
   });
 });
 

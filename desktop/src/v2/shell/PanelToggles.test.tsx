@@ -8,6 +8,7 @@ import { PanelToggles } from "./PanelToggles";
 import { ShortcutLayer } from "./ShortcutLayer";
 import { getPanelSlot, panelAvailable, setPanelSlot, togglePanel, usePanelSlot, usePanelSlots } from "./panelSlots";
 import type { Screen } from "../routes";
+import type { Mode } from "./shellMode";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -43,11 +44,11 @@ beforeEach(() => {
   seen = { sides: "" };});
 afterEach(() => { act(() => root.unmount()); act(() => readerRoot.unmount()); host.remove(); readerHost.remove(); });
 
-const mount = async (children: ReactNode, screen: Screen = "workspace") => {
+const mount = async (children: ReactNode, screen: Screen = "workspace", mode: Mode = "orchestrator") => {
   await act(async () => {
     root.render(<>
       <PanelToggles />
-      <ShortcutLayer project="demo" screen={screen} mode="orchestrator" onMode={vi.fn()} onNavigate={vi.fn()} onSearch={vi.fn()} />
+      <ShortcutLayer project="demo" screen={screen} mode={mode} onMode={vi.fn()} onNavigate={vi.fn()} onSearch={vi.fn()} />
       {children}
     </>);
   });
@@ -124,7 +125,7 @@ describe("the cluster", () => {
 
 describe("the chords", () => {
   it("⌘B, ⌥⌘B and ⌘J toggle the registered panels on the project screens", async () => {
-    await mount(<Probe />, "code");
+    await mount(<Probe />, "workspace", "developer");
     await press({ key: "b", metaKey: true });
     expect(left().getAttribute("aria-pressed")).toBe("true");
     await press({ key: "b", metaKey: true, altKey: true });
@@ -145,7 +146,7 @@ describe("the chords", () => {
   });
 
   it("alt separates ⌥⌘B from ⌘B, and ⌘J is the bottom panel's alone", async () => {
-    await mount(<Probe />, "code");
+    await mount(<Probe />, "workspace", "developer");
     await press({ key: "j", metaKey: true, altKey: true });
     expect(bottom().getAttribute("aria-pressed")).toBe("false");
     expect(left().getAttribute("aria-pressed")).toBe("false");

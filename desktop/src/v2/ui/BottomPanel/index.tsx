@@ -12,13 +12,15 @@ import { Tabs } from "../Tabs";
 
 type PanelTab = { id: BottomPanelTab; label: string; body: ReactNode };
 
-export function BottomPanel({ terminal, output, problems }: { terminal?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
+/** #14619: Activity is the selected seat's own session view, a different target from an operator shell. */
+export function BottomPanel({ terminal, activity, output, problems }: { terminal?: ReactNode; activity?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
   const pane = useActivePane();
   const mode = useShellMode();
   const state = useBottomPanelState(mode);
   const panel = useRef<HTMLDivElement | null>(null);
   const tabs = ([
     { id: "terminal", label: "Terminal", body: terminal },
+    { id: "activity", label: "Activity", body: activity },
     { id: "output", label: "Output", body: output },
     { id: "problems", label: "Problems", body: problems },
   ] satisfies PanelTab[]).filter(tab => tab.body !== undefined && tab.body !== null);
@@ -45,6 +47,7 @@ export function BottomPanel({ terminal, output, problems }: { terminal?: ReactNo
       if (!(event instanceof CustomEvent)) return;
       if (event.detail === "toggle") state.toggleOpen();
       else if (event.detail === "show-terminal") { state.setOpen(true); state.setActiveTab("terminal"); }
+      else if (event.detail === "show-activity") { state.setOpen(true); state.setActiveTab("activity"); }
     };
     window.addEventListener(BOTTOM_PANEL_EVENT, onAction);
     return () => window.removeEventListener(BOTTOM_PANEL_EVENT, onAction);

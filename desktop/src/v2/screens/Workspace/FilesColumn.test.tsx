@@ -10,6 +10,7 @@ import { HubClient } from "../../../shared/api/client";
 import { MODE_KEY } from "../../shell/shellMode";
 import { queueReviewMessage, takeReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 import { takeOpenIntent } from "../../shell/openIntent";
+import { resetOpenTabs } from "../Code/useTabs";
 import { getPanelSlot, togglePanel } from "../../shell/panelSlots";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
@@ -56,6 +57,7 @@ beforeEach(() => {
       if (args.agent) return JSON.stringify({ ...PANEL, branch: `seat/${args.agent}`, upstream: null, ahead: 3, behind: null });
       return JSON.stringify(conflicted ? { ...PANEL, status: [...PANEL.status, { path: "src/c.ts", x: "U", y: "U" }] } : PANEL);
     }
+    if (command === "file_diff") return "";
     if (command === "plugin:event|listen") return 1;
     return null;
   });
@@ -67,9 +69,13 @@ afterEach(async () => {
   await act(async () => { root.unmount(); });
   host.remove(); clearMocks(); vi.unstubAllGlobals();
   takeOpenIntent("trantor");
+  resetOpenTabs();
   takeReviewMessage("trantor");
 });
 
+// #14619: the open documents, by id, and whether the centre shows them instead of the seat.
+const docTabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Open documents"] [role="tab"]')].map(t => t.id.replace(/^doc-tab-/, ""));
+const docsShown = () => !host.querySelector('[data-slot="documents"]')?.classList.contains("hidden");
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 20)); });
 const mountScreen = async (c?: ReturnType<typeof client>) => {
   await act(async () => {
@@ -216,7 +222,10 @@ describe("panes as panels (#14250)", () => {
     });
     await mountScreen(seated());
     await settle(); await settle();
-    const centre = column()?.nextElementSibling;
+    // #14619: the centre region stacks the panel and (in Developer) the bottom tools; the panel is its first child.
+    const region = column()?.nextElementSibling;
+    expect(region?.getAttribute("data-region")).toBe("center");
+    const centre = region?.firstElementChild;
     expect(centre?.className).toContain("rounded-lg");
     expect(centre?.className).toContain("border-[var(--v2-edge)]");
     expect(centre?.className).toContain("bg-[var(--v2-bg)]");
@@ -255,30 +264,33 @@ describe("the source control sidebar (#14044)", () => {
     expect(col?.querySelector('[data-section-body="commits"]')).toBeNull();
   });
 
-  it("clicking a changed file opens Code on that file's diff", async () => {
+  // #14619: documents open in the Workspace centre; nothing navigates to a Code lens any more.
+  it("clicking a changed file opens its diff as a document in the centre", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
-    expect(navigated).toEqual(["code"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "change", path: "bin/a.mjs", seat: undefined });
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
+    expect(docsShown()).toBe(true);
   });
 
-  it("clicking a commit opens Code on History with that commit", async () => {
+  it("clicking a commit opens the history document with that commit", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[data-section-toggle="commits"]') ?? null);
     await click(column()?.querySelector('[data-sha="abc1234"]') ?? null);
-    expect(navigated).toEqual(["code"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "commit", sha: "abc1234", seat: undefined });
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["history:"]);
+    expect(host.querySelector('[data-testid="history-document"]')).not.toBeNull();
   });
 
-  it("still opens a file from the tree through a file intent", async () => {
+  it("opens a file from the tree as an editor document", async () => {
     await mountScreen();
     await click([...(column()?.querySelectorAll("button") ?? [])].find(b => b.textContent === "Files") ?? null);
     await settle();
     const row = [...(column()?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].find(b => b.textContent?.includes("README.md"));
     expect(row).toBeDefined();
     await click(row ?? null);
-    expect(navigated).toEqual(["code"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "file", path: "README.md", seat: undefined });
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["file::README.md"]);
   });
 });
 
@@ -301,22 +313,22 @@ describe("Workspace parity with the Code screen (#14344)", () => {
     expect(column()?.querySelector('[role="treeitem"][data-path="README.md"]')?.getAttribute("data-selected")).toBe("true");
   });
 
-  it("a conflicted file's Resolve opens Code's merge view on that file", async () => {
+  it("a conflicted file's Resolve opens the merge document on that file", async () => {
     conflicted = true;
     await mountScreen();
     const note = column()?.querySelector('[data-note="conflicts"]');
     expect(note?.textContent).toContain("in conflict");
     await click(note?.querySelector("button") ?? null);
-    expect(navigated).toEqual(["code"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "conflict", path: "src/c.ts", seat: undefined });
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["conflict:"]);
   });
 
   it("the chip on a conflicted row opens the same merge view", async () => {
     conflicted = true;
     await mountScreen();
     await click(column()?.querySelector('[data-change="src/c.ts"] button[title="Resolve this conflict"]') ?? null);
-    expect(navigated).toEqual(["code"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "conflict", path: "src/c.ts", seat: undefined });
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["conflict:"]);
   });
 });
 

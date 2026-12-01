@@ -48,9 +48,9 @@ export function RightPanel({ reviewDraft, project, seat, orchestrator, changed, 
   const scope = seat && !seat.isOrchestrator && !seat.machine ? seat.agent : null;
   const back = () => setSheet(null);
   // #13987 drill: Git is the Code screen's Source control, not a sheet; the seat travels with the intent.
-  const openGit = () => { setOpenIntent(project, { kind: "source-control", seat: scope ?? undefined }); onNavigate("code"); };
+  const openGit = () => { setOpenIntent(project, { kind: "source-control", seat: scope ?? undefined }); onNavigate("workspace"); };
   // #14084 drill: a changed file named on a prompt tick's card opens Code on that change.
-  const openChange = (path: string) => { setOpenIntent(project, { kind: "change", path, seat: scope ?? undefined }); onNavigate("code"); };
+  const openChange = (path: string) => { setOpenIntent(project, { kind: "change", path, seat: scope ?? undefined }); onNavigate("workspace"); };
   return (
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col">

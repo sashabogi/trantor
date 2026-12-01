@@ -6,7 +6,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient, type Peer } from "../../../shared/api/client";
-import { takeOpenIntent } from "../../shell/openIntent";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
 import type { SubagentInfo } from "./seatModel";
@@ -14,7 +13,7 @@ import type { SubagentInfo } from "./seatModel";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const PANES: WorkspacePanes = {
+const PANES: Pick<WorkspacePanes, "TerminalPane" | "RightPanel"> = {
   TerminalPane: ({ agent }) => <div data-testid="terminal" data-agent={agent} />,
   RightPanel: () => <aside aria-label="Project panel" />,
 };
@@ -163,7 +162,8 @@ describe("an agent worktree scope in the sidebar", () => {
     await settle(100);
     await click(host.querySelector('button[data-section-toggle="commits"]'));
     await click(host.querySelector('button[data-sha="abc1234def"]'));
-    expect(go).toHaveBeenCalledWith("code");
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "commit", sha: "abc1234def", seat: `wt:${WORKTREE}` });
+    // #14619: the history document opens here, scoped to that worktree.
+    expect(go).not.toHaveBeenCalled();
+    expect(host.querySelector(`[role="tab"][id="doc-tab-history:wt:${WORKTREE}"]`)).not.toBeNull();
   });
 });

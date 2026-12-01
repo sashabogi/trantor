@@ -78,14 +78,8 @@ export function groupBranches(input: { seats: readonly SeatInfo[]; filter: strin
   return { checkout, seats };
 }
 
-export type MainTab = "source" | "file" | "conflict";
-
-/** The operator's rule: while the full Source control tab (or a PR) is open, its sidebar folds into
- *  the icon bar so the diff gets the width; the tab-bar button can bring it back (#13988). */
-export function sidebarVisible(active: MainTab, override: boolean): boolean {
-  const fullView = active === "source" || active === "conflict";
-  return fullView ? override : true;
-}
+/** #14619: what a Workspace document is. There is no permanent Source control tab any more. */
+export type MainTab = "file" | "diff" | "conflict" | "history" | "remote" | "browser";
 
 export type Letter = "A" | "D" | "R" | "M";
 

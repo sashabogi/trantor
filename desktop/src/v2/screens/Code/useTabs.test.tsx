@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { draftDrop, draftFor, draftKeep } from "./drafts";
-import { useTabs } from "./useTabs";
+import { resetOpenTabs, useTabs } from "./useTabs";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,7 +33,7 @@ function TabsHarness() {
 
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { resetOpenTabs(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); draftDrop("trantor", null, "src/a.ts"); });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 10)); });
@@ -47,7 +47,7 @@ describe("useTabs close with unsaved work (#14072)", () => {
     await click("open");
     expect(attr("tabs")).toContain("file::src/a.ts");
     await click("request-close");
-    expect(attr("tabs")).toBe("source");
+    expect(attr("tabs")).toBe("");
     expect(attr("confirm")).toBe("");
   });
 
@@ -69,7 +69,7 @@ describe("useTabs close with unsaved work (#14072)", () => {
     draftKeep("trantor", null, "src/a.ts", "unsaved");
     await click("request-close");
     await click("confirm-close");
-    expect(attr("tabs")).toBe("source");
+    expect(attr("tabs")).toBe("");
     expect(attr("confirm")).toBe("");
     expect(attr("dirty")).toBe("");
     expect(draftFor("trantor", null, "src/a.ts")).toBeNull();
@@ -117,6 +117,6 @@ describe("useTabs close with unsaved work (#14072)", () => {
     await click("mark");
     await click("unmark");
     await click("request-close");
-    expect(attr("tabs")).toBe("source");
+    expect(attr("tabs")).toBe("");
   });
 });

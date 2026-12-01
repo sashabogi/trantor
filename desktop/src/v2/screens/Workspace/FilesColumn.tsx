@@ -7,6 +7,7 @@ import type { SeatInfo } from "../Code/model";
 import { useScopeGit } from "../Code/useScopeGit";
 import type { Navigate } from "../../routes";
 import { ScmSidebar } from "../../ui/ScmSidebar";
+import type { ScmView } from "../../ui/ScmSidebar/sectionState";
 import { RAIL } from "../../ui/layoutAllocator";
 import { SideColumn, type ColumnFrame } from "./SideColumn";
 
@@ -26,7 +27,7 @@ export type FilesColumnProps = {
   seats: SeatInfo[];
   /** a Branches and seats row click: null is the main checkout, which selects the orchestrator */
   onPickScope: (seat: string | null) => void;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, line?: number, column?: number) => void;
   onOpenChange: (path: string) => void;
   onOpenCommit: (sha: string) => void;
   /** #14265: the scope the sidebar is showing, a wt: scope while an agent worktree is picked */
@@ -36,6 +37,8 @@ export type FilesColumnProps = {
   /** #14344: a conflicted row's Resolve; the host opens the merge flow */
   onOpenConflict?: (path: string) => void;
   onNavigate?: Navigate;
+  /** #14619: the host drives Changes / Files / Search, and bumps the tree after a folder reveal */
+  view?: ScmView; onView?: (view: ScmView) => void; explorerKey?: number;
 };
 
 /** The open column: the shared sidebar with this scope's git state (#14512: the top bar's left toggle collapses it). */
@@ -45,7 +48,8 @@ function ScmColumn(p: FilesColumnProps) {
     <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
       onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
       onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
-      selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate} />
+      selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}
+      view={p.view} onView={p.onView} explorerKey={p.explorerKey} />
   );
 }
 

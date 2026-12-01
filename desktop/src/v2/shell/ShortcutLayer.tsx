@@ -42,7 +42,7 @@ export function ShortcutLayer({ project, screen, mode, onMode, onNavigate, onSea
   const openFile = (path: string) => {
     setOverlay(null);
     setOpenIntent(project, { kind: "file", path });
-    onNavigate("code", project);
+    onNavigate("workspace", project);
   };
   if (overlay === "quick-open") return <QuickOpen project={project} onOpen={openFile} onClose={close} />;
   if (overlay === "commands") return <CommandPalette onClose={close} />;

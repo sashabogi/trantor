@@ -1,21 +1,20 @@
 // @vitest-environment happy-dom
-// #14493: exercise the Workspace intent through Code with the native SSH boundary mocked.
+// #14493: the remote review document with the native SSH boundary mocked. #14619: it is a Workspace
+// document now; the Workspace tests cover the intent that opens it.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { RemoteSeatSnapshot } from "../../../features/code/remoteSeatApi";
-import { HubClient } from "../../../shared/api/client";
-import { setOpenIntent, takeOpenIntent } from "../../shell/openIntent";
+import { takeOpenIntent } from "../../shell/openIntent";
 import { SeatBar } from "../Workspace/SeatBar";
 import type { SeatView } from "../Workspace/seatModel";
 import type { Crew } from "../Workspace/useCrew";
-import { CodeScreen } from "./index";
+import { RemoteSeatCode } from "./RemoteSeatCode";
 
 // SAFETY: React's test-only act flag is not part of the standard globalThis type.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const client = new HubClient("http://remote-code.test", async () => ({ status: 200, body: JSON.stringify({ peers: [], tasks: [], entries: [], messages: [] }) }));
 const argsFor = (path?: string) => {
   const args = { project: "trantor", agent: "codex-8", machine: "netcup" };
   return path ? { ...args, path } : args;
@@ -41,8 +40,12 @@ let root: Root;
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
 const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
 const click = async (label: string) => { const b = button(label); expect(b).toBeDefined(); await act(async () => b?.click()); await flush(); };
-const mount = async () => { await act(async () => root.render(<CodeScreen client={client} project="trantor" onNavigate={() => {}} />)); await flush(); };
-const open = async () => { setOpenIntent("trantor", { kind: "source-control", seat: "codex-8", machine: "netcup" }); await mount(); };
+const checkout = vi.fn();
+const added = vi.fn();
+const open = async (who = "codex-8", machine = "netcup") => {
+  await act(async () => root.render(<RemoteSeatCode project="trantor" seat={who} machine={machine} onCheckout={checkout} onAddToChat={added} />));
+  await flush();
+};
 
 beforeEach(() => {
   commands = []; failure = null; ssh = "netcup"; bodyFailure = false; patchFailure = false; truncated = false; delayedBody = null; bodyText = "remote unsaved contents\n";
@@ -83,17 +86,18 @@ beforeEach(() => {
   });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); takeOpenIntent("trantor"); });
+afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); takeOpenIntent("trantor"); checkout.mockClear(); added.mockClear(); });
 
-describe("remote seat Code", () => {
+describe("remote seat review document", () => {
   it("carries the Workspace remote seat through to its real changes, diff and read-only file", async () => {
     const navigate = vi.fn();
     await act(async () => root.render(<SeatBar project="trantor" seat={seat} crew={crew} card={undefined} tab="terminal" onTab={() => {}} changed={2} onNavigate={navigate} onMessage={() => {}} />));
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More actions for codex-8"]')?.click());
-    // #14554: Open in Code moved into the seat's "..." menu.
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("worktree in Code"))?.click());
-    expect(navigate).toHaveBeenCalledWith("code");
-    await mount();
+    // #14554: the review moved into the seat's "..." menu.
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("Review codex-8's worktree"))?.click());
+    expect(navigate).toHaveBeenCalledWith("workspace");
+    expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8", machine: "netcup" });
+    await open();
     expect(host.textContent).toContain("codex-8's worktree on netcup, read only");
     expect(host.querySelector('nav[aria-label="Remote changed files"]')?.textContent).toContain("new.txt");
     expect(host.querySelector('[data-diff-scroll]')?.textContent).toContain("remote change");
@@ -108,16 +112,11 @@ describe("remote seat Code", () => {
     expect(commands.some(c => /^(git_|file_|seat_diff)/.test(c.command))).toBe(false);
   });
 
-  it("keeps local seats on the existing git view", async () => {
+  it("keeps local seats on the existing git view: their intent names no machine", async () => {
     await act(async () => root.render(<SeatBar project="trantor" seat={{ ...seat, machine: undefined }} crew={crew} card={undefined} tab="terminal" onTab={() => {}} changed={0} onNavigate={() => {}} onMessage={() => {}} />));
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More actions for codex-8"]')?.click());
-    // #14554: Open in Code moved into the seat's "..." menu.
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("worktree in Code"))?.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes("Review codex-8's worktree"))?.click());
     expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8", machine: undefined });
-    setOpenIntent("trantor", { kind: "source-control", seat: "codex-8" });
-    await mount();
-    expect(host.querySelector('[data-testid="code-screen"]')).not.toBeNull();
-    expect(commands.some(c => c.command === "git_panel" && c.args.agent === "codex-8")).toBe(true);
     expect(commands.some(c => c.command.startsWith("remote_"))).toBe(false);
   });
 
@@ -185,13 +184,11 @@ describe("remote seat Code", () => {
     expect(host.querySelector('[aria-label="Remote file contents"]')?.textContent).toBe(bodyText);
   });
 
-  it("honors new intents while mounted and can return to the project checkout", async () => {
-    await open();
-    await act(async () => setOpenIntent("trantor", { kind: "source-control", seat: "kimi-9", machine: "other-host" })); await flush();
+  it("reads another seat when the document names one, and hands Open project checkout to the host", async () => {
+    await open("kimi-9", "other-host");
     expect(host.textContent).toContain("kimi-9's worktree on other-host, read only");
     expect(commands.some(c => c.command === "remote_seat_snapshot" && c.args.agent === "kimi-9" && c.args.machine === "other-host")).toBe(true);
     await click("Open project checkout");
-    expect(host.querySelector('[data-testid="code-screen"]')).not.toBeNull();
-    expect(commands.some(c => c.command === "git_panel" && c.args.scope === "project")).toBe(true);
+    expect(checkout).toHaveBeenCalledOnce();
   });
 });

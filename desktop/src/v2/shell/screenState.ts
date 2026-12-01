@@ -3,7 +3,7 @@
 // lands where the operator left it instead of always on Dashboard. Stored values only ever
 // come back through the validators below; anything else falls back.
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
-import { FLEET_SCREENS, LENS_SCREENS, isLensScreen, type FleetScreen, type LensScreen, type Screen } from "../routes";
+import { FLEET_SCREENS, LEGACY_CODE_LENS, LENS_SCREENS, isLensScreen, type FleetScreen, type LensScreen, type Screen } from "../routes";
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
@@ -12,6 +12,7 @@ export const SCREEN_KEY = "trantor.v2.screen";
 
 /** The stored value if it names a lens screen the shell can show, else null. */
 export function lensScreenOf(stored: string | null): LensScreen | null {
+  if (stored === LEGACY_CODE_LENS) return "workspace";
   return LENS_SCREENS.find(l => l === stored) ?? null;
 }
 

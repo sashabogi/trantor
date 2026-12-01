@@ -5,9 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { HubClient } from "../../shared/api/client";
 import { FilesColumn } from "../screens/Workspace/FilesColumn";
-import { Sidebar } from "../screens/Code/Sidebar";
 import { ExplorerTree } from "./ExplorerTree";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -215,7 +213,7 @@ describe("behaviour", () => {
   });
 });
 
-describe("both screens use it", () => {
+describe("the Workspace Files column uses it", () => {
   it("the Workspace Files column renders the new tree", async () => {
     localStorage.setItem("trantor.v2.scm.view", "files");
     const frame = { placement: "open" as const, width: 240, min: 180, max: 400, onLive: () => {}, onCommit: () => {}, onReset: () => {}, onExpand: () => {} };
@@ -229,17 +227,5 @@ describe("both screens use it", () => {
     expect(host.querySelector('[role="tree"]')).not.toBeNull();
     expect(item("README.md")?.querySelector("[data-letter]")?.textContent).toBe("M");
     expect(host.textContent).not.toContain("changed");
-  });
-
-  it("the Code Explorer sidebar renders the new tree", async () => {
-    const client = new HubClient("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ tasks: [] }) }));
-    await act(async () => {
-      root.render(<Sidebar view="explorer" client={client} project="trantor" scope={null} seats={[]} state={{ kind: "loading" }} selected={null}
-        onOpenFile={() => undefined} onOpenChange={() => undefined} onOpenCommit={() => undefined} onMutated={() => undefined}
-        onOpenSource={() => undefined} onPickSeat={() => undefined} onOpenConflict={() => undefined} />);
-    });
-    await flush();
-    expect(host.querySelector('[role="tree"]')).not.toBeNull();
-    expect(item("fresh.ts")?.querySelector("[data-letter]")?.textContent).toBe("U");
   });
 });

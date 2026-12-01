@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import type { Mode } from "../../shell/shellMode";
 import { DEFAULT_SIZES, MINIMA, allocateBottom } from "../layoutAllocator";
 
-export type BottomPanelTab = "terminal" | "output" | "problems";
+export type BottomPanelTab = "terminal" | "activity" | "output" | "problems";
 export const OPEN_KEY = "trantor.v2.bottomPanel.open";
 export const HEIGHT_KEY = "trantor.v2.bottomPanel.height";
 export const ACTIVE_TAB_KEY = "trantor.v2.bottomPanel.activeTab";
@@ -12,7 +12,7 @@ export const MIN_HEIGHT = MINIMA.bottom;
 const DEFAULT_HEIGHT = DEFAULT_SIZES.bottom;
 
 export const BOTTOM_PANEL_EVENT = "v2-bottom-panel";
-export type BottomPanelAction = "toggle" | "show-terminal";
+export type BottomPanelAction = "toggle" | "show-terminal" | "show-activity";
 /** Asks the mounted bottom panel to act; nothing happens when no panel is mounted. */
 export function sendBottomPanel(action: BottomPanelAction) {
   window.dispatchEvent(new CustomEvent<BottomPanelAction>(BOTTOM_PANEL_EVENT, { detail: action }));
@@ -43,7 +43,7 @@ function readHeight(): number {
 function readActiveTab(): BottomPanelTab {
   try {
     const saved = localStorage.getItem(ACTIVE_TAB_KEY);
-    return saved === "output" || saved === "problems" ? saved : "terminal";
+    return saved === "output" || saved === "problems" || saved === "activity" ? saved : "terminal";
   } catch { return "terminal"; }
 }
 

@@ -40,9 +40,9 @@ function screenCommands(c: ShellCommandContext): Command[] {
   return [...lenses, ...fleet];
 }
 
-// #14512: the side columns live on the project screens; the bottom panel is Code-only.
+// #14512: the side columns live on the Workspace; #14619: the bottom panel is the Developer layout's.
 const onProjectScreen = (c: ShellCommandContext): boolean =>
-  !!c.project && (c.screen === "workspace" || c.screen === "code");
+  !!c.project && c.screen === "workspace";
 
 function panelCommands(c: ShellCommandContext): Command[] {
   return [
@@ -51,7 +51,7 @@ function panelCommands(c: ShellCommandContext): Command[] {
       when: () => onProjectScreen(c), run: () => { togglePanel("left"); } },
     // ⌘J joins the panel's own Ctrl+`, which the mounted bottom panel keeps handling itself.
     { id: "view.panelBottom", title: "Toggle bottom panel", group: "View", shortcut: "Mod+J",
-      when: () => c.screen === "code" && !!c.project, run: () => { togglePanel("bottom"); } },
+      when: () => c.screen === "workspace" && c.mode === "developer" && !!c.project, run: () => { togglePanel("bottom"); } },
     { id: "view.panelRight", title: "Toggle chat column", group: "View", shortcut: "Mod+Alt+B",
       when: () => onProjectScreen(c), run: () => { togglePanel("right"); } },
   ];

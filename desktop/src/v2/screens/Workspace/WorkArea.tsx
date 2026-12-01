@@ -40,13 +40,15 @@ function TabBody({ tab, project, seat, diff }: { tab: WorkTab; project: string; 
     return <div className="flex min-h-[360px] min-w-0 flex-1 flex-col bg-[var(--v2-terminal)]"><SeatTerminal project={project} seat={seat} interactive /></div>;
   }
   if (seat.isHelper) return <NotWired title="Changes" line="Helpers keep their output in the terminal." />;
-  if (seat.isOrchestrator) return <NotWired title="Changes" line="The orchestrator works in the project checkout; open Code to review it." />;
+  if (seat.isOrchestrator) return <NotWired title="Changes" line="The orchestrator works in the project checkout; review it in the Changes column on the left." />;
   if (seat.machine) return <NotWired title="Changes" line={`${seat.label} runs on ${seat.machine}; its diff is not readable from here yet.`} />;
   return <Suspense fallback={<div className="p-4 text-v2-base text-[var(--v2-muted)]">Loading the diff view</div>}><ChangesTab state={diff} seatName={seat.label} /></Suspense>;
 }
 
-export function WorkArea({ client, project, seat, card, crew, holds, diff, tab, onTab, messageRef, onDecided, onNavigate, onMessage, browserMax, onBrowserMax, previews = [] }: {
+export function WorkArea({ client, project, seat, card, crew, holds, diff, tab, onTab, messageRef, onDecided, onNavigate, onMessage, browserMax, onBrowserMax, previews = [], messageDraft }: {
   previews?: BrowserPreview[];
+  /** #14619: words the editor's Send to seat put in this seat's message line */
+  messageDraft?: { text: string; nonce: number };
   client: HubClient; project: string; seat: SeatView; card: Card | undefined; crew: Crew; holds: FileHold[]; diff: DiffState;
   tab: WorkTab; onTab: (t: WorkTab) => void; messageRef: RefObject<HTMLInputElement | null>; onDecided: () => void;
   onNavigate: Navigate; onMessage: () => void; browserMax: boolean; onBrowserMax: (m: boolean) => void;
@@ -68,7 +70,7 @@ export function WorkArea({ client, project, seat, card, crew, holds, diff, tab, 
       </div>
       {!browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}
       {/* #14254: the orchestrator is spoken to in the chat panel, so its pane carries no message box. */}
-      {!browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} />}
+      {!browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} draft={messageDraft} />}
     </div>
   );
 }
