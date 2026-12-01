@@ -51,7 +51,7 @@ export function TabBar({ tabs, activeId, dirty, confirmId, onActivate, onRequest
     dirty: dirty.has(t.id),
   }));
   return (
-    <div className="shrink-0 bg-[var(--v2-chrome)]">
+    <div className="min-w-32 flex-1 bg-[var(--v2-chrome)]">
       <Tabs label="Open documents" pane="var(--v2-bg)" tabs={spec} activeId={activeId ?? undefined} onSelect={onActivate} onClose={onRequestClose}
         barClassName="h-9 px-1.5"
         actions={<IconButton label="New tab" title="New tab: search for a file to open" size={26} onClick={onNew}><Plus size={14} aria-hidden /></IconButton>} />

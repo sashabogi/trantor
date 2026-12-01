@@ -1,17 +1,15 @@
-// The work area for one seat: the seat bar, Terminal or Changes full bleed, the approval, the message bar (#13987, #14053, #14351).
-import { lazy, Suspense, useState, type RefObject } from "react";
-import type { Card, FileHold, HubClient } from "../../../shared/api/client";
+// The selected seat body; its navigation lives above the seat and document hosts.
+import { lazy, Suspense, type RefObject } from "react";
+import type { FileHold, HubClient } from "../../../shared/api/client";
 import { PaneBoundary } from "../../../features/workspace/PaneBoundary";
 import { NotWired } from "../../shell/ClassicLenses";
-import type { Navigate } from "../../routes";
 import { Approval } from "./Approval";
 import type { BrowserPreview } from "./browserModel";
 import { BrowserTab } from "./BrowserTab";
-import { SeatBar, type WorkTab } from "./SeatBar";
+import type { WorkTab } from "./SeatBar";
 import { usePanes } from "./panes";
 import { takesSeatMessage } from "./seatModel";
 import { SeatMessage } from "./SeatMessage";
-import type { Crew } from "./useCrew";
 import { SubagentPane } from "./SubagentPane";
 import type { SeatView } from "./seatModel";
 import type { DiffState } from "./useSeatDiff";
@@ -45,32 +43,31 @@ function TabBody({ tab, project, seat, diff }: { tab: WorkTab; project: string; 
   return <Suspense fallback={<div className="p-4 text-v2-base text-[var(--v2-muted)]">Loading the diff view</div>}><ChangesTab state={diff} seatName={seat.label} /></Suspense>;
 }
 
-export function WorkArea({ client, project, seat, card, crew, holds, diff, tab, onTab, messageRef, onDecided, onNavigate, onMessage, browserMax, onBrowserMax, previews = [], messageDraft }: {
+export function WorkArea({ client, project, seat, holds, diff, tab, messageRef, onDecided, onBrowserLoading, browserMax, onBrowserMax, previews = [], messageDraft, showActions = true }: {
   previews?: BrowserPreview[];
+  /** Developer keeps approval and messaging in the bottom Activity panel. */
+  showActions?: boolean;
   /** #14619: words the editor's Send to seat put in this seat's message line */
   messageDraft?: { text: string; nonce: number };
-  client: HubClient; project: string; seat: SeatView; card: Card | undefined; crew: Crew; holds: FileHold[]; diff: DiffState;
-  tab: WorkTab; onTab: (t: WorkTab) => void; messageRef: RefObject<HTMLInputElement | null>; onDecided: () => void;
-  onNavigate: Navigate; onMessage: () => void; browserMax: boolean; onBrowserMax: (m: boolean) => void;
+  client: HubClient; project: string; seat: SeatView; holds: FileHold[]; diff: DiffState;
+  tab: WorkTab; messageRef: RefObject<HTMLInputElement | null>; onDecided: () => void;
+  onBrowserLoading: (loading: boolean) => void; browserMax: boolean; onBrowserMax: (m: boolean) => void;
 }) {
-  const [browserLoading, setBrowserLoading] = useState(false);
-  const changed = diff.diff?.files.length ?? 0;
   // #14265: a sub-agent is read-only, so its pane has no Terminal and Changes tabs, no approval and no message box.
   if (seat.agentInfo && tab !== "browser") return <div className="flex min-h-0 flex-1 flex-col"><SubagentPane key={seat.key} project={project} seat={seat} /></div>;
   // #14505: maximized, the browser is the whole column — no seat bar, no approval, no message line.
   const browserOnly = browserMax && tab === "browser";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {!browserOnly && <SeatBar browserLoading={tab === "browser" && browserLoading} project={project} seat={seat} card={card} crew={crew} tab={tab} onTab={onTab} changed={changed} onNavigate={onNavigate} onMessage={onMessage} />}
       {/* SeatTabs artboard 24 specifies a 10px frame, between the standard 8px and 12px radii. */}
       <div data-seat-content style={{ borderRadius: 10 }} className="mx-2.5 mb-2.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-[var(--v2-edge)]">
         {tab === "browser"
-          ? <BrowserTab onLoadingChange={setBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
+          ? <BrowserTab onLoadingChange={onBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
           : <TabBody tab={tab} project={project} seat={seat} diff={diff} />}
       </div>
-      {!browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}
+      {showActions && !browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}
       {/* #14254: the orchestrator is spoken to in the chat panel, so its pane carries no message box. */}
-      {!browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} draft={messageDraft} />}
+      {showActions && !browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} draft={messageDraft} />}
     </div>
   );
 }
