@@ -10,7 +10,12 @@ export function migrateReviews(state) {
 }
 
 export function readReview(state, project, seat) {
-  return state.projectMeta[project]?.reviews?.seats[seat] ?? null;
+  const review = state.projectMeta[project]?.reviews?.seats[seat];
+  return review ? withReapproval(review) : null;
+}
+
+function withReapproval(review) {
+  return { ...review, reapprove: review.pendingCount === 0 && review.approvedTip === null };
 }
 
 export function saveReview(ctx, review) {
@@ -29,7 +34,7 @@ export function reconcileReview(previous, snapshot) {
   const pendingCount = hunks.filter(h => h.decision?.action !== "approve").length;
   const approvedTip = previous?.approvedTip === snapshot.tip && pendingCount === 0
     ? previous.approvedTip : null;
-  return { ...snapshot, hunks, pendingCount, approvedTip };
+  return withReapproval({ ...snapshot, hunks, pendingCount, approvedTip });
 }
 
 export function decideReview(review, input, by, at) {
@@ -39,5 +44,5 @@ export function decideReview(review, input, by, at) {
   const hunks = review.hunks.map(h => h.id === input.id ? { ...h, decision } : h);
   const pendingCount = hunks.filter(h => h.decision?.action !== "approve").length;
   const approvedTip = input.decision === "approve" && pendingCount === 0 ? review.tip : null;
-  return { ...review, hunks, pendingCount, approvedTip };
+  return withReapproval({ ...review, hunks, pendingCount, approvedTip });
 }

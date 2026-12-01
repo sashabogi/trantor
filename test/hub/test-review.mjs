@@ -22,6 +22,7 @@ const owner = { ...generate(), name: "operator", kind: "human" };
 const agent = { ...generate(), name: `${seat}:${project}`, kind: "agent" };
 const outsider = { ...generate(), name: "outsider:elsewhere", kind: "agent" };
 const reader = { ...generate(), name: "reader", kind: "human" };
+const approver = { ...generate(), name: "approver", kind: "human" };
 const git = (root, args) => execFileSync("git", args, {
   cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
@@ -82,6 +83,8 @@ try {
   for (const key of [owner, agent, outsider]) await api(key, "/enroll", { name: key.name, kind: key.kind });
   const invite = await api(owner, "/invite", { scopes: [{ project, role: "read" }] });
   await api(reader, "/enroll", { name: reader.name, kind: reader.kind, token: invite.token });
+  const approvalInvite = await api(owner, "/invite", { scopes: [{ project, role: "approver" }] });
+  await api(approver, "/enroll", { name: approver.name, kind: approver.kind, token: approvalInvite.token });
 
   await test("real worktree snapshot uses the merge base and hashes only path/body", () => {
     snapshot = readSnapshot();
@@ -108,6 +111,7 @@ try {
     reviewed = await api(agent, "/review/snapshot", snapshot);
     assert.equal(reviewed.pendingCount, 3);
     assert.equal(reviewed.approvedTip, null);
+    assert.equal(reviewed.reapprove, false);
     assert.ok(reviewed.hunks.every(h => h.decision === null));
     await api(null, reviewPath, undefined, 401);
     await api(outsider, reviewPath, undefined, 403);
@@ -124,6 +128,20 @@ try {
     assert.deepEqual(await api(owner, reviewPath), reviewed);
   });
 
+  await test("write agents cannot decide; approvers and owners can", async () => {
+    const payload = { project, seat, id: snapshot.hunks[0].id, tip: snapshot.tip, decision: "approve" };
+    for (const decision of ["approve", "reject", "ask"]) {
+      await api(agent, "/review/decision", { ...payload, decision }, 403);
+    }
+    assert.deepEqual(await api(owner, reviewPath), reviewed);
+    reviewed = await api(approver, "/review/decision", payload);
+    assert.equal(reviewed.hunks[0].decision.by, approver.name);
+    assert.equal(reviewed.hunks[0].decision.action, "approve");
+    reviewed = await api(owner, "/review/decision", payload);
+    assert.equal(reviewed.hunks[0].decision.by, owner.name);
+    assert.equal(reviewed.hunks[0].decision.action, "approve");
+  });
+
   await test("two approvals leave one pending; the final approval records this exact tip", async () => {
     for (const h of snapshot.hunks.slice(0, 2)) reviewed = await decide(h.id);
     assert.equal(reviewed.pendingCount, 1);
@@ -135,6 +153,7 @@ try {
     reviewed = await decide(snapshot.hunks[2].id);
     assert.equal(reviewed.pendingCount, 0);
     assert.equal(reviewed.approvedTip, snapshot.tip);
+    assert.equal(reviewed.reapprove, false);
     assert.deepEqual(await api(agent, "/review/snapshot", snapshot), reviewed);
     assert.deepEqual(await api(owner, reviewPath), reviewed);
     assert.equal(git(repo, ["rev-parse", "HEAD"]), git(repo, ["rev-parse", "integration"]));
@@ -206,7 +225,20 @@ try {
     reviewed = await api(agent, "/review/snapshot", snapshot);
     assert.equal(reviewed.pendingCount, 0);
     assert.equal(reviewed.approvedTip, null);
+    assert.equal(reviewed.reapprove, true);
+    assert.deepEqual(await api(owner, reviewPath), reviewed);
     assert.deepEqual((await decide(snapshot.hunks[0].id, "approve", { tip: old.tip }, 409)).review, reviewed);
+  });
+
+  await test("approving any unchanged hunk reapproves the new tip and clears the prompt", async () => {
+    reviewed = await api(approver, "/review/decision", {
+      project, seat, tip: snapshot.tip, id: snapshot.hunks[2].id, decision: "approve",
+    });
+    assert.equal(reviewed.pendingCount, 0);
+    assert.equal(reviewed.approvedTip, snapshot.tip);
+    assert.equal(reviewed.reapprove, false);
+    assert.deepEqual(await api(owner, reviewPath), reviewed);
+    assert.deepEqual(await api(agent, "/review/snapshot", snapshot), reviewed);
   });
 
   await test("reviews are isolated by project and seat; removed hunk decisions do not revive", async () => {
