@@ -1,0 +1,51 @@
+export function sendMessage(ctx, auth, b) {
+  const { state, stripNulText, crossProjectGuard, touch, pushToStreams,
+    appendEvent, now, markDirty, assertNoSecrets } = ctx;
+  const reply = (code, payload) => ({ code, payload });
+  const text = stripNulText(b.text);
+  if (!b.from || !text.trim()) return reply(400, { error: "from and non-empty text required" });
+  const secretCheck = assertNoSecrets(text);
+  if (!secretCheck.ok) return reply(400, { error: "secret detected", kinds: secretCheck.kinds || [] });
+  if (auth?.identity && String(b.from) !== String(auth.identity.name || "")) return reply(403, { error: "from must match signer" });
+  const cpg = crossProjectGuard(auth, "/send", b);
+  if (!cpg.ok) return reply(cpg.code, { error: cpg.error });
+  touch(b.from, undefined, undefined, undefined, auth);
+  const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
+  const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
+  const kind = String(b.kind || "").slice(0, 40);
+  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project: String(b.project || fromProj || "").slice(0, 80) };
+  if (re) msg.re = re;
+  if (kind) msg.kind = kind;
+  if (b.wake === false) msg.wake = false;
+  const peer = state.peers[msg.from];
+  if (msg.to === "all" && msg.kind === "status" && peer?.status === "crew member booting" && /^[A-Za-z0-9_.-]+ reporting — ready for a contract\b/.test(msg.text.trim())) {
+    peer.status = "idle";
+    peer.phase = "idle";
+    peer.phaseSince = msg.ts;
+  }
+  state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
+  markDirty(); pushToStreams(msg);
+  const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
+  appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
+  applyAsk(ctx, msg, refs, re, kind, text);
+  return reply(200, { ok: true, id: msg.id });
+}
+
+function applyAsk(ctx, msg, refs, re, kind, text) {
+  const { state, copyTask, now, appendTaskLog, appendCardEvent, markDirty } = ctx;
+  const askCardMove = (cardId, to, noteText) => {
+    const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
+    if (!found || found.status === to || (to === "doing" && found.status !== "blocked")) return;
+    const t = copyTask(found);
+    const from = t.status;
+    (t.history ||= []).push({ from, to, by: msg.from, ts: now() });
+    if (t.history.length > 40) t.history.splice(0, 10);
+    t.status = to; t.updated = now();
+    appendTaskLog(t, msg.from, noteText); appendCardEvent("moved", t, msg.from, from, to); markDirty();
+  };
+  if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
+  else if (re) {
+    const opened = state.messages.find(m => m.id === re && m.kind === "ask");
+    if (opened) askCardMove(Number((String(opened.text).match(/#(\d{1,7})(?![0-9])/) || [])[1] || 0), "doing", `answered: ${text}`);
+  }
+}

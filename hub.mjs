@@ -18,6 +18,8 @@ import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
+import { routeReviews } from "./hub/routes/reviews.mjs";
+import { migrateReviews } from "./hub/review-store.mjs";
 import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { createNotifier } from "./hub/notifier.mjs";
@@ -76,6 +78,7 @@ const authRuntime = createAuthRuntime({
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
+if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
 if (process.argv.includes("--smoke")) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
@@ -136,7 +139,7 @@ const sessionChat = createSessionRuntime({
   appendEvent: events.appendEvent, pushEventToStreams: events.pushEventToStreams, notifier,
   attachmentsDir: join(DATA_DIR, "attachments"),
 });
-const routes = [routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, sessionChat.route];
+const routes = [routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, routeReviews, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
