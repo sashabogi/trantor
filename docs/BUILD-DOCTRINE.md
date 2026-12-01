@@ -13,6 +13,11 @@ the real path four times.
   app, the live hub, the real CLI on this machine) and written the result on the card.
 - Unit tests are necessary and never sufficient. "All tests green" is not evidence that the
   operator will see the feature work.
+- A UI drill is a screenshot of the installed app, looked at by the orchestrator before the
+  operator is asked. DOM tests (happy-dom, jsdom) do no layout and cannot prove anything is
+  visible: 2.1.37 and 2.1.38 shipped an off-screen Start button with green tests (#14576). An
+  orchestrator that cannot take a screenshot fixes that first; it never hands the drill to the
+  operator instead.
 - The seat that wrote the code never closes its own card to done. Testing is the seat's last
   move; done is the orchestrator's, after the drill.
 
