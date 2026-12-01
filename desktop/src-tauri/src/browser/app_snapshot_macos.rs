@@ -74,7 +74,11 @@ impl Capture {
             rect.origin.x -= self.bounds.origin.x;
             rect.origin.y -= self.bounds.origin.y;
             if self.flipped { rect.origin.y = self.bounds.size.height - rect.origin.y - rect.size.height; }
-            let image = layer.image.as_ref().expect("all snapshot callbacks completed");
+            let Some(image) = layer.image.as_ref() else {
+                unsafe { let _: () = msg_send![&*canvas, unlockFocus]; }
+                let _ = self.tx.send(Err("a webview snapshot was missing".into()));
+                return;
+            };
             let source = CGRect::new(CGPoint::new(0.0, 0.0), image.size());
             unsafe {
                 let _: () = msg_send![&**image, drawInRect: rect, fromRect: source, operation: 2usize, fraction: 1.0f64];
@@ -103,7 +107,15 @@ pub fn snapshot(app: &AppHandle<Wry>, window: Window<Wry>) -> BrowserResult<Vec<
             for index in 0..remaining {
                 let web = capture.borrow().layers[index].web.clone();
                 let state = capture.clone();
-                let completion = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| state.borrow_mut().complete(index, image, error));
+                // WebKit calls this from native code: a panic here would abort the app (build doctrine 8).
+                let completion = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+                    let state = state.clone();
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match state.try_borrow_mut() {
+                        Ok(mut capture) => capture.complete(index, image, error),
+                        Err(_) => eprintln!("app snapshot: completion re-entered, ignored"),
+                    }));
+                    if outcome.is_err() { eprintln!("app snapshot: completion panicked"); }
+                });
                 unsafe { web.takeSnapshotWithConfiguration_completionHandler(None, &completion) };
             }
             Ok(())
