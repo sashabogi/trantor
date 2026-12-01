@@ -92,10 +92,13 @@ impl Capture {
 
 pub fn snapshot(app: &AppHandle<Wry>, window: Window<Wry>) -> BrowserResult<Vec<u8>> {
     let (tx, rx) = channel();
+    let (handle, label) = (app.clone(), window.label().to_string());
     app.run_on_main_thread(move || {
         let start = || -> Result<(), String> {
-            let native = window.ns_window().map_err(|e| e.to_string())?;
-            let root: *mut AnyObject = unsafe { msg_send![native.cast::<AnyObject>(), contentView] };
+            // #14597: looked up again on the main thread and held for the whole walk, so a window
+            // closed after this was queued is reported, not read after it was freed
+            let native = super::backend_macos::live_ns_window(&handle, &label).ok_or("window is not open")?;
+            let root: *mut AnyObject = unsafe { msg_send![&*native, contentView] };
             let root = unsafe { root.as_ref() }.ok_or("window has no content view")?;
             let bounds: CGRect = unsafe { msg_send![root, bounds] };
             let flipped: bool = unsafe { msg_send![root, isFlipped] };

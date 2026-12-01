@@ -284,17 +284,26 @@ static VIEW_CLASS: Lazy<ViewClass> = Lazy::new(|| unsafe {
   ViewClass(decl.register())
 });
 
+/// Addresses of TaoViews whose dealloc already ran (#14597). A second dealloc on freed memory
+/// must not touch it; `init_with_tao` forgets an address once a new view lives there.
+static DEALLOCATED: Lazy<Mutex<HashSet<usize>>> = Lazy::new(Default::default);
+
+fn first_dealloc(seen: &Mutex<HashSet<usize>>, addr: usize) -> bool {
+  seen.lock().unwrap_or_else(|e| e.into_inner()).insert(addr)
+}
+
+fn forget_dealloc(seen: &Mutex<HashSet<usize>>, addr: usize) {
+  seen.lock().unwrap_or_else(|e| e.into_inner()).remove(&addr);
+}
+
 extern "C" fn dealloc(this: &Object, _sel: Sel) {
-  unsafe {
-    let state: *mut c_void = *this.get_ivar("taoState");
-    let marked_text: *mut NSMutableAttributedString = *this.get_ivar("markedText");
-    // Cleanup can reenter our callbacks; detach the state before releasing anything (#14587).
-    if let Some(ivar) = this.class().instance_variable(c"taoState") {
-      *ivar.load_ptr::<*mut c_void>(this) = ptr::null_mut();
-    }
-    if let Some(ivar) = this.class().instance_variable(c"markedText") {
-      *ivar.load_ptr::<*mut NSMutableAttributedString>(this) = ptr::null_mut();
-    }
+  // Nothing in here may unwind into AppKit: a panic or exception aborts the app (#14597).
+  if !first_dealloc(&DEALLOCATED, this as *const Object as usize) {
+    return;
+  }
+  let teardown = || unsafe {
+    let state = take_ivar::<c_void>(this, c"taoState");
+    let marked_text = take_ivar::<NSMutableAttributedString>(this, c"markedText");
     if !state.is_null() {
       let st = &mut *(state as *mut ViewState);
       if let Some(tracking_rect) = st.tracking_rect.take() {
@@ -303,8 +312,24 @@ extern "C" fn dealloc(this: &Object, _sel: Sel) {
       drop(Box::from_raw(state as *mut ViewState));
     }
     let _: () = msg_send![marked_text, release];
-    // Raw ClassBuilder callbacks have no ARC epilogue: NSView must finish teardown (#14587).
-    let _: () = msg_send![super(this, class!(NSView)), dealloc];
+  };
+  let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    objc_exception::guard("TaoView dealloc", teardown)
+  }));
+  // Raw ClassBuilder callbacks have no ARC epilogue: NSView must finish teardown (#14587).
+  let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    objc_exception::guard("TaoView dealloc", || unsafe {
+      let _: () = msg_send![super(this, class!(NSView)), dealloc];
+    })
+  }));
+}
+
+/// Reads a pointer ivar and nulls it, so cleanup that reenters our callbacks sees no state.
+/// A missing ivar reads as null instead of panicking.
+unsafe fn take_ivar<T: objc2::RefEncode>(this: &Object, name: &CStr) -> *mut T {
+  match this.class().instance_variable(name) {
+    Some(ivar) => std::mem::replace(&mut *ivar.load_ptr::<*mut T>(this), ptr::null_mut()),
+    None => ptr::null_mut(),
   }
 }
 
@@ -312,6 +337,7 @@ extern "C" fn init_with_tao(this: &Object, _sel: Sel, state: *mut c_void) -> id 
   unsafe {
     let this: id = msg_send![this, init];
     if this != nil {
+      forget_dealloc(&DEALLOCATED, this as usize);
       *(*this).get_mut_ivar("taoState") = state;
       let marked_text = Retained::into_raw(NSMutableAttributedString::new());
       *(*this).get_mut_ivar("markedText") = marked_text;
@@ -1283,6 +1309,15 @@ mod window_teardown_tests {
   fn get_scale_factor_falls_back_instead_of_panicking_when_the_window_is_gone() {
     let state = state_with_gone_window();
     assert_eq!(state.get_scale_factor(), 1.0);
+  }
+
+  #[test]
+  fn a_second_dealloc_of_the_same_address_is_skipped_until_a_new_view_lives_there() {
+    let seen = Mutex::new(HashSet::new());
+    assert!(first_dealloc(&seen, 0x1000));
+    assert!(!first_dealloc(&seen, 0x1000), "dealloc on freed memory must not run again");
+    forget_dealloc(&seen, 0x1000);
+    assert!(first_dealloc(&seen, 0x1000), "a new view at the address deallocs normally");
   }
 
   #[test]

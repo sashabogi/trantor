@@ -300,25 +300,57 @@ fn tauri_err(e: tauri::Error) -> BrowserError {
     BrowserError::new("timeout", e.to_string())
 }
 
+/// What `title_inset` reads from a window, taken only while the window is still open (#14597).
+struct TitleGeometry {
+    /// false once the window was closed (it no longer has a window device)
+    open: bool,
+    content_h: Option<f64>,
+    layout_h: f64,
+}
+
+/// A gone or closed window has no title bar to clear.
+fn inset_of(g: Option<TitleGeometry>) -> f64 {
+    match g {
+        Some(g) if g.open => (g.content_h.unwrap_or(0.0) - g.layout_h).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Holds a window's NSWindow for one main-thread read, or None once the window was destroyed:
+/// it is looked up by label at read time, so a closure queued before a close cannot reach a
+/// freed window (#14597).
+pub(super) fn live_ns_window(app: &AppHandle<Wry>, label: &str) -> Option<Retained<objc2_app_kit::NSWindow>> {
+    MainThreadMarker::new()?;
+    let ptr = app.get_window(label)?.ns_window().ok()?;
+    // SAFETY: on the main thread, and the window is still registered, so tao still owns its
+    // NSWindow; the retain keeps it alive for as long as the caller holds it.
+    unsafe { Retained::retain(ptr.cast::<objc2_app_kit::NSWindow>()) }
+}
+
+/// A window's content view height. The view is borrowed, not retained: a retain/release pair here
+/// was what freed a stale TaoView in the 2.1.42 crash (#14597).
+pub(super) fn content_height(ns: &objc2_app_kit::NSWindow) -> Option<f64> {
+    let view: *const objc2_app_kit::NSView = unsafe { objc2::msg_send![ns, contentView] };
+    // SAFETY: main thread; the window, which owns its content view, is retained by the caller.
+    unsafe { view.as_ref() }.map(|v| v.frame().size.height)
+}
+
 /// How far a window's content area runs up under its title bar (contentView minus the layout rect).
 /// The app's own DOM starts below it, so a page placed from DOM coordinates must shift down by it.
 fn title_inset(win: &Window) -> f64 {
-    fn read(w: &Window) -> f64 {
-        w.ns_window().ok().map(|ptr| {
-            // SAFETY: ns_window is this window's live NSWindow, read on the main thread.
-            let ns: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
-            let full = ns.contentView().map(|v| v.frame().size.height).unwrap_or(0.0);
-            (full - ns.contentLayoutRect().size.height).max(0.0)
-        }).unwrap_or(0.0)
+    fn read(app: &AppHandle<Wry>, label: &str) -> Option<TitleGeometry> {
+        let ns = live_ns_window(app, label)?;
+        Some(TitleGeometry { open: ns.windowNumber() > 0, content_h: content_height(&ns), layout_h: ns.contentLayoutRect().size.height })
     }
+    let (app, label) = (win.app_handle().clone(), win.label().to_string());
     // already on the main thread (a window event): read directly, waiting on it would deadlock
     if MainThreadMarker::new().is_some() {
-        return read(win);
+        return inset_of(read(&app, &label));
     }
     let (tx, rx) = channel();
-    let w = win.clone();
-    let sent = win.run_on_main_thread(move || {
-        let _ = tx.send(read(&w));
+    let main = app.clone();
+    let sent = main.run_on_main_thread(move || {
+        let _ = tx.send(inset_of(read(&app, &label)));
     });
     if sent.is_err() {
         return 0.0;
@@ -771,7 +803,7 @@ pub fn frame_in_window(wv: &Webview) -> String {
         // SAFETY: as in `sample`; these closures run on the main thread.
         let web: &WKWebView = unsafe { &*pw.inner().cast() };
         let f = web.convertRect_toView(web.bounds(), None);
-        let content_h = web.window().and_then(|w| w.contentView()).map(|v| v.frame().size.height).unwrap_or(-1.0);
+        let content_h = web.window().and_then(|w| content_height(&w)).unwrap_or(-1.0);
         let layout_h = web.window().map(|w| w.contentLayoutRect().size.height).unwrap_or(-1.0);
         let inset_top = web.safeAreaInsets().top;
         let view: &objc2_app_kit::NSView = web;
@@ -786,4 +818,30 @@ pub fn frame_in_window(wv: &Webview) -> String {
         let _ = tx.send(format!("x={} y={} w={} h={} content_h={} layout_h={} safe_top={} hidden={} alpha={} {stack}", f.origin.x, f.origin.y, f.size.width, f.size.height, content_h, layout_h, inset_top, view.isHidden(), view.alphaValue()));
     });
     rx.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| "no frame".into())
+}
+
+#[cfg(test)]
+mod title_inset_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_is_gone_has_no_inset() {
+        assert_eq!(inset_of(None), 0.0);
+    }
+
+    #[test]
+    fn a_closed_window_has_no_inset() {
+        assert_eq!(inset_of(Some(TitleGeometry { open: false, content_h: Some(820.0), layout_h: 792.0 })), 0.0);
+    }
+
+    #[test]
+    fn an_open_window_insets_by_its_title_bar() {
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(820.0), layout_h: 792.0 })), 28.0);
+    }
+
+    #[test]
+    fn a_missing_content_view_or_a_taller_layout_rect_never_goes_negative() {
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: None, layout_h: 792.0 })), 0.0);
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(700.0), layout_h: 792.0 })), 0.0);
+    }
 }
