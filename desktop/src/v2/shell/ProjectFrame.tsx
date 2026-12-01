@@ -1,5 +1,5 @@
 // The project header and lens tabs from the Workspace artboard, shared by every in-project screen (#v2-F).
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Code2, Columns3, LayoutPanelLeft, Network, Radio, Rss } from "lucide-react";
 import type { HubClient } from "../../shared/api/client";
 import { usePeers, stateOf } from "../../shared/presence";
@@ -28,22 +28,54 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, 
   compact?: boolean;
   summary?: ReactNode;
 }) {
+  const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+  const row = useRef<HTMLDivElement | null>(null);
+  const [clipped, setClipped] = useState(false);
+  // #14591: re-measure after every render — the order, the count chip and the summary all resize the
+  // row. The fade says tabs continue past the right edge, so it hides once scrolled to the end.
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const measure = () => setClipped(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+    measure();
+    el.addEventListener("scroll", measure);
+    window.addEventListener("resize", measure);
+    return () => { el.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); };
+  });
+  const tabbable = Math.max(order.indexOf(lens), 0);
+  const key = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const count = order.length;
+    const to = e.key === "ArrowRight" ? (i + 1) % count : e.key === "ArrowLeft" ? (i - 1 + count) % count : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    onNavigate(order[to]);
+    buttons.current[to]?.focus();
+  };
   return (
-    <div role="tablist" aria-label="Lenses" className={`flex items-center gap-0.5 overflow-x-auto border-b border-[var(--v2-edge)] ${compact ? "px-3 pt-1" : "px-5 pt-3"}`}>
-      {order.map(l => {
-        const on = l === lens;
-        return (
-          <button key={l} type="button" role="tab" aria-selected={on} onClick={() => onNavigate(l)}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap border-0 border-b-2 bg-transparent px-[11px] py-[7px] text-v2-base font-medium ${
-              on ? "border-[var(--v2-accent)] text-[var(--v2-text)]" : "border-transparent text-[var(--v2-muted)] hover:text-[var(--v2-text)]"}`}>
-            {LENS_ICON[l]}{LENS_LABEL[l]}
-            {l === "board" && openCards != null && (
-              <span className="rounded-lg bg-[var(--v2-edge)] px-1.5 text-v2-micro">{openCards}</span>
-            )}
-          </button>
-        );
-      })}
-      {summary != null && <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap pl-3 text-v2-body text-[var(--v2-muted)]">{summary}</div>}
+    // #14591 (artboard 29 section A): the lenses get a 44px band of their own — distinct background,
+    // strong bottom edge — and the right end stays free for the 29c decisions button.
+    <div className="relative shrink-0 border-b border-[var(--v2-edge-2)] bg-[var(--v2-panel-2)]">
+      <div ref={row} role="tablist" aria-label="Lenses"
+        className={`flex h-11 items-center gap-1 overflow-x-auto overflow-y-hidden ${compact ? "px-3" : "px-5"}`}>
+        {order.map((l, i) => {
+          const on = l === lens;
+          return (
+            <button key={l} type="button" role="tab" aria-selected={on} tabIndex={i === tabbable ? 0 : -1}
+              ref={el => { buttons.current[i] = el; }} onClick={() => onNavigate(l)} onKeyDown={e => key(e, i)}
+              className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border-0 px-3 text-v2-base ${
+                on ? "bg-[var(--v2-hover)] font-semibold text-[var(--v2-text)] shadow-[inset_0_-2px_0_var(--v2-accent)]"
+                  : "bg-transparent font-normal text-[var(--v2-text-2)] hover:bg-[var(--v2-row-hover)] hover:text-[var(--v2-text)]"}`}>
+              {LENS_ICON[l]}{LENS_LABEL[l]}
+              {l === "board" && openCards != null && (
+                <span className="rounded-lg bg-[var(--v2-edge)] px-1.5 text-v2-micro">{openCards}</span>
+              )}
+            </button>
+          );
+        })}
+        {summary != null && <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap pl-3 text-v2-body text-[var(--v2-muted)]">{summary}</div>}
+      </div>
+      {clipped && <span aria-hidden data-lens-overflow className="pointer-events-none absolute inset-y-0 right-0 w-8"
+        style={{ background: "linear-gradient(90deg, transparent, var(--v2-panel-2))" }} />}
     </div>
   );
 }
