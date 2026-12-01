@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Rail, type RailProps } from "./Rail";
 import { openSettingsAt, takeSettingsSection } from "./settingsIntent";
+import { OPEN_KEY, pickMark } from "./openProjects";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,7 +32,7 @@ afterEach(() => {
 });
 
 const mount = (overrides: Partial<RailProps> = {}) => act(() => root.render(<Rail
-  screen="dashboard" project="trantor" live={["trantor"]} unread={0} needsYou={0} update={null} onNavigate={() => {}} {...overrides}
+  screen="dashboard" project="trantor" live={["trantor"]} unread={0} update={null} onNavigate={() => {}} {...overrides}
 />));
 const nav = () => host.querySelector<HTMLElement>('nav[aria-label="Primary"]');
 const toggle = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label$="the sidebar"]')?.click());
@@ -67,18 +68,20 @@ describe("Rail", () => {
     expect(localStorage.getItem("trantor.v2.rail.expanded")).toBe("false");
   });
 
-  // #14581: the collapse affordance is the #14512 panel-toggle at the rail's top-left — same
-  // primitive as the top-right cluster, shaded = open — and the bottom text row is gone.
-  it("collapses from a panel-toggle at the top of the rail, with no bottom text row", () => {
+  // #14581 + #14589: the collapse affordance is the #14512 panel-toggle, now at the rail's top right,
+  // and the bottom text row is gone.
+  it("collapses from a panel-toggle at the rail's top right, with no bottom text row", () => {
     mount();
-    const button = host.querySelector<HTMLButtonElement>('nav[aria-label="Primary"] > button.v2-panel-toggle');
-    expect(button).toBe(nav()?.firstElementChild);
+    const head = host.querySelector<HTMLElement>('nav[aria-label="Primary"] > [data-rail-head]');
+    expect(head).toBe(nav()?.firstElementChild);
+    const button = head?.querySelector<HTMLButtonElement>("button.v2-panel-toggle");
     expect(button?.compareDocumentPosition(host.querySelector('button[aria-label="Dashboard"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(button?.dataset.side).toBe("left");
     expect(button?.dataset.open).toBe("false");
     expect(button?.getAttribute("aria-pressed")).toBe("false");
     expect(button?.getAttribute("aria-label")).toBe("Expand the sidebar");
     act(() => button?.click());
+    expect(head?.className).toContain("justify-end");
     expect(button?.dataset.open).toBe("true");
     expect(button?.getAttribute("aria-pressed")).toBe("true");
     expect(button?.getAttribute("aria-label")).toBe("Collapse the sidebar");
@@ -86,7 +89,6 @@ describe("Rail", () => {
     expect(button?.querySelector("svg .v2-pt-divider")).not.toBeNull();
     expect(nav()?.dataset.expanded).toBe("true");
     expect(nav()?.textContent).not.toContain("Collapse the sidebar");
-    expect(nav()?.lastElementChild?.tagName).toBe("DIV");
     expect(nav()?.lastElementChild?.querySelector('button[aria-label="Settings"]')).not.toBeNull();
   });
 
@@ -104,14 +106,13 @@ describe("Rail", () => {
     expect(localStorage.getItem("trantor.v2.rail.expanded")).toBe("true");
   });
 
-  it("keeps the Inbox count and needs-you dot visible in both states", () => {
-    mount({ unread: 7, needsYou: 2 });
+  it("keeps the Inbox count and a project's decisions badge visible in both states", () => {
+    mount({ unread: 7, decisionsFor: p => (p === "trantor" ? 2 : 0) });
     expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
-    expect(host.querySelector('[data-dot="needs-you"]')).not.toBeNull();
+    expect(host.querySelector('[data-open-project="trantor"] [data-mark="decisions"]')?.textContent).toBe("2");
     toggle();
     expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
-    expect(host.querySelector('button[aria-label="trantor"] > [data-dot="needs-you"]')).not.toBeNull();
-    expect(host.querySelector('[data-project-tile="trantor"] [data-dot="needs-you"]')).toBeNull();
+    expect(host.querySelector('[data-open-project="trantor"] [data-mark="decisions"]')?.textContent).toBe("2");
   });
 
   it("shows the update entry above Settings only when a release is available", () => {
@@ -144,37 +145,130 @@ it("navigates to Settings when a banner requests Accounts", () => {
   expect(takeSettingsSection()).toBe("accounts");
 });
 
-it("lists every project in separate groups and keeps navigation outside the scroll area", () => {
-  const projects = Array.from({ length: 12 }, (_, i) => `project-${i}`);
-  const onWake = vi.fn();
-  mount({ projects, project: projects[11], live: [projects[0]], screen: "workspace", onWake });
-  const active = host.querySelector('section[aria-label="Active now"]');
-  const inactive = host.querySelector('section[aria-label="Projects"]');
-  expect(active?.querySelectorAll("[data-project-tile]")).toHaveLength(1);
-  expect(inactive?.querySelectorAll("[data-project-tile]")).toHaveLength(11);
-  expect(active?.querySelector("[data-dot]")).not.toBeNull();
-  expect(active?.querySelector('button[aria-label^="Start"]')).toBeNull();
-  expect(inactive?.querySelector('button[aria-current="page"]')?.getAttribute("aria-label")).toBe("project-11, open");
-  act(() => inactive?.querySelector<HTMLButtonElement>('button[aria-label="Start project-11"]')?.click());
-  expect(onWake).toHaveBeenCalledWith("project-11");
-  const scroll = host.querySelector("[data-project-list]");
-  expect(scroll?.className).toContain("overflow-y-auto");
-  expect(scroll?.contains(host.querySelector('button[aria-label="Settings"]'))).toBe(false);
-  expect(scroll?.contains(host.querySelector('button[aria-label="Dashboard"]'))).toBe(false);
-  toggle();
-  expect(active?.textContent).toContain("Active now");
-  expect(inactive?.textContent).toContain("Projects");
+const rowNames = () => [...host.querySelectorAll<HTMLElement>("[data-open-project]")].map(r => r.dataset.openProject);
+const mark = (p: string) => host.querySelector<HTMLElement>(`[data-open-project="${p}"] [data-mark]`);
+
+describe("Open projects (#14589)", () => {
+  it("seeds from the live orchestrators plus the active project, in one list", () => {
+    mount({ projects: ["alpha", "beta", "gamma", "trantor"], project: "gamma", live: ["beta", "trantor"] });
+    expect(host.querySelector('section[aria-label="Active now"]')).toBeNull();
+    expect(host.querySelector('section[aria-label="Open projects"]')).not.toBeNull();
+    expect(rowNames()).toEqual(["beta", "trantor", "gamma"]);
+    expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["beta", "trantor", "gamma"]);
+  });
+
+  it("appends a project when it is opened and keeps the order across state changes and a re-mount", () => {
+    const projects = ["alpha", "beta", "gamma", "trantor"];
+    mount({ projects, project: "trantor", live: ["trantor"] });
+    mount({ projects, project: "gamma", live: ["trantor"], screen: "workspace" });
+    mount({ projects, project: "alpha", live: ["trantor"], screen: "workspace" });
+    expect(rowNames()).toEqual(["trantor", "gamma", "alpha"]);
+    // State changes never reorder: alpha going live, trantor stopping.
+    mount({ projects, project: "alpha", live: ["alpha"], screen: "workspace" });
+    expect(rowNames()).toEqual(["trantor", "gamma", "alpha"]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    mount({ projects, project: "alpha", live: [], screen: "workspace" });
+    expect(rowNames()).toEqual(["trantor", "gamma", "alpha"]);
+  });
+
+  it("opens All projects from the + beside the heading and keeps All projects as the list's last row", () => {
+    localStorage.setItem("trantor.v2.rail.expanded", "true");
+    const onNavigate = vi.fn();
+    mount({ onNavigate });
+    expect(nav()?.textContent).toContain("Open projects");
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Open a project"]')?.click());
+    expect(onNavigate).toHaveBeenCalledWith("projects");
+    const section = host.querySelector('section[aria-label="Open projects"]');
+    expect(section?.lastElementChild?.getAttribute("aria-label")).toBe("All projects");
+  });
+
+  it("closes a row without stopping anything, and hands the active project to the next open one", () => {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(["alpha", "beta", "gamma"]));
+    localStorage.setItem("trantor.v2.rail.expanded", "true");
+    const onNavigate = vi.fn();
+    const onWake = vi.fn();
+    const invoke = vi.fn();
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    mount({ projects: ["alpha", "beta", "gamma"], project: "beta", live: ["alpha", "beta"], screen: "workspace", onNavigate, onWake });
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Close beta"]')?.click());
+    expect(rowNames()).toEqual(["alpha", "gamma"]);
+    expect(onNavigate).toHaveBeenCalledWith("workspace", "gamma");
+    expect(onWake).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")).toEqual(["alpha", "gamma"]);
+  });
+
+  it("offers Close, Close others, Start and Reveal on right-click", () => {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(["alpha", "beta", "gamma"]));
+    const onWake = vi.fn();
+    mount({ projects: ["alpha", "beta", "gamma"], project: "alpha", live: ["alpha"], onWake });
+    const row = host.querySelector('[data-open-project="gamma"]');
+    const items = () => [...host.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Actions for gamma"] [role="menuitem"]')];
+    act(() => { row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 30, clientY: 200 })); });
+    expect(items().map(b => b.textContent)).toEqual(["Close", "Close others", "Start the orchestrator", "Reveal in Finder"]);
+    act(() => items()[2].click());
+    expect(onWake).toHaveBeenCalledWith("gamma");
+    act(() => { row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); });
+    act(() => items()[1].click());
+    expect(rowNames()).toEqual(["gamma"]);
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("shows exactly one mark per row by precedence, collapsed and expanded", () => {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(["alpha", "beta", "gamma"]));
+    mount({ projects: ["alpha", "beta", "gamma"], project: "alpha", live: ["alpha", "beta"], decisionsFor: p => (p === "alpha" ? 3 : 0) });
+    const check = () => {
+      for (const p of ["alpha", "beta", "gamma"]) expect(host.querySelectorAll(`[data-open-project="${p}"] [data-mark]`).length).toBeLessThanOrEqual(1);
+      expect(mark("alpha")?.dataset.mark).toBe("decisions");
+      expect(mark("alpha")?.textContent).toBe("3");
+      expect(mark("beta")?.dataset.mark).toBe("live");
+    };
+    // Collapsed (the default): a stopped project is a dimmed tile with no corner dot.
+    check();
+    expect(mark("gamma")).toBeNull();
+    expect(host.querySelector('[data-open-project="gamma"] > button')?.getAttribute("title")).toBe("gamma, Stopped");
+    expect(host.querySelector('[data-open-project="alpha"] > button')?.getAttribute("title")).toBe("alpha, 3 decisions");
+    toggle();
+    check();
+    expect(mark("gamma")?.dataset.mark).toBe("stopped");
+  });
+
+  it("keeps Dashboard and Inbox above the list, the other fleet screens below, outside the scroll area", () => {
+    const projects = Array.from({ length: 12 }, (_, i) => `project-${i}`);
+    localStorage.setItem(OPEN_KEY, JSON.stringify(projects));
+    mount({ projects, project: projects[11], live: [projects[0]], screen: "workspace", onWake: vi.fn() });
+    const scroll = host.querySelector("[data-project-list]")!;
+    expect(scroll.className).toContain("overflow-y-auto");
+    expect(scroll.querySelectorAll("[data-project-tile]")).toHaveLength(12);
+    expect(scroll.querySelector('button[aria-current="page"]')?.getAttribute("aria-label")).toBe("project-11, open");
+    const top = host.querySelector('[data-fleet="top"]')!;
+    const bottom = host.querySelector('[data-fleet="bottom"]')!;
+    expect([...top.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Dashboard", "Inbox"]);
+    expect([...bottom.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Messages", "Agents", "Usage and costs", "Extensions", "Settings"]);
+    expect(top.compareDocumentPosition(scroll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(scroll.compareDocumentPosition(bottom)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const el of [top, bottom]) expect(scroll.contains(el)).toBe(false);
+  });
+
+  it("keeps Start on stopped rows only, hover-revealed in both states", () => {
+    mount({ projects: ["alpha", "beta"], project: "alpha", live: ["beta"], onWake: vi.fn() });
+    const starts = () => [...host.querySelectorAll('[data-open-project] button[aria-label^="Start"]')].map(b => b.getAttribute("aria-label"));
+    expect(starts()).toEqual(["Start alpha"]);
+    toggle();
+    expect(starts()).toEqual(["Start alpha"]);
+    expect(host.querySelector('[data-open-project="alpha"] [data-row-actions]')?.className).toContain("group-hover:opacity-100");
+  });
 });
 
-it("keeps Start visible on expanded project rows and reveals it on collapsed hover or focus", () => {
-  mount({ projects: ["alpha", "beta"], live: [], onWake: vi.fn() });
-  const starts = () => [...host.querySelectorAll('section[aria-label="Projects"] button[aria-label^="Start"]')];
-  expect(starts()).toHaveLength(3);
-  for (const button of starts()) expect(button.classList.contains("opacity-0")).toBe(true);
-  toggle();
-  for (const button of starts()) {
-    expect(button.classList.contains("opacity-0")).toBe(false);
-    expect(button.classList.contains("opacity-60")).toBe(true);
-    expect(button.classList.contains("group-hover:opacity-100")).toBe(true);
-  }
+describe("pickMark", () => {
+  it("follows needs you > failed > working > done-not-seen > idle > stopped", () => {
+    expect(pickMark({ decisions: 2, live: true, failed: true, working: true, doneUnseen: true })).toEqual({ kind: "decisions", count: 2 });
+    expect(pickMark({ decisions: 0, live: true, failed: true, working: true }).kind).toBe("failed");
+    expect(pickMark({ decisions: 0, live: true, working: true, doneUnseen: true }).kind).toBe("working");
+    expect(pickMark({ decisions: 0, live: true, working: false, doneUnseen: true }).kind).toBe("done");
+    expect(pickMark({ decisions: 0, live: true, working: false }).kind).toBe("idle");
+    expect(pickMark({ decisions: 0, live: true }).kind).toBe("live");
+    expect(pickMark({ decisions: 0, live: false }).kind).toBe("stopped");
+  });
 });

@@ -22,7 +22,8 @@ let root: Root;
 let mem: Map<string, string>;
 beforeEach(() => {
   overrides.clear(); calls.length = 0; ipc.length = 0;
-  mem = new Map();
+  // #14589: the rail lists the open projects; these tests open both known ones.
+  mem = new Map([["trantor.v2.rail.open", JSON.stringify(["crebral-cortex", "trantor"])]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
@@ -61,7 +62,7 @@ describe("ShellV2", () => {
     for (const name of ["Dashboard", "Inbox", "Messages", "Agents", "Usage and costs", "Extensions", "All projects", "Settings"]) {
       expect(rail?.querySelector(`button[aria-label="${name}"]`), name).not.toBeNull();
     }
-    expect(rail?.querySelector('button[title="trantor"]')).not.toBeNull();
+    expect(rail?.querySelector('button[aria-label="trantor"]')).not.toBeNull();
     expect(host.querySelector('footer[aria-label="Plans and balances"]')).not.toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Mode"]')).not.toBeNull();
   });
@@ -78,7 +79,7 @@ describe("ShellV2", () => {
 
   it("frames project screens with the header and the six lens tabs", async () => {
     await mount();
-    await click('nav button[title="trantor"]');
+    await click('nav button[aria-label="trantor"]');
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     const tabs = [...host.querySelectorAll('[role="tablist"][aria-label="Lenses"] [role="tab"]')].map(t => t.textContent?.replace(/\d+$/, ""));
     expect(tabs).toEqual(["Workspace", "Code", "Graph", "Board", "Feed", "Bus"]);
@@ -90,7 +91,7 @@ describe("ShellV2", () => {
   // #14070: the mode switch was a dead control; it now moves the project on screen and reorders the tabs.
   it("opens the project on Code in Developer mode and goes back in Orchestrator", async () => {
     await mount();
-    await click('nav button[title="trantor"]');
+    await click('nav button[aria-label="trantor"]');
     const mode = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Mode"] button')].find(b => b.textContent === name);
     const tabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Lenses"] [role="tab"]')].map(t => t.textContent?.replace(/\d+$/, ""));
     await act(async () => { mode("Developer")?.click(); });
@@ -203,7 +204,7 @@ describe("ShellV2", () => {
       return null;
     }, { shouldMockEvents: true });
     await mount();
-    await click('nav button[title="trantor"]');
+    await click('nav button[aria-label="trantor"]');
     await click('button[title^="Search"]');
     const input = host.querySelector<HTMLInputElement>('input[placeholder^="Search trantor"]');
     await act(async () => {
@@ -255,7 +256,7 @@ describe("ShellV2 reopen state", () => {
   it("opening a project's lens remembers it per project and retires the fleet key", async () => {
     mem.set("trantor.v2.screen", "inbox");
     await mount();
-    await click('nav button[title="trantor"]');
+    await click('nav button[aria-label="trantor"]');
     expect(screenShown()).toBe("workspace");
     expect(mem.has("trantor.v2.screen")).toBe(false);
     expect(ipc.find(c => c.command === "project_lens_set")?.args).toEqual({ project: "trantor", lens: "workspace" });

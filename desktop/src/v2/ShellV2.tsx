@@ -183,7 +183,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">
-        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} unread={data.unread} needsYou={data.needsYou} update={data.update} onNavigate={onNavigate} onWake={wakeProject} />
+        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} unread={data.unread} update={data.update} onNavigate={onNavigate} onWake={wakeProject} />
         <main data-screen={screen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {isLensScreen(screen)
             ? <LensScreenView screen={screen} props={props} me={data.me} notice={notice} />
