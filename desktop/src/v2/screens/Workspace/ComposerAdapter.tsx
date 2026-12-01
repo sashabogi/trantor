@@ -183,7 +183,7 @@ export function ComposerAdapter(p: ClassicProps) {
     // #13984 drill: chips serialize at send and clear with the words, the classic order (serializeForSend, then normalize).
     const text = normalizeAttachments(attachments.serialize(raw).trim());
     if (!text || !p.target || disabledReason) return;
-    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text)).then(() => { p.onSent(); mode.read(); });
+    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(() => { p.onSent(); mode.read(); });
     setCurrent(emptyDraft(p.project));
     attachments.clear();
     setNote(null);
@@ -192,7 +192,7 @@ export function ComposerAdapter(p: ClassicProps) {
     if (!p.suggestion || !p.target || disabledReason) return;
     const text = normalizeAttachments(p.suggestion.trim());
     if (!text) return;
-    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text)).then(p.onSent);
+    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
     p.onSuggestionHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.suggestion]);

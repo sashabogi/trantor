@@ -21,11 +21,13 @@ let verdicts: Array<(d: PromptVerdict) => void>;
 let sends: InvokeArgs[];
 let rowListener: ((payload: string) => void) | null;
 let paneSuffix: string;
+let statusListener: ((payload: string) => void) | null;
+let status: string;
 const meta = { model: "claude-opus-5-5", version: "", branch: "", context: { tokens: null, window: 0, frac: null } };
 function reply(cmd: string, args?: InvokeArgs) {
   if (cmd === "pane_send") { sends.push(args ?? {}); return new Promise<PromptVerdict>(resolve => verdicts.push(resolve)); }
   if (cmd === "orchestrator_chat") return JSON.stringify([texts.map(text => ({ role: "user", blocks: [{ kind: "text", text }] })), [], texts.length, meta, texts]);
-  if (cmd === "orchestrator_status") return "idle";
+  if (cmd === "orchestrator_status") return status;
   if (cmd === "chat_watch") return { current: texts.length, generation: 1 };
   if (cmd === "autonomy_get") return "{}";
   if (cmd === "wake_in_progress" || cmd === "handoff_states") return [];
@@ -37,6 +39,13 @@ const deps: ChatDeps = {
     return await reply(cmd, args) as T;
   },
   listen: async <T,>(event: string, callback: (ev: { payload: T }) => void) => {
+    if (event === "orch-status") {
+      statusListener = (payload: string) => {
+        // SAFETY: Chat accepts the serialized orch-status payload.
+        callback({ payload: payload as T });
+      };
+      return () => { statusListener = null; };
+    }
     if (event !== "chat-rows") return () => {};
     const listener = (payload: string) => {
       // SAFETY: Chat registers chat-rows as a JSON string event.
@@ -50,11 +59,11 @@ const deps: ChatDeps = {
 };
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
-  project = `echo-${++serial}`; paneSuffix = ""; rowListener = null; texts = []; verdicts = []; sends = []; draftSlots.reset();
+  project = `echo-${++serial}`; paneSuffix = ""; status = "idle"; statusListener = null; rowListener = null; texts = []; verdicts = []; sends = []; draftSlots.reset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   mockIPC(reply);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function mount(p = project) {
   await act(async () => root.render(<Chat project={p} dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />));
 }
@@ -146,4 +155,61 @@ it("a new draft survives the previous send's late verdict", async () => {
   await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
   expect(box.value).toBe("still writing");
   expect(rows()).toEqual(["first message"]);
+});
+
+async function pushStatus(value: string) {
+  status = value;
+  await act(async () => statusListener?.(JSON.stringify({ project, status: value })));
+}
+it("marks sends during work in order, preserves them through receipts, and clears on idle", async () => {
+  await mount();
+  expect(host.querySelector('[data-testid="chat-working"]')).toBeNull();
+  await pushStatus("working");
+  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 0s");
+  await submit("first queued");
+  await submit("second queued");
+  expect(conversation()?.textContent).toContain("Queued · 1");
+  expect(conversation()?.textContent).toContain("Queued · 2");
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
+  expect(conversation()?.textContent).toContain("Queued · 1");
+  await pushStatus("blocked");
+  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toBe("Blocked");
+  expect(conversation()?.textContent).toContain("Queued · 2");
+  await pushStatus("idle");
+  expect(conversation()?.textContent).not.toContain("Queued");
+  expect(rows()).toEqual(["first queued", "second queued"]);
+  expect(host.querySelector('[data-testid="chat-working"]')).toBeNull();
+  await act(async () => verdicts[1]({ outcome: "delivered", error: null }));
+  expect(conversation()?.textContent).not.toContain("Queued");
+});
+it("retires a queued echo on transcript arrival and renumbers the remaining queue", async () => {
+  status = "working";
+  await mount(); await submit("first"); await submit("second");
+  texts = ["first"];
+  await remount();
+  expect(rows()).toEqual(["first", "second"]);
+  const remaining = conversation()?.querySelector("[data-local-echo]");
+  expect(remaining?.textContent).toContain("second");
+  expect(remaining?.textContent).toContain("Queued · 1");
+  expect(conversation()?.textContent).not.toContain("Queued · 2");
+});
+it("does not queue an idle send or retain a failed send in the queue order", async () => {
+  await mount(); await submit("idle send");
+  await pushStatus("working");
+  expect(conversation()?.textContent).not.toContain("Queued");
+  await submit("fails"); await submit("next");
+  await act(async () => verdicts[1]({ outcome: "failed", error: "offline" }));
+  expect(conversation()?.textContent).toContain("not delivered: offline");
+  expect(conversation()?.textContent).toContain("Queued · 1");
+  expect(conversation()?.textContent).not.toContain("Queued · 2");
+});
+it("measures elapsed from observed work and starts fresh on the next turn", async () => {
+  let now = 1000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  await mount(); await pushStatus("working");
+  now = 61000;
+  await submit("render clock");
+  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 60s");
+  await pushStatus("idle"); await pushStatus("working");
+  expect(host.querySelector('[data-testid="chat-working"]')?.textContent).toContain("Working · 0s");
 });

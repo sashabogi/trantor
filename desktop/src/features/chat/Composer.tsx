@@ -653,7 +653,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   const sendText = (raw: string): boolean => {
     const text = normalizeAttachments(raw.trim());
     if (!text || !target) return false;
-    void sendEcho(text, project, target, userTexts, () => line(text)).then(onSent);
+    void sendEcho(text, project, target, userTexts, () => line(text), undefined, working).then(onSent);
     return true;
   };
 
@@ -856,11 +856,12 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   );
 }
 
-export function EchoConversation({ project, target, userTexts, v2 = false, onSent, send = (text, target) => invoke<PromptVerdict>("pane_send", { target, text }) }: {
-  project: string; target: string | null; userTexts: string[]; v2?: boolean; onSent?: () => void;
+export function EchoConversation({ project, target, userTexts, v2 = false, working = false, onSent, send = (text, target) => invoke<PromptVerdict>("pane_send", { target, text }) }: {
+  project: string; target: string | null; userTexts: string[]; v2?: boolean; working?: boolean; onSent?: () => void;
   send?: (text: string, target: string) => Promise<PromptVerdict>;
 }) {
   const echoes = useLocalEchoes(project, target, userTexts);
+  const queued = echoes.filter(e => e.queued && e.outcome !== "failed");
   return <>
         {echoes.map(echo => (
           <div key={echo.id} className={v2 ? "flex flex-col gap-1" : "mb-3"} data-local-echo={echo.id}>
@@ -868,11 +869,11 @@ export function EchoConversation({ project, target, userTexts, v2 = false, onSen
               <><div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">you</div><div data-prompt-id={`echo-${echo.id}`} className="whitespace-pre-wrap break-words rounded-lg bg-tr-panel px-3 py-2 text-[length:calc(12.5px*var(--chat-scale,1))] leading-relaxed">{echo.text}</div></>
             )}
             <div role="status" className={v2 ? "flex justify-end gap-2 text-v2-small text-[var(--v2-muted)]" : "flex gap-2 text-tr-muted"}>
-              <span>{echo.outcome === "failed" ? `not delivered: ${echo.error}` : echo.outcome === "sent" ? "sent, not yet picked up" : echo.outcome === "delivered" ? "sent" : "sending"}</span>
+              <span>{echo.outcome === "failed" ? `not delivered: ${echo.error}` : echo.queued ? `Queued · ${queued.indexOf(echo) + 1}` : echo.outcome === "sent" ? "sent, not yet picked up" : echo.outcome === "delivered" ? "sent" : "sending"}</span>
               {echo.outcome === "failed" && <>
                 <button type="button" onClick={() => {
                   void sendEcho(echo.text, echo.project, echo.target, userTexts,
-                    () => send(echo.text, echo.target), echo.id).then(onSent);
+                    () => send(echo.text, echo.target), echo.id, working).then(onSent);
                 }}>retry</button>
                 <button type="button" onClick={() => dismissEcho(echo.id)}>dismiss</button>
               </>}
