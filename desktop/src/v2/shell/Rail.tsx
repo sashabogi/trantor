@@ -1,9 +1,9 @@
-// The left rail from the Workspace artboard: fleet screens, open projects, settings (#v2-F).
-// #14581: collapsing is the #14512 panel-toggle, shaded = open, at the rail's top right (#14589).
+// The left rail from the Workspace artboard: fleet screens and open projects (#v2-F); Settings is in
+// the title row (#14588). #14581: collapsing is the #14512 panel-toggle at the rail's top right (#14589).
 // Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
 // frequent fleet screens move below it.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, Settings, X } from "lucide-react";
+import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import { ProjectTile } from "../ui/ProjectTile";
 import { IconButton } from "../ui/IconButton";
@@ -218,9 +218,6 @@ export function Rail({ screen, project, projects = [], live, states, unread, dec
             <ArrowDownToLine size={18} aria-hidden className="text-[var(--v2-accent)]" />
           </RailButton>
         )}
-        <RailButton label="Settings" title="Settings" active={screen === "settings"} expanded={expanded} onClick={() => onNavigate("settings")}>
-          <Settings size={18} aria-hidden />
-        </RailButton>
       </div>
       {menu && (
         <div className="fixed z-50 h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>

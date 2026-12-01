@@ -89,7 +89,7 @@ describe("Rail", () => {
     expect(button?.querySelector("svg .v2-pt-divider")).not.toBeNull();
     expect(nav()?.dataset.expanded).toBe("true");
     expect(nav()?.textContent).not.toContain("Collapse the sidebar");
-    expect(nav()?.lastElementChild?.querySelector('button[aria-label="Settings"]')).not.toBeNull();
+    expect(nav()?.lastElementChild?.querySelector('button[aria-label="Extensions"]')).not.toBeNull();
   });
 
   // #14070: Developer starts on icons whatever Orchestrator stored, keeps its own choice, and opens a project on Code.
@@ -115,7 +115,7 @@ describe("Rail", () => {
     expect(host.querySelector('[data-open-project="trantor"] [data-mark="decisions"]')?.textContent).toBe("2");
   });
 
-  it("shows the update entry above Settings only when a release is available", () => {
+  it("shows the update entry last in the bottom group only when a release is available", () => {
     const onNavigate = vi.fn();
     const update = { current: "2.0.0", latest: "2.0.1", tag: "app-v2.0.1", assetName: "Trantor.dmg", url: "https://example.test/Trantor.dmg", size: 1 };
     mount({ onNavigate });
@@ -127,7 +127,8 @@ describe("Rail", () => {
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Update v2.0.1"]');
     expect(button?.getAttribute("title")).toBe("Update v2.0.1");
     expect(button?.querySelector("svg")).not.toBeNull();
-    expect(button?.nextElementSibling).toBe(host.querySelector('button[aria-label="Settings"]'));
+    expect(button?.nextElementSibling).toBeNull();
+    expect(button?.previousElementSibling).toBe(host.querySelector('button[aria-label="Extensions"]'));
     act(() => button?.click());
     expect(onNavigate).toHaveBeenCalledWith("settings");
     expect(takeSettingsSection()).toBe("general");
@@ -245,7 +246,9 @@ describe("Open projects (#14589)", () => {
     const top = host.querySelector('[data-fleet="top"]')!;
     const bottom = host.querySelector('[data-fleet="bottom"]')!;
     expect([...top.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Dashboard", "Inbox"]);
-    expect([...bottom.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Messages", "Agents", "Usage and costs", "Extensions", "Settings"]);
+    expect([...bottom.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Messages", "Agents", "Usage and costs", "Extensions"]);
+    // #14588: Settings moved to the title row's gear
+    expect(host.querySelector('nav button[aria-label="Settings"]')).toBeNull();
     expect(top.compareDocumentPosition(scroll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(scroll.compareDocumentPosition(bottom)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     for (const el of [top, bottom]) expect(scroll.contains(el)).toBe(false);

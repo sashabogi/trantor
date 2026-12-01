@@ -68,3 +68,77 @@ describe("project switcher search", () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 });
+
+// #14588: the native title row and the app's top bar are one 44px row.
+describe("the title row", () => {
+  const onMode = vi.fn();
+  const onNavigate = vi.fn();
+  const render = (width: number) => {
+    vi.stubGlobal("innerWidth", width);
+    act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" onMode={onMode}
+      onSearch={vi.fn()} needsYou={2} me="me" onNavigate={onNavigate} onStartProject={vi.fn()} />));
+  };
+  const row = () => host.querySelector<HTMLElement>("header[data-title-row]")!;
+  const names = () => [...row().querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? (b.textContent || b.title));
+  afterEach(() => { vi.unstubAllGlobals(); onMode.mockClear(); onNavigate.mockClear(); });
+
+  it("is 44px, leaves room for the traffic lights and orders the controls like the artboard", () => {
+    render(1280);
+    expect(row().className).toContain("h-[44px]");
+    expect(row().style.paddingLeft).toBe("78px");
+    expect(names()).toEqual(["ALalpha", "Orchestrator", "Mixed", "Developer", "Search",
+      "No source control column on this screen", "No bottom panel on this screen", "No chat column on this screen",
+      "Notifications, 2 need you", "Settings", "Account: me"]);
+    expect(row().querySelector("[data-project-menu]")?.getAttribute("title")).toBe("Switch project");
+  });
+
+  it("marks the row and its empty gaps as drag regions, never a control", () => {
+    render(1280);
+    expect(row().hasAttribute("data-tauri-drag-region")).toBe(true);
+    expect(row().querySelector("[data-drag-gap]")?.hasAttribute("data-tauri-drag-region")).toBe(true);
+    const buttons = [...row().querySelectorAll("button")];
+    expect(buttons.length).toBeGreaterThan(8);
+    for (const b of buttons) {
+      expect(b.closest("[data-tauri-drag-region]")).not.toBeNull();
+      expect(b.hasAttribute("data-tauri-drag-region"), b.getAttribute("aria-label") ?? "").toBe(false);
+      for (const inner of b.querySelectorAll("*")) expect(inner.hasAttribute("data-tauri-drag-region")).toBe(false);
+    }
+  });
+
+  it("opens Settings from the gear", () => {
+    render(1280);
+    act(() => { row().querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click(); });
+    expect(onNavigate).toHaveBeenCalledWith("settings");
+  });
+
+  it("folds the mode segment into a labelled current-mode menu below 1100px", () => {
+    render(1000);
+    expect(row().querySelector('[role="group"][aria-label="Mode"]')).toBeNull();
+    const menu = row().querySelector<HTMLButtonElement>('button[aria-label="Mode: Orchestrator"]')!;
+    expect(menu.textContent).toContain("Orchestrator");
+    act(() => { menu.click(); });
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Mode"] [role="menuitem"]')];
+    expect(items.map(i => i.textContent)).toEqual(["Orchestrator", "Developer"]);
+    expect(document.querySelector('[role="menu"][aria-label="Mode"] [aria-disabled="true"]')?.textContent).toContain("Mixed mode comes next");
+    act(() => { items[1].click(); });
+    expect(onMode).toHaveBeenCalledWith("developer");
+    // search keeps its full launcher until the next fold
+    expect(row().querySelector('button[aria-label="Search"]')?.textContent).toContain("Search alpha");
+  });
+
+  it("compacts search to an icon below 900px and keeps the bell, panels and account", () => {
+    render(800);
+    const search = row().querySelector<HTMLButtonElement>('button[aria-label="Search"]')!;
+    expect(search.textContent).toBe("");
+    expect(search.title).toContain("⌘K");
+    for (const name of ["Notifications, 2 need you", "Settings", "Account: me"]) expect(row().querySelector(`button[aria-label="${name}"]`), name).not.toBeNull();
+    expect(row().querySelectorAll('[role="group"][aria-label="Panel toggles"] button')).toHaveLength(3);
+  });
+
+  it("follows the window as it narrows", () => {
+    render(1280);
+    expect(row().querySelector('[role="group"][aria-label="Mode"]')).not.toBeNull();
+    act(() => { vi.stubGlobal("innerWidth", 1000); window.dispatchEvent(new Event("resize")); });
+    expect(row().querySelector('button[aria-label="Mode: Orchestrator"]')).not.toBeNull();
+  });
+});

@@ -15,7 +15,10 @@
       {
         "title": "Trantor",
         "width": 1280,
-        "height": 820
+        "height": 820,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 16, "y": 22 }
       }
     ],
     "security": {

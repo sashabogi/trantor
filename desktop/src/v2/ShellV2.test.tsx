@@ -25,6 +25,8 @@ beforeEach(() => {
   overrides.clear(); calls.length = 0; ipc.length = 0;
   // #14589: the rail lists the open projects; these tests open both known ones.
   mem = new Map([["trantor.v2.rail.open", JSON.stringify(["crebral-cortex", "trantor"])]]);
+  // #14588: the configured 1280px window, where the title row shows the full mode segment
+  vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
@@ -60,12 +62,14 @@ describe("ShellV2", () => {
     await mount();
     expect(heading()).toBe("Dashboard");
     const rail = host.querySelector('nav[aria-label="Primary"]');
-    for (const name of ["Dashboard", "Inbox", "Messages", "Agents", "Usage and costs", "Extensions", "All projects", "Settings"]) {
+    for (const name of ["Dashboard", "Inbox", "Messages", "Agents", "Usage and costs", "Extensions", "All projects"]) {
       expect(rail?.querySelector(`button[aria-label="${name}"]`), name).not.toBeNull();
     }
     expect(rail?.querySelector('button[aria-label="trantor"]')).not.toBeNull();
     expect(host.querySelector('footer[aria-label="Plans and balances"]')).not.toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Mode"]')).not.toBeNull();
+    expect(rail?.querySelector('button[aria-label="Settings"]')).toBeNull();
+    expect(host.querySelector('header[data-title-row] button[aria-label="Settings"]')).not.toBeNull();
   });
 
   it("routes each fleet screen to its own heading", async () => {
@@ -73,7 +77,7 @@ describe("ShellV2", () => {
     const cases: [string, string][] = [["Inbox", "Inbox"], ["Agents", "Agents"], ["Usage and costs", "Usage and costs"],
       ["Extensions", "Extensions and tools"], ["Settings", "Settings"], ["All projects", "All projects"]];
     for (const [label, title] of cases) {
-      await click(`nav button[aria-label="${label}"]`);
+      await click(label === "Settings" ? 'header button[aria-label="Settings"]' : `nav button[aria-label="${label}"]`);
       expect(heading(), label).toBe(title);
     }
   });

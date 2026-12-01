@@ -307,12 +307,15 @@ struct TitleGeometry {
     open: bool,
     content_h: Option<f64>,
     layout_h: f64,
+    /// #14588: an Overlay title bar (transparent) gets no WebKit content inset, so the DOM is not shifted
+    transparent_title: bool,
 }
 
-/// A gone or closed window has no title bar to clear.
+/// A gone or closed window, or one whose web content draws under a transparent title bar, has no
+/// title bar to clear: WebKit insets the DOM only below an opaque one.
 fn inset_of(g: Option<TitleGeometry>) -> f64 {
     match g {
-        Some(g) if g.open => (g.content_h.unwrap_or(0.0) - g.layout_h).max(0.0),
+        Some(g) if g.open && !g.transparent_title => (g.content_h.unwrap_or(0.0) - g.layout_h).max(0.0),
         _ => 0.0,
     }
 }
@@ -341,7 +344,12 @@ pub(super) fn content_height(ns: &objc2_app_kit::NSWindow) -> Option<f64> {
 fn title_inset(win: &Window) -> f64 {
     fn read(app: &AppHandle<Wry>, label: &str) -> Option<TitleGeometry> {
         let ns = live_ns_window(app, label)?;
-        Some(TitleGeometry { open: ns.windowNumber() > 0, content_h: content_height(&ns), layout_h: ns.contentLayoutRect().size.height })
+        Some(TitleGeometry {
+            open: ns.windowNumber() > 0,
+            content_h: content_height(&ns),
+            layout_h: ns.contentLayoutRect().size.height,
+            transparent_title: ns.titlebarAppearsTransparent(),
+        })
     }
     let (app, label) = (win.app_handle().clone(), win.label().to_string());
     // already on the main thread (a window event): read directly, waiting on it would deadlock
@@ -889,17 +897,22 @@ mod title_inset_tests {
 
     #[test]
     fn a_closed_window_has_no_inset() {
-        assert_eq!(inset_of(Some(TitleGeometry { open: false, content_h: Some(820.0), layout_h: 792.0 })), 0.0);
+        assert_eq!(inset_of(Some(TitleGeometry { open: false, content_h: Some(820.0), layout_h: 792.0, transparent_title: false })), 0.0);
     }
 
     #[test]
     fn an_open_window_insets_by_its_title_bar() {
-        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(820.0), layout_h: 792.0 })), 28.0);
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(820.0), layout_h: 792.0, transparent_title: false })), 28.0);
     }
 
     #[test]
     fn a_missing_content_view_or_a_taller_layout_rect_never_goes_negative() {
-        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: None, layout_h: 792.0 })), 0.0);
-        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(700.0), layout_h: 792.0 })), 0.0);
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: None, layout_h: 792.0, transparent_title: false })), 0.0);
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(700.0), layout_h: 792.0, transparent_title: false })), 0.0);
+    }
+
+    #[test]
+    fn an_overlay_title_bar_has_no_inset_because_the_dom_starts_at_the_top() {
+        assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(820.0), layout_h: 792.0, transparent_title: true })), 0.0);
     }
 }

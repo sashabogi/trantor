@@ -1,6 +1,9 @@
-// Top bar from the Workspace/Dashboard artboards: project switcher, mode, search, bell, account (#v2-F).
-import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Bell, ChevronDown, Code2, Network, Plus, Search, SplitSquareHorizontal } from "lucide-react";
+// The window's one title row (#14588, ShellRail.dc.html artboard 29 §A): traffic lights, project,
+// mode, search, a drag gap, panels, bell, settings, account. Empty gaps carry data-tauri-drag-region;
+// controls never do. Narrow windows fold the mode segment into a menu, then search into an icon.
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Bell, ChevronDown, Code2, Network, Plus, Search, Settings, SplitSquareHorizontal } from "lucide-react";
 import { Seg, type SegOption } from "../ui/Seg";
 import { IconButton } from "../ui/IconButton";
 import { Kbd } from "../ui/Kbd";
@@ -38,7 +41,7 @@ export function filterProjects(projects: string[], query: string): string[] {
   return q ? projects.filter(p => p.toLowerCase().includes(q)) : projects;
 }
 
-function ProjectSwitcher({ projects, project, onProject, onStartProject }: Pick<TopBarProps, "projects" | "project" | "onProject" | "onStartProject">) {
+function ProjectSwitcher({ projects, project, onProject, onStartProject, cap }: Pick<TopBarProps, "projects" | "project" | "onProject" | "onStartProject"> & { cap: string }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -58,13 +61,13 @@ function ProjectSwitcher({ projects, project, onProject, onStartProject }: Pick<
     }
   };
   return (
-    <div className="relative">
+    <div className={`relative min-w-0 shrink ${cap}`}>
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={toggle}
-        title="Switch project"
-        className="v2-hover inline-flex items-center gap-2 rounded-md border-0 bg-transparent px-1.5 py-1 text-v2-base font-semibold text-[var(--v2-text)]">
-        {project ? <ProjectTile name={project} size={22} /> : null}
-        {project || "No project"}
-        <ChevronDown size={12} aria-hidden />
+        title="Switch project" data-project-menu
+        className="v2-hover inline-flex h-7 max-w-full min-w-0 items-center gap-[7px] rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-v2-base font-semibold text-[var(--v2-text)]">
+        {project ? <ProjectTile name={project} size={18} /> : null}
+        <span className="min-w-0 flex-1 truncate text-left">{project || "No project"}</span>
+        <ChevronDown size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} label="Projects">
         <input ref={field} type="text" aria-label="Find a project" placeholder="Find a project" value={query}
@@ -85,13 +88,73 @@ function ProjectSwitcher({ projects, project, onProject, onStartProject }: Pick<
   );
 }
 
+/** Below this width the mode segment folds into a labelled current-mode menu (codex doc, Direction A). */
+export const MODE_MENU_BELOW = 1100;
+/** Below this width search compacts to its labelled icon button. */
+export const SEARCH_ICON_BELOW = 900;
+/** Room for the macOS traffic lights at the row's left edge. */
+export const TRAFFIC_LIGHTS_W = 78;
+
+function useWindowWidth() {
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return width;
+}
+
+/** macOS hides the traffic lights in fullscreen, so the row can use their room. */
+function useFullscreen() {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    let unlisten: (() => void) | undefined;
+    try {
+      const win = getCurrentWindow();
+      const read = () => { void win.isFullscreen().then(f => { if (!stopped) setFull(f === true); }).catch(() => {}); };
+      read();
+      void win.onResized(read).then(stop => { if (stopped) stop(); else unlisten = stop; }).catch(() => {});
+    } catch { /* not inside a Tauri window (tests, a plain browser) */ }
+    return () => { stopped = true; unlisten?.(); };
+  }, []);
+  return full;
+}
+
+function ModeMenu({ mode, onMode }: Pick<TopBarProps, "mode" | "onMode">) {
+  const [open, setOpen] = useState(false);
+  const current = MODES.find(m => m.value === mode) ?? MODES[0];
+  return (
+    <div className="relative shrink-0">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Mode: ${current.label}`} title="Switch mode"
+        onClick={() => setOpen(o => !o)} data-mode-menu
+        className="v2-hover inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-v2-small font-medium text-[var(--v2-text)]">
+        {current.icon}{current.label}<ChevronDown size={12} aria-hidden className="text-[var(--v2-muted)]" />
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} label="Mode">
+        {MODES.filter(m => !m.disabled).map(m => (
+          <MenuItem key={m.value} active={m.value === mode} title={m.title} onSelect={() => { setOpen(false); onMode(m.value); }}>
+            {m.icon}{m.label}
+          </MenuItem>
+        ))}
+        {MODES.filter(m => m.disabled).map(m => (
+          <div key={m.value} aria-disabled="true" className="flex items-start gap-2 px-2 py-1.5 text-v2-body text-[var(--v2-muted)]">
+            {m.icon}<span><span className="text-[var(--v2-text-2)]">{m.label}</span>: {m.title}</span>
+          </div>
+        ))}
+      </Popover>
+    </div>
+  );
+}
+
 function AccountMenu({ me, onNavigate }: Pick<TopBarProps, "me" | "onNavigate">) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Account: ${me || "not signed"}`}
-        title="Account" onClick={() => setOpen(o => !o)} className="rounded-full border-0 bg-transparent p-0">
-        <Avatar name={me || "?"} size={30} />
+        title="Account" onClick={() => setOpen(o => !o)} className="flex rounded-full border-0 bg-transparent p-0">
+        <Avatar name={me || "?"} size={28} />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} label="Account" align="right">
         <div className="px-2 py-1.5 text-v2-body text-[var(--v2-muted)]">Signed as <span className="text-[var(--v2-text)]">{me || "unknown"}</span></div>
@@ -102,23 +165,42 @@ function AccountMenu({ me, onNavigate }: Pick<TopBarProps, "me" | "onNavigate">)
 }
 
 export function TopBar(p: TopBarProps) {
+  const width = useWindowWidth();
+  const fullscreen = useFullscreen();
+  const searchTitle = "Search cards, messages and files (⌘K)";
   return (
-    <header className="flex h-[50px] shrink-0 items-center gap-3 border-b border-[var(--v2-edge)] bg-[var(--v2-chrome)] px-[14px]">
-      <ProjectSwitcher projects={p.projects} project={p.project} onProject={p.onProject} onStartProject={p.onStartProject} />
-      <Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} />
-      <button type="button" onClick={p.onSearch} title="Search cards, messages and files (⌘K)"
-        className="flex max-w-[480px] flex-[1_1_280px] items-center gap-2 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2.5 py-1.5 text-left text-v2-body text-[var(--v2-muted)]">
-        <Search size={14} aria-hidden />
-        <span className="flex-1 truncate">Search {p.project || "everything"}: text, #id, @assignee</span>
-        <Kbd>⌘K</Kbd>
-      </button>
+    <header data-tauri-drag-region data-title-row
+      className="flex h-[44px] shrink-0 items-center gap-2.5 border-b border-[var(--v2-edge)] bg-[var(--v2-chrome)] pr-2.5"
+      style={{ paddingLeft: fullscreen ? 12 : TRAFFIC_LIGHTS_W }}>
+      <ProjectSwitcher projects={p.projects} project={p.project} onProject={p.onProject} onStartProject={p.onStartProject}
+        cap={width < SEARCH_ICON_BELOW ? "max-w-[120px]" : "max-w-[160px]"} />
+      {width < MODE_MENU_BELOW
+        ? <ModeMenu mode={p.mode} onMode={p.onMode} />
+        : <div className="shrink-0"><Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} /></div>}
+      {width < SEARCH_ICON_BELOW ? (
+        <IconButton label="Search" title={searchTitle} variant="outline" size={28} onClick={p.onSearch}>
+          <Search size={14} aria-hidden />
+        </IconButton>
+      ) : (
+        <button type="button" onClick={p.onSearch} title={searchTitle} aria-label="Search"
+          className="flex h-7 min-w-0 max-w-[340px] flex-[1_1_260px] items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2.5 text-left text-v2-body text-[var(--v2-muted)]">
+          <Search size={14} aria-hidden className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Search {p.project || "everything"}: text, #id, @assignee</span>
+          <Kbd>⌘K</Kbd>
+        </button>
+      )}
       {p.notice}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div data-tauri-drag-region data-drag-gap className="h-full min-w-4 flex-1" />
+      <div data-tauri-drag-region className="flex shrink-0 items-center gap-1.5">
         {/* #14512: one cluster [left][bottom][right] drives the screen's panels, before the bell. */}
         <PanelToggles />
+        <span data-tauri-drag-region aria-hidden className="mx-0.5 h-[18px] w-px bg-[var(--v2-edge-2)]" />
         <IconButton label={p.needsYou ? `Notifications, ${p.needsYou} need you` : "Notifications"} title="Notifications: decisions waiting on you"
-          variant="outline" size={32} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
+          size={30} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
           <Bell size={15} aria-hidden />
+        </IconButton>
+        <IconButton label="Settings" title="Settings" size={30} onClick={() => p.onNavigate("settings")}>
+          <Settings size={15} aria-hidden />
         </IconButton>
         <AccountMenu me={p.me} onNavigate={p.onNavigate} />
       </div>
