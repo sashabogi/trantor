@@ -14,6 +14,7 @@ import { MODE_CONFIG, MODE_KEY, saveMode } from "../../shell/shellMode";
 import { expandedKey } from "../../ui/useExplorerData";
 import type { FileEditorProps } from "../Code/FileEditor";
 import { resetOpenTabs } from "../Code/useTabs";
+import { FilePreview } from "../Code/FilePreview";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
 
@@ -170,6 +171,24 @@ describe("the Developer layout", () => {
     await click(button("Changes", column() ?? host));
     await act(async () => { getCommands().find(c => c.id === "search.inFiles")?.run(); await new Promise(r => setTimeout(r, 10)); });
     expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Search");
+  });
+
+  it("names a markdown document once — the context row, never the preview's own toolbar (#14631)", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    // SAFETY: Monaco cannot mount under happy-dom, so the editor seam swaps in the real FilePreview
+    // (the light component this card changes); only the markdown path is exercised.
+    const panes = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" />, RightPanel: DraftChat,
+      FileEditor: (p: FileEditorProps) => <FilePreview kind="markdown" project={p.project} scope={p.scope} path={p.path} source={<div data-source />} /> };
+    await act(async () => {
+      root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
+    });
+    await flush(); await flush();
+    expect(host.querySelector('[data-preview="markdown"]')).not.toBeNull();
+    // One title row: the context row names it once; the body below (preview toolbar included) never repeats it.
+    const context = host.querySelector("[data-context-row]")?.textContent ?? "";
+    expect(context.match(/README\.md/g)).toHaveLength(1);
+    expect(host.querySelector("[data-testid='document-body']")?.textContent ?? "").not.toContain("README.md");
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "Preview")).toBe(true);
   });
 });
 
