@@ -1,5 +1,4 @@
-// A readable diff from git's own unified output (#13988): code lines never wrap, they scroll
-// sideways. Combined is one column; Side by side pairs deletions with additions.
+// Combined lines scroll within their hunk; split lines wrap in equal columns with shared row heights.
 import { useEffect, useState, type MouseEvent } from "react";
 import { FileText, History } from "lucide-react";
 import { Seg } from "../../ui/Seg";
@@ -71,11 +70,11 @@ function CombinedLine({ l, index, selected, onSelect, blame }: { l: DiffLine; in
 function SplitCell({ l, side, index, selected, onSelect }: { l: DiffLine | null; side: "left" | "right"; index?: number; selected: boolean; onSelect?: LineSelect }) {
   const interactive = l && l.kind !== "ctx" ? selectionProps(index, onSelect) : {};
   return (
-    <div {...interactive} data-selected={selected || undefined}
-      className="v2-mono flex min-w-0 flex-1 basis-1/2 whitespace-pre text-v2-body leading-[19px] data-[selected=true]:outline data-[selected=true]:outline-1 data-[selected=true]:-outline-offset-1 data-[selected=true]:outline-[var(--v2-accent)]"
+    <div {...interactive} data-diff-side={side} data-selected={selected || undefined}
+      className="v2-mono flex min-w-0 whitespace-pre-wrap text-v2-body leading-[19px] data-[selected=true]:outline data-[selected=true]:outline-1 data-[selected=true]:-outline-offset-1 data-[selected=true]:outline-[var(--v2-accent)]"
       style={{ background: l ? ROW_BG[l.kind === "ctx" ? "ctx" : side === "left" ? "del" : "add"] : "transparent" }}>
       <Gutter n={l ? (side === "left" ? l.oldNo : l.newNo) : null} />
-      <span className="pr-4 text-[var(--v2-text-2)]">{l?.text ?? ""}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere] pr-4 text-[var(--v2-text-2)]">{l?.text ?? ""}</span>
     </div>
   );
 }
@@ -121,8 +120,8 @@ function HunkBlock({ file, hunk, layout, busy, onAddToChat, onApply, blame, side
   };
   return (
     <div>
-      <div className="v2-mono sticky left-0 flex min-w-max items-center gap-2 border-y border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1 text-v2-small text-[var(--v2-muted)] whitespace-nowrap">
-        <span className="min-w-[120px] flex-1">{hunk.header}</span>
+      <div className="v2-mono flex min-w-0 flex-wrap items-center gap-2 border-y border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1 text-v2-small text-[var(--v2-muted)] whitespace-nowrap">
+        <span className="min-w-0 flex-1 truncate" title={hunk.header}>{hunk.header}</span>
         <Button variant="quiet" className="!px-2 !py-0.5 !text-v2-small" onClick={() => onAddToChat(hunkText(file, hunk))} title="Attach this hunk to the chat">Add to chat</Button>
         {onApply && ACTIONS[side].map(action => <PatchButton key={action} action={action} unit={unit} busy={busy} onRun={run} />)}
       </div>
@@ -130,15 +129,16 @@ function HunkBlock({ file, hunk, layout, busy, onAddToChat, onApply, blame, side
       {blame?.error && <div role="alert" className="px-3 py-1 text-v2-small text-[var(--v2-bad)]">{blame.error}</div>}
       {error && <div role="alert" className="border-b border-[var(--v2-edge)] px-3 py-1.5 text-v2-body text-[var(--v2-bad)]">{error}</div>}
       {layout === "combined"
-        ? hunk.lines.map((l, i) => <CombinedLine key={i} l={l} index={i} selected={selected.has(i)} onSelect={onApply ? select : undefined} blame={blame?.lines} />)
-        : <div className="min-w-max">{pairHunk(hunk).map((r, i) => {
+        ? <div className="min-w-0 overflow-x-auto">{hunk.lines.map((l, i) => <CombinedLine key={i} l={l} index={i} selected={selected.has(i)} onSelect={onApply ? select : undefined} blame={blame?.lines} />)}</div>
+        : <div className="min-w-0">{pairHunk(hunk).map((r, i) => {
           const left = r.left ? hunk.lines.indexOf(r.left) : undefined;
           const right = r.right ? hunk.lines.indexOf(r.right) : undefined;
-          return <div key={i} className="flex">
+          return <div key={i} data-diff-row className="flex min-w-0">
             {blame === undefined ? null : <BlameCell line={blame?.lines?.get(r.left?.oldNo ?? -1) ?? null} uncommitted={!!blame.lines && !r.left && !!r.right} />}
-            <SplitCell l={r.left} side="left" index={left} selected={left !== undefined && selected.has(left)} onSelect={onApply ? select : undefined} />
-            <div className="w-px shrink-0 bg-[var(--v2-edge)]" />
-            <SplitCell l={r.right} side="right" index={right} selected={right !== undefined && selected.has(right)} onSelect={onApply ? select : undefined} />
+            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-[var(--v2-edge)]">
+              <SplitCell l={r.left} side="left" index={left} selected={left !== undefined && selected.has(left)} onSelect={onApply ? select : undefined} />
+              <SplitCell l={r.right} side="right" index={right} selected={right !== undefined && selected.has(right)} onSelect={onApply ? select : undefined} />
+            </div>
           </div>;
         })}</div>}
     </div>
@@ -150,7 +150,7 @@ function FileHeader({ file, layout, onLayout, onOpenFile, project, scope, lineOn
   project?: string; scope?: string | null; lineOn: boolean; onLineHistory: () => void;
 }) {
   return (
-    <div className="flex items-center gap-2 border-b border-[var(--v2-edge)] px-3 py-2">
+    <div className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-2">
       <StatusLetter letter={file.status} />
       <span className="v2-mono min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text)]">{file.path}</span>
       <Seg label="Diff layout" value={layout} onChange={onLayout} options={[{ value: "combined", label: "Combined" }, { value: "split", label: "Side by side" }]} />
@@ -216,9 +216,9 @@ export function DiffView({ files, layout, onLayout, onAddToChat, onOpenFile, onA
   }
   if (files.length === 0) return <div className="px-4 py-6 text-v2-base text-[var(--v2-muted)]">No diff for this selection.</div>;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto" data-diff-scroll>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" data-diff-scroll>
       {[...grouped].map(([path, sections]) => (
-        <section key={path} aria-label={`Diff of ${path}`} className="flex flex-col">
+        <section key={path} aria-label={`Diff of ${path}`} className="flex min-w-0 flex-col">
           <FileHeader file={sections[sections.length - 1]} layout={layout} onLayout={onLayout} onOpenFile={onOpenFile} project={project} scope={scope}
             lineOn={blamePath === path} onLineHistory={() => setBlamePath(current => current === path ? null : path)} />
           {sections.map(file => (

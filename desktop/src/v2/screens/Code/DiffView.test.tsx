@@ -191,3 +191,59 @@ describe("DiffView patch actions by side", () => {
     expect(patchLabels()).toEqual(["Unstage 1 line"]);
   });
 });
+
+describe("DiffView split layout", () => {
+  const mountSplit = async (patchLines: string[]) => {
+    const files = parseUnifiedDiff(["diff --git a/README.md b/README.md", ...patchLines].join("\n"));
+    await act(async () => {
+      root.render(<DiffView files={files} layout="split" onLayout={() => {}} onAddToChat={() => {}} onApply={apply} />);
+    });
+  };
+  const rows = () => [...host.querySelectorAll("[data-diff-row]")];
+  const sides = (row: Element) => [...row.querySelectorAll("[data-diff-side]")];
+
+  it("bounds long lines to equal columns and keeps controls outside the text overflow", async () => {
+    const long = "long_unbroken_word".repeat(100);
+    await mountSplit(["@@ -1 +1 @@", "-old", `+${long}`]);
+    const [left, right] = sides(rows()[0]);
+    expect(left.getAttribute("data-diff-side")).toBe("left");
+    expect(right.getAttribute("data-diff-side")).toBe("right");
+    expect(left.parentElement).toBe(right.parentElement);
+    expect(left.parentElement?.classList.contains("grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")).toBe(true);
+    for (const cell of [left, right]) {
+      expect(cell.classList.contains("min-w-0")).toBe(true);
+      expect(cell.classList.contains("whitespace-pre-wrap")).toBe(true);
+      expect(cell.lastElementChild?.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+    }
+    expect(right.textContent).toContain(long);
+    expect(host.querySelector("[data-diff-scroll]")?.classList.contains("overflow-x-hidden")).toBe(true);
+    expect(host.querySelector(".min-w-max")).toBeNull();
+    expect(button("Stage hunk")?.closest("[data-diff-row]")).toBeNull();
+    expect(host.querySelector('[aria-label="Diff layout"]')?.closest(".sticky")?.classList.contains("top-0")).toBe(true);
+  });
+
+  it.each(["add", "remove"])("keeps blank cells and following context aligned for an %s-only hunk", async kind => {
+    const adding = kind === "add";
+    await mountSplit([
+      adding ? "@@ -1,2 +1,4 @@" : "@@ -1,4 +1,2 @@",
+      " before", `${adding ? "+" : "-"}first`, `${adding ? "+" : "-"}second`, " after",
+    ]);
+    expect(rows()).toHaveLength(4);
+    const text = rows().map(row => sides(row).map(cell => cell.lastElementChild?.textContent));
+    expect(text).toEqual([
+      ["before", "before"],
+      adding ? ["", "first"] : ["first", ""],
+      adding ? ["", "second"] : ["second", ""],
+      ["after", "after"],
+    ]);
+    for (const row of rows()) {
+      const [left, right] = sides(row);
+      expect(left.parentElement).toBe(right.parentElement);
+      expect(left.parentElement?.classList.contains("grid")).toBe(true);
+    }
+    await click(line(1));
+    await click(button("Stage 1 line"));
+    expect(lastCall()[0]).toContain(`${adding ? "+" : "-"}first`);
+    expect(lastCall()[0]).not.toContain(`${adding ? "+" : "-"}second`);
+  });
+});
