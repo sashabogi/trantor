@@ -51,7 +51,7 @@ function Harness({ live }: { live: string[] }) {
   const wake = { wakes: w.wakes, start: (p: string) => void w.retry(p) };
   return (
     <>
-      <RightPanel project="alpha" seat={undefined} orchestrator={undefined} changed={0} onNavigate={() => {}} onClose={() => {}} wake={wake} />
+      <RightPanel project="alpha" seat={undefined} orchestrator={undefined} onPickBranch={() => {}} onNavigate={() => {}} onClose={() => {}} wake={wake} />
       <Rail screen="workspace" project="alpha" live={live} unread={0} update={null} onNavigate={() => {}} onWake={wake.start} />
       <AllProjects projects={["alpha", "beta"]} live={live} onNavigate={() => {}} onWake={wake.start} />
     </>

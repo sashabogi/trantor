@@ -14,6 +14,21 @@ export function writeScmSectionOpen(section: string, open: boolean): void {
   try { localStorage.setItem(`${SCM_KEY_PREFIX}.${section}`, String(open)); } catch { /* storage blocked: the choice lasts the session */ }
 }
 
+// #14630: the chat header's branch chip asks the sidebar to open its Branches and seats group.
+const branchWatchers = new Set<() => void>();
+
+/** Opens the Branches and seats group everywhere it shows, so the picked row is visible. */
+export function revealBranches(): void {
+  writeScmSectionOpen("branches", true);
+  branchWatchers.forEach(wake => wake());
+}
+
+/** Calls `wake` when the Branches and seats group is asked to open; returns the call that stops it. */
+export function watchBranches(wake: () => void): () => void {
+  branchWatchers.add(wake);
+  return () => { branchWatchers.delete(wake); };
+}
+
 export type ScmView = "changes" | "files" | "search";
 
 /** #14344: which view the column shows; #14619 adds Search. */

@@ -37,6 +37,8 @@ beforeEach(() => {
     if (command === "identity_name") return "sasha";
     if (command === "handoff_states") return [];
     if (command === "sessions_list") return "[]";
+    // #14630: the chat's branch, so the header's chip renders; no turns, just the session meta.
+    if (command === "orchestrator_chat") return JSON.stringify([[], [], 0, { model: "", version: "", branch: "wave7", context: { tokens: null, window: 0, frac: null } }]);
     if (command === "plugin:event|listen") return 1;
     return null;
   });
@@ -234,20 +236,22 @@ describe("collapsing", () => {
 });
 
 describe("header", () => {
-  const mountPanel = async (onClose = () => {}) => {
-    await act(async () => { root.render(<RightPanel project="trantor" seat={undefined} orchestrator={undefined} changed={2} onNavigate={() => {}} onClose={onClose} />); });
+  const mountPanel = async (onPickBranch: (seat: string | null) => void = () => {}, onClose = () => {}) => {
+    await act(async () => { root.render(<RightPanel project="trantor" seat={undefined} orchestrator={undefined} onPickBranch={onPickBranch} onNavigate={() => {}} onClose={onClose} />); });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
   };
 
-  it("has icon buttons, no Files button, no close X and no tablist", async () => {
+  it("has icon buttons, no Files button, no Git button, no close X and no tablist", async () => {
     await mountPanel();
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     expect(byLabel("Files")).toBeNull();
-    for (const l of ["New chat", "Sessions", "Git", "More"]) {
+    for (const l of ["New chat", "Sessions", "More"]) {
       const b = byLabel(l);
       expect(b, l).not.toBeNull();
       expect(b?.title, l).not.toBe("");
     }
+    expect(byLabel("Git")).toBeNull();
+    expect(host.querySelector("button[title='Open source control']")).toBeNull();
     expect(byLabel("Close chat")).toBeNull();
     expect(byLabel("New chat")?.disabled).toBe(false);
   });
@@ -262,22 +266,26 @@ describe("header", () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("Git sets a source-control intent for the selected crew seat and goes to the Workspace (#14619)", async () => {
+  it("the branch chip selects the selected crew seat's row, no intent, no navigation (#14630)", async () => {
     const nav: string[] = [];
+    const picks: (string | null)[] = [];
     const target = { key: "codex-8", label: "codex-8", agent: "codex-8", brand: "codex", session: "codex-8:trantor", online: true, isOrchestrator: false };
     const seat: SeatView = { ...target, presence: "working", words: "working", target };
-    await act(async () => { root.render(<RightPanel project="trantor" seat={seat} orchestrator={undefined} changed={0} onNavigate={s => { nav.push(s); }} onClose={() => {}} />); });
-    await click(byLabel("Git"));
-    expect(byLabel("Git")?.title).toBe("Open source control");
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(nav).toEqual(["workspace"]);
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: "codex-8" });
+    await act(async () => { root.render(<RightPanel project="trantor" seat={seat} orchestrator={undefined} onPickBranch={s => picks.push(s)} onNavigate={s => { nav.push(s); }} onClose={() => {}} />); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    const chip = host.querySelector<HTMLButtonElement>("button[title^=\"Select this chat's branch\"]");
+    expect(chip?.textContent).toContain("on wave7");
+    await click(chip);
+    expect(picks).toEqual(["codex-8"]);
+    expect(nav).toEqual([]);
+    expect(takeOpenIntent("trantor")).toBeUndefined();
   });
 
-  it("Git with no crew seat selected targets the project checkout", async () => {
-    await mountPanel();
-    await click(byLabel("Git"));
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "source-control", seat: undefined });
+  it("the branch chip with no crew seat selected targets the project checkout", async () => {
+    const picks: (string | null)[] = [];
+    await mountPanel(s => picks.push(s));
+    await click(host.querySelector<HTMLButtonElement>("button[title^=\"Select this chat's branch\"]"));
+    expect(picks).toEqual([null]);
   });
 
   it("New chat is a menu whose hand off item invokes the classic handoff_now after a confirm", async () => {
@@ -302,9 +310,75 @@ describe("header", () => {
 
   it("the menu closes the chat", async () => {
     let closed = 0;
-    await mountPanel(() => { closed += 1; });
+    await mountPanel(() => {}, () => { closed += 1; });
     await click(byLabel("More"));
     await click([...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent === "Close chat") ?? null);
     expect(closed).toBe(1);
+  });
+});
+
+// #14630: the header's branch chip selects that chat's session row under Branches and seats and
+// opens the left column on it. Real RightPanel (so the chip is the production one); the hub and
+// IPC faked at the boundaries only.
+describe("branch chip into the left column (#14630)", () => {
+  // The hosted orchestrator pane that puts the orchestrator seat in the strip.
+  const ORCH = JSON.stringify([{ project: "trantor", agent: "MacBook-Pro", surface: "s1", kind: "orch", status: "working" }]);
+  const CHAT = JSON.stringify([[], [], 0, { model: "", version: "", branch: "wave7", context: { tokens: null, window: 0, frac: null } }]);
+  const PANEL = (agent: string | undefined) =>
+    JSON.stringify({ branch: agent ? `seat/${agent}` : "wave7", upstream: null, ahead: agent ? 2 : 0, behind: null, status: [], counts: [], log: [] });
+  const realPanes = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" /> };
+  const client = () => new HubClient("http://hub.test", async () => ({
+    status: 200, body: JSON.stringify({ peers: [
+      { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: Date.now(), status: "working", kind: "agent", llm: "codex" },
+      { session: "MacBook-Pro:trantor", project: "trantor", online: true, lastSeen: Date.now() },
+    ], tasks: [], holds: [] }),
+  }));
+  beforeEach(() => {
+    mockIPC((command, args) => {
+      if (command === "herdr_seats") return ORCH;
+      if (command === "identity_name") return "sasha";
+      if (command === "handoff_states") return [];
+      if (command === "sessions_list") return "[]";
+      if (command === "orchestrator_chat") return CHAT;
+      if (command === "git_panel") {
+        // SAFETY: mockIPC hands args as unknown; git_panel arrives as { project, agent } for a seat, { project, scope: "project" } otherwise.
+        return PANEL((args as { agent?: string }).agent);
+      }
+      if (command === "plugin:event|listen") return 1;
+      return null;
+    });
+  });
+
+  const mountReal = async () => {
+    await act(async () => { root.render(<WorkspacePanesContext.Provider value={realPanes}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+  };
+  const chip = () => host.querySelector<HTMLButtonElement>("button[title^=\"Select this chat's branch\"]");
+  const seatTab = () => [...host.querySelectorAll('[role="tab"]')].find(b => (b.getAttribute("aria-label") ?? "").includes("codex-8")) ?? null;
+
+  it("the orchestrator chat's chip opens the left column with the main checkout's row selected", async () => {
+    await mountReal();
+    expect(chip()?.textContent).toContain("on wave7");
+    // Orchestrator mode keeps files as a rail and the Branches and seats group starts folded.
+    expect(host.querySelector('aside[aria-label="Source control"]')).toBeNull();
+    expect(host.querySelector('[data-section-body="branches"]')).toBeNull();
+    await click(chip());
+    expect(host.querySelector('aside[aria-label="Source control"]')).not.toBeNull();
+    expect(host.querySelector('[data-section-body="branches"]')).not.toBeNull();
+    expect(host.querySelector('[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-scope-row="codex-8"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("trantor.v2.scm.branches")).toBe("true");
+  });
+
+  it("a seat chat's chip opens the left column on that seat's row", async () => {
+    await mountReal();
+    await click(seatTab());
+    expect(chip()).not.toBeNull();
+    await click(chip());
+    expect(host.querySelector('aside[aria-label="Source control"]')).not.toBeNull();
+    expect(host.querySelector('[data-section-body="branches"]')).not.toBeNull();
+    expect(host.querySelector('[data-scope-row="codex-8"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("false");
   });
 });

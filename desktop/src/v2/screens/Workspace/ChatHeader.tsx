@@ -61,7 +61,7 @@ export type ChatHeaderState = {
 
 type HeaderActions = {
   sheet: SheetKind | null; onSheet: (s: SheetKind | null) => void;
-  changed: number; sessionId: string | null; project: string; onGit: () => void; onClose: () => void;
+  sessionId: string | null; project: string; onBranch: () => void; onClose: () => void;
 };
 
 export function ChatHeader({ state, brand, actions }: {
@@ -83,14 +83,19 @@ export function ChatHeader({ state, brand, actions }: {
         <div title={title} className="truncate text-v2-base font-medium text-[var(--v2-text)]">{title}</div>
         {state.text && <div data-testid="chat-status" data-tone={state.tone} title={state.text} className="truncate text-v2-small text-[var(--v2-muted)]">{state.text}</div>}
       </div>
-      {state.branch && <span className="flex min-w-0 max-w-28 [&>span]:min-w-0 [&>span]:max-w-full"><Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<GitBranch size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip></span>}
+      {state.branch && (actions?.onBranch
+        ? <button type="button" onClick={actions.onBranch} title="Select this chat's branch under Branches and seats"
+            className="flex min-w-0 max-w-28 items-center rounded-md border-0 bg-transparent p-0 text-left text-inherit cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[var(--v2-accent)] [&>span]:min-w-0 [&>span]:max-w-full">
+            <Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<GitBranch size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip>
+          </button>
+        : <span className="flex min-w-0 max-w-28 [&>span]:min-w-0 [&>span]:max-w-full"><Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<GitBranch size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip></span>)}
       <StatusLine handoff={state.handoff} onBack={state.onBack} />
       {actions && <HeaderButtons {...actions} />}
     </header>
   );
 }
 
-function HeaderButtons({ sheet, onSheet, changed, sessionId, project, onGit, onClose }: HeaderActions) {
+function HeaderButtons({ sheet, onSheet, sessionId, project, onClose }: HeaderActions) {
   const [menu, setMenu] = useState(false);
   const copy = () => { setMenu(false); if (sessionId) void navigator.clipboard?.writeText(sessionId).catch(() => {}); };
   return (
@@ -98,9 +103,6 @@ function HeaderButtons({ sheet, onSheet, changed, sessionId, project, onGit, onC
       <NewChatMenu project={project} />
       <IconButton label="Sessions" title="Past Claude sessions" size={26} aria-pressed={sheet === "sessions"} onClick={() => onSheet(sheet === "sessions" ? null : "sessions")}>
         <Clock size={14} aria-hidden />
-      </IconButton>
-      <IconButton label="Git" title="Open source control" size={26} badge={changed} badgeTone="info" onClick={onGit}>
-        <GitBranch size={14} aria-hidden />
       </IconButton>
       <span className="relative inline-flex">
         <IconButton label="More" title="More chat actions" size={26} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}>

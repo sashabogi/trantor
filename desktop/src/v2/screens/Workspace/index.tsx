@@ -27,7 +27,7 @@ import { Problems } from "../../ui/BottomPanel/Problems";
 import { Terminals } from "../../ui/BottomPanel/Terminals";
 import { sendBottomPanel } from "../../ui/BottomPanel/state";
 import { Button } from "../../ui/Button";
-import { readScmView, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
+import { readScmView, revealBranches, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
 import { revealFolder } from "../Code/revealFolder";
 import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
@@ -171,6 +171,13 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
   const onSourceControl = useLatest((seat: string | null) => {
     pickScope(seat);
     setScmView("changes");
+    showFiles(true);
+  });
+  // #14630: the chat header's branch chip selects that chat's session row and opens the column on it.
+  const pickBranch = useLatest((seat: string | null) => {
+    pickScope(seat);
+    setScmView("changes");
+    revealBranches();
     showFiles(true);
   });
   const bench = useWorkbench(project, { onOpened, onRevealFolder, onSourceControl });
@@ -324,7 +331,7 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
       </div>
       {!browserFull && <ChatColumn frame={chatCol.frame}>
         <RightPanel reviewDraft={reviewDraft} project={project} seat={selected?.isHelper || selected?.agentInfo ? undefined : selected} orchestrator={seats.find(s => s.isOrchestrator)}
-          changed={diff.diff?.files.length ?? 0} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
+          onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
       </ChatColumn>}
     </div>
     </ChatLinks>
