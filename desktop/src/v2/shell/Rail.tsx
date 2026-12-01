@@ -79,6 +79,8 @@ export type RailProps = {
   projects?: string[];
   /** Projects with hosted orchestrator panes. */
   live: string[];
+  /** #14589: herdr's state for each live orchestrator; absent = only "running" is known. */
+  states?: Record<string, "working" | "blocked" | "idle">;
   unread: number;
   /** Human decisions per project (#14590). Absent: no badges. */
   decisionsFor?: DecisionsFor;
@@ -100,7 +102,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <Blocks size={18} aria-hidden /> },
 ];
 
-export function Rail({ screen, project, projects = [], live, unread, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ screen, project, projects = [], live, states, unread, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey, landing } = MODE_CONFIG[useShellMode()];
@@ -165,7 +167,9 @@ export function Rail({ screen, project, projects = [], live, unread, decisionsFo
           {rows.map(p => {
             const current = inProject && p === project;
             const isLive = live.includes(p);
-            const mark = pickMark({ decisions: decisionsFor(p), live: isLive });
+            const st = states?.[p];
+            // blocked = mid-turn waiting on a terminal picker: busy, shown as working
+            const mark = pickMark({ decisions: decisionsFor(p), live: isLive, working: st === undefined ? undefined : st !== "idle" });
             const state = markLabel(mark);
             const canStart = !!onWake && !isLive;
             return (

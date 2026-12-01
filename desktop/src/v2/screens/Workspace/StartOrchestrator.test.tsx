@@ -128,10 +128,10 @@ describe("what counts as a live orchestrator", () => {
     const commands: string[] = [];
     mockIPC(command => {
       commands.push(command);
-      return ["blocked", "idle", "working"];
+      return { working: "working", idle: "idle", blocked: "blocked" };
     });
     expect(await liveOrchestratorProjects()).toEqual(["blocked", "idle", "working"]);
-    expect(commands).toEqual(["live_orchestrators"]);
+    expect(commands).toEqual(["orchestrator_states"]);
   });
   it("does not claim a project is live when status cannot be read", async () => {
     mockIPC(() => { throw new Error("unavailable"); });
@@ -143,10 +143,10 @@ it("refreshes all live projects once every ten seconds and stops on unmount", as
   vi.useFakeTimers();
   let calls = 0;
   mockIPC(command => {
-    if (command === "live_orchestrators") { calls += 1; return calls === 1 ? ["alpha"] : []; }
+    if (command === "orchestrator_states") { calls += 1; return calls === 1 ? { alpha: "idle" } : {}; }
     throw new Error(`Unexpected command: ${command}`);
   });
-  function Probe() { return <div>{useLiveProjects().join(",")}</div>; }
+  function Probe() { return <div>{useLiveProjects().live.join(",")}</div>; }
   try {
     await act(async () => { root.render(<Probe />); });
     expect(calls).toBe(1);

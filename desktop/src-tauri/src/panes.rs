@@ -15,11 +15,12 @@ pub(crate) fn orch_pane_from_rows(raw: &str, project: &str) -> Option<String> {
 }
 
 // Only the latest registered orchestrator pane can make a project live; crew panes never do.
-fn live_orchestrators_from_rows(
+// Maps each live project to "working" | "blocked" | "idle" (live-done counts as idle).
+fn orchestrator_states_from_rows(
     rows: &str,
     agents: &serde_json::Value,
     mut process_info: impl FnMut(&str) -> Option<serde_json::Value>,
-) -> Vec<String> {
+) -> std::collections::HashMap<String, String> {
     let mut panes = std::collections::BTreeMap::new();
     for line in rows.lines() {
         let fields: Vec<_> = line.split('\t').collect();
@@ -37,15 +38,32 @@ fn live_orchestrators_from_rows(
         .collect();
     let mut checked = std::collections::HashMap::new();
     panes.into_iter()
-        .filter(|(_, pane)| match statuses.get(pane).copied() {
-            Some("idle" | "working" | "blocked") => true,
-            Some("done") => *checked.entry(*pane).or_insert_with(|| {
-                process_info(pane).as_ref().is_some_and(has_foreground_agent)
-            }),
-            _ => false,
+        .filter_map(|(project, pane)| {
+            let state = match statuses.get(pane).copied() {
+                Some("working") => "working",
+                Some("blocked") => "blocked",
+                Some("idle") => "idle",
+                Some("done") => {
+                    let live = *checked.entry(pane).or_insert_with(|| {
+                        process_info(pane).as_ref().is_some_and(has_foreground_agent)
+                    });
+                    if live { "idle" } else { return None }
+                }
+                _ => return None,
+            };
+            Some((project.to_string(), state.to_string()))
         })
-        .map(|(project, _)| project.to_string())
         .collect()
+}
+
+fn live_orchestrators_from_rows(
+    rows: &str,
+    agents: &serde_json::Value,
+    process_info: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Vec<String> {
+    let mut names: Vec<String> = orchestrator_states_from_rows(rows, agents, process_info).into_keys().collect();
+    names.sort();
+    names
 }
 
 fn has_foreground_agent(reply: &serde_json::Value) -> bool {
@@ -58,39 +76,52 @@ fn has_foreground_agent(reply: &serde_json::Value) -> bool {
         }))
 }
 
+fn read_orchestrator_states() -> Result<std::collections::HashMap<String, String>, String> {
+    let rows = std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt"))
+        .unwrap_or_default();
+    let out = identity_env::command("herdr")
+        .args(["agent", "list"])
+        .env("PATH", terminal_path())
+        .output()
+        .map_err(|e| format!("herdr is not answering: {e}"))?;
+    if !out.status.success() {
+        return Err("herdr agent list failed".to_string());
+    }
+    let agents = serde_json::from_slice(&out.stdout).map_err(|e| format!("herdr agent list: {e}"))?;
+    Ok(orchestrator_states_from_rows(&rows, &agents, |pane| {
+        let output = identity_env::command("herdr")
+            .args(["pane", "process-info", "--pane", pane])
+            .env("PATH", terminal_path())
+            .output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&output.stdout).ok()
+    }))
+}
+
 // Keep registry reads and foreground-process checks off the UI thread.
 #[tauri::command]
 pub(crate) async fn live_orchestrators() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let rows = std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt"))
-            .unwrap_or_default();
-        let out = identity_env::command("herdr")
-            .args(["agent", "list"])
-            .env("PATH", terminal_path())
-            .output()
-            .map_err(|e| format!("herdr is not answering: {e}"))?;
-        if !out.status.success() {
-            return Err("herdr agent list failed".to_string());
-        }
-        let agents = serde_json::from_slice(&out.stdout).map_err(|e| format!("herdr agent list: {e}"))?;
-        Ok(live_orchestrators_from_rows(&rows, &agents, |pane| {
-            let output = identity_env::command("herdr")
-                .args(["pane", "process-info", "--pane", pane])
-                .env("PATH", terminal_path())
-                .output().ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            serde_json::from_slice(&output.stdout).ok()
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let states = tauri::async_runtime::spawn_blocking(read_orchestrator_states)
+        .await
+        .map_err(|e| e.to_string())??;
+    let mut names: Vec<String> = states.into_keys().collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Project -> "working" | "blocked" | "idle" for every project with a live orchestrator.
+#[tauri::command]
+pub(crate) async fn orchestrator_states() -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(read_orchestrator_states)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod live_orchestrator_tests {
-    use super::live_orchestrators_from_rows;
+    use super::{live_orchestrators_from_rows, orchestrator_states_from_rows};
     use serde_json::json;
 
     #[test]
@@ -141,6 +172,25 @@ mod live_orchestrator_tests {
             {"pane_id": "unregistered", "agent_status": "idle"}
         ]}});
         assert_eq!(live_orchestrators_from_rows(rows, &agents, |_| None), ["blocked", "idle", "working"]);
+    }
+
+    #[test]
+    fn states_map_working_blocked_idle_and_live_done() {
+        let rows = "w\torch\tw\tp1\nb\torch\tw\tp2\ni\torch\tw\tp3\nld\torch\tw\tp4\ndd\torch\tw\tp5\nm\torch\tw\tp6";
+        let agents = json!({"result": {"agents": [
+            {"pane_id": "p1", "agent_status": "working"},
+            {"pane_id": "p2", "agent_status": "blocked"},
+            {"pane_id": "p3", "agent_status": "idle"},
+            {"pane_id": "p4", "agent_status": "done"},
+            {"pane_id": "p5", "agent_status": "done"}
+        ]}});
+        let states = orchestrator_states_from_rows(rows, &agents, |pane| match pane {
+            "p4" => Some(json!({"result": {"process_info": {"foreground_processes": [{"name": "node"}]}}})),
+            _ => Some(json!({"result": {"process_info": {"foreground_processes": [{"name": "zsh"}]}}})),
+        });
+        let mut got: Vec<_> = states.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        got.sort();
+        assert_eq!(got, [("b", "blocked"), ("i", "idle"), ("ld", "idle"), ("w", "working")]);
     }
 
     #[test]

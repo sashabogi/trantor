@@ -72,24 +72,32 @@ function useUnread(client: HubClient, me: string) {
   return unread;
 }
 
-/** One background snapshot for every project's registered orchestrator agent. */
+/** A live orchestrator's state from herdr (#14589): mid-turn, waiting on a picker, or up and quiet. */
+export type OrchestratorState = "working" | "blocked" | "idle";
+
+/** One background snapshot of project -> orchestrator state (working | blocked | idle). */
+export async function orchestratorStates(): Promise<Record<string, OrchestratorState>> {
+  return invoke<Record<string, OrchestratorState>>("orchestrator_states").catch(() => ({}));
+}
+
 export async function liveOrchestratorProjects(): Promise<string[]> {
-  return invoke<string[]>("live_orchestrators").catch(() => []);
+  return Object.keys(await orchestratorStates()).sort();
 }
 
 export function useLiveProjects() {
-  const [live, setLive] = useState<string[]>([]);
+  const [states, setStates] = useState<Record<string, OrchestratorState>>({});
   useEffect(() => {
     let alive = true;
     const pull = async () => {
-      const found = await liveOrchestratorProjects();
-      if (alive) setLive(found);
+      const found = await orchestratorStates();
+      if (alive) setStates(found);
     };
     void pull();
     const t = setInterval(() => void pull(), 10_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  return live;
+  const live = useMemo(() => Object.keys(states).sort(), [states]);
+  return { live, states };
 }
 
 export function useShellData() {
@@ -101,8 +109,8 @@ export function useShellData() {
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
   const unread = useUnread(client, me);
   const needsYou = useDecisionTotal(client);
-  const live = useLiveProjects();
+  const { live, states: orchestratorStateMap } = useLiveProjects();
   const update = useAppUpdate();
   useNotifications(client, me);
-  return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, update };
+  return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, states: orchestratorStateMap, update };
 }

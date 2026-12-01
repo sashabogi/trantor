@@ -29,7 +29,7 @@ beforeEach(() => {
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
   });
   mockIPC((command, args) => {
-    if (command === "live_orchestrators") return [];
+    if (command === "orchestrator_states") return {};
     calls.push(command);
     ipc.push({ command, args });
     if (overrides.has(command)) return overrides.get(command);
@@ -186,7 +186,7 @@ describe("ShellV2", () => {
       events: [], entries: [], machines: [], ts: Date.now(), staleAfterMs: 90_000, ...task,
     });
     mockIPC((command, args) => {
-    if (command === "live_orchestrators") return [];
+    if (command === "orchestrator_states") return {};
       calls.push(command);
       if (command === "known_projects") return ["trantor"];
       if (command === "hub_for_project") return "http://127.0.0.1:4477";

@@ -321,6 +321,7 @@ pub fn run() {
             asks::ask_drill_close,
             orchestrator_status,
             live_orchestrators,
+            orchestrator_states,
             genesis::project_dev_root,
             genesis::genesis_read_brief,
             genesis::project_new,

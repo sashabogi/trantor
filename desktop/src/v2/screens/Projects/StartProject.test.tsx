@@ -50,7 +50,7 @@ beforeEach(() => {
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
   });
   mockIPC(command => {
-    if (command === "live_orchestrators") return [];
+    if (command === "orchestrator_states") return {};
     if (command === "known_projects") return known;
     if (command === "hub_for_project") return "http://127.0.0.1:4477";
     if (command === "identity_name") return "sasha";
