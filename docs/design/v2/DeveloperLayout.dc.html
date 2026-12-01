@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Developer layout</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.dl button{font-family:inherit;cursor:pointer}
+.dl button:focus-visible{outline:1px solid #8AA8FF;outline-offset:2px}
+.dl .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.dl .sec{font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8}
+.dl .lbl{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#8A9099}
+.dl ul.why{margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px}
+.dl ul.why b{color:#E7E9EC}
+.dl .win{border:1px solid #2A2E36;border-radius:12px;background:#121317;overflow:hidden}
+.dl .tbar{height:44px;display:flex;align-items:center;gap:10px;padding:0 10px 0 12px;background:#0B0C0F;border-bottom:1px solid #1E2126;box-sizing:border-box;flex-shrink:0}
+.dl .dot3{display:flex;gap:7px;margin-right:8px}
+.dl .dot3 span{width:11px;height:11px;border-radius:50%}
+.dl .pmenu{display:flex;align-items:center;gap:7px;height:28px;padding:0 8px;border:1px solid #22252B;border-radius:7px;background:#16181C;font-size:12.5px;color:#E7E9EC;max-width:160px}
+.dl .seg{display:flex;padding:2px;border:1px solid #22252B;border-radius:8px;background:#16181C;font-size:12px}
+.dl .seg button{border:0;background:transparent;padding:4px 10px;border-radius:6px;color:#9AA0A8;font-size:12px}
+.dl .seg button.on{background:#2A2E36;color:#E7E9EC}
+.dl .seg.sm{font-size:11.5px}
+.dl .seg.sm button{padding:3px 8px;font-size:11.5px}
+.dl .search{height:28px;flex:1 1 260px;max-width:340px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid #22252B;border-radius:7px;background:#16181C;color:#7C828B;font-size:12px}
+.dl .ib{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:7px;border:0;background:transparent;color:#A9AFB7;font-size:13px;position:relative;flex-shrink:0}
+.dl .ib.on{background:#1C1F25;color:#E7E9EC}
+.dl .ib.xs{width:22px;height:22px;font-size:12px}
+.dl .tile{width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:700;color:#0E0F12;flex-shrink:0;position:relative}
+.dl .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl .st{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block}
+.dl .badge{min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#E8B45A;color:#1A1408;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+.dl .lens{display:flex;align-items:center;gap:4px;height:44px;padding:0 12px;background:#141519;border-bottom:1px solid #26292F;box-sizing:border-box;flex-shrink:0}
+.dl .lens span.t{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:7px;font-size:13px;color:#B5BBC3}
+.dl .lens span.t.on{background:#24272E;color:#F4F6F8;font-weight:600;box-shadow:inset 0 -2px 0 #8AA8FF}
+.dl .decide{display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:7px;border:1px solid #5A4A2A;background:rgba(232,180,90,.1);color:#EBC680;font-size:12px;font-weight:600}
+.dl .ph{border:1px dashed #2A2E36;border-radius:8px;color:#6B717A;font-size:11.5px;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px;box-sizing:border-box}
+.dl .pane{border:1px solid #2A2E36;border-radius:8px;background:#121317;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;min-width:0;min-height:0}
+.dl .pane.side{background:#101115}
+.dl .bar{display:flex;align-items:center;gap:8px;padding:0 12px;box-sizing:border-box;flex-shrink:0;border-bottom:1px solid #1E2126}
+.dl .row{display:flex;align-items:center;gap:8px;height:26px;padding:0 8px 0 12px;font-size:12.5px;color:#C9CED5;border-radius:6px}
+.dl .row.on{background:#1C1F25;color:#F2F4F6}
+.dl .fold{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;font-size:12px;color:#B5BBC3;border-top:1px solid #1E2126}
+.dl .m{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;font-weight:600;width:14px;text-align:center}
+.dl .chip{display:flex;align-items:center;gap:6px;height:24px;padding:0 9px;border:1px solid #22252B;border-radius:999px;background:#16181C;font-size:11.5px;color:#C9CED5;white-space:nowrap}
+.dl .chip.on{border-color:#3A4466;background:#1A1F2C;color:#E7E9EC}
+.dl .chip.warn{border-color:#5A4A2A;background:rgba(232,180,90,.1);color:#EBC680}
+.dl .dtab{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;font-size:12px;color:#9AA0A8;border-right:1px solid #1E2126;box-sizing:border-box}
+.dl .dtab.on{background:#121317;color:#E7E9EC;box-shadow:inset 0 2px 0 #8AA8FF}
+.dl .dtab .x{color:#6B717A;font-size:11px}
+.dl .code{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11.5px;line-height:19px;color:#C4C8CE}
+.dl .ln{display:flex;white-space:pre}
+.dl .ln .n{width:38px;padding-right:10px;text-align:right;color:#4E545D;flex-shrink:0}
+.dl .ln .g{width:14px;color:#6B717A;flex-shrink:0}
+.dl .ln.add{background:rgba(95,208,138,.09)}
+.dl .ln.add .g{color:#5FD08A}
+.dl .ln.del{background:rgba(240,123,123,.09)}
+.dl .ln.del .g{color:#F07B7B}
+.dl .hunk{display:flex;align-items:center;gap:8px;height:26px;padding:0 10px 0 52px;background:#171A21;border-top:1px solid #22252B;border-bottom:1px solid #22252B;color:#8A9099;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px}
+.dl .act{border:1px solid #2A2E36;background:#1A1C21;color:#C9CED5;border-radius:6px;font-size:11.5px;height:22px;padding:0 8px}
+.dl .act.pri{border-color:#3A4466;background:#1F2638;color:#C9D6FF}
+.dl .act.ok{border-color:#2E5A3E;background:rgba(95,208,138,.1);color:#9FE3B7}
+.dl .act.bad{border-color:#5A2E2E;background:rgba(240,123,123,.1);color:#F2A9A9}
+.dl .vgrip{width:6px;flex-shrink:0;display:flex;align-items:center;justify-content:center;position:relative}
+.dl .vgrip::before{content:"";position:absolute;top:0;bottom:0;left:2.5px;width:1px;background:#1B1E24}
+.dl .vgrip span{position:relative;width:4px;height:30px;border-radius:2px;background-color:#16181C;background-image:radial-gradient(#5A606A 0.9px,transparent 1.1px);background-size:4px 5px;background-position:0 1px}
+.dl .hgrip{height:6px;flex-shrink:0;display:flex;align-items:center;justify-content:center;position:relative}
+.dl .hgrip::before{content:"";position:absolute;left:0;right:0;top:2.5px;height:1px;background:#1B1E24}
+.dl .hgrip span{position:relative;width:30px;height:4px;border-radius:2px;background-color:#16181C;background-image:radial-gradient(#5A606A 0.9px,transparent 1.1px);background-size:5px 4px;background-position:1px 0}
+.dl .btab{font-size:12px;color:#9AA0A8;height:36px;display:flex;align-items:center;padding:0 10px;box-sizing:border-box}
+.dl .btab.on{color:#E7E9EC;box-shadow:inset 0 -2px 0 #8AA8FF}
+.dl .bub{border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.5}
+.dl .tbl{display:grid;font-size:13px}
+.dl .tbl > div{padding:10px 16px;border-bottom:1px solid #1E2126}
+.dl .tbl > div.k{color:#9AA0A8}
+.dl .tbl > div.last{border-bottom:0}
+.dl .dim{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10.5px;color:#8AA8FF}
+.dl .dimg{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10.5px;color:#9AA0A8}
+</style>
+</helmet>
+<div class="dl" style="width:1440px;background:#0E0F12;color:#E7E9EC;font-family:Inter,system-ui,sans-serif;font-size:13px;padding:40px 48px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:44px;">
+
+  <div style="max-width:1100px;">
+    <div class="sec">PROPOSAL · CARD #14613 · DEVELOPER LAYOUT · NOTHING HERE IS BUILT YET</div>
+    <h1 style="margin:10px 0 8px;font-size:28px;font-weight:600;letter-spacing:-.01em;">Developer mode rearranges the Workspace: the editor takes the middle, the same chat stays on the right, and nothing is a separate Code screen.</h1>
+    <p style="margin:0;color:#C4C8CE;font-size:14px;line-height:1.55;">Built from codex-8's audit of Code vs Workspace. Today Developer only reorders the Code and Workspace tabs, and Code uses fixed columns, its own chat and a dead terminal. This proposal keeps artboard 29's shell as the frame and changes only what the Workspace body looks like in each mode. Shown at the app's default 1280 × 820 with the collapsed rail; names and counts are illustrative.</p>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">A · THE WORKSPACE IN DEVELOPER MODE AT 1280 × 820</div>
+    <div class="win" style="width:1280px;height:820px;display:flex;flex-direction:column;box-sizing:border-box;">
+      <div class="tbar">
+        <span class="dot3" aria-hidden="true"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></span>
+        <button type="button" class="pmenu"><span class="tile" style="width:18px;height:18px;background:#8AA8FF;font-size:8px;">TR</span><span class="name">trantor</span><span style="color:#7C828B;">⌄</span></button>
+        <span class="seg" role="group" aria-label="Mode"><button type="button">Orchestrator</button><button type="button">Mixed</button><button type="button" class="on" aria-pressed="true">Developer</button></span>
+        <span class="search">⌕ Search or jump to a file, seat, card <span class="mono" style="margin-left:auto;font-size:10.5px;">⌘K</span></span>
+        <span style="flex:1"></span>
+        <button type="button" class="ib on" aria-label="Source control panel">▐</button>
+        <button type="button" class="ib on" aria-label="Bottom panel">▁</button>
+        <button type="button" class="ib on" aria-label="Chat panel">▌</button>
+        <span style="width:1px;height:18px;background:#2A2E36;margin:0 2px;"></span>
+        <button type="button" class="ib" aria-label="Notifications, 3 waiting">◔<span style="position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#E8B45A;"></span></button>
+        <button type="button" class="ib" aria-label="Settings">⚙︎</button>
+        <button type="button" class="ib" aria-label="Account" style="border-radius:50%;background:#2A3350;color:#8AA8FF;font-size:11px;font-weight:600;">SA</button>
+      </div>
+      <div style="flex:1;display:flex;min-height:0;">
+        <div style="width:58px;box-sizing:border-box;border-right:1px solid #1E2126;background:#0F1013;padding:6px 0 10px;display:flex;flex-direction:column;align-items:center;gap:8px;flex-shrink:0;">
+          <button type="button" class="ib" aria-label="Expand the sidebar" title="Expand the sidebar" style="width:26px;height:26px;">⇥</button>
+          <span style="color:#A9AFB7;">▦</span><span style="color:#A9AFB7;position:relative;">✉<span class="badge" style="position:absolute;top:-8px;right:-14px;transform:scale(.8);">3</span></span>
+          <span style="width:24px;height:1px;background:#2A2E36;margin:4px 0;"></span>
+          <span class="tile" style="background:#8AA8FF;box-shadow:0 0 0 2px #0F1013,0 0 0 3.5px #E7E9EC;">TR<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#5FD08A;border:2px solid #0F1013;width:10px;height:10px;box-sizing:border-box;"></span></span>
+          <span class="tile" style="background:#E8B45A;">IB<span class="badge" style="position:absolute;right:-9px;top:-7px;transform:scale(.75);">2</span></span>
+          <span class="tile" style="background:#B79CFF;">CC<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#F07B7B;border:2px solid #0F1013;width:10px;height:10px;box-sizing:border-box;"></span></span>
+          <span class="tile" style="background:#7FD1C7;">CS<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#5FD08A;border:2px solid #0F1013;width:10px;height:10px;box-sizing:border-box;"></span></span>
+          <span class="tile" style="background:#F2A7C3;">BF</span>
+          <span class="tile" style="background:#9FD38A;">QR<span class="badge" style="position:absolute;right:-9px;top:-7px;transform:scale(.75);">1</span></span>
+          <span class="tile" style="background:#C9B48A;opacity:.6;">RO</span>
+          <span class="tile" style="background:#8AB6E8;opacity:.6;">DM</span>
+        </div>
+        <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+          <div class="lens">
+            <span class="t on">▦ Workspace</span><span class="t">⑂ Graph</span><span class="t">▤ Board</span><span class="t">≋ Feed</span><span class="t">⇄ Bus</span>
+            <span style="flex:1"></span>
+            <button type="button" class="decide">● 1 decision in trantor <span style="font-weight:500;color:#C9A866;">Review</span></button>
+          </div>
+          <div style="flex:1;display:flex;padding:6px 6px 6px 6px;min-height:0;box-sizing:border-box;">
+
+            <!-- LEFT 240 -->
+            <div class="pane side" style="width:240px;flex-shrink:0;">
+              <div class="bar" style="height:36px;gap:6px;padding:0 6px 0 12px;">
+                <span style="color:#8AA8FF;">⑂</span>
+                <span style="font-size:12.5px;font-weight:600;">wave7</span><span style="color:#7C828B;">⌄</span>
+                <span style="color:#7C828B;font-size:11px;white-space:nowrap;">· my checkout</span>
+                <span style="flex:1"></span>
+                <button type="button" class="ib xs" aria-label="Fetch">↻</button>
+                <button type="button" class="ib xs" aria-label="Sync and push">⇅</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:7px;height:26px;padding:0 12px;font-size:11.5px;color:#9AA0A8;border-bottom:1px solid #1E2126;white-space:nowrap;">
+                <span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>CI passing <span style="color:#5A606A;">·</span> 2.1.44 <span style="color:#5A606A;">·</span> 3 unlanded
+              </div>
+              <div style="padding:8px 10px 6px;">
+                <span class="seg sm" role="group" aria-label="Left panel view" style="width:100%;box-sizing:border-box;"><button type="button" class="on" style="flex:1;">Changes</button><button type="button" style="flex:1;">Files</button><button type="button" style="flex:1;">Search</button></span>
+              </div>
+              <div style="padding:2px 10px 8px;display:flex;flex-direction:column;gap:6px;">
+                <label style="display:block;"><span class="lbl" style="display:none;">Commit message</span><span style="display:block;height:44px;box-sizing:border-box;border:1px solid #22252B;border-radius:7px;background:#16181C;padding:6px 8px;color:#6B717A;font-size:12px;">Commit message (⌘↵ commits staged)</span></label>
+                <button type="button" class="act pri" style="height:26px;width:100%;">Commit 1 staged file</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;height:24px;padding:0 12px;"><span class="lbl" style="flex:1;">Staged · 1</span><button type="button" class="ib xs" aria-label="Unstage all">−</button></div>
+              <div style="padding:0 4px;">
+                <span class="row on"><span class="name mono" style="font-size:12px;">app.ts</span><span style="color:#6B717A;font-size:10.5px;">v2</span><span class="m" style="color:#E8B45A;">M</span></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;height:24px;padding:6px 12px 0;"><span class="lbl" style="flex:1;">Changes · 2</span><button type="button" class="ib xs" aria-label="Stage all">+</button></div>
+              <div style="padding:0 4px;display:flex;flex-direction:column;gap:1px;">
+                <span class="row"><span class="name mono" style="font-size:12px;">theme.css</span><span style="color:#6B717A;font-size:10.5px;">v2</span><span class="m" style="color:#E8B45A;">M</span></span>
+                <span class="row"><span class="name mono" style="font-size:12px;">SeatStrip.tsx</span><span style="color:#6B717A;font-size:10.5px;">Workspace</span><span class="m" style="color:#5FD08A;">A</span></span>
+              </div>
+              <span style="flex:1"></span>
+              <span class="fold"><span style="color:#7C828B;">›</span><span style="flex:1;">Recent commits</span><span style="color:#6B717A;font-size:11px;">ecc40b9a</span></span>
+              <span class="fold"><span style="color:#7C828B;">›</span><span style="flex:1;">Stashes</span><span style="color:#6B717A;font-size:11px;">0</span></span>
+              <span class="fold"><span style="color:#7C828B;">›</span><span style="flex:1;">Branches and seats</span><span style="color:#6B717A;font-size:11px;">4</span></span>
+            </div>
+
+            <div class="vgrip" role="separator" aria-orientation="vertical" aria-label="Resize source control and editor" aria-valuenow="240"><span></span></div>
+
+            <!-- CENTER 618 -->
+            <div style="width:618px;flex-shrink:0;display:flex;flex-direction:column;min-height:0;">
+              <div class="pane" style="height:468px;flex-shrink:0;">
+                <div class="bar" style="height:36px;gap:6px;padding:0 8px;background:#101115;">
+                  <span class="chip on"><span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>orchestrator <span style="color:#9AA0A8;">working</span></span>
+                  <span class="chip"><span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>codex-8</span>
+                  <span class="chip warn"><span style="font-weight:700;">!</span>kimi-9 <span style="color:#C9A866;">needs you</span></span>
+                  <button type="button" class="chip" aria-label="2 more seats">+2</button>
+                  <span style="flex:1"></span>
+                  <button type="button" class="ib xs" aria-label="Add a seat">+</button>
+                </div>
+                <div style="display:flex;align-items:stretch;height:36px;background:#0F1013;border-bottom:1px solid #1E2126;flex-shrink:0;">
+                  <span class="dtab"><span class="mono" style="font-size:11.5px;">app.ts</span><span class="x">×</span></span>
+                  <span class="dtab on"><span class="mono" style="font-size:11.5px;">app.ts</span> diff<span class="x">×</span></span>
+                  <span class="dtab"><span style="color:#7C828B;">◫</span> Browser</span>
+                  <span style="flex:1"></span>
+                </div>
+                <div class="bar" style="height:32px;background:#16181C;gap:8px;">
+                  <span class="mono" style="font-size:11px;color:#9AA0A8;">desktop/src/v2/<span style="color:#E7E9EC;">app.ts</span></span>
+                  <span class="chip" style="height:20px;font-size:11px;">scope · my checkout</span>
+                  <span style="flex:1"></span>
+                  <span class="seg sm" role="group" aria-label="Diff layout"><button type="button" class="on">Combined</button><button type="button">Side by side</button></span>
+                </div>
+                <div class="code" style="flex:1;overflow:hidden;padding:6px 0;background:#121317;">
+                  <div class="ln"><span class="n">38</span><span class="g"> </span><span><span style="color:#B79CFF;">import</span> { useLayout } <span style="color:#B79CFF;">from</span> <span style="color:#9FD38A;">"./shell/layoutState"</span>;</span></div>
+                  <div class="ln"><span class="n">39</span><span class="g"> </span><span><span style="color:#B79CFF;">import</span> { ChatColumn } <span style="color:#B79CFF;">from</span> <span style="color:#9FD38A;">"./screens/Workspace/ChatColumn"</span>;</span></div>
+                  <div class="ln"><span class="n">40</span><span class="g"> </span><span> </span></div>
+                  <div class="hunk"><span style="flex:1;">@@ -42,6 +42,9 @@ export function Workspace()</span><button type="button" class="act pri">Stage hunk</button><span style="color:#5A606A;">·</span><button type="button" class="act">Discard</button></div>
+                  <div class="ln"><span class="n">42</span><span class="g"> </span><span>  <span style="color:#B79CFF;">const</span> mode = useShellMode();</span></div>
+                  <div class="ln del"><span class="n">43</span><span class="g">-</span><span>  <span style="color:#B79CFF;">if</span> (mode === <span style="color:#9FD38A;">"developer"</span>) <span style="color:#B79CFF;">return</span> &lt;CodeScreen /&gt;;</span></div>
+                  <div class="ln add"><span class="n">43</span><span class="g">+</span><span>  <span style="color:#B79CFF;">const</span> layout = useLayout(project, mode);</span></div>
+                  <div class="ln add"><span class="n">44</span><span class="g">+</span><span>  <span style="color:#B79CFF;">const</span> center = mode === <span style="color:#9FD38A;">"developer"</span></span></div>
+                  <div class="ln add"><span class="n">45</span><span class="g">+</span><span>    ? &lt;DocumentArea scope={scope} /&gt;</span></div>
+                  <div class="ln add"><span class="n">46</span><span class="g">+</span><span>    : &lt;SeatGrid project={project} /&gt;;</span></div>
+                  <div class="ln"><span class="n">47</span><span class="g"> </span><span>  <span style="color:#B79CFF;">return</span> (</span></div>
+                  <div class="ln"><span class="n">48</span><span class="g"> </span><span>    &lt;Panels sizes={layout.sizes}&gt;</span></div>
+                  <div class="ln"><span class="n">49</span><span class="g"> </span><span>      &lt;FilesColumn scope={scope} /&gt;</span></div>
+                  <div class="ln"><span class="n">50</span><span class="g"> </span><span>      {center}</span></div>
+                  <div class="ln"><span class="n">51</span><span class="g"> </span><span>      &lt;ChatColumn project={project} /&gt;</span></div>
+                  <div class="ln"><span class="n">52</span><span class="g"> </span><span>    &lt;/Panels&gt;</span></div>
+                </div>
+              </div>
+              <div class="hgrip" role="separator" aria-orientation="horizontal" aria-label="Resize editor and bottom panel" aria-valuenow="220"><span></span></div>
+              <div class="pane" style="height:220px;flex-shrink:0;background:#0F1013;">
+                <div class="bar" style="height:36px;gap:2px;padding:0 6px 0 4px;">
+                  <span class="btab on">Terminal</span><span class="btab">Activity</span><span class="btab">Output</span><span class="btab">Problems</span>
+                  <span style="flex:1"></span>
+                  <button type="button" class="chip" style="height:24px;">zsh · project checkout <span style="color:#7C828B;">⌄</span></button>
+                  <button type="button" class="ib xs" aria-label="New shell">+</button>
+                  <button type="button" class="ib xs" aria-label="Maximize bottom panel">⌃</button>
+                </div>
+                <div class="code" style="flex:1;padding:8px 12px;font-size:11.5px;">
+                  <div><span style="color:#5FD08A;">~/development/trantor</span> <span style="color:#8AA8FF;">wave7</span> <span style="color:#9AA0A8;">$</span> pnpm -C desktop typecheck</div>
+                  <div style="color:#9AA0A8;">&gt; tsc --noEmit</div>
+                  <div style="color:#9AA0A8;">done in 6.2s</div>
+                  <div><span style="color:#5FD08A;">~/development/trantor</span> <span style="color:#8AA8FF;">wave7</span> <span style="color:#9AA0A8;">$</span> <span style="display:inline-block;width:7px;height:14px;background:#C4C8CE;vertical-align:-2px;"></span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="vgrip" role="separator" aria-orientation="vertical" aria-label="Resize editor and chat" aria-valuenow="340"><span></span></div>
+
+            <!-- RIGHT 340 -->
+            <div class="pane side" style="width:340px;flex-shrink:0;position:relative;">
+              <div class="bar" style="height:36px;gap:8px;">
+                <span class="st" style="background:#5FD08A;"></span>
+                <span style="font-size:12.5px;font-weight:600;">orchestrator</span>
+                <span style="color:#9AA0A8;font-size:12px;">· working · on wave7</span>
+                <span style="flex:1"></span>
+                <button type="button" class="ib xs" aria-label="Sessions">☰</button>
+              </div>
+              <div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden;">
+                <div class="bub" style="align-self:flex-end;max-width:250px;background:#1F2638;color:#DCE4FF;">Wire the compact seat strip into Developer and keep the chat exactly as it is in Orchestrator.</div>
+                <div class="bub" style="max-width:290px;background:#16181C;border:1px solid #22252B;color:#C9CED5;">On it. The compact variant reuses the seat model and presence rules, so hover detail and the overflow menu come along. Two files changed so far: <span class="mono" style="font-size:11.5px;color:#E7E9EC;">SeatStrip.tsx</span>, <span class="mono" style="font-size:11.5px;color:#E7E9EC;">theme.css</span>.</div>
+                <div class="bub" style="align-self:flex-end;max-width:250px;background:#1F2638;color:#DCE4FF;"><span style="display:block;font-size:11px;color:#9FB0DA;margin-bottom:3px;">app.ts · lines 42 to 46 · my checkout</span>Does this hunk keep the editor mounted when I switch modes?</div>
+                <div style="display:flex;align-items:center;gap:7px;color:#9AA0A8;font-size:12px;"><span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>working · reading Workspace/index.tsx · 1m 12s</div>
+              </div>
+              <div style="margin:0 10px 10px;border:1px solid #2A2E36;border-radius:12px;background:#16181C;box-shadow:0 10px 24px rgba(0,0,0,.35);padding:10px;display:flex;flex-direction:column;gap:8px;">
+                <label style="display:block;"><span style="display:block;color:#6B717A;font-size:12.5px;min-height:34px;">Message the orchestrator</span></label>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="chip" style="height:22px;font-size:11px;">Ask <span style="color:#7C828B;">⌄</span></button>
+                  <button type="button" class="chip" style="height:22px;font-size:11px;">model <span style="color:#7C828B;">⌄</span></button>
+                  <button type="button" class="ib xs" aria-label="Attach">＋</button>
+                  <span style="flex:1"></span>
+                  <button type="button" class="ib" aria-label="Send" style="width:28px;height:28px;border-radius:8px;background:#8AA8FF;color:#0E0F12;font-weight:700;">↑</button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+      <div style="height:26px;box-sizing:border-box;border-top:1px solid #1E2126;background:#0B0C0F;display:flex;align-items:center;padding:0 12px;color:#7C828B;font-size:11px;flex-shrink:0;"><span>provider capacity</span><span style="flex:1"></span><span>machines · hub connected</span></div>
+    </div>
+    <div style="display:flex;gap:18px;color:#7C828B;font-size:11.5px;" class="mono">
+      <span>width 58 + 6 + 240 + 6 + 618 + 6 + 340 + 6 = 1280</span><span>height 44 + 44 + 706 + 26 = 820</span><span>center 36 + 36 + 32 + 364 + 6 + 220 = 694</span>
+    </div>
+    <ul class="why">
+      <li><b>One project screen, two layouts.</b> Workspace, Graph, Board, Feed and Bus stay in the same order in every mode. Developer changes how the Workspace body is arranged; it does not add a screen or a lens.</li>
+      <li><b>The Code tab is gone.</b> Its editor, search, history and conflict views live here: source control, files and search on the left, documents and diffs in the middle. Old Code links open the same document in the Workspace without changing mode.</li>
+      <li><b>Seats shrink to a strip but stay one click away.</b> Each chip shows identity, state and a needs-you mark, with the existing hover detail and overflow menu. Selecting a seat never swaps the editor's checkout or steals the cursor; "Review changes" does that on purpose, with a Back action.</li>
+      <li><b>Activity in the bottom panel shows the selected seat's live session.</b> Terminal is your own shell, labelled with its checkout. Hiding the panel or switching modes leaves every shell running.</li>
+      <li><b>The chat is the same component as Orchestrator.</b> Same header, timeline, composer, drafts and attachments. "Add to chat" on a hunk or selection appends context to your current draft and never sends on its own.</li>
+    </ul>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">B · SWITCHING ORCHESTRATOR ↔ DEVELOPER KEEPS YOUR WORK</div>
+    <div style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:start;">
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <span class="lbl">Orchestrator</span>
+            <div class="win" style="width:320px;height:205px;border-radius:8px;display:flex;flex-direction:column;">
+              <div style="height:11px;background:#0B0C0F;border-bottom:1px solid #1E2126;"></div>
+              <div style="flex:1;display:flex;min-height:0;">
+                <div style="width:14px;background:#0F1013;border-right:1px solid #1E2126;"></div>
+                <div style="flex:1;display:flex;flex-direction:column;">
+                  <div style="height:11px;background:#141519;border-bottom:1px solid #26292F;"></div>
+                  <div style="flex:1;display:flex;gap:3px;padding:3px;">
+                    <div class="ph" style="width:58px;font-size:9px;padding:2px;">source control</div>
+                    <div style="flex:1;display:flex;flex-direction:column;gap:3px;">
+                      <div style="height:44px;display:flex;gap:3px;">
+                        <div style="flex:1;border:1px solid #3A4466;border-radius:5px;background:#1A1F2C;font-size:8.5px;color:#C9D6FF;display:flex;align-items:center;justify-content:center;">orch</div>
+                        <div style="flex:1;border:1px solid #2A2E36;border-radius:5px;background:#16181C;font-size:8.5px;color:#9AA0A8;display:flex;align-items:center;justify-content:center;">codex-8</div>
+                        <div style="flex:1;border:1px solid #5A4A2A;border-radius:5px;background:rgba(232,180,90,.1);font-size:8.5px;color:#EBC680;display:flex;align-items:center;justify-content:center;">kimi-9</div>
+                      </div>
+                      <div class="ph" style="flex:1;font-size:9px;padding:2px;">seat terminal / changes / browser</div>
+                    </div>
+                    <div class="ph" style="width:76px;font-size:9px;padding:2px;">chat</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px;color:#8AA8FF;padding-top:16px;">
+            <span style="font-size:20px;">⇄</span><span class="mono" style="font-size:10px;color:#9AA0A8;">180ms</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <span class="lbl">Developer</span>
+            <div class="win" style="width:320px;height:205px;border-radius:8px;display:flex;flex-direction:column;">
+              <div style="height:11px;background:#0B0C0F;border-bottom:1px solid #1E2126;"></div>
+              <div style="flex:1;display:flex;min-height:0;">
+                <div style="width:14px;background:#0F1013;border-right:1px solid #1E2126;"></div>
+                <div style="flex:1;display:flex;flex-direction:column;">
+                  <div style="height:11px;background:#141519;border-bottom:1px solid #26292F;"></div>
+                  <div style="flex:1;display:flex;gap:3px;padding:3px;">
+                    <div class="ph" style="width:58px;font-size:9px;padding:2px;">source control</div>
+                    <div style="flex:1;display:flex;flex-direction:column;gap:3px;">
+                      <div style="height:12px;display:flex;gap:3px;">
+                        <div style="width:30px;border:1px solid #3A4466;border-radius:6px;background:#1A1F2C;"></div>
+                        <div style="width:22px;border:1px solid #2A2E36;border-radius:6px;background:#16181C;"></div>
+                        <div style="width:22px;border:1px solid #5A4A2A;border-radius:6px;background:rgba(232,180,90,.1);"></div>
+                      </div>
+                      <div style="flex:1;border:1px solid #2A2E36;border-radius:5px;background:#121317;padding:5px 6px;display:flex;flex-direction:column;gap:3px;">
+                        <span style="height:3px;width:70%;background:#2A2E36;border-radius:2px;"></span>
+                        <span style="height:3px;width:55%;background:#2A2E36;border-radius:2px;"></span>
+                        <span style="height:3px;width:80%;background:rgba(95,208,138,.35);border-radius:2px;"></span>
+                        <span style="height:3px;width:62%;background:rgba(95,208,138,.35);border-radius:2px;"></span>
+                        <span style="height:3px;width:48%;background:#2A2E36;border-radius:2px;"></span>
+                        <span style="margin-top:auto;font-size:8.5px;color:#6B717A;text-align:center;">editor / diff</span>
+                      </div>
+                      <div class="ph" style="height:38px;font-size:9px;padding:2px;">terminal · activity</div>
+                    </div>
+                    <div class="ph" style="width:76px;font-size:9px;padding:2px;">same chat</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p style="margin:0;max-width:680px;color:#9AA0A8;font-size:12.5px;line-height:1.55;">Layout bounds and seat chrome move over 180ms. Editor text and terminal or browser pixels are never scaled or animated as pictures. With reduced motion the window jumps straight to the final layout. On Graph, Board, Feed or Bus the switch only records the preference until you open Workspace.</p>
+      </div>
+      <div class="win" style="padding:4px 0;">
+        <div class="tbl" style="grid-template-columns:220px minmax(0,1fr);">
+          <div class="k">Drafts and queued messages</div><div>One project chat; the mode is never part of its identity. Attachments, optimistic and queued sends and the scroll position stay put.</div>
+          <div class="k">Open documents</div><div>Unsaved text, undo history, selection and editor view state are kept live, keyed by project, machine, checkout and path.</div>
+          <div class="k">Checkout and selected change</div><div>Shared by both layouts. A mode switch never changes branch or checkout; tree expansion and search results stay too.</div>
+          <div class="k">Seat focus and browser page</div><div>Project state, independent of mode. The mode only decides which view is in front.</div>
+          <div class="k">Column sizes</div><div>Remembered per project and per layout, so Orchestrator and Developer each keep their own widths and bottom height.</div>
+          <div class="k last">Shells, agents, browser sessions</div><div class="last">Never restarted and never duplicated. The layout changes around the running processes.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">C · EVERY DIVIDER DRAGS AND REMEMBERS</div>
+    <div style="display:grid;grid-template-columns:760px minmax(0,1fr);gap:28px;align-items:start;">
+      <div class="win" style="padding:18px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;height:250px;">
+          <div class="pane side" style="width:150px;padding:10px;gap:6px;">
+            <span style="font-size:12px;font-weight:600;">Left</span>
+            <span class="dim">default 240</span><span class="dimg">min 180</span>
+          </div>
+          <div class="vgrip"><span></span></div>
+          <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+            <div class="pane" style="flex:1;padding:10px;gap:6px;">
+              <span style="font-size:12px;font-weight:600;">Center: editor and documents</span>
+              <span class="dim">takes the spare width</span><span class="dimg">min 360</span>
+              <span class="dimg" style="margin-top:auto;">side by side diff ratio: default 50/50, saved per layout</span>
+            </div>
+            <div class="hgrip"><span></span></div>
+            <div class="pane" style="height:78px;padding:10px;gap:6px;background:#0F1013;">
+              <span style="font-size:12px;font-weight:600;">Bottom panel</span>
+              <span><span class="dim">default 220</span> <span class="dimg" style="margin-left:10px;">min 120 · max leaves 240 for the editor</span></span>
+            </div>
+          </div>
+          <div class="vgrip"><span></span></div>
+          <div class="pane side" style="width:190px;padding:10px;gap:6px;">
+            <span style="font-size:12px;font-weight:600;">Chat</span>
+            <span class="dim">default 340</span><span class="dimg">min 320</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;font-size:12px;color:#9AA0A8;">
+          <span style="display:flex;align-items:center;gap:6px;"><span class="vgrip" style="height:22px;"><span style="height:18px;"></span></span>6px grip, visible at rest, brighter on hover, focus and drag</span>
+          <span style="flex:1"></span>
+          <button type="button" class="act">Reset layout</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="win" style="width:440px;height:170px;border-radius:8px;position:relative;display:flex;padding:6px;gap:6px;box-sizing:border-box;">
+          <div style="width:30px;border:1px solid #2A2E36;border-radius:6px;background:#101115;"></div>
+          <div class="pane" style="flex:1;padding:10px 0 0 12px;color:#6B717A;font-size:11.5px;">editor keeps its 360px</div>
+          <div style="position:absolute;top:6px;right:6px;bottom:6px;width:200px;border:1px solid #3A4466;border-radius:8px;background:#141519;box-shadow:-12px 0 28px rgba(0,0,0,.5);padding:10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;">
+            <span style="font-size:12px;font-weight:600;">Chat drawer</span>
+            <span style="color:#9AA0A8;font-size:11.5px;line-height:1.45;">Same component and saved width, laid over the editor. Esc closes it.</span>
+          </div>
+        </div>
+        <ul class="why">
+          <li><b>Double-click a divider</b> to reset that one boundary. <b>Reset layout</b> in the command menu resets the current layout only. Arrow keys move a focused divider.</li>
+          <li><b>Narrow windows.</b> Below the sum of the minima, left and chat become overlay drawers instead of crushing the editor, and the whole screen never scrolls sideways. A roomier window restores the previous arrangement.</li>
+          <li><b>Side by side falls back to Combined</b> when either half would be under 180px. An explicit Side by side choice is kept, with wrapping.</li>
+          <li><b>Temporary clamps are not saved.</b> Shrinking the window does not overwrite the widths you dragged.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">D · MIXED MODE: WATCH AND APPROVE</div>
+    <div style="display:grid;grid-template-columns:640px minmax(0,1fr);gap:28px;align-items:start;">
+      <div class="pane" style="border-radius:12px;">
+        <div class="bar" style="height:36px;gap:6px;padding:0 8px;background:#101115;">
+          <span class="chip"><span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>orchestrator</span>
+          <span class="chip on"><span class="st" style="background:#5FD08A;width:7px;height:7px;"></span>codex-8 <span style="color:#9AA0A8;">3 hunks pending</span></span>
+          <span class="chip warn"><span style="font-weight:700;">!</span>kimi-9</span>
+          <span style="flex:1"></span>
+          <button type="button" class="act">Next pending ›</button>
+        </div>
+        <div class="bar" style="height:32px;background:#16181C;">
+          <span class="mono" style="font-size:11px;color:#9AA0A8;">seat/codex-8 · desktop/src/v2/<span style="color:#E7E9EC;">theme.css</span></span>
+          <span style="flex:1"></span>
+          <span class="chip" style="height:20px;font-size:11px;">read-only review</span>
+        </div>
+        <div class="code" style="padding:6px 0;">
+          <div class="hunk" style="border-top:0;"><span style="flex:1;">@@ -12,3 +12,4 @@ :root</span><span style="color:#5FD08A;font-family:Inter,system-ui,sans-serif;font-size:11.5px;">Approved</span></div>
+          <div class="ln"><span class="n">12</span><span class="g"> </span><span>  --v2-panel: #121317;</span></div>
+          <div class="ln add"><span class="n">13</span><span class="g">+</span><span>  --v2-panel-2: #16181C;</span></div>
+          <div class="hunk"><span style="flex:1;">@@ -40,4 +41,5 @@ .v2-seat-strip</span><button type="button" class="act ok">Approve</button><button type="button" class="act bad">Reject</button><button type="button" class="act">Ask</button></div>
+          <div class="ln del"><span class="n">40</span><span class="g">-</span><span>  height: 86px;</span></div>
+          <div class="ln add"><span class="n">41</span><span class="g">+</span><span>  height: 36px;</span></div>
+          <div class="ln add"><span class="n">42</span><span class="g">+</span><span>  gap: 6px;</span></div>
+          <div class="hunk"><span style="flex:1;">@@ -71,2 +73,2 @@ .v2-chip</span><button type="button" class="act ok">Approve</button><button type="button" class="act bad">Reject</button><button type="button" class="act">Ask</button></div>
+          <div class="ln del"><span class="n">71</span><span class="g">-</span><span>  border-radius: 6px;</span></div>
+          <div class="ln add"><span class="n">73</span><span class="g">+</span><span>  border-radius: 999px;</span></div>
+        </div>
+        <div style="height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #1E2126;background:#0F1013;font-size:11.5px;color:#9AA0A8;">
+          <span class="st" style="background:#E8B45A;width:7px;height:7px;"></span>1 of 3 hunks approved · nothing lands until all are decided · base ecc40b9a
+        </div>
+      </div>
+      <ul class="why">
+        <li><b>Mixed uses the Developer layout.</b> Same left panel, seat strip, bottom panel and chat. It is not a third screen and has no composer of its own.</li>
+        <li><b>The center shows the selected seat's changes for review.</b> "Next pending" walks the strip to the next seat waiting on you; Activity shows the agent that produced the diff, and Ask puts the hunk into your chat draft.</li>
+        <li><b>Approvals gate what lands.</b> An approval is bound to the exact patch and base revision; if the agent changes the hunk, the approval is cleared and the new diff is shown. Stage, Unstage and Discard are git actions, not approvals.</li>
+        <li><b>Your own tabs stay open</b> while you review, and switching layout never approves or applies anything.</li>
+        <li><b>Unavailable until the hub supplies it.</b> Mixed stays disabled until the hub has a real per-hunk approval contract with end-to-end tests. This shows placement and interaction only.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">E · WHAT CHANGES IN THE CODE</div>
+    <div class="win" style="padding:4px 0;">
+      <div class="tbl" style="grid-template-columns:400px minmax(0,1fr);">
+        <div class="k">Code screen</div><div>Removed. Its editor, search, history and conflict views move into the Workspace as documents and left-panel views; legacy Code links become Workspace document links.</div>
+        <div class="k">Code's 50px icon rail</div><div>Removed. Changes, Files and Search are a segmented control at the top of the left panel.</div>
+        <div class="k">Code's fixed 280 / 320 / 340px columns</div><div>Shared resizable panels with one splitter and one size allocator, saved per project and per layout.</div>
+        <div class="k">Code's own chat (polling, last 40 turns)</div><div>The Workspace chat component, the same one Orchestrator uses. The poller, transcript limit and direct-send path go away.</div>
+        <div class="k">Duplicate changed-file list in the Workspace Changes tab</div><div>One diff renderer. Picking a change on the left opens its diff as a document; there is no second file strip above it.</div>
+        <div class="k">Monaco's old "trantor-calm" colors and SF Mono</div><div>The v2 palette and font through a theme adapter in the code view, without restyling the classic screens.</div>
+        <div class="k last">Bottom panel terminal (#14612)</div><div class="last">Repaired separately and reused here. The redesign does not claim the terminal works until that fix proves typing, echo and resize.</div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3100}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
