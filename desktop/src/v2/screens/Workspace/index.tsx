@@ -27,7 +27,7 @@ import { Problems } from "../../ui/BottomPanel/Problems";
 import { Terminals } from "../../ui/BottomPanel/Terminals";
 import { sendBottomPanel } from "../../ui/BottomPanel/state";
 import { Button } from "../../ui/Button";
-import { readScmView, revealBranches, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
+import { readScmView, revealBranches, requestNewFile, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
 import { revealFolder } from "../Code/revealFolder";
 import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
@@ -183,7 +183,9 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
   const bench = useWorkbench(project, { onOpened, onRevealFolder, onSourceControl });
   const { openBrowser } = bench;
   const showSearch = useCallback(() => { setScmView("search"); showFiles(true); }, [setScmView, showFiles]);
-  useCodeCommands({ project, scope, refresh: () => {}, onError: () => {}, showSearch });
+  // #14633: ⌘N and the palette's New file… open the Files column on the tree's inline create input.
+  const newFile = useLatest(() => { setScmView("files"); showFiles(true); requestNewFile(); });
+  useCodeCommands({ project, scope, refresh: () => {}, onError: () => {}, showSearch, newFile });
 
   // #14513: every project starts on Terminal until its remembered tab settles, and the choice
   // never crosses projects — a Browser tab only when the browser really has a page.

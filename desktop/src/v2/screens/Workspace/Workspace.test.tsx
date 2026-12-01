@@ -11,6 +11,7 @@ import { surfaceFor, type HerdrSeat } from "../../../features/workspace/herdr";
 import type { PaneTarget } from "../../../features/workspace/paneTargets";
 import { closeCardSheet, currentCardSheet } from "../../shell/cardIntent";
 import { takeOpenIntent } from "../../shell/openIntent";
+import { ShortcutLayer } from "../../shell/ShortcutLayer";
 import { WorkspaceScreen } from "./index";
 import { resetOpenTabs } from "../Code/useTabs";
 import { tabKey } from "./tabState";
@@ -63,6 +64,8 @@ let host: HTMLDivElement;
 let root: Root;
 let ipc: { command: string; args: unknown }[];
 let localPanes: HerdrSeat[];
+// #14633: the file listing the Files tree reads (kept tiny; the tree only mounts on the Files view).
+const TREE_ROOTS = JSON.stringify([{ name: "README.md", path: "README.md", dir: false, status: "" }]);
 // #14513: what browser_state answers in this test; null is the away/empty core.
 let browserStateReply: BrowserState | null = null;
 let mem: Map<string, string>;
@@ -74,6 +77,7 @@ beforeEach(() => {
     if (command === "browser_state") return browserStateReply;
     if (command === "herdr_seats") return JSON.stringify(localPanes);
     if (command === "identity_name") return "sasha";
+    if (command === "project_files") return TREE_ROOTS;
     if (command === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", push: false, commit: true } });
     if (command === "git_panel") return JSON.stringify({ branch: "seat/codex-8", upstream: null, ahead: 1, behind: null, status: [], counts: [], log: [] });
     if (command === "seat_diff") return JSON.stringify({ branch: "seat/codex-8", base: "main", files: [{ path: "a.ts", plus: 3, minus: 1, untracked: false }], patch: "" });
@@ -616,4 +620,47 @@ it("offers Start inside Workspace with crew seats but no hosted orchestrator", a
   expect(start).toHaveBeenCalledWith("trantor");
   await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive />)); });
   expect([...host.querySelectorAll("button")].find(b => b.textContent === "Start orchestrator")).toBeUndefined();
+});
+
+// #14633: new file is findable — ⌘N and the palette's New file… open the Files column on the tree's
+// inline create input, from anywhere in the Workspace (the ShortcutLayer runs the registered chord).
+describe("new file (#14633)", () => {
+  const mountWithChords = async (client: HubClient) => {
+    await act(async () => {
+      root.render(withPanes(<>
+        <ShortcutLayer project="trantor" screen="workspace" mode="orchestrator" onMode={() => {}} onNavigate={() => {}} onSearch={() => {}} />
+        <WorkspaceScreen client={client} project="trantor" onNavigate={() => {}} />
+      </>));
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+  };
+  const nameInput = () => host.querySelector<HTMLInputElement>('input[aria-label="file name"]');
+  const pressWindow = (init: KeyboardEventInit) =>
+    act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { cancelable: true, ...init })); });
+
+  it("⌘N opens the Files column on the tree's create input", async () => {
+    await mountWithChords(fakeClient([]));
+    expect(host.querySelector('[role="tree"]')).toBeNull();
+    expect(nameInput()).toBeNull();
+    await pressWindow({ key: "n", metaKey: true });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(host.querySelector('aside[aria-label="Source control"]')).not.toBeNull();
+    expect(host.querySelector('[role="tree"]')).not.toBeNull();
+    expect(nameInput()).not.toBeNull();
+  });
+
+  it("the palette lists New file… and running it opens the create input", async () => {
+    await mountWithChords(fakeClient([]));
+    await pressWindow({ key: "P", metaKey: true, shiftKey: true });
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Command palette"]');
+    expect(field).not.toBeNull();
+    const option = [...document.querySelectorAll('[role="option"]')].find(o => o.textContent?.startsWith("New file…"));
+    expect(option).not.toBeNull();
+    await typeInto(field!, "new file");
+    await act(async () => { field?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(document.querySelector('[role="dialog"][aria-label="Command palette"]')).toBeNull();
+    expect(host.querySelector('[role="tree"]')).not.toBeNull();
+    expect(nameInput()).not.toBeNull();
+  });
 });

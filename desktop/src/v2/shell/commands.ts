@@ -15,7 +15,7 @@ export type Command = {
   when?: () => boolean;
 };
 
-export const GROUP_ORDER = ["Go to", "Search", "Mode", "View", "Terminal", "Git", "Commands"];
+export const GROUP_ORDER = ["Go to", "File", "Search", "Mode", "View", "Terminal", "Git", "Commands"];
 
 const registry = new Map<string, Command>();
 const listeners = new Set<() => void>();

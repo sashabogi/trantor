@@ -11,6 +11,8 @@ type CodeCommandDeps = {
   onError: (message: string) => void;
   /** Shows the Search view in the sidebar. */
   showSearch: () => void;
+  /** #14633: opens the Files view on the tree's inline create input (⌘N, the palette's New file…). */
+  newFile: () => void;
 };
 
 function focusSearchInput() {
@@ -19,8 +21,9 @@ function focusSearchInput() {
   input?.select();
 }
 
-export function useCodeCommands({ project, scope, refresh, onError, showSearch }: CodeCommandDeps) {
+export function useCodeCommands({ project, scope, refresh, onError, showSearch, newFile }: CodeCommandDeps) {
   useRegisterCommands([
+    { id: "file.new", title: "New file…", group: "File", shortcut: "Mod+N", run: newFile },
     { id: "terminal.new", title: "New terminal", group: "Terminal", run: () => { void shellStore.open(project); sendBottomPanel("show-terminal"); } },
     { id: "search.inFiles", title: "Focus search in files", group: "Search", run: () => { showSearch(); setTimeout(focusSearchInput, 0); } },
     { id: "git.fetch", title: "Fetch from origin", group: "Git",

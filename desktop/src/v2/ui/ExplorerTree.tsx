@@ -1,10 +1,13 @@
 // The 2.0 file tree for the Workspace Files column and the Code Explorer: git status letters, tinted names and
 // folder dots like a real IDE's explorer (#13987 drill). The classic FileTree stays for classic screens.
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
+// #14633: the labeled New file control, the ⌘N/palette request seam, and open-after-create live here.
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CircleHelp, FolderPlus, Plus } from "lucide-react";
 import { createFile, deleteFile, renameFile, safePath, type FileEntry } from "../../features/code/fileApi";
 import { Popover } from "../shell/Popover";
+import { formatShortcut } from "../shell/shortcuts";
+import { takeNewFileRequest, watchNewFile } from "./ScmSidebar/sectionState";
 import { IconButton } from "./IconButton";
 import { ExplorerRow, NameInput, type RowAction, type RowMark } from "./ExplorerRow";
 import { joinPath, parentOf, renameFolder } from "./explorerOps";
@@ -90,15 +93,17 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
   const treeRef = useRef<HTMLDivElement>(null);
   const scopeSeat = seat ?? undefined;
 
-  const run = (job: Promise<unknown>) => job.then(() => { setNote(null); d.refresh(); }).catch(e => setNote(e instanceof Error ? e.message : String(e)));
+  const run = (job: Promise<unknown>, after?: () => void) =>
+    job.then(() => { setNote(null); d.refresh(); after?.(); }).catch(e => setNote(e instanceof Error ? e.message : String(e)));
   const guard = (path: string) => (safePath(path) ? true : (setNote("path escapes the project"), false));
   const commitCreate = (dir: string, folder: boolean, name: string) => {
     setEdit(null);
     const path = joinPath(dir, name);
     if (!name || !guard(path)) return;
-    if (dir) d.expand(dir);
+    // #14633: every folder on the new path unfolds so its row shows, and the file opens in an editor.
+    for (let at = parentOf(path); at; at = parentOf(at)) d.expand(at);
     // A folder has no git identity until it holds a file, so the new one gets a .gitkeep.
-    run(createFile(project, folder ? `${path}/.gitkeep` : path, scopeSeat, ""));
+    run(createFile(project, folder ? `${path}/.gitkeep` : path, scopeSeat, ""), folder ? undefined : () => onOpen(path));
   };
   const commitRename = (entry: FileEntry, name: string) => {
     setEdit(null);
@@ -130,6 +135,14 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
     }
   };
   const onKeyDown = useTreeKeys(d, onOpen, treeRef, setEdit, remove);
+  const startRootCreate = () => setEdit({ kind: "create", dir: "", folder: false });
+  // #14633: ⌘N and the palette's New file… land here; a request that arrives while the tree is
+  // away arms the input for the mount that follows the view switch.
+  useEffect(() => {
+    const open = () => { if (takeNewFileRequest()) startRootCreate(); };
+    open();
+    return watchNewFile(open);
+  }, []);
 
   if (d.error) return <div className="px-3 py-1.5 text-v2-body leading-relaxed text-[var(--v2-muted)]">{d.error}</div>;
   if (!d.roots) return <div className="px-3 py-1.5 text-v2-body text-[var(--v2-muted)]">reading</div>;
@@ -145,9 +158,12 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
   const toolbar = (
     <div className="flex items-center gap-1 px-2 py-1" data-root-drop onDragOver={e => { if (dragPath) e.preventDefault(); }} onDrop={e => { e.preventDefault(); dropOn(""); }}>
       <span className="flex-1" />
-      <IconButton label="New file" title="Create a new file (relative path, e.g. src/foo.ts)" size={24} onClick={() => setEdit({ kind: "create", dir: "", folder: false })}>
-        <Plus size={13} aria-hidden />
-      </IconButton>
+      {/* #14633: labeled and visible — a bare + was not findable; the chord works from anywhere. */}
+      <button type="button" aria-label="New file"
+        title={`Create a new file (relative path, e.g. src/foo.ts) · ${formatShortcut("Mod+N")}`} onClick={startRootCreate}
+        className="v2-hover inline-flex h-6 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-v2-small font-medium text-[var(--v2-text)]">
+        <Plus size={12} aria-hidden />New file
+      </button>
       <IconButton label="New folder" title="Create a new folder at the top of the project" size={24} onClick={() => setEdit({ kind: "create", dir: "", folder: true })}>
         <FolderPlus size={13} aria-hidden />
       </IconButton>
