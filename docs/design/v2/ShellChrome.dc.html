@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shell chrome redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.sc button{font-family:inherit;cursor:pointer}
+.sc button:focus-visible{outline:1px solid #8AA8FF;outline-offset:2px}
+.sc .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.sc .sec{font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8}
+.sc ul.why{margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px}
+.sc ul.why b{color:#E7E9EC}
+.sc .win{border:1px solid #2A2E36;border-radius:12px;background:#121317;overflow:hidden}
+.sc .tbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#0B0C0F;border-bottom:1px solid #1E2126}
+.sc .dot3{display:flex;gap:7px;margin-right:6px}
+.sc .dot3 span{width:11px;height:11px;border-radius:50%}
+.sc .ptab{height:28px;display:flex;align-items:center;gap:7px;padding:0 8px 0 10px;border-radius:7px;color:#9AA0A8;font-size:12px;border:0;background:transparent}
+.sc .ptab.on{background:#1C1F25;color:#E7E9EC}
+.sc .ptab .x{color:#6B717A;font-size:12px;margin-left:2px}
+.sc .live{width:7px;height:7px;border-radius:50%;background:#5FD08A}
+.sc .idle{width:7px;height:7px;border-radius:50%;background:#5A606A}
+.sc .seg{display:flex;padding:2px;border:1px solid #22252B;border-radius:8px;background:#16181C;font-size:11.5px}
+.sc .seg span{padding:4px 9px;border-radius:6px;color:#9AA0A8}
+.sc .seg span.on{background:#2A2E36;color:#E7E9EC}
+.sc .search{height:28px;flex:0 1 300px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid #22252B;border-radius:7px;background:#16181C;color:#7C828B;font-size:12px}
+.sc .ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;border:0;background:transparent;color:#9AA0A8}
+.sc .ib.on{background:#1C1F25;color:#E7E9EC}
+.sc .chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;border:1px solid #2A2E36;font-size:12px;color:#C4C8CE;background:#16181C}
+.sc .lens{display:flex;gap:4px;border-bottom:1px solid #22252B;padding:0 16px}
+.sc .lens span{display:flex;align-items:center;gap:7px;padding:10px 12px;font-size:13px;color:#A9AFB7;border-bottom:2px solid transparent;margin-bottom:-1px}
+.sc .lens span.on{color:#F2F4F6;border-bottom-color:#8AA8FF;font-weight:600}
+.sc .cnt{font-size:11px;padding:0 6px;border-radius:999px;background:#22252B;color:#C4C8CE}
+</style>
+</helmet>
+<div class="sc" style="width:1440px;background:#0E0F12;color:#E7E9EC;font-family:Inter,system-ui,sans-serif;font-size:13px;padding:40px 48px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:44px;">
+
+  <div style="max-width:1080px;">
+    <div class="sec">PROPOSAL · CARD #14585 · SHELL CHROME · NOTHING HERE IS BUILT YET</div>
+    <h1 style="margin:10px 0 8px;font-size:28px;font-weight:600;letter-spacing:-.01em;">The whole window works: the title bar holds what is now a row of its own, and every strip says something.</h1>
+    <p style="margin:0;color:#C4C8CE;font-size:14px;line-height:1.55;">Today the row beside the traffic lights sits empty, the header band shows a ring and three seat lanes that say little, and the lens tabs are gray on gray. This moves the shell's controls into the title bar, opens projects as tabs you can close, gives the header band one job (what needs you, what is happening), and makes the tabs readable.</p>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">A · THE TITLE BAR: OPEN PROJECTS AS TABS, THEN MODES AND SEARCH, CONTROLS ON THE RIGHT</div>
+    <div class="win">
+      <div class="tbar">
+        <span class="dot3" aria-hidden="true"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></span>
+        <button type="button" class="ptab on"><span class="live"></span>trantor<span class="x" aria-label="Close trantor">×</span></button>
+        <button type="button" class="ptab"><span class="live"></span>ibkr<span class="x" aria-label="Close ibkr">×</span></button>
+        <button type="button" class="ptab"><span class="idle"></span>crebral-cortex<span class="x" aria-label="Close crebral-cortex">×</span></button>
+        <button type="button" class="ib" aria-label="Open a project">+</button>
+        <span style="flex:1"></span>
+        <span class="seg"><span class="on">Orchestrator</span><span>Mixed</span><span>Developer</span></span>
+        <span class="search">⌕ Search trantor: text, #id, @assignee <span class="mono" style="margin-left:auto;font-size:10.5px;">⌘K</span></span>
+        <span style="flex:1"></span>
+        <button type="button" class="ib on" aria-label="Left panel">▐</button>
+        <button type="button" class="ib" aria-label="Bottom panel">▁</button>
+        <button type="button" class="ib on" aria-label="Right panel">▌</button>
+        <span style="width:1px;height:18px;background:#2A2E36;margin:0 4px;"></span>
+        <button type="button" class="ib" aria-label="Notifications, 1 new">🔔︎</button>
+        <button type="button" class="ib" aria-label="Settings">⚙︎</button>
+        <button type="button" class="ib" aria-label="Account" style="border-radius:50%;background:#2A3350;color:#8AA8FF;font-size:11px;font-weight:600;">SA</button>
+      </div>
+      <div style="display:flex;height:120px;">
+        <div style="width:200px;border-right:1px solid #1E2126;padding:10px 8px;color:#6B717A;font-size:12px;">rail (section B)</div>
+        <div style="flex:1;padding:14px 18px;color:#6B717A;font-size:12px;">the project starts here: header band (C), lens tabs (D). The old top row is gone, so the project gets 52px back.</div>
+      </div>
+    </div>
+    <ul class="why">
+      <li><b>Projects you opened, as tabs.</b> Opening a project from the rail or ⌘P adds a tab; × closes it (the orchestrator keeps running, the tab just leaves). Tabs survive a relaunch. A green dot means its orchestrator is running.</li>
+      <li><b>One row, not two.</b> The traffic lights, project tabs, mode switch, search and window controls share the title bar; it stays draggable in its empty gaps.</li>
+      <li><b>Controls where people look for them.</b> Panel toggles, notifications, settings and account sit top right, the same order every screen.</li>
+    </ul>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">B · THE RAIL: COLLAPSE ON ITS RIGHT EDGE, THE ICON SAYS WHICH WAY IT GOES</div>
+    <div style="display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:32px;align-items:start;">
+      <div class="win" style="width:200px;">
+        <div style="display:flex;align-items:center;padding:8px 6px 8px 12px;border-bottom:1px solid #1E2126;">
+          <span class="sec" style="flex:1;">TRANTOR</span>
+          <button type="button" class="ib" aria-label="Collapse the sidebar" title="Collapse the sidebar">⇤</button>
+        </div>
+        <div style="padding:8px 10px;display:flex;flex-direction:column;gap:10px;color:#C4C8CE;font-size:12.5px;">
+          <span>Dashboard</span><span>Inbox</span><span>Messages</span><span>Agents</span>
+          <span class="sec" style="margin-top:6px;">ACTIVE NOW</span><span><span class="live" style="display:inline-block;margin-right:6px;"></span>trantor</span><span><span class="live" style="display:inline-block;margin-right:6px;"></span>ibkr</span>
+          <span class="sec" style="margin-top:6px;">PROJECTS</span><span style="color:#7C828B;">ANE <span style="float:right;">▷</span></span>
+        </div>
+      </div>
+      <div class="win" style="width:58px;">
+        <div style="display:flex;justify-content:center;padding:8px 0;border-bottom:1px solid #1E2126;">
+          <button type="button" class="ib" aria-label="Expand the sidebar" title="Expand the sidebar">⇥</button>
+        </div>
+        <div style="padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:12px;color:#9AA0A8;font-size:11px;"><span>▦</span><span>✉</span><span>☰</span><span>◎</span></div>
+      </div>
+      <ul class="why">
+        <li><b>Top right of the rail.</b> The toggle sits at the rail's top right edge, next to what it moves, the usual place in macOS sidebars.</li>
+        <li><b>Direction you can read.</b> Expanded shows "collapse to the left", collapsed shows "expand to the right", drawn with the same panel glyph family as the title bar toggles (#14512).</li>
+        <li><b>Nothing at the bottom.</b> Settings moves to the title bar, so the rail is nav and projects only.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">C · THE HEADER BAND: WHAT NEEDS YOU, WHAT IS HAPPENING, IN THAT ORDER</div>
+    <div class="win" style="padding:14px 18px;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+        <span style="font-size:18px;font-weight:600;">trantor</span>
+        <span class="chip" style="border-color:#5A4A2A;background:rgba(232,180,90,.08);color:#E8C27A;">Needs you · 2 questions · 1 approval</span>
+        <span class="chip"><span class="live"></span>Orchestrator working · 2m · merging #14583</span>
+        <span style="flex:1"></span>
+        <span class="chip">Doing 2</span><span class="chip">Testing 4</span><span class="chip" style="color:#F0A0A0;border-color:#4A2A2E;">Blocked 1</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:#9AA0A8;">
+        <span style="color:#C4C8CE;">Seats</span>
+        <span class="chip"><span class="live"></span>codex-8 · #14582</span>
+        <span class="chip"><span class="idle"></span>glm-5 · idle</span>
+        <span class="chip"><span class="idle"></span>kimi-9 · idle</span>
+        <span class="chip"><span class="idle"></span>deepseek-4 · idle</span>
+        <span class="chip">+2</span>
+        <span style="flex:1"></span>
+        <span class="mono">wave7 · 103 unlanded · released app-v2.1.41 · CI green</span>
+      </div>
+    </div>
+    <ul class="why">
+      <li><b>Needs you comes first,</b> with what it is, not a bare "0 needs you". It hides when nothing does.</li>
+      <li><b>One line for the orchestrator:</b> working or idle, for how long, on what. Replaces the phase ring.</li>
+      <li><b>Card counts you can click:</b> doing, testing, blocked open the board filtered.</li>
+      <li><b>Every seat, not three:</b> a chip per seat with its card, wrapping, then "+N". Replaces the heartbeat lanes.</li>
+      <li><b>Branch and release as a quiet line,</b> because it is context, not news.</li>
+    </ul>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">D · LENS TABS YOU CAN SEE: BRIGHTER TEXT, AN ACCENT UNDERLINE ON THE ACTIVE ONE</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+      <div class="win">
+        <div class="sec" style="padding:10px 16px 0;">TODAY</div>
+        <div class="lens" style="opacity:.55;"><span style="color:#8A9099;">Workspace</span><span style="color:#8A9099;">Code</span><span style="color:#8A9099;">Graph</span><span style="color:#8A9099;">Board 193</span><span style="color:#8A9099;">Feed</span><span style="color:#8A9099;">Bus</span></div>
+        <div style="height:24px;"></div>
+      </div>
+      <div class="win">
+        <div class="sec" style="padding:10px 16px 0;">PROPOSED</div>
+        <div class="lens"><span class="on">▦ Workspace</span><span>‹› Code</span><span>⑂ Graph</span><span>▤ Board <span class="cnt">193</span></span><span>≋ Feed</span><span>⇄ Bus</span></div>
+        <div style="height:24px;"></div>
+      </div>
+    </div>
+    <ul class="why">
+      <li><b>Readable at a glance:</b> inactive tabs at body-text contrast, the active one bright and bold with a 2px accent underline; hover gets a soft background.</li>
+      <li><b>Counts as badges</b> that only appear when they mean something (open cards, unread on Bus).</li>
+    </ul>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2140}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
