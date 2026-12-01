@@ -1,6 +1,6 @@
 // Seat identity, views and quiet work context in one 44px row.
 // It replaces the old Inspector row and the Terminal and Changes bar.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, Globe, MessageCircle, Shuffle, Square, SquareKanban, X } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import { IconButton } from "../../ui/IconButton";
@@ -39,9 +39,33 @@ function seatMenuItems(seat: SeatView, crew: Crew): ActionItem[] {
   ];
 }
 
-export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage, browserLoading = false }: {
+function SeatContext({ card, project, compact, branch, openInCode }: {
+  card: Card | undefined; project: string; compact: boolean;
+  branch: ReturnType<typeof useBranch>; openInCode: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 items-center justify-end gap-2">
+      {card && (
+        <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
+          className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 py-[3px] text-v2-small text-[var(--v2-muted)] hover:text-[var(--v2-text)] hover:border-[var(--v2-faint)]">
+          {!compact && <SquareKanban size={12} aria-hidden className="shrink-0" />}
+          <span className="v2-mono shrink-0">#{card.id}</span>
+          {!compact && <span className="max-w-[260px] truncate">{card.title}</span>}
+        </button>
+      )}
+      {branch && !compact && (
+        <button type="button" title="Review this seat's worktree" onClick={openInCode}
+          className="v2-hover inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border border-[var(--v2-edge)] bg-transparent px-1.5 py-px text-v2-small text-[var(--v2-text-2)]">
+          <GitBranch size={11} aria-hidden className="shrink-0" /><span className="truncate">{branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage, browserLoading = false, documents, active = true }: {
   project: string; seat: SeatView; card: Card | undefined; crew: Crew; tab: WorkTab; onTab: (t: WorkTab) => void;
-  browserLoading?: boolean;
+  browserLoading?: boolean; documents?: ReactNode; active?: boolean;
   changed: number; onNavigate: Navigate; onMessage: () => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -71,31 +95,17 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
     ...seatMenuItems(seat, crew),
   ];
   return (
-    <div ref={row} className="shrink-0 border-t border-[var(--v2-edge)] bg-[var(--v2-bg)]">
-      <div className="flex h-11 flex-nowrap items-center gap-3 px-3.5">
+    <div ref={row} data-center-tabs className="min-w-0 shrink-0 border-t border-[var(--v2-edge)] bg-[var(--v2-bg)]">
+      <div className="flex min-h-11 flex-nowrap items-center gap-3 overflow-x-auto px-3.5">
         <div className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-v2-body font-semibold text-[var(--v2-text)]">
           {!compact && <Avatar name={seat.session} llm={seat.brand} size={18} />}
           <span className="truncate">{name}</span>
           {!compact && harness && <span className="font-normal text-[var(--v2-muted)]">· {harness}</span>}
         </div>
         {!compact && <span aria-hidden className="h-[18px] w-px shrink-0 bg-[var(--v2-hover)]" />}
-        <Seg label="Seat views" options={options} value={tab} onChange={onTab} compact={compact} />
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          {card && (
-            <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 py-[3px] text-v2-small text-[var(--v2-muted)] hover:text-[var(--v2-text)] hover:border-[var(--v2-faint)]">
-              {!compact && <SquareKanban size={12} aria-hidden className="shrink-0" />}
-              <span className="v2-mono shrink-0">#{card.id}</span>
-              {!compact && <span className="max-w-[260px] truncate">{card.title}</span>}
-            </button>
-          )}
-          {branch && !compact && (
-            <button type="button" title="Review this seat's worktree" onClick={openInCode}
-              className="v2-mono v2-hover inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border border-[var(--v2-edge)] bg-transparent px-1.5 py-px text-v2-small text-[var(--v2-text-2)]">
-              <GitBranch size={11} aria-hidden className="shrink-0" /><span className="truncate">{branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
-            </button>
-          )}
-        </div>
+        <Seg label="Seat views" options={options} value={active ? tab : ""} onChange={value => { if (value) onTab(value); }} compact={compact} />
+        <SeatContext card={card} project={project} compact={compact} branch={branch} openInCode={openInCode} />
+        {documents && <><span aria-hidden data-document-divider className="h-5 w-px shrink-0 bg-[var(--v2-edge)]" />{documents}</>}
         <div className="flex shrink-0 items-center gap-1">
           {items.length > 0 && (
             <ActionMenu key={seat.key} label={`${name} actions`} items={items}

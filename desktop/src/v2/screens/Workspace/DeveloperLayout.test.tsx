@@ -134,8 +134,7 @@ describe("the Developer layout", () => {
     expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
       .toEqual(["Terminal", "Activity", "Output", "Problems"]);
     expect(host.querySelector('aside[aria-label="Chat column"] section[aria-label="Project panel"]')).not.toBeNull();
-    // Developer draws no seat work area: the seat's session shows only in Activity.
-    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
   });
 
   it("opens documents in the centre from the changes, the tree and a search match", async () => {
@@ -161,8 +160,9 @@ describe("the Developer layout", () => {
     const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
     await click(codex ?? null);
     expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
-    expect(host.querySelectorAll('[data-testid="terminal"]')).toHaveLength(1);
-    expect(host.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(host.querySelector('[data-slot="seat"] [data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(host.querySelectorAll("input#v2-seatmsg")).toHaveLength(1);
   });
 
   it("registers Focus search in files, which shows the Search view", async () => {
@@ -200,18 +200,57 @@ describe("switching modes keeps work", () => {
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]')?.value).toBe("half a thought");
   });
 
-  it("in Orchestrator a document opens over the seat with Back to seat, which returns to the seat", async () => {
-    mem.set(MODE_KEY, "orchestrator");
+  it.each(["orchestrator", "developer"] as const)("in %s keeps a dirty document open through Terminal and back", async mode => {
+    mem.set(MODE_KEY, mode);
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
     await mount();
     const docs = () => host.querySelector('[data-slot="documents"]');
+    const row = host.querySelector('[data-center-tabs]');
+    const terminal = row?.querySelector('[aria-label="Seat views"] button');
+    const doc = row?.querySelector('[id="doc-tab-file::README.md"]');
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor README.md"]');
+    await typeInto(editor, "keep this draft");
+    expect(row?.querySelector('[data-document-divider]')).not.toBeNull();
+    expect(row?.textContent?.indexOf("Terminal")).toBeLessThan(row?.textContent?.indexOf("README.md") ?? 0);
+    expect(terminal?.getAttribute("aria-pressed")).toBe("false");
+    expect(doc?.getAttribute("aria-selected")).toBe("true");
+    expect(button("Back to seat")).toBeNull();
+    expect(docs()?.classList.contains("hidden")).toBe(false);
+    await click(terminal ?? null);
     expect(docs()?.classList.contains("hidden")).toBe(true);
     expect(docs()?.hasAttribute("inert")).toBe(true);
-    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
-    expect(docs()?.classList.contains("hidden")).toBe(false);
-    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(true);
-    await click(button("Back to seat"));
-    expect(docs()?.classList.contains("hidden")).toBe(true);
     expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
+    expect(terminal?.getAttribute("aria-pressed")).toBe("true");
+    expect(doc?.getAttribute("aria-selected")).toBe("false");
+    expect(docTabs()).toEqual(["file::README.md"]);
+    await click(doc ?? null);
+    expect(docs()?.classList.contains("hidden")).toBe(false);
+    expect(terminal?.getAttribute("aria-pressed")).toBe("false");
+    expect(doc?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
+    expect(editor?.value).toBe("keep this draft");
+    expect(doc?.querySelector('[title="Unsaved changes"]')).not.toBeNull();
+  });
+
+  it.each(["orchestrator", "developer"] as const)("in %s an avatar selects its Terminal and retains documents", async mode => {
+    mem.set(MODE_KEY, mode);
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    await mount();
+    const avatars = [...host.querySelectorAll('[aria-label="Seats"] [role="tab"]')];
+    const selected = avatars.find(t => t.getAttribute("aria-selected") === "true");
+    expect(selected?.getAttribute("aria-label")).toContain("orchestrator");
+    await click(selected ?? null);
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
+    await click(host.querySelector('[id="doc-tab-file::README.md"]'));
+    const codex = avatars.find(t => t.getAttribute("aria-label")?.startsWith("codex-8"));
+    await click(codex ?? null);
+    expect(codex?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[data-slot="seat"] [data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(host.querySelector('[aria-label="Seat views"] button[aria-pressed="true"]')?.textContent).toBe("Terminal");
+    expect(docTabs()).toEqual(["file::README.md"]);
+    await click(host.querySelector('[id="doc-tab-file::README.md"]'));
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);
+    expect(codex?.getAttribute("aria-selected")).toBe("true");
   });
 });
 

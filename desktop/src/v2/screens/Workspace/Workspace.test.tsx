@@ -261,7 +261,7 @@ describe("selection and inspector", () => {
   });
 
   // #14619: the review opens here, in the centre, on THIS seat's worktree history; no Code lens.
-  it("reviews the seat's worktree as a document with Back to seat", async () => {
+  it("reviews the seat's worktree as a document beside Terminal", async () => {
     const go = vi.fn();
     await mountScreen(fakeClient([]), go);
     await click(host.querySelector('button[aria-label="More actions for codex-8"]'));
@@ -269,8 +269,8 @@ describe("selection and inspector", () => {
     expect(go).toHaveBeenCalledWith("workspace");
     expect(takeOpenIntent("trantor")).toBeUndefined();
     expect(host.querySelector('[role="tab"][id="doc-tab-history:codex-8"]')).not.toBeNull();
-    const back = [...host.querySelectorAll('button')].find(b => b.textContent === "Back to seat");
-    expect(back).toBeDefined();
+    const back = host.querySelector('[aria-label="Seat views"] button');
+    expect(back).not.toBeNull();
     await click(back ?? null);
     expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
   });

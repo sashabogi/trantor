@@ -1,4 +1,4 @@
-// The Workspace's document centre (#14619): the tab row, a 32px context row and the active
+// The Workspace's document centre (#14619): a 32px context row and the active
 // document's body, the editor, previews, diffs, conflicts, history, a remote review or the browser.
 // It is the Code screen's editor column without the Code screen around it.
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -18,7 +18,7 @@ import { NotWiredBlock } from "../Code/parts";
 import { RemoteSeatCode } from "../Code/RemoteSeatCode";
 import { branchMutationRefusal } from "../Code/scopeGitApi";
 import { DiffDocument, HistoryDocument, type ChatActs } from "../Code/SourceDocuments";
-import { TabBar, type CodeTab } from "../Code/TabBar";
+import type { CodeTab } from "../Code/TabBar";
 import { useScopeGit, type ScopeGit, type ScopeSnapshot } from "../Code/useScopeGit";
 import { BrowserTab } from "./BrowserTab";
 import type { BrowserPreview } from "./browserModel";
@@ -35,13 +35,9 @@ export type DocumentAreaProps = {
   onAddToChat: (text: string) => void;
   onSendToSeat: (seat: string, text: string) => void;
   onMessageSeat: (seat: string) => void;
-  /** the left column's Search; the + on the tab row opens it */
-  onSearch: () => void;
   /** false while the slot is hidden: the native browser page must not stay over another view */
   visible: boolean;
   previews?: BrowserPreview[];
-  /** Orchestrator's "Back to seat", at the start of the context row */
-  lead?: ReactNode;
 };
 
 /** The active document's git snapshot; every reader of one scope shares a subscription. */
@@ -157,12 +153,8 @@ export function DocumentArea(p: DocumentAreaProps) {
   const graph = useGraphOrigin(p.project, activePath, p.onNavigate, p.visible);
   return (
     <section aria-label="Documents" data-region="documents" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TabBar tabs={docs.tabs} activeId={docs.activeId} dirty={docs.dirty} confirmId={docs.confirmId}
-        onActivate={docs.activate} onRequestClose={docs.requestClose} onConfirmClose={docs.confirmClose} onCancelClose={docs.cancelClose}
-        onNew={p.onSearch} />
-      {(active || p.lead) && (
+      {active && (
         <div data-context-row className="flex h-8 shrink-0 items-center gap-2 border-b border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 text-v2-body text-[var(--v2-muted)]">
-          {p.lead}
           {active && <span className="v2-mono min-w-0 flex-1 truncate text-[var(--v2-text-2)]" title={active.path ?? active.label}>{active.path ?? active.label}</span>}
           {active && active.kind !== "browser" && <span className="shrink-0 truncate" data-doc-scope>{active.kind === "remote" ? `${active.scope} on ${active.machine}, read only` : scopeName(active.scope)}</span>}
           {graph.origin && <BackToGraph origin={graph.origin} project={p.project} activePath={activePath} onBack={graph.back} />}
