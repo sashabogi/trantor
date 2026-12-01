@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HERDR_SIGN_IDENTIFIER, resignHerdrBinary } from "../lib/herdr-signing.mjs";
 
 const LABEL = "com.trantor.herdr";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -17,7 +18,7 @@ const D = "\x1b[2m", R = "\x1b[0m";
 const shellQuote = value => `'${String(value).replaceAll("'", `'\\''`)}'`;
 const xmlEscape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-function herdrBin() {
+export function herdrBin() {
   // launchd runs with a minimal PATH, so the absolute path has to be baked in at install time.
   for (const p of [join(homedir(), ".local/bin/herdr"), "/opt/homebrew/bin/herdr", "/usr/local/bin/herdr"]) {
     if (existsSync(p)) return p;
@@ -108,6 +109,14 @@ if (cmd === "install") {
   if (!bin) {
     console.error("herdr is not installed — get it first: curl -fsSL https://herdr.dev/install.sh | sh");
     process.exit(1);
+  }
+  // #14579: re-sign under a FIXED identifier so macOS TCC keeps matching the Screen Recording
+  // grant across herdr updates (ad-hoc identifiers change on every release). Failure is non-fatal.
+  const resign = resignHerdrBinary(bin);
+  if (resign.outcome === "resigned") {
+    console.log(`herdr re-signed as ${HERDR_SIGN_IDENTIFIER} with ${resign.identity} — Screen Recording survives herdr updates`);
+  } else if (resign.outcome === "failed") {
+    console.error(`warning: herdr was NOT re-signed — ${resign.reason}`);
   }
   mkdirSync(dirname(PLIST), { recursive: true });
   writeFileSync(RESTORE_SCRIPT, restoreScriptBody({ herdr: bin }));

@@ -15,6 +15,8 @@ import { scan } from "../lib/splitbrain.mjs";
 import { resolveSecrets, envFileSecrets, backendFor } from "../lib/secrets.mjs";
 import { resolveStateFlags } from "../lib/state/flags.mjs";
 import { probeClaudeIntegration, HERDR_CLAUDE_INSTALL } from "../lib/herdr-integration.mjs";
+import { probeHerdrSigning } from "../lib/herdr-signing.mjs";
+import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
 
 const H = homedir();
@@ -197,13 +199,24 @@ else {
 
 // herdr's own claude integration reports the session id at SessionStart; without it the desktop app
 // cannot tell which session a pane is running. Read-only probe, and an odd answer is "unknown".
-section("herdr (session identity)");
+// The signing row below answers the OTHER herdr question: is the binary's code identity stable.
+section("herdr");
 {
   const h = probeClaudeIntegration();
   if (h.state === "absent") note("herdr: skipped (not installed)");
   else if (h.state === "installed") ok(`herdr claude integration installed (${h.detail})`);
   else if (h.state === "unknown") note(`herdr claude integration: unknown (${h.detail})`);
   else warn(h.state === "outdated" ? `herdr claude integration is outdated (${h.detail})` : "herdr claude integration is not installed", HERDR_CLAUDE_INSTALL);
+  // #14579: Screen Recording follows the binary's code identity, and herdr's stock ad-hoc
+  // signature changes on every update — silently orphaning the TCC grant.
+  const s = probeHerdrSigning(herdrBin());
+  if (s.state === "developer-id") ok(`herdr is Developer-ID signed (${s.detail})`);
+  else if (s.state === "skipped") note("herdr signing: skipped (not macOS)");
+  else if (s.state === "unknown") note(`herdr signing: unknown (${s.detail})`);
+  else if (s.state !== "absent") {
+    warn(`herdr is ${s.state === "adhoc" ? `ad-hoc signed (${s.detail})` : "not Developer-ID signed"} — Screen Recording breaks on every herdr update while the toggle still shows ON`,
+      "trantor herdr install   (re-signs herdr with your Developer ID under com.trantor.herdr)");
+  }
 }
 
 // crew CLIs: installed / wired / authenticated
