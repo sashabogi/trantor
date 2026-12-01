@@ -273,7 +273,9 @@ describe("selection and inspector", () => {
     expect(go).toHaveBeenCalledWith("workspace");
     expect(takeOpenIntent("trantor")).toBeUndefined();
     expect(host.querySelector('[role="tab"][id="doc-tab-history:codex-8"]')).not.toBeNull();
-    const back = host.querySelector('[aria-label="Seat views"] button');
+    // #14636: with a document in front the seat views hide; the pinned agent tab is the way back.
+    expect(host.querySelector('[aria-label="Seat views"]')).toBeNull();
+    const back = host.querySelector('[role="tab"][aria-label$="agent tab"]');
     expect(back).not.toBeNull();
     await click(back ?? null);
     expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
