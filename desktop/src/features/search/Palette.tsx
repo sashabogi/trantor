@@ -8,19 +8,38 @@ import { HubClient, hubForProject, type Card, type HubEvent } from "../../shared
 import { loadTasks } from "../../shared/tasks";
 import { searchFiles } from "../code/fileApi";
 import { paletteHits, type PaletteHit } from "./match";
+import { jumpHits, type JumpHit, type JumpSeat } from "./jump";
+import { usePeers } from "../../shared/presence";
+import { paneTargets } from "../workspace/paneTargets";
+import { seatPeers, seatViews } from "../../v2/screens/Workspace/seatModel";
+import { useOwnMachineId } from "../../v2/ui/useMachineId";
+import { useDecisionsFor } from "../../v2/shell/decisionsAdapter";
+import { Chip } from "../../v2/ui/Chip";
 
 export type PaletteScope = { kind: "global" } | { kind: "project"; project: string };
 type LoadedProject = { project: string; cards: Card[]; events: HubEvent[] };
 type FileSearchProject = { project: string; paths: string[] };
 
-export function Palette({ scope, projects, searchProjects, onClose, onJumpProject, onOpenCard }: {
+type Row = JumpHit | PaletteHit;
+
+const SEAT_TONE = { working: "var(--v2-accent)", "needs-you": "var(--v2-warn)", ready: "var(--v2-ok)", offline: "var(--v2-faint)" } as const;
+
+export function Palette({ scope, projects, searchProjects, client, openProjects, live, onClose, onJumpProject, onJumpSeat, onOpenCard }: {
   scope: PaletteScope;
   /** every known project (global result rows) */
   projects: string[];
   /** the projects this palette may search when scoped; global mode uses every known project */
   searchProjects: string[];
+  /** the shell's hub client: seats and decisions are read through it */
+  client: HubClient;
+  /** projects already open in the shell; the other known projects read "not open" */
+  openProjects: string[];
+  /** projects with a live orchestrator (live_orchestrators) */
+  live: string[];
   onClose: () => void;
   onJumpProject: (p: string) => void;
+  /** a seat result: the project's Workspace (there is no seat-selection API yet) */
+  onJumpSeat: (project: string, seat: string) => void;
   onOpenCard: (project: string, id: number) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -30,6 +49,7 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
   const [files, setFiles] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState(0);
+  const [needsYou, setNeedsYou] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const targetProjectKey = (scope.kind === "global" ? projects : searchProjects).join("\u0000");
   const targetProjects = useMemo(
@@ -89,14 +109,27 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
     return () => { alive = false; };
   }, [query, targetProjectKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const hits = useMemo<PaletteHit[]>(
-    () => paletteHits(query, projects, cards, { includeProjects: scope.kind === "global" }, { messagesByProject: messages, eventsByProject: events, filesByProject: files }),
-    [query, projects, cards, messages, events, files, scope.kind],
+  const decisionsFor = useDecisionsFor(client);
+  const { peers } = usePeers(client);
+  const machineId = useOwnMachineId();
+  const seats = useMemo<JumpSeat[]>(() => projects.flatMap(p =>
+    seatViews(paneTargets(seatPeers(peers ?? [], p, machineId), null, undefined, p), [])
+      .map(v => ({ project: p, name: v.label, presence: v.presence, words: v.words }))), [projects, peers, machineId]);
+  const jumps = useMemo(
+    () => jumpHits({ query, projects, open: openProjects, live, seats, decisionsFor, needsYou }),
+    [query, projects, openProjects, live, seats, decisionsFor, needsYou],
   );
-  useEffect(() => { setSel(0); }, [query]);
+  const found = useMemo<PaletteHit[]>(
+    () => needsYou ? [] : paletteHits(query, projects, cards, { includeProjects: false }, { messagesByProject: messages, eventsByProject: events, filesByProject: files }),
+    [query, projects, cards, messages, events, files, needsYou],
+  );
+  const hits = useMemo<Row[]>(() => [...jumps, ...found], [jumps, found]);
+  useEffect(() => { setSel(0); }, [query, needsYou]);
 
-  const pick = (h: PaletteHit) => {
-    if (h.kind === "project") onJumpProject(h.project);
+  const pick = (h: Row) => {
+    if (h.kind === "jump-project") onJumpProject(h.project);
+    else if (h.kind === "jump-seat") onJumpSeat(h.project, h.seat);
+    else if (h.kind === "project") onJumpProject(h.project);
     else if (h.kind === "card") onOpenCard(h.project, h.card.id);
     else if (h.kind === "message" || h.kind === "event") {
       if (h.cardId !== null) onOpenCard(h.project, h.cardId);
@@ -108,6 +141,7 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); onClose(); }
+    else if (e.key === "Tab") { e.preventDefault(); setNeedsYou(v => !v); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setSel(s => Math.min(s + 1, hits.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel(s => Math.max(s - 1, 0)); }
     else if (e.key === "Enter" && hits[sel]) { e.preventDefault(); pick(hits[sel]); }
@@ -129,12 +163,16 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
               : `Search ${scope.project} — text, #id, @assignee`}
             className="w-full bg-transparent text-[13.5px] outline-none placeholder:text-[var(--color-tr-muted)]/60"
           />
+          <button type="button" aria-pressed={needsYou} tabIndex={-1} title="Only what needs you (Tab)" onClick={() => { setNeedsYou(v => !v); inputRef.current?.focus(); }}
+            className="shrink-0 rounded-md border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--v2-accent)]">
+            <Chip tone={needsYou ? "warn" : "neutral"}>Needs you</Chip>
+          </button>
           <kbd className="tr-mono shrink-0 rounded border border-[var(--color-tr-edge)] px-1.5 py-0.5 text-[10px] text-[var(--color-tr-muted)]">esc</kbd>
         </div>
-        <div className="max-h-[46vh] overflow-y-auto py-1.5">
+        <div role="listbox" aria-label="Results" className="max-h-[46vh] overflow-y-auto py-1.5">
           {hits.length === 0 && !loading && (
             <div className="px-4 py-3 text-[12.5px] text-[var(--color-tr-muted)]">
-              {query.trim() ? "Nothing matches." : "Type to search."}
+              {needsYou ? "Nothing needs you." : query.trim() ? "Nothing matches." : "Type to search."}
             </div>
           )}
           {loading && hits.length === 0 && (
@@ -143,9 +181,11 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
           {hits.map((h, i) => (
             <button
               key={hitKey(h)}
+              role="option"
+              aria-selected={i === sel}
               onClick={() => pick(h)}
               onMouseEnter={() => setSel(i)}
-              className={`flex w-full items-center gap-2.5 px-4 py-2 text-left text-[12.5px] ${i === sel ? "bg-white/[0.06]" : ""}`}>
+              className={`flex w-full items-center gap-2.5 px-4 py-2 text-left text-[12.5px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--v2-accent)] ${i === sel ? "bg-white/[0.06]" : ""}`}>
               {renderHit(h, scope)}
             </button>
           ))}
@@ -155,7 +195,9 @@ export function Palette({ scope, projects, searchProjects, onClose, onJumpProjec
   );
 }
 
-function hitKey(h: PaletteHit): string {
+function hitKey(h: Row): string {
+  if (h.kind === "jump-project") return `jp:${h.project}`;
+  if (h.kind === "jump-seat") return `js:${h.project}:${h.seat}`;
   if (h.kind === "project") return `p:${h.project}`;
   if (h.kind === "card") return `c:${h.project}:${h.card.id}`;
   if (h.kind === "message") return `m:${h.project}:${h.event.id ?? h.event.ts}`;
@@ -163,7 +205,27 @@ function hitKey(h: PaletteHit): string {
   return `f:${h.project}:${h.path}`;
 }
 
-function renderHit(h: PaletteHit, scope: PaletteScope) {
+function Dot({ color }: { color: string }) {
+  return <span aria-hidden className="inline-block size-2 shrink-0 rounded-full" style={{ background: color }} />;
+}
+
+function renderHit(h: Row, scope: PaletteScope) {
+  if (h.kind === "jump-project") return (
+    <>
+      <Dot color={h.live ? "var(--v2-ok)" : "var(--v2-faint)"} />
+      <span className="min-w-0 truncate">{h.project}</span>
+      <span className="min-w-0 flex-1 truncate text-[var(--v2-muted)]">{h.open ? (h.live ? "orchestrator live" : "open") : "not open, opens it"}</span>
+      {h.decisions > 0 && <Chip tone="warn">{h.decisions} {h.decisions === 1 ? "decision" : "decisions"}</Chip>}
+    </>
+  );
+  if (h.kind === "jump-seat") return (
+    <>
+      <Dot color={SEAT_TONE[h.presence]} />
+      <span className="min-w-0 truncate">{h.seat} in {h.project}</span>
+      <span className="min-w-0 flex-1 truncate text-[var(--v2-muted)]">seat</span>
+      <span className="shrink-0 text-[var(--v2-muted)]">{h.words}</span>
+    </>
+  );
   if (h.kind === "project") return (
     <>
       <span className="tr-chip shrink-0">project</span>

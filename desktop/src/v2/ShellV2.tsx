@@ -197,8 +197,10 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       {palette && (
         <Palette scope={palette} projects={data.projects}
           searchProjects={palette.kind === "project" ? [palette.project] : data.projects}
+          client={data.client} openProjects={[...new Set([data.active, ...data.live].filter(Boolean))]} live={data.live}
           onClose={() => setPalette(null)}
           onJumpProject={p => { setPalette(null); onNavigate(landing, p); }}
+          onJumpSeat={p => { setPalette(null); onNavigate("workspace", p); }}
           onOpenCard={(p, id) => { setPalette(null); openBoardCard(p, id); onNavigate("board", p); }} />
       )}
       {onboarding.show && (
