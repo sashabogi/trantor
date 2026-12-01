@@ -291,7 +291,8 @@ try {
   if (process.platform === "darwin") {
     // On a Mac the probe reads a real binary: only check the row exists, and never run --fix here,
     // which would re-sign whatever herdr is on PATH during a test run.
-    assert.ok(signingRow, `on macOS doctor reports a herdr signing row: ${JSON.stringify(report.sections)}`);
+    // A Mac may have no herdr on doctor's PATH (a CI runner), so the row is optional; when present it names a state.
+    if (signingRow) assert.match(signingRow.message, /herdr signing|Developer-ID|ad-hoc|unsigned|unknown/i, `signing row is readable: ${signingRow.message}`);
   } else {
     assert.ok(!signingRow || signingRow.message.includes("skipped (not macOS)"), `on this platform the signing row says skipped: ${JSON.stringify(signingRow)}`);
     // --fix changes nothing where the probe skips, and must not corrupt the report
