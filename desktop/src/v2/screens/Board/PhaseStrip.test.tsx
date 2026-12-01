@@ -6,7 +6,7 @@ import type { ProjectPhase } from "../../../shared/api/client";
 import { phaseProgress } from "./phase";
 import { PhaseStrip } from "./PhaseStrip";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const phase = (key: string, statuses: string[], goal = ""): ProjectPhase =>
   ({ key, goal, crew: statuses.map((status, id) => ({ id, title: `Card ${id}`, status })), orchestrators: [] });
 let host: HTMLDivElement;

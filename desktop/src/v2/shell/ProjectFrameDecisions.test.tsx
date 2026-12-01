@@ -8,7 +8,7 @@ import { ProjectFrame } from "./ProjectFrame";
 import { takeInboxProject } from "./inboxIntent";
 import type { CiStatus } from "./ciStatus";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let host: HTMLDivElement;
 let root: Root;
 let ci: CiStatus;

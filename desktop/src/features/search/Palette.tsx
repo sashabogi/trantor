@@ -22,9 +22,29 @@ type FileSearchProject = { project: string; paths: string[] };
 
 type Row = JumpHit | PaletteHit;
 
+/** The palette's data seams; tests pass doubles for the ones they care about. */
+export type PaletteDeps = {
+  loadProject: (project: string) => Promise<{ cards: Card[]; events: HubEvent[] }>;
+  searchFiles: (project: string, query: string) => Promise<string[]>;
+  usePeers: typeof usePeers;
+  useOwnMachineId: typeof useOwnMachineId;
+  useDecisionsFor: typeof useDecisionsFor;
+};
+
+async function loadProject(project: string) {
+  const client = new HubClient(await hubForProject(project));
+  const [cards, events] = await Promise.all([
+    loadTasks(client, project),
+    client.events({ project, limit: 500 }).then(r => r.events ?? []),
+  ]);
+  return { cards, events };
+}
+
+const DEFAULT_DEPS: PaletteDeps = { loadProject, searchFiles, usePeers, useOwnMachineId, useDecisionsFor };
+
 const SEAT_TONE = { working: "var(--v2-accent)", "needs-you": "var(--v2-warn)", ready: "var(--v2-ok)", offline: "var(--v2-faint)" } as const;
 
-export function Palette({ scope, projects, searchProjects, client, openProjects, live, onClose, onJumpProject, onJumpSeat, onOpenCard }: {
+export function Palette({ scope, projects, searchProjects, client, openProjects, live, onClose, onJumpProject, onJumpSeat, onOpenCard, deps }: {
   scope: PaletteScope;
   /** every known project (global result rows) */
   projects: string[];
@@ -41,7 +61,9 @@ export function Palette({ scope, projects, searchProjects, client, openProjects,
   /** a seat result: the project's Workspace (there is no seat-selection API yet) */
   onJumpSeat: (project: string, seat: string) => void;
   onOpenCard: (project: string, id: number) => void;
+  deps?: Partial<PaletteDeps>;
 }) {
+  const d: PaletteDeps = { ...DEFAULT_DEPS, ...deps };
   const [query, setQuery] = useState("");
   const [cards, setCards] = useState<Record<string, Card[]>>({});
   const [messages, setMessages] = useState<Record<string, HubEvent[]>>({});
@@ -67,13 +89,7 @@ export function Palette({ scope, projects, searchProjects, client, openProjects,
     void (async () => {
       const loaded = await Promise.all(targetProjects.map(async p => {
         try {
-          const hub = await hubForProject(p);
-          const client = new HubClient(hub);
-          const [taskRows, eventRows] = await Promise.all([
-            loadTasks(client, p),
-            client.events({ project: p, limit: 500 }).then(r => r.events ?? []),
-          ]);
-          return { project: p, cards: taskRows, events: eventRows };
+          return { project: p, ...await d.loadProject(p) };
         } catch {
           const empty: LoadedProject = { project: p, cards: [], events: [] };
           return empty;
@@ -98,7 +114,7 @@ export function Palette({ scope, projects, searchProjects, client, openProjects,
     }
     void (async () => {
       const loaded = await Promise.all(targetProjects.map(async p => {
-        try { return { project: p, paths: await searchFiles(p, q) }; }
+        try { return { project: p, paths: await d.searchFiles(p, q) }; }
         catch {
           const empty: FileSearchProject = { project: p, paths: [] };
           return empty;
@@ -109,9 +125,9 @@ export function Palette({ scope, projects, searchProjects, client, openProjects,
     return () => { alive = false; };
   }, [query, targetProjectKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const decisionsFor = useDecisionsFor(client);
-  const { peers } = usePeers(client);
-  const machineId = useOwnMachineId();
+  const decisionsFor = d.useDecisionsFor(client);
+  const { peers } = d.usePeers(client);
+  const machineId = d.useOwnMachineId();
   const seats = useMemo<JumpSeat[]>(() => projects.flatMap(p =>
     seatViews(paneTargets(seatPeers(peers ?? [], p, machineId), null, undefined, p), [])
       .map(v => ({ project: p, name: v.label, presence: v.presence, words: v.words }))), [projects, peers, machineId]);

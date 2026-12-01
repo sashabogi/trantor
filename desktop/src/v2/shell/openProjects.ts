@@ -5,14 +5,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export const OPEN_KEY = "trantor.v2.rail.open";
 
+/** Decodes the stored JSON into the ordered names; a non-array is no stored order. */
+function decodeOpen(raw: string): string[] | null {
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return null;
+  const names: string[] = parsed.filter(p => p !== "" && String(p) === p);
+  return [...new Set(names)];
+}
+
 /** The stored order, or null when nothing (valid) is stored yet: first run seeds it. */
 export function readOpen(): string[] | null {
   try {
     const raw = localStorage.getItem(OPEN_KEY);
-    if (raw === null) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    return [...new Set(parsed.filter((p): p is string => typeof p === "string" && p.length > 0))];
+    return raw === null ? null : decodeOpen(raw);
   } catch { return null; }
 }
 
@@ -34,11 +39,8 @@ export function nextAfterClose(open: string[], closing: string): string | undefi
 }
 
 /**
- * The ordered open set. `active` is the project on screen; `viewing` is true while a project lens
- * shows it, which is what opening a project means, so navigating to one not yet open appends it.
- * With nothing stored, the set seeds from the live orchestrators plus the active project, and keeps
- * taking in live projects for this session until the operator first closes one, because the live
- * snapshot lands a poll after the saved active project does.
+ * The ordered open set; `viewing` appends `active` when not yet open. With nothing stored it seeds
+ * from live orchestrators plus `active` until the first close (the live snapshot lands late).
  */
 export function useOpenProjects(active: string, viewing: boolean, live: string[]) {
   const [open, setOpen] = useState<string[]>(() => readOpen() ?? []);
@@ -76,9 +78,8 @@ export type RailMarkKind = "decisions" | "failed" | "working" | "done" | "idle" 
 export type RailMark = { kind: RailMarkKind; count?: number };
 
 /**
- * What the rail knows about one project. `live` is a registered orchestrator (live_orchestrators).
- * `working`, `failed` and `doneUnseen` are optional: no per-project source feeds them today, and
- * a live project with no `working` signal reads as "live" (running) rather than a guessed state.
+ * What the rail knows about one project; `live` is a registered orchestrator. `working`, `failed`
+ * and `doneUnseen` are optional, as no per-project source feeds them yet: no `working` reads "live".
  */
 export type RailSignals = { decisions: number; live: boolean; working?: boolean; failed?: boolean; doneUnseen?: boolean };
 

@@ -6,7 +6,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HealthLine, releaseLabel } from "./HealthLine";
 import { ciFailed, ciPollDelay, type CiStatus } from "../../shell/ciStatus";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let host: HTMLDivElement;
 let root: Root;
 let calls: { command: string; args: unknown }[];

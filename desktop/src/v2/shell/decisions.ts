@@ -8,7 +8,7 @@ import { useInboxData } from "../screens/Inbox/useInboxData";
 import { isStale, makeInboxItems, type InboxItem } from "../screens/Inbox/model";
 
 /** Decisions per project name; items with no project are left out of every project's count. */
-export function decisionsByProject(items: InboxItem[]): Record<string, number> {
+export function decisionsByProject(items: InboxItem[]) {
   const counts: Record<string, number> = {};
   for (const item of items) {
     if (isStale(item) || !item.project) continue;

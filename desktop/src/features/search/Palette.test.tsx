@@ -4,21 +4,21 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubClient, Peer } from "../../shared/api/client";
-import { Palette } from "./Palette";
+import { Palette, type PaletteDeps } from "./Palette";
 import { jumpHits } from "./jump";
-
-vi.mock("../../shared/api/client", async importActual => ({ ...(await importActual<object>()), hubForProject: vi.fn(async () => "http://hub"), HubClient: class { events = async () => ({ events: [] }); } }));
-vi.mock("../../shared/tasks", () => ({ loadTasks: vi.fn(async () => []) }));
-vi.mock("../code/fileApi", () => ({ searchFiles: vi.fn(async () => []) }));
-vi.mock("../../v2/ui/useMachineId", () => ({ useOwnMachineId: () => "mac-1" }));
 
 const peers: Peer[] = [
   { session: "codex-8:crebral-scribe", project: "crebral-scribe", status: "blocked: asking", online: true, kind: "agent" },
   { session: "kimi-2:trantor", project: "trantor", status: "working", online: true, kind: "agent" },
 ];
-vi.mock("../../shared/presence", () => ({ usePeers: () => ({ peers, error: null }) }));
-const decisions: Record<string, number> = { "crebral-scribe": 2 };
-vi.mock("../../v2/shell/decisionsAdapter", () => ({ useDecisionsFor: () => (p: string) => decisions[p] ?? 0 }));
+const decisions = new Map([["crebral-scribe", 2]]);
+const deps: Partial<PaletteDeps> = {
+  loadProject: async () => ({ cards: [], events: [] }),
+  searchFiles: async () => [],
+  usePeers: () => ({ peers, error: null }),
+  useOwnMachineId: () => "mac-1",
+  useDecisionsFor: () => (p: string) => decisions.get(p) ?? 0,
+};
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -41,7 +41,8 @@ const rows = () => [...document.querySelectorAll('[role="option"]')].map(o => o.
 async function mount() {
   act(() => root.render(
     <Palette scope={{ kind: "global" }} projects={["trantor", "crebral-scribe", "crebral-health"]} searchProjects={[]}
-      client={{} as HubClient} openProjects={["trantor"]} live={["trantor"]}
+      // SAFETY: the injected hooks never read the client, so the empty stand-in is never touched.
+      client={{} as HubClient} deps={deps} openProjects={["trantor"]} live={["trantor"]}
       onClose={onClose} onJumpProject={onJumpProject} onJumpSeat={onJumpSeat} onOpenCard={onOpenCard} />,
   ));
   await flush();

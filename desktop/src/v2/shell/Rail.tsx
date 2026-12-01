@@ -1,8 +1,7 @@
 // The left rail from the Workspace artboard: fleet screens, open projects, settings (#v2-F).
-// #14581: collapsing is the #14512 panel-toggle — same primitive and glyph family as the top-right
-// cluster, shaded = open — not a text row at the bottom. #14589 (artboard 29): it sits at the
-// rail's top right; Dashboard and Inbox stay above one "Open projects" list in the operator's own
-// order, and the less frequent fleet screens move below it.
+// #14581: collapsing is the #14512 panel-toggle, shaded = open, at the rail's top right (#14589).
+// Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
+// frequent fleet screens move below it.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, Settings, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
