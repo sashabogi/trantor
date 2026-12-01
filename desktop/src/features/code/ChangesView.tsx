@@ -5,12 +5,7 @@
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor";
 import "./monacoSetup";
-
-const fontOptions = {
-  fontFamily: '"SF Mono", ui-monospace, Menlo, monospace',
-  fontSize: 12,
-  lineHeight: 19,
-} as const;
+import { V2_MONACO_THEME, v2MonacoFontOptions } from "./monacoTheme";
 
 export function UnifiedDiffView({ value }: { value: string }) {
   const host = useRef<HTMLDivElement | null>(null);
@@ -20,10 +15,10 @@ export function UnifiedDiffView({ value }: { value: string }) {
     const model = monaco.editor.createModel(value, "diff");
     const ed = monaco.editor.create(host.current, {
       model,
-      theme: "trantor-calm",
+      theme: V2_MONACO_THEME,
       readOnly: true,
       automaticLayout: true,
-      ...fontOptions,
+      ...v2MonacoFontOptions(),
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       stickyScroll: { enabled: false },

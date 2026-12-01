@@ -8,12 +8,7 @@ import { monacoLanguageFor } from "./editorLanguage";
 import { storedDraft } from "./documents";
 import "./monacoSetup";
 import { registerGhostTextProvider, isGhostTextEnabled, toggleGhostText } from "./ghostText";
-
-const fontOptions = {
-  fontFamily: '"SF Mono", ui-monospace, Menlo, monospace',
-  fontSize: 12,
-  lineHeight: 19,
-} as const;
+import { V2_MONACO_THEME, v2MonacoFontOptions } from "./monacoTheme";
 
 export function CodeView({ value, path, editable, onChange, onSave, onReady, project, seat, showGhostToggle = true }: {
   value: string;
@@ -56,10 +51,10 @@ export function CodeView({ value, path, editable, onChange, onSave, onReady, pro
     const model = monaco.editor.createModel(initialText, lang);
     const ed = monaco.editor.create(host.current, {
       model,
-      theme: "trantor-calm",
+      theme: V2_MONACO_THEME,
       readOnly: !editable,
       automaticLayout: true,
-      ...fontOptions,
+      ...v2MonacoFontOptions(),
       minimap: { enabled: true },
       scrollBeyondLastLine: false,
       stickyScroll: { enabled: false },
