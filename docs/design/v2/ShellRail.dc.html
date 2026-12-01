@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shell: projects in the rail</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.sr button{font-family:inherit;cursor:pointer}
+.sr button:focus-visible{outline:1px solid #8AA8FF;outline-offset:2px}
+.sr .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.sr .sec{font-size:11px;font-weight:600;letter-spacing:.06em;color:#9AA0A8}
+.sr .lbl{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#8A9099}
+.sr ul.why{margin:0;padding-left:18px;color:#C4C8CE;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:10px}
+.sr ul.why b{color:#E7E9EC}
+.sr .win{border:1px solid #2A2E36;border-radius:12px;background:#121317;overflow:hidden}
+.sr .tbar{height:44px;display:flex;align-items:center;gap:10px;padding:0 10px 0 12px;background:#0B0C0F;border-bottom:1px solid #1E2126}
+.sr .dot3{display:flex;gap:7px;margin-right:8px}
+.sr .dot3 span{width:11px;height:11px;border-radius:50%}
+.sr .pmenu{display:flex;align-items:center;gap:7px;height:28px;padding:0 8px;border:1px solid #22252B;border-radius:7px;background:#16181C;font-size:12.5px;color:#E7E9EC;max-width:160px}
+.sr .seg{display:flex;padding:2px;border:1px solid #22252B;border-radius:8px;background:#16181C;font-size:12px}
+.sr .seg span{padding:4px 10px;border-radius:6px;color:#9AA0A8}
+.sr .seg span.on{background:#2A2E36;color:#E7E9EC}
+.sr .search{height:28px;flex:1 1 260px;max-width:340px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid #22252B;border-radius:7px;background:#16181C;color:#7C828B;font-size:12px}
+.sr .ib{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:7px;border:0;background:transparent;color:#A9AFB7;font-size:13px;position:relative}
+.sr .ib.on{background:#1C1F25;color:#E7E9EC}
+.sr .rail{width:224px;border-right:1px solid #1E2126;background:#0F1013;display:flex;flex-direction:column}
+.sr .nav{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:7px;color:#B5BBC3;font-size:12.5px}
+.sr .proj{display:flex;align-items:center;gap:9px;height:36px;padding:0 8px 0 10px;border-radius:7px;color:#C9CED5;font-size:12.5px}
+.sr .proj.on{background:#1C1F25;color:#F2F4F6}
+.sr .tile{width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:700;color:#0E0F12;flex-shrink:0;position:relative}
+.sr .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr .st{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.sr .badge{min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#E8B45A;color:#1A1408;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.sr .lens{display:flex;align-items:center;gap:4px;height:44px;padding:0 12px;background:#141519;border-bottom:1px solid #26292F}
+.sr .lens span.t{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:7px;font-size:13px;color:#B5BBC3}
+.sr .lens span.t.on{background:#24272E;color:#F4F6F8;font-weight:600;box-shadow:inset 0 -2px 0 #8AA8FF}
+.sr .decide{display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:7px;border:1px solid #5A4A2A;background:rgba(232,180,90,.1);color:#EBC680;font-size:12px;font-weight:600}
+.sr .ph{border:1px dashed #2A2E36;border-radius:8px;color:#6B717A;font-size:11.5px;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px}
+</style>
+</helmet>
+<div class="sr" style="width:1440px;background:#0E0F12;color:#E7E9EC;font-family:Inter,system-ui,sans-serif;font-size:13px;padding:40px 48px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:44px;">
+
+  <div style="max-width:1100px;">
+    <div class="sec">PROPOSAL · CARD #14585 · SHELL, ROUND 2 · REPLACES ARTBOARD 28 · NOTHING HERE IS BUILT YET</div>
+    <h1 style="margin:10px 0 8px;font-size:28px;font-weight:600;letter-spacing:-.01em;">Open projects live in the rail, the title bar holds the controls, and the work starts right under the tabs.</h1>
+    <p style="margin:0;color:#C4C8CE;font-size:14px;line-height:1.55;">Built from codex-8's audit of the shell and a survey of fourteen apps that juggle many projects (Zed, JetBrains Air, Orca, Conductor, herdr, Warp, Slack, Discord and others). None of them puts eight named projects in the title bar; the ones that run agents keep projects in a vertical list and roll each project's state up to its row. Shown here at the app's default 1280 × 820 with eight projects open.</p>
+  </div>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">A · THE WINDOW AT 1280 × 820, EIGHT PROJECTS OPEN</div>
+    <div style="display:grid;grid-template-columns:1280px;gap:0;">
+      <div class="win" style="width:1280px;height:820px;display:flex;flex-direction:column;">
+        <div class="tbar">
+          <span class="dot3" aria-hidden="true"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></span>
+          <button type="button" class="pmenu"><span class="tile" style="width:18px;height:18px;background:#8AA8FF;font-size:8px;">TR</span><span class="name">trantor</span><span style="color:#7C828B;">⌄</span></button>
+          <span class="seg"><span class="on">Orchestrator</span><span>Mixed</span><span>Developer</span></span>
+          <span class="search">⌕ Search or jump to a project, seat, card <span class="mono" style="margin-left:auto;font-size:10.5px;">⌘K</span></span>
+          <span style="flex:1"></span>
+          <button type="button" class="ib on" aria-label="Source control panel">▐</button>
+          <button type="button" class="ib" aria-label="Bottom panel">▁</button>
+          <button type="button" class="ib on" aria-label="Chat panel">▌</button>
+          <span style="width:1px;height:18px;background:#2A2E36;margin:0 2px;"></span>
+          <button type="button" class="ib" aria-label="Notifications, 3 waiting">🔔︎<span style="position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#E8B45A;"></span></button>
+          <button type="button" class="ib" aria-label="Settings">⚙︎</button>
+          <button type="button" class="ib" aria-label="Account" style="border-radius:50%;background:#2A3350;color:#8AA8FF;font-size:11px;font-weight:600;">SA</button>
+        </div>
+        <div style="flex:1;display:flex;min-height:0;">
+          <div class="rail">
+            <div style="display:flex;align-items:center;justify-content:flex-end;height:34px;padding:0 6px;">
+              <button type="button" class="ib" aria-label="Collapse the sidebar" title="Collapse the sidebar" style="width:26px;height:26px;">⇤</button>
+            </div>
+            <div style="padding:0 8px;display:flex;flex-direction:column;gap:2px;">
+              <span class="nav">▦ Dashboard</span>
+              <span class="nav">✉ Inbox <span class="badge" style="margin-left:auto;">3</span></span>
+            </div>
+            <div style="display:flex;align-items:center;padding:14px 12px 6px;"><span class="lbl" style="flex:1;">Open projects</span><button type="button" class="ib" aria-label="Open a project" style="width:22px;height:22px;">+</button></div>
+            <div style="padding:0 8px;display:flex;flex-direction:column;gap:2px;flex:1;overflow:hidden;">
+              <span class="proj on"><span class="tile" style="background:#8AA8FF;">TR</span><span class="name">trantor</span><span class="st" style="background:#5FD08A;" title="Working"></span></span>
+              <span class="proj"><span class="tile" style="background:#E8B45A;">IB</span><span class="name">ibkr</span><span class="badge" title="2 decisions">2</span></span>
+              <span class="proj"><span class="tile" style="background:#B79CFF;">CC</span><span class="name">crebral-cortex</span><span class="st" style="background:#F07B7B;" title="Turn failed"></span></span>
+              <span class="proj"><span class="tile" style="background:#7FD1C7;">CS</span><span class="name">crebral-scribe</span><span class="st" style="background:#5FD08A;" title="Working"></span></span>
+              <span class="proj"><span class="tile" style="background:#F2A7C3;">BF</span><span class="name">bogojevic-family-geniology-tree</span><span class="st" style="background:transparent;border:2px solid #8AA8FF;width:8px;height:8px;box-sizing:border-box;" title="Done, not seen"></span></span>
+              <span class="proj"><span class="tile" style="background:#9FD38A;">QR</span><span class="name">qbot-research</span><span class="badge" title="1 decision">1</span></span>
+              <span class="proj"><span class="tile" style="background:#C9B48A;">RO</span><span class="name">rock-os</span><span class="st" style="background:#5A606A;" title="Idle"></span></span>
+              <span class="proj"><span class="tile" style="background:#8AB6E8;">DM</span><span class="name">delete-me</span><span class="st" style="background:transparent;border:1.5px solid #5A606A;width:8px;height:8px;box-sizing:border-box;" title="Stopped"></span></span>
+              <span style="padding:6px 10px;color:#7C828B;font-size:12px;">All projects…</span>
+            </div>
+            <div style="padding:8px;border-top:1px solid #1E2126;display:flex;flex-direction:column;gap:2px;">
+              <span class="nav">☰ Messages</span><span class="nav">◎ Agents</span><span class="nav">◔ Usage and costs</span><span class="nav">⊞ Extensions</span>
+            </div>
+          </div>
+          <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+            <div class="lens">
+              <span class="t on">▦ Workspace</span><span class="t">‹› Code</span><span class="t">⑂ Graph</span><span class="t">▤ Board</span><span class="t">≋ Feed</span><span class="t">⇄ Bus</span>
+              <span style="flex:1"></span>
+              <span style="color:#7C828B;font-size:11.5px;">no decisions in trantor</span>
+            </div>
+            <div style="flex:1;display:grid;grid-template-columns:230px minmax(0,1fr) 300px;gap:8px;padding:8px;min-height:0;">
+              <div class="ph">source control<br>(branch, CI and release now live here)</div>
+              <div style="display:flex;flex-direction:column;gap:8px;min-height:0;">
+                <div class="ph" style="height:86px;">animated seat strip: the one place seats appear</div>
+                <div class="ph" style="flex:1;">orchestrator terminal / changes / browser</div>
+              </div>
+              <div class="ph">chat with the orchestrator<br>(working line and queued messages, 2.1.41)</div>
+            </div>
+          </div>
+        </div>
+        <div style="height:26px;border-top:1px solid #1E2126;background:#0B0C0F;display:flex;align-items:center;padding:0 12px;color:#7C828B;font-size:11px;">provider capacity · hub connected</div>
+      </div>
+    </div>
+    <ul class="why">
+      <li><b>One title row.</b> The current project as a short menu, then the mode switch and search; panel toggles, notifications, settings and account on the right. However many projects are open, nothing up here moves.</li>
+      <li><b>Open projects, in your order.</b> The projects you opened stay where you put them; state never reorders them. Hover shows × to close (the orchestrator keeps running); right-click has Close, Close others, Reveal in Finder. Long names truncate with the full name on hover.</li>
+      <li><b>One mark per row, the most urgent wins:</b> a count badge when something needs you, else red for a failed turn, green for working, a ring for done-but-not-seen, gray for idle, an empty ring for stopped.</li>
+      <li><b>No header band.</b> The lens tabs sit right under the title bar and the work starts under them. When the current project has decisions, the quiet note becomes a "2 decisions" button (section C).</li>
+      <li><b>Readable tabs.</b> Inactive lenses at body-text contrast, the active one filled, bold and underlined in the accent.</li>
+    </ul>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">B · COLLAPSED RAIL AND THE STATE MARKS</div>
+    <div style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:40px;align-items:start;">
+      <div class="win" style="width:58px;background:#0F1013;padding:6px 0 10px;display:flex;flex-direction:column;align-items:center;gap:8px;">
+        <button type="button" class="ib" aria-label="Expand the sidebar" title="Expand the sidebar" style="width:26px;height:26px;">⇥</button>
+        <span style="color:#A9AFB7;">▦</span><span style="color:#A9AFB7;position:relative;">✉<span class="badge" style="position:absolute;top:-8px;right:-14px;transform:scale(.8);">3</span></span>
+        <span style="width:24px;height:1px;background:#2A2E36;margin:4px 0;"></span>
+        <span class="tile" style="background:#8AA8FF;box-shadow:0 0 0 2px #0F1013,0 0 0 3.5px #E7E9EC;">TR<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#5FD08A;border:2px solid #0F1013;width:10px;height:10px;"></span></span>
+        <span class="tile" style="background:#E8B45A;">IB<span class="badge" style="position:absolute;right:-9px;top:-7px;transform:scale(.75);">2</span></span>
+        <span class="tile" style="background:#B79CFF;">CC<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#F07B7B;border:2px solid #0F1013;width:10px;height:10px;"></span></span>
+        <span class="tile" style="background:#7FD1C7;">CS<span class="st" style="position:absolute;right:-3px;bottom:-3px;background:#5FD08A;border:2px solid #0F1013;width:10px;height:10px;"></span></span>
+        <span class="tile" style="background:#F2A7C3;">BF</span>
+        <span class="tile" style="background:#9FD38A;">QR<span class="badge" style="position:absolute;right:-9px;top:-7px;transform:scale(.75);">1</span></span>
+        <span class="tile" style="background:#C9B48A;opacity:.6;">RO</span>
+        <span class="tile" style="background:#8AB6E8;opacity:.6;">DM</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="badge">2</span><span><b>Needs you</b><br><span style="color:#9AA0A8;font-size:12px;">questions, approvals, held edits</span></span></div>
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="st" style="background:#F07B7B;"></span><span><b>Failed</b><br><span style="color:#9AA0A8;font-size:12px;">a turn or seat errored</span></span></div>
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="st" style="background:#5FD08A;"></span><span><b>Working</b><br><span style="color:#9AA0A8;font-size:12px;">orchestrator or a seat mid-turn</span></span></div>
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="st" style="background:transparent;border:2px solid #8AA8FF;box-sizing:border-box;"></span><span><b>Done, not seen</b><br><span style="color:#9AA0A8;font-size:12px;">finished since you last looked</span></span></div>
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="st" style="background:#5A606A;"></span><span><b>Idle</b><br><span style="color:#9AA0A8;font-size:12px;">orchestrator up, nothing running</span></span></div>
+          <div class="win" style="padding:10px 12px;display:flex;align-items:center;gap:10px;"><span class="st" style="background:transparent;border:1.5px solid #5A606A;box-sizing:border-box;"></span><span><b>Stopped</b><br><span style="color:#9AA0A8;font-size:12px;">no orchestrator; Start is in its menu</span></span></div>
+        </div>
+        <ul class="why">
+          <li><b>Same order, same marks, icon size.</b> Collapsed keeps every open project with its badge or dot, like Slack's workspace rail; the full name and state show on hover and keyboard focus.</li>
+          <li><b>Toggle on the rail's top right</b>, pointing the way it will move, in the panel-toggle glyph family.</li>
+          <li><b>Precedence is fixed:</b> needs you over failed over working over done-not-seen over idle over stopped. "Done, not seen" clears when you open the project.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">C · WHEN THE CURRENT PROJECT NEEDS YOU, AND ⌘K FOR WHEN EIGHT IS NOT ENOUGH</div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 520px;gap:24px;align-items:start;">
+      <div class="win">
+        <div class="lens">
+          <span class="t on">▦ Workspace</span><span class="t">‹› Code</span><span class="t">⑂ Graph</span><span class="t">▤ Board</span><span class="t">≋ Feed</span><span class="t">⇄ Bus</span>
+          <span style="flex:1"></span>
+          <button type="button" class="decide">● 2 decisions in ibkr <span style="font-weight:500;color:#C9A866;">Review</span></button>
+        </div>
+        <ul class="why" style="padding:14px 14px 14px 30px;">
+          <li><b>Only when there is something.</b> The button shows the current project's own questions, approvals and held edits, and opens Inbox filtered to them. At zero it is a quiet line, never a "0 needs you" tile.</li>
+          <li><b>One count, one source.</b> The rail badge, this button and the bell read the same per-project numbers, so they never disagree (today the rail and bell count the whole hub while the band counts one project).</li>
+        </ul>
+      </div>
+      <div class="win" style="box-shadow:0 18px 40px rgba(0,0,0,.45);">
+        <div style="padding:12px 14px;border-bottom:1px solid #22252B;display:flex;align-items:center;gap:10px;">
+          <span style="color:#7C828B;">⌕</span><span style="flex:1;color:#E7E9EC;">cre</span>
+          <span class="badge" style="background:#24272E;color:#C9CED5;">Needs you</span><span style="color:#7C828B;font-size:11px;">⇥ filter</span>
+        </div>
+        <div style="padding:6px;display:flex;flex-direction:column;gap:2px;">
+          <span class="proj on"><span class="tile" style="background:#B79CFF;">CC</span><span class="name">crebral-cortex <span style="color:#9AA0A8;">· project</span></span><span class="st" style="background:#F07B7B;"></span></span>
+          <span class="proj"><span class="tile" style="background:#7FD1C7;">CS</span><span class="name">crebral-scribe <span style="color:#9AA0A8;">· project</span></span><span class="st" style="background:#5FD08A;"></span></span>
+          <span class="proj"><span class="tile" style="background:#5A606A;">CH</span><span class="name">crebral-health <span style="color:#9AA0A8;">· not open, opens it</span></span></span>
+          <span class="proj"><span class="tile" style="background:#7FD1C7;width:22px;">c8</span><span class="name">codex-8 in crebral-scribe <span style="color:#9AA0A8;">· seat</span></span></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:16px;">
+    <div class="sec">D · WHERE EVERYTHING FROM THE OLD HEADER BAND GOES</div>
+    <div class="win" style="padding:4px 0;">
+      <div style="display:grid;grid-template-columns:260px minmax(0,1fr);font-size:13px;">
+        <div style="padding:10px 16px;color:#9AA0A8;border-bottom:1px solid #1E2126;">Project name and seat count</div><div style="padding:10px 16px;border-bottom:1px solid #1E2126;">The rail row and the title-bar project menu; seats in the seat strip</div>
+        <div style="padding:10px 16px;color:#9AA0A8;border-bottom:1px solid #1E2126;">Phase goal ring</div><div style="padding:10px 16px;border-bottom:1px solid #1E2126;">Board, at the top of its own planning area</div>
+        <div style="padding:10px 16px;color:#9AA0A8;border-bottom:1px solid #1E2126;">Seat heartbeat lanes</div><div style="padding:10px 16px;border-bottom:1px solid #1E2126;">Gone from the chrome; the animated seat strip already shows each seat, and turn history stays in Usage</div>
+        <div style="padding:10px 16px;color:#9AA0A8;border-bottom:1px solid #1E2126;">Branch, unlanded, CI, release</div><div style="padding:10px 16px;border-bottom:1px solid #1E2126;">Source control's header, with a details popover and run link; a failed CI puts a red mark on the Code tab</div>
+        <div style="padding:10px 16px;color:#9AA0A8;">"0 needs you"</div><div style="padding:10px 16px;">The rail badge and the lens-row button, both hidden at zero</div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2280}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
