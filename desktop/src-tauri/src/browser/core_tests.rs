@@ -605,10 +605,11 @@ fn pop_out_and_put_back_flip_the_flag_and_remember_the_frame() {
     r.core.pop_out("p").expect("pop out");
     assert!(r.core.state("p").popped_out);
     assert_eq!(*lock(&r.fake.popout_frames), vec![None]);
-    // Rect changes while popped out must not move the window's page.
-    let n = r.fake.calls().len();
-    r.core.set_rect("p", R).expect("rect");
-    assert_eq!(r.fake.calls().len(), n);
+    // #14569: only layout calls matter; page events may record unrelated work concurrently.
+    let layout_calls = || r.fake.calls().into_iter().filter(|c| c.starts_with("rect ") || c.starts_with("zoom ")).collect::<Vec<_>>();
+    let before = layout_calls();
+    r.core.set_rect("p", Rect { w: 700.0, ..R }).expect("rect");
+    assert_eq!(layout_calls(), before, "a popped-out page must not follow the embedded rect");
     r.core.put_back("p", R).expect("put back");
     assert!(!r.core.state("p").popped_out);
     r.core.pop_out("p").expect("pop out again");
