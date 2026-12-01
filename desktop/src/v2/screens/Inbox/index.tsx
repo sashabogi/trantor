@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScreenProps } from "../../index";
 import { openMessagesWith } from "../../shell/messagesFocus";
+import { takeInboxProject } from "../../shell/inboxIntent";
 import { useTasks } from "../../../shared/tasks";
 import { hasSeen, markSeen, onSeenChange } from "../../../shared/seen";
 import { useInboxData } from "./useInboxData";
@@ -16,7 +17,7 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
   const cards = useTasks(client);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [filter, setFilter] = useState<InboxFilter>("needs");
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(() => takeInboxProject() ?? "");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<InboxSort>("ranked");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);

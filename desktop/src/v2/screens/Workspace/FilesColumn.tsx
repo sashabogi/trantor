@@ -8,6 +8,7 @@ import { Files } from "lucide-react";
 import type { SeatInfo } from "../Code/model";
 import { useScopeGit } from "../Code/useScopeGit";
 import { IconButton } from "../../ui/IconButton";
+import type { Navigate } from "../../routes";
 import { ScmSidebar } from "../../ui/ScmSidebar";
 import { Splitter } from "../../ui/Splitter";
 import { FILES_COLUMN, FILES_MIN_WIDTH, FILES_RAIL_WIDTH, maxFor, workspaceWidth, type useFilesColumn } from "./chatColumnState";
@@ -33,6 +34,7 @@ export type FilesColumnProps = {
   selectedPath?: string | null;
   /** #14344: a conflicted row's Resolve; the host opens the merge flow */
   onOpenConflict?: (path: string) => void;
+  onNavigate?: Navigate;
 };
 
 /** The open column: the shared sidebar with this scope's git state (#14512: the top bar's left toggle collapses it). */
@@ -42,7 +44,7 @@ function ScmColumn(p: FilesColumnProps) {
     <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
       onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
       onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
-      selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} />
+      selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate} />
   );
 }
 

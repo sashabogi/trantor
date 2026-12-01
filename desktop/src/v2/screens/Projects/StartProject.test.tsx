@@ -158,7 +158,7 @@ describe("Start a project in the 2.0 shell", () => {
     expect(dialog()).toBeNull();
     expect(q("header")?.textContent).toContain("fresh-one");
     expect(q("main")?.getAttribute("data-screen")).toBe("workspace");
-    expect(q("h1")?.textContent).toBe("fresh-one");
+    expect(q("main h1")).toBeNull();
     await click(q('button[title="Switch project"]'));
     expect(byText('[role="menu"] [role="menuitem"]', "fresh-one")).not.toBeNull();
     expect(calls.filter(c => c.cmd === "project_wake")).toHaveLength(1);

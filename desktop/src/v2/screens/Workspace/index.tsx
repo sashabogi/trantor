@@ -210,7 +210,7 @@ export function WorkspaceScreen({ client, project, onNavigate, wake, orchestrato
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
         scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
-        selectedPath={openedPath} onOpenConflict={openConflict} />}
+        selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate} />}
       <div {...pane} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-bg)]">
         {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
         {!browserFull && <SeatStrip previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={setSelKey} layout={layout} onLayout={pickLayout}

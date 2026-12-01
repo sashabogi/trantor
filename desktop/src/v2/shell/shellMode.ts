@@ -12,8 +12,6 @@ export type ModeConfig = {
   lenses: readonly LensScreen[];
   /** Where this mode remembers an expanded main rail; every mode starts on icons. */
   railKey: string;
-  /** The project header shrinks to the lens tabs row, so the editor gets the height. */
-  compactHeader: boolean;
   /** Push and discard may act on the operator's own checkout, not only seat worktrees. */
   ownCheckoutMutations: boolean;
   /** Why the mode cannot be picked yet; absent when it can. */
@@ -24,7 +22,6 @@ const ORCHESTRATOR: ModeConfig = {
   landing: "workspace",
   lenses: ["workspace", "code", "graph", "board", "feed", "bus"],
   railKey: "trantor.v2.rail.expanded",
-  compactHeader: false,
   ownCheckoutMutations: false,
 };
 
@@ -34,7 +31,6 @@ const DEVELOPER: ModeConfig = {
   landing: "code",
   lenses: ["code", "workspace", "graph", "board", "feed", "bus"],
   railKey: "trantor.v2.rail.expanded.developer",
-  compactHeader: true,
   ownCheckoutMutations: true,
 };
 

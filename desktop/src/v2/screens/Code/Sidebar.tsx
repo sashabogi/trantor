@@ -10,6 +10,7 @@ import { Avatar } from "../../ui/Avatar";
 import { ExplorerTree } from "../../ui/ExplorerTree";
 import { IconButton } from "../../ui/IconButton";
 import { PRESENCE_LABEL, seatLabel } from "../../ui/identity";
+import type { Navigate } from "../../routes";
 import { ScmSidebar } from "../../ui/ScmSidebar";
 import type { SideView } from "./IconBar";
 import type { SeatInfo } from "./model";
@@ -56,6 +57,7 @@ export type SidebarProps = {
   view: SideView; explorerKey?: number; client: HubClient; project: string; scope: string | null; seats: SeatInfo[]; state: ScopeState;
   selected: string | null; onOpenFile: OpenAt; onOpenChange: (path: string) => void; onOpenCommit: (sha: string) => void;
   onMutated: () => void; onOpenSource: () => void; onPickSeat: (seat: string | null) => void; onOpenConflict: (path: string) => void;
+  onNavigate?: Navigate;
 };
 
 function Body(p: SidebarProps) {
@@ -78,7 +80,7 @@ export function Sidebar(p: SidebarProps) {
         <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scope ?? "project checkout"} state={p.state} seats={p.seats}
           onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
           onPickScope={p.onPickSeat} hostPicksWorktree selectedPath={p.selected}
-          onMutated={p.onMutated} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onOpenConflict={p.onOpenConflict}
+          onMutated={p.onMutated} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}
           actions={<IconButton label="Open the full source control tab" title="Open the full tab" size={24} onClick={p.onOpenSource}><Maximize2 size={13} aria-hidden /></IconButton>} />
       </aside>
     );

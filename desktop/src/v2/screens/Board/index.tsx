@@ -9,6 +9,8 @@ import { CardFace, type NextStep } from "./CardFace";
 import { DependenciesView, SeatView } from "./BoardViews";
 import { Drawer } from "./Drawer";
 import { Lanes } from "./Lanes";
+import { PhaseStrip } from "./PhaseStrip";
+import { usePhases } from "./phase";
 import { ListView } from "./ListView";
 import { NewCardSheet } from "./NewCardSheet";
 import { buildBoard, countBy, isBusy, isFiltering, NO_FILTERS, seatGroups, type Filters } from "./model";
@@ -50,6 +52,7 @@ export function BoardScreen({ client, project, onNavigate }: ScreenProps) {
   const [newCard, setNewCard] = useState(false);
   const { cards, error, reload, created } = useBoardCards(client, project);
   const { peers } = usePeers(client);
+  const phases = usePhases(client, project);
   const presence = useMemo(() => presenceMap(peers), [peers]);
   const projectPeers = useMemo(() => (peers ?? []).filter(p => !p.project || p.project === project), [peers, project]);
   useEffect(() => { setOpen(null); setNewCard(false); setFilters(NO_FILTERS); }, [project]);
@@ -89,6 +92,7 @@ export function BoardScreen({ client, project, onNavigate }: ScreenProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <PhaseStrip data={phases} />
       <Toolbar view={view} onView={setView} filters={filters} onFilters={setFilters} seats={seatGroups(all, presence)} counts={counts} onNewCard={() => setNewCard(true)} />
       <div className="px-5 pb-2 text-v2-body text-[var(--v2-muted)]">
         {all.length === 0 ? "No cards on this board yet." : `${all.filter(c => c.status === "done").length} of ${all.length} done${filtering ? ` · showing ${model.shown}` : ""}`}

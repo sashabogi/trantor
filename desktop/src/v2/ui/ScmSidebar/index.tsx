@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { LockKeyhole, RefreshCw } from "lucide-react";
 import { Avatar } from "../Avatar";
 import { Button } from "../Button";
-import { publishReview, type ReviewMessage } from "./reviewScope";
+import type { ReviewMessage } from "./reviewScope";
 import { ago } from "../../../shared/time";
 import { ExplorerTree } from "../ExplorerTree";
 import { IconButton } from "../IconButton";
@@ -22,6 +22,8 @@ import { ChangesSection } from "./ChangesSection";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
 import { StashesSection } from "./StashesSection";
+import { HealthLine } from "./HealthLine";
+import type { Navigate } from "../../routes";
 import { readScmView, writeScmView, type ScmView } from "./sectionState";
 
 export type ScmSidebarProps = {
@@ -47,6 +49,8 @@ export type ScmSidebarProps = {
   hostPicksWorktree?: boolean;
   /** #14265: told the scope the sidebar is showing, including an agent worktree it reads alone, so opens can name it */
   onShownScope?: (scope: string | null) => void;
+  /** lets the checkout health line offer missing-checkout recovery */
+  onNavigate?: Navigate;
   /** header-row extras: the column's collapse button, the open-full-tab button */
   actions?: ReactNode;
 };
@@ -148,7 +152,6 @@ function ScmSidebarView(p: ViewProps) {
   const reviewing = p.scope !== null;
   const pick = p.onPickScope;
   const back = useCallback(() => pick(null), [pick]);
-  useEffect(() => publishReview(p.project, reviewing ? { name: p.scopeName, back } : null), [p.project, reviewing, p.scopeName, back]);
   const worktree = p.worktrees.find(w => worktreeScope(w) === p.scope);
   const folder = worktree?.path ?? p.scope ?? "";
   const files = snap?.status.length ?? worktree?.changed;
@@ -189,7 +192,7 @@ function ScmSidebarView(p: ViewProps) {
           </IconButton>
           {p.actions && <span className="flex shrink-0 items-center gap-1">{p.actions}</span>}
         </div>
-
+        <HealthLine project={p.project} onNavigate={p.onNavigate} />
       </header>
       {fetch.error && (
         <div role="alert" className="px-3 py-2 text-v2-body text-[var(--v2-bad)]">{fetch.error}</div>

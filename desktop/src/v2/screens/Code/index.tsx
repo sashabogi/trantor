@@ -181,7 +181,7 @@ function LocalCodeScreen({ client, project, onNavigate, intent }: ScreenProps & 
     <div className="flex min-h-[600px] min-w-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]" data-testid="code-screen">
       <IconBar active={side} folded={!visible} onPick={onIcon} changeCount={changeCount} />
       {visible && (
-        <Sidebar canAskOrchestrator={localPanes.some(pane => pane.kind === "orch")} onReviewMessage={message => { queueReviewMessage(project, message); onNavigate("workspace"); }} view={side} explorerKey={explorerShown} client={client} project={project} scope={scope} seats={seats} state={state} selected={changeFocus}
+        <Sidebar onNavigate={onNavigate} canAskOrchestrator={localPanes.some(pane => pane.kind === "orch")} onReviewMessage={message => { queueReviewMessage(project, message); onNavigate("workspace"); }} view={side} explorerKey={explorerShown} client={client} project={project} scope={scope} seats={seats} state={state} selected={changeFocus}
           onOpenFile={openFile} onOpenChange={openChange} onMutated={refresh} onOpenSource={() => { tabs.activate("source"); setOverride(false); }}
           onOpenCommit={openCommit} onPickSeat={pick} onOpenConflict={openConflict} />
       )}

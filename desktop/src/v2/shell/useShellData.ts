@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient, hubForProject, knownProjects } from "../../shared/api/client";
 import { countUnseen, onSeenChange } from "../../shared/seen";
-import { usePendingHolds } from "../../shared/FileHolds";
-import { usePendingProposals } from "../../shared/Proposals";
+import { useDecisionTotal } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { useAppUpdate } from "./useAppUpdate";
 
@@ -101,7 +100,7 @@ export function useShellData() {
   // With no pinned hub yet the local hub still answers, so screens always get a client.
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
   const unread = useUnread(client, me);
-  const needsYou = usePendingProposals(client).length + usePendingHolds(client).length;
+  const needsYou = useDecisionTotal(client);
   const live = useLiveProjects();
   const update = useAppUpdate();
   useNotifications(client, me);

@@ -105,7 +105,7 @@ describe("ShellV2", () => {
     await act(async () => { mode("Orchestrator")?.click(); });
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     expect(tabs()).toEqual(["Workspace", "Code", "Graph", "Board", "Feed", "Bus"]);
-    expect(host.querySelector("main h1")?.textContent).toBe("trantor");
+    expect(host.querySelector("main h1")).toBeNull();
   });
 
   it("offers Settings without a classic switch in the account menu", async () => {

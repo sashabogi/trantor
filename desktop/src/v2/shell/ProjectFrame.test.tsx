@@ -102,12 +102,12 @@ it("arrow keys move the selection and the focus, wrapping at both ends", async (
   expect(document.activeElement?.textContent).toBe("Bus");
 });
 
-it("keeps the compact header's summary inside the row in developer mode", async () => {
+it("keeps Developer's lens order with no header band above the row", async () => {
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "trantor.v2.mode" ? "developer" : null), setItem: () => undefined, removeItem: () => undefined });
   await mount("code");
   expect(labels()).toEqual(["Code", "Workspace", "Graph", "Board", "Feed", "Bus"]);
   expect(active()?.textContent).toContain("Code");
-  expect(tablist().querySelector('[aria-label="Project overview"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Project overview"]')).toBeNull();
   expect(host.querySelector("h1")).toBeNull();
 });
 

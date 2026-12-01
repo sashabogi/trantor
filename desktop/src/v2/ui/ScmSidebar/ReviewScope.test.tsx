@@ -4,7 +4,6 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ScmSidebar } from "./index";
-import { MainHealth } from "../../shell/HeaderBand/MainHealth";
 
 const message = vi.fn();
 const worktree = { path: "/repo/agent-abcdef123", kind: "agent" as const, branch: "wt-agent", head: "abc", locked: false, last_activity: 0, changed: 2, ahead: 1 };
@@ -29,9 +28,8 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); });
 function Fixture({ canAsk = true, initial = null }: { canAsk?: boolean; initial?: string | null }) {
   const [scope, setScope] = useState<string | null>(initial);
-  return <><MainHealth project="trantor" snap={snapshot} status={null} onNavigate={() => {}} />
-    <ScmSidebar project="trantor" scope={scope} scopeName={scope ?? "checkout"} hostPicksWorktree state={{ kind: "ok", snap: { ...snapshot, scope, seatBacked: !!scope } }} seats={[]}
-      onPickScope={setScope} onMutated={() => {}} onOpenFile={() => {}} onOpenChange={() => {}} onOpenCommit={() => {}} onReviewMessage={message} canAskOrchestrator={canAsk} /></>;
+  return <ScmSidebar project="trantor" scope={scope} scopeName={scope ?? "checkout"} hostPicksWorktree state={{ kind: "ok", snap: { ...snapshot, scope, seatBacked: !!scope } }} seats={[]}
+      onPickScope={setScope} onMutated={() => {}} onOpenFile={() => {}} onOpenChange={() => {}} onOpenCommit={() => {}} onReviewMessage={message} canAskOrchestrator={canAsk} />;
 }
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith(text));
 const click = async (text: string) => { expect(button(text)).toBeDefined(); await act(async () => button(text)?.click()); };
@@ -44,12 +42,10 @@ it("Review names the worktree, count and lock, and both Back controls return to 
   expect(band?.textContent).toContain("Reviewing agent abcdef1's work");
   expect(band?.textContent).toContain("its own worktree · 2 files · read only");
   expect(band?.getAttribute("title")).toBe("agent-abcdef123");
-  expect(host.querySelector('[aria-label="Review scope"]')?.textContent).toContain("Reviewing agent abcdef1");
   await click("Back to my checkout (main)");
   expect(host.querySelector("[data-review-band]")).toBeNull();
-  expect(host.querySelector('[aria-label="Review scope"]')).toBeNull();
   await click("Review");
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Review scope"] button')?.click());
+  await click("Back to my checkout");
   expect(host.querySelector("[data-review-band]")).toBeNull();
 });
 

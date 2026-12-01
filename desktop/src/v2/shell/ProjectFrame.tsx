@@ -1,13 +1,13 @@
-// The project header and lens tabs from the Workspace artboard, shared by every in-project screen (#v2-F).
+// The lens tabs row from the Workspace artboard, shared by every in-project screen (#v2-F). #14590: no header band above it.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Code2, Columns3, LayoutPanelLeft, Network, Radio, Rss } from "lucide-react";
 import type { HubClient } from "../../shared/api/client";
-import { usePeers, stateOf } from "../../shared/presence";
 import { useTasks } from "../../shared/tasks";
-import { ProjectTile } from "../ui/ProjectTile";
 import { LENS_LABEL, LENS_SCREENS, type LensScreen, type Navigate } from "../routes";
 import { MODE_CONFIG, useShellMode } from "./shellMode";
-import { CompactHeaderBand, HeaderBand } from "./HeaderBand";
+import { ciFailed, useCiStatus } from "./ciStatus";
+import { useProjectDecisions } from "./decisions";
+import { setInboxProject } from "./inboxIntent";
 
 const LENS_ICON = {
   workspace: <LayoutPanelLeft size={13} aria-hidden />,
@@ -20,12 +20,12 @@ const LENS_ICON = {
 
 const CLOSED = new Set(["done", "archived", "cancelled", "rejected"]);
 
-function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, summary }: {
+function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, ciRed, summary }: {
   lens: LensScreen; openCards: number | null; onNavigate: Navigate;
   /** Tabs left to right; a mode may put its own lens first (#14070). */
   order?: readonly LensScreen[];
-  /** The tabs row is the whole project header: less padding, the summary at its right end. */
-  compact?: boolean;
+  /** #14590: the project's CI run failed; a small red mark on Code points at the details. */
+  ciRed?: boolean;
   summary?: ReactNode;
 }) {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -56,7 +56,7 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, 
     // strong bottom edge — and the right end stays free for the 29c decisions button.
     <div className="relative shrink-0 border-b border-[var(--v2-edge-2)] bg-[var(--v2-panel-2)]">
       <div ref={row} role="tablist" aria-label="Lenses"
-        className={`flex h-11 items-center gap-1 overflow-x-auto overflow-y-hidden ${compact ? "px-3" : "px-5"}`}>
+        className={`flex h-11 items-center gap-1 overflow-x-auto overflow-y-hidden px-5`}>
         {order.map((l, i) => {
           const on = l === lens;
           return (
@@ -66,6 +66,8 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, 
                 on ? "bg-[var(--v2-hover)] font-semibold text-[var(--v2-text)] shadow-[inset_0_-2px_0_var(--v2-accent)]"
                   : "bg-transparent font-normal text-[var(--v2-text-2)] hover:bg-[var(--v2-row-hover)] hover:text-[var(--v2-text)]"}`}>
               {LENS_ICON[l]}{LENS_LABEL[l]}
+              {l === "code" && ciRed && <span data-ci-failed role="img" aria-label="CI failed" title="CI failed on the project's last run"
+                className="h-[7px] w-[7px] rounded-full bg-[var(--v2-bad)]" />}
               {l === "board" && openCards != null && (
                 <span className="rounded-lg bg-[var(--v2-edge)] px-1.5 text-v2-micro">{openCards}</span>
               )}
@@ -77,6 +79,19 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, compact, 
       {clipped && <span aria-hidden data-lens-overflow className="pointer-events-none absolute inset-y-0 right-0 w-8"
         style={{ background: "linear-gradient(90deg, transparent, var(--v2-panel-2))" }} />}
     </div>
+  );
+}
+
+/** #14590: the one place a project's waiting decisions show beside the lenses; detail lives in the Inbox. */
+function DecisionsButton({ client, project, onNavigate }: { client: HubClient; project: string; onNavigate: Navigate }) {
+  const { count } = useProjectDecisions(client, project);
+  if (count === 0) return <span className="text-v2-small text-[var(--v2-muted)]">no decisions in {project}</span>;
+  const label = `${count} ${count === 1 ? "decision" : "decisions"} in ${project}`;
+  return (
+    <button type="button" aria-label={`${label}, review`} onClick={() => { setInboxProject(project); onNavigate("inbox"); }}
+      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-2.5 py-1 text-v2-body text-[var(--v2-warn)]">
+      <span aria-hidden>●</span>{label}<span className="font-medium text-[var(--v2-text-2)]">Review</span>
+    </button>
   );
 }
 
@@ -93,28 +108,14 @@ export type ProjectFrameProps = {
 };
 
 export function ProjectFrame({ client, project, lens, onNavigate, actions, notice, children }: ProjectFrameProps) {
-  const { peers } = usePeers(client);
   const cards = useTasks(client, project);
-  const live = (peers ?? []).filter(p => p.project === project && stateOf(p) !== "offline").length;
+  const ci = useCiStatus(project);
   const open = cards.filter(c => !CLOSED.has(c.status)).length;
-  const { lenses, compactHeader } = MODE_CONFIG[useShellMode()];
-  const summary = `${peers == null ? "Reading seats" : `${live} ${live === 1 ? "seat" : "seats"} live`} · ${open} open ${open === 1 ? "card" : "cards"}`;
+  const { lenses } = MODE_CONFIG[useShellMode()];
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {!compactHeader && (
-        <div className="flex h-16 shrink-0 items-center gap-3 px-5 pt-4">
-          <div className="flex w-44 min-w-0 shrink-0 items-center gap-3 xl:w-56">
-            <ProjectTile name={project} size={34} />
-            <div className="min-w-0">
-              <h1 className="m-0 truncate text-v2-heading font-[650] tracking-[-0.01em]">{project}</h1>
-              <div className="truncate text-v2-body text-[var(--v2-muted)]" title={summary}>{summary}</div>
-            </div>
-          </div>
-          <HeaderBand key={`${client.baseUrl}:${project}`} client={client} project={project} onNavigate={onNavigate} />
-        </div>
-      )}
-      <LensTabs lens={lens} openCards={open} onNavigate={onNavigate} order={lenses} compact={compactHeader}
-        summary={compactHeader ? <><CompactHeaderBand key={`${client.baseUrl}:${project}`} client={client} project={project} onNavigate={onNavigate} />{actions}</> : actions} />
+      <LensTabs lens={lens} openCards={open} onNavigate={onNavigate} order={lenses} ciRed={ciFailed(ci)}
+        summary={<><DecisionsButton client={client} project={project} onNavigate={onNavigate} />{actions}</>} />
       {notice}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">{children}</div>
     </div>
