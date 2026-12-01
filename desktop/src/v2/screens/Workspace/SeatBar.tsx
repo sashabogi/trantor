@@ -1,10 +1,8 @@
-// Seat identity, views and quiet work context in one 44px row.
-// It replaces the old Inspector row and the Terminal and Changes bar.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// Views and quiet work context below the pinned agent tab.
+import { useEffect, useRef, useState } from "react";
 import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, Globe, MessageCircle, Shuffle, Square, SquareKanban, X } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import { IconButton } from "../../ui/IconButton";
-import { Avatar } from "../../ui/Avatar";
 import { Seg, type SegOption } from "../../ui/Seg";
 import { seatAgent, seatState } from "../../ui/identity";
 import type { Navigate } from "../../routes";
@@ -63,9 +61,9 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
   );
 }
 
-export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage, browserLoading = false, documents, active = true }: {
+export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage, browserLoading = false }: {
   project: string; seat: SeatView; card: Card | undefined; crew: Crew; tab: WorkTab; onTab: (t: WorkTab) => void;
-  browserLoading?: boolean; documents?: ReactNode; active?: boolean;
+  browserLoading?: boolean;
   changed: number; onNavigate: Navigate; onMessage: () => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -86,7 +84,6 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   }));
   const branch = useBranch(project, seat);
   const name = seat.label;
-  const harness = crew.available.find(a => a.id === seatAgent(seat.session))?.cli;
   // Remote seats keep their machine so the review document reads their real worktree over SSH.
   const openInCode = () => { setOpenIntent(project, { kind: "source-control", seat: seat.machine ? seat.agent : worktreeAgent(seat) ?? undefined, machine: seat.machine }); onNavigate("workspace"); };
   const items: ActionItem[] = [
@@ -95,17 +92,10 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
     ...seatMenuItems(seat, crew),
   ];
   return (
-    <div ref={row} data-center-tabs className="min-w-0 shrink-0 border-t border-[var(--v2-edge)] bg-[var(--v2-bg)]">
-      <div className="flex min-h-11 flex-nowrap items-center gap-3 overflow-x-auto px-3.5">
-        <div className="flex min-w-0 shrink items-center gap-2 whitespace-nowrap text-v2-body font-semibold text-[var(--v2-text)]">
-          {!compact && <Avatar name={seat.session} llm={seat.brand} size={18} />}
-          <span className="truncate">{name}</span>
-          {!compact && harness && <span className="font-normal text-[var(--v2-muted)]">· {harness}</span>}
-        </div>
-        {!compact && <span aria-hidden className="h-[18px] w-px shrink-0 bg-[var(--v2-hover)]" />}
-        <Seg label="Seat views" options={options} value={active ? tab : ""} onChange={value => { if (value) onTab(value); }} compact={compact} />
+    <div ref={row} data-seat-view-bar className="min-w-0 shrink-0 border-t border-[var(--v2-edge)] bg-[var(--v2-bg)]">
+      <div className="flex min-h-10 flex-nowrap items-center gap-3 px-3">
+        <Seg label="Seat views" options={options} value={tab} onChange={value => { if (value) onTab(value); }} compact={compact} />
         <SeatContext card={card} project={project} compact={compact} branch={branch} openInCode={openInCode} />
-        {documents && <><span aria-hidden data-document-divider className="h-5 w-px shrink-0 bg-[var(--v2-edge)]" />{documents}</>}
         <div className="flex shrink-0 items-center gap-1">
           {items.length > 0 && (
             <ActionMenu key={seat.key} label={`${name} actions`} items={items}

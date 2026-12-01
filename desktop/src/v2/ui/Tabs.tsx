@@ -1,7 +1,7 @@
 // One tab bar joined to its pane: the active tab wears the pane's background, an accent line
 // on top and no bottom border, so it reads as part of the pane below (#14241).
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { IconButton } from "./IconButton";
 
 export type TabSpec<T extends string = string> = {
@@ -57,6 +57,8 @@ export type TabsProps<T extends string> = {
   stacked?: boolean;
   /** Stacked and crowded: inactive tabs shrink to a shared narrow width and hide line 2. */
   crowded?: boolean;
+  /** File tabs keep readable widths and expose overflow navigation. */
+  documents?: boolean;
 };
 
 const REST_MS = 400;
@@ -118,6 +120,21 @@ function StackedTab<T extends string>({ t, on, i, tabbable, p, buttons, onKeyNav
 
 export function Tabs<T extends string>(p: TabsProps<T>) {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+  const strip = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || !p.documents) return;
+    const measure = () => {
+      setOverflow(el.scrollWidth > el.clientWidth);
+      const active = buttons.current[p.tabs.findIndex(t => t.id === p.activeId)];
+      active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [p.documents, p.tabs, p.activeId]);
   const key = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const count = p.tabs.length;
     const to = e.key === "ArrowRight" ? (i + 1) % count : e.key === "ArrowLeft" ? (i - 1 + count) % count : -1;
@@ -130,18 +147,18 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
   const tabbable = Math.max(p.tabs.findIndex(t => t.id === p.activeId), 0);
   return (
     <div className={`flex min-w-0 shrink-0 items-stretch gap-1.5 border-b border-[var(--v2-edge)] bg-[var(--v2-chrome)] ${p.barClassName ?? ""}`}>
-      {p.lead && <div className="flex shrink-0 items-center">{p.lead}</div>}
-      <div role="tablist" aria-label={p.label} className="flex min-w-0 items-stretch gap-0.5 overflow-x-auto overflow-y-hidden pt-1">
+      {p.lead && <div className={`flex shrink-0 items-center ${p.documents ? "min-w-0 max-w-[32%]" : ""}`}>{p.lead}</div>}
+      <div ref={strip} role="tablist" aria-label={p.label} className={`flex min-w-0 items-stretch overflow-x-auto overflow-y-hidden ${p.documents ? "flex-1" : "gap-0.5 pt-1"}`}>
         {p.tabs.map((t, i) => {
           const on = t.id === p.activeId;
           if (p.stacked) return <StackedTab key={t.id} t={t} on={on} i={i} tabbable={tabbable} p={p} buttons={buttons} onKeyNav={key} />;
           return (
-            <div key={t.id} className={`flex shrink-0 items-center rounded-t-md border-x border-t-2 ${on ? "border-x-[var(--v2-edge)] border-t-[var(--v2-accent)]" : "border-x-transparent border-t-transparent hover:bg-[var(--v2-raised)]"}`}
+            <div key={t.id} className={`flex shrink-0 items-center border-x border-t-2 ${p.documents ? "min-w-[92px] max-w-60 border-r-[var(--v2-edge)]" : "rounded-t-md"} ${on ? "border-x-[var(--v2-edge)] border-t-[var(--v2-accent)]" : `${p.documents ? "border-l-transparent" : "border-x-transparent"} border-t-transparent hover:bg-[var(--v2-raised)]`}`}
               style={on ? { background: p.pane, borderBottom: `1px solid ${p.pane}`, marginBottom: "-1px" } : undefined}>
               <button type="button" role="tab" id={t.buttonId} aria-selected={on} aria-controls={t.controls} aria-label={t.ariaLabel} title={t.title}
                 tabIndex={i === tabbable ? 0 : -1} ref={el => { buttons.current[i] = el; }}
                 onClick={() => p.onSelect(t.id)} onKeyDown={e => key(e, i)}
-                className={`flex h-full min-w-0 items-center gap-1.5 border-0 px-3 py-1.5 text-v2-body font-medium ${on ? "text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-muted)] hover:text-[var(--v2-text)]"}`}>
+                className={`flex h-full min-w-0 flex-1 items-center gap-1.5 border-0 px-3 py-1.5 text-v2-body font-medium ${on ? "text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-muted)] hover:text-[var(--v2-text)]"}`}>
                 {t.leading}
                 <span className="max-w-[160px] truncate">{t.label}</span>
                 {t.sub}
@@ -156,8 +173,12 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
           );
         })}
       </div>
+      {p.documents && overflow && <div className="flex shrink-0 items-center">
+        <IconButton label="Scroll tabs left" title="Scroll tabs left" size={22} onClick={() => strip.current?.scrollBy({ left: -180, behavior: "smooth" })}><ChevronLeft size={14} aria-hidden /></IconButton>
+        <IconButton label="Scroll tabs right" title="Scroll tabs right" size={22} onClick={() => strip.current?.scrollBy({ left: 180, behavior: "smooth" })}><ChevronRight size={14} aria-hidden /></IconButton>
+      </div>}
       {p.actions && <div className="flex shrink-0 items-center gap-1.5 self-center">{p.actions}</div>}
-      <span className="flex-1" />
+      {!p.documents && <span className="flex-1" />}
       {p.end && <div className="flex shrink-0 items-center gap-2">{p.end}</div>}
     </div>
   );
