@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { useEscape } from "../../ui/useEscape";
+import { OpenDocumentsMenu } from "./OpenDocumentsMenu";
 import { Tabs, type TabSpec } from "../../ui/Tabs";
 import type { MainTab } from "./model";
 
@@ -35,7 +36,8 @@ function leading(t: CodeTab): ReactNode {
   return ICON[t.kind];
 }
 
-export function TabBar({ tabs, activeId, dirty, confirmId, onActivate, onRequestClose, onConfirmClose, onCancelClose, onNew }: {
+export function TabBar({ tabs, activeId, dirty, confirmId, onActivate, onRequestClose, onConfirmClose, onCancelClose, onNew, pinned }: {
+  pinned?: ReactNode;
   tabs: CodeTab[]; activeId: string | null; dirty: ReadonlySet<string>; confirmId: string | null;
   onActivate: (id: string) => void; onRequestClose: (id: string) => void; onConfirmClose: () => void; onCancelClose: () => void; onNew: () => void;
 }) {
@@ -51,10 +53,10 @@ export function TabBar({ tabs, activeId, dirty, confirmId, onActivate, onRequest
     dirty: dirty.has(t.id),
   }));
   return (
-    <div className="min-w-32 flex-1 bg-[var(--v2-chrome)]">
-      <Tabs label="Open documents" pane="var(--v2-bg)" tabs={spec} activeId={activeId ?? undefined} onSelect={onActivate} onClose={onRequestClose}
-        barClassName="h-9 px-1.5"
-        actions={<IconButton label="New tab" title="New tab: search for a file to open" size={26} onClick={onNew}><Plus size={14} aria-hidden /></IconButton>} />
+    <div className="min-w-0 flex-1 bg-[var(--v2-chrome)]">
+      <Tabs documents lead={pinned} label="Open documents" pane="var(--v2-bg)" tabs={spec} activeId={activeId ?? undefined} onSelect={onActivate} onClose={onRequestClose}
+        barClassName="h-9"
+        actions={<><OpenDocumentsMenu tabs={tabs} activeId={activeId} onActivate={onActivate} onClose={onRequestClose} /><IconButton label="New tab" title="New tab: search for a file to open" size={26} onClick={onNew}><Plus size={14} aria-hidden /></IconButton></>} />
       {confirming && (
         <div role="alert" className="flex items-center gap-3 border-b border-[var(--v2-edge)] px-3 py-1.5 text-v2-body text-[var(--v2-text)]">
           <span className="min-w-0 flex-1 truncate"><span className="v2-mono">{confirming.path ?? confirming.label}</span> has unsaved changes. Closing it discards them.</span>

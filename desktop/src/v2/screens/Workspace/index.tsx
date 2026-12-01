@@ -336,7 +336,7 @@ function WorkspaceCenter(s: WorkspaceModel) {
       )}
       {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSearch={showSearch}
         seatBar={selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
-          tab, onTab: selectView, active: !docsShown && layout === "focus", changed: diff.diff?.files.length ?? 0,
+          tab, onTab: selectView, changed: diff.diff?.files.length ?? 0,
           onNavigate, onMessage: message, browserLoading: tab === "browser" && browserLoading } : undefined} />}
       {/* #14619: the document slot never unmounts across modes, so open buffers, undo and scroll survive. */}
       <div data-slot="documents" inert={!docsShown} className={docsShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>

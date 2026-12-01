@@ -225,13 +225,12 @@ describe("switching modes keeps work", () => {
     await mount();
     const docs = () => host.querySelector('[data-slot="documents"]');
     const row = host.querySelector('[data-center-tabs]');
-    const terminal = row?.querySelector('[aria-label="Seat views"] button');
+    const terminal = row?.querySelector('[aria-label="orchestrator agent tab"]');
     const doc = row?.querySelector('[id="doc-tab-file::README.md"]');
     const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor README.md"]');
     await typeInto(editor, "keep this draft");
-    expect(row?.querySelector('[data-document-divider]')).not.toBeNull();
-    expect(row?.textContent?.indexOf("Terminal")).toBeLessThan(row?.textContent?.indexOf("README.md") ?? 0);
-    expect(terminal?.getAttribute("aria-pressed")).toBe("false");
+    expect(row?.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(terminal?.getAttribute("aria-selected")).toBe("false");
     expect(doc?.getAttribute("aria-selected")).toBe("true");
     expect(button("Back to seat")).toBeNull();
     expect(docs()?.classList.contains("hidden")).toBe(false);
@@ -239,16 +238,63 @@ describe("switching modes keeps work", () => {
     expect(docs()?.classList.contains("hidden")).toBe(true);
     expect(docs()?.hasAttribute("inert")).toBe(true);
     expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
-    expect(terminal?.getAttribute("aria-pressed")).toBe("true");
+    expect(terminal?.getAttribute("aria-selected")).toBe("true");
+    expect(row?.querySelector("[data-seat-view-bar]")).not.toBeNull();
     expect(doc?.getAttribute("aria-selected")).toBe("false");
     expect(docTabs()).toEqual(["file::README.md"]);
     await click(doc ?? null);
     expect(docs()?.classList.contains("hidden")).toBe(false);
-    expect(terminal?.getAttribute("aria-pressed")).toBe("false");
+    expect(terminal?.getAttribute("aria-selected")).toBe("false");
     expect(doc?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
     expect(editor?.value).toBe("keep this draft");
     expect(doc?.querySelector('[title="Unsaved changes"]')).not.toBeNull();
+  });
+
+  it("lists every open file, activates a hidden file and closes from the menu", async () => {
+    await mount();
+    for (const path of ["one.ts", "two.ts", "three.ts", "four.ts"]) {
+      await act(async () => { setOpenIntent("trantor", { kind: "file", path }); });
+      await flush();
+    }
+    await click(button("4 open "));
+    const menu = () => host.querySelector('[role="menu"][aria-label="Open files"]');
+    expect([...menu()!.querySelectorAll('[role="menuitem"]')].map(t => t.textContent)).toEqual(["one.ts", "two.ts", "three.ts", "four.ts"]);
+    await click(button("one.ts", menu()!));
+    expect(activeDoc()).toBe("file::one.ts");
+    expect(menu()).toBeNull();
+    await click(button("4 open "));
+    await click(menu()!.querySelector('[aria-label="Close two.ts"]'));
+    expect(docTabs()).toEqual(["file::one.ts", "file::three.ts", "file::four.ts"]);
+  });
+
+  it("at 460px keeps the avatar and shows icon-only seat views with accessible names", async () => {
+    const scrolled = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scrolled);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: (entries: ResizeObserverEntry[]) => void) {}
+      observe(target: Element) {
+        if (target.getAttribute("aria-label") === "Open documents") {
+          Object.defineProperty(target, "scrollWidth", { configurable: true, value: 700 });
+          Object.defineProperty(target, "clientWidth", { configurable: true, value: 180 });
+        }
+        // SAFETY: the fixture supplies the only ResizeObserverEntry fields read by these components.
+        this.callback([{ target, contentRect: { width: 460 } } as ResizeObserverEntry]);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    await mount();
+    const pinned = host.querySelector('[aria-label="orchestrator agent tab"]');
+    expect(pinned?.querySelector("span")).not.toBeNull();
+    const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
+    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser"]);
+    expect(views.every(t => !t.textContent)).toBe(true);
+    expect(host.querySelector('[aria-label="Scroll tabs right"]')).not.toBeNull();
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "four.ts" }); });
+    await flush();
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    vi.restoreAllMocks();
   });
 
   it.each(["orchestrator", "developer"] as const)("in %s an avatar selects its Terminal and retains documents", async mode => {
