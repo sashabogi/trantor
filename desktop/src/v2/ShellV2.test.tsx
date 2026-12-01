@@ -3,6 +3,7 @@
 // screens with the lens tabs.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { emit } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { ShellV2, LensScreenView } from "./ShellV2";
@@ -115,6 +116,19 @@ describe("ShellV2", () => {
     const item = [...host.querySelectorAll('[role="menu"] [role="menuitem"]')].find(b => b.textContent === "Back to classic");
     expect(item).toBeUndefined();
     expect(host.querySelector('[role="menu"]')?.textContent).toContain("Settings");
+  });
+
+  // #14584: the app socket's app_navigate emits app://navigate from Rust; the shell follows it.
+  it("follows app://navigate events and ignores screens it cannot show", async () => {
+    await mount();
+    await act(async () => {});
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("dashboard");
+    await act(async () => { await emit("app://navigate", { screen: "code", project: "trantor" }); });
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("code");
+    await act(async () => { await emit("app://navigate", { screen: "bogus" }); });
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("code");
+    await act(async () => { await emit("app://navigate", { screen: "settings" }); });
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
   });
 
   // #14322: the 2.0 shell mounts the first-run gate, the CLI banner and the local hub start.

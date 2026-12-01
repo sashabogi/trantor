@@ -8,7 +8,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shortSocketDir } from "../lib/socket-dir.mjs";
 import { drillEnv } from "../drill-env.mjs";
-import { appScreenshot, appScreenshotTool, parseScreenshotArgs } from "../../lib/app-screenshot.mjs";
+import {
+  appClick, appNavigate, appRead, appScreenshot, appScreenshotTool, appWindow,
+  parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
+} from "../../lib/app-screenshot.mjs";
 import { dep } from "../../lib/dep.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -36,10 +39,12 @@ async function test(name, run) {
 }
 const env = drillEnv({ AGENT_BUS_DIR: bus, RELAY_PROJECT: "rail", RELAY_URL: "http://127.0.0.1:1", HOME: resolve(bus) });
 const cli = args => promisify(execFile)(process.execPath, [join(root, "bin/cli.mjs"), "app", "screenshot", ...args], { cwd: root, env });
+const appCli = args => promisify(execFile)(process.execPath, [join(root, "bin/cli.mjs"), "app", ...args], { cwd: root, env });
 
 try {
   await test("missing app is explicit", async () => {
     await assert.rejects(appScreenshot({ busDir: bus }), { code: "no_app" });
+    await assert.rejects(appWindow({ action: "focus", busDir: bus }), { code: "no_app" });
   });
   await test("CLI parser accepts options and rejects unknown, missing and duplicate arguments", () => {
     assert.deepEqual(parseScreenshotArgs([]), {});
@@ -48,9 +53,36 @@ try {
       assert.throws(() => parseScreenshotArgs(args));
     }
   });
+  await test("control verb parsers accept one word plus flags and reject the rest", () => {
+    assert.deepEqual(parseWindowArgs(["fullscreen", "--window", "popout", "--project", "rail"]), { action: "fullscreen", window: "popout", project: "rail" });
+    for (const args of [["focus", "extra"], ["--bad", "x"], ["--window"], ["--project"], ["focus", "--window", "main", "--window", "popout"]]) {
+      assert.throws(() => parseWindowArgs(args), JSON.stringify(args));
+    }
+    assert.deepEqual(parseNavigateArgs(["code", "--project", "trantor"]), { screen: "code", project: "trantor" });
+    assert.deepEqual(parseNavigateArgs(["--lens", "board"]), { screen: "board", lens: "board" });
+    assert.throws(() => parseNavigateArgs(["code", "extra"]));
+    assert.throws(() => parseNavigateArgs(["code", "--project"]));
+    assert.deepEqual(parseClickArgs(["Side by side"]), { name: "Side by side" });
+    assert.deepEqual(parseClickArgs(["--selector", "#x", "--window", "popout"]), { selector: "#x", window: "popout" });
+    assert.throws(() => parseClickArgs(["Side by side", "--selector", "#x"]));
+    assert.throws(() => parseClickArgs(["a", "b"]));
+    assert.deepEqual(parseReadArgs(["--selector", "#t"]), { selector: "#t" });
+    assert.throws(() => parseReadArgs(["extra"]));
+    assert.throws(() => parseReadArgs(["--bad", "x"]));
+  });
   await test("invalid window and missing popout project fail before socket access", async () => {
     await assert.rejects(appScreenshot({ window: "bad", busDir: bus }), /window must/);
     await assert.rejects(appScreenshot({ window: "popout", project: "", busDir: bus }), /requires --project/);
+  });
+  await test("control verbs validate their arguments before the socket", async () => {
+    const quiet = shortSocketDir("as-quiet-");
+    await assert.rejects(appWindow({ action: "minimize", busDir: quiet }), /action must/);
+    await assert.rejects(appWindow({ action: "focus", window: "sideways", busDir: quiet }), /window must/);
+    await assert.rejects(appWindow({ action: "focus", window: "popout", project: "", busDir: quiet }), /requires --project/);
+    await assert.rejects(appClick({ name: "x", selector: "#y", busDir: quiet }), /name or a selector/);
+    await assert.rejects(appClick({ busDir: quiet }), /name or a selector/);
+    await assert.rejects(appNavigate({ busDir: quiet }), /screen is required/);
+    await rm(quiet, { recursive: true, force: true });
   });
   await writeFile(path, png);
   server.listen(join(bus, "browser.sock"));
@@ -97,6 +129,62 @@ try {
   await test("missing saved PNG is an MCP error", async () => {
     response = { path: join(bus, "missing.png") };
     assert.equal((await appScreenshotTool({ busDir: bus })).isError, true);
+    response = { path, window: "main" };
+  });
+  await test("CLI window/navigate/click/read verbs round-trip over the socket", async () => {
+    response = { window: "popout", action: "fullscreen", fullscreen: true };
+    assert.equal((await appCli(["window", "fullscreen", "--window", "popout"])).stdout.trim(), "the popout window is fullscreen");
+    assert.equal(requests.at(-1).op, "app_window");
+    assert.equal(requests.at(-1).action, "fullscreen");
+    assert.equal(requests.at(-1).window, "popout");
+    assert.equal(requests.at(-1).project, "rail");
+    response = { window: "main", action: "unfullscreen", fullscreen: false };
+    assert.equal((await appCli(["window", "unfullscreen"])).stdout.trim(), "the main window is not fullscreen");
+    assert.equal(requests.at(-1).window, "main");
+    assert.equal(requests.at(-1).project, "");
+    response = { window: "main", action: "focus" };
+    assert.equal((await appCli(["window", "focus"])).stdout.trim(), "focused the main window");
+    assert.equal((await appCli(["navigate", "code", "--project", "trantor"])).stdout.trim(), "navigated to code in trantor");
+    assert.equal(requests.at(-1).op, "app_navigate");
+    assert.equal(requests.at(-1).screen, "code");
+    assert.equal(requests.at(-1).project, "trantor");
+    assert.equal((await appCli(["navigate", "settings"])).stdout.trim(), "navigated to settings");
+    assert.equal(requests.at(-1).screen, "settings");
+    assert.equal(requests.at(-1).project, "rail");
+    response = { name: "Side by side" };
+    assert.equal((await appCli(["click", "Side by side"])).stdout.trim(), 'clicked "Side by side"');
+    assert.equal(requests.at(-1).op, "app_click");
+    assert.equal(requests.at(-1).name, "Side by side");
+    assert.equal(requests.at(-1).window, "main");
+    response = { screen: "code", text: "Trantor on the code screen\n" };
+    assert.equal((await appCli(["read", "--selector", "main h1"])).stdout, "Trantor on the code screen\n");
+    assert.equal(requests.at(-1).op, "app_read");
+    assert.equal(requests.at(-1).selector, "main h1");
+    response = { path, window: "main" };
+  });
+  await test("MCP registers the app control tools and returns their results and errors", async () => {
+    const { Client } = await dep("@modelcontextprotocol/sdk/client/index.js");
+    const { StdioClientTransport } = await dep("@modelcontextprotocol/sdk/client/stdio.js");
+    const peer = new Client({ name: "app-control-test", version: "1" });
+    peers.push(peer);
+    await peer.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, "mcp.mjs")], cwd: root, env, stderr: "pipe" }));
+    const names = (await peer.listTools()).tools.map(tool => tool.name);
+    for (const tool of ["app_window", "app_navigate", "app_click", "app_read"]) assert.ok(names.includes(tool), tool);
+    response = { screen: "code", project: "trantor" };
+    const nav = await peer.callTool({ name: "app_navigate", arguments: { screen: "code", project: "trantor" } });
+    assert.equal(nav.isError, undefined);
+    assert.equal(JSON.parse(nav.content[0].text).screen, "code");
+    assert.equal(requests.at(-1).op, "app_navigate");
+    assert.equal(requests.at(-1).project, "trantor");
+    response = { name: "Side by side" };
+    const click = await peer.callTool({ name: "app_click", arguments: { name: "Side by side" } });
+    assert.equal(JSON.parse(click.content[0].text).name, "Side by side");
+    assert.equal(requests.at(-1).op, "app_click");
+    response = { ok: false, error: "not_found", message: "no element is named \"Nope\" in this window" };
+    const missing = await peer.callTool({ name: "app_click", arguments: { name: "Nope" } });
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0].text, /Nope/);
+    response = { path, window: "main" };
   });
   console.log(`${passed} passed, 0 failed`);
 } finally {

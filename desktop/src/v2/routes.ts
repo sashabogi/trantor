@@ -35,3 +35,9 @@ export const LENS_LABEL = {
 export function isLensScreen(s: Screen): s is LensScreen {
   return LENS_SCREENS.some(l => l === s);
 }
+
+/** The screen named, or null when the name is not one the shell can show (#14584: the app
+ * socket's app_navigate verb names a screen; the shell checks it before acting). */
+export function screenOf(name: string): Screen | null {
+  return FLEET_SCREENS.find(s => s === name) ?? LENS_SCREENS.find(l => l === name) ?? null;
+}

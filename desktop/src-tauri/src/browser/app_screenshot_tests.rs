@@ -79,3 +79,142 @@ fn app_screenshot_reports_write_failure() {
     assert_eq!(response["error"], "write_failed");
     std::fs::remove_dir_all(r.bus).unwrap();
 }
+
+fn set_app_eval(r: &Rig, f: impl Fn(&str) -> String + Send + Sync + 'static) {
+    *lock(&r.fake.app_eval) = Some(Box::new(f));
+}
+
+#[test]
+fn app_window_validates_then_reaches_the_backend() {
+    let r = screenshot_rig();
+    for window in [json!("wrong"), json!(2), Value::Null] {
+        assert_eq!(r.core.handle_request(&req("app_window", json!({"action": "fullscreen", "window": window})))["error"], "bad_request");
+    }
+    let missing = r.core.handle_request(&json!({"op": "app_window", "action": "focus", "window": "popout"}));
+    assert_eq!(missing["error"], "bad_request");
+    let bad = r.core.handle_request(&req("app_window", json!({"action": "minimize"})));
+    assert_eq!(bad["error"], "bad_request");
+    assert!(bad["message"].as_str().unwrap().contains("fullscreen"));
+    let ok = r.core.handle_request(&json!({"id": 9, "op": "app_window", "action": "focus"}));
+    assert_eq!(ok["ok"], true);
+    assert_eq!(ok["id"], 9);
+    assert_eq!(ok["window"], "main");
+    assert_eq!(ok["action"], "focus");
+    // the project a main-window verb was given is ignored, as app_screenshot's always was
+    assert_eq!(r.fake.last("app_window").as_deref(), Some("app_window main  focus"));
+    let full = r.core.handle_request(&req("app_window", json!({"action": "unfullscreen"})));
+    assert_eq!(full["fullscreen"], false);
+    let missing = r.core.handle_request(&req("app_window", json!({"action": "fullscreen", "window": "popout", "project": "other"})));
+    assert_eq!(missing["error"], "window_not_open");
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
+fn app_navigate_validates_the_screen_then_emits() {
+    let r = screenshot_rig();
+    let bad = r.core.handle_request(&req("app_navigate", json!({"screen": "bogus"})));
+    assert_eq!(bad["error"], "bad_request");
+    assert!(bad["message"].as_str().unwrap().contains("dashboard"));
+    assert_eq!(r.core.handle_request(&req("app_navigate", json!({})))["error"], "bad_request");
+    let ok = r.core.handle_request(&req("app_navigate", json!({"screen": "code", "project": "trantor"})));
+    assert_eq!(ok["ok"], true);
+    assert_eq!(ok["screen"], "code");
+    assert_eq!(ok["project"], "trantor");
+    assert_eq!(r.fake.last("app_navigate").as_deref(), Some("app_navigate code trantor"));
+    // a lens without a project keeps the shell's active project
+    let lens = r.core.handle_request(&json!({"id": 4, "op": "app_navigate", "lens": "board"}));
+    assert_eq!(lens["ok"], true);
+    assert_eq!(lens["screen"], "board");
+    assert_eq!(r.fake.last("app_navigate").as_deref(), Some("app_navigate board "));
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
+fn app_click_and_app_read_eval_in_the_window_webview() {
+    let r = screenshot_rig();
+    let both = r.core.handle_request(&req("app_click", json!({"name": "Side by side", "selector": "#x"})));
+    assert_eq!(both["error"], "bad_request");
+    assert_eq!(r.core.handle_request(&req("app_click", json!({})))["error"], "bad_request");
+    let missing = r.core.handle_request(&req("app_read", json!({"window": "popout", "project": "other"})));
+    assert_eq!(missing["error"], "window_not_open");
+    let click = r.core.handle_request(&req("app_click", json!({"name": "Side by side"})));
+    assert_eq!(click["ok"], true);
+    assert_eq!(click["name"], "Side by side");
+    let last_eval = r.fake.last("app_eval").unwrap();
+    assert!(last_eval.starts_with("app_eval main "), "{last_eval}");
+    assert!(last_eval.contains(r#"({"name":"Side by side","selector":null})"#), "{last_eval}");
+    let read = r.core.handle_request(&req("app_read", json!({})));
+    assert_eq!(read["ok"], true);
+    assert_eq!(read["screen"], "code");
+    assert_eq!(read["text"], "Trantor");
+    assert!(r.fake.last("app_eval").unwrap().contains("data-screen"));
+    // a popout click goes to the popout's own webview
+    let pop = r.core.handle_request(&req("app_click", json!({"selector": "#back", "window": "popout"})));
+    assert_eq!(pop["ok"], true);
+    assert!(r.fake.last("app_eval").unwrap().starts_with("app_eval popout p "), "{:?}", r.fake.last("app_eval"));
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
+fn app_click_reports_a_missing_element_and_read_a_missing_selector() {
+    let r = screenshot_rig();
+    set_app_eval(&r, |js| {
+        if js.contains("data-screen") {
+            r#"{"ok":false,"error":"not_found","message":"no element matches #gone in this window"}"#.into()
+        } else {
+            r#"{"ok":false,"error":"not_found","message":"no element is named \"Nope\" in this window"}"#.into()
+        }
+    });
+    let click = r.core.handle_request(&req("app_click", json!({"name": "Nope"})));
+    assert_eq!(click["error"], "not_found");
+    assert!(click["message"].as_str().unwrap().contains("Nope"));
+    let read = r.core.handle_request(&req("app_read", json!({"selector": "#gone"})));
+    assert_eq!(read["error"], "not_found");
+    assert!(read["message"].as_str().unwrap().contains("#gone"));
+    // a script the webview never answers, or one that refuses, is explicit too
+    set_app_eval(&r, |_| r#"not json"#.into());
+    assert_eq!(r.core.handle_request(&req("app_click", json!({"name": "x"})))["error"], "timeout");
+    set_app_eval(&r, |_| r#"{"ok":false,"error":"script_error","message":"boom"}"#.into());
+    assert_eq!(r.core.handle_request(&req("app_read", json!({})))["error"], "bad_request");
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
+fn app_click_retries_while_the_shell_renders_what_navigate_asked_for() {
+    let r = screenshot_rig();
+    let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = tries.clone();
+    set_app_eval(&r, move |_| {
+        let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n < 2 {
+            r#"{"ok":false,"error":"not_found","message":"no element is named \"Side by side\" in this window"}"#.into()
+        } else {
+            r#"{"ok":true,"name":"Side by side"}"#.into()
+        }
+    });
+    let click = r.core.handle_request(&req("app_click", json!({"name": "Side by side"})));
+    assert_eq!(click["ok"], true);
+    assert_eq!(click["name"], "Side by side");
+    assert!(tries.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+    let _ = std::fs::remove_dir_all(&r.bus);
+}
+
+#[test]
+fn app_control_round_trips_over_the_socket() {
+    let r = screenshot_rig();
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let core = r.core.clone();
+    let worker = std::thread::spawn(move || super::super::super::socket::serve_connection(&core, server));
+    client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    client.write_all(b"{\"id\":\"nav\",\"op\":\"app_navigate\",\"screen\":\"code\",\"project\":\"p\"}\n").unwrap();
+    let mut reader = BufReader::new(client);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(response["id"], "nav");
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["screen"], "code");
+    drop(reader);
+    worker.join().unwrap();
+    let _ = std::fs::remove_dir_all(&r.bus);
+}

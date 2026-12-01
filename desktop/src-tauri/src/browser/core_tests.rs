@@ -10,6 +10,8 @@ struct Fake {
     calls: Mutex<Vec<String>>,
     sink: Mutex<Option<Sink>>,
     eval: Mutex<Option<EvalHook>>,
+    /// #14584: the answer the app's own webview gives the app verbs (canned by default).
+    app_eval: Mutex<Option<EvalHook>>,
     frame: Mutex<Option<Rect>>,
     popout_frames: Mutex<Vec<Option<Rect>>>,
     /// When set, a page never reports its load finishing (as a hidden page did in the field).
@@ -101,6 +103,29 @@ impl Backend for Fake {
             return Err(BrowserError::new("window_not_open", format!("popout window is not open for project {project}")));
         }
         Ok(vec![0x89, b'P', b'N', b'G'])
+    }
+    fn app_window(&self, window: &str, project: &str, action: &str) -> BrowserResult<Value> {
+        self.log(format!("app_window {window} {project} {action}"));
+        if window == "popout" && project != "p" {
+            return Err(BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")));
+        }
+        Ok(json!({ "window": window, "action": action, "fullscreen": action == "fullscreen" }))
+    }
+    fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
+        self.log(format!("app_navigate {screen} {project}"));
+        Ok(())
+    }
+    fn app_eval(&self, window: &str, project: &str, js: &str, _: Duration) -> BrowserResult<String> {
+        self.log(format!("app_eval {window} {project} {js}"));
+        if window == "popout" && project != "p" {
+            return Err(BrowserError::new("window_not_open", format!("popout window is not open for project {project}")));
+        }
+        let g = lock(&self.app_eval);
+        match g.as_ref() {
+            Some(f) => Ok(f(js)),
+            // one answer both app scripts accept: a clicked name, a screen and text
+            None => Ok(r#"{"ok":true,"name":"Side by side","screen":"code","text":"Trantor"}"#.into()),
+        }
     }
     fn snapshot(&self, _: &str, _: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>> {
         self.log(format!("snapshot clip={}", clip.is_some()));

@@ -11,6 +11,7 @@ use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSDate, NSDictionary, NSError, NSString, NSUUID};
 use objc2_web_kit::{WKFindConfiguration, WKFindResult, WKSnapshotConfiguration, WKWebView, WKWebsiteDataStore};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::ptr::NonNull;
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::window::WindowBuilder;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry};
 
 /// A popup page that calls window.close() navigates here; the navigation hook swallows it and
 /// reports `CloseRequested` (no page-to-Rust channel is exposed to remote sites).
@@ -572,6 +573,63 @@ impl Backend for MacBackend {
             lock(&self.projects).get(project).and_then(|p| p.popout.clone())
         }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
         super::app_snapshot_macos::snapshot(&self.app, win)
+    }
+
+    fn app_window(&self, window: &str, project: &str, action: &str) -> BrowserResult<Value> {
+        let win = if window == "main" {
+            self.app.get_window("main")
+        } else {
+            lock(&self.projects).get(project).and_then(|p| p.popout.clone())
+        }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
+        if action == "focus" {
+            win.set_focus().map_err(tauri_err)?;
+            return Ok(json!({ "window": window, "action": action }));
+        }
+        // #14565: the projects lock is not held across the main-thread call; the toggle runs on main.
+        let (tx, rx) = channel();
+        let want = action == "fullscreen";
+        self.app.run_on_main_thread(move || {
+            let out = (|| -> Result<bool, String> {
+                let ptr = win.ns_window().map_err(|e| e.to_string())?;
+                // SAFETY: ns_window is this window's live NSWindow, read on the main thread.
+                let ns: &objc2_app_kit::NSWindow = unsafe { &*ptr.cast() };
+                let full = ns.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen);
+                if full != want {
+                    // SAFETY: as above; toggleFullScreen only needs a valid receiver on main.
+                    ns.toggleFullScreen(None);
+                }
+                Ok(want)
+            })();
+            let _ = tx.send(out);
+        }).map_err(|e| BrowserError::new("window_failed", e.to_string()))?;
+        let full = rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| BrowserError::new("timeout", "the window did not answer in time"))?
+            .map_err(|e| BrowserError::new("window_failed", e))?;
+        Ok(json!({ "window": window, "action": action, "fullscreen": full }))
+    }
+
+    fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
+        // the front end's ShellV2 listens for this event and navigates as if the operator clicked
+        self.app
+            .emit("app://navigate", json!({ "screen": screen, "project": project }))
+            .map_err(|e| BrowserError::new("window_failed", e.to_string()))
+    }
+
+    fn app_eval(&self, window: &str, project: &str, js: &str, timeout: Duration) -> BrowserResult<String> {
+        // #14565: the projects lock is released before the eval, which waits on the main thread.
+        let wv = if window == "main" {
+            self.app.get_webview("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?
+        } else {
+            let bar = lock(&self.projects).get(project).and_then(|pp| pp.bar.clone());
+            bar.or_else(|| self.app.get_webview(&format!("bvbar-{}", slug(project))))
+                .ok_or_else(|| BrowserError::new("window_not_open", format!("popout window is not open for project {project}")))?
+        };
+        let (tx, rx) = channel();
+        wv.eval_with_callback(js, move |s| {
+            let _ = tx.send(s);
+        })
+        .map_err(tauri_err)?;
+        rx.recv_timeout(timeout).map_err(|_| BrowserError::new("timeout", "the app window did not answer in time"))
     }
 
     fn snapshot(&self, project: &str, page: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>> {

@@ -18,7 +18,7 @@ import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
 import { markDoing, hollowVerdict, blastRadius, blastLine } from "./hooks/lib/hollow-move.mjs";
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
-import { appScreenshotTool } from "./lib/app-screenshot.mjs";
+import { appClick, appControlTool, appNavigate, appRead, appScreenshotTool, appWindow } from "./lib/app-screenshot.mjs";
 import { readFile } from "node:fs/promises";
 
 import { dep } from "./lib/dep.mjs";
@@ -158,6 +158,19 @@ server.tool("browser_screenshot", "Capture a PNG of the page or element ref; ret
 server.tool("app_screenshot", "Capture the desktop app's main window or a project's pop-out as a PNG. No Screen Recording permission needed.",
   { window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
   args => appScreenshotTool(args));
+// #14584: agents drive the Trantor app's own UI over the app socket, no macOS permissions.
+server.tool("app_window", "Fullscreen, unfullscreen or focus the Trantor app's own window (main, or a project's pop-out).",
+  { action: z.enum(["fullscreen", "unfullscreen", "focus"]), window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
+  args => appControlTool(() => appWindow(args)));
+server.tool("app_navigate", "Navigate the Trantor app to a screen (dashboard, inbox, code, board, settings, ...) and optionally switch the active project.",
+  { screen: z.string().min(1).optional(), project: z.string().min(1).optional(), lens: z.string().min(1).optional() },
+  args => appControlTool(() => appNavigate(args)));
+server.tool("app_click", "Click the Trantor app's own UI by accessible name or text (exact first), or a CSS selector. Returns the clicked element's name.",
+  { name: z.string().min(1).optional(), selector: z.string().min(1).optional(), window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
+  args => appControlTool(() => appClick(args)));
+server.tool("app_read", "Read the Trantor app's visible text and the screen it is showing, or one element's text by CSS selector.",
+  { window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional(), selector: z.string().min(1).optional(), max_chars: z.number().int().positive().optional() },
+  args => appControlTool(() => appRead({ ...args, maxChars: args.max_chars })));
 server.tool("browser_resize", "Emulate a device or set width and height in pixels. Omit both to reset.",
   { ...browserPage, device: z.enum(["iPhone 15", "iPhone SE", "Pixel 8", "iPad", "Laptop", "Desktop"]).optional(),
     w: z.number().positive().optional(), h: z.number().positive().optional() },

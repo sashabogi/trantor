@@ -123,6 +123,87 @@ return JSON.stringify({ok:true,rect:{x:r.left,y:r.top,w:r.width,h:r.height}});
     wrap(target, body)
 }
 
+/// #14584: clicks the app's own UI (not a page): by accessible name or text first, CSS selector
+/// second. The name matches aria-label, title, text or value, exact before substring, visible
+/// elements only; the answer names what was clicked.
+pub fn app_click(target: &Value) -> String {
+    let body = r#"
+var el=null;
+function namesOf(e){
+  var out=[e.getAttribute('aria-label'),e.getAttribute('title'),e.innerText,e.textContent,e.getAttribute('placeholder')];
+  if(typeof e.value==='string'){out.push(e.value);}
+  return out;
+}
+function vis(e){var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0){return false;}var s=getComputedStyle(e);return s.visibility!=='hidden'&&s.display!=='none';}
+if(a.name){
+  var want=String(a.name).replace(/\s+/g,' ').trim().toLowerCase();
+  var SEL='a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[role=option],[aria-label]';
+  var els=document.querySelectorAll(SEL);
+  var exact=null,partial=null;
+  for(var i=0;i<els.length;i++){
+    var e=els[i];
+    if(!vis(e)){continue;}
+    var names=namesOf(e);
+    for(var j=0;j<names.length;j++){
+      var v=(names[j]||'').replace(/\s+/g,' ').trim().toLowerCase();
+      if(v&&v===want){exact=e;break;}
+    }
+    if(exact){break;}
+  }
+  if(!exact){
+    for(var i=0;i<els.length;i++){
+      var e=els[i];
+      if(!vis(e)||e===partial){continue;}
+      var names=namesOf(e);
+      for(var j=0;j<names.length;j++){
+        var v=(names[j]||'').replace(/\s+/g,' ').trim().toLowerCase();
+        if(v&&v.indexOf(want)>=0){partial=e;break;}
+      }
+      if(partial){break;}
+    }
+  }
+  el=exact||partial;
+}else if(a.selector){
+  el=document.querySelector(a.selector);
+}
+if(!el){
+  var why=a.name?('no element is named "'+String(a.name)+'" in this window'):(a.selector?('no element matches '+String(a.selector)+' in this window'):'give a name or a selector');
+  return JSON.stringify({ok:false,error:'not_found',message:why});
+}
+if(el.scrollIntoView){el.scrollIntoView({block:'center',inline:'center'});}
+var r=el.getBoundingClientRect();
+var cx=r.left+r.width/2,cy=r.top+r.height/2;
+function fire(type,C,down){el.dispatchEvent(new C(type,{bubbles:true,cancelable:true,composed:true,view:window,clientX:cx,clientY:cy,button:0,buttons:down?1:0,pointerId:1,pointerType:'mouse',isPrimary:true}));}
+fire('pointerdown',window.PointerEvent||MouseEvent,true);
+fire('mousedown',MouseEvent,true);
+if(el.focus){el.focus();}
+fire('pointerup',window.PointerEvent||MouseEvent,false);
+fire('mouseup',MouseEvent,false);
+fire('click',MouseEvent,false);
+return JSON.stringify({ok:true,name:nameOf(el)});
+"#;
+    wrap(target, body)
+}
+
+/// #14584: reads the app's own UI (not a page): the visible text of the window, or of one element
+/// by selector, plus the screen the shell is showing.
+pub fn app_read(selector: Option<&str>, max_chars: usize) -> String {
+    let body = r#"
+var el=document.querySelector('[data-screen]');
+var screen=el?(el.getAttribute('data-screen')||null):null;
+var text='';
+if(a.selector){
+  var e=document.querySelector(a.selector);
+  if(!e){return JSON.stringify({ok:false,error:'not_found',message:'no element matches '+String(a.selector)+' in this window'});}
+  text=(e.innerText||e.textContent||'');
+}else if(document.body){
+  text=(document.body.innerText||'');
+}
+return JSON.stringify({ok:true,screen:screen,text:String(text).slice(0,a.max)});
+"#;
+    wrap(&serde_json::json!({ "selector": selector, "max": max_chars }), body)
+}
+
 fn evaluate_wrap(value_expr: &str) -> String {
     format!(
         "(function(){{try{{var v=({value_expr});var out;try{{out=JSON.stringify(v);}}catch(e){{out=JSON.stringify(String(v));}}return JSON.stringify({{ok:true,value:out===undefined?null:JSON.parse(out)}});}}catch(err){{return JSON.stringify({{ok:false,error:'script_error',message:String(err&&err.message||err)}});}}}})()"
@@ -166,6 +247,18 @@ mod tests {
         let e = evaluate_eval("1'); alert(1); ('");
         assert!(e.contains(r#"(0,eval)("1'); alert(1); ('")"#));
         assert!(evaluate_expr("history.pushState({}, '', '/x')").contains("var v=(history.pushState"));
+    }
+
+    #[test]
+    fn app_scripts_embed_arguments_as_json_and_carry_their_markers() {
+        let evil = serde_json::json!({ "name": "a'); alert(1); ('" });
+        let s = app_click(&evil);
+        assert!(s.ends_with(r#"({"name":"a'); alert(1); ('"})"#));
+        let s = app_read(Some("main[data-screen='c'), x"), 500);
+        assert!(s.contains(r#"{"max":500,"selector":"main[data-screen='c'), x"}"#));
+        // the click runs the same event sequence as the page click, the read reports the screen
+        assert!(app_click(&evil).contains("dispatchEvent"));
+        assert!(app_read(None, 10).contains("data-screen"));
     }
 
     #[test]

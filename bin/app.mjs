@@ -14,7 +14,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cleanLaunchEnv } from "../lib/launch-env.mjs";
 import { newestDmgRelease } from "../lib/app-release.mjs";
-import { appScreenshot, parseScreenshotArgs } from "../lib/app-screenshot.mjs";
+import {
+  appClick, appNavigate, appRead, appScreenshot, appWindow,
+  parseClickArgs, parseNavigateArgs, parseReadArgs, parseScreenshotArgs, parseWindowArgs,
+} from "../lib/app-screenshot.mjs";
 
 const REPO = "sashabogi/trantor";
 const APP = "/Applications/Trantor.app";
@@ -27,14 +30,48 @@ if (cmd === "screenshot") {
   process.exit(0);
 }
 
+// #14584: agents drive the app's own UI over the same socket as app_screenshot — no macOS
+// permissions, and an explicit error when the app is not running.
+if (["window", "navigate", "click", "read"].includes(cmd)) {
+  try { console.log(await appControl(cmd, process.argv.slice(3))); }
+  catch (error) { console.error(`trantor app: ${error.message}`); process.exit(1); }
+  process.exit(0);
+}
+
+async function appControl(verb, argv) {
+  if (verb === "window") {
+    const { action, window, project } = parseWindowArgs(argv);
+    const result = await appWindow({ action, window, project });
+    if (action === "focus") return `focused the ${result.window ?? window ?? "main"} window`;
+    return `the ${result.window ?? window ?? "main"} window is ${result.fullscreen ? "" : "not "}fullscreen`;
+  }
+  if (verb === "navigate") {
+    const { screen, project } = parseNavigateArgs(argv);
+    await appNavigate({ screen, project });
+    return `navigated to ${screen}${project ? ` in ${project}` : ""}`;
+  }
+  if (verb === "click") {
+    const { name, selector, window, project } = parseClickArgs(argv);
+    const result = await appClick({ name, selector, window, project });
+    return `clicked ${JSON.stringify(result.name ?? name ?? selector)}`;
+  }
+  const options = parseReadArgs(argv);
+  const result = await appRead(options);
+  return (result.text ?? "").replace(/\n+$/, "");
+}
+
 if (process.platform !== "darwin") { console.error("trantor app: the desktop app is macOS-only for now"); process.exit(1); }
 if (!["status", "install", "update"].includes(cmd)) {
   console.error([
-    "usage: trantor app [status|install|update|screenshot]",
-    "  status   installed version vs latest release (default)",
-    "  install  download the latest release DMG and install to /Applications",
-    "  update   same as install, then relaunch the app from a clean env",
+    "usage: trantor app [status|install|update|screenshot|window|navigate|click|read]",
+    "  status    installed version vs latest release (default)",
+    "  install   download the latest release DMG and install to /Applications",
+    "  update    same as install, then relaunch the app from a clean env",
     "  screenshot [--window main|popout] [--project name] [--out file.png]",
+    "  window <fullscreen|unfullscreen|focus> [--window main|popout] [--project name]",
+    "  navigate <screen> [--project name]",
+    "  click <name> [--selector css] [--window main|popout] [--project name]",
+    "  read [--selector css] [--window main|popout] [--project name]",
   ].join("\n"));
   process.exit(1);
 }

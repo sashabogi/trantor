@@ -1,5 +1,6 @@
 // Trantor 2.0 shell: top bar, left rail, routed main area, plans-and-balances footer (#v2-F).
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { trantorCliCompatibility, type TrantorCliCompatibility } from "../shared/api/client";
 import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
@@ -8,7 +9,7 @@ import { useLocalHub } from "./shell/useLocalHub";
 import "./theme.css";
 import { Palette, type PaletteScope } from "../features/search/Palette";
 import { openBoardCard } from "./shell/boardIntent";
-import { isLensScreen, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
+import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
 import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
 import { useShellData } from "./shell/useShellData";
@@ -44,6 +45,21 @@ function usePaletteKey(toggle: () => void) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggle]);
+}
+
+/** #14584: the app socket's `app_navigate` verb emits `app://navigate` from Rust; the shell
+ * follows it exactly as if the operator had clicked the same place. An unknown screen (Rust
+ * validated it, the shell checks again) is ignored, not a crash. */
+function useAppNavigate(onNavigate: Navigate) {
+  useEffect(() => {
+    let stopped = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ screen: string; project?: string }>("app://navigate", ev => {
+      const screen = screenOf(ev.payload?.screen ?? "");
+      if (screen) onNavigate(screen, ev.payload?.project || undefined);
+    }).then(stop => { if (stopped) stop(); else unlisten = stop; });
+    return () => { stopped = true; unlisten?.(); };
+  }, [onNavigate]);
 }
 
 function FleetScreenView({ screen, props, projects, live, me }: {
@@ -164,6 +180,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   };
   const togglePalette = useCallback(() => setPalette(cur => (cur ? null : { kind: "global" })), []);
   usePaletteKey(togglePalette);
+  useAppNavigate(onNavigate);
   const start = useStartProject({ addProject: data.addProject, onNavigate, deps: startDeps });
   // #14271: one wake path for the Start buttons and the chat panel; it also makes the project active and opens its Workspace.
   const wakeProject = useCallback((project: string) => { void start.retry(project); onNavigate("workspace", project); }, [start, onNavigate]);

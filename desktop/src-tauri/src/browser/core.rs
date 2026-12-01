@@ -41,6 +41,20 @@ pub trait Backend: Send + Sync {
     fn app_snapshot(&self, _window: &str, _project: &str) -> BrowserResult<Vec<u8>> {
         Err(BrowserError::new("unsupported", "app snapshots are only available on macOS"))
     }
+    /// #14584: fullscreens, unfullscreens or focuses the app's own window (main or a pop-out).
+    fn app_window(&self, _window: &str, _project: &str, _action: &str) -> BrowserResult<Value> {
+        Err(BrowserError::new("unsupported", "app window control is only available on macOS"))
+    }
+    /// #14584: tells the shell to show a screen (and project) through the app event the front
+    /// end already uses for navigation.
+    fn app_navigate(&self, _screen: &str, _project: &str) -> BrowserResult<()> {
+        Err(BrowserError::new("unsupported", "app navigation is only available on macOS"))
+    }
+    /// #14584: runs a script in the window's main webview (the shell, or a pop-out's toolbar)
+    /// and waits for its JSON result.
+    fn app_eval(&self, _window: &str, _project: &str, _js: &str, _timeout: Duration) -> BrowserResult<String> {
+        Err(BrowserError::new("unsupported", "app control is only available on macOS"))
+    }
     /// Moves every page of the project into its own window.
     fn pop_out(&self, project: &str, frame: Option<Rect>) -> BrowserResult<()>;
     /// Returns the popped-out window's frame so the core can remember it.
@@ -1184,8 +1198,16 @@ impl BrowserCore {
 
     fn run_op(self: &Arc<Self>, req: &Value) -> BrowserResult<Value> {
         let s = |k: &str| req.get(k).and_then(Value::as_str).map(str::to_string);
-        if s("op").as_deref() == Some("app_screenshot") {
-            return super::app_screenshot::capture(self.backend.as_ref(), &self.bus_dir, req);
+        // The app verbs drive the app's own chrome and UI, not a project's browser, so they run
+        // before the project requirement and its browser-control gates.
+        if let Some(op) = s("op").as_deref() {
+            match op {
+                "app_screenshot" => return super::app_screenshot::capture(self.backend.as_ref(), &self.bus_dir, req),
+                "app_window" | "app_navigate" | "app_click" | "app_read" => {
+                    return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout)
+                }
+                _ => {}
+            }
         }
         let project = s("project").filter(|p| !p.is_empty()).ok_or_else(|| BrowserError::new("bad_request", "project is required"))?;
         let op = s("op").ok_or_else(|| BrowserError::new("bad_request", "op is required"))?;
