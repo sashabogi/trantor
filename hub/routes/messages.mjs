@@ -1,70 +1,14 @@
-/* oxlint-disable anti-slop/no-conditional-empty-object-spread -- SAFETY: Optional message fields must remain absent, not undefined; preserving the existing spread keeps the signed wire shape identical. */
+import { sendMessage } from "../send-message.mjs";
 import { routeContractTransfer } from "./contract-transfer.mjs";
 import { setTimeout, setInterval, clearInterval } from "node:timers";
 
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
-  const {
-    state, body, json, stripNulText, copyTask, crossProjectGuard, touch, pushToStreams,
-    appendEvent, appendCardEvent, appendTaskLog, markDelivered, contractsFor, canUseInboxSession, inboxWindow,
-    deliverable, inboxReadable, inboxResponse, filterReadable, canRead, streams,
-    AUTH_MODE, persistHealth, duty, now, markDirty, assertNoSecrets, PEER_TTL_MS,
-    CONTRACT_WINDOW_MS, PUBLIC_URL, turnTelemetry,
-  } = ctx;
+  const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
     if (req.method === "POST" && P === "/send") {
       const b = await body(req);
-      const text = stripNulText(b.text);
-      if (!b.from || !text.trim()) return json(res, 400, { error: "from and non-empty text required" });
-      const secretCheck = assertNoSecrets(text);
-      if (!secretCheck.ok) return json(res, 400, { error: "secret detected", kinds: secretCheck.kinds || [] });
-      if (auth?.identity && String(b.from) !== String(auth.identity.name || "")) return json(res, 403, { error: "from must match signer" });
-      const cpg = crossProjectGuard(auth, P, b);
-      if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
-      touch(b.from, undefined, undefined, undefined, auth);
-      // attribute the message to a project so the dashboard can show it in that project's lane.
-      // explicit b.project wins; else the sender's known project; else parsed from a "host:project" id.
-      const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
-      // `re` threads an OUTCOME back to the CONTRACT it answers. Without it "what am I still owed"
-      // is guesswork: a seat still working and a seat that died look identical from the sender's
-      // side, which is how an orchestrator ends up waiting forever on a dead peer.
-      const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
-      const kind = String(b.kind || "").slice(0, 40);
-      // `wake:false` is the SENDER saying this message is context, not a contract: the receiving
-      // runner batches it into that seat's next turn instead of spending a whole CLI session on
-      // it (#6134). Stored only when false — absent means wake, so every older client is unchanged.
-      const wake = b.wake === false ? { wake: false } : {};
-      const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project: String(b.project || fromProj || "").slice(0, 80), ...(re ? { re } : {}), ...(kind ? { kind } : {}), ...wake };
-      const peer = state.peers[msg.from];
-      if (msg.to === "all" && msg.kind === "status" && peer?.status === "crew member booting" && /^[A-Za-z0-9_.-]+ reporting — ready for a contract\b/.test(msg.text.trim())) {
-        peer.status = "idle";
-        peer.phase = "idle";
-        peer.phaseSince = msg.ts;
-      }
-      state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
-      markDirty(); pushToStreams(msg);               // <-- instant push to live watchers
-      // Mirror onto the unified log. `refs` = the card ids this message cites (#3701), which is what
-      // lets the FEED thread a conversation under the card it's about. Deliberately NOT `taskId`:
-      // that field is the card-event key, and /card must keep counting card events only.
-      const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
-      appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
-      // #7756: the ask primitive's board half — a kind:ask blocks the card it cites (the question is
-      // the note, so the board reads why nothing moves); the answer (re = the ask's id) unblocks it.
-      const askCardMove = (cardId, to, noteText) => {
-        const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
-        if (!found || found.status === to || (to === "doing" && found.status !== "blocked")) return;
-        const t = copyTask(found);
-        const from = t.status;
-        (t.history ||= []).push({ from, to, by: msg.from, ts: now() });
-        if (t.history.length > 40) t.history.splice(0, 10);
-        t.status = to; t.updated = now();
-        appendTaskLog(t, msg.from, noteText); appendCardEvent("moved", t, msg.from, from, to); markDirty();
-      };
-      if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
-      else if (re) {
-        const opened = state.messages.find(m => m.id === re && m.kind === "ask");
-        if (opened) askCardMove(Number((String(opened.text).match(/#(\d{1,7})(?![0-9])/) || [])[1] || 0), "doing", `answered: ${text}`);
-      }
-      return json(res, 200, { ok: true, id: msg.id });
+      const result = sendMessage(ctx, auth, b);
+      return json(res, result.code, result.payload);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
     // Open contracts carry the assignee's presence — the actionable half of "still waiting" is
@@ -105,6 +49,12 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
       });
     }
 
+  return routeDelivery({ req, res, q, P, auth, ctx });
+}
+
+function routeDelivery({ req, res, q, P, auth, ctx }) {
+  const { state, json, touch, markDelivered, canUseInboxSession, inboxWindow,
+    deliverable, inboxReadable, inboxResponse, now } = ctx;
     if (req.method === "GET" && P === "/inbox") {
       if (!canUseInboxSession(auth, q.session)) return json(res, 403, { error: "forbidden" });
       touch(q.session, undefined, undefined, undefined, auth); const window = inboxWindow(q.since);
@@ -143,6 +93,12 @@ export async function routeMessages({ req, res, q, P, auth, ctx }) {
       tick();
       return true;
     }
+  return routeMessageViews({ req, res, q, P, auth, ctx });
+}
+
+function routeMessageViews({ req, res, q, P, auth, ctx }) {
+  const { state, json, touch, inboxReadable, canRead, streams, filterReadable,
+    AUTH_MODE, PEER_TTL_MS, now, persistHealth, turnTelemetry, PUBLIC_URL, duty } = ctx;
     if (req.method === "GET" && P === "/stream") {                 // SSE — true push, no polling
       const session = q.session || "all";
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "connection": "keep-alive", "access-control-allow-origin": "*" });
