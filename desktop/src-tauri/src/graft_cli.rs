@@ -743,11 +743,8 @@ mod tests {
     use super::*;
     use std::collections::{BTreeSet, HashMap, HashSet};
 
-    /// Both real-checkout drills run `graft build .` in THIS repo, and cargo runs tests in
-    /// parallel: two builds writing graft/.graph at once lose the race and one reports a bare
-    /// "build failed" (#8223 — 11/1 parallel, 12/0 with --test-threads=1). The checkout is a
-    /// shared resource, so the drills take turns on it. Poison is stepped over deliberately:
-    /// a drill that already failed must not convert every later drill into a lock panic.
+    /// Real-checkout drills share graft/.graph, so cargo's parallel tests must take turns (#8223).
+    /// Poison is ignored so one failed drill does not panic every later drill.
     fn checkout_drill() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -852,11 +849,13 @@ mod tests {
     fn a_failing_build_reports_graft_s_own_last_line() {
         let dir = temp_dir("failing");
         let script = dir.join("graft");
-        std::fs::write(&script, "#!/bin/sh\necho first >&2\necho boom >&2\nexit 3\n").unwrap();
+        let staging = dir.join("graft.staging");
+        std::fs::write(&staging, "#!/bin/sh\necho first >&2\necho boom >&2\nexit 3\n").unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        std::fs::rename(&staging, &script).unwrap();
         let response = build_graph(&dir, Some(&script), "/usr/bin:/bin");
         let Response::Error { error } = response else {
             panic!("a failing build must not yield a graph")
@@ -1019,17 +1018,10 @@ mod tests {
         let Response::Graph(graph) = response else {
             panic!("second build failed: {response:?}")
         };
-        // A wall-clock number in a unit suite measures the machine, not the code. 2s is the
-        // Hotspots lens's UX budget on an idle operator machine, and it is a real requirement, but
-        // this suite runs on CI runners 2-3x slower and on a Mac that is simultaneously running
-        // crew seats: measured on this very checkout, 0.8s idle, 2.8s on a CI runner, 3.7s here
-        // with a seat building alongside. Gating on it red-lines main over load (#8223).
-        // There is no cold/warm split to gate on instead: cold 888ms, warm 756ms, warm again
-        // 1135ms, so run-to-run variance swamps the warm effect and a ratio would assert nothing.
-        // So the assertion is a PATHOLOGY ceiling, wide enough that only a full re-index or worse
-        // trips it, and the number is printed every run so a drift is visible before it is a bug.
-        // The product budget is drilled where it lives: TRANTOR_GRAFT_BUDGET_MS=2000 on a quiet
-        // machine, and the lens itself in the app.
+        // Wall-clock results measure machine load, not code: idle, CI, and concurrent-seat runs
+        // vary too widely for a 2s limit or cold/warm ratio (#8223). Gate only pathological
+        // regressions here and print elapsed time to expose drift. The 2s product budget belongs
+        // to TRANTOR_GRAFT_BUDGET_MS on a quiet machine and the in-app lens drill.
         let budget_ms: u128 = std::env::var("TRANTOR_GRAFT_BUDGET_MS")
             .ok()
             .and_then(|v| v.parse().ok())

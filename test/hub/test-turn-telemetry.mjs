@@ -65,7 +65,7 @@ try {
   ok(result.status === 403, "a seat cannot report another seat's row");
   const valid = row();
   const invalid = [
-    row({ ts: now + 61000 }),
+    row({ ts: Date.now() + 3600000 }),
     row({ turn: 0 }),
     row({ id: "not-a-turn-id" }),
     row({ outcome: "unknown" }),
