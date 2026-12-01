@@ -97,11 +97,7 @@ impl ViewState {
   }
 }
 
-/// #6317: every event handler below used to `.unwrap()` this weak ref, panicking inside an
-/// `extern "C"` AppKit callback with no unwind ABI (`panic_cannot_unwind` -> SIGABRT) whenever
-/// the window had already started tearing down but the view kept receiving late events (e.g. an
-/// IME/key event settling after a composer send). A gone window has nothing to report events
-/// to, so callers treat `None` as "no-op this callback" instead of crashing the process.
+/// A gone window makes late AppKit callbacks no-ops instead of panicking across C (#6317).
 fn live_window(state: &ViewState) -> Option<Retained<NSWindow>> {
   state.ns_window.load()
 }
@@ -292,19 +288,23 @@ extern "C" fn dealloc(this: &Object, _sel: Sel) {
   unsafe {
     let state: *mut c_void = *this.get_ivar("taoState");
     let marked_text: *mut NSMutableAttributedString = *this.get_ivar("markedText");
-    let _: () = msg_send![marked_text, release];
+    // Cleanup can reenter our callbacks; detach the state before releasing anything (#14587).
+    if let Some(ivar) = this.class().instance_variable(c"taoState") {
+      *ivar.load_ptr::<*mut c_void>(this) = ptr::null_mut();
+    }
+    if let Some(ivar) = this.class().instance_variable(c"markedText") {
+      *ivar.load_ptr::<*mut NSMutableAttributedString>(this) = ptr::null_mut();
+    }
     if !state.is_null() {
-      // AppKit keeps routing mouse moves to a view's tracking rect after the view is torn down:
-      // drop the rect first, then clear the ivar so a straggler event sees no state (2.1.20 crash)
       let st = &mut *(state as *mut ViewState);
       if let Some(tracking_rect) = st.tracking_rect.take() {
         let _: () = msg_send![this, removeTrackingRect: tracking_rect];
       }
-      if let Some(ivar) = this.class().instance_variable(c"taoState") {
-        *ivar.load_ptr::<*mut c_void>(this) = std::ptr::null_mut();
-      }
       drop(Box::from_raw(state as *mut ViewState));
     }
+    let _: () = msg_send![marked_text, release];
+    // Raw ClassBuilder callbacks have no ARC epilogue: NSView must finish teardown (#14587).
+    let _: () = msg_send![super(this, class!(NSView)), dealloc];
   }
 }
 
@@ -642,61 +642,8 @@ unsafe fn insert_text_inner(this: &Object, string: &NSString) {
 
 extern "C" fn do_command_by_selector(_this: &Object, _sel: Sel, _command: Sel) {
   trace!("Triggered `doCommandBySelector`");
-  // TODO: (Artur) all these inputs seem to trigger a key event with the correct text
-  // content so this is not needed anymore, it seems.
-
-  // Basically, we're sent this message whenever a keyboard event that doesn't generate a "human readable" character
-  // happens, i.e. newlines, tabs, and Ctrl+C.
-
-  // unsafe {
-  //     let state_ptr: *mut c_void = *this.get_ivar("taoState");
-  //     let state = &mut *(state_ptr as *mut ViewState);
-
-  //     let mut events = VecDeque::with_capacity(1);
-  //     if command == sel!(insertNewline:) {
-  //         // The `else` condition would emit the same character, but I'm keeping this here both...
-  //         // 1) as a reminder for how `doCommandBySelector` works
-  //         // 2) to make our use of carriage return explicit
-  //         events.push_back(EventWrapper::StaticEvent(Event::WindowEvent {
-  //             window_id: WindowId(get_window_id(&state.ns_window.load().unwrap())),
-  //             event: WindowEvent::ReceivedCharacter('\r'),
-  //         }));
-  //     } else {
-  //         let raw_characters = state.raw_characters.take();
-  //         if let Some(raw_characters) = raw_characters {
-  //             for character in raw_characters
-  //                 .chars()
-  //                 .filter(|c| !is_corporate_character(*c))
-  //             {
-  //                 events.push_back(EventWrapper::StaticEvent(Event::WindowEvent {
-  //                     window_id: WindowId(get_window_id(&state.ns_window.load().unwrap())),
-  //                     event: WindowEvent::ReceivedCharacter(character),
-  //                 }));
-  //             }
-  //         }
-  //     };
-  //     AppState::queue_events(events);
-  // }
-
   trace!("Completed `doCommandBySelector`");
 }
-
-// Get characters
-// fn get_characters(event: id, ignore_modifiers: bool) -> String {
-//   unsafe {
-//     let characters: id = if ignore_modifiers {
-//       msg_send![event, charactersIgnoringModifiers]
-//     } else {
-//       msg_send![event, characters]
-//     };
-
-//     assert_ne!(characters, nil);
-//     let slice = slice::from_raw_parts(characters.UTF8String() as *const c_uchar, characters.len());
-
-//     let string = str::from_utf8_unchecked(slice);
-//     string.to_owned()
-//   }
-// }
 
 // As defined in: https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/CORPCHAR.TXT
 fn is_corporate_character(c: char) -> bool {
@@ -713,30 +660,6 @@ fn is_corporate_character(c: char) -> bool {
     _ => false,
   }
 }
-
-// // Retrieves a layout-independent keycode given an event.
-// fn retrieve_keycode(event: id) -> Option<VirtualKeyCode> {
-//     #[inline]
-//     fn get_code(ev: id, raw: bool) -> Option<VirtualKeyCode> {
-//         let characters = get_characters(ev, raw);
-//         characters.chars().next().and_then(|c| char_to_keycode(c))
-//     }
-
-//     // Cmd switches Roman letters for Dvorak-QWERTY layout, so we try modified characters first.
-//     // If we don't get a match, then we fall back to unmodified characters.
-//     let code = get_code(event, false).or_else(|| get_code(event, true));
-
-//     // We've checked all layout related keys, so fall through to scancode.
-//     // Reaching this code means that the key is layout-independent (e.g. Backspace, Return).
-//     //
-//     // We're additionally checking here for F21-F24 keys, since their keycode
-//     // can vary, but we know that they are encoded
-//     // in characters property.
-//     code.or_else(|| {
-//         let scancode = get_scancode(event);
-//         scancode_to_keycode(scancode).or_else(|| check_function_keys(&get_characters(event, true)))
-//     })
-// }
 
 // Update `state.modifiers` if `event` has something different
 fn update_potentially_stale_modifiers(state: &mut ViewState, event: &NSEvent) {
@@ -803,12 +726,7 @@ unsafe fn key_down_inner(this: &mut Object, event: &NSEvent) {
     let key_event = create_key_event(event, true, is_repeat, in_ime, None);
     let is_arrow_key = is_arrow_key(key_event.physical_key);
     if pass_along {
-      // The `interpretKeyEvents` above, may invoke `set_marked_text` or `insert_text`,
-      // if the event corresponds to an IME event.
-      // If `set_marked_text` or `insert_text` were not invoked, then the IME was deactivated,
-      // and we should cancel the IME session.
-      // When using arrow keys in an IME window, the input context won't invoke the
-      // IME related methods, so in that case we shouldn't cancel the IME session.
+      // Cancel preedit when no IME callback fired; arrow keys inside IME are an exception.
       let is_preediting: bool = state.in_ime_preedit;
       if is_preediting && !state.key_triggered_ime && !is_arrow_key {
         // In this case we should cancel the IME session.
@@ -1343,11 +1261,7 @@ pub unsafe fn inset_traffic_lights(window: &NSWindow, position: LogicalPosition<
 
 #[cfg(test)]
 mod window_teardown_tests {
-  // #6317: the 2026-09-03 crashes (10:08, 21:48) were this exact shape — a key/IME event
-  // landing on a `TaoView` whose window had already started tearing down, so `ns_window.load()`
-  // returned `None` and the old `.unwrap()` calls turned that into a SIGABRT. `Weak::default()`
-  // reproduces "window already gone" without needing a real `NSWindow` or the main thread, so
-  // this runs as an ordinary `cargo test`.
+  // A missing weak window reproduces late-event handling without AppKit or a main thread (#6317).
   use super::*;
 
   fn state_with_gone_window() -> ViewState {

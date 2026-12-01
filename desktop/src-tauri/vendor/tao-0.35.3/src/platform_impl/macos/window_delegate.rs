@@ -6,6 +6,7 @@ use std::{
   f64,
   ffi::CStr,
   os::raw::c_void,
+  ptr,
   sync::{Arc, Weak},
 };
 
@@ -281,13 +282,18 @@ fn with_state<F: FnOnce(&mut WindowDelegateState) -> T, T>(this: &Object, callba
 }
 
 extern "C" fn dealloc(this: &Object, _sel: Sel) {
-  with_state(this, |state| unsafe {
-    drop(Box::from_raw(state as *mut WindowDelegateState));
-  });
-  // clear the ivar so a straggler notification sees no state rather than freed memory (#14556)
   #[allow(deprecated)]
-  if let Some(ivar) = this.class().instance_variable(c"taoState") {
-    unsafe { *ivar.load_ptr::<*mut c_void>(this) = std::ptr::null_mut() };
+  unsafe {
+    let state: *mut c_void = *this.get_ivar("taoState");
+    // Dropping the retained window/view can reenter the delegate; detach state first (#14587).
+    if let Some(ivar) = this.class().instance_variable(c"taoState") {
+      *ivar.load_ptr::<*mut c_void>(this) = ptr::null_mut();
+    }
+    if !state.is_null() {
+      drop(Box::from_raw(state as *mut WindowDelegateState));
+    }
+    // Raw ClassBuilder callbacks must explicitly finish superclass teardown (#14587).
+    let _: () = msg_send![super(this, class!(NSResponder)), dealloc];
   }
 }
 
@@ -390,17 +396,8 @@ extern "C" fn window_did_become_key(this: &Object, _: Sel, _: id) {
 extern "C" fn window_did_resign_key(this: &Object, _: Sel, _: id) {
   trace!("Triggered `windowDidResignKey:`");
   with_state(this, |state| {
-    // It happens rather often, e.g. when the user is Cmd+Tabbing, that the
-    // NSWindowDelegate will receive a didResignKey event despite no event
-    // being received when the modifiers are released.  This is because
-    // flagsChanged events are received by the NSView instead of the
-    // NSWindowDelegate, and as a result a tracked modifiers state can quite
-    // easily fall out of synchrony with reality.  This requires us to emit
-    // a synthetic ModifiersChanged event when we lose focus.
-    //
-    // Here we (very unsafely) acquire the taoState (a ViewState) from the
-    // Object referenced by state.ns_view (an IdRef, which is dereferenced
-    // to an id)
+    // Focus can leave before the view receives modifier releases; synthesize the missing change.
+    // The saved TaoView owns the state, even when wry replaced the window's content view.
     #[allow(deprecated)] // TODO: Use define_class!
     let state_ptr: *mut c_void = unsafe {
       let ns_view: &Object = &state.ns_view;
@@ -551,14 +548,7 @@ extern "C" fn window_will_use_fullscreen_presentation_options(
   _: id,
   proposed_options: NSUInteger,
 ) -> NSUInteger {
-  // Generally, games will want to disable the menu bar and the dock. Ideally,
-  // this would be configurable by the user. Unfortunately because of our
-  // `CGShieldingWindowLevel() + 1` hack (see `set_fullscreen`), our window is
-  // placed on top of the menu bar in exclusive fullscreen mode. This looks
-  // broken so we always disable the menu bar in exclusive fullscreen. We may
-  // still want to make this configurable for borderless fullscreen. Right now
-  // we don't, for consistency. If we do, it should be documented that the
-  // user-provided options are ignored in exclusive fullscreen.
+  // Exclusive fullscreen sits above the menu bar (CGShieldingWindowLevel + 1), so hide it.
   let mut options: NSUInteger = proposed_options;
   with_state(this, |state| {
     state.with_window(|window| {
@@ -621,22 +611,7 @@ extern "C" fn window_did_exit_fullscreen(this: &Object, _: Sel, _: id) {
   trace!("Completed `windowDidExitFullscreen:`");
 }
 
-/// Invoked when fail to enter fullscreen
-///
-/// When this window launch from a fullscreen app (e.g. launch from VS Code
-/// terminal), it creates a new virtual destkop and a transition animation.
-/// This animation takes one second and cannot be disable without
-/// elevated privileges. In this animation time, all toggleFullscreen events
-/// will be failed. In this implementation, we will try again by using
-/// performSelector:withObject:afterDelay: until window_did_enter_fullscreen.
-/// It should be fine as we only do this at initialzation (i.e with_fullscreen
-/// was set).
-///
-/// From Apple doc:
-/// In some cases, the transition to enter full-screen mode can fail,
-/// due to being in the midst of handling some other animation or user gesture.
-/// This method indicates that there was an error, and you should clean up any
-/// work you may have done to prepare to enter full-screen mode.
+/// Retry initial fullscreen after a competing Space transition has finished animating.
 extern "C" fn window_did_fail_to_enter_fullscreen(this: &Object, _: Sel, _: id) {
   trace!("Triggered `windowDidFailToEnterFullscreen:`");
   with_state(this, |state| {
