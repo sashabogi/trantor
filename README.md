@@ -441,6 +441,16 @@ trantor setup | doctor | connect | profile | provider | models
   the drill loop; the XCTest drills in `ios/` stay the regression gate. `trantor doctor` reports
   the AXe pin.
 
+- **`trantor app screenshot [--window main|popout] [--project <name>] [--out file.png]`** — the
+  desktop app snapshots its own window and writes a PNG, so an agent can look at the UI it just
+  built without macOS Screen Recording permission. Agents get the same as the `app_screenshot`
+  tool. The pop-out window is picked by project (default: the caller's).
+
+- **herdr signing** — herdr ships ad-hoc signed, so each herdr update used to orphan its Screen
+  Recording toggle while it still showed on. `trantor herdr install` and `trantor open` re-sign an
+  ad-hoc herdr with your Developer ID under the fixed identifier `com.trantor.herdr`, so the grant
+  survives updates; `trantor doctor` reports the state and `--fix` re-signs.
+
 - **`trantor new <name>`** — project genesis in one command: makes the dir under your dev root
   (`TRANTOR_DEV_ROOT`, else the Projects folder chosen in the app's Settings, stored as
   `projectsRoot` in `~/.agent-bus/config.json`, else `~/development`), git on main (or `--from <git-url>`, or `--adopt` an

@@ -288,13 +288,18 @@ try {
   const report = JSON.parse(doctorRun.stdout);
   assert.ok(report.sections.includes("herdr"), `the herdr section is in the doctor report: ${JSON.stringify(report.sections)}`);
   const signingRow = [...(report.ok || []), ...(report.issues || []), ...(report.notes || [])].find((r) => r.section === "herdr" && /signing|Developer-ID/i.test(r.message));
-  assert.ok(!signingRow || signingRow.message.includes("skipped (not macOS)"), `on this platform the signing row says skipped: ${JSON.stringify(signingRow)}`);
-  // --fix changes nothing on a platform where the probe skips (and must not corrupt the report;
-  // the exit code still tracks the issue count, like the plain run above)
-  const doctorFixRun = spawnSync(process.execPath, [join(ROOT, "bin", "doctor.mjs"), "--json", "--fix"], { encoding: "utf8", env: { ...process.env, HOME: root }, timeout: 120_000 });
-  assert.ok(doctorFixRun.stdout.trim().startsWith("{"), `doctor --json --fix produced a report: ${String(doctorFixRun.stderr).slice(0, 200)}`);
-  const fixReport = JSON.parse(doctorFixRun.stdout);
-  assert.ok(fixReport.sections.includes("herdr"), "doctor --fix still reports the herdr section");
+  if (process.platform === "darwin") {
+    // On a Mac the probe reads a real binary: only check the row exists, and never run --fix here,
+    // which would re-sign whatever herdr is on PATH during a test run.
+    assert.ok(signingRow, `on macOS doctor reports a herdr signing row: ${JSON.stringify(report.sections)}`);
+  } else {
+    assert.ok(!signingRow || signingRow.message.includes("skipped (not macOS)"), `on this platform the signing row says skipped: ${JSON.stringify(signingRow)}`);
+    // --fix changes nothing where the probe skips, and must not corrupt the report
+    const doctorFixRun = spawnSync(process.execPath, [join(ROOT, "bin", "doctor.mjs"), "--json", "--fix"], { encoding: "utf8", env: { ...process.env, HOME: root }, timeout: 120_000 });
+    assert.ok(doctorFixRun.stdout.trim().startsWith("{"), `doctor --json --fix produced a report: ${String(doctorFixRun.stderr).slice(0, 200)}`);
+    const fixReport = JSON.parse(doctorFixRun.stdout);
+    assert.ok(fixReport.sections.includes("herdr"), "doctor --fix still reports the herdr section");
+  }
   // the open entrypoint imports cleanly end-to-end (the check itself is platform-guarded)
   const openRun = spawnSync(process.execPath, [join(ROOT, "bin", "crew.mjs"), "open", "--help"], { encoding: "utf8", env: { ...process.env, HOME: root }, timeout: 60_000 });
   assert.equal(openRun.status, 0, openRun.stderr);
