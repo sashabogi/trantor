@@ -17,6 +17,7 @@ import { ShortcutLayer } from "./shell/ShortcutLayer";
 import { keepInputsPlain } from "./shell/plainInputs";
 import { AgentCliBanner } from "./shell/AgentCliBanner";
 import { Rail } from "./shell/Rail";
+import { useDecisionsFor } from "./shell/decisionsAdapter";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
 import { ProjectFrame } from "./shell/ProjectFrame";
@@ -119,6 +120,7 @@ function TrantorCliBanner() {
 
 export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   const data = useShellData();
+  const decisionsFor = useDecisionsFor(data.client);
   const localHub = useLocalHub();
   const onboarding = useOnboardingGate();
   const { setActive } = data;
@@ -183,7 +185,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">
-        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} unread={data.unread} update={data.update} onNavigate={onNavigate} onWake={wakeProject} />
+        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} unread={data.unread} update={data.update} onNavigate={onNavigate} onWake={wakeProject} decisionsFor={decisionsFor} />
         <main data-screen={screen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {isLensScreen(screen)
             ? <LensScreenView screen={screen} props={props} me={data.me} notice={notice} />
