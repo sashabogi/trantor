@@ -15,6 +15,11 @@ use tauri::{ipc::Channel, State};
 const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
 const DETACH_REAP_TIMEOUT: Duration = Duration::from_secs(2);
+/// #14637: the stored killer is portable-pty's `clone_killer`, which sends SIGHUP *only* —
+/// unlike the crate's own `Child::kill`, which escalates to SIGKILL after a grace period. A
+/// shell that catches or defers SIGHUP can outlive the reap window, so after this grace we
+/// escalate ourselves. Same order as the crate's own 200ms grace.
+const KILL_ESCALATION_GRACE: Duration = Duration::from_millis(250);
 
 /// The largest single write to the pty master, and the pause between writes. A paste can be many
 /// kilobytes; the pty's input queue is bounded, so one giant `write_all` either blocks the whole
@@ -87,6 +92,38 @@ pub struct TerminalManager {
     /// client ("already has an attached client"), so a second request for the same target must
     /// first kill the child this app itself registered. Keyed by the pane target string.
     targets: Mutex<HashMap<String, u64>>,
+}
+
+/// The wait half of `detach`/`kill_all` (#14637): poll the `reaped` flag the waiter's waitpid
+/// sets, bounded by `deadline`. A deferred or ignored SIGHUP has no other bound, so once
+/// `KILL_ESCALATION_GRACE` has passed every child still alive gets SIGKILL — the one signal
+/// it cannot catch, defer or ignore — inside the existing deadline, which is not lengthened.
+fn reap_sessions(sessions: &[Arc<TerminalSession>], deadline: Instant) -> bool {
+    let escalate_after = Instant::now() + KILL_ESCALATION_GRACE;
+    let mut escalated = vec![false; sessions.len()];
+    loop {
+        if sessions.iter().all(|s| s.reaped.load(Ordering::SeqCst)) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        if Instant::now() >= escalate_after {
+            for (session, sent) in sessions.iter().zip(&mut escalated) {
+                if !*sent && !session.reaped.load(Ordering::SeqCst) {
+                    *sent = true;
+                    if let Some(pid) = session.pid {
+                        // SAFETY: the pid is this session's own child, captured at spawn, and
+                        // the waiter thread has not reaped it yet, so the kernel cannot have
+                        // reused it. Errors (e.g. the child dying mid-race) are ignored: the
+                        // poll loop only ever reports the waiter's own verdict.
+                        let _ = unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+                    }
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 impl TerminalManager {
@@ -268,13 +305,15 @@ impl TerminalManager {
             let _ = killer.kill();
         }
         drop(crate::lock_or_recover(&session.writer));
-        let deadline = Instant::now() + DETACH_REAP_TIMEOUT;
-        while !session.reaped.load(Ordering::SeqCst) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        // The kill above is a bare SIGHUP (see KILL_ESCALATION_GRACE): reap_sessions escalates a
+        // child that defers it, so the 2s window bounds the reap instead of gambling on it.
+        let reaped = reap_sessions(
+            std::slice::from_ref(&session),
+            Instant::now() + DETACH_REAP_TIMEOUT,
+        );
         Ok(DetachReport {
             pid: session.pid,
-            reaped: session.reaped.load(Ordering::SeqCst),
+            reaped,
         })
     }
 
@@ -291,17 +330,10 @@ impl TerminalManager {
             let mut killer = crate::lock_or_recover(&session.killer);
             let _ = killer.kill();
         }
-        let deadline = Instant::now() + DETACH_REAP_TIMEOUT;
-        while Instant::now() < deadline
-            && sessions.iter().any(|s| !s.reaped.load(Ordering::SeqCst))
-        {
-            thread::sleep(Duration::from_millis(20));
-        }
+        let all_reaped = reap_sessions(&sessions, Instant::now() + DETACH_REAP_TIMEOUT);
         KillAllReport {
             killed: sessions.len(),
-            all_reaped: sessions
-                .iter()
-                .all(|s| s.reaped.load(Ordering::SeqCst)),
+            all_reaped,
         }
     }
 
@@ -512,6 +544,21 @@ mod tests {
         cmd
     }
 
+    /// Drain the reader channel until `needle` appears — proves the child ran far enough for
+    /// its trap to be installed before the test kills it, so the kill cannot land in the exec
+    /// window where the signal disposition is still the default.
+    fn wait_for_output(rx: &mpsc::Receiver<Vec<u8>>, needle: &str) {
+        let mut seen = String::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && !seen.contains(needle) {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => seen.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(_) => {}
+            }
+        }
+        assert!(seen.contains(needle), "child never printed {needle:?}: {seen:?}");
+    }
+
     #[test]
     fn sub_ids_are_monotonic_and_removed_on_detach() {
         let manager = TerminalManager::default();
@@ -560,6 +607,60 @@ mod tests {
             "detach must wait for the waiter thread to reap the child"
         );
         assert!(!manager.contains(sub));
+    }
+
+    /// #14637: a child that defers a trapped SIGHUP until its foreground command finishes — the
+    /// interactive exit-sequence shape — outlives the 2s reap window and detach reported
+    /// reaped=false (the keystrokes flake). READY gates the kill past the exec window; the
+    /// grace-period SIGKILL must close the hole deterministically.
+    #[test]
+    fn a_child_that_defers_sighup_behind_a_command_is_still_reaped_by_detach() {
+        let manager = TerminalManager::default();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let sub = manager
+            .attach_command(
+                shell_command("trap 'exit 0' HUP; printf 'READY'; while :; do sleep 5; done"),
+                Arc::new(move |bytes| {
+                    let _ = tx.send(bytes);
+                }),
+            )
+            .expect("attach");
+        wait_for_output(&rx, "READY");
+
+        let report = manager.detach(sub).expect("detach");
+        assert!(
+            report.reaped,
+            "a child deferring SIGHUP behind a command must be SIGKILLed and reaped, \
+             not outlive the window"
+        );
+        assert!(!manager.contains(sub));
+    }
+
+    /// The ignore-variant of the same hole for the teardown path: a SIG_IGN shell never dies
+    /// from the bare SIGHUP at all.
+    #[test]
+    fn kill_all_escalates_a_child_that_ignores_sighup() {
+        let manager = TerminalManager::default();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let _sub = manager
+            .attach_target(
+                "w9:p1G",
+                shell_command("trap '' HUP; printf 'READY'; while :; do sleep 1; done"),
+                Arc::new(move |bytes| {
+                    let _ = tx.send(bytes);
+                }),
+            )
+            .expect("attach")
+            .sub;
+        wait_for_output(&rx, "READY");
+
+        let report = manager.kill_all();
+        assert_eq!(report.killed, 1);
+        assert!(
+            report.all_reaped,
+            "kill_all must SIGKILL a SIGHUP-immune child within the window"
+        );
+        assert_eq!(manager.target_count(), 0);
     }
 
     #[test]
