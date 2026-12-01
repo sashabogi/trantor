@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { FilesColumn } from "../screens/Workspace/FilesColumn";
+import { requestNewFile } from "./ScmSidebar/sectionState";
 import { ExplorerTree } from "./ExplorerTree";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -31,11 +32,13 @@ const PANEL = {
 };
 
 let calls: { command: string; args: Args }[];
+let created: string[];
 let host: HTMLDivElement;
 let root: Root;
 let panelFails = false;
 beforeEach(() => {
   calls = [];
+  created = [];
   panelFails = false;
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -46,7 +49,12 @@ beforeEach(() => {
     // SAFETY: mockIPC types payload as unknown; these commands are invoked with an object of named args.
     const args = (payload ?? {}) as Args;
     calls.push({ command, args });
-    if (command === "project_files") return JSON.stringify(args.sub === "src" ? SRC : args.sub ? [] : ROOT);
+    if (command === "project_files")
+      return JSON.stringify(args.sub === "src"
+        // #14633: a created file joins the listing, so open-after-create can see its row.
+        ? [...SRC, ...created.filter(p => p.startsWith("src/")).map(p => ({ name: p.slice(p.lastIndexOf("/") + 1), path: p, dir: false, status: "??" }))]
+        : args.sub ? [] : ROOT);
+    if (command === "create_file") { created.push(String(args.path)); return null; }
     if (command === "git_panel") { if (panelFails) throw new Error("git is not reachable"); return JSON.stringify(PANEL); }
     if (command === "plugin:event|listen") return 1;
     return null;
@@ -58,8 +66,8 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); clearMocks(); vi.unstubAllGlobals(); });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 20)); });
-const mount = async (opened: string[] = [], seat: string | null = null) => {
-  await act(async () => { root.render(<ExplorerTree project="trantor" seat={seat} onOpen={p => opened.push(p)} />); });
+const mount = async (opened: string[] = [], seat: string | null = null, openPath: string | null = null) => {
+  await act(async () => { root.render(<ExplorerTree project="trantor" seat={seat} onOpen={p => opened.push(p)} openPath={openPath} />); });
   await flush();
 };
 const item = (path: string) => host.querySelector<HTMLElement>(`[role="treeitem"][data-path="${path}"]`);
@@ -189,6 +197,37 @@ describe("behaviour", () => {
     await flush();
     expect(calls.filter(c => c.command === "create_file")).toHaveLength(1);
     expect(host.textContent).toContain("path escapes the project");
+  });
+
+  it("opens the created file, unfolds its path and shows its row selected (#14633)", async () => {
+    const opened: string[] = [];
+    await mount(opened);
+    await click(host.querySelector('button[aria-label="New file"]'));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="file name"]');
+    if (!input) throw new Error("no name input");
+    input.value = "src/new.ts";
+    await press(input, "Enter");
+    await flush();
+    expect(opened).toEqual(["src/new.ts"]);
+    expect(item("src")?.getAttribute("aria-expanded")).toBe("true");
+    // the host's selectedPath (set by the open) marks the new row, once it is listed
+    await mount(opened, null, "src/new.ts");
+    const row = item("src/new.ts");
+    expect(row).not.toBeNull();
+    expect(row?.hasAttribute("data-selected")).toBe(true);
+  });
+
+  it("opens the create input when asked (⌘N), also for a tree that mounts after the request (#14633)", async () => {
+    await mount();
+    expect(host.querySelector('input[aria-label="file name"]')).toBeNull();
+    await act(async () => { requestNewFile(); });
+    expect(host.querySelector('input[aria-label="file name"]')).not.toBeNull();
+    // the tree unmounts while the Files view switches; a request in the gap arms the next mount
+    await act(async () => { root.unmount(); });
+    await act(async () => { requestNewFile(); });
+    root = createRoot(host);
+    await mount();
+    expect(host.querySelector('input[aria-label="file name"]')).not.toBeNull();
   });
 
   it("renames and deletes from the row menu with the classic calls", async () => {

@@ -36,26 +36,45 @@ let navigated: string[];
 let herdrSeatsReply = "[]";
 let conflicted = false;
 let worktreesReply = "[]";
+// #14633: an untracked file the panel reports, and what a git_stage call staged.
+let untrackedPath: string | null = null;
+let stagedPaths: string[] = [];
+let ipc: { command: string; args: unknown }[] = [];
 beforeEach(() => {
   navigated = [];
   herdrSeatsReply = "[]";
   conflicted = false;
   worktreesReply = "[]";
+  untrackedPath = null;
+  stagedPaths = [];
+  ipc = [];
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
   });
   mockIPC((command, payload) => {
+    ipc.push({ command, args: payload });
     if (command === "git_worktrees") return worktreesReply;
     if (command === "herdr_seats") return herdrSeatsReply;
     if (command === "identity_name") return "sasha";
     if (command === "project_files") return ROOTS;
+    if (command === "git_stage") {
+      // SAFETY: mockIPC types payload as unknown; git_stage is invoked with { project, paths, unstage }.
+      const args = (payload ?? {}) as { paths?: string[]; unstage?: boolean };
+      if (!args.unstage) stagedPaths = [...stagedPaths, ...(args.paths ?? [])];
+      return null;
+    }
     if (command === "git_panel") {
       // SAFETY: mockIPC types payload as unknown; git_panel is invoked with an object of named args.
       const args = (payload ?? {}) as { agent?: string; scope?: string };
       if (args.agent) return JSON.stringify({ ...PANEL, branch: `seat/${args.agent}`, upstream: null, ahead: 3, behind: null });
-      return JSON.stringify(conflicted ? { ...PANEL, status: [...PANEL.status, { path: "src/c.ts", x: "U", y: "U" }] } : PANEL);
+      const untracked = untrackedPath
+        ? [{ path: untrackedPath, x: stagedPaths.includes(untrackedPath) ? "A" : "?", y: stagedPaths.includes(untrackedPath) ? " " : "?" }]
+        : [];
+      return JSON.stringify(conflicted
+        ? { ...PANEL, status: [...PANEL.status, ...untracked, { path: "src/c.ts", x: "U", y: "U" }] }
+        : { ...PANEL, status: [...PANEL.status, ...untracked] });
     }
     if (command === "file_diff") return "";
     if (command === "plugin:event|listen") return 1;
@@ -291,6 +310,27 @@ describe("the source control sidebar (#14044)", () => {
     await click(row ?? null);
     expect(navigated).toEqual([]);
     expect(docTabs()).toEqual(["file::README.md"]);
+  });
+
+  // #14633: the untracked row's stage action is a visible, labeled chip — not the hover-only +.
+  it("an untracked row shows a visible Stage action that moves it to Staged", async () => {
+    untrackedPath = "made/new.ts";
+    await mountScreen();
+    await settle();
+    const changes = () => column()?.querySelector('[data-section-body="changes"]');
+    const row = changes()?.querySelector('[data-change="made/new.ts"]');
+    expect(row?.textContent).toContain("U");
+    const stage = row?.querySelector<HTMLButtonElement>("[data-stage]");
+    expect(stage?.textContent).toBe("Stage");
+    expect(stage?.title).toContain("Stage");
+    expect(changes()?.querySelector('[data-change="made/new.ts"] [data-stage]')?.textContent).toBe("Stage");
+    await click(stage ?? null);
+    await settle();
+    expect(ipc.find(c => c.command === "git_stage")?.args).toMatchObject({ project: "trantor", paths: ["made/new.ts"], unstage: false });
+    const stagedRow = column()?.querySelector('[data-section-body="staged"] [data-change="made/new.ts"]');
+    expect(stagedRow).not.toBeNull();
+    expect(stagedRow?.querySelector("[data-stage]")).toBeNull();
+    expect(changes()?.querySelector('[data-change="made/new.ts"]')).toBeNull();
   });
 });
 

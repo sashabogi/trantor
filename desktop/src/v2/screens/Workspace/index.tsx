@@ -25,7 +25,7 @@ import { Output } from "../../ui/BottomPanel/Output";
 import { Problems } from "../../ui/BottomPanel/Problems";
 import { Terminals } from "../../ui/BottomPanel/Terminals";
 import { sendBottomPanel } from "../../ui/BottomPanel/state";
-import { readScmView, revealBranches, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
+import { readScmView, revealBranches, requestNewFile, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
 import { revealFolder } from "../Code/revealFolder";
 import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
@@ -189,7 +189,9 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   });
   const bench = useWorkbench(project, { onOpened, onRevealFolder, onSourceControl });
   const showSearch = useCallback(() => { setScmView("search"); showFiles(true); }, [setScmView, showFiles]);
-  useCodeCommands({ project, scope, refresh: () => {}, onError: () => {}, showSearch });
+  // #14633: ⌘N and the palette's New file… open the Files column on the tree's inline create input.
+  const newFile = useLatest(() => { setScmView("files"); showFiles(true); requestNewFile(); });
+  useCodeCommands({ project, scope, refresh: () => {}, onError: () => {}, showSearch, newFile });
 
   // #14265: the opens carry the scope the sidebar shows, which is a wt: scope while an agent worktree is picked.
   // #14344: the last file opened from the sidebar keeps its selected row.

@@ -29,6 +29,30 @@ export function watchBranches(wake: () => void): () => void {
   return () => { branchWatchers.delete(wake); };
 }
 
+// #14633: ⌘N and the palette's New file… ask for the tree's inline create input. The request stays
+// pending until a tree takes it, so it survives the tree mounting after the view switch.
+let newFilePending = false;
+const newFileWatchers = new Set<() => void>();
+
+/** Wakes mounted trees and arms the input for a tree that mounts next (the view switch remounts it). */
+export function requestNewFile(): void {
+  newFilePending = true;
+  newFileWatchers.forEach(wake => wake());
+}
+
+/** A tree consumes the request exactly once: on wake while mounted, or on mount when armed. */
+export function takeNewFileRequest(): boolean {
+  if (!newFilePending) return false;
+  newFilePending = false;
+  return true;
+}
+
+/** Calls `wake` on each new-file request; returns the call that stops it. */
+export function watchNewFile(wake: () => void): () => void {
+  newFileWatchers.add(wake);
+  return () => { newFileWatchers.delete(wake); };
+}
+
 export type ScmView = "changes" | "files" | "search";
 
 /** #14344: which view the column shows; #14619 adds Search. */

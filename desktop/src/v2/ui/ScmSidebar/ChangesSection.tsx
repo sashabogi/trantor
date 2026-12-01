@@ -64,6 +64,9 @@ function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflic
   const n = lineCountFor(snap.counts, change.path);
   const verb = unstage ? "Unstage" : "Stage";
   const cut = change.path.lastIndexOf("/");
+  // #14633: an untracked row's stage action is a labeled, always-visible chip — a hover-only + is
+  // not findable, and a person new to the app has no way to learn what staging is.
+  const untracked = !unstage && change.letter === "U";
   // #14268: Enter opens the diff, Space stages or unstages, Delete discards, like an IDE's changes list.
   const keys = (e: { key: string; preventDefault: () => void }) => {
     if (e.key === " " && !change.conflict) { e.preventDefault(); onStage(change.path, unstage); }
@@ -79,12 +82,19 @@ function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflic
           onClick={() => onDiscard(change.path)}>
           <Undo2 size={12} aria-hidden />
         </IconButton>
-        <IconButton label={`${verb} ${change.path}`} title={change.conflict ? CONFLICT_REASON : verb} size={20}
-          disabled={change.conflict} onClick={() => onStage(change.path, unstage)}>
-          {unstage ? <Minus size={12} aria-hidden /> : <Plus size={12} aria-hidden />}
-        </IconButton>
+        {!untracked && (
+          <IconButton label={`${verb} ${change.path}`} title={change.conflict ? CONFLICT_REASON : verb} size={20}
+            disabled={change.conflict} onClick={() => onStage(change.path, unstage)}>
+            {unstage ? <Minus size={12} aria-hidden /> : <Plus size={12} aria-hidden />}
+          </IconButton>
+        )}
       </>}
       end={<>
+        {untracked && (
+          <button type="button" data-stage onClick={() => onStage(change.path, false)} title="Stage this new file"
+            disabled={change.conflict}
+            className="mr-1.5 rounded-sm border-0 bg-[var(--v2-accent-soft)] px-1.5 text-v2-micro text-[var(--v2-accent)] disabled:opacity-45">Stage</button>
+        )}
         {change.conflict && (
           <button type="button" onClick={() => onConflict(change.path)} title="Resolve this conflict"
             className="mr-1.5 rounded-sm border-0 bg-[var(--v2-bad-soft)] px-1.5 text-v2-micro text-[var(--v2-bad)]">conflict</button>
