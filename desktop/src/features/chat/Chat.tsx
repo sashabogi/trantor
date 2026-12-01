@@ -10,7 +10,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, Pa
 import { orchestratorOf, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
-import { useLocalEchoes } from "./composerDraft";
+import { clearQueuedEchoes, useLocalEchoes } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
@@ -876,6 +876,9 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   useEffect(() => { rePin(); }, [project, history, rePin]);
 
   const working = status === "working";
+  useEffect(() => {
+    if (!history && status === "idle") clearQueuedEchoes(project, target);
+  }, [history, status, project, target]);
 
   // #6201: during the idle gate the session's own startup makes status read "working" for a
   // silent stretch, which reads as idle-with-nothing-to-do. So while a wake runs, its truth
@@ -1018,7 +1021,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   // #5608 — the turn's clock, started when this panel OBSERVES the flip into working. A panel
   // mounted mid-turn undercounts (elapsed-since-seen) rather than guessing a start it never saw.
   const [turnSeenAt, setTurnSeenAt] = useState<number | null>(null);
-  useEffect(() => { setTurnSeenAt(working ? Date.now() : null); }, [working]);
+  useEffect(() => { setTurnSeenAt(working ? Date.now() : null); }, [working, project, target]);
   const [, tickNow] = useState(0);
   useEffect(() => {
     if (!working) return;
@@ -1301,8 +1304,14 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
           </div>
         )}
         {v2 && <Transcript turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)}>
-          {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 onSent={sync}
+          {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 working={working} onSent={sync}
             send={(text, target) => invokeFn("pane_send", { target, text })} />}
+          {!history && (working || status === "blocked") && (
+            <div role="status" data-testid="chat-working" className="flex items-center gap-2 py-2 text-v2-small text-[var(--v2-muted)]">
+              <span className={working ? "h-1.5 w-1.5 rounded-full bg-[var(--v2-accent)] motion-safe:animate-pulse" : "h-1.5 w-1.5 rounded-full bg-[var(--v2-warn)]"} />
+              {status === "blocked" ? "Blocked" : `Working · ${Math.max(0, Math.floor((Date.now() - (turnSeenAt ?? Date.now())) / 1000))}s`}
+            </div>
+          )}
         </Transcript>}
         {!v2 && grouped.map((t, i) =>
           // Bookkeeping, not speech (#5502): a /compact record or a harness caveat renders as a
@@ -1361,7 +1370,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             </div>
           ),
         )}
-        {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} onSent={sync}
+        {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} working={working} onSent={sync}
           send={(text, target) => invokeFn("pane_send", { target, text })} />}
         {liveAskList.map(ask => (
           <div key={askKey(ask)} className={`mb-3 ${v2 ? "px-4" : ""}`}>

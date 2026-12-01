@@ -105,7 +105,7 @@ export function flushSaves(invokeFn: InvokeFn = invoke): void {
 
 // Session-local sends outlive a composer unmount; only transcript arrival retires them.
 type LocalEcho = { id: number; text: string; at: number; project: string; target: string;
-  outcome: "sending" | "delivered" | "sent" | "failed"; error?: string | null; before: string[]; ahead: number };
+  queued: boolean; outcome: "sending" | "delivered" | "sent" | "failed"; error?: string | null; before: string[]; ahead: number };
 let echoSeq = 0;
 let echoes: LocalEcho[] = [];
 const echoListeners = new Set<() => void>();
@@ -115,12 +115,16 @@ function publishEchoes(next: LocalEcho[]) {
   echoes = next;
   echoListeners.forEach(listener => listener());
 }
+export function clearQueuedEchoes(project: string, target: string | null) {
+  if (!echoes.some(e => e.project === project && e.target === target && e.queued)) return;
+  publishEchoes(echoes.map(e => e.project === project && e.target === target ? { ...e, queued: false } : e));
+}
 export function dismissEcho(id: number) { publishEchoes(echoes.filter(e => e.id !== id)); }
 
 export function sendEcho(text: string, project: string, target: string, before: string[],
-  send: () => Promise<PromptVerdict>, retryId?: number): Promise<void> {
+  send: () => Promise<PromptVerdict>, retryId?: number, queued = false): Promise<void> {
   const ahead = echoes.filter(e => e.id !== retryId && e.project === project && e.target === target && e.text === text).length;
-  const echo: LocalEcho = { ahead, id: retryId ?? ++echoSeq, text, project, target, before: [...before], at: Date.now(), outcome: "sending" };
+  const echo: LocalEcho = { queued, ahead, id: retryId ?? ++echoSeq, text, project, target, before: [...before], at: Date.now(), outcome: "sending" };
   publishEchoes(retryId === undefined ? [...echoes, echo] : echoes.map(e => e.id === retryId ? echo : e));
   return send().catch(error => ({ outcome: "failed", error: String(error) })).then(d => {
     publishEchoes(echoes.map(e => e.id !== echo.id ? e : { ...e,
