@@ -123,6 +123,7 @@ type Block =
   | { kind: "h"; text: string }
   | { kind: "code"; text: string }
   | { kind: "table"; text: string }
+  | { kind: "html"; text: string }
   | { kind: "list"; ordered: boolean; items: ListItem[] };
 type ListItem = { text: string; children: Block[] };
 
@@ -134,6 +135,9 @@ const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const HEADING_RE = /^\s*#{1,6}\s+(.*)$/;
 const TABLE_SEP_RE = /^\s*\|?[\s:|-]+\|?\s*$/;
 const TABLE_RE = /^\s*\|/;
+// #14631: a line opening a known block-level tag starts a raw HTML block that runs to the blank
+// line, CommonMark style; the chat renders it as literal text, the document preview sanitizes it.
+const HTML_BLOCK_RE = /^\s*<\/?(div|p|pre|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|blockquote|h[1-6]|hr|center|figure|figcaption|details|summary|section|header|footer|nav|article|aside|main|dl|dt|dd|script|style|textarea)\b/i;
 
 function isListLine(l: string): boolean {
   return /^\s*([-*+]|\d+[.)])\s+/.test(l);
@@ -198,6 +202,14 @@ function parseAt(lines: string[], start: number, indent = 0): BlockCursor {
     }
     const hm = HEADING_RE.exec(line);
     if (hm) { blocks.push({ kind: "h", text: hm[1] }); i++; continue; }
+    if (HTML_BLOCK_RE.test(line)) {
+      const body: string[] = [];
+      let j = i;
+      while (j < lines.length && lines[j].trim()) { body.push(lines[j]); j++; }
+      blocks.push({ kind: "html", text: body.join("\n") });
+      i = j;
+      continue;
+    }
     if (TABLE_RE.test(line)) {
       // A table needs a separator row after the header; otherwise a lone "| word" is prose.
       if (lines[i + 1] && TABLE_RE.test(lines[i + 1]) && TABLE_SEP_RE.test(lines[i + 1])) {
@@ -219,7 +231,8 @@ function parseAt(lines: string[], start: number, indent = 0): BlockCursor {
     while (
       j < lines.length && lines[j].trim()
       && !FENCE_RE.test(lines[j]) && !isListLine(lines[j])
-      && !HEADING_RE.test(lines[j]) && !(TABLE_RE.test(lines[j]) && lines[j + 1] && TABLE_SEP_RE.test(lines[j + 1]))
+      && !HEADING_RE.test(lines[j]) && !HTML_BLOCK_RE.test(lines[j])
+      && !(TABLE_RE.test(lines[j]) && lines[j + 1] && TABLE_SEP_RE.test(lines[j + 1]))
     ) {
       para.push(lines[j].trim());
       j++;
@@ -259,6 +272,9 @@ function parseBlocks(text: string): Block[] {
   return parseAt(text.replace(/\r/g, "").split("\n"), 0).blocks;
 }
 
+/** #14631: the block structure a document preview and the chat share; each renders it its own way. */
+export { parseBlocks, type Block, type ListItem };
+
 /** A chunk of assistant text rendered as markdown. Never touches dangerouslySetInnerHTML — every
  *  construct maps to React elements, so raw HTML in a reply stays visible as literal text. */
 export function MarkdownText({ text }: { text: string }) {
@@ -283,6 +299,9 @@ function renderBlock(b: Block, k: number): ReactNode {
           {b.text}
         </pre>
       );
+    case "html":
+      // The chat keeps raw HTML as literal text; only the document preview renders it (#14631).
+      return <p key={k}>{inlineText(b.text)}</p>;
     case "list":
       return b.ordered ? (
         <ol key={k} className="list-decimal space-y-0.5 pl-5">{b.items.map(renderItem)}</ol>

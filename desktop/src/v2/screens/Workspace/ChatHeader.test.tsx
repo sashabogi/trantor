@@ -85,21 +85,36 @@ describe("ChatHeader", () => {
   });
 
   it("keeps workspace icons after session controls and their actions connected", async () => {
-    const onSheet = vi.fn(), onGit = vi.fn(), onClose = vi.fn();
-    const actions = { sheet: null, onSheet, changed: 3, sessionId: "session-1", project: "p", onGit, onClose };
+    const onSheet = vi.fn(), onBranch = vi.fn(), onClose = vi.fn();
+    const actions = { sheet: null, onSheet, sessionId: "session-1", project: "p", onBranch, onClose };
     await act(async () => root.render(<ChatHeader state={base} actions={actions} />));
     const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
-    // #14512: the X that hid the chat column is gone; closing is the More menu and the top bar's right toggle.
-    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["New chat", "Sessions", "Git", "More"]);
-    await act(async () => { buttons[1].click(); buttons[2].click(); });
+    // #14630: the Git icon button is gone; the branch chip leads the row and reaches source control.
+    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual([null, "New chat", "Sessions", "More"]);
+    await act(async () => { buttons[2].click(); });
     expect(onSheet).toHaveBeenCalledWith("sessions");
-    expect(onGit).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => buttons[3].click());
     const close = [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(i => i.textContent === "Close chat");
     await act(async () => { close?.click(); });
     expect(onClose).toHaveBeenCalledOnce();
-    await act(async () => buttons[0].click());
+    await act(async () => { buttons[1].click(); });
     expect(host.querySelector('[role="menu"]')?.textContent).toContain("Hand off to a fresh session");
+  });
+
+  it("the branch chip is a button that selects the chat's branch; without shell actions it stays plain (#14630)", async () => {
+    const onBranch = vi.fn();
+    await act(async () => root.render(<ChatHeader state={base} actions={{ sheet: null, onSheet: () => {}, sessionId: null, project: "p", onBranch, onClose: () => {} }} />));
+    const chip = host.querySelector<HTMLButtonElement>("header > button");
+    expect(chip?.textContent).toBe("on fix/login");
+    expect(chip?.querySelector("svg")).not.toBeNull();
+    expect(chip?.getAttribute("title")).toBe("Select this chat's branch under Branches and seats");
+    await act(async () => { chip?.click(); });
+    expect(onBranch).toHaveBeenCalledOnce();
+    await mount();
+    expect(host.querySelector("header > button")).toBeNull();
+    expect(host.querySelector("header")!.children[2].tagName).toBe("SPAN");
+    expect(host.querySelector("header")!.children[2].getAttribute("title")).toBeNull();
+    expect(host.querySelector('[title="This chat\'s session works on branch fix/login"]')).not.toBeNull();
   });
 });

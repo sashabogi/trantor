@@ -25,7 +25,7 @@ import { Output } from "../../ui/BottomPanel/Output";
 import { Problems } from "../../ui/BottomPanel/Problems";
 import { Terminals } from "../../ui/BottomPanel/Terminals";
 import { sendBottomPanel } from "../../ui/BottomPanel/state";
-import { readScmView, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
+import { readScmView, revealBranches, writeScmView, type ScmView } from "../../ui/ScmSidebar/sectionState";
 import { revealFolder } from "../Code/revealFolder";
 import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
@@ -180,6 +180,13 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     showFiles(true);
   });
   useEffect(() => { setDocFront(false); setDevScope(null); }, [project]);
+  // #14630: the chat header's branch chip selects that chat's session row and opens the column on it.
+  const pickBranch = useLatest((seat: string | null) => {
+    pickScope(seat);
+    setScmView("changes");
+    revealBranches();
+    showFiles(true);
+  });
   const bench = useWorkbench(project, { onOpened, onRevealFolder, onSourceControl });
   const showSearch = useCallback(() => { setScmView("search"); showFiles(true); }, [setScmView, showFiles]);
   useCodeCommands({ project, scope, refresh: () => {}, onError: () => {}, showSearch });
@@ -201,7 +208,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const seatMounted = !docsShown || (!dev && tab !== "browser");
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
-  return { ...s, docFront, setDocFront, browserLoading, setBrowserLoading, selectView, focusSeat, scmView, setScmView,
+  return { ...s, docFront, setDocFront, browserLoading, setBrowserLoading, selectView, focusSeat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
     openFile, openChange, openConflict, openCommit, browserFull, docsShown, seatMounted, askSeats };
 }
@@ -345,7 +352,7 @@ export function WorkspaceScreen(props: ScreenProps) {
   const { RightPanel } = usePanes();
   const { project, onNavigate, workspaceRef, dev, settling, browserFull, filesCol, scope, reviewMessage, seats,
     seatInfos, pickScope, openFile, openChange, openCommit, setShownScope, openedPath, openConflict, scmView, setScmView,
-    explorerKey, client, selected, selectedHolds, data, messageRef, messageDraft, bench, chatCol, reviewDraft, diff, wake } = s;
+    explorerKey, client, selected, selectedHolds, data, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
@@ -367,7 +374,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       </div>
       {!browserFull && <ChatColumn frame={chatCol.frame}>
         <RightPanel reviewDraft={reviewDraft} project={project} seat={selected?.isHelper || selected?.agentInfo ? undefined : selected} orchestrator={seats.find(s => s.isOrchestrator)}
-          changed={diff.diff?.files.length ?? 0} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
+          onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
       </ChatColumn>}
     </div>
     </ChatLinks>

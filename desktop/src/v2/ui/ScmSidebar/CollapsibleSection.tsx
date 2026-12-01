@@ -1,9 +1,9 @@
 // One collapsible group of the source control sidebar (#14044): a GroupHeader and a body that sits in the
 // column's one scroller, the open/closed choice remembered per section in localStorage.
 // #14344: no inner scroller; groups that are history, not work, start folded.
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { GroupHeader, type HeaderAction } from "../GroupHeader";
-import { readScmSectionOpen, writeScmSectionOpen } from "./sectionState";
+import { readScmSectionOpen, watchBranches, writeScmSectionOpen } from "./sectionState";
 
 export type CollapsibleSectionProps = {
   /** persistence key suffix: trantor.v2.scm.<section> */
@@ -22,6 +22,11 @@ export type CollapsibleSectionProps = {
 export function CollapsibleSection({ section, title, count, actions, menu, defaultOpen = true, children }: CollapsibleSectionProps) {
   const [open, setOpen] = useState(() => readScmSectionOpen(section, defaultOpen));
   const id = useId();
+  useEffect(() => {
+    // #14630: the chat header's branch chip opens the Branches and seats group so the picked row shows.
+    if (section !== "branches") return;
+    return watchBranches(() => setOpen(true));
+  }, [section]);
   const toggle = () => setOpen(o => {
     const next = !o;
     writeScmSectionOpen(section, next);

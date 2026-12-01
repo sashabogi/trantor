@@ -1,8 +1,9 @@
 // A file tab that is read, not edited (#14106): Markdown rendered, images fitted to the pane. Markdown and
 // SVG keep a Source switch that hands the pane back to the normal editor, passed in as `source`.
+// #14631: the document header above names the file, so this row carries only the view switch.
 import { useEffect, useState, type ReactNode } from "react";
 import { readFile } from "../../../features/code/fileApi";
-import { MarkdownText } from "../../../features/chat/MarkdownText";
+import { DocMarkdown } from "./DocMarkdown";
 import { readImage, type ImageBody } from "../../ui/explorerOps";
 import { Seg } from "../../ui/Seg";
 import { draftFor } from "./drafts";
@@ -40,7 +41,7 @@ function MarkdownPreview({ project, scope, path }: { project: string; scope: str
   }, [project, scope, path]);
   if (error) return <div role="alert" className="px-4 py-6 text-v2-base text-[var(--v2-bad)]">{error}</div>;
   if (text === null) return <div className={NOTE}>Reading {path}</div>;
-  return <div data-preview="markdown" className="min-h-0 flex-1 overflow-y-auto px-6 py-4 text-v2-base"><MarkdownText text={text} /></div>;
+  return <div data-preview="markdown" className="min-h-0 flex-1 overflow-y-auto px-6 py-4 text-v2-base"><DocMarkdown text={text} /></div>;
 }
 
 function ImagePreview({ project, scope, path }: { project: string; scope: string | null; path: string }) {
@@ -85,8 +86,8 @@ export function FilePreview({ kind, project, scope, path, source }: {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {switchable && (
-        <div className="flex items-center gap-3 border-b border-[var(--v2-edge)] px-3 py-1.5">
-          <span className="v2-mono min-w-0 flex-1 truncate text-v2-body text-[var(--v2-muted)]">{path.split("/").join(" › ")}</span>
+        // #14631: the file name lives in the document header above; this row is only the switch.
+        <div className="flex items-center justify-end gap-3 border-b border-[var(--v2-edge)] px-3 py-1.5">
           <Seg label="View" value={view} onChange={setView}
             options={[{ value: "preview", label: "Preview" }, { value: "source", label: "Source" }]} />
         </div>

@@ -74,6 +74,27 @@ describe("markdown", () => {
     await flush();
     expect(host.querySelector('[data-preview="markdown"]')).not.toBeNull();
   });
+
+  it("renders the README's html header and badges safely, and names the file only in the header above (#14631)", async () => {
+    mockIPC(command => {
+      if (command === "read_file") return JSON.stringify({ text:
+        '<div align="center">\n\n```\nTRANTOR\n```\n\n[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)\n\n</div>\n\n## After\n', truncated: false, bytes: 140 });
+      if (command === "read_image") return JSON.stringify({ mime: "image/png", bytes: 2048, data: imageData });
+      return null;
+    });
+    await show("README.md");
+    const preview = host.querySelector('[data-preview="markdown"]');
+    expect(preview?.textContent).not.toContain("<div");
+    expect(preview?.textContent).not.toContain("</div>");
+    expect(preview?.querySelector('[align="center"]')?.textContent).toContain("TRANTOR");
+    expect(preview?.querySelector("img")?.getAttribute("src")).toBe("https://img.shields.io/badge/License-MIT-yellow.svg");
+    expect(preview?.textContent).not.toContain("![");
+    expect(preview?.textContent).toContain("After");
+    // The document header names the file; this column carries only the view switch.
+    expect(host.textContent).not.toContain("README.md");
+    expect(button("Preview")).not.toBeNull();
+    expect(button("Source")).not.toBeNull();
+  });
 });
 
 describe("images", () => {
