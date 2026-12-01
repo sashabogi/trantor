@@ -2,6 +2,7 @@
 // Project terminals: the real store and component over mocked Tauri IPC; only xterm is a stand-in (#14080).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { Channel } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +19,8 @@ class FakeSession implements ShellSession {
   disposed = false;
   cols = 80;
   rows = 24;
-  write() { /* output is not under test */ }
+  output = "";
+  write(bytes: Uint8Array) { this.output += new TextDecoder().decode(bytes); }
   onData(cb: (data: string) => void) { this.typed.push(cb); return { dispose() { /* none */ } }; }
   attach(parent: HTMLElement) { parent.appendChild(this.el); }
   show(visible: boolean) { this.visible = visible; }
@@ -38,9 +40,13 @@ class FakeSession implements ShellSession {
   type(data: string) { this.typed.forEach(cb => cb(data)); }
 }
 
-type Args = { sub?: number; data?: string; project?: string };
+type Args = { sub?: number; data?: string; project?: string; line?: string; onBytes?: Channel<number[]> };
 type Call = { command: string; args: Args };
 let calls: Call[];
+/** The output channel each shell was opened with, by sub, so a test can play the pty's side. */
+let channels: Map<number, Channel<number[]>>;
+/** Subs whose term_write the fake Rust side refuses. */
+let refused: Set<number>;
 let sessions: FakeSession[];
 let nextSub: number;
 let store: ShellStore;
@@ -50,12 +56,19 @@ let root: Root;
 beforeEach(() => {
   calls = [];
   sessions = [];
+  channels = new Map();
+  refused = new Set();
   nextSub = 10;
   mockIPC((command, payload) => {
-    // SAFETY: only the three terminal commands are issued here, and their payloads are the Args shape.
+    // SAFETY: only the terminal commands and app_log are issued here, and their payloads are the Args shape.
     const args = (payload ?? {}) as Args;
     calls.push({ command, args });
-    if (command === "term_shell_open") return nextSub++;
+    if (command === "term_shell_open") {
+      if (args.onBytes) channels.set(nextSub, args.onBytes);
+      return nextSub++;
+    }
+    if (command === "term_write" && args.sub !== undefined && refused.has(args.sub)) throw new Error(`unknown terminal subscription ${args.sub}`);
+    if (command === "term_write") return "1";
     return undefined;
   }, { shouldMockEvents: true });
   store = createShellStore({ ...DEFAULT_SHELL_DEPS, createSession: () => { const s = new FakeSession(); sessions.push(s); return s; } });
@@ -107,6 +120,28 @@ describe("Terminals", () => {
     await act(async () => { sessions[0].type("ls\r"); sessions[1].type("pwd\r"); });
     const writes = calls.filter(c => c.command === "term_write").map(c => c.args);
     expect(writes).toEqual([{ sub: 10, data: "ls\r" }, { sub: 11, data: "pwd\r" }]);
+  });
+
+  it("renders the pty's answer to a keystroke, not only the first prompt (#14612)", async () => {
+    await mount();
+    const pty = (text: string) => channels.get(10)?.onmessage([...new TextEncoder().encode(text)]);
+    await act(async () => { pty("me@mac trantor % "); });
+    await act(async () => { sessions[0].type("e"); });
+    expect(calls.filter(c => c.command === "term_write").map(c => c.args)).toEqual([{ sub: 10, data: "e" }]);
+    await act(async () => { pty("e"); pty("cho hi\r\nhi\r\nme@mac trantor % "); });
+    expect(sessions[0].output).toBe("me@mac trantor % echo hi\r\nhi\r\nme@mac trantor % ");
+  });
+
+  it("traces each shell write, and a refused one instead of swallowing it (#14612)", async () => {
+    await mount();
+    await click(button("New terminal"));
+    refused.add(11);
+    await act(async () => { sessions[0].type("l"); sessions[1].type("s"); });
+    await settle();
+    const lines = calls.filter(c => c.command === "app_log").map(c => c.args.line);
+    expect(lines).toContain("term_shell_open project=alpha sub=10");
+    expect(lines).toContain("term_write sub=10 bytes=1 chunks=1");
+    expect(lines).toContain("term_write FAILED sub=11 bytes=1: unknown terminal subscription 11");
   });
 
   it("kills a shell through term_detach and drops its row", async () => {

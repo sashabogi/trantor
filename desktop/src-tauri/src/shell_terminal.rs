@@ -49,8 +49,11 @@ pub(crate) fn shell_command(dir: &Path, shell: Option<String>, carried_env: &[(&
     cmd
 }
 
+/// #14612: async, so the spawn and the first run's login-shell PATH probe (terminal_path) stay off
+/// the UI thread, as term_attach does. A plain fn command runs on the main thread and froze the app
+/// for that probe when the Code screen opened its first shell at launch.
 #[tauri::command]
-pub fn term_shell_open(
+pub async fn term_shell_open(
     project: String,
     on_bytes: Channel<Vec<u8>>,
     app: tauri::AppHandle,
@@ -128,6 +131,21 @@ mod tests {
         let mut shell = open(&manager, &dir, &[]);
         manager.write(shell.sub, "pwd\n").expect("write");
         assert!(shell.wait_for(dir.to_str().expect("utf8")), "got {:?}", shell.seen);
+        assert!(manager.detach(shell.sub).expect("detach").reaped);
+    }
+
+    #[test]
+    fn keystrokes_typed_one_at_a_time_after_the_prompt_are_answered() {
+        // #14612: xterm sends one write per key; the shell must answer past its first output chunk.
+        let manager = TerminalManager::default();
+        let dir = temp_dir("keys");
+        let mut shell = open(&manager, &dir, &[]);
+        manager.write(shell.sub, "echo ready\n").expect("write");
+        assert!(shell.wait_for("ready\r\n"), "got {:?}", shell.seen);
+        for key in "echo hi-$((40+2))\r".chars() {
+            manager.write(shell.sub, &key.to_string()).expect("key");
+        }
+        assert!(shell.wait_for("hi-42"), "got {:?}", shell.seen);
         assert!(manager.detach(shell.sub).expect("detach").reaped);
     }
 

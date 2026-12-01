@@ -33,6 +33,8 @@ export type ShellDeps = {
   resize(sub: number, cols: number, rows: number): Promise<void>;
   detach(sub: number): Promise<void>;
   onExit(handler: (sub: number, code: number | null) => void): Promise<() => void>;
+  /** One app-trace line (#14612), the same shape the seat pane writes, so a drill can see whether keystrokes reached Rust. */
+  trace(line: string): void;
 };
 
 /** `name` is what the list shows: the pty title when it reports one, else the "zsh N" fallback. */
@@ -63,6 +65,7 @@ export const DEFAULT_SHELL_DEPS: Omit<ShellDeps, "createSession"> = {
   resize: (sub, cols, rows) => invoke<void>("term_resize", { sub, cols, rows }),
   detach: (sub) => invoke<void>("term_detach", { sub }),
   onExit: async handler => listen<ShellExit>(SHELL_EXIT_EVENT, event => handler(event.payload.sub, event.payload.code)),
+  trace: line => { void invoke("app_log", { line }).catch(() => undefined); },
 };
 
 export type ShellStore = ReturnType<typeof createShellStore>;
@@ -107,7 +110,14 @@ export function createShellStore(deps: ShellDeps) {
     const session = deps.createSession();
     try {
       const sub = await deps.open(project, bytes => session.write(bytes));
-      session.onData(data => { void deps.write(sub, data).catch(() => undefined); });
+      deps.trace(`term_shell_open project=${project} sub=${sub}`);
+      // #14612: a write that fails is traced, not swallowed: a dead prompt must say where the keys stopped.
+      session.onData(data => {
+        deps.write(sub, data).then(
+          chunks => deps.trace(`term_write sub=${sub} bytes=${data.length} chunks=${chunks}`),
+          err => deps.trace(`term_write FAILED sub=${sub} bytes=${data.length}: ${err instanceof Error ? err.message : String(err)}`),
+        );
+      });
       session.onTitle(title => {
         const name = titleName(title);
         const current = get(project);
