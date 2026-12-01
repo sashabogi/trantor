@@ -232,11 +232,13 @@ mod tests {
         fs.set("p", Rect { x: 1122.0, y: 31.0, w: 1100.0, h: 1.0 });
         assert_eq!(fs.get("p"), Some(Rect { x: 10.0, y: 20.0, w: 1100.0, h: 760.0 }), "the sliver does not replace a good frame");
         // one already on disk from before this fix is ignored on load
-        let dir = std::env::temp_dir().join(format!("trantor-frames-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        // #14616: its own dir; sharing one with the round-trip test let that test delete it mid-write
+        let dir = std::env::temp_dir().join(format!("trantor-frames-degenerate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("frames.json");
         std::fs::write(&path, r#"{"trantor":{"x":1122.0,"y":31.0,"w":1100.0,"h":1.0}}"#).expect("write");
         assert_eq!(FrameStore::load(path).get("trantor"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn id() -> String {
@@ -308,7 +310,7 @@ mod tests {
 
     #[test]
     fn frames_round_trip_through_disk() {
-        let dir = std::env::temp_dir().join(format!("trantor-frames-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("trantor-frames-roundtrip-{}", std::process::id()));
         let path = dir.join("frames.json");
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = FrameStore::load(path.clone());
