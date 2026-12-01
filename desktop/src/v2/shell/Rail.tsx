@@ -1,9 +1,12 @@
 // The left rail from the Workspace artboard: fleet screens, active-project tiles, settings (#v2-F).
+// #14581: collapsing is the #14512 panel-toggle at the rail's top-left — same primitive and glyph
+// family as the top-right cluster, shaded = open — not a text row at the bottom.
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Blocks, Bot, ChevronsLeft, ChevronsRight, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Settings } from "lucide-react";
+import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Settings } from "lucide-react";
 import type { AppUpdate } from "../../shared/api/client";
 import { ProjectTile } from "../ui/ProjectTile";
 import { IconButton } from "../ui/IconButton";
+import { PanelToggle } from "../ui/PanelToggle";
 import { PRESENCE_COLOR } from "../ui/identity";
 import { isLensScreen, type Navigate, type Screen } from "../routes";
 import { useRegisterCommands } from "./commands";
@@ -76,6 +79,7 @@ export function Rail({ screen, project, projects = [], live, unread, needsYou, u
   useRegisterCommands([{ id: "view.rail", title: expanded ? "Collapse main rail" : "Expand main rail", group: "View", run: toggle }]);
   return (
     <nav aria-label="Primary" data-expanded={expanded} className={`flex ${expanded ? "w-[200px] items-stretch px-2" : "w-[58px] items-center"} shrink-0 min-h-0 flex-col gap-1 overflow-hidden border-r border-[var(--v2-edge)] bg-[var(--v2-chrome)] pt-2.5`}>
+      <PanelToggle side="left" open={expanded} tooltip={action} onToggle={toggle} />
       {FLEET.map(f => {
         const isInbox = f.screen === "inbox";
         return (
@@ -116,7 +120,7 @@ export function Rail({ screen, project, projects = [], live, unread, needsYou, u
       <RailButton label="All projects" title="All projects" active={screen === "projects"} expanded={expanded} onClick={() => onNavigate("projects")}>
         <FolderOpen size={18} aria-hidden />
       </RailButton>
-      <div className="mt-auto flex shrink-0 flex-col gap-1">
+      <div className="mt-auto mb-2.5 flex shrink-0 flex-col gap-1">
         {update?.updateAvailable && (
           <RailButton label={`Update v${update.latest}`} title={`Update v${update.latest}`} expanded={expanded} onClick={() => { openSettingsAt("general"); onNavigate("settings"); }}>
             <ArrowDownToLine size={18} aria-hidden className="text-[var(--v2-accent)]" />
@@ -126,13 +130,6 @@ export function Rail({ screen, project, projects = [], live, unread, needsYou, u
           <Settings size={18} aria-hidden />
         </RailButton>
       </div>
-      <button type="button" aria-label={action} title={action} onClick={toggle}
-        className={`mb-2.5 flex h-10 shrink-0 items-center rounded-lg border-0 bg-transparent text-[var(--v2-muted)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)] ${expanded ? "w-full gap-2.5 px-2" : "w-10 justify-center"}`}>
-        <span className="flex w-[26px] shrink-0 items-center justify-center">
-          {expanded ? <ChevronsLeft size={18} aria-hidden /> : <ChevronsRight size={18} aria-hidden />}
-        </span>
-        {expanded && <span className="min-w-0 flex-1 truncate text-left text-v2-base">{action}</span>}
-      </button>
     </nav>
   );
 }

@@ -67,6 +67,29 @@ describe("Rail", () => {
     expect(localStorage.getItem("trantor.v2.rail.expanded")).toBe("false");
   });
 
+  // #14581: the collapse affordance is the #14512 panel-toggle at the rail's top-left — same
+  // primitive as the top-right cluster, shaded = open — and the bottom text row is gone.
+  it("collapses from a panel-toggle at the top of the rail, with no bottom text row", () => {
+    mount();
+    const button = host.querySelector<HTMLButtonElement>('nav[aria-label="Primary"] > button.v2-panel-toggle');
+    expect(button).toBe(nav()?.firstElementChild);
+    expect(button?.compareDocumentPosition(host.querySelector('button[aria-label="Dashboard"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(button?.dataset.side).toBe("left");
+    expect(button?.dataset.open).toBe("false");
+    expect(button?.getAttribute("aria-pressed")).toBe("false");
+    expect(button?.getAttribute("aria-label")).toBe("Expand the sidebar");
+    act(() => button?.click());
+    expect(button?.dataset.open).toBe("true");
+    expect(button?.getAttribute("aria-pressed")).toBe("true");
+    expect(button?.getAttribute("aria-label")).toBe("Collapse the sidebar");
+    expect(button?.querySelector("svg .v2-pt-shade")).not.toBeNull();
+    expect(button?.querySelector("svg .v2-pt-divider")).not.toBeNull();
+    expect(nav()?.dataset.expanded).toBe("true");
+    expect(nav()?.textContent).not.toContain("Collapse the sidebar");
+    expect(nav()?.lastElementChild?.tagName).toBe("DIV");
+    expect(nav()?.lastElementChild?.querySelector('button[aria-label="Settings"]')).not.toBeNull();
+  });
+
   // #14070: Developer starts on icons whatever Orchestrator stored, keeps its own choice, and opens a project on Code.
   it("keeps a separate choice per mode and opens a project on the mode's lens", () => {
     localStorage.setItem("trantor.v2.rail.expanded", "true");
