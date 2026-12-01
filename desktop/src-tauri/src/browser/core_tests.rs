@@ -695,11 +695,16 @@ fn pages_lifecycle_and_the_top_level_fields_mirror_the_active_page() {
     let st = r.core.state("p");
     assert_eq!((st.pages.len(), st.active_page.as_str(), st.url.as_str()), (2, "pg2", "http://localhost:4000/x"));
     assert_eq!(st.pages[0].url, "http://localhost:3000/");
-    // only the active page is shown
+    // #14611: load events can publish state before their backend visibility calls finish.
+    wait_for("pg1 hidden", || r.fake.last("visible p pg1").as_deref() == Some("visible p pg1 false"));
     assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
     r.core.select_page("p", "pg1").expect("select");
     let st = r.core.state("p");
     assert_eq!((st.active_page.as_str(), st.url.as_str()), ("pg1", "http://localhost:3000/"));
+    wait_for("pg1 selected visibility", || {
+        r.fake.last("visible p pg1").as_deref() == Some("visible p pg1 true")
+            && r.fake.last("visible p pg2").as_deref() == Some("visible p pg2 false")
+    });
     assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
     assert_eq!(r.fake.last("visible p pg2").as_deref(), Some("visible p pg2 false"));
     assert_eq!(r.core.select_page("p", "nope").expect_err("unknown").code, "not_found");

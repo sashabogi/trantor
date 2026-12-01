@@ -743,8 +743,7 @@ mod tests {
     use super::*;
     use std::collections::{BTreeSet, HashMap, HashSet};
 
-    /// Real-checkout drills share graft/.graph, so cargo's parallel tests must take turns (#8223).
-    /// Poison is ignored so one failed drill does not panic every later drill.
+    // #8223: serialize builds sharing graft/.graph; one failed drill must not poison the next.
     fn checkout_drill() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -755,6 +754,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn write_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let staging = path.with_extension("staging");
+        // #14611: an isolated writer keeps parallel forks from inheriting writable script fds.
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$2\"", "fixture-writer"])
+            .arg(body).arg(&staging).status().expect("write fixture script");
+        assert!(status.success(), "fixture writer failed: {status}");
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&staging, path).expect("publish closed fixture script");
     }
 
     fn file(path: &str, chars: u64) -> String {
@@ -816,11 +827,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         assert_eq!(resolve_on(&format!("{}:/nonexistent", bin.display())), None);
         let script = bin.join("graft");
-        std::fs::write(&script, "#!/bin/sh\necho stub\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        write_script(&script, "#!/bin/sh\necho stub\n");
         assert_eq!(
             resolve_on(&format!("/nonexistent::{}", bin.display())),
             Some(script.clone())
@@ -849,13 +856,7 @@ mod tests {
     fn a_failing_build_reports_graft_s_own_last_line() {
         let dir = temp_dir("failing");
         let script = dir.join("graft");
-        let staging = dir.join("graft.staging");
-        std::fs::write(&staging, "#!/bin/sh\necho first >&2\necho boom >&2\nexit 3\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        std::fs::rename(&staging, &script).unwrap();
+        write_script(&script, "#!/bin/sh\necho first >&2\necho boom >&2\nexit 3\n");
         let response = build_graph(&dir, Some(&script), "/usr/bin:/bin");
         let Response::Error { error } = response else {
             panic!("a failing build must not yield a graph")
@@ -1018,10 +1019,8 @@ mod tests {
         let Response::Graph(graph) = response else {
             panic!("second build failed: {response:?}")
         };
-        // Wall-clock results measure machine load, not code: idle, CI, and concurrent-seat runs
-        // vary too widely for a 2s limit or cold/warm ratio (#8223). Gate only pathological
-        // regressions here and print elapsed time to expose drift. The 2s product budget belongs
-        // to TRANTOR_GRAFT_BUDGET_MS on a quiet machine and the in-app lens drill.
+        // #8223: allow CI contention; drill the 2s product budget on an idle machine with
+        // TRANTOR_GRAFT_BUDGET_MS=2000. Always print timing so regressions remain visible.
         let budget_ms: u128 = std::env::var("TRANTOR_GRAFT_BUDGET_MS")
             .ok()
             .and_then(|v| v.parse().ok())
