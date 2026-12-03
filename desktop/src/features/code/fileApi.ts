@@ -54,17 +54,20 @@ export async function readFileAtHead(project: string, path: string, seat?: strin
 }
 
 /** Create a new file at `path` with `text`. Parent directories are created
- *  automatically. Returns the commit sha, or "" when unchanged. */
+ *  automatically. #14639: in the project checkout the disk write is the whole op — the file
+ *  waits untracked in Changes; a seat worktree commits it. Returns that commit's sha, or "". */
 export async function createFile(project: string, path: string, seat: string | undefined, text: string): Promise<string> {
   return invoke<string>("create_file", { project, path, seat: seat ?? null, text });
 }
 
-/** Delete the file at `path`. Returns the commit sha, or "" when unchanged. */
+/** Delete the file at `path`. #14639: the project checkout removes it from disk only (the
+ *  deletion waits in Changes); a seat worktree commits it. Returns that commit's sha, or "". */
 export async function deleteFile(project: string, path: string, seat: string | undefined): Promise<string> {
   return invoke<string>("delete_file", { project, path, seat: seat ?? null });
 }
 
-/** Rename (move) a file from `oldPath` to `newPath`. Returns the commit sha, or "" when unchanged. */
+/** Rename (move) a file from `oldPath` to `newPath`. #14639: the project checkout renames on
+ *  disk only (both sides wait in Changes); a seat worktree commits it. Returns the sha, or "". */
 export async function renameFile(project: string, oldPath: string, newPath: string, seat: string | undefined): Promise<string> {
   return invoke<string>("rename_file", { project, oldPath, newPath, seat: seat ?? null });
 }
