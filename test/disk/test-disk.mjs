@@ -2,7 +2,7 @@
 // trantor disk tests — temp HOME, injected exec, recording remove: no real
 // simctl, opencode, docker, launchctl, and no deletion outside the temp dir.
 import {
-  mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, symlinkSync, realpathSync, utimesSync,
+  mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync, realpathSync, utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
