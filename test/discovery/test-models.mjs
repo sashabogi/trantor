@@ -15,8 +15,8 @@ const roster = { glm: { cli: "opencode", provider: "zai", providerOc: "zai-codin
   custom: { cli: "opencode", providerOc: "lab" } };
 const jsonResponse = body => ({ ok: true, json: async () => body });
 const options = overrides => ({ home: root, cwd: root, env: {}, now, cachePath: false,
-  command: async (binary, args) => binary === "kimi" ? JSON.stringify({ models: { "kimi-code/current": { model: "kimi-current" } } })
-    : args[1] === "--refresh" ? "" : `${args[1]}/glm-5.4\n${args[1]}/glm-5.4\n`,
+  command: async binary => binary === "kimi" ? JSON.stringify({ models: { "kimi-code/current": { model: "kimi-current" } } })
+    : "zai-coding-plan/glm-5.4\nzai-coding-plan/glm-5.4\nlab/glm-5.4\n",
   codexModels: async () => [{ id: "codex-current", aliases: ["current"] }],
   readJson: async () => null,
   fetch: async () => { throw new Error("Unexpected network request"); }, ...overrides });
@@ -45,7 +45,8 @@ test("all native and configured OpenCode providers have source-attributed eviden
   assert.equal(glm[0].id, "zai-coding-plan/glm-5.4");
   assert.equal(glm[0].state, "listed");
   assert.equal(glm[0].checkedAt, new Date(now).toISOString());
-  assert.deepEqual(calls.find(([binary, args]) => binary === "opencode" && args[1] === "zai-coding-plan")[1], ["models", "zai-coding-plan", "--refresh"]);
+  assert.deepEqual(calls.filter(([binary]) => binary === "opencode"), [["opencode", ["models", "--refresh"]]]);
+  assert.equal(glm[0].source, "opencode models --refresh");
   assert.equal(rows.some(row => row.models.some(model => model.state === "callable")), false);
 });
 
@@ -64,6 +65,45 @@ test("empty or unrelated OpenCode output means unknown, never zero", async () =>
     assert.equal(glm.models[0].state, "unknown");
     assert.match(formatModels([glm]), /\?  \[unknown\]/);
     assert.doesNotMatch(formatModels([glm]), /0 models/);
+  }
+});
+
+test("one OpenCode process serves every provider even when repeated refreshes fail", async t => {
+  const path = fixture(t);
+  const callsPath = join(path, "calls");
+  const models = ["deepseek/deepseek-v4-pro", "zai-coding-plan/glm-5.4", "opencode/big-pickle",
+    "google/gemini-current", "kimi-code-plan/kimi-current", "moonshotai/kimi-current", "xai/grok-current",
+    "openrouter/vendor/model", "openai/gpt-current", "groq/model"];
+  executable(path, "opencode", `
+    import { appendFileSync, existsSync } from 'node:fs';
+    const repeated = existsSync(${JSON.stringify(callsPath)});
+    appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(process.argv.slice(2))+'\\n');
+    if (repeated) process.exit(1);
+    console.log(${JSON.stringify(models.join("\n"))});
+  `);
+  const rows = await discoverModels({ deepseek: { providerOc: "deepseek" }, glm: roster.glm }, options({
+    env: { PATH: path }, command: (binary, args, ctx) => binary === "opencode"
+      ? command(binary, args, ctx) : options().command(binary, args),
+  }));
+  for (const id of models) {
+    const model = rowFor(rows, id.split("/")[0]).models[0];
+    assert.equal(model.id, id);
+    assert.equal(model.state, "listed");
+    assert.equal(model.source, "opencode models --refresh");
+    assert.deepEqual(model.aliases, [id.slice(id.indexOf("/") + 1)]);
+  }
+  assert.deepEqual(readFileSync(callsPath, "utf8").trim().split("\n").map(JSON.parse), [["models", "--refresh"]]);
+});
+
+test("a missing catalog provider stays unknown and catalog failures preserve their reason", async () => {
+  const missing = await discoverModels(roster, options({ command: async () => "byok/new-model\n" }));
+  assert.match(rowFor(missing, "zai-coding-plan").models[0].reason, /absent from the OpenCode catalog/);
+  const failed = await discoverModels(roster, options({ command: async () => { throw new Error("OpenCode fixture timeout"); } }));
+  for (const provider of ["zai-coding-plan", "lab"]) {
+    const model = rowFor(failed, provider).models[0];
+    assert.equal(model.state, "unknown");
+    assert.equal(model.id, null);
+    assert.equal(model.reason, "OpenCode fixture timeout");
   }
 });
 
@@ -100,6 +140,7 @@ test("Gemini follows page tokens, keeps generation models and does not leak its 
     return jsonResponse(calls.length === 1 ? { models: [
       { name: "models/gemini-first", supportedGenerationMethods: ["generateContent"] },
       { name: "models/embedding", supportedGenerationMethods: ["embedContent"] },
+      { name: "models/metadata-only" },
     ], nextPageToken: "next" } : { models: [{ name: "models/gemini-next", supportedGenerationMethods: ["generateContent"] }] });
   } }));
   assert.equal(calls[1][0].searchParams.get("pageToken"), "next");
@@ -109,6 +150,18 @@ test("Gemini follows page tokens, keeps generation models and does not leak its 
   assert.deepEqual(models[0].aliases, ["models/gemini-first"]);
   assert.equal(models[0].state, "listed");
   assert.doesNotMatch(JSON.stringify(rows), /secret/);
+});
+
+test("Gemini omitted methods do not imply generation support; invalid types still reject the catalog", async () => {
+  for (const methods of [undefined, "generateContent", [42]]) {
+    const rows = await discoverModels({}, options({ env: { GEMINI_API_KEY: "secret" }, fetch: async () => jsonResponse({
+      models: [{ name: "models/no-generation", supportedGenerationMethods: methods }],
+    }) }));
+    const model = rowFor(rows, "gemini").models[0];
+    assert.equal(model.state, "unknown");
+    assert.equal(model.id, null);
+    assert.match(model.reason, methods === undefined ? /no models/ : /malformed model data/);
+  }
 });
 
 test("HTTP rejection, malformed bodies and repeated cursors yield unknown without partial success", async () => {
@@ -181,6 +234,21 @@ test("malformed and future-dated caches are refreshed", async t => {
   writeFileSync(cachePath, JSON.stringify(cache));
   const rows = await discoverModels({}, opts);
   assert.equal(rows[0].models[0].checkedAt, new Date(now).toISOString());
+});
+
+test("cache from the per-provider refresh implementation is discarded", async t => {
+  const cachePath = join(fixture(t), "cache.json");
+  const opts = options({ cachePath });
+  await discoverModels(roster, opts);
+  const cache = JSON.parse(readFileSync(cachePath, "utf8"));
+  cache.version = 1;
+  rowFor(cache.rows, "zai-coding-plan").models[0] = { id: null, aliases: [], state: "unknown",
+    source: "opencode models zai-coding-plan --refresh", checkedAt: new Date(now).toISOString(),
+    reason: "opencode discovery command failed or timed out" };
+  writeFileSync(cachePath, JSON.stringify(cache));
+  const rows = await discoverModels(roster, opts);
+  assert.equal(rowFor(rows, "zai-coding-plan").models[0].state, "listed");
+  assert.equal(JSON.parse(readFileSync(cachePath, "utf8")).version, 2);
 });
 
 test("Codex performs initialization, paginates JSONL and exits its child before resolving", async t => {
@@ -263,7 +331,6 @@ test("installed CLI entrypoint lists native providers without opencode on PATH",
 test("OpenCode discovers credential-only providers absent from Trantor's roster", async () => {
   const rows = await discoverModels({}, options({ command: async (binary, args) => {
     if (binary === "opencode" && args[1] === "--refresh") return "byok/new-model\nbyok/second-model\nwarning: connecting\n";
-    if (binary === "opencode" && args[1] === "byok") return "byok/new-model\nbyok/second-model\n";
     return options().command(binary, args);
   } }));
   assert.deepEqual(rowFor(rows, "byok").models.map(model => model.id), ["byok/new-model", "byok/second-model"]);
