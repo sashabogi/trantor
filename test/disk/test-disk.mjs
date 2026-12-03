@@ -254,5 +254,38 @@ try {
   rmSync(HOME, { recursive: true, force: true });
 }
 
+// #14661: install reloads through bootout-wait-bootstrap with the legacy load -w as fallback —
+// a bootstrap launchd refuses BOTH ways is an error exit, never a quiet "installed". Darwin drill.
+console.log("\n# bin/disk.mjs install (stubbed launchctl)");
+if (process.platform === "darwin") {
+  const { execFileSync: diskExec } = await import("node:child_process");
+  const BIN = new URL("../../bin/disk.mjs", import.meta.url).pathname;
+  const stub = mkdtempSync(join(tmpdir(), "trantor-disk-bin-"));
+  const log = join(stub, "calls.jsonl");
+  const launchctlExit = join(stub, "exit-code");
+  writeFileSync(launchctlExit, "0");
+  writeFileSync(join(stub, "launchctl"), `#!${process.execPath}
+import {appendFileSync, readFileSync} from 'node:fs';
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n');
+if (process.argv[2] === 'list') console.log('PID\\tStatus\\tLabel');
+process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0);`, { mode: 0o700 });
+  const runInstall = (exitCode) => {
+    writeFileSync(launchctlExit, exitCode);
+    try {
+      const stdout = diskExec(process.execPath, [BIN, "install"], { env: { ...process.env, HOME, PATH: `${stub}:${process.env.PATH}` }, encoding: "utf8" });
+      return { code: 0, stdout };
+    } catch (e) { return { code: e.status, stdout: e.stdout, stderr: e.stderr }; }
+  };
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const good = runInstall("0");
+  ok("a clean install exits 0 and prints the schedule", good.code === 0 && /runs every day at 09:00/.test(good.stdout), `${good.code} ${good.stdout}`);
+  ok("bootout precedes bootstrap", calls().findIndex((c) => c[0] === "bootout") < calls().findIndex((c) => c[0] === "bootstrap"));
+  ok("the plist landed in the temp home", existsSync(join(HOME, "Library", "LaunchAgents", "com.trantor.disk.plist")));
+  const bad = runInstall("5");
+  ok("bootstrap AND load -w both refused is exit 1 naming the job as NOT installed", bad.code === 1 && /NOT installed/.test(bad.stderr), `${bad.code} ${bad.stderr}`);
+  ok("the legacy load -w ran as the fallback", calls().some((c) => c[0] === "load" && c[1] === "-w"));
+  rmSync(stub, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
