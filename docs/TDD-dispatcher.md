@@ -5,9 +5,28 @@ Card #14659. Design for review; no dispatcher rollout is authorized by this docu
 Requirements: `docs/PRD-dispatcher.md` at
 `d318bc4d5a5b74e74b3786c5e88d25a1e58f66bd` on `wave7`, accepted by the
 operator on PRD card #14650 with the carried items recorded on #14659.
-Implementation inventory checked at `2812c6e0` on `wave7`; discovery's accepted
+Implementation inventory checked at `2812c6e0`, then revision interfaces at
+`fbb6feba` on `wave7`; discovery's accepted
 legacy-view repair is `2d994552`. Author worktree contains the supplied base
 `9a2e2bd766b3d8337d8db13a0daa796d120fa92a`.
+
+## Revision 1 changelog (#14659)
+
+Revision of the reviewed `fbb6feba` document, following the operator's merged
+request. The following sections are the homes for the eight changes:
+
+1. Independent verifier interface, authority and auth: §3.1.
+2. Fairness, exploration, usage segments and stop-loss sources: §4.1, §4.2, §5.4.
+3. Outbox retries, backoff and poison handling: §5.1.
+4. Legacy attempt/telemetry migration and ownership: §5.2 and §8.
+5. Admission latency and contention budget: §5.3 and D23.
+6. Enforced write boundaries and `lib/redact.mjs` ownership: §6.1 and §8.
+7. Weekly prepaid proposals and feature/canary wiring: §7.1 and D25.
+8. Reusable capability harness and snapshot recovery: §6.2, §5.3 and D23/D24.
+
+B11 is deferred to **Follow-up wave** in §8; first-wave promotion uses qualified
+crew adapters on a pinned host. D12 and extra-harness conformance are follow-up
+gates, not first-wave prerequisites. Codex-as-orchestrator remains in the first wave.
 
 ## Source inventory
 
@@ -22,6 +41,11 @@ turn/token burn, not crew-seat dollar spend. `lib/fitness.mjs` currently counts
 Account-level admission and verified-outcome fitness therefore require explicit
 build packages. The presence watchdog exists but uses a 60-second default; lease
 renewal requires an attempt-bound adapter heartbeat at 30 seconds.
+
+Revision source checks: hub auth exposes read/write/approver/owner roles, not a
+verifier role; telemetry v1 validates the nested turn-attempt shape; the canary
+registry already maps feature IDs to probe IDs but has no card-file binding. The
+revision extends these interfaces rather than assuming the missing pieces exist.
 
 The design below specifies persistent multi-window reservations, unknown-budget
 refusal, exclusive resources, confirmed execution stop before release, accepted
