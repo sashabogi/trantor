@@ -65,6 +65,54 @@ const talk: Turn[] = [
 ];
 
 describe("Chat in the 2.0 shell", () => {
+  it("contains long paths and wide tables inside a vertically scrolling transcript (#14647)", async () => {
+    const path = "/workspace/" + "unbroken-directory".repeat(40) + "/file.ts";
+    const columns = Array.from({ length: 12 }, (_, i) => `Column ${i}`);
+    const markdown = [
+      `Inspect \`${path}\` and ${path}`,
+      "",
+      `| ${columns.join(" | ")} |`,
+      `| ${columns.map(() => "---").join(" | ")} |`,
+      `| ${columns.map(() => "readable label").join(" | ")} |`,
+      "",
+      "```text", path, "```",
+    ].join("\n");
+    const { deps } = makeDeps([{ role: "assistant", blocks: [say(markdown)] }], []);
+    await mount(deps);
+    const transcript = host.querySelector('[data-testid="transcript"]');
+    const scroller = transcript?.parentElement;
+    expect(scroller?.classList.contains("overflow-x-hidden")).toBe(true);
+    expect(scroller?.classList.contains("overflow-y-auto")).toBe(true);
+    const prose = host.querySelector("[data-markdown]");
+    let ancestor = prose;
+    while (ancestor && ancestor !== host) {
+      expect(ancestor.classList.contains("min-w-0")).toBe(true);
+      ancestor = ancestor.parentElement;
+    }
+    expect(prose?.className).toContain("[overflow-wrap:anywhere]");
+    const code = prose?.querySelector("code");
+    expect(code?.textContent).toBe(path);
+    expect(code?.className).toContain("[overflow-wrap:anywhere]");
+    expect(code?.classList.contains("whitespace-normal")).toBe(true);
+    const table = prose?.querySelector("table");
+    expect(table?.querySelectorAll("th")).toHaveLength(12);
+    expect(table?.parentElement?.classList.contains("overflow-x-auto")).toBe(true);
+    expect(table?.parentElement?.classList.contains("max-w-full")).toBe(true);
+    expect(prose?.querySelector("pre")?.classList.contains("overflow-x-auto")).toBe(true);
+    if (!scroller) throw new Error("Missing transcript scroll container");
+    scroller.scrollTop = 45;
+    scroller.scrollLeft = 120;
+    await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+    expect(scroller.scrollLeft).toBe(0);
+    expect(scroller.scrollTop).toBe(45);
+    // A nested table's own horizontal scrolling must survive bubbling scroll events.
+    const tableBox = table?.parentElement;
+    if (!tableBox) throw new Error("Missing table scroll container");
+    tableBox.scrollLeft = 80;
+    await act(async () => { tableBox.dispatchEvent(new Event("scroll", { bubbles: true })); });
+    expect(tableBox.scrollLeft).toBe(80);
+  });
+
   it("renders the 2.0 transcript, not the classic bubbles, and one header and no classic speaker labels", async () => {
     const { deps } = makeDeps(talk, [{ tool_id: "t1", ok: true, preview: "x" }], { model: "fable" });
     await mount(deps);

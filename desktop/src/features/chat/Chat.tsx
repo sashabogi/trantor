@@ -524,6 +524,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   const onTranscriptScroll = useCallback(() => {
     const el = transcript.current;
     if (!el) return;
+    if (el.scrollLeft !== 0) el.scrollLeft = 0;
     const now = isPinned(el);
     if (now === pinnedRef.current) return;
     if (now) rePin();
@@ -1195,7 +1196,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     <div
       ref={root}
       style={rootStyle}
-      className={`relative flex min-h-0 flex-col ${v2 ? "" : "border-tr-edge bg-tr-bg"} ${hosted ? "flex-1" : side ? "h-full shrink-0 border-l" : "shrink-0 border-t"}`}
+      className={`relative flex min-h-0 min-w-0 flex-col ${v2 ? "" : "border-tr-edge bg-tr-bg"} ${hosted ? "flex-1" : side ? "h-full shrink-0 border-l" : "shrink-0 border-t"}`}
     >
       {/* The inner edge, as a grab strip (#5522): left when the panel is docked right, top when
           it is docked bottom. touch-none so a touch drag resizes instead of scrolling. */}
@@ -1285,8 +1286,8 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
 
       {!history && <HandoffRecapStatus project={project} divider error={handoffError} busy={handoffBusy} />}
 
-      <div className="relative min-h-0 flex-1">
-      <div ref={transcript} onScroll={onTranscriptScroll} className={`h-full overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
+      <div className="relative min-h-0 min-w-0 flex-1">
+      <div ref={transcript} onScroll={onTranscriptScroll} className={`h-full min-w-0 overflow-x-hidden overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
         {!target && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
           <div className="tr-card-ghost px-4 py-3 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed">
             No orchestrator session is hosted for this project yet. Open one from the Workspace lens

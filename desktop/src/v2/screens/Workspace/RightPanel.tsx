@@ -32,7 +32,7 @@ function Sheet({ kind, onBack, children }: { kind: SheetKind; onBack: () => void
         <IconButton label="Back to chat" title="Back to chat" size={26} onClick={onBack}><ArrowLeft size={14} aria-hidden /></IconButton>
         <span className="text-v2-base font-semibold">{SHEET_TITLE[kind]}</span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{children}</div>
     </div>
   );
 }
@@ -53,7 +53,7 @@ export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBra
   const openChange = (path: string) => { setOpenIntent(project, { kind: "change", path, seat: scope ?? undefined }); onNavigate("workspace"); };
   return (
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onDock={() => {}} deps={CHAT_DEPS}
           renderHeader={state => <ChatHeader state={{ ...state, title: session?.title.trim() || state.title, branch: state.branch || session?.branch || "" }}
             brand={session?.harness ?? orchestrator?.brand} actions={{ sheet, onSheet: setSheet, project,
@@ -75,7 +75,7 @@ export function ChatNoTray({ children, onOpenChange }: { children: ReactNode; on
   const chat = useRef<HTMLDivElement | null>(null);
   // #14327: the timeline follows the transcript's centre on the chat's right edge.
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
       <div ref={chat} data-v2-chat className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       <PromptTimeline root={chat} onOpenChange={onOpenChange} />
     </div>
