@@ -25,7 +25,7 @@ function fakeCtx(over = {}) {
   const mtimes = over.mtimes || {};
   const dirs = over.dirs || {};
   return {
-    home: "/h", busDir: "/h/.agent-bus", hub: "http://hub", now: NOW, platform: "darwin", installedVersion: "1.0.0",
+    home: "/h", busDir: "/h/.agent-bus", hub: "http://hub", now: over.now || NOW, platform: "darwin", installedVersion: "1.0.0",
     readText: (p) => (p in files ? files[p] : null),
     exists: (p) => p in files || p in dirs || (over.exists || []).includes(p),
     mtimeMs: (p) => mtimes[p] || 0,
@@ -36,6 +36,7 @@ function fakeCtx(over = {}) {
     appRead: over.appRead || (async () => ({ text: "" })),
     knownProjects: over.knownProjects || (() => []),
     checkoutFor: over.checkoutFor || ((p) => `/dev/${p}`),
+    lastRunTs: over.lastRunTs || 0,
   };
 }
 const healthy = { ok: true, messages: 10, persist: { ok: true }, duty: { online: true, stuck: 0, queuedEscalations: 0 } };
@@ -176,10 +177,18 @@ console.log("\n# file-actions-no-commit (against real repos)");
   };
   const clean = repo("clean", ["first", "merge seat work: create notes.md in the app"]);
   const dirty = repo("dirty", ["first", "create drill.txt in the app"]);
-  const real = { exec: (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }) };
+  const real = { now: Date.now(), exec: (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }) };
   ok("a checkout with no app file-action commit passes", (await PROBES["file-actions-no-commit"](fakeCtx({ ...real, knownProjects: () => ["clean"], checkoutFor: () => clean }))).status === "pass");
   const hit = await PROBES["file-actions-no-commit"](fakeCtx({ ...real, knownProjects: () => ["dirty"], checkoutFor: () => dirty }));
-  ok("a create-in-the-app commit in the checkout's own reflog fails", hit.status === "fail" && /create drill.txt in the app/.test(hit.detail), hit.detail);
+  ok("a create-in-the-app commit on HEAD fails", hit.status === "fail" && /create drill.txt in the app/.test(hit.detail), hit.detail);
+  const reset = repo("reset", ["first", "create drill-14633.txt in the app"]);
+  execFileSync("git", ["-C", reset, "reset", "-q", "--soft", "HEAD~1"]);
+  const soft = await PROBES["file-actions-no-commit"](fakeCtx({ ...real, knownProjects: () => ["reset"], checkoutFor: () => reset }));
+  ok("a file-action commit soft-reset off HEAD (only in the reflog) passes", soft.status === "pass", soft.detail);
+  const later = await PROBES["file-actions-no-commit"](fakeCtx({ ...real, lastRunTs: Date.now() + 60e3, knownProjects: () => ["dirty"], checkoutFor: () => dirty }));
+  ok("a file-action commit made before the canary's last run passes", later.status === "pass" && /since the last canary run/.test(later.detail), later.detail);
+  const fresh = await PROBES["file-actions-no-commit"](fakeCtx({ ...real, lastRunTs: Date.now() - 3600e3, knownProjects: () => ["dirty"], checkoutFor: () => dirty }));
+  ok("a file-action commit made after the last run fails, naming its sha", fresh.status === "fail" && /[0-9a-f]{7} create drill.txt in the app/.test(fresh.detail), fresh.detail);
   ok("no checkouts skips", (await PROBES["file-actions-no-commit"](fakeCtx({ knownProjects: () => ["x"], checkoutFor: () => "" }))).status === "skip");
 }
 
