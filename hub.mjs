@@ -22,6 +22,7 @@ import { routeReviews } from "./hub/routes/reviews.mjs";
 import { migrateReviews } from "./hub/review-store.mjs";
 import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
+import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: registered ahead of sessionChat so the /machines/health mirror runs first
 import { createNotifier } from "./hub/notifier.mjs";
 import { createHubDiagnostics } from "./lib/hub-diagnostics.mjs";
 
@@ -139,7 +140,7 @@ const sessionChat = createSessionRuntime({
   appendEvent: events.appendEvent, pushEventToStreams: events.pushEventToStreams, notifier,
   attachmentsDir: join(DATA_DIR, "attachments"),
 });
-const routes = [routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, routeReviews, sessionChat.route];
+const routes = [routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
