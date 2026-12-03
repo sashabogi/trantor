@@ -106,6 +106,28 @@ export function documentTokenReader(): TokenReader {
   return name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+/**
+ * Monaco parses every theme color with Color.fromHex — parseHex(v) || Color.red — a hex-only
+ * grammar, so an rgba() tint paints SOLID RED, not a failure (#14640). Hex out, else null.
+ */
+export function toMonacoColor(value: string): string | null {
+  const v = value.trim();
+  const hex = v.match(/^#([0-9a-f]+)$/i)?.[1];
+  if (hex && (hex.length === 3 || hex.length === 4 || hex.length === 6 || hex.length === 8)) {
+    const digits = hex.length <= 4 ? [...hex].map(c => c + c).join("") : hex;
+    return `#${digits.toUpperCase()}`;
+  }
+  const rgb = v.match(/^rgba?\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d+)(?:\s*,\s*([+-]?\d*\.?\d+))?\s*\)$/i);
+  if (rgb) {
+    const channel = (raw: string) => Math.min(255, Math.max(0, Math.round(Number(raw))));
+    const base = [rgb[1], rgb[2], rgb[3]].map(c => channel(c).toString(16).padStart(2, "0")).join("").toUpperCase();
+    const alpha = rgb[4] === undefined ? 1 : Math.min(1, Math.max(0, Number(rgb[4])));
+    return alpha >= 1 ? `#${base}` : `#${base}${Math.round(alpha * 255).toString(16).padStart(2, "0").toUpperCase()}`;
+  }
+  if (/^transparent$/i.test(v)) return "#00000000";
+  return null;
+}
+
 function isLight(color: string): boolean {
   const hex = color.match(/^#([0-9a-f]{6})$/i);
   if (!hex) return false;
@@ -116,6 +138,50 @@ function isLight(color: string): boolean {
 function fontSize(px: string): number {
   const parsed = parseInt(px, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 12;
+}
+
+/**
+ * Monaco-safe theme colors: the token values converted to the hex Monaco parses, with keys whose
+ * values it cannot read DROPPED so the base theme shows through — never fromHex's red fallback.
+ */
+function monacoColors(tokens: V2TokenValues) {
+  const wanted = {
+    "editor.background": tokens.bg,
+    "editor.foreground": tokens.text,
+    "editorGutter.background": tokens.bg,
+    "editorLineNumber.foreground": tokens.faint,
+    "editorLineNumber.activeForeground": tokens.muted,
+    "editor.lineHighlightBackground": tokens.rowHover,
+    "editor.selectionBackground": tokens.accentSoft,
+    "editorCursor.foreground": tokens.accent,
+    "editorIndentGuide.background1": tokens.edge,
+    "editorIndentGuide.activeBackground1": tokens.track,
+    "editor.findMatchBackground": tokens.accentSoft,
+    "editor.findMatchBorder": tokens.accent,
+    "editor.findMatchHighlightBackground": tokens.rowHover,
+    "editorWidget.background": tokens.panel,
+    "editorWidget.border": tokens.edge,
+    "editorBracketMatch.background": tokens.accentSoft,
+    "editorBracketMatch.border": tokens.accent,
+    "diffEditor.insertedTextBackground": tokens.diffAdd,
+    "diffEditor.removedTextBackground": tokens.diffDel,
+    "diffEditor.insertedLineBackground": tokens.diffAdd,
+    "diffEditor.removedLineBackground": tokens.diffDel,
+    "scrollbarSlider.background": tokens.edge,
+    "scrollbarSlider.hoverBackground": tokens.edge2,
+    "scrollbarSlider.activeBackground": tokens.track,
+  };
+  const out: Record<string, string> = {};
+  for (const [id, value] of Object.entries(wanted)) {
+    const hex = toMonacoColor(value);
+    if (hex !== null) out[id] = hex;
+  }
+  return out;
+}
+
+/** A rule foreground Monaco can parse, or undefined so the rule inherits the theme default. */
+function ruleForeground(value: string): string | undefined {
+  return toMonacoColor(value) ?? undefined;
 }
 
 /** The Monaco theme data + editor font built from resolved v2 tokens. */
@@ -129,51 +195,26 @@ export function buildV2MonacoTheme(tokens: V2TokenValues): V2MonacoBuild {
     base: isLight(tokens.bg) ? "vs" : "vs-dark",
     inherit: true,
     rules: [
-      { token: "", foreground: tokens.text },
-      { token: "comment", foreground: tokens.muted, fontStyle: "italic" },
-      { token: "string", foreground: tokens.warn },
-      { token: "string.escape", foreground: tokens.text2 },
-      { token: "keyword", foreground: tokens.accent },
-      { token: "keyword.json", foreground: tokens.accent },
-      { token: "number", foreground: tokens.ok },
-      { token: "type", foreground: tokens.ok },
-      { token: "type.identifier", foreground: tokens.ok },
-      { token: "delimiter", foreground: tokens.muted },
-      { token: "tag", foreground: tokens.accent },
-      { token: "attribute.name", foreground: tokens.warn },
-      { token: "attribute.value", foreground: tokens.ok },
-      { token: "regexp", foreground: tokens.bad },
-      { token: "markup.inserted", foreground: tokens.ok },
-      { token: "markup.deleted", foreground: tokens.bad },
-      { token: "meta.diff.header", foreground: tokens.accent, fontStyle: "bold" },
-      { token: "meta.diff.file", foreground: tokens.warn },
+      { token: "", foreground: ruleForeground(tokens.text) },
+      { token: "comment", foreground: ruleForeground(tokens.muted), fontStyle: "italic" },
+      { token: "string", foreground: ruleForeground(tokens.warn) },
+      { token: "string.escape", foreground: ruleForeground(tokens.text2) },
+      { token: "keyword", foreground: ruleForeground(tokens.accent) },
+      { token: "keyword.json", foreground: ruleForeground(tokens.accent) },
+      { token: "number", foreground: ruleForeground(tokens.ok) },
+      { token: "type", foreground: ruleForeground(tokens.ok) },
+      { token: "type.identifier", foreground: ruleForeground(tokens.ok) },
+      { token: "delimiter", foreground: ruleForeground(tokens.muted) },
+      { token: "tag", foreground: ruleForeground(tokens.accent) },
+      { token: "attribute.name", foreground: ruleForeground(tokens.warn) },
+      { token: "attribute.value", foreground: ruleForeground(tokens.ok) },
+      { token: "regexp", foreground: ruleForeground(tokens.bad) },
+      { token: "markup.inserted", foreground: ruleForeground(tokens.ok) },
+      { token: "markup.deleted", foreground: ruleForeground(tokens.bad) },
+      { token: "meta.diff.header", foreground: ruleForeground(tokens.accent), fontStyle: "bold" },
+      { token: "meta.diff.file", foreground: ruleForeground(tokens.warn) },
     ],
-    colors: {
-      "editor.background": tokens.bg,
-      "editor.foreground": tokens.text,
-      "editorGutter.background": tokens.bg,
-      "editorLineNumber.foreground": tokens.faint,
-      "editorLineNumber.activeForeground": tokens.muted,
-      "editor.lineHighlightBackground": tokens.rowHover,
-      "editor.selectionBackground": tokens.accentSoft,
-      "editorCursor.foreground": tokens.accent,
-      "editorIndentGuide.background1": tokens.edge,
-      "editorIndentGuide.activeBackground1": tokens.track,
-      "editor.findMatchBackground": tokens.accentSoft,
-      "editor.findMatchBorder": tokens.accent,
-      "editor.findMatchHighlightBackground": tokens.rowHover,
-      "editorWidget.background": tokens.panel,
-      "editorWidget.border": tokens.edge,
-      "editorBracketMatch.background": tokens.accentSoft,
-      "editorBracketMatch.border": tokens.accent,
-      "diffEditor.insertedTextBackground": tokens.diffAdd,
-      "diffEditor.removedTextBackground": tokens.diffDel,
-      "diffEditor.insertedLineBackground": tokens.diffAdd,
-      "diffEditor.removedLineBackground": tokens.diffDel,
-      "scrollbarSlider.background": tokens.edge,
-      "scrollbarSlider.hoverBackground": tokens.edge2,
-      "scrollbarSlider.activeBackground": tokens.track,
-    },
+    colors: monacoColors(tokens),
   };
   return { theme, font };
 }

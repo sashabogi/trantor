@@ -3,6 +3,7 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import { readFileAtHead } from "../../../features/code/fileApi";
+import { toMonacoColor } from "../../../features/code/monacoTheme";
 import { diffLines, type MarkKind, type MarkRun } from "./lineDiff";
 
 const MARKER_DEBOUNCE_MS = 300;
@@ -12,26 +13,31 @@ const themeVar = (kind: MarkKind) => (kind === "added" ? "--v2-ok" : kind === "c
 type Spec = MonacoEditor.IModelDeltaDecoration;
 
 /** A removed run past the last line is drawn on the bottom edge of the last line. */
-export function decorationsFor(runs: MarkRun[], lineCount: number, colors: Record<MarkKind, string>): Spec[] {
+export function decorationsFor(runs: MarkRun[], lineCount: number, colors: Record<MarkKind, string | null>): Spec[] {
   return runs.map(run => {
     const below = run.kind === "removed" && run.from > lineCount;
     const from = Math.max(1, Math.min(run.from, lineCount));
     const to = Math.max(from, Math.min(run.to, lineCount));
     const className = run.kind === "removed" ? (below ? "v2-cm-removed-below" : "v2-cm-removed") : `v2-cm-${run.kind}`;
+    // A null color means no ruler mark, not a red one: Monaco's fromHex fallback is Color.red (#14640).
+    const color = colors[run.kind];
+    const ruler = color !== null ? { color, position: RULER_LANE_LEFT } : undefined;
     return {
       range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 },
       options: {
         isWholeLine: true,
         linesDecorationsClassName: className,
-        overviewRuler: { color: colors[run.kind], position: RULER_LANE_LEFT },
+        overviewRuler: ruler,
       },
     };
   });
 }
 
 function themeColors() {
+  // The ruler color is parsed by Monaco's hex-only Color.fromHex, whose fallback for an
+  // unparseable string is solid red (#14640): only a convertible value may cross, else null.
   const style = getComputedStyle(document.documentElement);
-  const pick = (kind: MarkKind) => style.getPropertyValue(themeVar(kind)).trim() || `var(${themeVar(kind)})`;
+  const pick = (kind: MarkKind) => toMonacoColor(style.getPropertyValue(themeVar(kind)));
   return { added: pick("added"), changed: pick("changed"), removed: pick("removed") };
 }
 

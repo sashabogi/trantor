@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as monacoTypes from "monaco-editor";
 import {
   V2_MONACO_THEME, V2_TOKENS, applyV2MonacoTheme, buildV2MonacoTheme,
-  documentTokenReader, resolveV2Tokens, syncV2MonacoTheme, v2MonacoFontOptions,
+  documentTokenReader, resolveV2Tokens, syncV2MonacoTheme, toMonacoColor, v2MonacoFontOptions,
   type MonacoThemeHost,
 } from "./monacoTheme";
 
@@ -54,16 +54,51 @@ describe("the v2 → Monaco theme adapter", () => {
     expect(theme.colors["editorGutter.background"]).toBe(STUB["--v2-bg"]);
     expect(theme.colors["editorLineNumber.foreground"]).toBe(STUB["--v2-faint"]);
     expect(theme.colors["editorLineNumber.activeForeground"]).toBe(STUB["--v2-muted"]);
-    expect(theme.colors["editor.lineHighlightBackground"]).toBe(STUB["--v2-row-hover"]);
-    expect(theme.colors["editor.selectionBackground"]).toBe(STUB["--v2-accent-soft"]);
+    expect(theme.colors["editor.lineHighlightBackground"]).toBe("#F0F2F412");
+    expect(theme.colors["editor.selectionBackground"]).toBe("#90B0FF33");
     expect(theme.colors["editorCursor.foreground"]).toBe(STUB["--v2-accent"]);
     expect(theme.colors["editorIndentGuide.background1"]).toBe(STUB["--v2-edge"]);
     expect(theme.colors["editorIndentGuide.activeBackground1"]).toBe(STUB["--v2-track"]);
-    expect(theme.colors["editor.findMatchBackground"]).toBe(STUB["--v2-accent-soft"]);
+    expect(theme.colors["editor.findMatchBackground"]).toBe("#90B0FF33");
     expect(theme.colors["editor.findMatchBorder"]).toBe(STUB["--v2-accent"]);
-    expect(theme.colors["editor.findMatchHighlightBackground"]).toBe(STUB["--v2-row-hover"]);
+    expect(theme.colors["editor.findMatchHighlightBackground"]).toBe("#F0F2F412");
     expect(theme.base).toBe("vs-dark");
     expect(theme.inherit).toBe(true);
+  });
+
+  it("feeds Monaco only hex it can parse: the rgba tints keep their alpha, never its red fallback", () => {
+    // #14640: Monaco's standalone theme service runs every color through Color.fromHex —
+    // parseHex(v) || Color.red — so a raw rgba() line highlight painted the cursor line a solid
+    // full-width red band. Converted #RRGGBBAA survives with the tint; nothing can become red.
+    expect(toMonacoColor("rgba(231, 233, 236, 0.06)")).toBe("#E7E9EC0F");
+    expect(toMonacoColor("rgb(138, 168, 255)")).toBe("#8AA8FF");
+    expect(toMonacoColor("#e7e9ec")).toBe("#E7E9EC");
+    expect(toMonacoColor("#E7E9")).toBe("#EE77EE99");
+    expect(toMonacoColor("transparent")).toBe("#00000000");
+    expect(toMonacoColor("var(--v2-row-hover)")).toBeNull();
+    const { theme } = stubbedTheme();
+    expect(theme.colors["editor.lineHighlightBackground"]).toBe("#F0F2F412");
+    expect(theme.colors["editorBracketMatch.background"]).toBe("#90B0FF33");
+    expect(theme.colors["diffEditor.insertedTextBackground"]).toBe("#80C8A01C");
+    expect(theme.colors["diffEditor.removedLineBackground"]).toBe("#E890901C");
+    for (const [id, value] of Object.entries(theme.colors)) {
+      expect(value, `${id} matches Monaco's hex grammar`).toMatch(/^#[0-9A-F]{6}([0-9A-F]{2})?$/);
+    }
+    for (const rule of theme.rules) {
+      if (rule.foreground !== undefined) expect(rule.foreground).toMatch(/^#[0-9A-F]{6}([0-9A-F]{2})?$/);
+    }
+  });
+
+  it("drops a color Monaco cannot parse so the base theme shows through instead of red", () => {
+    document.documentElement.style.setProperty("--v2-row-hover", "1.5rem");
+    document.documentElement.style.setProperty("--v2-text", "1rem");
+    const { theme } = stubbedTheme();
+    expect(theme.colors["editor.lineHighlightBackground"]).toBeUndefined();
+    expect(theme.colors["editor.findMatchHighlightBackground"]).toBeUndefined();
+    expect(theme.colors["editor.foreground"]).toBeUndefined();
+    expect(theme.rules[0].foreground).toBeUndefined();
+    expect(theme.colors["editor.background"]).toBe(STUB["--v2-bg"]);
+    expect(theme.colors["editorCursor.foreground"]).toBe(STUB["--v2-accent"]);
   });
 
   it("maps syntax token colors onto the v2 semantic tokens", () => {
