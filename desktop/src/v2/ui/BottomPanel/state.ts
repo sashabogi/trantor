@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import type { Mode } from "../../shell/shellMode";
 import { DEFAULT_SIZES, MINIMA, allocateBottom } from "../layoutAllocator";
 
-export type BottomPanelTab = "terminal" | "activity" | "output" | "problems";
+export type BottomPanelTab = "terminal" | "agent" | "output" | "problems";
 export const OPEN_KEY = "trantor.v2.bottomPanel.open";
 export const HEIGHT_KEY = "trantor.v2.bottomPanel.height";
 export const ACTIVE_TAB_KEY = "trantor.v2.bottomPanel.activeTab";
@@ -12,7 +12,7 @@ export const MIN_HEIGHT = MINIMA.bottom;
 const DEFAULT_HEIGHT = DEFAULT_SIZES.bottom;
 
 export const BOTTOM_PANEL_EVENT = "v2-bottom-panel";
-export type BottomPanelAction = "toggle" | "show-terminal" | "show-activity";
+export type BottomPanelAction = "toggle" | "show-terminal" | "show-agent";
 /** Asks the mounted bottom panel to act; nothing happens when no panel is mounted. */
 export function sendBottomPanel(action: BottomPanelAction) {
   window.dispatchEvent(new CustomEvent<BottomPanelAction>(BOTTOM_PANEL_EVENT, { detail: action }));
@@ -43,8 +43,9 @@ function readHeight(): number {
 function readActiveTab(): BottomPanelTab {
   try {
     const saved = localStorage.getItem(ACTIVE_TAB_KEY);
-    return saved === "output" || saved === "problems" || saved === "activity" ? saved : "terminal";
-  } catch { return "terminal"; }
+    if (saved === "activity") return "agent";
+    return saved === "output" || saved === "problems" || saved === "agent" || saved === "terminal" ? saved : "agent";
+  } catch { return "agent"; }
 }
 
 export function useBottomPanelState(mode: Mode) {

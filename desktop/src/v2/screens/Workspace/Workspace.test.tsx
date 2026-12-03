@@ -120,7 +120,7 @@ const typeInto = (el: HTMLInputElement | HTMLTextAreaElement | null, text: strin
 // #14365: crew tabs are icon-only, named by aria-label; helper tabs still carry their text.
 const tabText = (b: Element | null | undefined) => `${b?.getAttribute("aria-label") ?? ""}${b?.textContent ?? ""}`;
 const chipFor = (name: string) => [...host.querySelectorAll('[role="tab"]')].find(b => tabText(b).includes(name)) ?? null;
-const terminalAgents = () => [...host.querySelectorAll("[data-testid=terminal]")].map(t => t.getAttribute("data-agent"));
+const terminalAgents = () => [...host.querySelectorAll('[data-slot="seat"] [data-testid=terminal]')].map(t => t.getAttribute("data-agent"));
 
 describe("seat strip", () => {
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {

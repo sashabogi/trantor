@@ -2,7 +2,7 @@ import { useActivePane } from "../useActivePane";
 // Developer mode's bottom panel frame; terminal, output and problems bodies arrive as props (#14071).
 // #14241: the top-edge handle is the shared Splitter, and the header tabs ride the shared Tabs bar.
 // #14512: closed renders nothing — the top bar's bottom toggle (and Ctrl+`) brings it back.
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { useShellMode } from "../../shell/shellMode";
 import { usePanelSlot } from "../../shell/panelSlots";
@@ -12,21 +12,25 @@ import { Tabs } from "../Tabs";
 
 type PanelTab = { id: BottomPanelTab; label: string; body: ReactNode };
 
-/** #14619: Activity is the selected seat's own session view, a different target from an operator shell. */
-export function BottomPanel({ terminal, activity, output, problems }: { terminal?: ReactNode; activity?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
+/** #14619: Agent is the selected seat's own session view, a different target from an operator shell. */
+export function BottomPanel({ terminal, agent, output, problems }: { terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
   const pane = useActivePane();
   const mode = useShellMode();
   const state = useBottomPanelState(mode);
   const panel = useRef<HTMLDivElement | null>(null);
   const tabs = ([
+    { id: "agent", label: "Agent", body: agent },
     { id: "terminal", label: "Terminal", body: terminal },
-    { id: "activity", label: "Activity", body: activity },
     { id: "output", label: "Output", body: output },
     { id: "problems", label: "Problems", body: problems },
   ] satisfies PanelTab[]).filter(tab => tab.body !== undefined && tab.body !== null);
   // #14512: the shell's bottom toggle and ⌘J drive this panel through its slot.
   usePanelSlot("bottom", tabs.length ? { open: state.open, toggle: state.toggleOpen } : null);
+  const [visited, setVisited] = useState<Set<BottomPanelTab>>(() => new Set());
   const selected = tabs.find(tab => tab.id === state.activeTab) ?? tabs[0];
+  useEffect(() => {
+    if (selected) setVisited(tabs => tabs.has(selected.id) ? tabs : new Set([...tabs, selected.id]));
+  }, [selected?.id]);
   const columnHeight = () => panel.current?.parentElement?.getBoundingClientRect().height || window.innerHeight;
   const height = clampHeight(state.height, columnHeight());
 
@@ -47,7 +51,7 @@ export function BottomPanel({ terminal, activity, output, problems }: { terminal
       if (!(event instanceof CustomEvent)) return;
       if (event.detail === "toggle") state.toggleOpen();
       else if (event.detail === "show-terminal") { state.setOpen(true); state.setActiveTab("terminal"); }
-      else if (event.detail === "show-activity") { state.setOpen(true); state.setActiveTab("activity"); }
+      else if (event.detail === "show-agent") { state.setOpen(true); state.setActiveTab("agent"); }
     };
     window.addEventListener(BOTTOM_PANEL_EVENT, onAction);
     return () => window.removeEventListener(BOTTOM_PANEL_EVENT, onAction);
@@ -68,10 +72,10 @@ export function BottomPanel({ terminal, activity, output, problems }: { terminal
         : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)]"}>
         <Header tabs={tabs} selected={selected} maximised={state.maximised} onTab={state.setActiveTab}
           onMaximise={state.toggleMaximised} onClose={() => state.setOpen(false)} />
-        <div role="tabpanel" id={`bottom-panel-${selected.id}`} aria-labelledby={`bottom-panel-tab-${selected.id}`}
-          className="min-h-0 flex-1 overflow-auto">
-          {selected.body}
-        </div>
+        {tabs.map(tab => <div key={tab.id} role="tabpanel" id={`bottom-panel-${tab.id}`} aria-labelledby={`bottom-panel-tab-${tab.id}`}
+          hidden={tab.id !== selected.id} inert={tab.id !== selected.id} className="min-h-0 flex-1 overflow-auto">
+          {(tab.id === selected.id || visited.has(tab.id)) && tab.body}
+        </div>)}
       </section>
     </div>
   );

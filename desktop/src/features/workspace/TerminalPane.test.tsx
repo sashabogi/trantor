@@ -50,6 +50,21 @@ describe("TerminalPane", () => {
     expect(d.writes).toEqual([new Uint8Array([36, 32])]);
   });
 
+  it("changes input permission without replacing its attachment", async () => {
+    await render(d);
+    await flush();
+    await act(async () => root.render(<TerminalPane project="trantor" agent="codex" interactive={false} deps={d.deps} />));
+    await act(async () => { d.emitData("x"); });
+    expect(d.written).toEqual([]);
+    await act(async () => { d.emitBytes([36, 32]); });
+    expect(d.writes).toEqual([new Uint8Array([36, 32])]);
+    await act(async () => root.render(<TerminalPane project="trantor" agent="codex" interactive deps={d.deps} />));
+    d.emitData("y");
+    expect(d.written).toEqual([{ sub: 42, data: "y" }]);
+    expect(d.attached).toEqual(["pane-1"]);
+    expect(d.detached).toEqual([]);
+  });
+
   it("sends xterm input straight to term_write and detaches on unmount", async () => {
     await render(d);
     await flush();

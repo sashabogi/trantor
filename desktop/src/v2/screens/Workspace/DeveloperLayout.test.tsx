@@ -5,6 +5,9 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { TerminalPane, DEFAULT_TERMINAL_DEPS } from "../../../features/workspace/TerminalPane";
+import { makeTerminalDouble } from "../../../features/workspace/terminalDouble";
+import { sendBottomPanel } from "../../ui/BottomPanel/state";
 import { HubClient, type Peer } from "../../../shared/api/client";
 import { LENS_SCREENS, screenOf } from "../../routes";
 import { getCommands } from "../../shell/commands";
@@ -31,7 +34,7 @@ function FakeEditor({ path, onDirty }: FileEditorProps) {
   const [text, setText] = useState("hello");
   return <textarea aria-label={`Editor ${path}`} value={text} onChange={e => { setText(e.target.value); onDirty?.(e.target.value !== "hello"); }} />;
 }
-const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: ({ agent }) => <div data-testid="terminal" data-agent={agent} />, RightPanel: DraftChat, FileEditor: FakeEditor };
+const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: ({ agent, interactive }) => <div data-testid="terminal" data-agent={agent} data-interactive={interactive} />, RightPanel: DraftChat, FileEditor: FakeEditor };
 
 const now = Date.now();
 const PEERS: Peer[] = [
@@ -58,8 +61,14 @@ let host: HTMLDivElement;
 let root: Root;
 let calls: string[];
 let mem: Map<string, string>;
+let attached: string[];
+let detached: number[];
+let written: { sub: number; data: string }[];
 beforeEach(() => {
   calls = [];
+  attached = [];
+  detached = [];
+  written = [];
   mem = new Map([[MODE_KEY, "developer"], ["trantor.v2.workspace.filesOpen", "true"]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -68,7 +77,11 @@ beforeEach(() => {
   mockIPC((command, args) => {
     calls.push(command);
     // SAFETY: mockIPC types args as unknown; the git commands are invoked with an object of named args.
-    const named = (args ?? {}) as { path?: string; side?: string };
+    const named = (args ?? {}) as { path?: string; side?: string; target: string; sub: number; data: string };
+    if (command === "term_attach") { attached.push(named.target); return attached.length; }
+    if (command === "term_detach") { detached.push(named.sub); return null; }
+    if (command === "term_write") { written.push({ sub: named.sub, data: named.data }); return "1"; }
+    if (command === "problems_checks") return "[]";
     if (command === "herdr_seats") return "[]";
     if (command === "identity_name") return "sasha";
     if (command === "project_files") return ROOTS;
@@ -91,9 +104,9 @@ afterEach(() => {
 });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 30)); });
-const mount = async (onNavigate: (s: string) => void = () => undefined) => {
+const mount = async (onNavigate: (s: string) => void = () => undefined, panes = PANES) => {
   await act(async () => {
-    root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={onNavigate} /></WorkspacePanesContext.Provider>);
+    root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={onNavigate} /></WorkspacePanesContext.Provider>);
   });
   await flush(); await flush();
 };
@@ -133,9 +146,9 @@ describe("the Developer layout", () => {
     expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
     expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
     expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
-      .toEqual(["Terminal", "Activity", "Output", "Problems"]);
+      .toEqual(["Agent", "Terminal", "Output", "Problems"]);
     expect(host.querySelector('aside[aria-label="Chat column"] section[aria-label="Project panel"]')).not.toBeNull();
-    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
+    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
   });
 
   it("opens documents in the centre from the changes, the tree and a search match", async () => {
@@ -152,18 +165,72 @@ describe("the Developer layout", () => {
     expect(column()?.querySelector("#v2-text-search")).not.toBeNull();
   });
 
-  it("Activity shows the selected seat's own session, read only, and follows the strip", async () => {
+  it("Agent shows one interactive terminal, follows the strip and leaves the center for documents", async () => {
     await mount();
-    await click(host.querySelector('[role="tab"][id="bottom-panel-tab-activity"]'));
-    const activity = () => host.querySelector('[data-testid="seat-activity"]');
+    await click(host.querySelector('[role="tab"][id="bottom-panel-tab-agent"]'));
+    const activity = () => host.querySelector('[data-testid="seat-agent"]');
 
     expect(activity()?.getAttribute("data-seat")).toBe("orchestrator:trantor");
     const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
     await click(codex ?? null);
     expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
-    expect(host.querySelector('[data-slot="seat"] [data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
     expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-interactive")).toBe("true");
+    expect(host.querySelector('[data-center-tabs] [aria-label$="agent tab"]')).toBeNull();
+    expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')?.textContent).toContain("Open a file from Files");
     expect(host.querySelectorAll("input#v2-seatmsg")).toHaveLength(1);
+  });
+
+  it.each(["developer", "orchestrator"] as const)("from %s attaches each target once across tabs, modes and seats", async initialMode => {
+    mem.set(MODE_KEY, initialMode);
+    const doubles = new Map(["orchestrator", "codex-8"].map(agent => {
+      const d = makeTerminalDouble({ surface: `pane-${agent}` });
+      d.deps.termAttach = DEFAULT_TERMINAL_DEPS.termAttach;
+      d.deps.termWrite = DEFAULT_TERMINAL_DEPS.termWrite;
+      d.deps.termDetach = DEFAULT_TERMINAL_DEPS.termDetach;
+      return [agent, d] as const;
+    }));
+    const panes: WorkspacePanes = { ...PANES, TerminalPane: props => <TerminalPane {...props} deps={doubles.get(props.agent)?.deps} /> };
+    await mount(undefined, panes);
+    const terminal = host.querySelector('[data-interactive="true"]');
+    expect(terminal).not.toBeNull();
+    expect(attached).toEqual(["pane-orchestrator"]);
+    await setMode("developer");
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    for (const tab of ["terminal", "output", "agent", "problems", "agent"]) {
+      await click(host.querySelector(`#bottom-panel-tab-${tab}`));
+      expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+      expect(host.querySelector('#bottom-panel-agent')?.hasAttribute("hidden")).toBe(tab !== "agent");
+    }
+    await setMode("orchestrator");
+    expect(host.querySelector('[data-slot="seat"] [data-interactive="true"]')).toBe(terminal);
+    expect(host.querySelector('[aria-label="orchestrator agent tab"]')).not.toBeNull();
+    await click(host.querySelector('[title="Grid: every seat"]'));
+    expect(host.querySelectorAll('[data-slot="seat"] [data-interactive="false"]')).toHaveLength(2);
+    await act(async () => { doubles.get("orchestrator")?.emitData("q"); });
+    expect(written).toEqual([]);
+    await setMode("developer");
+    await click(host.querySelector('[aria-label="Close bottom panel"]'));
+    await act(async () => { sendBottomPanel("show-agent"); });
+    await flush();
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
+    await flush();
+    const editor = host.querySelector('textarea[aria-label="Editor README.md"]');
+    expect(editor).not.toBeNull();
+    const seat = (name: string) => [...host.querySelectorAll('[aria-label="Seats"] [role="tab"]')].find(t => t.getAttribute("aria-label")?.startsWith(name)) ?? null;
+    await click(seat("codex-8"));
+    await click(seat("orchestrator"));
+    expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
+    expect(host.querySelector('[data-slot="documents"]')?.hasAttribute("inert")).toBe(false);
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    await act(async () => { doubles.get("orchestrator")?.emitData("x"); });
+    expect(written).toEqual([{ sub: 1, data: "x" }]);
+    expect(attached).toEqual(["pane-orchestrator", "pane-codex-8"]);
+    expect(calls.filter(c => c === "term_attach")).toHaveLength(2);
+    expect(detached).toEqual([]);
   });
 
   it("registers Focus search in files, which shows the Search view", async () => {
@@ -219,8 +286,8 @@ describe("switching modes keeps work", () => {
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]')?.value).toBe("half a thought");
   });
 
-  it.each(["orchestrator", "developer"] as const)("in %s keeps a dirty document open through Terminal and back", async mode => {
-    mem.set(MODE_KEY, mode);
+  it("in Orchestrator keeps a dirty document open through Terminal and back", async () => {
+    mem.set(MODE_KEY, "orchestrator");
     setOpenIntent("trantor", { kind: "file", path: "README.md" });
     await mount();
     const docs = () => host.querySelector('[data-slot="documents"]');
@@ -269,6 +336,7 @@ describe("switching modes keeps work", () => {
   });
 
   it("at 460px keeps the avatar and shows icon-only seat views with accessible names", async () => {
+    mem.set(MODE_KEY, "orchestrator");
     const scrolled = vi.fn();
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scrolled);
     vi.stubGlobal("ResizeObserver", class {
@@ -305,13 +373,15 @@ describe("switching modes keeps work", () => {
     const selected = avatars.find(t => t.getAttribute("aria-selected") === "true");
     expect(selected?.getAttribute("aria-label")).toContain("orchestrator");
     await click(selected ?? null);
-    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(mode === "orchestrator");
     await click(host.querySelector('[id="doc-tab-file::README.md"]'));
     const codex = avatars.find(t => t.getAttribute("aria-label")?.startsWith("codex-8"));
     await click(codex ?? null);
     expect(codex?.getAttribute("aria-selected")).toBe("true");
-    expect(host.querySelector('[data-slot="seat"] [data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
-    expect(host.querySelector('[aria-label="Seat views"] button[aria-pressed="true"]')?.textContent).toBe("Terminal");
+    const slot = mode === "developer" ? "#bottom-panel-agent" : '[data-slot="seat"]';
+    expect(host.querySelector(`${slot} [data-testid="terminal"]`)?.getAttribute("data-agent")).toBe("codex-8");
+    if (mode === "orchestrator") expect(host.querySelector('[aria-label="Seat views"] button[aria-pressed="true"]')?.textContent).toBe("Terminal");
+    else expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
     expect(docTabs()).toEqual(["file::README.md"]);
     await click(host.querySelector('[id="doc-tab-file::README.md"]'));
     expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);

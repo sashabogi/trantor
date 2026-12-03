@@ -145,6 +145,8 @@ export function TerminalPane({
   deps = DEFAULT_TERMINAL_DEPS,
 }: { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
   const subRef = useRef<number | null>(null);
   const lastInputAtRef = useRef<number | null>(null);
   const [surface, setSurface] = useState<string | null | undefined>(undefined);
@@ -233,7 +235,7 @@ export function TerminalPane({
     const onData = session.onData(data => {
       lastInputAtRef.current = performance.now();
       const sub = subRef.current;
-      if (sub === null || !interactive) return;
+      if (sub === null || !interactiveRef.current) return;
       // A single keystroke, or ANY escape sequence (arrows, function keys, control codes all
       // start with ESC), goes straight through — never buffered, never bracket-wrapped.
       if (data.length === 1 || data.charCodeAt(0) === 0x1b) {
@@ -320,7 +322,7 @@ export function TerminalPane({
       if (sub !== null) void deps.termDetach(sub);
       session.dispose();
     };
-  }, [surface, surfaceMachine, deps, interactive]);
+  }, [surface, surfaceMachine, deps]);
 
   // Dropped files (#5949, leak fixed #5949-bounce): paths are written into the seat's terminal
   // shell-quoted and space-separated, through the same term_write path keystrokes use. "Over this

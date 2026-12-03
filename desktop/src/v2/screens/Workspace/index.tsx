@@ -32,6 +32,7 @@ import { usePanes } from "./panes";
 import { useSeats } from "../Code/useSeats";
 import { CenterTabs } from "./CenterTabs";
 import { DocumentArea } from "./DocumentArea";
+import { SeatPaneHosts } from "./SeatPane";
 import { SeatActivity } from "./SeatActivity";
 import { SeatGrid } from "./SeatGrid";
 import { SeatStrip } from "./SeatStrip";
@@ -202,12 +203,16 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const openConflict = (path: string) => { setOpenedPath(path); bench.openConflict(path, leftScope); };
   const openCommit = (sha: string) => { bench.openHistory(leftScope, sha); };
 
-  const focusSeat = (key: string) => { setSelKey(key); selectView("terminal"); };
+  const focusSeat = (key: string) => {
+    setSelKey(key);
+    if (dev) sendBottomPanel("show-agent");
+    else selectView("terminal");
+  };
   // #14505: maximized, the browser is the Workspace: the side columns and the seat strip fold away.
-  const browserFull = !docFront && browserMax && layout === "focus" && tab === "browser";
-  const docsShown = docFront && bench.docs.tabs.length > 0;
+  const browserFull = !dev && !docFront && browserMax && layout === "focus" && tab === "browser";
+  const docsShown = dev || (docFront && bench.docs.tabs.length > 0);
   // A hidden seat view must not keep the native browser page over the documents.
-  const seatMounted = !docsShown || (!dev && tab !== "browser");
+  const seatMounted = !dev && (!docsShown || tab !== "browser");
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
   return { ...s, docFront, setDocFront, browserLoading, setBrowserLoading, selectView, focusSeat, scmView, setScmView, pickBranch,
@@ -255,7 +260,7 @@ function useWorkspaceModel(props: ScreenProps) {
   useWorkspaceEvents(s);
   const { project, dev, messageRef, setDocFront, pickLayout, pickTab, showChat, seats, setSelKey, setBrowserMax, chatCol, data, selected } = s;
   const message = () => {
-    if (dev) sendBottomPanel("show-activity");
+    if (dev) sendBottomPanel("show-agent");
     else { setDocFront(false); pickLayout("focus"); pickTab("terminal"); }
     requestAnimationFrame(() => messageRef.current?.focus());
   };
@@ -335,7 +340,7 @@ function WorkspaceCenter(s: WorkspaceModel) {
         <div className="m-5"><StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /></div>
       )}
       {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSearch={showSearch}
-        seatBar={selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
+        seatBar={!dev && selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
           tab, onTab: selectView, changed: diff.diff?.files.length ?? 0,
           onNavigate, onMessage: message, browserLoading: tab === "browser" && browserLoading } : undefined} />}
       {/* #14619: the document slot never unmounts across modes, so open buffers, undo and scroll survive. */}
@@ -358,6 +363,7 @@ export function WorkspaceScreen(props: ScreenProps) {
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
+    <SeatPaneHosts key={project} project={project} seats={seats}>
     <div ref={workspaceRef} data-layout={dev ? "developer" : "orchestrator"} data-settling={settling || undefined}
       className="v2-layout-settle relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]">
       {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
@@ -370,7 +376,7 @@ export function WorkspaceScreen(props: ScreenProps) {
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
         {dev && <BottomPanel terminal={<Terminals key={project} project={project} />}
-          activity={<SeatActivity client={client} project={project} seat={selected} holds={selectedHolds} onDecided={data.refresh}
+          agent={<SeatActivity client={client} project={project} seat={selected} holds={selectedHolds} onDecided={data.refresh}
             messageRef={messageRef} draft={messageDraft} />}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
@@ -379,6 +385,7 @@ export function WorkspaceScreen(props: ScreenProps) {
           onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => chatCol.show(false)} />
       </ChatColumn>}
     </div>
+    </SeatPaneHosts>
     </ChatLinks>
   );
 }
