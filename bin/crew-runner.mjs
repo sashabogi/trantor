@@ -1339,8 +1339,8 @@ exit $turn_exit`;
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
     : DRIVER === "kimi" ? kimiTurnModel(join(homedir(), ".kimi-code", "sessions"), sid, t0)
     : DRIVER === "claude" ? claudeTurnModel(TRANSCRIPT_DIR, t0) : null;
-  const actualModel = transcriptModel || cliTurnModel(ownOut)
-    || (["codex", "kimi", "claude"].includes(DRIVER) ? "" : MODEL) || "unknown";
+  // #14654: a pinned model is evidence too; only an unpinned CLI default falls through to unknown.
+  const actualModel = transcriptModel || cliTurnModel(ownOut) || MODEL || "unknown";
   const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
   if (sessionCard > 0) {
     const failure = classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut).reason;
