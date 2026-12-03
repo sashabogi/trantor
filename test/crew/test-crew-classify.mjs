@@ -59,8 +59,8 @@ console.log("# looksLikeAuthDeath — the #5405 exit-0 escalation, narrowed by #
 console.log("# classifyFailure — reasons and the matched evidence");
 {
   const own = stripPromptEcho(HEALTHY_ERR, PROMPT);
-  same(classifyFailure(1, own), { reason: "crashed", matched: "exit 1 with no known failure pattern" },
-    "a stripped healthy turn that still failed exits as crashed, not auth/exhausted");
+  same(classifyFailure(1, own), { reason: "crashed", matched: "exit 1 with no known failure pattern", stderrTail: own },
+    "a stripped healthy turn that still failed exits as crashed and keeps its redacted tail");
   same(classifyFailure(1, "You've reached your usage limit. Your next reset is 15:00").reason, "exhausted",
     "Claude's usage-limit notice → exhausted (earliest alternation wins: 'reached your usage limit')");
   ok(classifyFailure(1, "You've reached your usage limit. Your next reset is 15:00").matched.includes("limit"),

@@ -52,6 +52,7 @@ function validTurnRow(row, nowMs) {
   if (row.containers !== undefined && (!Array.isArray(row.containers) || row.containers.length > 100 || row.containers.some(name => !stringWithin(name, 200)))) return null;
   if (!["cut", "stalled", "authFailed", "emptyOutput", "emptyTurn"].every(key => optionalBoolean(row, key))) return null;
   if (row.cutSignal !== undefined && (typeof row.cutSignal !== "string" || row.cutSignal.length > 80)) return null;
+  if (row.stderrTail !== undefined && (typeof row.stderrTail !== "string" || row.stderrTail.length > 8000)) return null;
   if (row.extensions !== undefined && !safeInteger(row.extensions)) return null;
   if (row.boxMs !== undefined && !safeInteger(row.boxMs)) return null;
   const attempt = row.attempt === undefined ? null : validAttempt(row.attempt, row, nowMs);

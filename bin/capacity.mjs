@@ -103,5 +103,7 @@ for (const s of seats) {
   const live = s.online ? "online" : `last seen ${fmtAge(s.ageMs)}`;
   const last = s.lastTurn ? `last turn ${fmtAge(s.lastTurn.ageMs)} · ${s.lastTurn.outcome || "unknown"}` : "no turn in 7d";
   const model = s.model || "cli-default";
-  console.log(`  ${s.session}  ${live} · ${model} · ${last}${s.machine ? ` · ${s.machine}` : ""}`);
+  const fault = s.fault ? ` · FAULT ${s.fault}: ${s.unconsumedWork?.count || 0} direct message(s) unconsumed for ${fmtAge(s.unconsumedWork?.ageMs)}` : "";
+  console.log(`  ${s.session}  ${live} · ${model} · ${last}${s.machine ? ` · ${s.machine}` : ""}${fault}`);
+  if (s.lastTurn?.stderrTail) console.log(`    redacted stderr tail:\n${s.lastTurn.stderrTail.split("\n").map(line => `      ${line}`).join("\n")}`);
 }

@@ -1,4 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
+import { seatWorkFlags } from "../../lib/capacity.mjs";
+
 // The three fields that make a card heavy (#6983): its note log, its status history, and its
 // checklist. All three are per-card detail nobody reads off a board — a board shows how many notes
 // a card carries, never their text. Dropping them is what turns a 1.55MB read into 0.26MB.
@@ -569,8 +571,11 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const ttlCut = now() - PEER_TTL_MS;   // #8723: a memory row (quiet past PEER_TTL_MS) never lists as a board agent…
       for (const [s, v] of filterReadable(auth, Object.entries(state.peers), ([, v]) => v.project || "")) {
         if ((v.lastSeen || 0) < ttlCut) continue;   // …declaredCrewFor and the duty watermark still read it from state.
-        const k = proj(v.project); const e = mk(k); e.agents.push({ session: s, online: v.lastSeen > cutoff, status: v.status || "", health: healthOf(v.status),
-          llm: v.llm || "", model: v.model || "", hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) });
+        const k = proj(v.project); const e = mk(k);
+        const online = v.lastSeen > cutoff;
+        const work = seatWorkFlags({ messages: state.messages, session: s, deliveredUpTo: v.deliveredUpTo, nowMs: now(), online });
+        e.agents.push({ session: s, online, status: v.status || "", health: work.fault ? "stuck" : healthOf(v.status), ...work,
+          llm: v.llm || "", model: v.model || "", hookVersion: v.hookVersion || "", staleHooks: !!(online && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) });
         if ((v.lastSeen || 0) > e.lastActivity) e.lastActivity = v.lastSeen;
       }
       for (const t of filterReadable(auth, state.tasks, t => t.project || "")) { const e = mk(proj(t.project)); e.tasks[t.status] = (e.tasks[t.status]||0)+1; if (t.status === "doing") e.doingTitles.push(t.title); if ((t.updated || 0) > e.lastActivity) e.lastActivity = t.updated; }

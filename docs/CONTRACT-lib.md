@@ -121,7 +121,8 @@ these contracts here from comments; the incidents behind them live on the cards 
   line is dropped when it contains a prompt line of 40+ chars, is a fragment of one, or shares a
   40-char run with one; short lines are checked verbatim (#6110). `looksLikeAuthDeath` fires only
   on a short error-only output and never when the turn produced a new commit. "exhausted" demands an
-  explicit quota or rate-limit message.
+  explicit quota or rate-limit message, including Kimi's `APIProviderQuotaExhaustedError` (#14662).
+  An unmatched failure returns `stderrTail`: the last 40 lines, redacted and capped at 8,000 chars.
 - `lib/seat-why.mjs` diagnoses a seat from local evidence in order: the err log, the runner
   telemetry, the pane record, live runner processes. States: live, dead-quota, dead-auth,
   dead-crash, no-runner, no-pane.
