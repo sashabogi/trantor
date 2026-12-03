@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
-import { claudeTurnModel, cliTurnModel, codexTurnModel, kimiTurnModel } from "../../lib/turn-usage.mjs";
+import { claudeTurnModel, codexTurnModel, kimiTurnModel } from "../../lib/turn-usage.mjs";
 import { classifyFailure } from "../../lib/classify-failure.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../../lib/fitness.mjs";
 
@@ -65,10 +65,22 @@ test("claude reads assistant message models and ignores sidechains and old rows"
   assert.equal(claudeTurnModel(join(dir, "missing"), since), null);
 });
 
-test("CLI output is a strict fallback and missing evidence stays unknown", () => {
-  assert.equal(cliTurnModel("banner\nmodel: gpt-5.5\nwork done"), "gpt-5.5");
-  assert.equal(cliTurnModel("the contract said model: invented-model"), null);
-  assert.equal(cliTurnModel(""), null);
+test("the runner ignores free-text model lines and keeps the pinned model without transcript evidence", () => {
+  const runner = new URL("../../bin/crew-runner.mjs", import.meta.url).pathname;
+  const source = readFileSync(runner, "utf8");
+  const begin = source.indexOf("  const outcome = cut ?");
+  const end = source.indexOf("  if (usage) telemetryRow.usage", begin);
+  const context = createContext({
+    cut: false, stallCut: false, effExit: 0, realExit: 0, lastPermissionReject: null,
+    noDelivery: false, lastEmptyTurn: false, lastEmptyOutput: false, askVerdict: null, blockedVerdict: "",
+    DRIVER: "codex", codexTurnModel: () => null, kimiTurnModel, claudeTurnModel,
+    join, homedir: () => "/home/test", TURN_DIR: "/work/seat", MODEL: "qwen3/deepseek-v4-pro",
+    PERSONA: "codex-8", AGENT: "codex", PROJ: "trantor", SESSION: "codex-8:trantor",
+    TURN: 7, t0: Date.now() - 1000, trigger: "contract", sessionCard: 0, verdict: "stalled", tokens: 0,
+    ownOut: "OpenAI Codex v2.3.4\nmodel: qwen3-specimen\n",
+  });
+  runInContext(`${source.slice(begin, end)}\nglobalThis.result = telemetryRow;`, context);
+  assert.equal(context.result.model, "qwen3/deepseek-v4-pro");
 });
 
 test("the runner row and attempt use the codex transcript model, never cli-default", () => {
@@ -80,7 +92,7 @@ test("the runner row and attempt use the codex transcript model, never cli-defau
     cut: false, stallCut: false, effExit: 0, realExit: 0, lastPermissionReject: null,
     noDelivery: false, lastEmptyTurn: false, lastEmptyOutput: false, askVerdict: null, blockedVerdict: "",
     DRIVER: "codex", codexTurnModel: () => "gpt-5.5-codex", kimiTurnModel, claudeTurnModel,
-    cliTurnModel, join, homedir: () => "/home/test", TURN_DIR: "/work/seat", MODEL: "",
+    join, homedir: () => "/home/test", TURN_DIR: "/work/seat", MODEL: "",
     PERSONA: "codex-8", AGENT: "codex", PROJ: "trantor", SESSION: "codex-8:trantor",
     TURN: 7, t0: Date.now() - 1000, trigger: "contract", sessionCard: 14654, verdict: "done", tokens: 42,
     classifyFailure, ownOut: "", providerForModel, effortName, isInfraFailure,
