@@ -8,7 +8,9 @@ operator on PRD card #14650 with the carried items recorded on #14659.
 Implementation inventory checked at `2812c6e0`, then revision interfaces at
 `fbb6feba` on `wave7`; discovery's accepted
 legacy-view repair is `2d994552`. Author worktree contains the supplied base
-`9a2e2bd766b3d8337d8db13a0daa796d120fa92a`.
+`9a2e2bd766b3d8337d8db13a0daa796d120fa92a`. Revision base is
+`4fe5fed6e640b523ea06cd9b99fc90939e867aba`, reached by the explicitly authorized
+fast-forward to `fbb6febadc7266125d6c652c35f7f77a28ae3785`.
 
 ## Revision 1 changelog (#14659)
 
@@ -93,7 +95,7 @@ Reuse and gaps, based on the source inventory above:
 | 3 / #14654 | runner attempt payloads, `lib/telemetry-ship.mjs`, `hub/routes/insights.mjs`, `/telemetry/attempts`, `lib/fitness.mjs`, `bin/fitness.mjs` | Separate turn IDs from executor attempt IDs; add acceptance evidence, pooling, spend, confidence and cumulative card metrics. Existing “completed” statistics remain operational outcomes, never verified quality. |
 | 5 / #14655 | `docs/FEATURES.md`, `lib/canary/{registry,probes,canary}.mjs`, `bin/canary.mjs` | Add dispatcher and affected-feature probes; keep the reachable-commit check already repaired in slice 5. |
 | Existing supervisor/store | runner/watchdog, worktree/harvest/sync helpers, signed hub, PostgreSQL connection and telemetry dedupe | Add transactional admission and durable launch identities. Existing asynchronous state persistence and informational `/claim` hooks are not atomic dispatcher locks. |
-| Existing Scrooge | Python one-shot executor, ledger and lessons | Adapter wrapper only. Python retirement stays deferred (slice 14). |
+| Existing Scrooge | Python one-shot executor, ledger and lessons | Keep existing wrappers/ledger; new adapter conformance is B11 follow-up. Python retirement stays deferred (slice 14). |
 
 Autonomous dispatch v1 requires the PostgreSQL store and enforced hub signatures.
 JSON-store and auth-off installations retain capacity and shadow advice; `/dispatch`
@@ -152,8 +154,10 @@ type Snapshot = {
     lastBeatMs: number | null; lastTurnMs: number | null }[];
   breakers: Breaker[]; claims: ResourceClaim[];
   fitness: FitnessCell[]; projectScheduling: ProjectSchedule[];
-  schedulingCounters: { admissions: number; lowRiskCards24h: number;
-    explorationAdmissions24h: number; exploredCardIds: string[] };
+  readyQueue: WorkCard[];
+  schedulingCounters: { schedulingRevision: number; admissions: number;
+    accounts: { accountId: string; lowRiskCards24h: number;
+      explorationAdmissions24h: number; admittedCardRevisions: string[] }[] };
   acceptedDependencies: { project: string; card: number; revision: number;
     acceptanceId: string }[];
   degraded: string[];
@@ -185,6 +189,8 @@ type Policy = {
   schemaVersion: 1; version: string; parentVersion: string | null;
   hash: string; createdAtMs: number; createdBy: string;
   plannerVersion: string; modeByProject: Record<string, 'off'|'shadow'|'admit'>;
+  roster: { seatId: string; harness: string; enabled: boolean; host: string }[];
+  placementByKind: Record<string, string>;
   discoveryTtlMs: number; invocationTtlMs: number; balanceTtlMs: number;
   machineTtlMs: number; heartbeatMs: number; leaseSilenceMs: number;
   reserveFractionPpm: number; prepaidReserveFloorMicros: number;
@@ -220,6 +226,14 @@ memory pressure below 90%, at least 2 GiB disk and 1 GiB free memory, plus the c
 larger declared needs. These conservative limits are versioned and operator-tunable.
 Missing essential placement facts defer placement rather than guessing headroom.
 
+An unlisted project defaults to `off`. The initial roster, seat preferences, effort
+choices and token/capability priors are migrated from the current advisor/catalog
+into policy with provenance; a policy roster entry enables consideration, not proof
+of host/model eligibility. First-wave `placementByKind` pins UI/Rust to the Mac and
+plain coding to netcup, using registered host IDs configured at deployment. Missing
+bindings defer; runtime does not invent a host name. Unknown task kinds use the
+configured default host and difficulty-only fitness.
+
 Policy activation is a compare-and-swap on the active version with operator
 capability, an audit reason and validation report. Unrecognized values reject the
 entire update. Admission always checks the current version and kill switches, even
@@ -235,17 +249,18 @@ type WorkCard = {
   resources: ResourceRequest[]; needs: string[]; features: string[];
   effectClass: 'read-only'|'workspace'|'external';
   artifactKind: 'commit'|'report'|'review'|'no-change';
+  drillSpecId: string; featureRegistryHash: string;
   drill: string; readySinceMs: number | null; pin: { candidateId: string; approvalId: string } | null;
 };
 type Decision = {
   schemaVersion: 1; id: string; snapshotId: string; snapshotHash: string;
-  policyVersion: string; plannerVersion: string; cardsHash: string;
+  policyVersion: string; plannerVersion: string; cardsHash: string; batchId: string;
   mode: 'shadow'|'admit'; createdAtMs: number;
   assignments: { project: string; card: number; cardRevision: number;
     candidate: Candidate | null; eligible: CandidateScore[];
     excluded: { candidateId: string; reasons: string[] }[];
     expectedMs: number | null; estimates: Charge[];
-    parallelGroup: number | null; reason: string;
+    parallelGroup: number | null; reason: string; expectedAdmissionCounter: number;
     exploration: boolean; claims: ResourceRequest[] }[];
   waiting: { project: string; card: number; reasons: string[] }[];
   expectedWallMs: number | null; expectedSpend: Charge[];
@@ -285,6 +300,7 @@ type Attempt = {
   schemaVersion: 1; id: string; project: string; card: number; cardRevision: number;
   decisionId: string; leaseId: string; generation: number;
   idempotencyKey: string; requestHash: string; launchToken: string;
+  producerIdentityIds: string[];
   candidate: Candidate; actualModel: string | null; actualEffort: string | null;
   state: 'reserved'|'launching'|'running'|'awaiting_acceptance'|'stopping'|
     'reconciling'|'paused'|'accepted'|'failed'|'cancelled'|'expired';
@@ -336,6 +352,8 @@ type ActualCharge = {
 };
 type UsageEvent = {
   id: string; attemptId: string; generation: number; accountId: string;
+  requestId: string; segmentId: string | null; replacesEventId: string | null;
+  measurement: 'delta'|'cumulative'; requestSequence: number;
   source: string; occurredAtMs: number | null; receivedAtMs: number;
   model: string | null; tokensByCategory: Record<string, number | null>;
   priceVersion: string | null; rawCurrency: string | null;
@@ -348,8 +366,8 @@ One executor attempt may contain multiple runner turns. Existing turn telemetry
 keeps its IDs and dedupe. Add `executionAttemptId` and `generation`; do not pretend
 each resumed turn is a new leased attempt. Actual model resolution preserves slice
 3's order: observed model, explicit seat pin, then unknown CLI default. A requested
-model is not proof of the model that ran. Material model changes within an attempt
-produce separately attributed segments; unassignable outcomes remain unscored.
+model is not proof of the model that ran. Segment attribution and unknown splits follow §5.4; requested models and
+proportional token splits are never substituted for observation.
 
 ## 3. Hub interfaces and authorization
 
@@ -400,6 +418,7 @@ local capacity with `localOnly: true`, source age and no dispatch token.
     "size": "s", "deps": [], "needs": ["node"], "features": ["capacity"],
     "resources": [{"repoId":"trantor","kind":"file","key":"bin/capacity.mjs","mode":"write"}],
     "effectClass": "workspace", "artifactKind": "commit",
+    "drillSpecId": "capacity-v1", "featureRegistryHash": "sha256:registry-v1",
     "drill": "capacity shows unknown values as unknown", "readySinceMs": 1796299900000,
     "pin": null
   }]
@@ -410,8 +429,10 @@ Response `200 {schemaVersion:1, decision: Decision}`. Omitted snapshot/policy ID
 mean “pin current now”; the response always names resolved versions. Persist the
 redacted decision before returning its ID. Advice on proposed unsaved cards may use
 client-local IDs through a separate `drafts` array and returns `dispatchable:false`;
-it cannot be submitted to dispatch. Stored card revision, deps, claims and drill
-must match before admission. A cyclic DAG or duplicate card ID is `422`; no feasible
+it cannot be submitted to dispatch. Stored card revision, deps, claims, features, registry hash, drill specification and
+hub-derived readySinceMs must match before admission. For stored cards the hub
+computes readySinceMs when their dependencies first become accepted; it clears it
+when readiness is lost. A client cannot age a card by supplying an earlier time. A cyclic DAG or duplicate card ID is `422`; no feasible
 candidate is a successful `200` decision with reasons, not a server error.
 
 ### `POST /dispatch`
@@ -462,6 +483,71 @@ Scrooge commands stay usable in shadow mode. `dispatch` launches only with slice
 7's admission gate; the preflight slice cannot bypass its dependency on slice 7.
 The desktop reads the same decisions, errors and controls.
 
+### 3.1 Independent verification service and authority
+
+B6 adds `lib/dispatcher/verifier.mjs` and `bin/verify-dispatch.mjs`. The hub queues
+verification jobs; the separate verifier worker runs on a registered machine under
+its own signing identity and OS process, with an immutable artifact checkout. It
+has no producer session credentials. Read-only reports use their hashed stored
+artifact; executable drills use a clean checkout at the declared SHA, a separate
+writable test-output directory, bounded resources and the feature probes below.
+Existing crew dispatch launches production work; it cannot claim verifier identity.
+
+An operator with project `owner` scope registers/revokes a `VerifierGrant` using
+`POST /dispatcher/verifiers`. Record `{id, identityId, project, machine,
+allowedDrillSpecIds, expiresAtMs, grantedBy, revokedAtMs}`. A verifier needs both
+existing project `approver` scope (or owner) AND this active explicit grant. No new
+role rank is invented. Registration uses existing authenticated owner checks;
+project write/dispatch authority alone is insufficient. Snapshot/executor schemas
+add `producerIdentityIds` to each attempt, recording signing identity, delegated
+runner identity and producing session lineage, including replacements; an orchestrator that only requested dispatch is not a
+producer unless it also executed artifact-producing work. An identity
+in that set cannot register itself for the job or submit its acceptance even if it
+also holds owner/approver scope. Aliases and delegated keys resolve to the same
+registered principal; unrelated credential strings are not proof of independence.
+
+`POST /dispatch/:id/verify` takes `{schemaVersion:1, artifactHash, cardRevision,
+drillSpecId, featureRegistryHash, idempotencyKey}` from the project orchestrator
+(write scope). It validates an immutable published artifact and enqueues one job:
+`{id, attemptId, artifactHash, testedSha, cardRevision, drillSpecId, probeIds,
+registryHash, state:'queued', verifierGrantId:null, nonce, expiresAtMs}`. Return 202
+with the job ID; repeat returns that job. A worker claims only jobs within its grant
+and host capabilities via `POST /dispatcher/verification-jobs/claim` with
+`{grantId,machine,capabilityReportHash}`; the hub selects the oldest matching job
+atomically. `POST /dispatcher/verification-jobs/:id/heartbeat` takes
+`{jobNonce,sequence,processIdentity}` from that leased verifier, not a producer
+adapter. These operations routes use the same signature/replay checks. B6 starts
+`bin/verify-dispatch.mjs` through the existing stable-node supervisor on each
+registered verifier host, configured with its grant and dedicated credential. No
+worker is started implicitly inside an untrusted producing session. The hub assigns a 30-minute job lease with 30s worker beats;
+expiry revokes the job nonce, cancels its worker and requeues only after stop proof.
+It never reruns production work. Verification resources and any model spend use
+the same admission/claim rules with purpose=verification, excluded only from the
+production fairness/exploration counters. A budget is not bypassed by verifier role.
+If no independent verifier is registered, acceptance remains pending and alerts;
+never promote the producer's test report into a pass.
+
+Drill specifications are owner-approved, versioned records mapping `drillSpecId` to
+argv/environment allowlists, timeout and evidence requirements. Card prose is not
+an executable command. Manual UI/report review is an explicit spec with a signed
+human verdict and evidence, not an assumed shell exit code. A human verifier uses
+an independently registered owner identity and the same API/job binding.
+
+`POST /dispatch/:id/acceptance` takes `{schemaVersion:1, jobId, jobNonce,
+cardRevision, artifactHash, testedSha, drillSpecId, probeResults, result,
+evidenceRef}` signed by the job's currently leased verifier. The hub checks project
+scope, active grant, job ownership/nonce, independence, immutable artifact hash,
+registry/spec versions, host, and current card revision before committing. Reject
+producer/adapter credentials or revoked grants with 403; expired/replayed-conflicting
+jobs, stale artifacts or revisions with 409. Exact duplicate result is idempotent.
+Evidence is redacted and content-addressed; required feature probes must pass (a
+skip is pending). The hub fills verifier and timestamp from authenticated state.
+Only after this transaction may the orchestrator's done move reference the resulting
+Acceptance ID; a text done note alone cannot create fitness success. Conflicting
+results are preserved as audit events and require a fresh verification job, never
+last-write-wins. Failed drills retain the prior attempt's failure on a later rescue.
+D21 tests this trust chain, including forged producer acceptance and revoked keys.
+
 ## 4. Deterministic planning, fitness and recovery
 
 ### Eligibility and scheduling
@@ -500,20 +586,47 @@ expiring quota cannot justify useless work. The PRD's expected-time formula is a
 heuristic, not a claim that retries/review take zero time; measure complete accepted
 card cycle time separately and recalibrate priors against it.
 
-Priority decides order, not preemption of active writers. Bounded aging cannot
-promise starvation freedom under an indefinitely saturated top project. To preserve
-lower-priority progress without changing R14's weight arithmetic, after 20 hours
-ready a project enters a fairness queue. Every tenth successful admission grants
-the oldest feasible fairness entry before ordinary ordering. Store the admission
-counter in the snapshot/admission transaction; ties use project ID. It may not
-invade reserves or dispatch infeasible work. Show a fairness reason in the decision.
-This guarantees opportunities when capacity exists, not a false deadline guarantee.
-Operator priority changes use a versioned compare-and-swap, effective next snapshot;
-conflicting edits get `409` and must reload, not silently win by last write.
+### 4.1 Fairness counter and admission arbitration
+
+Priority decides order, not preemption. The authoritative counter `admissions` is a
+monotonic integer per organization across all projects/accounts. Initialize it to
+zero once in the migration, persist it in PostgreSQL, and never reset it at midnight,
+policy change or hub restart. Count only a first successful production admission:
+replays, rejected requests, probes, verification and resumed generations do not
+increment it. Snapshot includes this counter and `schedulingRevision`.
+
+When `(admissions + 1) % 10 == 0`, reserve the next scheduling opportunity for the
+oldest feasible ready project whose fairnessWaitSinceMs is >=20h old, ordered by
+that timestamp, then oldest hub readySinceMs,
+project ID, then card ID. Choose its oldest feasible card; otherwise use R14 order.
+Initialize fairnessWaitSinceMs when a project first has ready work; clear it when
+that queue empties. After granting a fairness card, its wait anchor resets to the
+commit time for its remaining queue (individual card ages used in R14 do not reset).
+A project with no feasible card does not consume the opportunity; ordinary work may
+use it. This guarantees opportunities under available capacity, not a deadline.
+
+The planner simulates this counter increment in assignment order and includes
+`expectedAdmissionCounter` per assignment. At commit, admission locks the organization,
+recomputes the feasible fairness winner from current authorized internal queue data,
+and compares it with the requested card and counter. A mismatch returns 409
+`schedule_changed` and requires replan; no silent reorder. Concurrent requests for
+a parallel group may be partially admitted and retried after replan. This serial
+commit order is deliberate: callers cannot bypass fairness by dispatching only the
+high-priority cards from a plan. No counter increment occurs without the lease commit.
+The internal snapshot pins the complete readyQueue needed for feasibility and
+arbitration. The hub runs the pure planner over that queue and the requested batch,
+then filters the response to the caller; the API cannot suppress a competing project
+by omitting its cards. It returns a scoped waiting reason when another project owns
+the next opportunity. Global arbitration stays inside the hub; other projects'
+card contents and resource names stay hidden.
+Priority edits use compare-and-swap, effective next snapshot; conflicts return 409.
 
 ### Verified fitness and exploration
 
-Use a trailing 30-day window. A cell is provider/model/effort/harness/kind/difficulty/
+Task kinds are `ui`, `frontend-logic`, `backend`, `hub`, `cli`, `rust-native`,
+`test-fix`, `research`, `review`, `docs`. Unknown strings are retained for display
+but skip kind-specific cells and use difficulty-only fitness with the other
+available dimensions. Use a trailing 30-day window. A cell is provider/model/effort/harness/kind/difficulty/
 machine; five independently judged non-infrastructure attempts permit that cell.
 Otherwise drop machine, then kind, then effort; fall back to a versioned capability
 prior if no parent has five. Record pool level and sample count. At a measured cell,
@@ -532,16 +645,39 @@ relevant account's availability, not a model's ability. A quality exclusion need
 operator approval record. The planner may propose one with evidence, never silently
 bench a model as unavailable because its quality estimate fell.
 
-At most floor(0.10 × eligible low-risk cards) of a batch of at least 10 may explore;
-zero for smaller batches. A persistent rolling-24h account counter over unique eligible card revisions
-prevents callers splitting or replaying batches to inflate the allowance; admission
-checks both batch and rolling-window caps. These counters are snapshot inputs. Eligible low-risk means easy/medium,
-read-only or isolated workspace, no external effects, a drill, known budget and
-cancellation support. Stable card/candidate hashes select under-sampled candidates;
-the snapshot includes the exploration allocation. Operator pins do not bypass
-budget, quality floors or side-effect constraints. Initial callability discovery
-can also use a separately budgeted recovery/probe, described next; a new model is
-not permanently locked out because it lacks a first production success.
+### 4.2 Deterministic exploration selection and counters
+
+A candidate is under-sampled if its exact seven-dimensional cell has fewer than
+five judged non-infrastructure attempts in the trailing 30 days, even if a pooled
+estimate is usable. All hard eligibility filters and a bounded cost estimate still
+apply. Low-risk means easy/medium, read-only or isolated workspace, no external
+effects, a drill, known budget and qualified cancellation/write capabilities.
+
+The hub creates immutable batches of unique `(project,card,revision)` IDs, with
+batchId derived from the organization and canonical sorted revision set (not a
+caller-supplied random string), ordered
+by the planner's scheduling order; a revision cannot join a second active batch.
+Advice previews allocate nothing. An eligible batch of N low-risk cards offers at
+most floor(N/10) exploration slots, zero when N<10. Slots are assigned by ascending
+SHA256 of `(policyVersion,batchId,cardId,revision)` bytes among low-risk cards with
+an eligible under-sampled candidate. For each slot choose the eligible candidate
+with the fewest exact-cell samples, then lowest SHA256 of
+`(snapshotHash,batchId,cardId,candidateId)`, then bytewise candidate ID. Store these
+allocations in the decision. There is no RNG or client-selected “explore” flag.
+
+An additional rolling-24h per-account cap uses successful production admissions,
+not proposed cards: let N be distinct low-risk card revisions already admitted on
+that account in `[now-24h,now)` and X those admitted as exploration. A proposed
+exploration is allowed only if `X+1 <= floor((N+1)/10)`. Normal admissions increase
+N; exploration increases both N and X in the same lease transaction; replay never
+increases either. Expiry of the 24h window is event-time based on hub admission time,
+not a periodic counter reset. Do not revoke running work when older rows age out;
+block further exploration until the inequality holds. Also debit the immutable
+batch slot on success. This means the tenth low-risk admission can be the first
+exploration; splitting/replaying batches cannot create quota. If its account slot
+is unavailable, replan that card as normal or wait; never transfer a slot implicitly.
+Pins still require hard filters. Recovery probes have their own counter, never
+quality credit or an exploration slot. D19 covers these boundary cases.
 
 ### Circuit-breaker recovery
 
@@ -595,6 +731,133 @@ reconciling; never issue a second start. Restart of the hub rebuilds liabilities
 before taking new admissions. Persistence failure turns off new admission immediately.
 Idempotency makes requests repeatable; it does not claim exactly-once external effects.
 
+### 5.1 Outbox retry, visibility and poison protocol
+
+Outbox row: `{id, attemptId, generation, command:'launch'|'observe'|'stop',
+launchToken, state:'ready'|'claimed'|'complete'|'poison', deliveryCount, nextAtMs,
+claimedBy, claimExpiresAtMs, lastError, payloadHash}`. Claim with `FOR UPDATE SKIP
+LOCKED`, commit before I/O. Visibility is 60s; worker extends its claim every 10s
+while alive. Each adapter RPC has a 15s deadline. A timed-out RPC is uncertain,
+not evidence that the process failed to start. Worker claim expiry authorizes only
+another observe/reconcile pass on the same token; it never authorizes a blind spawn.
+
+For retryable *proved-not-started* launch responses, make at most five deliveries
+with delays 1s, 5s, 30s and 120s after the first four failures, raised to Retry-After
+when present. Before each delivery recheck lease, generation, policy and kill state.
+Retry never extends the production lease by itself. The adapter's `not_started`
+receipt must prove a durable rejection before spawn with no child/provider request;
+absence of a process in an untrusted/stale lookup is not that proof.
+
+Successful observe/launch records the process and moves launching -> running.
+Unknown outcome moves it to reconciling, retains all liabilities and schedules
+observe with the same bounded backoff. At the fifth unresolved observation poison
+the outbox row and alert; keep the attempt reconciling, claims quarantined and
+budget held. No replacement is permitted. An owner may request reconciliation
+again after repair, appending a fresh outbox row for the same token/generation; it
+cannot discard the poisoned history or mint a new launch identity.
+
+A permanent rejection (invalid manifest, unsupported capability, bad signature) or
+exhausted retries with a *proved-not-started* receipt moves reserved/launching ->
+failed in one transaction, records infrastructure cause, cancels the command and
+releases proven-unused holds/claims. The active-card constraint then clears. Any
+incurred usage is settled first; uncertainty follows reconciling instead. Stop
+commands also retry up to five deliveries; poison leaves stopping/reconciling and
+never releases resources. Operator repair of a definitive failed launch requires
+a new reviewed decision/idempotency key and consumes the automatic swap budget if
+initiated automatically. Lease expiry cancels undispatched launch rows; a claimed
+row must recheck its generation before spawn. D22 injects each crash boundary.
+
+### 5.2 Legacy telemetry migration and owners
+
+B0/B5 owner codex-8 defines migration `dispatcher-v1` in
+`lib/dispatcher/store.mjs` and resumable backfill in new
+`lib/dispatcher/migrate-attempts.mjs`. B6 integration owner runs it through new
+`bin/migrate-dispatcher.mjs`, owns the existing PG-store wiring, and keeps admission
+off until the recorded migration/checkpoint completes. glm-5 owns ingestion and
+read projections; kimi-9 owns new runner fields. These are separate explicit file
+sets in §8, not permission for one seat to edit another's migration glue.
+
+Under a database migration advisory lock, one transaction creates dispatcher tables
+and adds nullable `execution_attempt_id TEXT`, `execution_generation BIGINT` and
+`execution_segment_id TEXT` columns to `turns`, plus an index on
+`(org_id, execution_attempt_id, ts)`. Check constraints require either all links null
+or a non-null attempt ID with positive generation (segment may remain null when
+unknown). Add a composite organization/attempt foreign key. Keep the existing
+`(org_id,id)` primary key and raw JSONB `row`, so dedupe and rollback readers remain
+unchanged. Persist schema revision/checkpoint in `dispatcher_migrations` only after
+DDL commit; rerun uses catalog checks and is idempotent.
+
+Historical rows get null links and `provenance:'legacy'` in the new projection,
+without rewriting raw JSON or inventing a leased attempt from a card/final assignee.
+Backfill scans stable `(org_id,id)` order in 1000-row transactions, records the last
+key and counts, and resumes after crashes. An optional link is permitted only from
+an existing authenticated execution launch manifest/turn binding, with generation,
+project, producer identity and time checked. No such evidence means null forever.
+Backfill never fabricates acceptance or splits mixed usage. Late v1 rows follow the
+same null projection, so rows inserted behind the cursor need no inferred repair.
+Verify before/after row counts, original IDs and raw-row hashes; mismatches stop the
+migration. No migration deletes old telemetry, advances the shipper cursor or loses
+rows it does not understand.
+
+Ingress first deploys dual-version support: keep v1 and nested `attempt` intact;
+v2 adds executionAttemptId/generation/segmentId at top level and preserves the same
+turn-row dedupe ID. For a dispatcher-managed turn, verify the signing principal,
+project, attempt generation and launch binding before populating indexed links.
+Unbound/forged v2 links are rejected, never downgraded to v1 success. New runner
+emission switches to v2 only after hub capability negotiation; otherwise managed
+launch is refused and unmanaged legacy telemetry continues. Default
+`/telemetry/attempts` remains the legacy projection; `?version=2` exposes executor
+attempts with explicit pending/legacy status. Duplicate v1/v2 payloads for one turn
+cannot replace known usage silently: an authenticated link-only reconciliation
+updates null link columns with an audit event, leaving raw evidence unchanged.
+
+Deploy order: DDL/backfill -> dual readers/ingress -> v2 runners -> acceptance
+service -> read-model comparison -> admission. Rollback turns admission off and
+keeps additive columns/tables, v1 readers and dedupe intact. D23 verifies mixed
+versions, replay and interrupted backfill before promotion.
+
+### 5.3 Admission latency and snapshot recovery
+
+Measured on the deployment's registered hosts and PostgreSQL instance, admission
+from authenticated request arrival to durable reserved response must have p95 <=1s
+and p99 <=2s over 1000 requests with 20 concurrent clients across two projects.
+Measure successful and denied calls separately; exclude client network RTT and
+provider launch time, include lock wait and durable commit. Budget 250ms lock wait,
+500ms transaction work; set lock_timeout=250ms and statement_timeout=750ms. A timeout
+rolls back with `503 admission_busy`, Retry-After 1s, and the same idempotency key
+must be reused. No timeout becomes implicit admission. Alert if p95 breaches for
+three consecutive one-minute windows; defer promotion until D23 passes. New provider
+I/O must not enter the transaction to satisfy the target.
+
+Snapshot building target is p95 <=500ms for 200 ready cards, 100 models, 100 active
+leases and 10k retained fitness rows, after aggregation; refresh at most every 30s
+or coalesce dirty-source changes for 1s. Build from one repeatable-read transaction
+at a specific ledger/queue revision, never independent queries across revisions.
+If the build fails, preserve the previous immutable snapshot with its original age;
+do not retimestamp it to look fresh. Advise may display it as stale; dispatch still
+requires fresh evidence/revision checks and never rebuilds synchronously under its
+admission lock. Cached reads retain D1's <1s target.
+
+On hub restart keep admission closed, then: (1) migrate/validate store version;
+(2) load active policy, grants, account bindings, persisted usage and counters;
+(3) reconstruct all held/quarantined leases and claims from nonterminal attempts,
+checking unique keys and conservation totals; (4) recover outbox claims through
+observe/stop, not launch replay; (5) refresh source observations, rebuild fitness
+and accepted-dependency projection; (6) commit and hash a fresh immutable snapshot,
+then enable admission only for scopes with reconciled liabilities. Uncertain
+attempts keep holds and block their resources; corruption/conservation mismatch
+keeps the whole affected account/project closed and alerts.
+
+Retained snapshot IDs remain usable for historical pinned advice if their hash,
+schema, referenced policy and authorization projection validate. Restart alone
+neither changes an ID nor invalidates history. Missing/purged payload returns
+410 `snapshot_gone`; hash/version corruption returns 409 `snapshot_invalid` and
+an alert. An old but valid snapshot does not authorize dispatch: policy version,
+scheduling revision, grants, card readiness, live holds and freshness are rechecked;
+changed facts yield 409 `snapshot_stale` with a replan instruction. Unsupported old
+planner versions allow historical display only, not claimed deterministic replay.
+D23 covers restart during build, corrupted snapshots and stale decisions.
+
 ### Accounts, reserve and unknown data
 
 Each account/window is a single fleet pool. Several orchestrators on the same account
@@ -636,12 +899,60 @@ receipts does not double-count one-shots. Crew provider usage and costs are new 
 in the accounting package; slice 2's current “built” status covers observation only.
 
 A balance observation carries an accounting watermark when available. Deduct usage
-and liability not already covered by that observation. When a provider cannot
-provide a trustworthy watermark, retain a conservative upper bound for possibly
-unreflected spend; never add a replenishment based solely on a higher stale balance.
-Refresh/reconciliation may lower available capacity or clear proven-reflected usage.
-Expose conservatism in the explanation; temporarily underusing quota is preferable
-to crediting the same allowance twice.
+and liability not already covered by that observation. For a watermark-less window,
+create a conservative epoch with anchor R0 from a fresh observation taken while no
+unresolved request exists. Let U be the sum over requests since that anchor of the
+larger of known usage and its still-unresolved upper bound (settled requests keep
+their accounted charge; unknown retains its bound). Available before reserve is
+`min(R0 - U, latestFreshRemaining - unresolvedUpperBounds)`, clamped at zero. Every
+usage/request appears once in U; replacement billing events supersede estimates,
+not add to them. No higher observation replenishes R0 during the epoch. A new anchor
+requires all requests reconciled and a fresh observation known to include their
+billing, or a proved provider reset with old liabilities separately carried. If
+neither proof is available, defer further admission after the conservative budget
+runs out. Unknown original anchor is unknown capacity. This may underuse quota;
+it never double-credits an unwatermarked replenishment.
+
+### 5.4 Usage segments and the stop-loss spend source
+
+Each provider request has a durable requestId assigned before sending. The adapter
+records the execution attempt/generation, turn ID, actual model/effort and a
+monotonic sequence; usage receipts identify that request. A segment is a contiguous
+run of requests with the same observed provider/model/effort/account within one
+attempt. Start a new segment at the first request with a changed tuple (including
+unknown -> known); persist its ID and start/end request sequences. If only a
+turn-level model is known, assign its usage only when the whole turn is known to
+use that model. Mixed/unknown totals stay in an unattributed segment, with full
+attempt/account charges retained; do not split by duration or estimated token share.
+Independent acceptance credits an attempt's known segments only when the verifier's
+evidence attributes that segment's artifact contribution; otherwise model-quality
+credit stays unscored while cumulative card cost/time remains complete.
+
+Normalize receipts into a per-request, per-window usage register. Deltas accumulate
+once by event ID; cumulative samples replace lower sequence numbers; billed receipt
+`replacesEventId` supersedes that request's estimates. Never sum the same request's
+estimated and billed totals. A later higher billed correction increases usage;
+a lower correction can release liability only through reconciliation. Keep raw
+receipts and provenance for audit. An unmappable event freezes the affected account
+for reconciliation rather than disappearing from stop-loss accounting.
+
+For each window w, `S_w` is the sum of its request registers, preferring billed
+values and otherwise conservative estimated charges from token categories and a
+pinned price/quota bound. Both billed and estimated confidence count toward
+stop-loss; estimated is labelled as such in the ask. Unknown usage substitutes that
+request's maximum liability, not zero, and also stops new provider calls until a
+usable observation/bound is restored. A bound violation triggers stop immediately.
+Evaluate independently for every window: stop if ANY `S_w > ceil(1.5 * E_w)`;
+never sum dollars with quota or average a breach away. E_w is the estimate frozen
+at the last approved reservation increase. E_w=0 with positive usage also stops.
+
+The supervisor evaluates this register before each provider call and on every
+receipt; a 30s heartbeat flush is the maximum reporting interval, not the only
+check. Adapters unable to observe streaming usage must use a bounded max-call
+allowance charged before launch and cannot start another call until reconciliation.
+The hub repeats the check on ingestion; either side may initiate the same idempotent
+stop. Laggy token telemetry alone cannot advertise enforceable prepaid limits.
+D10 covers estimated, billed correction, unknown, multi-window and mixed-model data.
 
 ### Stop-loss, daily reset and bounded liability
 
@@ -750,6 +1061,89 @@ cannot advertise exclusive-write support and does not receive autonomous workspa
 work. Scope expansion pauses, atomically obtains additional claims and then resumes;
 conflict leaves it paused. No silent expansion after the diff is produced.
 
+### 6.1 Concrete write boundaries and redaction ownership
+
+B4 implements Linux and macOS backends behind one `prepareBoundary(manifest,
+attemptId,generation)` contract. Each returns a boundary receipt with canonical
+allowed paths, backend/version, process containment ID and capability-test digest.
+No boundary receipt means no autonomous workspace launch. File claims and admission
+locks remain required even when the host enforces a filesystem boundary.
+
+Linux uses a bubblewrap mount/user/PID/network namespace with a read-only runtime
+and repository, read-write bind mounts only for claimed files or claimed directory
+trees, and private disposable HOME/tmp/build output. Start its supervisor/children
+inside a delegated cgroup v2 subtree before executing untrusted commands; disable
+privilege escalation and access to host cgroup controls, Docker socket, host IPC,
+credential directories and arbitrary host executables. Children cannot leave the
+subtree; cancellation kills the subtree and verifies it empty. Missing namespace or
+cgroup delegation fails qualification, never falls back to unsandboxed execution.
+
+macOS uses a dedicated unprivileged execution identity and `sandbox-exec` with an
+explicit deny-default Seatbelt profile generated from canonical literal paths.
+Permit runtime read/execute plus reads of the checkout, writes only to claimed
+files/trees and private scratch. Deny other home/config/keychain paths, Apple Events,
+launchd job creation, host-control IPC, privileged helpers and arbitrary network;
+allow only the attempt proxy IPC. Descendants inherit the profile. Record process
+start identities and group membership in the supervisor; escaped/orphan children or
+unproved group termination fail stop qualification. This backend is conditional on
+the installed macOS exposing the mechanism and passing D24: its availability is not
+assumed from OS version. Do not enable native Mac workspace admission until it passes.
+The fallback is explained deferral/manual operation, not a weaker filesystem promise.
+
+For either backend, native atomic-save/rename/create needs a writable parent. The
+adapter may not silently grant that parent: request a directory-tree claim before
+launch, or restrict the operation to an already claimed file and accept that its
+atomic rename fails. Mount/path aliases, symlink retargeting, hard links, case
+aliases and descriptor inheritance are adversarial test cases. New files declare
+their writable parent claim. Private scratch cannot publish to the repository.
+`.git`, other worktrees and host-level config are read-only; an authenticated artifact
+broker outside the child performs commit/ref publication after validating the diff
+against the manifest and generation. It never executes a producer-supplied shell
+command. Existing harvest helpers are called only by this trusted broker/supervisor.
+
+Provider credentials stay in an attempt-scoped local proxy outside the sandbox;
+no raw key is mounted into the child. The proxy checks generation, call/spend bounds
+and requestId before every forwarded request, and stops forwarding after fencing.
+A native CLI that cannot use the proxy or prove equivalent revocable request bounds
+cannot advertise autonomous spend support. Cancellation still reconciles already
+forwarded requests; killing a sandbox does not cancel provider billing by itself.
+Read-only/UI verifier jobs have their own approved boundary/spec and cannot use
+production credentials or mutate an application outside that drill's explicit grant.
+
+kimi-9 owns both boundary backends, publication broker and shared harness fixtures.
+glm-5 owns `lib/redact.mjs` and its dispatcher regression tests: structured event
+allowlists first, then `redactKeys` before persistence and before 8 KiB tail truncation.
+Runner, verifier and route owners call that shared implementation, never fork the
+scrubber. Redaction checks include split streams, bearer headers and JSON fields;
+keys must not reach decision/outbox/error logs. These exact files are listed in §8.
+
+### 6.2 Reusable adapter capability harness
+
+kimi-9 supplies `test/dispatcher/adapter-kit.mjs` exporting
+`runAdapterContract({factory,clock,supervisor,provider,filesystem,store,faults})` and
+`test/dispatcher/fake-supervisor.mjs`. The kit uses deterministic time, an isolated
+in-memory durable-journal model and a fake provider with request IDs, charge updates,
+late replies and cancellation. Fixtures cover lost launch ACK, timeout-before/after
+spawn, orphan child, heartbeat race, stop/harvest crash, key rotation, generation
+revocation, null spend, write escape and publication after fence. Expected event
+sequences/assertions are shared with B5, not copied into executor tests.
+
+A conformance report records adapter/backend version, OS/build, source SHA, enabled
+capabilities, fixture hashes and each pass/fail. Capability advertisement is the
+intersection of implemented flags and a signed passing report for that exact
+adapter/backend version. Upgrades invalidate that qualification until rerun. The
+fake tests establish protocol behavior; separate real local tests establish actual
+filesystem/process/proxy enforcement on each enabled host. Both are mandatory.
+Run real tests in an isolated temp repository with sentinel files outside allowed
+paths, a fake provider and disposable child processes; never call real herdr or
+up/down/swap, never borrow another seat's daemon. Cleanup must prove children gone.
+
+D24 includes malicious shell writes, rename/link aliases, stale publication and a
+child trying to outlive cancellation. A capability marked unsupported passes only
+the negative test that admission refuses it; it does not count as supported for
+promotion. B4's first-wave matrix covers the crew adapter on each admitted pinned
+host. Sub-agent, Scrooge and cross-machine matrices are retained for B11 follow-up.
+
 ### Adapter contract and placement
 
 Every adapter implements `discover`, `capabilities`, `launch`, `observe`, `cancel`,
@@ -761,21 +1155,22 @@ Credentials stay on the registered machine. Signed commands bind project, reposi
 host, base SHA, manifest and attempt; never accept an arbitrary shell string from an
 unscoped caller. Cross-project actions retain existing link and permission checks.
 
-Crew adapters wrap existing runner/watchdog/worktrees/harvest helpers. Change its
+Crew adapters wrap existing runner/watchdog/worktrees/harvest helpers. Change their
 managed-attempt heartbeat to 30s (current default is 60s) independently of blocking
-turn execution. Claude sub-agent, Codex sub-agent and Scrooge adapters lack a seat
-runner, so their supervisor posts the same heartbeat while observing the actual
-child. Completion-only renewal is insufficient for a long one-shot. A parent going
-away without evidence of child termination quarantines the child attempt.
+turn execution. First-wave placement uses the policy's pinned host per card class;
+UI/native Rust requirements still require Mac tool evidence, plain coding uses
+netcup when eligible. If a pinned host is unavailable or unqualified, defer rather
+than move the attempt. First-wave replacement stays on the same qualified host.
+Fitness records machine evidence now but does not choose a different host yet.
 
-Native UI/app/Rust drills require the Mac's declared tools; plain coding may run on
-netcup when memory/load/disk and adapter capabilities fit. Rank machines with the
-same candidate fitness/expected-time machinery, with headroom as a feasibility
-constraint. Never infer host speed just from core count. Handoff transfers Git
-objects and recovery artifact digests, verifies hashes and base ancestry, and checks
-credentials locally. No branch reset/rebase, account secret copy or credential
-transfer is part of placement. Cross-machine execution is enabled only after D12.
-Scrooge stays behind this adapter with its existing Python executor and ledger.
+The B11 follow-up implements remote handoff and additional harnesses. It retains
+these contracts: sub-agent/one-shot supervisors post heartbeat during child work;
+completion-only renewal is insufficient; unknown child termination quarantines.
+Cross-machine handoff verifies Git objects and recovery artifact hashes, credentials
+locally and base ancestry, never transfers secrets or resets a seat branch. Remote
+replacement requires D12 stop/effect proof. Scrooge's existing executor/ledger stays
+unchanged until its adapter qualifies; shared accounts with unmanaged calls must
+still satisfy §5's admission accounting rule or remain shadow-only.
 
 ## 7. Operations, pacing and policy rollback
 
@@ -789,16 +1184,23 @@ Account binding needs successful identity reconciliation before its first lease.
 Stage B: shadow planner beside today's advisor, no outbox launches. Preserve policy
 versions and each comparison. Collect at least one calendar week (R7), at least 20
 cards spanning at least five active days (R13). Every difference has an operator
-rating; at least 80% are “at least as good.” No differences means the agreement test
+rating; the denominator is ALL differing per-card assignments (including a
+no-assignment difference) in the frozen shadow cohort, not just rated differences.
+The numerator is operator-rated “at least as good.” Any unrated difference blocks
+promotion; after all are rated the fraction must be >=80%. Repeated plans for a
+card use its first eligible shadow comparison so retries cannot improve the tally.
+No differences means the agreement test
 passes, not a divide-by-zero. Predicted crew usage must stay clear of the protected
 reserve; “inside the reserve” is not permission to consume it.
 
-Stage C: operator approves `modeByProject=admit` only after all safety drills D1-D13,
-D15-D18 and D20 below pass on the built integration artifact, including prepaid
-limits and Codex orchestration. Require a passing supported-adapter matrix, healthy
+Stage C: operator approves `modeByProject=admit` only after D1-D11 and D13-D25
+below pass for the first-wave crew scope on the built integration artifact, including
+prepaid limits and Codex orchestration. D12 is a B11 follow-up gate and is explicitly
+recorded deferred, never reported green. Require a passing crew-adapter matrix, healthy
 canaries, known account mappings and enabled spend reconciliation. Initially enable
-one project/account and bounded workspace/read-only work; expand supported hosts and
-harnesses only after their drills. An adapter lacking cancellation/bounds remains
+one project/account and bounded workspace/read-only work on qualified pinned hosts.
+Additional harnesses and cross-machine movement wait for the B11 follow-up decision. An adapter lacking cancellation/bounds
+remains
 advice-only. This is a capability gate, not a claim that all harnesses already work.
 
 Stage D: compare accepted-card cohorts, then broaden routing. Stratify baseline and
@@ -817,8 +1219,9 @@ to hit utilization. Publish each numerator, denominator and exclusions.
 
 ### Pacing and notifications
 
-`ProjectSchedule = {project, priorityRevision, sidebarIndex, deadlineMs, readySinceMs,
-fairnessCounter}`. `FitnessCell` contains the seven dimensions, judged/pass/fail counts,
+`ProjectSchedule = {project, priorityRevision, sidebarIndex, deadlineMs,
+readySinceMs, fairnessWaitSinceMs}`. The organization admission counter lives only
+in `schedulingCounters`, not one counter per project. `FitnessCell` contains the seven dimensions, judged/pass/fail counts,
 pending/infra counts, window bounds, medians, pooled probability and source version.
 Use these pinned inputs for reproducible forecasts; projections are not reservations.
 
@@ -844,6 +1247,60 @@ no active turn, and no turn start for five minutes. Asked/blocked/paused work is
 this fault. Alert with wake/process evidence. Unknown errors retain a redacted tail
 (up to 8 KiB), classifier code and infrastructure domain. Reuse stable-node checks
 in `trantor doctor`; don't build another node launcher.
+
+### 7.1 Weekly prepaid proposals and feature-probe wiring
+
+B10 adds a durable Monday 09:00 UTC account job, unique by `(org,account,ISO-week)`.
+It proposes, never activates, a daily-limit change from the preceding seven complete
+UTC days. Require reconciled billed or bounded-estimate coverage for every day,
+known current cash and no unresolved stop-loss; otherwise publish “insufficient
+spend evidence” with missing days, not a numerical proposal. Let P90 be the
+nearest-rank 90th percentile of those seven daily totals, L the present limit and
+R the known balance. Propose `min(R/7, clamp(1.25*P90, .75*L, 1.25*L))`, rounded
+down to whole cents, with a $0.25 minimum only when R/7 supports it. If R/7<$0.25,
+propose pause/top-up instead. Include all crew/Scrooge/orchestrator spend, sample
+coverage, current/proposed reserves and projected runway. No automated increase
+arises from pending/unknown usage; a proposal cannot spend money.
+
+Persist `{id,accountId,week,policyVersion,evidenceHash,currentLimit,proposedLimit,
+reason,status:'pending'|'accepted'|'rejected'|'superseded'}`. Surface one scoped
+notification with accept/reject and audit history. Operator acceptance creates a
+new policy version through CAS, effective next UTC day after fresh account checks;
+no response leaves limits unchanged. A policy/account update supersedes stale
+proposals. glm-5 owns calculations in `forecast.mjs`; integration owns the durable
+scheduler/activation route; claude-3 owns notification and runbook presentation.
+D25 verifies exactly one proposal per week/restart and no unattended activation.
+
+`docs/FEATURES.md` remains the source of truth consumed by `registry.mjs`. Extend
+its registry rows with `Files` (exact repo paths or explicit directory prefixes),
+`Probe` (existing probe ID), `Host` and `Required-for-acceptance`. The parser returns
+`{id,feature,reads,origin,files,probeId,host,required}`; preserve old four-column rows
+as unmapped until the registry owner explicitly supplies mappings. Do not interpret
+human-readable `reads` prose as a file glob. Validate every required probe exists in
+`PROBES`; malformed mappings fail the registry check.
+
+At card creation/preflight, intersect normalized claimed files/trees with registry
+paths and union those feature IDs with declared `card.features`. A whole-repository
+claim attaches all relevant probes. An unmapped changed path requires an explicit
+owner-approved `no-feature-impact` rationale at the card revision, never silent
+omission. Persist required feature IDs, sorted probe IDs and registry hash with the
+card/drill spec; admission rechecks them. Before acceptance, actual diff paths must
+be a subset of claims and all matching required probes must have passed for this
+artifact SHA. Registry change requires replan/reverification with the new hash.
+A host-only probe queues a verifier job on that host; unavailable/skip stays pending.
+This wires feature probes into the independent verifier rather than merely showing
+a reminder in the brief.
+
+Daily canary keeps slice 5's existing runner and episode dedupe; B9 adds dispatcher
+probes and a signed ingestion route for `{registryHash,probeId,host,artifactSha,
+result,observedAtMs,evidenceRef}` from registered canary identities. Their grant is
+read/probe-report only, never acceptance. Hub stores open regression episodes and
+last successful daily run. Before every batch, `preflight.mjs` and the shared
+connect/sessionstart brief fetch and render **open regressions first**, sorted by
+first failure and feature ID, then capacity/plan. Stale/missing daily runs (>36h)
+are visible incidents. Delivery failure remains open until acknowledged; a repeated
+canary fail updates the same episode, and pass resolves it. Scheduled probes cannot
+use a stale prior pass as acceptance evidence for a newly changed artifact.
 
 ### Runbooks
 
@@ -872,19 +1329,24 @@ These are proposed build contracts, not new assignments sent by this author. The
 orchestrator assigns one active card per seat and provides a fresh integration base.
 Only the named seat edits its file set, including during integration fixes. No two
 rows below own the same file. Shared entrypoints belong to the integration owner;
-other seats export modules and send the required wiring diff as a request. Generated
+other seats export modules and send the required wiring diff as a request.
+`hub/routes/dispatcher.mjs` owns advice/admission/attempt execution routes;
+`hub/routes/dispatcher-operations.mjs` owns verifier registration/jobs/acceptance,
+policy/weekly-proposal activation and canary reports. The integration owner wires
+both once and supplies the durable operations scheduler; no duplicate endpoints.
+Generated
 contracts must name these exact paths, not competing number prefixes or new branches.
 Existing files from slices 1-3/5 retain tests; no failing test is deleted to integrate.
 
 | Seat / one file set | Exact files owned for this build |
 |---|---|
-| codex-8 / planning and executor core | `docs/TDD-dispatcher.md`; new `lib/dispatcher/{schemas,policy,snapshot,planner,admission,executor,resources,store,breakers}.mjs`; new `hub/routes/dispatcher.mjs`; new `configs/dispatcher-policy.json`; new `test/dispatcher/{test-schemas,test-planner,test-admission,test-executor,test-breakers,test-resources}.mjs` |
-| glm-5 / accounting and verified read models | `lib/capacity.mjs`, `lib/capacity-machines.mjs`, `lib/balances.mjs`, `lib/fitness.mjs`, `hub/routes/capacity.mjs`, `hub/routes/insights.mjs`, `lib/telemetry-ship.mjs`; new `lib/dispatcher/{accounts,spend,acceptance,forecast}.mjs`; `test/hub/{test-capacity,test-attempt-telemetry}.mjs`, `test/cli/test-fitness.mjs`; new `test/dispatcher/{test-accounts,test-spend,test-acceptance,test-forecast}.mjs` |
-| kimi-9 / execution adapters and runner | `bin/crew-runner.mjs`, `bin/turn-watchdog.mjs`, `bin/crew/{swap,worktrees,processes}.mjs`; new `lib/dispatcher/harness/{contract,crew,claude-subagent,codex-subagent,scrooge,remote}.mjs`; `test/runner/{test-presence-heartbeat,test-turn-model,test-turn-usage}.mjs`; new `test/dispatcher/{test-harness,test-remote,test-stop-proof}.mjs` |
-| claude-3 / operator surface and canaries | `docs/FEATURES.md`, `lib/canary/{registry,probes,canary}.mjs`, `bin/canary.mjs`, `test/canary/test-canary.mjs`; `desktop/src/v2/screens/Dashboard/ProjectSidebar.tsx`, `desktop/src/v2/shell/openProjects.ts`, `desktop/src/v2/shell/useNotifications.ts`; new `desktop/src/v2/dispatcher/{CapacityPanel,DecisionPanel,DispatchControls}.tsx`, new `desktop/src/v2/dispatcher/{priority,alerts}.ts`, new `desktop/src/v2/dispatcher/{priority,alerts,DispatchControls}.test.tsx`; new `docs/RUNBOOK-dispatcher.md` |
-| MacBook-Pro-M1 / integration and clients | `hub.mjs`, `hub/auth.mjs`, `hub/store.mjs`, `hub/routes/cards.mjs`, `lib/store-pg.mjs`, `lib/store-contract.mjs`, `bin/cli.mjs`, `bin/advise.mjs`, `bin/capacity.mjs`, `bin/connect.mjs`, `mcp.mjs`, `hooks/sessionstart.mjs`; new `bin/dispatch.mjs`, `lib/dispatcher/preflight.mjs`, `test/dispatcher/{test-routes,test-parity,test-rollout}.mjs`; `test/cli/test-capacity.mjs` |
+| codex-8 / planning and executor core | `docs/TDD-dispatcher.md`; new `lib/dispatcher/schemas.mjs`, `lib/dispatcher/policy.mjs`, `lib/dispatcher/snapshot.mjs`, `lib/dispatcher/planner.mjs`, `lib/dispatcher/admission.mjs`, `lib/dispatcher/executor.mjs`, `lib/dispatcher/resources.mjs`, `lib/dispatcher/store.mjs`, `lib/dispatcher/breakers.mjs`, `lib/dispatcher/migrate-attempts.mjs`; new `hub/routes/dispatcher.mjs`; new `configs/dispatcher-policy.json`; new `test/dispatcher/test-schemas.mjs`, `test/dispatcher/test-planner.mjs`, `test/dispatcher/test-admission.mjs`, `test/dispatcher/test-executor.mjs`, `test/dispatcher/test-breakers.mjs`, `test/dispatcher/test-resources.mjs`, `test/dispatcher/test-outbox.mjs`, `test/dispatcher/test-snapshot.mjs`, `test/dispatcher/test-migration.mjs`, `test/dispatcher/test-admission-performance.mjs` |
+| glm-5 / accounting and verified read models | `lib/capacity.mjs`, `lib/capacity-machines.mjs`, `lib/balances.mjs`, `lib/fitness.mjs`, `hub/routes/capacity.mjs`, `hub/routes/insights.mjs`, `lib/telemetry-ship.mjs`, `lib/redact.mjs`; new `lib/dispatcher/accounts.mjs`, `lib/dispatcher/spend.mjs`, `lib/dispatcher/acceptance.mjs`, `lib/dispatcher/forecast.mjs`; `test/hub/test-capacity.mjs`, `test/hub/test-attempt-telemetry.mjs`, `test/cli/test-fitness.mjs`; new `test/dispatcher/test-accounts.mjs`, `test/dispatcher/test-spend.mjs`, `test/dispatcher/test-acceptance.mjs`, `test/dispatcher/test-forecast.mjs`, `test/dispatcher/test-redaction.mjs`, `test/dispatcher/test-limit-proposals.mjs` |
+| kimi-9 / execution adapters and runner | `bin/crew-runner.mjs`, `bin/turn-watchdog.mjs`, `bin/crew/swap.mjs`, `bin/crew/worktrees.mjs`, `bin/crew/processes.mjs`; new `lib/dispatcher/harness/contract.mjs`, `lib/dispatcher/harness/crew.mjs`, `lib/dispatcher/harness/boundary-linux.mjs`, `lib/dispatcher/harness/boundary-macos.mjs`, `lib/dispatcher/harness/publication.mjs`; `test/runner/test-presence-heartbeat.mjs`, `test/runner/test-turn-model.mjs`, `test/runner/test-turn-usage.mjs`; new `test/dispatcher/test-harness.mjs`, `test/dispatcher/test-stop-proof.mjs`, `test/dispatcher/test-write-boundary.mjs`, `test/dispatcher/test-adapter-kit.mjs`; new `test/dispatcher/adapter-kit.mjs`, `test/dispatcher/fake-supervisor.mjs` |
+| claude-3 / operator surface and canaries | `docs/FEATURES.md`, `lib/canary/registry.mjs`, `lib/canary/probes.mjs`, `lib/canary/canary.mjs`, `bin/canary.mjs`, `test/canary/test-canary.mjs`; `desktop/src/v2/screens/Dashboard/ProjectSidebar.tsx`, `desktop/src/v2/shell/openProjects.ts`, `desktop/src/v2/shell/useNotifications.ts`; new `desktop/src/v2/dispatcher/CapacityPanel.tsx`, `desktop/src/v2/dispatcher/DecisionPanel.tsx`, `desktop/src/v2/dispatcher/DispatchControls.tsx`, new `desktop/src/v2/dispatcher/priority.ts`, `desktop/src/v2/dispatcher/alerts.ts`, new `desktop/src/v2/dispatcher/priority.test.tsx`, `desktop/src/v2/dispatcher/alerts.test.tsx`, `desktop/src/v2/dispatcher/DispatchControls.test.tsx`; new `docs/RUNBOOK-dispatcher.md` |
+| MacBook-Pro-M1 / integration and clients | `hub.mjs`, `hub/auth.mjs`, `hub/store.mjs`, `hub/routes/cards.mjs`, `lib/store-pg.mjs`, `lib/store-contract.mjs`, `bin/cli.mjs`, `bin/advise.mjs`, `bin/capacity.mjs`, `bin/connect.mjs`, `mcp.mjs`, `hooks/sessionstart.mjs`; new `bin/dispatch.mjs`, `bin/verify-dispatch.mjs`, `bin/migrate-dispatcher.mjs`, `lib/dispatcher/preflight.mjs`, `lib/dispatcher/verifier.mjs`, `lib/dispatcher/operations.mjs`, `hub/routes/dispatcher-operations.mjs`, `test/dispatcher/test-routes.mjs`, `test/dispatcher/test-parity.mjs`, `test/dispatcher/test-rollout.mjs`, `test/dispatcher/test-verifier.mjs`, `test/dispatcher/test-feature-wiring.mjs`; `test/cli/test-capacity.mjs` |
 
-Brace lists above expand to exact files, not directory ownership. All other files,
+The table lists literal files, not directory ownership. All other files,
 including discovery and Python engine code, are out of scope unless the orchestrator
 amends the relevant owner's contract. A discovered missing entrypoint is coordinated
 with that owner before edit; it does not justify another seat modifying it. The core
@@ -893,28 +1355,47 @@ pool and transaction hook, avoiding duplicate store implementations.
 
 | Package | Difficulty | Owner | Deliverable | Dependencies / acceptance |
 |---|---|---|---|---|
-| B0 contracts and policy | medium | codex-8 | Zod schemas, canonical hashing, immutable defaults, error codes | Source reuse inventory; D1 schema/replay fixture; freeze exports before consumers |
-| B1 accounts and crew spend | hard | glm-5 | Account binding, per-window observations, crew USD receipts, Scrooge dedupe, reset/unknown handling | B0; D3-D5, D10, D17; correct slice 2's missing spend |
-| B2 accepted fitness | medium | glm-5 | Verified acceptance projection, attribution, pooling and card-cycle metrics | B0, existing slice 3; D9; preserves operational telemetry |
+| B0 contracts and policy | medium | codex-8 | Zod schemas, canonical hashing, immutable defaults, migration DDL, error codes | Source reuse inventory; D1 schema/replay fixture; freeze exports before consumers |
+| B1 accounts and crew spend | hard | glm-5 | Account binding, per-window observations, crew USD receipts, Scrooge dedupe, reset/unknown handling | B0; D3-D5, D10, D17, D23; correct slice 2's missing spend |
+| B2 accepted fitness | medium | glm-5 | Verified acceptance projection, attribution, pooling and card-cycle metrics | B0, existing slice 3; D9,D21,D23; preserves operational telemetry |
 | B3 shadow planner | hard | codex-8 | Pure scheduler, precedence, claims simulation, deterministic ties/exploration/fairness | B0, B1/B2 read shapes, existing discovery; D1,D6,D7,D19 |
-| B4 adapter foundation | hard | kimi-9 | Durable launch tokens, observe/cancel/handoff, write boundaries and spend bounds; crew first | B0; D2,D8,D11-D12 using fake then real supervisors; can build against frozen interfaces before B5 |
-| B5 admission/executor | hard | codex-8 | PG transaction store/outbox, leases, scoped breakers, generation state machine, kill/reconcile | B1,B3,B4; D2-D8,D10-D12,D15,D17-D18 |
-| B6 integration and auth | hard | MacBook-Pro-M1 | Hub/PG wiring, card revision serialization, mutation fencing, scoped routes/client compatibility | B0-B5; D2-D5,D13,D15-D16; no launch before atomic store integration |
-| B7 surfaces/preflight | medium | MacBook-Pro-M1 | CLI/MCP dispatch, shared brief and Codex path, cached advice-only fallback | B3 can ship advice; dispatch requires B5/B6 and B4; D13,D16 |
+| B4 adapter foundation | hard | kimi-9 | Durable launch tokens, observe/cancel/handoff, write boundaries and spend bounds; crew first | B0; D2,D8,D11,D24 using shared fake then real local supervisors; can build against frozen interfaces before B5 |
+| B5 admission/executor | hard | codex-8 | PG transaction store/outbox, leases, scoped breakers, generation state machine, kill/reconcile | B1,B3,B4; D2-D8,D10-D11,D15,D17-D18,D22-D24 |
+| B6 integration and auth | hard | MacBook-Pro-M1 | Hub/PG wiring, verifier service, migration runner, card revision serialization, mutation fencing, scoped routes/client compatibility | B0-B5; D2-D5,D13,D15-D16,D21,D23; no launch before atomic store integration |
+| B7 surfaces/preflight | medium | MacBook-Pro-M1 | CLI/MCP dispatch, shared brief and Codex path, cached advice-only fallback | B3 can ship advice; dispatch requires B5/B6 and B4; D13,D16,D25 |
 | B8 priorities and operator controls | medium | claude-3 | Drag order/deadlines with CAS, decision/capacity UI, kill/ask controls | B0 read shapes; functional controls require B6; D14-D15 |
-| B9 silent failures and canaries | medium | kimi-9 + claude-3, separate owned files | Runner classifications/liveness (kimi); feature registry/probes/alerts (claude) | Existing slice 5; D18,D20; split into two cards, never shared files |
-| B10 pacing and limits | hard | glm-5 + claude-3, separate owned files | Spend/forecast enforcement read model (glm); alerts/runbooks UI (claude) | B1,B3,B5,B8; D10,D14,D17; split into two cards |
-| B11 harness/placement expansion | hard | kimi-9 | Real Mac/netcup handoff, Claude/Codex sub-agent and Scrooge conformance | B4-B7; D11-D13 per adapter; unsupported stays advice-only |
-| B12 rollout/evidence | medium | MacBook-Pro-M1 | Shadow comparison report, policy promotion/rollback, integrated drill receipts | All preceding relevant packages; D15-D20 and cohort metrics |
-| B13 help/fixture documentation | easy | claude-3 | Runbook/feature entries tied to implemented controls and drill evidence | B9-B12; review links and repeat recovery drill |
+| B9 silent failures and canaries | medium | kimi-9 + claude-3, separate owned files | Runner classifications/liveness (kimi); feature registry/probes/alerts (claude) | Existing slice 5; D18,D20,D25; split into two cards, never shared files |
+| B10 pacing and limits | hard | glm-5 + claude-3, separate owned files | Spend/forecast/weekly proposal calculation (glm); alerts/runbooks UI (claude) | B1,B3,B5,B8; D10,D14,D17,D25; split into two cards |
+| B12 rollout/evidence | medium | MacBook-Pro-M1 | Shadow comparison report, policy promotion/rollback, integrated drill receipts | First-wave packages only; D15-D25 and cohort metrics, D12 deferred |
+| B13 help/fixture documentation | easy | claude-3 | Runbook/feature entries tied to implemented controls and drill evidence | B9,B10,B12; review links and repeat recovery drill |
 | Deferred slice 14 | hard | unassigned | Python Scrooge retirement | No build card until slices 1-3/6 and compatibility parity justify it |
 
-B4's interface work precedes B5 rather than forming a cycle with the PRD's final
-harness slice. B11 delivers the full slice 13 integration after the executor exists.
-Slice 8 depends on 2/6 for advice and additionally 7 for dispatch. Placement slice 9
-needs 2/3/6 plus B4/B5 for actual relocation. Slice 11 cannot enforce prepaid limits
-until B1 really records crew spend. Slice 12 needs priority plus forecast/plan data.
-This is a dependency graph, not permission to parallel-edit one seat's files.
+B4's crew interface work precedes B5 rather than forming a cycle with a later
+harness expansion. Slice 8 depends on 2/6 for advice and additionally 7 for dispatch.
+Slice 11 cannot enforce prepaid limits until B1 records crew spend; slice 12 needs
+priority plus forecast/plan data. B6's verifier depends on B2's evidence projection
+and B4's qualified local execution, not on B11. First-wave tests do not grade
+B4/B5/B6 on unbuilt remote handoff or sub-agent machinery.
+
+### Follow-up wave
+
+Operator decision on #14659 explicitly defers B11; this section retains its design
+and gates for a later separately authorized wave, not an outstanding first-wave task.
+
+| Package | Difficulty | Future owner | Scope and prerequisites |
+|---|---|---|---|
+| B11 harness/placement expansion | hard | kimi-9 | Claude/Codex sub-agents, Scrooge adapter conformance, remote handoff and fitness-ranked Mac/netcup placement. Requires first-wave crew qualification D11/D24 and B4-B7; then D12 on real hosts and D11/D13/D24 for each added adapter before enablement. |
+
+Future B11 file set (not part of the active seat contracts):
+`lib/dispatcher/harness/claude-subagent.mjs`,
+`lib/dispatcher/harness/codex-subagent.mjs`,
+`lib/dispatcher/harness/scrooge.mjs`,
+`lib/dispatcher/harness/remote.mjs`, `test/dispatcher/test-remote.mjs`.
+Reuse kimi-9's owned common contract/kit; changes to another seat's files still need
+that owner's follow-up card. First wave pins host by kind and enables crew only.
+Codex-as-orchestrator uses the shared CLI/MCP and crew, so D13 is not deferred.
+Python engine retirement remains a separate, already-deferred slice 14; B11's
+deferral does not retire wrappers or weaken shared-account accounting.
 
 ## 9. Verification: pass/fail drills on the built artifact
 
@@ -943,31 +1424,38 @@ promotion regardless of the number of other green tests.
 | D7 / B3,B5 | Advance beyond retry boundary with ten simultaneous recovery requests; run successful then failed probes | Exactly one bounded half-open probe; ordinary work remains blocked; success closes, failure backs off; unknown budget cannot launch probe; no probe quality credit. |
 | D8 / B4-B6 | Race a heartbeat with 10m silence expiry; keep the old process writing/spending during a network partition | Exactly one ordering wins. If expired, late writes rejected, claims/liabilities retained, no replacement. Only proved stop/effect reconciliation unlocks release; process absence by stale PID alone is insufficient. |
 | D9 / B2 | Producer reports testing/exit 0; verifier accepts a no-diff research report; fail a code drill; then rescue on another model | Pending is not success; accepted report succeeds; failed attempt remains failed; rescuer gets only its outcome; full card cost/time includes all attempts. Known pin fallback preserved; unknown actual model is not guessed. |
-| D10 / B1,B5,B10 | Stream spend past 150% E, attempt another lease at the daily limit, then approve/reject top-up | Execution stops/fences; bounded in-flight liability retained; ask appears once; no new lease at limit; resume only after fresh atomic top-up approval. Unauthorized approval rejected. |
-| D11 / B4,B5,B11 | Crash midway through swap, with committed and dirty work and a long-running child | No overlapping writers; harvest ref and hashed dirty recovery artifact survive; replacement starts from verified base only after stop. Two swaps max; unavailable candidate produces explained stop. |
-| D12 / B4,B5,B11 | Partition netcup during a Mac handoff; let a remote effect finish late; restore host | Mac cannot replace unresolved writer; late effect is reconciled once, never replayed; artifact hashes match after transfer; only then replacement starts. Repeat Mac -> netcup. |
-| D13 / B6,B7,B11 | Codex orchestrates a batch via signed CLI/MCP; compare equivalent Claude request; attempt unrelated-project dispatch | Same plan for pinned identical inputs, Codex runs without Claude-only dependency; unrelated mutation rejected and hidden project contents never returned by capacity/explanations. |
+| D10 / B1,B5,B10 | Stream estimated/billed/mixed-model/multi-window spend past 150% E; inject unknown usage and corrected receipts; test limit and top-up | Execution stops/fences; bounded in-flight liability retained; ask appears once; no new lease at limit; resume only after fresh atomic top-up approval. Unauthorized approval rejected. |
+| D11 / B4,B5 (B11 later) | Crash midway through swap, with committed and dirty work and a long-running child | No overlapping writers; harvest ref and hashed dirty recovery artifact survive; replacement starts from verified base only after stop. Two swaps max; unavailable candidate produces explained stop. |
+| D12 / B11 follow-up only | Partition netcup during a Mac handoff; let a remote effect finish late; restore host | Mac cannot replace unresolved writer; late effect is reconciled once, never replayed; artifact hashes match after transfer; only then replacement starts. Repeat Mac -> netcup. |
+| D13 / B6,B7 | Codex orchestrates a crew-only batch on pinned qualified hosts via signed CLI/MCP; compare equivalent Claude request; attempt unrelated-project dispatch | Same plan for pinned identical inputs, Codex runs without Claude-only dependency; unrelated mutation rejected and hidden project contents never returned by capacity/explanations. |
 | D14 / B8,B10 | Drag priority with two simultaneous editors, set a near deadline, drive forecast across warning/clear thresholds | One version wins, loser reloads; R14 weight exact; active writers not preempted; pacing alert follows 3/5-sample hysteresis; 80%/$5 warnings dedupe with correct reset/action. |
 | D15 / B6,B8,B12 | Promote without evidence, then with approved evidence; inject unsafe policy and roll back while an attempt runs | First promotion refused; approved version audit persists; kill blocks admissions; rollback keeps running liabilities and fenced records. No cached/legacy launch path appears. Reapproval required after failed safety drill. |
 | D16 / B6,B7 | Disconnect hub; throw planner error; use old advise/Scrooge wrappers and capacity rendering | Output identifies cached/local advice and age; no new launch/swap/lease extension from fallback; old model summary/detail still renders; no reset to invented defaults. |
 | D17 / B1,B5,B10 | Cross UTC midnight/provider reset with a live request; replay/delay usage receipts and import the same Scrooge event | Charges appear once in correct period; unknown timestamps retain both holds; old liabilities survive reset; new day's allowance cannot double-pay unresolved work. Reconcile watermark avoids double credit. |
 | D18 / B5,B6,B9 | Dispatch two different cards to same seat/file/tree/port; use symlink/case alias and out-of-manifest shell write | One conflicting writer admitted, other explained/deferred; aliases/tree overlaps conflict; boundary prevents unauthorized write and diff gate refuses publication; disjoint files can run concurrently. |
-| D19 / B3 | Saturate top priority; age a feasible low-priority project 20h; construct equal-time/cost and exploration fixtures | Every tenth admission offers oldest feasible fairness entry; deterministic ties; exploration <= floor(10%) with no split-batch loophole; hard/external tasks never explore. |
+| D19 / B3 | Saturate top priority; age a feasible low-priority project 20h; construct equal-time/cost and exploration fixtures | Fleet counter survives restart and replay; 10th/20th commits honor the oldest feasible fairness entry or return schedule_changed; no caller cherry-picks past it. Deterministic hash selection and batch/account exploration caps hold across the 24h boundary, empty pools and split batches; hard/external tasks never explore. |
 | D20 / B9,B12 | Break wake, working pills or duty turn in a controlled drill; inject unknown stderr containing a token; leave blocked work idle | Feature canary names regression same day; unclassified error keeps useful redacted cause, no secret; real runnable turnless seat alerts after 5m, blocked seat does not; failed alert delivery remains visible. |
+| D21 / B2,B6 | Submit acceptance from the producer, its delegated key, a revoked verifier, a wrong project and then a valid independent worker/human; rotate artifact/job nonce | Forged/self/stale acceptance is rejected; pending stays pending; valid bound job alone yields acceptance and enables done/fitness. Required skipped probe blocks it; exact result replay is idempotent. |
+| D22 / B5,B6 | Kill the outbox worker before/after claim, spawn and ACK; inject five definite pre-spawn errors, ambiguous errors, poison stop and owner repair | Visibility never duplicates launch; exact 1/5/30/120s retry schedule subject to Retry-After; proved-not-started exhausts to failed/released; uncertain poison retains attempt/holds; repair observes same token. |
+| D23 / B0,B5,B6 | Interrupt migration/backfill and snapshot build; ingest v1/v2 duplicates; restart with held leases; corrupt retained snapshot; run 1000 admissions with 20 clients | Raw rows/IDs preserved and backfill resumes; no invented acceptance; restart reconstructs holds/counters before admission; stale/corrupt snapshots cannot dispatch. Admission p95 <=1s/p99 <=2s and snapshot p95 <=500ms at §5.3 load; timeout rolls back with same-key retry. |
+| D24 / B4,B5 | Run the shared adapter kit and real Linux/macOS boundary tests on each host proposed for crew admission; try shell/symlink/rename/IPC escapes and orphan writes | Versioned report supports only proven capabilities; denied writes leave sentinel hashes unchanged; proxy fences calls; process/scratch cleanup proven. Missing sandbox support refuses admission. Fake tests never invoke real herdr. |
+| D25 / B7,B9,B10 | Advance weekly scheduler through restart and missing-usage cases; change a feature-mapped file, omit its feature, skip required host probe and break the daily canary | One auditable proposal per account/week, no activation without owner CAS; missing evidence yields no number. Required probes are attached by path/hash, skipped probe blocks acceptance, registry changes reverify; open regressions appear first in the common brief. |
 
-Run real adapter conformance for crew Codex and Claude, available Kimi/OpenCode,
-Claude/Codex sub-agent and Scrooge before enabling each. Run D8 during a turn longer
-than 10 minutes with valid 30s heartbeats: it must stay leased. Run it again with
-heartbeats suppressed: it must quarantine, not silently release. Deliberately test
-unsupported write/spend bounds: the planner must refuse autonomous work. Machine
-capability checks include actual UI/Rust drill placement on the Mac.
+Run first-wave conformance for the crew adapter with Codex orchestration and each
+crew CLI/host actually enabled. Require both fake protocol and real local boundary
+results; unsupported CLI/provider proxy combinations remain advice-only. B11's
+sub-agent/Scrooge matrices and real cross-machine D12 are explicitly deferred.
+Run D8 during a >10m turn with valid 30s heartbeats, then with heartbeats suppressed:
+the first stays leased and the second quarantines without release. Native UI/Rust
+work requires a qualified Mac boundary and actual tools; a missing qualification
+must defer that card, never move it automatically to netcup.
 
 ## 10. Risks, limits and requirement coverage
 
 | Risk | Mitigation / remaining limit |
 |---|---|
 | Provider usage lags or has no bounded per-call quota | Conservative holds plus adapter bounds; unknown means defer. Some providers may remain advice-only. This is a rollout limitation to measure, not a hidden unlimited allowance. |
-| A disconnected runner keeps writing/spending | Quarantine until authenticated stop/effect reconciliation. Local write rejection alone cannot solve it; D8/D12 are promotion gates. |
+| A disconnected runner keeps writing/spending | Quarantine until authenticated stop/effect reconciliation. Local write rejection alone cannot solve it; D8 is a crew promotion gate; D12 gates only the B11 follow-up. |
 | PostgreSQL/in-memory card projections diverge | Integrator serializes admission-relevant mutations with transaction revision checks; D3/D15 restart tests. PG required for admission; JSON remains read-only/shadow. |
 | Sparse or biased fitness | Independent outcomes, pooling and sample counts; bounded exploration and matched cohorts. Early rankings remain estimates. |
 | Existing telemetry schema calls a turn an attempt | Preserve legacy fields and add executor identity; explicit migration/projection; never infer acceptance from historical completion. |
@@ -984,21 +1472,31 @@ Coverage map (a requirement has a build owner and a falsifiable drill):
 | §1 live models, budgets, machines, seats; R4/R9 | sections 1-4; B1/B3/B5; existing discovery retained | D1,D4,D6,D7 |
 | §2 learned fitness; R5/R12 | sections 2/4; B2 | D9,D19 |
 | §3 routing and parallel groups; R0/R2/R14/R15 | sections 1-4; B0/B3 | D1,D4,D19 |
-| §4 placement, §8 any orchestrator | sections 3/6; B4/B7/B11 | D11-D13 |
+| §4 placement, §8 any orchestrator | sections 3/6; B4/B7 pinned crew now, B11 follow-up | D11,D13 now; D12 deferred |
 | §5 failure visibility, §6 features | sections 7/9; B9/B13 | D6,D20 |
 | §7 Scrooge, R7 migration | sections 1/7/8; B4/B7/B12; Python cut retained | D15-D17 |
-| R1/R10 lifecycle, fallback, leases, swaps | sections 3/5/6; B4-B6 | D2,D3,D8,D10-D12,D16,D18 |
+| R1/R10 lifecycle, fallback, leases, swaps | sections 3/5/6; B4-B6 | D2,D3,D8,D10-D11,D16,D18 now; D12 follow-up |
 | R3 security/retention | sections 2/3/7; B6 | D13,D20 |
 | R6 degraded modes/performance | sections 3/7; B3/B6/B7 | D1,D16 |
-| R8/R13 acceptance/baselines/promotion | sections 7/9; B12 | D1-D20 plus measured cohorts |
+| R8/R13 acceptance/baselines/promotion | sections 7/9; B12 | D1-D25 except deferred D12, plus measured cohorts |
 | R11/account reserve/prepaid decisions | section 5; B1/B5/B10 | D3-D5,D10,D17 |
 | Global pacing, priority and notifications | sections 4/7; B8/B10 | D14,D19 |
-| Carried fence-before-release and exclusive claims | section 6; B4-B6 | D8,D11,D12,D18 |
+| Carried fence-before-release and exclusive claims | section 6; B4-B6 | D8,D11,D18 now; D12 follow-up |
 | Carried unknown-budget and legitimate no-diff | sections 2/4/5; B1/B2 | D4,D9 |
 | Carried breaker recovery/runbooks/policy rollback | sections 4/7; B5/B12/B13 | D7,D15,D20 |
 | glm-5 residues: crew spend, reserve wording, heartbeat source/cadence, slice 8 dependency, extra drills | sections 1/5/6/8; B1/B4/B7 | D5,D8,D10-D13,D17 |
+| Revision verifier trust chain | §3.1; B2/B6, integration verifier/operations files | D21 |
+| Revision scheduling/spend precision | §4.1/4.2/5.4; B1/B3/B5 | D10,D19 |
+| Revision outbox lifecycle | §5.1; B5 core, B4 adapter | D22 |
+| Revision legacy migration | §5.2; B0/B5 DDL/backfill, B6 runner, B1/B2 projections | D23 |
+| Revision admission/recovery SLO | §5.3; B5/B6 | D23 |
+| Revision write boundaries/redaction ownership | §6.1/8; B4, glm-5 scrubber | D20,D24 |
+| Revision weekly limits/feature wiring | §7.1; B6/B7/B9/B10 | D25 |
+| Revision shared adapter kit | §6.2; B4 | D24 |
 
-The one scope cut remains Python Scrooge retirement. The compatibility adapter,
-ledger reuse and parity fixtures stay in scope. No design text above certifies an
+The original Python retirement cut remains. The operator additionally deferred B11
+expansion to the Follow-up wave: its adapter/handoff conformance is not a first-wave
+deliverable. Existing wrappers and ledger remain intact; crew dispatch cannot bypass
+shared-account accounting because a wrapper remains available. No design text above certifies an
 implementation drill as already passed. The TDD reviewer roster and operator, not
 its author, decide readiness for build and eventual promotion.
