@@ -1,33 +1,57 @@
 #!/usr/bin/env node
 // trantor turn-usage drill — hermetic. Fixture sqlite db in a temp dir, real lib logic; the real
 // ~/.local/share/opencode db is never opened. Runs under `node test/run.mjs --only runner`.
-import { mkdtempSync, writeFileSync, existsSync, mkdirSync, utimesSync } from "node:fs";
+// #14663: fixtures carry the REAL shapes and the sqlite reads run through node's built-in SQLite —
+// netcup has no sqlite3 binary, so a CLI-only reader fails there silently.
+import { cpSync, mkdtempSync, writeFileSync, existsSync, mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { sumOcRows, ocTurnUsage, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
+import { createRequire } from "node:module";
+import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
 console.log("# trantor turn-usage drill");
+
+// node:sqlite is the primary reader (engines promise only >=18, so it may be absent on old node).
+let DatabaseSync = null;
+try { DatabaseSync = createRequire(import.meta.url)("node:sqlite").DatabaseSync; } catch {}
+const HAS_SQLITE3 = spawnSync("sqlite3", ["-version"], { encoding: "utf8" }).status === 0;
+const CAN_DB = !!DatabaseSync || HAS_SQLITE3;   // no engine at all: the db blocks skip, never crash
+// A run() that is NOT the lib's own spawnSync reference pins the CLI path — same contract the
+// failure-injection tests below rely on.
+const cliRun = (cmd, args, opts) => spawnSync(cmd, args, opts);
 
 let n = 0;
 function tmpdb() {
   const dir = mkdtempSync(join(tmpdir(), `tt-usage-${n++}-`));
   return { dir, db: join(dir, "opencode.db") };
 }
-function makeDb(db, rows) {
+// opencode's real message schema; rows carry the real assistant data shape (glm-5.3, zai-coding-plan).
+function makeDb(db, rows, sessions = []) {
   const sql = [
     "CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);",
     ...rows.map((r, i) => `INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('msg_${i}', '${r.sid}', ${r.t}, ${r.t}, '${r.data.replaceAll("'", "''")}');`),
+    "CREATE TABLE session (id text PRIMARY KEY, directory text, time_created integer, time_updated integer);",
+    ...sessions.map((s) => `INSERT INTO session (id, directory, time_created, time_updated) VALUES ('${s.id}', '${s.directory.replaceAll("'", "''")}', ${s.created}, ${s.updated});`),
   ].join("\n");
+  if (DatabaseSync) {
+    const w = new DatabaseSync(db);
+    try { w.exec(sql); } finally { w.close(); }
+    return db;
+  }
   const r = spawnSync("sqlite3", [db], { input: sql, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`fixture db failed: ${r.stderr}`);
   return db;
 }
-const tokens = (i, o, cr, cw) => JSON.stringify({ role: "assistant", tokens: { input: i, output: o, cache: { read: cr, write: cw } } });
+// The REAL shapes: opencode assistant rows carry a tokens object with total/input/output/reasoning
+// plus cost/modelID/providerID (glm-5.3 on zai-coding-plan, copied from a live session row).
+const realTokens = (i, o, cr, cw, re = 0) => JSON.stringify({ total: i + o + cr + cw + re, input: i, output: o, reasoning: re, cache: { write: cw, read: cr } });
+const realAssistant = (tokensJson) => JSON.stringify({ role: "assistant", mode: "build", agent: "build", variant: "high", tokens: JSON.parse(tokensJson), cost: 0, modelID: "glm-5.3", providerID: "zai-coding-plan" });
+const tokens = (i, o, cr, cw) => realAssistant(realTokens(i, o, cr, cw));
 
-console.log("\nParser (sqlite3 list-mode rows -> usage):");
+console.log("\nParser (sqlite rows -> usage):");
 {
   ok("sums one row", JSON.stringify(sumOcRows("10|20|300|4")) === JSON.stringify({ input: 10, output: 20, cacheRead: 300, cacheWrite: 4 }));
   ok("sums many rows", sumOcRows("10|20|300|4\n1|2|3|0").input === 11 && true);
@@ -41,13 +65,35 @@ console.log("\nParser (sqlite3 list-mode rows -> usage):");
   ok("usageTotal", usageTotal({ input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }) === 10 && usageTotal(null) === 0);
 }
 
-console.log("\nReader over a fixture sqlite db:");
+console.log("\nsqliteRows, both engines (node:sqlite primary, sqlite3 CLI fallback):");
+if (CAN_DB) {
+  const { dir, db } = tmpdb();
+  makeDb(db, [], []);
+  ok("node path: missing db = null", !DatabaseSync || sqliteRows(join(dir, "gone.db"), "SELECT 1;") === null);
+  if (!DatabaseSync) console.log("  (node:sqlite absent on this node — CLI fallback only)");
+  else {
+    ok("node path reads rows as value arrays",
+      JSON.stringify(sqliteRows(db, "SELECT 10 AS c0, '' AS c1, 300 AS c2, NULL AS c3;")) === JSON.stringify([[10, "", 300, null]]),
+      JSON.stringify(sqliteRows(db, "SELECT 10 AS c0, '' AS c1, 300 AS c2, NULL AS c3;")));
+    ok("node path: zero rows = [] (unknown upstream)", JSON.stringify(sqliteRows(db, "SELECT 1 WHERE 0;")) === "[]");
+    ok("node path: bad SQL = null", sqliteRows(db, "SELECT nope;") === null);
+  }
+  if (HAS_SQLITE3) {
+    ok("CLI fallback reads list-mode rows as split values",
+      JSON.stringify(sqliteRows(db, "SELECT 10, '', 300;", cliRun)) === JSON.stringify([["10", "", "300"]]),
+      JSON.stringify(sqliteRows(db, "SELECT 10, '', 300;", cliRun)));
+    ok("CLI fallback: nonzero exit = null", sqliteRows(db, "SELECT nope;", () => ({ status: 1, stderr: "x" })) === null);
+  }
+  ok("CLI fallback: spawner throw = null", sqliteRows(db, "SELECT 1;", () => { throw new Error("boom"); }) === null);
+}
+
+console.log("\nReader over a fixture sqlite db (real row shapes):");
 {
   const { db } = tmpdb();
   const SID = "ses_fixture01", T = 1_700_000_000_000;
   makeDb(db, [
-    { sid: SID, t: T + 1000, data: tokens(10, 20, 300, 4) },      // in window
-    { sid: SID, t: T + 2000, data: tokens(1, 2, 3, 0) },          // in window
+    { sid: SID, t: T + 1000, data: realAssistant(realTokens(15087, 14, 256, 0, 10)) },     // real glm-5.3 row
+    { sid: SID, t: T + 2000, data: realAssistant(realTokens(697, 65, 15104, 0, 118)) },    // real glm-5.3 row
     { sid: SID, t: T - 5000, data: tokens(999, 999, 999, 999) },  // before the turn — must drop
     { sid: SID, t: T + 3000, data: JSON.stringify({ role: "assistant" }) }, // no tokens object
     { sid: SID, t: T + 1500, data: JSON.stringify({ role: "user", tokens: { input: 777 } }) }, // wrong role
@@ -56,7 +102,7 @@ console.log("\nReader over a fixture sqlite db:");
   ]);
   const u = ocTurnUsage(db, SID, T, T + 10_000);
   ok("sums only this session's in-window assistant rows",
-    JSON.stringify(u) === JSON.stringify({ input: 11, output: 22, cacheRead: 303, cacheWrite: 4 }), JSON.stringify(u));
+    JSON.stringify(u) === JSON.stringify({ input: 15784, output: 79, cacheRead: 15360, cacheWrite: 0 }), JSON.stringify(u));
   ok("window excludes newer rows too", ocTurnUsage(db, SID, T + 10_001, T + 20_000) === null);
   ok("bad session id = null", ocTurnUsage(db, "not-a-sid", T, T + 10_000) === null);
   ok("empty session id = null", ocTurnUsage(db, "", T, T + 10_000) === null);
@@ -66,17 +112,69 @@ console.log("\nReader over a fixture sqlite db:");
   ok("spawner failure = null", ocTurnUsage(db, SID, T, T + 10_000, () => { throw new Error("boom"); }) === null);
   ok("sqlite error = null", ocTurnUsage(db, SID, T, T + 10_000, () => ({ status: 1, stderr: "no such table" })) === null);
   ok("error object = null", ocTurnUsage(db, SID, T, T + 10_000, () => ({ error: new Error("spawn"), status: null })) === null);
+  if (DatabaseSync) ok("empty schema (node engine) = null", ocTurnUsage(join(tmpdb().dir, "bare.db"), SID, T, T + 10_000) === null);
 }
 
-console.log("\nReal-spawn smoke over the fixture (the ocSid mechanics, unmocked):");
+console.log("\nReal-reader smoke (the ocSid mechanics, unmocked):");
 {
   const { db } = tmpdb();
   const SID = "ses_real01", T = 1_700_000_500_000;
   makeDb(db, [{ sid: SID, t: T + 100, data: tokens(5, 6, 7, 8) }]);
   const u = ocTurnUsage(db, SID, T, T + 1000);
-  ok("real sqlite3 CLI path sums correctly",
+  ok("default reader path sums correctly",
     JSON.stringify(u) === JSON.stringify({ input: 5, output: 6, cacheRead: 7, cacheWrite: 8 }), JSON.stringify(u));
+  if (HAS_SQLITE3) {
+    const c = ocTurnUsage(db, SID, T, T + 1000, cliRun);
+    ok("CLI fallback path sums correctly",
+      JSON.stringify(c) === JSON.stringify({ input: 5, output: 6, cacheRead: 7, cacheWrite: 8 }), JSON.stringify(c));
+  }
   ok("fixture file was actually created", existsSync(db));
+}
+
+console.log("\nocSessionId (the resume pin, by worktree directory):");
+{
+  const { dir, db } = tmpdb();
+  const WT = join(dir, "wt");
+  mkdirSync(WT, { recursive: true });
+  makeDb(db, [], [
+    { id: "ses_older0000", directory: WT, created: 1000, updated: 2000 },
+    { id: "ses_newer0000", directory: WT, created: 3000, updated: 9000 },
+    { id: "ses_otherdir0", directory: join(dir, "elsewhere"), created: 3000, updated: 9999 },
+  ]);
+  ok("newest session row for the worktree wins", ocSessionId(db, [WT]) === "ses_newer0000");
+  ok("a second spelling (realpath) matches too", ocSessionId(db, [join(dir, "unrelated"), WT]) === "ses_newer0000");
+  ok("unknown directory = empty, fail-open", ocSessionId(db, [join(dir, "never-was")]) === "");
+  ok("no spellings = empty", ocSessionId(db, []) === "" && ocSessionId(db, null) === "");
+  ok("missing db = empty", ocSessionId(join(dir, "gone.db"), [WT]) === "");
+  makeDb(join(dir, "corrupt.db"), [], [{ id: "not-a-ses-id", directory: WT, created: 1, updated: 2 }]);
+  ok("non-session id shape rejected", ocSessionId(join(dir, "corrupt.db"), [WT]) === "");
+  makeDb(join(dir, "quote.db"), [], [{ id: "ses_quoted000", directory: `${WT}'s "twin"`, created: 1, updated: 5 }]);
+  ok("quoted directory spelling is escaped", ocSessionId(join(dir, "quote.db"), [`${WT}'s "twin"`]) === "ses_quoted000");
+}
+
+console.log("\nkimi turn usage over the REAL wire excerpt fixture:");
+{
+  // Real excerpt of kimi-9's session_2c1af00c (one full trantor turn): 88 usage.record events,
+  // kimi-code/k3.1-pro. Copied into the real sessions layout <root>/<wd>/<sid>/agents/main.
+  const KIMI_SID = "session_2c1af00c-b9b4-4f5a-bd45-d56549a8044f";
+  const root = mkdtempSync(join(tmpdir(), `tt-usage-kimi-${n++}-`));
+  const wireDir = join(root, "wd_kimi-9_7d665ed6105f", KIMI_SID, "agents", "main");
+  mkdirSync(wireDir, { recursive: true });
+  cpSync(new URL("../fixtures/turn-usage/kimi-wire.jsonl", import.meta.url), join(wireDir, "wire.jsonl"));
+  const SINCE = 1796327020842, UNTIL = 1796328281517;   // metadata.created_at .. turn_recorded.time
+  const u = kimiTurnUsage(root, KIMI_SID, SINCE, UNTIL);
+  ok("sums the turn's 88 real per-step records (millions, matching the provider)",
+    JSON.stringify(u) === JSON.stringify({ input: 179684, output: 44265, cacheRead: 11470436, cacheWrite: 0 }), JSON.stringify(u));
+  ok("window bounds are inclusive", kimiTurnUsage(root, KIMI_SID, 1796327035046, 1796327044943).output === 778);
+  ok("after the turn = null (unknown, never 0)", kimiTurnUsage(root, KIMI_SID, UNTIL + 1, UNTIL + 60_000) === null);
+  ok("unknown sid = null", kimiTurnUsage(root, "session_gone", SINCE, UNTIL) === null);
+  ok("empty sid = null", kimiTurnUsage(root, "", SINCE, UNTIL) === null);
+  ok("non-finite window = null", kimiTurnUsage(root, KIMI_SID, NaN, UNTIL) === null);
+  ok("inverted window = null", kimiTurnUsage(root, KIMI_SID, UNTIL, SINCE) === null);
+  ok("missing sessions root = null", kimiTurnUsage(join(root, "nope"), KIMI_SID, SINCE, UNTIL) === null);
+  const cap = kimiStepInput(root, KIMI_SID, SINCE);
+  ok("the cap still reads the LAST record", JSON.stringify(cap) === JSON.stringify({ input: 467, output: 261, cacheRead: 191938, cacheWrite: 0 }), JSON.stringify(cap));
+  ok("the model reads the real provider id", kimiTurnModel(root, KIMI_SID, SINCE) === "kimi-code/k3.1-pro");
 }
 
 console.log("\ndsh event parser and log sum:");
