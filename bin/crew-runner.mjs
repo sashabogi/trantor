@@ -35,7 +35,7 @@ import {
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
-import { ocTurnUsage, dshTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
+import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
@@ -150,11 +150,7 @@ function ocSid(dir) {
     // realpath of the /var/... path the runner holds — query both spellings.
     const dirs = [dir];
     try { const real = realpathSync(dir); if (real !== dir) dirs.push(real); } catch {}
-    const list = dirs.map((d) => `'${d.replaceAll("'", "''")}'`).join(", ");
-    const q = `SELECT id FROM session WHERE directory IN (${list}) ORDER BY time_updated DESC LIMIT 1;`;
-    const r = spawnSync("sqlite3", ["-readonly", OC_DB, q], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
-    const id = String(r.stdout || "").trim();
-    return /^ses_[A-Za-z0-9]+$/.test(id) ? id : "";
+    return ocSessionId(OC_DB, dirs);
   } catch { return ""; }
 }
 // RUNNER_SESSION override: an orchestrator seat (bin/orchestrate.mjs) runs the same CLI as a crew
@@ -1259,10 +1255,12 @@ exit $turn_exit`;
     // actually carried counts.
     if (c) tokens = c.input + c.output + c.cache_read + c.cache_creation;
   }  // #8234: the CLIs that print no usage on stdout keep the counts in their own session records —
-  // opencode's db, the session resolved for this turn exactly like the `-s` resume id. Sum this
-  // turn's window there; null (unknown) leaves the stdout paths above standing — never 0 ("free").
+  // opencode's db, kimi's wire, the dsh session log. Sum this turn's window there; null (unknown)
+  // leaves the stdout paths above standing — never 0 ("free"). #14663: the sqlite reads go through
+  // node's built-in SQLite (netcup has no sqlite3 binary), else every glm/openrouter turn read ~0.
   const usage = cli.pinned && sid ? ocTurnUsage(OC_DB, sid, t0, Date.now())
     : AGENT === "dsh" ? dshTurnUsage(join(homedir(), ".dsh", "sessions"), TURN_DIR, t0, Date.now())
+    : DRIVER === "kimi" ? kimiTurnUsage(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now())
     : null;
   if (usage) tokens = usageTotal(usage);
   // #11559: every token this turn spent rides the card it served. A card-0 turn (kickoff, pulse,
