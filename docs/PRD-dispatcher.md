@@ -179,9 +179,54 @@ Slices 1 to 5 run at once on five seats, each a small card with its own drill.
 - Every seat failure on the board names its cause.
 - The canary catches a broken long-standing feature before the operator does.
 
-## Questions for the operator
+## Operator decisions (2026-12-03)
 
-1. Budget policy: how much of each weekly subscription should stay in reserve at the reset
-   (for example, keep 10% of Claude for your own sessions)?
-2. Spend ceilings for the prepaid APIs (OpenRouter, DeepSeek) per day or per batch?
-3. Any provider or model you never want used for this repo?
+### Pacing is global, across every project
+
+The operator runs several projects at once, and usage is shared. So the ledger and the pacing are
+fleet-wide, not per project. The status bar at the bottom of the app already shows live usage; the
+Dispatcher reads the same data.
+
+- Orchestrators of different projects share the ledger and can see each other's planned spend.
+- The Advisor watches every live project, estimates the usage of what each one is building, and
+  forecasts each budget against its reset.
+- When the forecast says a budget runs out before its reset, the app raises a notification: adjust
+  what we're building, or slow the pace, and here is which project is spending what.
+- The orchestrator budget is protected first, whatever harness the orchestrator is (Claude, Codex,
+  DeepSeek). Running a crew provider dry (Kimi, GLM, Qwen) is fine; the app says so and names its
+  reset time.
+
+### Project priority: drag the open projects
+
+- The Open projects list in the sidebar becomes user-ordered by drag, replacing last-used order.
+  Top is most important.
+- Resources go by priority: when budgets are tight, the top project keeps its seats and pace and
+  lower projects slow or pause first.
+- A project may carry an optional deadline, which raises its weight as the date nears.
+- When pacing needs a decision, the notification asks the operator to confirm or reorder the
+  priority instead of guessing. This works the same for any person running Trantor.
+
+### Prepaid APIs: a daily limit, starting conservative
+
+Data on 2026-12-03: DeepSeek $13.26 left, OpenRouter $17.25 left. Scrooge one-shot spend was $0.50
+over 30 days (max $0.13/day). Crew-seat API spend is not recorded anywhere yet, which slice 2 fixes.
+
+- Starting limits: DeepSeek $2/day (about 10M tokens on deepseek-v4-flash) and OpenRouter $3/day,
+  about a week of runway each at full use.
+- Alert at 80% of a daily limit, and when a balance drops under $5, with a top-up prompt.
+- The limits live in config, and the Dispatcher proposes new ones weekly from real spend.
+
+### No exclusions, but fitness can propose one
+
+Every provider and model is in the pool. When the fitness table shows a provider or model keeps
+failing, bouncing or ignoring instructions (bounce rate, hollow dones, repeated fixes), the
+Dispatcher lowers its weight and raises it to the operator as a proposed exclusion with the evidence.
+It never excludes on its own.
+
+### Slices added
+
+| # | Slice | Depends on | Parallel |
+|---|---|---|---|
+| 11 | Fleet-wide pacing forecast and the "adjust pace" notification in the app | 2, 3 | after |
+| 12 | Drag-ordered Open projects with optional deadlines; priority feeds the Dispatcher | none | yes |
+| 13 | Prepaid daily limits with 80% and low-balance alerts; crew-seat API spend recorded | 2 | after |
