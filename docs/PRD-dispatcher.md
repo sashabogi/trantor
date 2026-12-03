@@ -58,8 +58,10 @@ A hub view `GET /capacity` (and `trantor capacity`) that merges, per provider an
 
 - **Models, live.** Every provider lists its models from its own source at seat start and daily:
   opencode providers via `opencode models`; Codex, Kimi, Claude and Gemini via their CLIs or APIs
-  (researching the exact source for each is the first card). A model id that is not in the live
-  list is refused or flagged, never used blindly.
+  (researching the exact source for each is the first card). Each model carries one state
+  (Revision 1, R4): `callable`, `entitled`, `listed` or `unknown`. Only `callable` models are
+  dispatched without asking; an `unknown` model that a CLI default runs stays usable and is labelled
+  unknown, never treated as missing.
 - **Budget.** Remaining quota and reset time per window (Claude 5h and 7d with the Wednesday 18:00
   reset, Codex 5h and 7d, Kimi, Z.ai, Qwen), prepaid balances, and a burn rate from telemetry so
   the ledger can say "at this pace Codex runs out before its reset" or "Claude has 90% left and
@@ -69,7 +71,8 @@ A hub view `GET /capacity` (and `trantor capacity`) that merges, per provider an
 
 ### 2. Learned model fitness
 
-Aggregate telemetry by (provider, model, effort, harness, task kind, difficulty): success rate,
+Aggregate attempt records (Revision 1, R5) by (provider, model, effort, harness, task kind,
+difficulty, machine): success rate,
 bounce rate, median duration, tokens per card. Record the real model behind CLI-default seats. The
 fitness table replaces the hard-coded seat preference (`CREW_PREF`), the token forecast and the JS
 capability floors. The 2026-06 capability snapshot and price list become a prior that live outcomes
@@ -101,7 +104,8 @@ fitness table measures whether a host is actually faster.
   (Kimi first).
 - A seat that is alive but has taken no turn while work waits for it is a fault (the duty seat).
 - Launchers resolve a stable node, and `trantor doctor` checks every background agent (card #14646).
-- A seat that fails twice on the same contract is swapped automatically to the next-best pick.
+- A seat whose attempt fails twice on the same card for a non-infrastructure reason is swapped to
+  the planner's next-ranked eligible pick, through the executor's safe handoff (Revision 1, R1).
 
 ### 6. The project does not forget features
 
@@ -154,7 +158,160 @@ The roster, seat preference per difficulty, token forecasts, capability floors, 
 proxy, mode thresholds, plan tiers, the glm default provider, the native-CLI list with no discovery,
 and the 8-model static catalog. Reset times are already read live and stay that way.
 
-## Slices (parallel where marked)
+## Revision 1 (2026-12-03): architecture, contracts and the review's gaps
+
+The crew review (card #14650) returned 5 of 5 REVISE. This section answers it and wins over any
+earlier section it contradicts.
+
+### R0. Architecture: three separate parts (codex-8's proposal, adopted)
+
+1. **Collectors** only observe. Discovery, balances, burn, machine health, seat state and attempt
+   outcomes each write timestamped observations. A missing or stale observation stays null with an
+   age; unknown is never zero and never unlimited.
+2. **The planner** is a pure, versioned function: `plan(snapshot, cards, policy) -> decisions`. It
+   reads one pinned capacity snapshot and the policy version, holds no state, and explains every
+   decision (eligible candidates, why the pick won, what was excluded and why). The same snapshot,
+   cards and policy version always give the same plan, which is what "any orchestrator gets the
+   same plan" means (§8).
+3. **The executor** admits and runs decisions. It takes budget leases, launches the attempt on the
+   chosen harness and machine, observes it, reconciles actual spend, and releases the lease.
+
+The UI, the CLI (`trantor capacity`, `trantor advise`, `trantor dispatch`, all with `--json`) and the
+MCP tools call the same hub service; none of them carries its own routing logic. `bin/advise.mjs`'s
+JS copy of the weighing (`scroogeModelFor`) goes away once the planner replaces it.
+
+### R1. The dispatch lifecycle (gap 1)
+
+- A dispatch request carries an idempotency key; repeating it returns the same attempt, never a second.
+- One active attempt per card. A new attempt needs the old one ended (done, failed, cancelled,
+  expired).
+- **Budget leases.** Before launch the executor reserves an estimated spend against each budget
+  window the attempt draws on (for example Claude 5h and 7d). Reservation is atomic in the hub
+  store, so two projects cannot both take the last of a window. A lease expires if the attempt never
+  reports, and actual spend replaces the estimate when the attempt ends.
+- **Lost acknowledgement.** If a launch succeeds but its acknowledgement is lost, the next request
+  with the same key finds the running attempt by its key instead of launching again.
+- **Safe swap.** A swap first fences the old seat (it is told to stop and its writes to the card are
+  refused), saves its unharvested commits to a `harvest/<card>` ref (the mechanism seats already
+  use), then starts the new attempt from the latest commit. External effects are never replayed.
+- **Retry budget.** At most two swaps per card, with backoff. After that, or when no candidate is
+  eligible, the executor stops and reports `no feasible assignment` with the reasons.
+- **Operator controls.** A kill switch per project and fleet-wide, a manual override of any decision,
+  and an audit log of every decision, lease and policy change.
+
+### R2. Formulas, thresholds and taxonomy (gap 2)
+
+- **Eligibility first (hard filters).** Callable model; harness supports the task; the machine has the
+  needed tools and credentials; the capability floor for the difficulty; the provider is not
+  circuit-broken (R4); the lease can be granted inside the reserve (R2, reserves).
+- **Ranking second.** Among eligible candidates, minimize expected time to an accepted result
+  (accepted = the card's drill passed), with marginal cost as a tie-breaker and a constraint, not a
+  term to maximize:
+  - expected time = median attempt duration / success probability, from fitness (R5);
+  - marginal cost for prepaid APIs = estimated tokens × price; for subscriptions = the share of the
+    remaining window the attempt would use, so a window about to reset with plenty left is cheap and
+    a nearly empty one is expensive. Spending expiring quota never outranks useful verified work.
+- **Reserves.** Each subscription window keeps an orchestrator reserve: by default 15% of the window
+  for whichever harness is the active orchestrator, configurable per account. Crew-only providers
+  (Kimi, GLM, Qwen) have no reserve; running them dry is allowed and reported with the reset time.
+- **Priority and deadlines.** Ready cards are scheduled by project priority (the sidebar order: top
+  weight 1.0, then 0.7, 0.5, 0.35, …), raised by a deadline as it nears (weight doubles in the last
+  48 hours), with aging so lower-priority work still advances (each hour waiting adds 5% weight).
+- **Task kinds.** A fixed starting taxonomy the orchestrator assigns when it writes a card: `ui`,
+  `frontend-logic`, `backend`, `hub`, `cli`, `rust-native`, `test-fix`, `research`, `review`,
+  `docs`. Unknown kinds fall back to difficulty-only fitness.
+- **Definitions.** Bounce: the card moved from testing back to doing by someone other than its seat.
+  Hollow done: a seat reports done but the orchestrator's drill fails or the diff is empty.
+  Fails twice: two attempts on the same card ended `failed` for non-infrastructure reasons.
+
+### R3. Security and privacy (gap 3)
+
+- `/capacity`, `/advise` and `/dispatch` require signed requests and reuse the hub's existing scopes
+  and project-link rules. A project sees fleet-wide budget aggregates (window %, reset, burn), never
+  another project's card contents.
+- Fleet-wide planning never grants cross-project mutation: a dispatch can only touch projects the
+  caller is scoped to.
+- Stderr tails and decision logs are scrubbed by `lib/redact.mjs` before they are stored, and kept
+  30 days (attempt records 180 days).
+
+### R4. Discovery states and fallback (gap 4)
+
+- Model states: `callable` (proved by a successful call or a seat turn in the last 24 hours),
+  `entitled` (the account's plan includes it), `listed` (the provider lists it), `unknown` (no source).
+- Discovery refreshes at seat start and daily; a result older than 48 hours is stale and the planner
+  treats its models as `listed`.
+- A provider whose discovery times out keeps its last good result, marked stale.
+- **Circuit breakers** are separate from quality. A 401, 403, 429 or outage opens a breaker on that
+  provider or model with backoff and the provider's retry-after; the breaker closes on the next good
+  call. Breakers never become quality scores, and quality exclusions need the operator.
+
+### R5. Fitness you can trust (gap 5)
+
+- Fitness is built from attempt records (attempt id, card, seat, provider, model actually run,
+  effort, harness, machine, start and end, commit, outcome, infrastructure flag), so a swap credits
+  the attempt that did the work, never the card's final assignee.
+- Infrastructure failures (auth, quota walls, crashes of the runner or machine) are excluded from
+  quality and counted only toward circuit breakers.
+- **Cold start and sparse data.** Each cell needs 5 attempts in the last 30 days before it is used
+  alone; below that it is pooled with its parent (drop machine, then task kind, then effort) and
+  finally with the capability prior. Estimates carry their sample count.
+- **Exploration.** Up to 10% of eligible low-risk cards (easy or medium) may go to a candidate with
+  little data, so an early winner does not monopolize the evidence.
+
+### R6. Degraded modes (gap 6)
+
+- Hub down: the CLI and MCP fall back to local balances and the last cached plan, mark the output
+  local-only, and the executor does not take new leases.
+- Discovery down: the last good result, marked stale (R4).
+- Planner error: the orchestrator falls back to today's advisor behavior and says so.
+- Targets: `/capacity` answers in under 1 second from cache; a plan for 20 cards in under 3 seconds.
+
+### R7. Migration and rollback (gap 7)
+
+- **Shadow mode first.** The planner runs beside today's advisor for at least one week of real
+  batches; both decisions are logged and compared, and the operator sees the differences.
+- The planner becomes the routing authority only after the shadow comparison, behind a per-project
+  flag that can turn it off.
+- **Scrooge (scope cut, 3 reviewers).** Scrooge's one-shot executor stays as it is behind the
+  planner's harness interface; `scrooge` and `relay_scrooge` keep working; its ledger keeps writing.
+  Retiring the Python engine is deferred until slices 1 to 3 have replaced its frozen inputs and
+  parity fixtures pass.
+- Hard-coded values (CREW_PREF, forecasts, floors, roster) move to policy config first, with today's
+  values as defaults, before the fitness table overrides them.
+
+### R8. Acceptance and baselines (gap 8)
+
+- **Baseline (2026-12-01 to 12-03, from the runner logs):** glm-5 card turns 631 to 1006 s, codex-8 125
+  to 608 s; 2 seats busy per batch; Kimi 24 of 36 turns unexplained `api-error`; Codex 99% and Kimi
+  100% of the week unused.
+- **Targets:** median time per card down 40%; seats busy per batch matching the plan; every failed
+  attempt names its cause; each subscription window at least 60% used before its reset when work was
+  queued; no budget overrun from concurrent projects.
+- **Drills (from codex-8's list):** duplicate dispatch with the same key; two projects claiming the
+  last of a window at once; 5h exhausted while 7d remains; a stale balance; a provider denial
+  (403/429); a crash during a swap; permission separation between projects; the same snapshot giving
+  the same plan through the CLI and MCP; Codex as the orchestrator running a batch.
+
+## Slices (Revision 1)
+
+| # | Slice | Depends on | Parallel |
+|---|---|---|---|
+| 1 | Live model discovery with states and breakers (R4) | none | yes, building (#14652) |
+| 2 | `/capacity` collectors and view: budgets, burn, machines, seats (R0, R3, R6) | none | yes, building (#14653) |
+| 3 | Attempt records, the real model per turn, read-only fitness (R5) | none | yes, building (#14654) |
+| 4 | No silent failures: unknown-error stderr (redacted), alive-but-turnless, Kimi's real error | none | yes |
+| 5 | Feature registry and daily canary (§6) | none | yes, building (#14655) |
+| 6 | The planner, pure and versioned, in shadow mode beside the advisor (R0, R2, R7) | 1, 2, 3 | after |
+| 7 | The executor: leases, idempotent dispatch, safe swap, retry budget, kill switch (R1) | 2, 6 | after |
+| 8 | Orchestrator preflight and the dispatch rule, all surfaces calling the hub (R0, §8) | 6 | after |
+| 9 | Placement across Mac and netcup inside the planner (machine in fitness, R5) | 2, 3, 6 | after |
+| 10 | Drag-ordered Open projects with deadlines (feeds R2) | none | yes |
+| 11 | Prepaid daily limits as leases, alerts, crew-seat API spend recorded | 2, 7 | after |
+| 12 | Fleet pacing forecast and the adjust-pace notification | 2, 3, 6, 10 | after |
+| 13 | Harness adapters (discover, capabilities, launch, observe, cancel, hand off) and the Codex-as-orchestrator drill | 7, 8 | after |
+| 14 | Python Scrooge retirement, after parity fixtures (R7) | 1, 2, 3, 6 | deferred |
+
+## Slices (original, superseded by Revision 1)
 
 | # | Slice | Depends on | Parallel |
 |---|---|---|---|
@@ -223,7 +380,7 @@ failing, bouncing or ignoring instructions (bounce rate, hollow dones, repeated 
 Dispatcher lowers its weight and raises it to the operator as a proposed exclusion with the evidence.
 It never excludes on its own.
 
-### Slices added
+### Slices added (superseded: see Slices (Revision 1), where these are slices 10 to 12)
 
 | # | Slice | Depends on | Parallel |
 |---|---|---|---|
