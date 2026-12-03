@@ -45,6 +45,9 @@ pub trait Backend: Send + Sync {
     fn app_window(&self, _window: &str, _project: &str, _action: &str) -> BrowserResult<Value> {
         Err(BrowserError::new("unsupported", "app window control is only available on macOS"))
     }
+    fn app_window_size(&self, _window: &str, _project: &str, _size: Option<(u32, u32)>) -> BrowserResult<Value> {
+        Err(BrowserError::new("unsupported", "app window control is only available on macOS"))
+    }
     /// #14584: tells the shell to show a screen (and project) through the app event the front
     /// end already uses for navigation.
     fn app_navigate(&self, _screen: &str, _project: &str) -> BrowserResult<()> {

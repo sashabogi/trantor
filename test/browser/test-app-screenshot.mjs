@@ -111,6 +111,30 @@ try {
     await cli(["--window", "popout", "--project", "other"]);
     assert.equal(requests.at(-1).project, "other");
   });
+  await test("window size parses dimensions and restore and rejects malformed sizes", async () => {
+    assert.deepEqual(parseWindowArgs(["size", "1100x800"]), { action: "size", size: "1100x800" });
+    assert.deepEqual(parseWindowArgs(["size", "restore", "--window", "popout", "--project", "rail"]),
+      { action: "size", size: "restore", window: "popout", project: "rail" });
+    for (const size of ["", "0x800", "1100x0", "-1x800", "1.5x800", "1100X800", "01x800", "4294967296x800", "1x2x3"]) {
+      assert.throws(() => parseWindowArgs(["size", size]), /size must/);
+      await assert.rejects(appWindow({ action: "size", size, busDir: bus }), /size must/);
+    }
+    assert.throws(() => parseWindowArgs(["size"]), /size must/);
+    assert.throws(() => parseWindowArgs(["focus", "1100x800"]), /only valid/);
+  });
+  await test("CLI window size and restore round-trip over the app socket", async () => {
+    response = { window: "main", action: "size", width: 1100, height: 800 };
+    assert.equal((await appCli(["window", "size", "1100x800"])).stdout.trim(), "the main window size is 1100x800");
+    assert.equal(requests.at(-1).op, "app_window");
+    assert.equal(requests.at(-1).size, "1100x800");
+    response = { window: "popout", action: "size", width: 1440, height: 900 };
+    assert.equal((await appCli(["window", "size", "restore", "--window", "popout"])).stdout.trim(), "the popout window size is 1440x900");
+    assert.equal(requests.at(-1).size, "restore");
+    assert.equal(requests.at(-1).project, "rail");
+    response = { ok: false, error: "no_saved_frame", message: "this window has no saved frame to restore" };
+    await assert.rejects(appCli(["window", "size", "restore"]), error => error.stderr.includes("no saved frame"));
+    response = { path, window: "main" };
+  });
   await test("window-not-open propagates through CLI and MCP wrapper", async () => {
     response = { ok: false, error: "window_not_open", message: "popout window is not open for project rail" };
     await assert.rejects(cli(["--window", "popout"]), error => error.code === 1 && error.stderr.includes("project rail"));
@@ -201,6 +225,13 @@ try {
     await peer.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, "mcp.mjs")], cwd: root, env, stderr: "pipe" }));
     const names = (await peer.listTools()).tools.map(tool => tool.name);
     for (const tool of ["app_window", "app_navigate", "app_click", "app_read"]) assert.ok(names.includes(tool), tool);
+    response = { window: "main", width: 1100, height: 800 };
+    const sized = await peer.callTool({ name: "app_window", arguments: { action: "size", size: "1100x800" } });
+    assert.equal(sized.isError, undefined);
+    assert.equal(JSON.parse(sized.content[0].text).width, 1100);
+    assert.equal(requests.at(-1).size, "1100x800");
+    await peer.callTool({ name: "app_window", arguments: { action: "size", size: "restore" } });
+    assert.equal(requests.at(-1).size, "restore");
     response = { screen: "code", project: "trantor" };
     const nav = await peer.callTool({ name: "app_navigate", arguments: { screen: "code", project: "trantor" } });
     assert.equal(nav.isError, undefined);

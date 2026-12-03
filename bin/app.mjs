@@ -40,8 +40,10 @@ if (["window", "navigate", "click", "read", "type", "key"].includes(cmd)) {
 
 async function appControl(verb, argv) {
   if (verb === "window") {
-    const { action, window, project } = parseWindowArgs(argv);
-    const result = await appWindow({ action, window, project });
+    const options = parseWindowArgs(argv);
+    const { action, window } = options;
+    const result = await appWindow(options);
+    if (action === "size") return `the ${result.window ?? window ?? "main"} window size is ${result.width}x${result.height}`;
     if (action === "focus") return `focused the ${result.window ?? window ?? "main"} window`;
     return `the ${result.window ?? window ?? "main"} window is ${result.fullscreen ? "" : "not "}fullscreen`;
   }
@@ -76,7 +78,7 @@ if (!["status", "install", "update"].includes(cmd)) {
     "  install   download the latest release DMG and install to /Applications",
     "  update    same as install, then relaunch the app from a clean env",
     "  screenshot [--window main|popout] [--project name] [--out file.png]",
-    "  window <fullscreen|unfullscreen|focus> [--window main|popout] [--project name]",
+    "  window <fullscreen|unfullscreen|focus|size WxH|size restore> [--window main|popout] [--project name]",
     "  navigate <screen> [--project name]",
     "  click <name> [--selector css] [--window main|popout] [--project name]",
     "  type <text> [--selector css] [--window main|popout] [--project name]",

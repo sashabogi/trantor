@@ -116,6 +116,13 @@ impl Backend for Fake {
         }
         Ok(json!({ "window": window, "action": action, "fullscreen": action == "fullscreen" }))
     }
+    fn app_window_size(&self, window: &str, project: &str, size: Option<(u32, u32)>) -> BrowserResult<Value> {
+        self.log(format!("app_window_size {window} {project} {size:?}"));
+        if window == "popout" && project != "p" {
+            return Err(BrowserError::new("window_not_open", "popout is not open"));
+        }
+        Ok(json!({ "window": window, "size": size }))
+    }
     fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
         self.log(format!("app_navigate {screen} {project}"));
         Ok(())

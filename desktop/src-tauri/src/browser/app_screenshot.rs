@@ -76,9 +76,25 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
         "app_window" => {
             let (window, project) = window_of(req)?;
             let action = req.get("action").and_then(Value::as_str)
-                .filter(|a| matches!(*a, "fullscreen" | "unfullscreen" | "focus"))
-                .ok_or_else(|| BrowserError::new("bad_request", "action must be fullscreen, unfullscreen or focus"))?
+                .filter(|a| matches!(*a, "fullscreen" | "unfullscreen" | "focus" | "size"))
+                .ok_or_else(|| BrowserError::new("bad_request", "action must be fullscreen, unfullscreen, focus or size"))?
                 .to_string();
+            if action == "size" {
+                let raw = req.get("size").and_then(Value::as_str).unwrap_or("");
+                let size = if raw == "restore" { None } else {
+                    let invalid = || BrowserError::new("bad_request", "size must be positive integer WxH logical pixels or restore");
+                    let (w, h) = raw.split_once('x').ok_or_else(invalid)?;
+                    let dimension = |s: &str| -> BrowserResult<u32> {
+                        if s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) { return Err(invalid()); }
+                        s.parse::<u32>().ok().filter(|n| *n > 0).ok_or_else(invalid)
+                    };
+                    Some((dimension(w)?, dimension(h)?))
+                };
+                return backend.app_window_size(&window, &project, size);
+            }
+            if req.get("size").is_some() {
+                return Err(BrowserError::new("bad_request", "size is only valid with the size action"));
+            }
             backend.app_window(&window, &project, &action)
         }
         "app_navigate" => {

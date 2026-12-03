@@ -191,11 +191,12 @@ pub struct MacBackend {
     uas: Arc<Mutex<HashMap<String, String>>>,
     projects: Projects,
     polling: AtomicBool,
+    saved_frames: Mutex<HashMap<String, (LogicalSize<f64>, LogicalPosition<f64>)>>,
 }
 
 impl MacBackend {
     pub fn new(app: AppHandle<Wry>) -> Self {
-        MacBackend { app, sink: Arc::new(Mutex::new(None)), pending: Default::default(), uas: Default::default(), projects: Arc::new(Mutex::new(HashMap::new())), polling: AtomicBool::new(false) }
+        MacBackend { app, saved_frames: Default::default(), sink: Arc::new(Mutex::new(None)), pending: Default::default(), uas: Default::default(), projects: Arc::new(Mutex::new(HashMap::new())), polling: AtomicBool::new(false) }
     }
 
     fn webview(&self, project: &str, page: &str) -> BrowserResult<Webview<Wry>> {
@@ -614,6 +615,35 @@ impl Backend for MacBackend {
             .map_err(|_| BrowserError::new("timeout", "the window did not answer in time"))?
             .map_err(|e| BrowserError::new("window_failed", e))?;
         Ok(json!({ "window": window, "action": action, "fullscreen": full }))
+    }
+
+    fn app_window_size(&self, window: &str, project: &str, size: Option<(u32, u32)>) -> BrowserResult<Value> {
+        let win = if window == "main" {
+            self.app.get_window("main")
+        } else {
+            lock(&self.projects).get(project).and_then(|p| p.popout.clone())
+        }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
+        let mut frames = lock(&self.saved_frames);
+        let label = win.label().to_string();
+        let scale = win.scale_factor().map_err(tauri_err)?;
+        let target = if let Some((width, height)) = size {
+            if !frames.contains_key(&label) {
+                frames.insert(label.clone(), (
+                    win.inner_size().map_err(tauri_err)?.to_logical::<f64>(scale),
+                    win.outer_position().map_err(tauri_err)?.to_logical::<f64>(scale),
+                ));
+            }
+            LogicalSize::new(width as f64, height as f64)
+        } else {
+            frames.get(&label).ok_or_else(|| BrowserError::new("no_saved_frame", "this window has no saved frame to restore"))?.0
+        };
+        win.set_size(target).map_err(tauri_err)?;
+        if size.is_none() {
+            let position = frames.get(&label).unwrap().1;
+            win.set_position(position).map_err(tauri_err)?;
+            frames.remove(&label);
+        }
+        Ok(json!({ "window": window, "action": "size", "width": target.width, "height": target.height }))
     }
 
     fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {

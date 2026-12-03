@@ -159,8 +159,8 @@ server.tool("app_screenshot", "Capture the desktop app's main window or a projec
   { window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
   args => appScreenshotTool(args));
 // #14584: agents drive the Trantor app's own UI over the app socket, no macOS permissions.
-server.tool("app_window", "Fullscreen, unfullscreen or focus the Trantor app's own window (main, or a project's pop-out).",
-  { action: z.enum(["fullscreen", "unfullscreen", "focus"]), window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
+server.tool("app_window", "Resize (size: WxH in logical pixels, or restore the saved frame), fullscreen, unfullscreen or focus the Trantor app's own window (main, or a project's pop-out).",
+  { action: z.enum(["fullscreen", "unfullscreen", "focus", "size"]), size: z.string().optional(), window: z.enum(["main", "popout"]).optional(), project: z.string().min(1).optional() },
   args => appControlTool(() => appWindow(args)));
 server.tool("app_navigate", "Navigate the Trantor app to a screen (dashboard, inbox, code, board, settings, ...) and optionally switch the active project.",
   { screen: z.string().min(1).optional(), project: z.string().min(1).optional(), lens: z.string().min(1).optional() },

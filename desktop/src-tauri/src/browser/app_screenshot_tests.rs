@@ -250,3 +250,25 @@ fn app_screenshot_reports_webviews_left_out_of_a_partial_picture() {
     assert_eq!(std::fs::read(partial["path"].as_str().unwrap()).unwrap(), vec![0x89, b'P', b'N', b'G']);
     std::fs::remove_dir_all(r.bus).unwrap();
 }
+
+
+#[test]
+fn app_window_size_validates_dimensions_and_routes_restore() {
+    let r = screenshot_rig();
+    for size in [json!(""), json!("0x800"), json!("1100x0"), json!("-1x800"), json!("1.5x800"),
+        json!("1100X800"), json!("01x800"), json!("4294967296x800"), json!("1x2x3"), json!(42), Value::Null] {
+        let result = r.core.handle_request(&req("app_window", json!({"action": "size", "size": size})));
+        assert_eq!(result["error"], "bad_request", "{size}");
+    }
+    assert!(r.fake.last("app_window_size").is_none());
+    let result = r.core.handle_request(&req("app_window", json!({"action": "size", "size": "1100x800"})));
+    assert_eq!(result["size"], json!([1100, 800]));
+    assert_eq!(r.fake.last("app_window_size").as_deref(), Some("app_window_size main  Some((1100, 800))"));
+    let result = r.core.handle_request(&req("app_window", json!({"action": "size", "size": "restore", "window": "popout"})));
+    assert_eq!(result["window"], "popout");
+    assert_eq!(r.fake.last("app_window_size").as_deref(), Some("app_window_size popout p None"));
+    let missing = r.core.handle_request(&req("app_window", json!({"action": "size", "size": "1100x800", "window": "popout", "project": "absent"})));
+    assert_eq!(missing["error"], "window_not_open");
+    let bad = r.core.handle_request(&req("app_window", json!({"action": "focus", "size": "1100x800"})));
+    assert_eq!(bad["error"], "bad_request");
+}
