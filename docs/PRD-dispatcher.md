@@ -313,8 +313,9 @@ One rule, applied in this order when the planner decides whether a model is elig
 
 ### R10. Lease expiry and safe fallback (3 reviewers)
 
-- A lease carries a heartbeat: the executor renews it while the attempt's seat reports (turns,
-  heartbeats). A lease with no renewal for 10 minutes expires.
+- A lease carries a heartbeat: the executor renews it from the seat runner's own presence
+  heartbeat (posted every 30 seconds while the runner lives, mid-turn included), not from turn ends,
+  so a long turn keeps its lease. A lease with no runner heartbeat for 10 minutes expires.
 - Expiry first fences: the attempt is marked expired, its seat is told to stop, and the hub refuses
   further card writes from that attempt id. Only then is the budget released and a new attempt
   allowed. An attempt that wakes up after expiry finds its writes refused and stops.
@@ -332,7 +333,7 @@ One rule, applied in this order when the planner decides whether a model is elig
   account, a DeepSeek-harness orchestrator to the DeepSeek prepaid balance. Each live orchestrator
   registers its account with the hub; the reserve is 15% of each window of that account. For a
   prepaid orchestrator account it is 15% of that account's daily limit (operator decisions), and
-  never less than $1.
+  never less than $0.25.
 - Several orchestrators on one account share one reserve, sized for all of them.
 - Admission: a lease is granted only if the account's remaining window minus the reserve minus
   outstanding leases covers the estimate. Otherwise the planner picks the next eligible account or
@@ -364,12 +365,19 @@ cards across at least 5 days:
 
 The operator approves the switch per project; a single flag turns it back off.
 
+### R15. Ready means dependencies accepted
+
+A card is ready for dispatch only when every card in its `deps` is accepted (its drill passed and it
+is done). Parallel groups are formed from ready cards only; a card whose dependency is merely in
+testing waits. A dependency that fails makes its dependents wait, never launch.
+
 ### R14. Ranking and priority math, made exact (1 reviewer each)
 
 - **Expiring quota.** Marginal cost of a subscription attempt = estimate / (remaining window − reserve
   − outstanding leases). It feeds only the cost tie-breaker. It cannot make an ineligible or lower
   expected-quality candidate win: candidates are first ordered by expected time to an accepted
-  result, and cost breaks ties only between candidates within 10% of each other.
+  result; every candidate whose expected time is at most 1.10 × the best candidate's expected time
+  is in the tie set, and the tie set's lowest marginal cost wins.
 - **Priority weight** of a ready card = base × deadline × aging, where base comes from the sidebar
   order (1.0, 0.7, 0.5, 0.35, then 0.25 for the rest), deadline is 2 inside the last 48 hours of a
   project deadline and 1 otherwise, and aging = 1 + 0.05 per hour waiting, capped at 2. The weight is
