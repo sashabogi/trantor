@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// #14653: trantor capacity — the live ledger on your terminal: provider budgets with every window
+// and reset, prepaid balances, the burn rate, machine load/memory/swap/disk/seats, and each seat's
+// last turn and real model. Read-only, straight from GET /capacity.
+
+// Degraded by design: when the hub is unreachable the CLI falls back to the LOCAL provider
+// balances (same sources `trantor balances` reads) and says it is local-only — machines, seats and
+// burn rate print unknown, never a guess.
+// Usage: trantor capacity [--json]
+import { signedGet, sessionContext, relayUrl } from "../hooks/lib/api.mjs";
+import { fetchBalances, fmtBalance } from "../lib/balances.mjs";
+import { loadProfile } from "./profile.mjs";
+import { resolveKeys } from "../lib/provider-keys.mjs";
+import { detectedCliBalanceRows } from "../lib/providers.mjs";
+import { fmtBytes, fmtAge, fmtCount, fmtReset } from "../lib/capacity.mjs";
+
+const args = process.argv.slice(2);
+const asJson = args.includes("--json");
+const { project } = sessionContext();
+const hub = relayUrl(project);
+
+const response = await signedGet(`/capacity?project=${encodeURIComponent(project)}`, { timeoutMs: 5000, project });
+
+if (!response.ok && response.status !== 0) {
+  console.error(`hub refused: ${response.json?.error || response.reason || `HTTP ${response.status}`}`);
+  process.exit(1);
+}
+
+if (!response.ok) {
+  // Hub down: local balances only (profile-scoped, exactly what `trantor balances` would fetch).
+  const profileProviders = loadProfile().providers || {};
+  const configured = Object.keys(profileProviders);
+  const env = resolveKeys(process.env);
+  const detected = await detectedCliBalanceRows({ env });
+  const profileScoped = await fetchBalances(env, { only: configured.filter((p) => p !== "claude" && p !== "codex") });
+  const balances = [...detected, ...profileScoped];
+  const reason = response.reason || "unreachable";
+  if (asJson) {
+    console.log(JSON.stringify({ degraded: "local-only", reason, hub, balances, budgets: null, burn: null, machines: null, seats: null }, null, 2));
+  } else {
+    console.log(`hub unreachable (${reason}) — LOCAL BALANCES ONLY; machines, seats and burn rate unknown.`);
+    console.log(`hub: ${hub}\n`);
+    if (!balances.length) console.log("no local balance rows (no keys in env / no quota profile on this machine)");
+    for (const b of balances) console.log("  " + fmtBalance(b));
+  }
+  process.exit(0);
+}
+
+const ledger = response.json || {};
+if (asJson) { console.log(JSON.stringify(ledger, null, 2)); process.exit(0); }
+
+const budgets = ledger.budgets || {};
+console.log(`TRANTOR CAPACITY — hub ${hub}${budgets.snapshotAgeMs != null ? ` · budgets ${fmtAge(budgets.snapshotAgeMs)} old` : ""}\n`);
+
+console.log("PROVIDER BUDGETS");
+const providers = budgets.providers || [];
+if (!providers.length) console.log("  unknown — no balance snapshot on the hub yet (run: trantor balances)");
+for (const p of providers) {
+  const machine = p.machine ? ` · ${p.machine}` : "";
+  const age = p.ageMs != null ? ` · ${fmtAge(p.ageMs)} old` : "";
+  const low = p.low ? "  🔴 REFILL SOON" : "";
+  if (!p.ok) { console.log(`  ${p.label}${machine}${age}: ⚠ ${p.error || "unread"}${low}`); continue; }
+  if (p.kind === "windows") {
+    const wins = (p.windows || []).map((w) => ` ${w.name} ${w.usedPct != null ? w.usedPct + "% used" : "unknown"}${w.resetsAt ? " · resets " + fmtReset(w.resetsAt) : ""}${w.locked ? " · LOCKED" : ""}`);
+    console.log(`  ${p.label}${machine}${age}:${wins.join("  ·") || " windows unknown"}${low}`);
+  } else if (p.kind === "quota") {
+    const reset = p.resetTime ? ` · resets ${fmtReset(p.resetTime)}` : "";
+    console.log(`  ${p.label}${p.plan ? " (" + p.plan + ")" : ""}${machine}${age}: ${p.remainingPct != null ? p.remainingPct + "% left" : p.detail || "quota unknown"}${reset}${low}`);
+  } else if (p.kind === "subscription") {
+    console.log(`  ${p.label}${machine}${age}: ${p.plan || "subscription"}${low}`);
+  } else {
+    const sym = p.currency === "CNY" ? "¥" : p.currency === "EUR" ? "€" : "$";
+    const left = p.remaining != null ? `${sym}${p.remaining.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${p.currency} left` : "no limit / unknown";
+    console.log(`  ${p.label}${machine}${age}: ${left}${low}`);
+  }
+}
+const lows = providers.filter((p) => p.low);
+if (lows.length) console.log(`\n⚠ ${lows.length} provider(s) low: ${lows.map((p) => p.label).join(", ")}`);
+
+const burn = (ledger.burn?.windows) || {};
+console.log("\nBURN RATE");
+for (const [name, w] of Object.entries(burn)) {
+  console.log(`  ${name}: ${w.turns} turns · ${fmtCount(w.tokens)} tokens (${w.turnsPerHour} turns/h · ${fmtCount(w.tokensPerHour)} tokens/h)`);
+  for (const s of w.bySeat || []) {
+    console.log(`    ${s.persona}${s.project ? ":" + s.project : ""}: ${s.turns} turns · ${fmtCount(s.tokens)} tokens${s.failures ? ` · ${s.failures} failed` : ""}`);
+  }
+}
+
+console.log("\nMACHINES");
+const machines = ledger.machines || [];
+if (!machines.length) console.log("  unknown — no machine beats and no seat machines on the hub");
+for (const m of machines) {
+  const beat = m.heartbeat ? `beat ${fmtAge(m.ageMs)}${m.stale ? " (STALE)" : ""}` : "no beat";
+  console.log(`  ${m.machine}  · ${beat}`);
+  console.log(`    load ${m.cpuPct != null ? m.cpuPct + "%" : "unknown"}${m.cores ? ` on ${m.cores} cores` : ""} · mem ${m.memUsed != null ? `${fmtBytes(m.memUsed)}/${fmtBytes(m.memTotal)} (${Math.round((m.memUsed / m.memTotal) * 100)}%)` : "unknown"} · pressure ${m.memPressurePct != null ? m.memPressurePct + "%" : "unknown"}`);
+  console.log(`    swap ${m.swapUsed != null ? `${fmtBytes(m.swapUsed)}/${fmtBytes(m.swapTotal)}` : "unknown"} · disk free ${m.diskFree != null ? `${fmtBytes(m.diskFree)}/${fmtBytes(m.diskTotal)}` : "unknown"} · seats ${m.seatsOnline != null ? `${m.seatsOnline}/${m.seats} online` : "unknown"}`);
+}
+
+console.log("\nSEATS");
+const seats = ledger.seats || [];
+if (!seats.length) console.log("  none visible");
+for (const s of seats) {
+  const live = s.online ? "online" : `last seen ${fmtAge(s.ageMs)}`;
+  const last = s.lastTurn ? `last turn ${fmtAge(s.lastTurn.ageMs)} · ${s.lastTurn.outcome || "unknown"}` : "no turn in 7d";
+  const model = s.model || "cli-default";
+  console.log(`  ${s.session}  ${live} · ${model} · ${last}${s.machine ? ` · ${s.machine}` : ""}`);
+}

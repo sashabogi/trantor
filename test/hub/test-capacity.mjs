@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// #14653: GET /capacity on an enforce hub — the merged ledger: budgets from the balance snapshots,
+// burn rate from turn telemetry (aggregates for totals, per-seat rows scoped to the reader),
+// machine rows from the /machines/health MIRROR (extended fields, core-field parity with the
+// owner's 400s, staleness), and seats with their last turn.
+
+// Hermetic: temp data dir, no provider network.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadOrCreate } from "../../lib/identity.mjs";
+import { sfetchJson } from "../../lib/signed-fetch.mjs";
+import { startTestHub } from "../lib/test-hub.mjs";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
+const outDir = join(ROOT, ".agent-bus-out");
+mkdirSync(outDir, { recursive: true });
+
+let passed = 0;
+const ok = (condition, name) => {
+  assert.ok(condition, name);
+  passed++;
+  console.log(`  ✓ ${name}`);
+};
+const dir = mkdtempSync(join(outDir, "capacity-hub-"));
+const project = "projA";
+const other = "projB";
+const now = Date.now();
+const owner = loadOrCreate("capacity-owner", "human");
+const seatA = loadOrCreate(`glm-5:${project}`, "agent");
+const seatB = loadOrCreate(`kimi-9:${other}`, "agent");
+const reader = loadOrCreate("watcher-cap", "human");
+
+async function request(base, identity, path, payload, method = "POST") {
+  const response = await sfetchJson(`${base}${path}`, { identity, payload, method });
+  return { status: response.status, body: await response.json().catch(() => ({})) };
+}
+
+const GiB = 2 ** 30;
+let sequence = 0;
+function turnRow(overrides = {}) {
+  sequence++;
+  return {
+    id: sequence.toString(16).padStart(32, "0"), v: 1, ts: now - 1000, persona: "glm-5", agent: "glm",
+    project, machine: "netcup", turn: sequence, trigger: "contract", card: 14653, model: "glm-5.3",
+    duration_ms: 1250, tokens: 42, usage: { input: 40, output: 2 }, exit: 0, effExit: 0,
+    outcome: "completed", verdict: "done", ...overrides,
+  };
+}
+
+let hub;
+try {
+  hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HEALTH_STALE_MS: "400" } });
+  const base = hub.base;
+  ok((await request(base, owner, "/enroll", { name: owner.name, kind: "human", scopes: [{ project: "*", role: "owner" }] })).status === 200, "owner enrolls");
+  for (const seat of [seatA, seatB]) {
+    ok((await request(base, seat, "/enroll", { name: seat.name, kind: "agent" })).status === 200, `${seat.name} enrolls tofu with its default write scope`);
+  }
+  ok((await request(base, reader, "/enroll", { name: reader.name, kind: "human", scopes: [{ project, role: "read" }] })).status === 200, "projA read-only reader enrolls");
+
+  // ---- the mirror: beats land in the capacity registry with the extended fields -----------
+  const beat = { machine: "netcup", cpuPct: 34, memUsed: 21 * GiB, memTotal: 62 * GiB, cores: 16,
+    memPressurePct: 19, swapUsed: 1 * GiB, swapTotal: 4 * GiB, diskFree: 120 * GiB, diskTotal: 480 * GiB, project };
+  ok((await request(base, seatA, "/machines/health", beat)).status === 200, "an extended beat posts through the owner unchanged");
+
+  let capacity = await request(base, reader, "/capacity", undefined, "GET");
+  ok(capacity.status === 200, "GET /capacity answers a signed read");
+  let netcup = (capacity.body.machines || []).find((m) => m.machine === "netcup");
+  ok(netcup && netcup.cpuPct === 34 && netcup.memUsed === 21 * GiB && netcup.memTotal === 62 * GiB,
+    "the mirrored beat carries the core numbers");
+  ok(netcup?.cores === 16 && netcup?.memPressurePct === 19 && netcup?.swapUsed === 1 * GiB
+    && netcup?.swapTotal === 4 * GiB && netcup?.diskFree === 120 * GiB && netcup?.diskTotal === 480 * GiB,
+    "the extended fields (cores, pressure, swap, disk) survive the mirror");
+  ok(netcup?.heartbeat === true && netcup?.stale === false && (netcup?.ageMs ?? -1) >= 0, "a fresh beat is not stale and carries its age");
+
+  // Core-field parity: what the owner 400s, the mirror refuses too.
+  ok((await request(base, seatA, "/machines/health", { ...beat, cpuPct: "lots" })).status === 400, "the owner still 400s a bad beat");
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  ok((capacity.body.machines || []).every((m) => m.cpuPct !== "lots" && Number.isFinite(m.cpuPct)),
+    "a 400'd beat never reaches the capacity registry");
+
+  // Lenient new fields: an implausible swap nulls, the beat itself survives.
+  ok((await request(base, seatA, "/machines/health", { ...beat, swapUsed: 5 * GiB })).status === 200,
+    "an implausible swap field does not sink the beat");
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  netcup = (capacity.body.machines || []).find((m) => m.machine === "netcup");
+  ok(netcup?.swapUsed === null && netcup?.swapTotal === null, "implausible swap reads null, not a wrong number");
+
+  // ---- seats: presence + last turn, scoped to the reader ----------------------------------
+  ok((await request(base, seatA, "/register", { session: seatA.name, status: "working", project, machine: "netcup", model: "glm-5.3", llm: "glm", kind: "agent" })).status === 200, "seatA registers with its machine and model");
+  ok((await request(base, seatB, "/register", { session: seatB.name, status: "idle", project: other, machine: "macbook", model: "kimi", llm: "kimi", kind: "agent" })).status === 200, "seatB registers on the macbook");
+
+  const rowsA = [turnRow(), turnRow({ tokens: 1000, outcome: "api-error", verdict: "exit 1" })];
+  const rowsB = [turnRow({ persona: "kimi-9", project: other, agent: "kimi", model: "kimi", machine: "macbook" })];
+  const shippedA = await request(base, seatA, "/telemetry/turns", { rows: rowsA });
+  const shippedB = await request(base, seatB, "/telemetry/turns", { rows: rowsB });
+  ok(shippedA.status === 200 && shippedA.body.stored === 2 && shippedB.status === 200 && shippedB.body.stored === 1,
+    "turn rows land in telemetry under each seat's signature");
+
+  // ---- budgets: the pushed snapshot, windows and prepaid ----------------------------------
+  const snap = {
+    machine: "netcup", ts: now, by: seatA.name,
+    balances: [
+      { provider: "claude", label: "Claude", kind: "windows", ok: true,
+        windows: [{ name: "5h", usedPct: 40, resetsAt: now + 2 * 3600e3 }, { name: "7d", usedPct: 71, resetsAt: now + 4 * 86400e3 }] },
+      { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, remaining: 13.2, currency: "USD" },
+      { provider: "openrouter", label: "OpenRouter", kind: "prepaid", ok: true, remaining: 2.1, currency: "USD" },
+    ],
+  };
+  ok((await request(base, owner, "/balances", snap)).status === 200, "the balance snapshot posts");
+
+  // ---- the merged ledger, as the projA reader sees it --------------------------------------
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  const providers = capacity.body.budgets?.providers || [];
+  const claude = providers.find((p) => p.provider === "claude");
+  const deepseek = providers.find((p) => p.provider === "deepseek");
+  const openrouter = providers.find((p) => p.provider === "openrouter");
+  ok(claude?.machine === "netcup" && claude?.windows?.length === 2
+    && claude.windows[0].name === "5h" && claude.windows[0].usedPct === 40 && claude.windows[0].resetsAt === now + 2 * 3600e3
+    && claude.windows[1].name === "7d", "Claude lists every window with its reset");
+  ok(deepseek?.remaining === 13.2 && deepseek?.currency === "USD", "prepaid balances ride along");
+  ok(openrouter?.low === true && deepseek?.low === false, "low flags use the balances thresholds");
+
+  const burn24 = capacity.body.burn?.windows?.["24h"];
+  ok(burn24?.turns === 3 && burn24?.tokens === 1084, "burn totals aggregate every project's rows");
+  ok((burn24?.bySeat || []).length === 1 && burn24.bySeat[0].persona === "glm-5" && burn24.bySeat[0].turns === 2,
+    "per-seat burn is scoped to the reader's project");
+  ok(burn24?.bySeat?.[0]?.failures === 1, "failed turns count as failures");
+
+  let machines = capacity.body.machines || [];
+  netcup = machines.find((m) => m.machine === "netcup");
+  const macbook = machines.find((m) => m.machine === "macbook");
+  ok(machines.length === 2 && machines[0].machine === "macbook", "machines sort by label");
+  ok(netcup?.seats === 1 && netcup?.seatsOnline === 1, "netcup counts its online seat");
+  ok(macbook?.heartbeat === false && macbook?.cpuPct == null && macbook?.memUsed == null,
+    "a machine presence knows but no runner beats lists with nulls");
+  ok(macbook?.seats === 1, "the macbook's seat still counts");
+
+  let seats = capacity.body.seats || [];
+  ok(seats.length === 1 && seats[0].session === seatA.name, "the reader sees only its project's seat");
+  ok(seats[0]?.model === "glm-5.3" && seats[0]?.machine === "netcup" && seats[0]?.online === true, "the seat row carries model, machine and liveness");
+  ok(seats[0]?.lastTurn?.ts === now - 1000 && seats[0]?.lastTurn?.outcome === "api-error" && seats[0]?.lastTurn?.model === "glm-5.3",
+    "the seat's last turn carries ts, outcome and the real model");
+
+  // ---- the owner sees everything ------------------------------------------------------------
+  capacity = await request(base, owner, "/capacity", undefined, "GET");
+  seats = capacity.body.seats || [];
+  ok(seats.length === 2 && seats.some((s) => s.session === seatB.name), "the owner sees both projects' seats");
+  const bySeat24 = capacity.body.burn?.windows?.["24h"]?.bySeat || [];
+  ok(bySeat24.length === 2 && bySeat24.some((s) => s.persona === "kimi-9"), "the owner's per-seat burn spans projects");
+
+  // ---- staleness and auth -------------------------------------------------------------------
+  await new Promise((resolve) => setTimeout(resolve, 500));   // > RELAY_HEALTH_STALE_MS=400
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  machines = capacity.body.machines || [];
+  ok(machines.every((m) => m.stale === true) && capacity.body.staleAfterMs === 400,
+    "a beat older than the stale window reads stale with the window echoed");
+
+  const unsigned = await fetch(`${base}/capacity`);
+  ok(unsigned.status === 401, "an unsigned read is refused under enforce");
+} finally {
+  await hub.stop();
+}
+
+console.log(`\ntest-capacity: ${passed} passed`);
+process.exit(0);

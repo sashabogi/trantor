@@ -140,6 +140,7 @@ switch (cmd) {
   case "new": run("bin/new.mjs"); break;
   case "genesis-kickoff": run("bin/genesis-kickoff.mjs"); break;
   case "balances": case "balance": case "credits": run("bin/balances.mjs"); break;
+  case "capacity": run("bin/capacity.mjs"); break;
   case "recost": run("bin/recost.mjs"); break;
   case "handoff": run("bin/baton.mjs"); break;
   case "takeover": run("bin/takeover.mjs"); break;
@@ -312,6 +313,7 @@ switch (cmd) {
   trantor new         project genesis: new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--json] — creates <parent>/<name>, git main, docs/PRD.md + small CLAUDE.md, hooks, hub brief + first card (never spawns a session)
   trantor genesis-kickoff  internal wake prompt selector from the checkout + signed project board
   trantor balances    how much credit is left on each CONFIGURED provider (from your profile) — refill before you stall — [--json]
+  trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json]
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it)
