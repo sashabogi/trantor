@@ -292,41 +292,100 @@ JS copy of the weighing (`scroogeModelFor`) goes away once the planner replaces 
   (403/429); a crash during a swap; permission separation between projects; the same snapshot giving
   the same plan through the CLI and MCP; Codex as the orchestrator running a batch.
 
+## Revision 2 (2026-12-03): what the re-review left open
+
+The re-review of Revision 1 (card #14650: codex-8, glm-5, kimi-9, deepseek-v4-pro; zai/glm-5 could
+not run) returned REVISE with fewer gaps. This section answers them and wins over Revision 1 where
+they differ. Items reviewers labelled TDD (schemas, payloads, exact endpoints) stay for the TDD.
+
+### R9. Model-state precedence (3 reviewers)
+
+One rule, applied in this order when the planner decides whether a model is eligible:
+
+1. An open circuit breaker on the model or provider makes it ineligible, whatever else is known.
+2. `callable` within 24 hours is eligible without asking.
+3. A model a running seat is using right now through its CLI default is eligible for that same seat
+   and harness, even if discovery says `unknown` or is stale: the live turn is the evidence. It is
+   not offered to other seats until discovery or a call confirms it.
+4. `entitled` or `listed` (fresh, under 48 hours) is eligible only for exploration (R5) or when the
+   operator pins it on a card.
+5. Stale or `unknown` with no live use is not eligible, and the plan names it with the reason.
+
+### R10. Lease expiry and safe fallback (3 reviewers)
+
+- A lease carries a heartbeat: the executor renews it while the attempt's seat reports (turns,
+  heartbeats). A lease with no renewal for 10 minutes expires.
+- Expiry first fences: the attempt is marked expired, its seat is told to stop, and the hub refuses
+  further card writes from that attempt id. Only then is the budget released and a new attempt
+  allowed. An attempt that wakes up after expiry finds its writes refused and stops.
+- Unharvested commits from an expired attempt are saved to `harvest/<card>` as in R1 before any new
+  attempt starts.
+- Fallback is safe by construction: any degraded path (hub down, planner error, discovery down) may
+  only refuse or defer new work; it never launches, swaps or extends an attempt.
+
+### R11. Budgets per account, and the orchestrator reserve for any harness (3 reviewers)
+
+- Budgets are keyed by billing account and window, not by seat or project. Two seats on the same
+  Codex login share one 5h and one 7d budget; leases from every project draw on that shared budget.
+- The orchestrator reserve belongs to the account the active orchestrator bills to, whichever
+  harness it is: Claude Code bills to the Claude account, a Codex orchestrator to the Codex
+  account, a DeepSeek-harness orchestrator to the DeepSeek prepaid balance. Each live orchestrator
+  registers its account with the hub; the reserve is 15% of each window of that account (or the
+  equivalent share of a prepaid daily limit).
+- Several orchestrators on one account share one reserve, sized for all of them.
+- Admission: a lease is granted only if the account's remaining window minus the reserve minus
+  outstanding leases covers the estimate. Otherwise the planner picks the next eligible account or
+  returns `no feasible assignment`.
+
+### R12. Fitness counts verified outcomes only (2 reviewers)
+
+An attempt counts as a success only when the orchestrator's drill on that card passed (the card's
+done note carries the drill result). A seat's own "testing" report is not success. Bounces, hollow
+dones and failed drills count as failures. Attempts without a drill result yet are pending, not
+counted.
+
+### R13. The gate out of shadow mode (2 reviewers)
+
+The planner becomes the routing authority for a project only when, over at least 20 shadow-mode
+cards across at least 5 days:
+
+- the planner's pick agrees with the advisor's or, where it differs, the operator rates the
+  planner's pick as at least as good in at least 80% of differences;
+- no lease, budget or permission drill (R8) failed;
+- the projected budget use stayed inside every account's reserve.
+
+The operator approves the switch per project; a single flag turns it back off.
+
+### R14. Ranking and priority math, made exact (1 reviewer each)
+
+- **Expiring quota.** Marginal cost of a subscription attempt = estimate / (remaining window − reserve
+  − outstanding leases). It feeds only the cost tie-breaker. It cannot make an ineligible or lower
+  expected-quality candidate win: candidates are first ordered by expected time to an accepted
+  result, and cost breaks ties only between candidates within 10% of each other.
+- **Priority weight** of a ready card = base × deadline × aging, where base comes from the sidebar
+  order (1.0, 0.7, 0.5, 0.35, then 0.25 for the rest), deadline is 2 inside the last 48 hours of a
+  project deadline and 1 otherwise, and aging = 1 + 0.05 per hour waiting, capped at 2. The weight is
+  capped at 4.
+
 ## Slices (Revision 1)
 
 | # | Slice | Depends on | Parallel |
 |---|---|---|---|
-| 1 | Live model discovery with states and breakers (R4) | none | yes, building (#14652) |
-| 2 | `/capacity` collectors and view: budgets, burn, machines, seats (R0, R3, R6) | none | yes, building (#14653) |
-| 3 | Attempt records, the real model per turn, read-only fitness (R5) | none | yes, building (#14654) |
+| 1 | Live model discovery with states and breakers (R4) | none | yes, built (#14652) |
+| 2 | `/capacity` collectors and view: budgets, burn, machines, seats, and crew-seat API spend (R0, R3, R6) | none | yes, built (#14653) |
+| 3 | Attempt records, the real model per turn, read-only fitness (R5) | none | yes, built (#14654) |
 | 4 | No silent failures: unknown-error stderr (redacted), alive-but-turnless, Kimi's real error | none | yes |
-| 5 | Feature registry and daily canary (§6) | none | yes, building (#14655) |
+| 5 | Feature registry and daily canary (§6) | none | yes, built (#14655) |
 | 6 | The planner, pure and versioned, in shadow mode beside the advisor (R0, R2, R7) | 1, 2, 3 | after |
 | 7 | The executor: leases, idempotent dispatch, safe swap, retry budget, kill switch (R1) | 2, 6 | after |
-| 8 | Orchestrator preflight and the dispatch rule, all surfaces calling the hub (R0, §8) | 6 | after |
+| 8 | Orchestrator preflight and the dispatch rule, all surfaces calling the hub (R0, §8) | 2, 6 | after |
 | 9 | Placement across Mac and netcup inside the planner (machine in fitness, R5) | 2, 3, 6 | after |
 | 10 | Drag-ordered Open projects with deadlines (feeds R2) | none | yes |
-| 11 | Prepaid daily limits as leases, alerts, crew-seat API spend recorded | 2, 7 | after |
+| 11 | Prepaid daily limits enforced as leases, with 80% and low-balance alerts (spend is recorded by slice 2) | 2, 7 | after |
 | 12 | Fleet pacing forecast and the adjust-pace notification | 2, 3, 6, 10 | after |
 | 13 | Harness adapters (discover, capabilities, launch, observe, cancel, hand off) and the Codex-as-orchestrator drill | 7, 8 | after |
 | 14 | Python Scrooge retirement, after parity fixtures (R7) | 1, 2, 3, 6 | deferred |
 
-## Slices (original, superseded by Revision 1)
-
-| # | Slice | Depends on | Parallel |
-|---|---|---|---|
-| 1 | Live model discovery for every provider, including Codex, Kimi, Claude, Gemini | none | yes |
-| 2 | `/capacity` ledger: budget, burn rate, reset pacing, machines, seats | none | yes |
-| 3 | Real model recorded per turn; fitness aggregation by model, task, difficulty | none | yes |
-| 4 | No silent failures: unknown-error stderr, alive-but-turnless, auto-swap, Kimi fixed | none | yes |
-| 5 | Feature registry and scheduled canary | none | yes |
-| 6 | `advise` v2: per-card provider, model, effort, harness, machine, parallel groups | 1, 2, 3 | after |
-| 7 | Orchestrator preflight at session start and the dispatch rule | 2, 6 | after |
-| 8 | Placement across Mac and netcup, seats started where advise says | 2, 6 | after |
-| 9 | Scrooge folded in: one Node engine, `scrooge` and `relay_scrooge` as wrappers, Python engine retired | 3, 6 | after |
-| 10 | Orchestrator-agnostic surfaces and a Codex-as-orchestrator drill | 6, 7 | after |
-
-Slices 1 to 5 run at once on five seats, each a small card with its own drill.
 
 ## How we know it works
 
@@ -380,10 +439,3 @@ failing, bouncing or ignoring instructions (bounce rate, hollow dones, repeated 
 Dispatcher lowers its weight and raises it to the operator as a proposed exclusion with the evidence.
 It never excludes on its own.
 
-### Slices added (superseded: see Slices (Revision 1), where these are slices 10 to 12)
-
-| # | Slice | Depends on | Parallel |
-|---|---|---|---|
-| 11 | Fleet-wide pacing forecast and the "adjust pace" notification in the app | 2, 3 | after |
-| 12 | Drag-ordered Open projects with optional deadlines; priority feeds the Dispatcher | none | yes |
-| 13 | Prepaid daily limits with 80% and low-balance alerts; crew-seat API spend recorded | 2 | after |

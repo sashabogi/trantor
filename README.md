@@ -480,6 +480,19 @@ trantor setup | doctor | connect | profile | provider | models
   endpoints are wired into OpenCode for you) · `remove <name>`.
 - **`trantor models [<provider>]`** — browse the live models behind each seat + the router's pick
   per difficulty. A model with no known price is listed as unpriced and never picked.
+  `--all [--json] [--refresh]` discovers models for every provider, including Codex, Kimi, Claude,
+  Gemini and Qwen, each marked `listed`, `entitled`, `callable` or `unknown` with its source and a
+  reason when unknown (sources: `lib/discovery/SOURCES.md`).
+- **`trantor capacity [--json]`** — the live ledger across every project: each provider's usage
+  windows and resets, prepaid balances, burn rate per seat, each machine's load, memory, swap and
+  disk, and every seat's last turn and model. Unknown values print as unknown; with the hub down
+  it falls back to local balances.
+- **`trantor fitness [--json]`** — read-only model fitness from attempt records, grouped by
+  provider, model, effort, harness, task kind, difficulty and machine, with sample counts.
+  Infrastructure failures are excluded from quality.
+- **`trantor canary [--json]`** — runs the live probe for every long-standing feature in
+  `docs/FEATURES.md` and prints pass or fail per feature; `trantor canary install` adds the daily
+  job, which posts a failing probe once per episode.
 - **`trantor memory`** — pins a project's Claude memory notes to the code they describe
   (graft symbols and files) and flags a note **stale** when a pinned symbol's body changes, or
   **broken** when it disappears. `check [--strict]` reports; `pin <note> | --all [--dry-run]`
