@@ -18,6 +18,7 @@ import { probeClaudeIntegration, HERDR_CLAUDE_INSTALL } from "../lib/herdr-integ
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER, probeHerdrSigning } from "../lib/herdr-signing.mjs";
 import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
+import { plistPinnedPaths, scriptPinnedPaths, launcherPathFindings } from "../lib/launch-node.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -138,6 +139,39 @@ section("duty seat (the fleet watcher)");
   const FIX_UP = "trantor duty up   (installs the launchd keepalive com.trantor.duty, which relaunches the seat after a crash or reboot)";
   let pid = 0;
   try { pid = Number(readFileSync(join(BUSD, "duty.pid"), "utf8")) || 0; if (pid) process.kill(pid, 0); else pid = 0; } catch { pid = 0; }
+  // #14646: ALIVE is not AWAKE. The duty process once sat up for three days on a node binary a
+  // Homebrew upgrade had deleted mid-flight — it lost the hub, parked, and took no turn while
+  // looking healthy. The runner's turn log is on disk and survives the process: the one witness
+  // that does not go down with the hub. A seat that is up must have turned within 24h.
+  if (pid) {
+    let lastTurn = 0, lastBoot = 0;
+    try {
+      for (const f of readdirSync(join(BUSD, "logs")).filter(n => n.endsWith("-trantor-duty.jsonl"))) {
+        for (const line of readFileSync(join(BUSD, "logs", f), "utf8").split("\n")) {
+          if (!line) continue;
+          try {
+            const row = JSON.parse(line);
+            if (!Number.isFinite(row.ts)) continue;
+            if (row.boot) lastBoot = Math.max(lastBoot, row.ts);
+            if (Number.isInteger(row.turn) && row.turn > 0) lastTurn = Math.max(lastTurn, row.ts);
+          } catch {}
+        }
+      }
+    } catch {}
+    const ago = (ms) => ms < 60e3 ? `${Math.max(1, Math.round(ms / 60e3))}m` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : ms < 86400e3 ? `${Math.round(ms / 3600e3)}h` : `${Math.round(ms / 86400e3)}d`;
+    const when = (ts) => `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    if (lastTurn && Date.now() - lastTurn <= 24 * 3600e3) {
+      ok(`duty seat: turned ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)})`);
+    } else if (!lastTurn && lastBoot && Date.now() - lastBoot < 10 * 60e3) {
+      note(`duty seat: restarted ${ago(Date.now() - lastBoot)} ago — no turn yet (the kickoff lands within minutes)`);
+    } else if (lastTurn) {
+      warn(`duty seat: ALIVE but turnless — the process is up (pid ${pid}) yet its last turn was ${ago(Date.now() - lastTurn)} ago (${when(lastTurn)}); nothing has triaged the fleet since`,
+        "trantor duty up   (a seat that is up but not turning is parked or hub-lost; a restart revives it)");
+    } else {
+      warn(`duty seat: process up (pid ${pid}) but NO turn on record — it has never woken`,
+        "trantor duty up   (restart it; the kickoff turn should land within minutes)");
+    }
+  }
   const keepalive = existsSync(DUTY_PLIST);
   // The seat watches the FLEET hub — the most common project hub in config, the exact pick
   // bin/duty.mjs makes — not necessarily THIS project's hub.
@@ -177,6 +211,57 @@ section("duty seat (the fleet watcher)");
       warn("duty seat: none — nobody is watching the fleet (undelivered mail and dead seats go unnudged)", FIX_UP);
     }
   }
+}
+
+// ── launch agents: every com.trantor.* job must still have a program to run ───────────────────
+// #14646: a Homebrew node upgrade deletes the versioned Cellar path older launchers pinned, and
+// launchd restarts the job into exit 126 — the seat dies silently while everything else looks
+// installed. Pinned paths must exist now, and a /Cellar/ path is wrong even while it survives.
+section("launch agents (com.trantor.*)");
+{
+  const AGENTS_DIR = join(H, "Library", "LaunchAgents");
+  const AGENT_FIX = {
+    "com.trantor.duty": "trantor duty up   (rewrites the duty launcher to resolve node at exec time)",
+    "com.trantor.wake-nudge": "trantor duty up   (reinstalls the wake-nudge keepalive)",
+    "com.trantor.disk": "trantor disk install   (rewrites the daily disk janitor job)",
+    "com.trantor.herdr": "trantor herdr install   (rewrites herdr's login agent and restore script)",
+    "com.trantor.seats": "trantor seats login install   (rewrites the seat-restore login job)",
+    "com.trantor.hub": "bash deploy/setup.sh   (reinstalls the hub service, which resolves node at exec time)",
+  };
+  const REPORT_FAULT = (name, finding, fix) => {
+    const message = finding.kind === "cellar"
+      ? `pins a versioned Homebrew Cellar path — ${finding.path} (the next brew upgrade deletes it; launchd restarts the job into exit 126)`
+      : `program path does not exist — ${finding.path} (a Homebrew node upgrade deletes versioned paths)`;
+    warn(`${name}: ${message}`, fix);
+  };
+  let agents = 0, faults = 0;
+  if (!existsSync(AGENTS_DIR)) {
+    note("launch agents: no ~/Library/LaunchAgents on this machine (launchd is macOS-only) — nothing to check");
+  } else {
+    for (const f of readdirSync(AGENTS_DIR).filter(n => /^com\.trantor\..+\.plist$/.test(n)).sort()) {
+      const label = f.replace(/\.plist$/, "");
+      const fix = AGENT_FIX[label] || `re-run the command that installed ${label}`;
+      let text = "";
+      try { text = readFileSync(join(AGENTS_DIR, f), "utf8"); } catch { continue; }
+      agents++;
+      for (const finding of launcherPathFindings(plistPinnedPaths(text))) { REPORT_FAULT(label, finding, fix); faults++; }
+    }
+    if (!agents) note("launch agents: no com.trantor.* jobs installed in ~/Library/LaunchAgents (the duty keepalive, disk janitor and hub service each add one)");
+  }
+  // The two launcher scripts a plist execs carry their node INSIDE, not in ProgramArguments —
+  // the plist only proves the script exists; the script must prove its own programs do. They are
+  // checked even without LaunchAgents: a --window duty seat has a launcher but no plist.
+  const scripts = [
+    ["duty launcher (duty-launch.sh)", join(H, ".agent-bus", "duty-launch.sh"), AGENT_FIX["com.trantor.duty"]],
+    ["herdr restore script (trantor-herdr-restore.sh)", join(AGENTS_DIR, "trantor-herdr-restore.sh"), AGENT_FIX["com.trantor.herdr"]],
+  ];
+  for (const [name, path, fix] of scripts) {
+    if (!existsSync(path)) continue;
+    let text = "";
+    try { text = readFileSync(path, "utf8"); } catch { continue; }
+    for (const finding of launcherPathFindings(scriptPinnedPaths(text))) { REPORT_FAULT(name, finding, fix); faults++; }
+  }
+  if (agents && !faults) ok(`every com.trantor.* launch agent's program path exists (${agents} agent${agents === 1 ? "" : "s"})`);
 }
 
 // claude plugin

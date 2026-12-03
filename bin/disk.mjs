@@ -38,7 +38,7 @@ async function install() {
   const logPath = join(homedir(), ".agent-bus", "disk-launchd.log");
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(dirname(logPath), { recursive: true });
-  writeFileSync(plistPath, launchdPlist({ nodePath: process.execPath, scriptPath: join(ROOT, "bin", "disk.mjs"), logPath }));
+  writeFileSync(plistPath, launchdPlist({ scriptPath: join(ROOT, "bin", "disk.mjs"), logPath }));
   const uid = userInfo().uid;
   exec("launchctl", ["bootout", `gui/${uid}/com.trantor.disk`]);
   const r = exec("launchctl", ["bootstrap", `gui/${uid}`, plistPath]);

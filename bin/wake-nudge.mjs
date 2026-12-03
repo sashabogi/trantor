@@ -22,6 +22,7 @@ import { createConnection } from "node:net";
 import { load } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { busDir, hostId, readConfig } from "../lib/project.mjs";
+import { stableNodeExec } from "../lib/launch-node.mjs";
 import { ledgerPaths } from "../hooks/lib/inbox-ledger.mjs";
 import { dutyEscalations, claimDutyNudges, auditDutyNudges, releaseDutyNudgeClaims } from "../lib/duty-nudges.mjs";
 import { reserveNudgeIds, releaseNudgeIds } from "../lib/nudge-ledger.mjs";
@@ -255,12 +256,14 @@ export async function runDuty(args) {
 }
 
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-export function keepalivePlist({ bus, hub, home = homedir(), node = process.execPath, script = SELF, path = process.env.PATH }) {
-  const args = [node, script, "run", "--hub", hub];
+// #14646: node is resolved at EXEC time inside the bash -c body — the EnvironmentVariables PATH
+// written below is what `command -v node` searches — never a pinned versioned Cellar path.
+export function keepalivePlist({ bus, hub, home = homedir(), script = SELF, path = process.env.PATH }) {
+  const body = stableNodeExec(script, ["run", "--hub", hub]);
   const env = { AGENT_BUS_DIR: bus, HOME: home, PATH: path };
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>
 <key>Label</key><string>${LABEL}</string>
-<key>ProgramArguments</key><array>${args.map(arg => `<string>${xml(arg)}</string>`).join("")}</array>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string><string>${xml(body)}</string></array>
 <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([key, value]) => `<key>${key}</key><string>${xml(value)}</string>`).join("")}</dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>ThrottleInterval</key><integer>30</integer>

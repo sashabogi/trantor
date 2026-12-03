@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HERDR_SIGN_IDENTIFIER, ensureHerdrSigned } from "../lib/herdr-signing.mjs";
+import { nodeResolverSnippet } from "../lib/launch-node.mjs";
 
 const LABEL = "com.trantor.herdr";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -30,12 +31,17 @@ export function herdrBin() {
   return "";
 }
 
-export function restoreScriptBody({ herdr = "herdr", node = process.execPath, cli = join(dirname(fileURLToPath(import.meta.url)), "cli.mjs"), log = RESTORE_LOG } = {}) {
+// #14646: node is resolved at EXEC time — `command -v node` against the PATH exported below,
+// then the stable Homebrew/Intel symlinks. The old default pinned `process.execPath`, which under
+// Homebrew is a versioned Cellar path that `brew upgrade node` deletes.
+export function restoreScriptBody({ herdr = "herdr", cli = join(dirname(fileURLToPath(import.meta.url)), "cli.mjs"), log = RESTORE_LOG } = {}) {
   return `#!/bin/bash
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\${PATH:+:\$PATH}"
+export PATH
 HERDR_BIN=\${TRANTOR_HERDR_BIN:-${shellQuote(herdr)}}
-NODE_BIN=\${TRANTOR_NODE_BIN:-${shellQuote(node)}}
 TRANTOR_CLI=\${TRANTOR_CLI_PATH:-${shellQuote(cli)}}
 RESTORE_LOG=\${TRANTOR_RESTORE_LOG:-${shellQuote(log)}}
+${nodeResolverSnippet({ override: "TRANTOR_NODE_BIN" })}
 MARKER_DIR=\${TRANTOR_RESTORE_MARKER_DIR:-/tmp}
 BOOT_KEY=\${TRANTOR_RESTORE_BOOT_KEY:-$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null | sed -E 's/.*sec = ([0-9]+).*/\\1/')}
 WAIT_SECONDS=\${TRANTOR_RESTORE_WAIT_SECONDS:-60}

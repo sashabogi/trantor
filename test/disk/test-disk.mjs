@@ -219,8 +219,12 @@ try {
   ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === before + 9);
 
   // ---- launchd plist is daily at 09:00 ----
-  const plist = launchdPlist({ nodePath: "/usr/local/bin/node", scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
+  const plist = launchdPlist({ scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
   ok("plist fires daily at 09:00 with --daily", !plist.includes("<key>Weekday</key>") && plist.includes("<key>Hour</key><integer>9</integer>") && plist.includes("--daily"));
+  // #14646: node is resolved at exec time — never a pinned versioned Homebrew Cellar path
+  ok("plist runs through bash -c and resolves node at exec time",
+    plist.includes("<string>/bin/bash</string>") && plist.includes("<string>-c</string>") && /command -v node/.test(plist) && /exec "\$NODE_BIN"/.test(plist) && !/Cellar\/node/.test(plist),
+    plist.slice(0, 300));
 
   // ---- #12268 low-space guard message ----
   const GBn = 1024 ** 3;

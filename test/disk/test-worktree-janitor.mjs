@@ -303,10 +303,13 @@ try {
 
   // ---- launchd plist is daily ----
   console.log("\nlaunchdPlist schedules daily and passes --daily:");
-  const plist = launchdPlist({ nodePath: "/usr/bin/node", scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
+  const plist = launchdPlist({ scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
   ok("no Weekday key (every day, not just Monday)", !plist.includes("Weekday"));
   ok("runs --daily", plist.includes("--daily"));
   ok("still fires at 09:00", plist.includes("<key>Hour</key><integer>9</integer>"));
+  // #14646: node is resolved at exec time — never a pinned versioned Homebrew Cellar path
+  ok("resolves node at exec time via bash -c",
+    plist.includes("<string>/bin/bash</string>") && plist.includes("<string>-c</string>") && /command -v node/.test(plist) && !/Cellar\/node/.test(plist));
 
   // ---- constants ----
   ok("worktree idle window is 7 days", WORKTREE_IDLE_MAX === 7 * DAY);

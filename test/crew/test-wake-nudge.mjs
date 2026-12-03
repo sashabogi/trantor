@@ -11,6 +11,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { resolveRecipient, resolveRecipientDetailed, fallbackSocketDirs, postNudgeDetailed, tokenFromEnvironment, processRows, wakeOnce, keepalivePlist } from "../../bin/wake-nudge.mjs";
+import { plistProgramArguments } from "../../lib/launch-node.mjs";
 import { planDutyNudges, readDutyNudgeState } from "../../lib/duty-nudges.mjs";
 import { ledgerPaths } from "../../hooks/lib/inbox-ledger.mjs";
 
@@ -113,12 +114,20 @@ test("held, closed, remote, and already delivered alerts remain available or unt
   assert.equal((await wakeOnce(options)).missing.length, 1);
 });
 
-test("launchd plist keeps the daemon alive and escapes paths", () => {
+test("launchd plist keeps the daemon alive, escapes paths and resolves node at exec time", () => {
   const plist = keepalivePlist({ bus: "/a&b", hub: "http://localhost:1", home: dir, path: "/bin" });
   assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
   assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(plist, /<key>ThrottleInterval<\/key><integer>30<\/integer>/);
   assert.match(plist, /\/a&amp;b/);
+  // #14646: the daemon runs through bash -c and resolves node at exec time — a pinned
+  // process.execPath is a versioned Homebrew Cellar path that `brew upgrade node` deletes.
+  const args = plistProgramArguments(plist);
+  assert.equal(args[0], "/bin/bash");
+  assert.equal(args[1], "-c");
+  assert.match(args[2], /command -v node/);
+  assert.match(args[2], /exec "\$NODE_BIN"/);
+  assert.doesNotMatch(plist, /Cellar\/node/);
   const path = join(dir, "wake.plist"); writeFileSync(path, plist);
   if (process.platform === "darwin") execFileSync("plutil", ["-lint", path]);
 });
