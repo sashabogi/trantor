@@ -31,7 +31,8 @@
     "README.md",
     "LICENSE",
     "engine/",
-    "docs/BUILD-DOCTRINE.md"
+    "docs/BUILD-DOCTRINE.md",
+    "docs/FEATURES.md"
   ],
   "repository": {
     "type": "git",

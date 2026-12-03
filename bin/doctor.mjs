@@ -8,7 +8,7 @@ import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { resolveProject, resolveProjectInfo, resolveHub, DEFAULT_HUB_URL, gitRoot, readProjectId, checkoutFor, localCheckoutFor, orchSessionsPath, PROJECT_MARKER } from "../lib/project.mjs";
+import { resolveProject, resolveProjectInfo, resolveHub, DEFAULT_HUB_URL, gitRoot, readProjectId, checkoutFor, localCheckoutFor, orchSessionsPath, PROJECT_MARKER, busDir as resolveBusDir } from "../lib/project.mjs";
 import { loadOrCreate } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { scan } from "../lib/splitbrain.mjs";
@@ -19,6 +19,7 @@ import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER, probeHerdrSigning } from "../
 import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
 import { plistPinnedPaths, scriptPinnedPaths, launcherPathFindings } from "../lib/launch-node.mjs";
+import { canaryDoctorRows, readLastRun, CANARY_LABEL } from "../lib/canary/canary.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -262,6 +263,12 @@ section("launch agents (com.trantor.*)");
     for (const finding of launcherPathFindings(scriptPinnedPaths(text))) { REPORT_FAULT(name, finding, fix); faults++; }
   }
   if (agents && !faults) ok(`every com.trantor.* launch agent's program path exists (${agents} agent${agents === 1 ? "" : "s"})`);
+}
+
+// #14655: the feature canary's last run, so a feature that went dark shows up here too.
+section("feature canary");
+for (const row of canaryDoctorRows({ lastRun: readLastRun(resolveBusDir()), installed: existsSync(join(H, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)) })) {
+  row.level === "ok" ? ok(row.message) : row.level === "note" ? note(row.message) : warn(row.message, row.fix);
 }
 
 // claude plugin
