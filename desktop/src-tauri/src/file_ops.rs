@@ -46,6 +46,7 @@ mod file_write_guard_tests;
 
 /// Create a new file at `path` with the given `text`. Parent directories are
 /// created automatically. The path must stay inside the project root.
+/// #14639: the operator's own checkout gets the disk write only; a seat worktree commits.
 #[tauri::command]
 pub(crate) fn create_file(
     project: String,
@@ -68,28 +69,32 @@ pub(crate) fn create_file(
     if !full.starts_with(&root) {
         return Err("path escapes the project".into());
     }
-    if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create parent directories: {e}"))?;
+    create_file_in(&root, &path, &text, seat.is_some())
+}
+
+/// Stage `paths` and commit exactly them with `msg`: the seat-worktree leg of #14639, where a
+/// seat's file ops land as commits the hub can harvest. Returns the new short sha, or "" when
+/// git had nothing to commit.
+fn stage_and_commit(root: &Path, msg: &str, paths: &[&str]) -> Result<String, String> {
+    for path in paths {
+        let add = std::process::Command::new("git")
+            .args(["add", "--", path])
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("git add failed: {e}"))?;
+        if !add.status.success() {
+            return Err(String::from_utf8_lossy(&add.stderr).trim().to_string());
+        }
     }
-    std::fs::write(&full, text).map_err(|e| format!("cannot create {path}: {e}"))?;
-    let add = std::process::Command::new("git")
-        .args(["add", "--", &path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git add failed: {e}"))?;
-    if !add.status.success() {
-        return Err(String::from_utf8_lossy(&add.stderr).trim().to_string());
-    }
-    let msg = format!("create {path} in the app");
-    let commit = std::process::Command::new("git")
-        .args(["commit", "-q", "-m", &msg, "--", &path])
-        .current_dir(&root)
+    let mut commit = std::process::Command::new("git");
+    commit.args(["commit", "-q", "-m", msg]).arg("--").args(paths);
+    let out = commit
+        .current_dir(root)
         .output()
         .map_err(|e| format!("git commit failed: {e}"))?;
-    if !commit.status.success() {
-        let err = String::from_utf8_lossy(&commit.stdout).to_string()
-            + &String::from_utf8_lossy(&commit.stderr);
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
         if err.contains("nothing to commit") || err.contains("no changes added") {
             return Ok(String::new());
         }
@@ -97,10 +102,25 @@ pub(crate) fn create_file(
     }
     let sha = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&root)
+        .current_dir(root)
         .output()
         .map_err(|e| format!("git rev-parse failed: {e}"))?;
     Ok(String::from_utf8_lossy(&sha.stdout).trim().to_string())
+}
+
+/// The disk leg of create, shared by both scopes. `commit` (a seat worktree) stages and commits
+/// after the write; without it the new file waits untracked in Changes for an explicit stage.
+pub(crate) fn create_file_in(root: &Path, path: &str, text: &str, commit: bool) -> Result<String, String> {
+    let full = root.join(path);
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create parent directories: {e}"))?;
+    }
+    std::fs::write(&full, text).map_err(|e| format!("cannot create {path}: {e}"))?;
+    if !commit {
+        return Ok(String::new());
+    }
+    stage_and_commit(root, &format!("create {path} in the app"), &[path])
 }
 
 /// Copy one file into a "Trantor discard" folder under `trash`. Returns that folder's path.
@@ -111,6 +131,7 @@ pub(crate) fn trash_file_in(root: &Path, rel: &str, trash: &Path) -> Result<Stri
 }
 
 /// Delete the file at `path`. The path must stay inside the project root.
+/// #14639: the operator's own checkout removes the file only; a seat worktree commits.
 #[tauri::command]
 pub(crate) fn delete_file(project: String, path: String, seat: Option<String>) -> Result<String, String> {
     let root = source_root(&project, seat.as_deref())?;
@@ -128,44 +149,27 @@ pub(crate) fn delete_file(project: String, path: String, seat: Option<String>) -
     if !full.starts_with(&root) {
         return Err("path escapes the project".into());
     }
+    delete_file_in(&root, &path, &crate::git_checkout::trash_root()?, seat.is_some())
+}
+
+/// The disk leg of delete, shared by both scopes: the Trash copy (untracked files have no git
+/// history, #14268), then the removal. `commit` (a seat worktree) stages and commits the removal.
+pub(crate) fn delete_file_in(root: &Path, path: &str, trash: &Path, commit: bool) -> Result<String, String> {
+    let full = root.join(path);
     if !full.is_file() {
         return Err("that file does not exist".into());
     }
-    // #14268: an untracked file has no git history, so it goes to the Trash before it is removed.
-    trash_file_in(&root, &path, &crate::git_checkout::trash_root()?)?;
+    trash_file_in(root, path, trash)?;
     std::fs::remove_file(&full).map_err(|e| format!("cannot delete {path}: {e}"))?;
-    let add =std::process::Command::new("git")
-        .args(["add", "--", &path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git add failed: {e}"))?;
-    if !add.status.success() {
-        return Err(String::from_utf8_lossy(&add.stderr).trim().to_string());
+    if !commit {
+        return Ok(String::new());
     }
-    let msg = format!("delete {path} in the app");
-    let commit = std::process::Command::new("git")
-        .args(["commit", "-q", "-m", &msg, "--", &path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git commit failed: {e}"))?;
-    if !commit.status.success() {
-        let err = String::from_utf8_lossy(&commit.stdout).to_string()
-            + &String::from_utf8_lossy(&commit.stderr);
-        if err.contains("nothing to commit") || err.contains("no changes added") {
-            return Ok(String::new());
-        }
-        return Err(err.trim().to_string());
-    }
-    let sha = std::process::Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git rev-parse failed: {e}"))?;
-    Ok(String::from_utf8_lossy(&sha.stdout).trim().to_string())
+    stage_and_commit(root, &format!("delete {path} in the app"), &[path])
 }
 
 /// Rename (or move) a file from `old_path` to `new_path`. Both paths must stay
 /// inside the project root and must be in the same directory.
+/// #14639: the operator's own checkout renames on disk only; a seat worktree commits.
 #[tauri::command]
 pub(crate) fn rename_file(
     project: String,
@@ -193,6 +197,14 @@ pub(crate) fn rename_file(
     if !old_full.starts_with(&root) || !new_full.starts_with(&root) {
         return Err("path escapes the project".into());
     }
+    rename_file_in(&root, &old_path, &new_path, seat.is_some())
+}
+
+/// The disk leg of rename, shared by both scopes. `commit` (a seat worktree) stages both sides
+/// and commits the rename; without it git shows the deletion and the untracked new name in Changes.
+pub(crate) fn rename_file_in(root: &Path, old_path: &str, new_path: &str, commit: bool) -> Result<String, String> {
+    let old_full = root.join(old_path);
+    let new_full = root.join(new_path);
     if !old_full.is_file() {
         return Err("the source file does not exist".into());
     }
@@ -205,42 +217,10 @@ pub(crate) fn rename_file(
     }
     std::fs::rename(&old_full, &new_full)
         .map_err(|e| format!("cannot rename {old_path} to {new_path}: {e}"))?;
-    let add_old = std::process::Command::new("git")
-        .args(["add", "--", &old_path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git add failed: {e}"))?;
-    if !add_old.status.success() {
-        return Err(String::from_utf8_lossy(&add_old.stderr).trim().to_string());
+    if !commit {
+        return Ok(String::new());
     }
-    let add_new = std::process::Command::new("git")
-        .args(["add", "--", &new_path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git add failed: {e}"))?;
-    if !add_new.status.success() {
-        return Err(String::from_utf8_lossy(&add_new.stderr).trim().to_string());
-    }
-    let msg = format!("rename {old_path} to {new_path} in the app");
-    let commit = std::process::Command::new("git")
-        .args(["commit", "-q", "-m", &msg, "--", &old_path, "--", &new_path])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git commit failed: {e}"))?;
-    if !commit.status.success() {
-        let err = String::from_utf8_lossy(&commit.stdout).to_string()
-            + &String::from_utf8_lossy(&commit.stderr);
-        if err.contains("nothing to commit") || err.contains("no changes added") {
-            return Ok(String::new());
-        }
-        return Err(err.trim().to_string());
-    }
-    let sha = std::process::Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(&root)
-        .output()
-        .map_err(|e| format!("git rev-parse failed: {e}"))?;
-    Ok(String::from_utf8_lossy(&sha.stdout).trim().to_string())
+    stage_and_commit(root, &format!("rename {old_path} to {new_path} in the app"), &[old_path, new_path])
 }
 
 // Move, folder rename and delete, reveal and image bytes (#14106). They touch the checkout only:
@@ -432,6 +412,10 @@ pub(crate) fn read_image(project: String, path: String, seat: Option<String>) ->
 #[cfg(test)]
 #[path = "file_ops_move_tests.rs"]
 mod file_ops_move_tests;
+
+#[cfg(test)]
+#[path = "file_ops_scope_tests.rs"]
+mod file_ops_scope_tests;
 
 #[cfg(test)]
 mod file_guard_tests {

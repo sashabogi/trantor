@@ -9,6 +9,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ScmSidebar } from "./index";
 import { flatChanges, groupChanges } from "./ChangesSection";
 import { readScmSectionOpen, readScmView, writeScmSectionOpen, writeScmView, SCM_KEY_PREFIX } from "./sectionState";
+import { useScopeGit } from "../../screens/Code/useScopeGit";
 import type { SeatInfo } from "../../screens/Code/model";
 import type { ScopeSnapshot, ScopeState } from "../../screens/Code/useScopeGit";
 
@@ -34,7 +35,7 @@ const SEATS: SeatInfo[] = [
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "netcup", hasWorktree: false },
 ];
 
-type IpcArgs = { project?: string; agent?: string; scope?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string };
+type IpcArgs = { project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string };
 type Call = { command: string; args: IpcArgs };
 let calls: Call[];
 type Opened = { file: string[]; change: string[]; commit: string[] };
@@ -45,6 +46,7 @@ let stashReply: string;
 let mutations: number;
 let worktreeReply: unknown[];
 let conflicts: string[];
+let created: string[];
 
 let host: HTMLDivElement;
 let root: Root;
@@ -58,6 +60,7 @@ beforeEach(() => {
   mutations = 0;
   worktreeReply = [];
   conflicts = [];
+  created = [];
   state = { kind: "ok", snap: SEAT_SNAP };
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -69,7 +72,12 @@ beforeEach(() => {
     const args = (payload ?? {}) as IpcArgs;
     calls.push({ command, args });
     if (command === "project_files") return ROOTS;
-    if (command === "git_panel") return JSON.stringify(PANEL);
+    // #14639: a created file lands untracked, as git reports it after the disk-only create.
+    if (command === "git_panel") {
+      const untracked = created.map(path => ({ path, x: "?", y: "?" }));
+      return JSON.stringify(untracked.length ? { ...PANEL, status: [...STATUS, ...untracked] } : PANEL);
+    }
+    if (command === "create_file") { created.push(String(args.path)); return ""; }
     if (command === "git_stage") return null;
     if (command === "git_commit") return "newsha";
     if (command === "git_fetch") return fetchReply?.();
@@ -367,6 +375,44 @@ describe("the Changes / Files switch (#14344)", () => {
     expect(row?.getAttribute("data-selected")).toBe("true");
     expect(row?.className).toContain("h-6");
     expect(row?.lastElementChild?.getAttribute("data-letter")).toBe("M");
+  });
+});
+
+describe("create in the main checkout stays in Changes (#14639)", () => {
+  const press = (el: Element | null, k: string) => act(async () => { el?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+
+  it("a newly created file shows untracked with the Stage chip, and nothing is committed for it", async () => {
+    // the real host wiring: the sidebar's state comes from the shared scope read, so the
+    // Explorer's own refresh after the op reaches Changes without anyone re-rendering by hand
+    function Host() {
+      const { state: live } = useScopeGit("trantor", null);
+      return <ScmSidebar project="trantor" scope={null} scopeName="project checkout" state={live} seats={SEATS}
+        onPickScope={() => undefined} onMutated={() => undefined}
+        onOpenFile={() => undefined} onOpenChange={() => undefined} onOpenCommit={() => undefined} />;
+    }
+    await act(async () => { root.render(<Host />); });
+    await flush(); await flush();
+    await showFiles();
+    await flush();
+    await click(host.querySelector('button[aria-label="New file"]'));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="file name"]');
+    if (!input) throw new Error("no name input");
+    input.value = "src/drill.txt";
+    await press(input, "Enter");
+    await flush(); await flush();
+    // the op touched the disk only: no stage, no commit
+    expect(calls.find(c => c.command === "create_file")?.args).toMatchObject({ project: "trantor", path: "src/drill.txt", seat: null });
+    expect(calls.find(c => c.command === "git_commit")).toBeUndefined();
+    expect(calls.find(c => c.command === "git_stage")).toBeUndefined();
+    await click([...host.querySelectorAll("button")].find(b => b.textContent === "Changes") ?? null);
+    await flush();
+    const row = host.querySelector('[data-change="src/drill.txt"]');
+    expect(row).not.toBeNull();
+    // the end block holds the Stage chip then the letter, which stays the far-right element
+    expect(row?.lastElementChild?.lastElementChild?.textContent).toBe("U");
+    const chip = row?.querySelector<HTMLButtonElement>("button[data-stage]");
+    expect(chip?.textContent).toBe("Stage");
+    expect(chip?.title).toBe("Stage this new file");
   });
 });
 
