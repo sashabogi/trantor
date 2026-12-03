@@ -15,7 +15,7 @@ function ReplyActions({ text }: { text: string }) {
 /** `copy` is the markdown the pill copies; omit it for narration between tool calls. */
 export function AssistantText({ text, copy }: { text: string; copy?: string }) {
   return (
-    <div className="group relative">
+    <div className="group relative min-w-0">
       <Markdown text={text} />
       {copy !== undefined && <ReplyActions text={copy} />}
     </div>

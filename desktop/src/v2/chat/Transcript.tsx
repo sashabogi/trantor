@@ -22,7 +22,7 @@ const AgentTurn = memo(function AgentTurn({ turn, results, finished, workedMs }:
   const reply = turn.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n\n");
   if (items.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {items.map((it, i) => {
         if (it.type === "block" && it.block.kind === "text") return <AssistantText key={i} text={it.block.text} copy={i === lastText ? reply : undefined} />;
         if (it.type === "block" && it.block.kind === "tool" && isAsk(it.block.tool)) {
@@ -55,8 +55,8 @@ export function Transcript({ turns, results, working = false, scale = 1, childre
   });
   const answerOf = (i: number) => { let p = i; while (p >= 0 && grouped[p].role !== "user") p--; return p; };
   return (
-    <div data-testid="transcript" className="@container" style={scale === 1 ? undefined : { zoom: scale }}>
-      <div className="flex flex-col gap-2 px-3 pb-2 pt-3 @[420px]:px-4">
+    <div data-testid="transcript" className="@container min-w-0" style={scale === 1 ? undefined : { zoom: scale }}>
+      <div className="flex min-w-0 flex-col gap-2 px-3 pb-2 pt-3 @[420px]:px-4">
         {grouped.map((t, i) => {
           if (isDividerTurn(t)) {
             return (
@@ -67,7 +67,7 @@ export function Transcript({ turns, results, working = false, scale = 1, childre
           }
           if (t.role === "user") {
             return (
-              <div key={i} className="flex flex-col gap-2">
+              <div key={i} className="flex min-w-0 flex-col gap-2">
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;

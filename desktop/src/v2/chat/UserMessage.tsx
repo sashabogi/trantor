@@ -18,8 +18,8 @@ export function UserMessage({ text, queued, prompt }: { text: string; queued?: b
     setClipped(el.clientHeight > 0 ? el.scrollHeight > el.clientHeight + 1 : text.split("\n").length > CLAMP_LINES);
   }, [text, expanded]);
   return (
-    <div className="mt-3 flex flex-col items-end gap-1">
-      <div className="max-w-[min(520px,85%)] rounded-xl rounded-br-sm border border-[var(--v2-edge-2)] bg-[var(--v2-raised)] px-3 py-2 text-v2-base leading-[1.55]">
+    <div className="mt-3 flex min-w-0 flex-col items-end gap-1">
+      <div className="min-w-0 max-w-[min(520px,85%)] rounded-xl rounded-br-sm border border-[var(--v2-edge-2)] bg-[var(--v2-raised)] px-3 py-2 text-v2-base leading-[1.55]">
         <div ref={ref} data-prompt-id={prompt.id} data-prompt-ts={prompt.ts} data-prompt-reply={prompt.reply}
           data-prompt-worked-ms={prompt.workedMs} data-prompt-files={prompt.files?.length ? JSON.stringify(prompt.files) : undefined}
           className="whitespace-pre-wrap [overflow-wrap:anywhere]"

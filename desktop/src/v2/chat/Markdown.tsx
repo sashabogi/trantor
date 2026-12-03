@@ -82,7 +82,7 @@ function inline(text: string, depth = 0): InlineNode[] {
   return out;
 }
 
-const CODE_CHIP = "v2-mono rounded-sm bg-[var(--v2-sunken)] px-1 py-px text-[.92em] text-[var(--v2-text-2)]";
+const CODE_CHIP = "whitespace-normal [overflow-wrap:anywhere] v2-mono rounded-sm bg-[var(--v2-sunken)] px-1 py-px text-[.92em] text-[var(--v2-text-2)]";
 
 /** `linkify` is off inside a link's own label, where a nested anchor would be invalid. */
 function renderInline(nodes: InlineNode[], linkify = true): ReactNode {
@@ -279,7 +279,7 @@ function Table({ block }: { block: Extract<MdBlock, { kind: "table" }> }) {
   const side = (c: number): "left" | "right" | "center" => block.align[c] ?? (numeric[c] ? "right" : "left");
   const alignClass = { left: "text-left", right: "text-right", center: "text-center" } as const;
   return (
-    <div className="my-[.7em] overflow-x-auto rounded-md border border-[var(--v2-edge)]">
+    <div className="my-[.7em] min-w-0 max-w-full overflow-x-auto rounded-md border border-[var(--v2-edge)]">
       <table className="w-full border-collapse text-v2-body leading-normal [overflow-wrap:normal] [word-break:normal]">
         <thead>
           <tr className="bg-[var(--v2-panel-2)]">
@@ -307,7 +307,7 @@ function Table({ block }: { block: Extract<MdBlock, { kind: "table" }> }) {
 
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   return (
-    <div data-code-block className="my-[.7em] overflow-hidden rounded-md border border-[var(--v2-edge)]">
+    <div data-code-block className="my-[.7em] min-w-0 max-w-full overflow-hidden rounded-md border border-[var(--v2-edge)]">
       <div className="flex h-6 items-center bg-[var(--v2-panel-2)] pl-2.5 pr-1">
         <span className="text-v2-micro text-[var(--v2-muted)]">{lang || "text"}</span>
         <span className="flex-1" />
@@ -357,5 +357,5 @@ function renderBlock(b: MdBlock, k: number): ReactNode {
 
 /** A chunk of assistant text as markdown. Never touches dangerouslySetInnerHTML. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div data-markdown className="text-v2-base leading-[1.65] [overflow-wrap:anywhere]">{parseBlocks(text).map(renderBlock)}</div>;
+  return <div data-markdown className="min-w-0 text-v2-base leading-[1.65] [overflow-wrap:anywhere]">{parseBlocks(text).map(renderBlock)}</div>;
 });
