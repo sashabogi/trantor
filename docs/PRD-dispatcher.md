@@ -111,6 +111,43 @@ Workspace layouts render, file actions don't commit). A scheduled canary runs th
 any that went quiet the same day. Every card names the features its files touch, and their probes
 join its drill. The orchestrator's brief before a batch lists open regressions first.
 
+### 7. Scrooge folds into Trantor (operator, 2026-12-03)
+
+Scrooge (`engine/`, a Claude Code plugin from about a year ago, Python) was the first attempt at
+this: route each task to the best quality-per-cost model and keep a spend ledger. What it has today:
+a weighing formula (capability floor by difficulty percentile, then quality^1.5 / cost^w), a
+capability snapshot from 2026-06-04, a price list from 2026-06-01, hand-written per-model lessons,
+a cost ledger, and one-shot calls to cheap models. The Advisor carries a second, simpler copy of the
+same logic in JavaScript (`scroogeModelFor` in `bin/advise.mjs`), so the two already disagree.
+
+Decision proposed: Scrooge stops being a separate plugin and becomes the Dispatcher's engine inside
+Trantor, in one language (Node, like the rest of the CLI and hub; doctrine rule 6, one language per
+layer). Keep the weighing idea, the ledger and the lessons; replace the frozen snapshots with the live
+ledger (section 1) and learned fitness (section 2). Scrooge's one-shot calls become one harness the
+Dispatcher can pick ("stateless one-shot"), next to crew seats and sub-agents. `relay_scrooge` and
+the `scrooge` command keep working as thin wrappers until nothing calls them, then go.
+
+### 8. Any orchestrator, not only Claude Code (operator, 2026-12-03)
+
+Someone who installs Trantor may orchestrate from Codex, the DeepSeek harness, Kimi or anything
+else. So the Dispatcher lives in Trantor's own surfaces, never in one harness's plugin system:
+
+- The hub holds the ledger, fitness and decisions (`/capacity`, `/advise`), reachable by any signed
+  client.
+- The CLI exposes them plainly (`trantor capacity`, `trantor advise`, `trantor dispatch`), with
+  `--json` for agents.
+- The relay MCP server exposes the same as tools (`relay_capacity`, `relay_advise`), and MCP works in
+  Codex, Kimi, opencode and Claude Code alike.
+- The orchestrator brief and the dispatch rule reach each harness through what `trantor connect`
+  already wires per CLI (hooks where a harness has them, rules or instruction files where it does
+  not), generated from one source.
+- Claude-specific pieces (sub-agents, Workflows) are one more harness the Dispatcher may pick when the
+  orchestrator is Claude Code, never a requirement. The equivalent for a Codex orchestrator is its
+  own sub-agents or crew seats.
+
+Gate: the same batch, run with Codex as the orchestrator, gets the same plan from `trantor advise`
+and dispatches it without anything Claude-only.
+
 ## Hard-coding that becomes data
 
 The roster, seat preference per difficulty, token forecasts, capability floors, the pinned price
@@ -129,6 +166,8 @@ and the 8-model static catalog. Reset times are already read live and stay that 
 | 6 | `advise` v2: per-card provider, model, effort, harness, machine, parallel groups | 1, 2, 3 | after |
 | 7 | Orchestrator preflight at session start and the dispatch rule | 2, 6 | after |
 | 8 | Placement across Mac and netcup, seats started where advise says | 2, 6 | after |
+| 9 | Scrooge folded in: one Node engine, `scrooge` and `relay_scrooge` as wrappers, Python engine retired | 3, 6 | after |
+| 10 | Orchestrator-agnostic surfaces and a Codex-as-orchestrator drill | 6, 7 | after |
 
 Slices 1 to 5 run at once on five seats, each a small card with its own drill.
 
