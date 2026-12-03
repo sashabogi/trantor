@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
 import { runDisk, formatHuman, launchdPlist, diskSummary } from "../lib/disk.mjs";
+import { reloadLaunchAgent } from "../lib/launchd.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -40,11 +41,13 @@ async function install() {
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(plistPath, launchdPlist({ scriptPath: join(ROOT, "bin", "disk.mjs"), logPath }));
   const uid = userInfo().uid;
-  exec("launchctl", ["bootout", `gui/${uid}/com.trantor.disk`]);
-  const r = exec("launchctl", ["bootstrap", `gui/${uid}`, plistPath]);
-  if (r.status !== 0) {
-    // bootout+bootstrap can race an existing job; load -w is the legacy fallback.
-    exec("launchctl", ["load", "-w", plistPath]);
+  // #14661: reload through bootout-wait-bootstrap; if launchd still refuses, the legacy load -w is
+  // the fallback — and a bootstrap that fails BOTH ways is an error, never a quiet "installed".
+  const launchctl = (argv) => { const r = exec("launchctl", argv); return { status: r.status ?? 1, stdout: String(r.stdout || "") }; };
+  const reloaded = reloadLaunchAgent({ label: "com.trantor.disk", plist: plistPath, domain: `gui/${uid}`, launchctl });
+  if (!reloaded.ok && exec("launchctl", ["load", "-w", plistPath]).status !== 0) {
+    console.error(`trantor disk install: launchctl refused ${plistPath} (bootstrap and load -w both failed) — the daily job is NOT installed`);
+    process.exit(1);
   }
   console.log(`installed: ${plistPath}\nruns every day at 09:00 (safe tier only); result lands as one bus message. Log: ${logPath}`);
 }

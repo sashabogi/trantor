@@ -10,7 +10,7 @@ import { shortSocketDir } from "../lib/socket-dir.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { resolveRecipient, resolveRecipientDetailed, fallbackSocketDirs, postNudgeDetailed, tokenFromEnvironment, processRows, wakeOnce, keepalivePlist } from "../../bin/wake-nudge.mjs";
+import { resolveRecipient, resolveRecipientDetailed, fallbackSocketDirs, postNudgeDetailed, tokenFromEnvironment, processRows, wakeOnce, keepalivePlist, reapStrayWakeNudges } from "../../bin/wake-nudge.mjs";
 import { plistProgramArguments } from "../../lib/launch-node.mjs";
 import { planDutyNudges, readDutyNudgeState } from "../../lib/duty-nudges.mjs";
 import { ledgerPaths } from "../../hooks/lib/inbox-ledger.mjs";
@@ -132,6 +132,33 @@ test("launchd plist keeps the daemon alive, escapes paths and resolves node at e
   if (process.platform === "darwin") execFileSync("plutil", ["-lint", path]);
 });
 
+// #14661: after a reload, a wake-nudge run process outside the fresh job's tree is a stray the
+// canary would mistake for health — the reaper kills it, scoped to THIS script's own path.
+test("stray reaper kills only unowned run processes of this script, never the job tree or another install", () => {
+  const self = join(root, "bin", "wake-nudge.mjs");
+  const other = join(root, ".agent-bus-out", "other-install", "wake-nudge.mjs");
+  const ps = [
+    "  100      1 /bin/bash -c NODE_BIN=$(command -v node); exec \"$NODE_BIN\" " + self + " run --hub http://x",
+    "  101    100 /usr/local/bin/node " + self + " run --hub http://x",
+    "  200      1 /usr/local/bin/node " + self + " run --hub http://x",
+    `  201      1 /usr/local/bin/node ${other} run --hub http://x`,
+    "  300      1 /usr/local/bin/node " + self + " once --hub http://x",
+    "  400      1 /usr/bin/sleep 30",
+  ].join("\n");
+  const command = () => ps;
+  const killed = [];
+  const kill = pid => killed.push(pid);
+  assert.equal(processRows(ps).length, 6, "the fixture ps parses");
+  assert.deepEqual(reapStrayWakeNudges(100, { command, kill }), [200],
+    "the owned bash (100) and its node child (101) survive; this install's stray (200) dies; the other install (201), once (300) and sleep (400) never match");
+  assert.deepEqual(reapStrayWakeNudges(0, { command, kill }), [], "no owned pid yet — the sweep is skipped, nothing is killed");
+  assert.deepEqual(killed, [200]);
+  assert.deepEqual(reapStrayWakeNudges(100, { command: () => { throw new Error("ps failed"); }, kill }), [], "a failed ps read reaps nothing");
+  const throwing = { command, kill: () => { throw new Error("gone"); } };
+  assert.doesNotThrow(() => reapStrayWakeNudges(100, throwing), "a kill that races process exit is swallowed");
+  assert.deepEqual(reapStrayWakeNudges(100, throwing), [], "a swallowed kill is not reported as reaped");
+});
+
 test("event cursor reads only new alerts, retains failed polls and resets after hub replacement", async () => {
   const cursor = { id: 0, ts: 0 };
   let events = [alert(61)];
@@ -202,6 +229,107 @@ if(process.argv[2]==='bootstrap') process.exit(Number(process.env.WAKE_TEST_LAUN
   assert.throws(() => invoke(["status"], { WAKE_TEST_DUTY_EXIT: "7" }), error => error.status === 7 && /com.trantor.wake-nudge/.test(error.stdout));
   assert.throws(() => invoke(["down"], { WAKE_TEST_DUTY_EXIT: "7" }), error => error.status === 7);
   assert.equal(existsSync(plist), false);
+});
+
+// #14661: the reload drill. The job is ALREADY registered and launchctl is in the incident's mood:
+// bootout tears down asynchronously and the first bootstrap fails (status 5). duty up must still
+// land a loaded agent with a fresh pid and exit 0 — never an orphan polling outside launchd.
+test("duty up reloads an already-registered wake-nudge through a failing first bootstrap", { skip: process.platform !== "darwin" }, () => {
+  const fixture = join(dir, "reload");
+  const bin = join(fixture, "bin"); mkdirSync(bin, { recursive: true });
+  const home = join(fixture, "home"); mkdirSync(home);
+  const bus = join(home, ".agent-bus"); mkdirSync(join(bus, "keys"), { recursive: true });
+  for (const file of ["cli.mjs", "wake-nudge.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
+  for (const folder of ["lib", "hooks"]) symlinkSync(join(root, folder), join(fixture, folder));
+  const log = join(fixture, "calls.jsonl");
+  const state = join(fixture, "launchctl-state.json");
+  writeFileSync(join(bin, "duty.mjs"), `import {appendFileSync} from 'node:fs';
+appendFileSync(process.env.WAKE_TEST_LOG, JSON.stringify(['duty',...process.argv.slice(2)])+'\\n');
+console.log('com.trantor.duty up');
+process.exit(0);`);
+  // Stateful launchctl: the job starts LOADED; bootout drops it; the FIRST bootstrap after a
+  // bootout fails with the incident's status 5, the second lands and re-lists with pid 9999.
+  writeFileSync(join(bin, "launchctl"), `#!${process.execPath}
+import {appendFileSync, readFileSync, existsSync, writeFileSync} from 'node:fs';
+appendFileSync(process.env.WAKE_TEST_LOG, JSON.stringify(['launchctl',...process.argv.slice(2)])+'\\n');
+const st = process.env.WAKE_TEST_STATE;
+const s = existsSync(st) ? JSON.parse(readFileSync(st, 'utf8')) : { loaded: true, boots: 0 };
+const cmd = process.argv[2];
+if (cmd === 'bootout') s.loaded = false;
+if (cmd === 'bootstrap') {
+  s.boots++;
+  if (s.boots === 1) { writeFileSync(st, JSON.stringify(s)); process.exit(5); }
+  s.loaded = true;
+}
+writeFileSync(st, JSON.stringify(s));
+if (cmd === 'list') console.log(s.loaded ? '9999\\t0\\tcom.trantor.wake-nudge' : 'PID\\tStatus\\tLabel');
+process.exit(0);`, { mode: 0o700 });
+  writeFileSync(join(bus, "keys", "claude_trantor-duty.json"), JSON.stringify({ pubkey: "fixture", privkey: "fixture" }));
+  const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus, PATH: `${bin}:${process.env.PATH}`, WAKE_TEST_LOG: log, WAKE_TEST_STATE: state };
+  const plist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
+  const out = execFileSync(process.execPath, [join(bin, "cli.mjs"), "duty", "up", "--hub", "http://localhost:54321"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.match(out, /com\.trantor\.wake-nudge installed \(pid 9999\)/);
+  assert.match(readFileSync(plist, "utf8"), /http:\/\/localhost:54321/);
+  const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row[0] === "launchctl");
+  const argv = row => row[1];
+  assert.ok(calls.some(row => argv(row) === "bootout"), "the registered job is booted out first");
+  const boots = calls.filter(row => argv(row) === "bootstrap");
+  assert.equal(boots.length, 2, "the failed first bootstrap is retried, not fatal");
+  assert.ok(calls.some(row => argv(row) === "list"), "the label's teardown is watched before bootstrapping");
+  const s = JSON.parse(readFileSync(state, "utf8"));
+  assert.equal(s.loaded, true, "the agent ends up loaded");
+});
+
+// #14661: the up path itself, hermetic on every platform — the platform is patched to darwin via
+// -r (launchd is macOS-only) and launchctl is a stateful PATH stub, so the reload logic runs
+// for real: already loaded, teardown race, first bootstrap refused, second lands with a pid.
+test("wake-nudge up reloads an already-registered job through a refused first bootstrap (patched platform)", () => {
+  const fixture = join(dir, "hermetic-up");
+  const bin = join(fixture, "bin"); mkdirSync(bin, { recursive: true });
+  const home = join(fixture, "home"); mkdirSync(home);
+  const bus = join(home, ".agent-bus"); mkdirSync(join(bus, "keys"), { recursive: true });
+  const patch = join(fixture, "as-darwin.cjs");
+  writeFileSync(patch, "Object.defineProperty(process, 'platform', { value: 'darwin' });\n");
+  const state = join(fixture, "launchctl-state.json");
+  const log = join(fixture, "calls.jsonl");
+  writeFileSync(join(bin, "launchctl"), `#!${process.execPath}
+import {appendFileSync, readFileSync, existsSync, writeFileSync} from 'node:fs';
+appendFileSync(process.env.WAKE_TEST_LOG, JSON.stringify(['launchctl',...process.argv.slice(2)])+'\\n');
+const st = process.env.WAKE_TEST_STATE;
+const s = existsSync(st) ? JSON.parse(readFileSync(st, 'utf8')) : { loaded: true, boots: 0 };
+const cmd = process.argv[2];
+if (cmd === 'bootout') s.loaded = false;
+if (cmd === 'bootstrap') {
+  s.boots++;
+  if (process.env.WAKE_TEST_BOOTSTRAP_EXIT !== 'always' && s.boots === 1) { writeFileSync(st, JSON.stringify(s)); process.exit(5); }
+  s.loaded = true;
+}
+writeFileSync(st, JSON.stringify(s));
+if (cmd === 'list') console.log(s.loaded ? '7777\\t0\\tcom.trantor.wake-nudge' : 'PID\\tStatus\\tLabel');
+process.exit(Number(process.env.WAKE_TEST_BOOTSTRAP_EXIT === 'always' ? 5 : 0));`, { mode: 0o700 });
+  writeFileSync(join(bus, "keys", "claude_trantor-duty.json"), JSON.stringify({ pubkey: "fixture", privkey: "fixture" }));
+  const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus, PATH: `${bin}:${process.env.PATH}`, WAKE_TEST_LOG: log, WAKE_TEST_STATE: state };
+  const up = (extra = {}) => {
+    try {
+      const stdout = execFileSync(process.execPath, ["-r", patch, join(root, "bin", "wake-nudge.mjs"), "up", "--hub", "http://localhost:54321"], { env: { ...env, ...extra }, encoding: "utf8" });
+      return { code: 0, stdout };
+    } catch (e) { return { code: e.status, stdout: e.stdout, stderr: e.stderr }; }
+  };
+  const good = up();
+  assert.equal(good.code, 0, good.stderr);
+  assert.match(good.stdout, /com\.trantor\.wake-nudge installed \(pid 7777\)/, good.stdout);
+  const plist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
+  assert.match(readFileSync(plist, "utf8"), /http:\/\/localhost:54321/);
+  const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const argv = (row) => row[1];
+  assert.ok(calls.some((row) => argv(row) === "bootout"), "the registered job is booted out before any bootstrap");
+  assert.equal(calls.filter((row) => argv(row) === "bootstrap").length, 2, "the refused first bootstrap is retried");
+  assert.ok(calls.some((row) => argv(row) === "list"), "the teardown is watched");
+  rmSync(log); writeFileSync(log, "");
+  const bad = up({ WAKE_TEST_BOOTSTRAP_EXIT: "always" });
+  assert.equal(bad.code, 1, "a bootstrap launchd keeps refusing is exit 1");
+  assert.match(bad.stderr || bad.stdout, /launchctl bootstrap gui\/\d+ .* failed with status 5/);
+  assert.match(bad.stderr || bad.stdout, /NOT loaded/);
 });
 
 for (const mode of ["accept", "hold"]) test(`parked claude -p respects ${mode} on UNDELIVERED`, { skip: process.env.WAKE_NUDGE_LIVE !== "1", timeout: 90000 }, async () => {

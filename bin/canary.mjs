@@ -14,6 +14,7 @@ import {
   runCanary, tally, advanceEpisodes, episodeMessage, readEpisodes, recordRun,
   defaultContext, canaryPlist, CANARY_LABEL,
 } from "../lib/canary/canary.mjs";
+import { reloadLaunchAgent } from "../lib/launchd.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const PROJECT = "trantor";
@@ -35,8 +36,9 @@ if (cmd === "install") {
   mkdirSync(join(busDir(), "logs"), { recursive: true });
   mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true });
   writeFileSync(PLIST_PATH, canaryPlist({ script: SELF, busDir: busDir() }), { mode: 0o644 });
-  try { launchctl(["bootout", `gui/${process.getuid()}/${CANARY_LABEL}`]); } catch { /* first install has no prior job */ }
-  launchctl(["bootstrap", `gui/${process.getuid()}`, PLIST_PATH]);
+  // #14661: reload through bootout-wait-bootstrap; a failed bootstrap is an error, not a stack.
+  const reloaded = reloadLaunchAgent({ label: CANARY_LABEL, plist: PLIST_PATH, domain: `gui/${process.getuid()}` });
+  if (!reloaded.ok) { console.error(reloaded.error); process.exit(1); }
   console.log(`installed: ${PLIST_PATH}\nruns every day at 09:30; failures post to the ${PROJECT} lane and the app once per episode`);
   process.exit(0);
 }

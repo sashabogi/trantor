@@ -297,6 +297,37 @@ console.log("\n# bin/canary.mjs end to end (fake hub, temp bus)");
   server.close();
 }
 
+// #14661: install reloads through bootout-wait-bootstrap; a bootstrap launchd refuses is an
+// error exit, never a stack or a quiet "installed" with the job unloaded. Darwin-only drill.
+console.log("\n# bin/canary.mjs install (stubbed launchctl)");
+if (process.platform === "darwin") {
+  const home = mkdtempSync(join(TMP, "install-home-"));
+  const bus = join(home, ".agent-bus"); mkdirSync(join(bus, "logs"), { recursive: true });
+  const stub = mkdtempSync(join(TMP, "install-bin-"));
+  const log = join(stub, "calls.jsonl");
+  const launchctlExit = join(stub, "exit-code");
+  writeFileSync(join(stub, "launchctl"), `#!${process.execPath}
+import {appendFileSync, readFileSync, existsSync} from 'node:fs';
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n');
+if (process.argv[2] === 'list') console.log('PID\\tStatus\\tLabel');
+process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0);`, { mode: 0o700 });
+  const runInstall = () => new Promise((resolve) => {
+    execFile(process.execPath, [join(ROOT, "bin", "canary.mjs"), "install"], { env: { ...process.env, HOME: home, AGENT_BUS_DIR: bus, PATH: `${stub}:${process.env.PATH}` } },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  });
+  writeFileSync(launchctlExit, "0");
+  const good = await runInstall();
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  ok("a clean install exits 0 after bootout-then-bootstrap", good.code === 0 && /installed/.test(good.stdout), `${good.code} ${good.stderr}`);
+  ok("the reload order is bootout before bootstrap", calls().findIndex((c) => c[0] === "bootout") < calls().findIndex((c) => c[0] === "bootstrap"));
+  ok("the plist landed in the temp home", existsSync(join(home, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)));
+  const fresh = readFileSync(log, "utf8").length;
+  writeFileSync(launchctlExit, "5");
+  const bad = await runInstall();
+  ok("a refused bootstrap exits 1 naming the job as NOT loaded", bad.code === 1 && /NOT loaded/.test(bad.stderr), `${bad.code} ${bad.stderr}`);
+  ok("the refused bootstrap was retried before failing", readFileSync(log, "utf8").length - fresh > 0 && calls().filter((c) => c[0] === "bootstrap").length >= 3);
+}
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

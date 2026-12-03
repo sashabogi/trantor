@@ -27,6 +27,7 @@ import { ledgerPaths } from "../hooks/lib/inbox-ledger.mjs";
 import { dutyEscalations, claimDutyNudges, auditDutyNudges, releaseDutyNudgeClaims } from "../lib/duty-nudges.mjs";
 import { reserveNudgeIds, releaseNudgeIds } from "../lib/nudge-ledger.mjs";
 import { recipientPanes } from "../lib/duty-recipient.mjs";
+import { reloadLaunchAgent } from "../lib/launchd.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const LABEL = "com.trantor.wake-nudge";
@@ -272,6 +273,25 @@ export function keepalivePlist({ bus, hub, home = homedir(), script = SELF, path
 </dict></plist>\n`;
 }
 
+// #14661: a reload whose bootout let a process escape leaves a poller outside launchd — the canary
+// probe reads that orphan as healthy while nothing would ever restart it. Reap wake-nudge run
+// processes the freshly-loaded job does not own; the pattern is THIS script's path (another
+// checkout's daemon is that install's business), and no owned pid yet means the sweep is skipped.
+const SELF_RUN_RE = new RegExp(`${SELF.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+run\\b`);
+export function reapStrayWakeNudges(ownedPid, { command = run, kill = (pid) => process.kill(pid, "SIGTERM") } = {}) {
+  if (!ownedPid) return [];
+  let rows;
+  try { rows = processRows(command("ps", ["-axo", "pid=,ppid=,command="])); } catch { return []; }
+  const owned = new Set(descendants(ownedPid, rows));
+  const reaped = [];
+  for (const row of rows) {
+    if (row.pid === process.pid || owned.has(row.pid)) continue;
+    if (!SELF_RUN_RE.test(row.command)) continue;
+    try { kill(row.pid); reaped.push(row.pid); } catch { /* already gone */ }
+  }
+  return reaped;
+}
+
 async function main() {
   const [cmd = "status", ...args] = process.argv.slice(2);
   const hub = fleetHub(args);
@@ -284,9 +304,13 @@ async function main() {
     mkdirSync(bus, { recursive: true });
     mkdirSync(dirname(plist), { recursive: true });
     writeFileSync(plist, keepalivePlist({ bus, hub }), { mode: 0o600 });
-    try { run("launchctl", ["bootout", service]); } catch { /* #7429: first install has no prior service. */ }
-    run("launchctl", ["bootstrap", `gui/${process.getuid()}`, plist]);
-    console.log(`${LABEL} installed; polling ${hub}`);
+    // #14661: reload the already-registered job instead of betting one bootstrap against the
+    // teardown race; a bootstrap that still fails is an error, never a quiet unloaded agent.
+    const reloaded = reloadLaunchAgent({ label: LABEL, plist, domain: `gui/${process.getuid()}` });
+    if (!reloaded.ok) throw new Error(reloaded.error);
+    const reaped = reapStrayWakeNudges(reloaded.pid);
+    for (const pid of reaped) console.error(`${LABEL}: reaped stray pid ${pid} that was polling outside launchd`);
+    console.log(`${LABEL} installed${reloaded.pid ? ` (pid ${reloaded.pid})` : ""}; polling ${hub}`);
   } else if (cmd === "down") {
     try { run("launchctl", ["bootout", service]); } catch { /* #7429: stop is idempotent. */ }
     rmSync(plist, { force: true });
