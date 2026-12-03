@@ -187,6 +187,147 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   ok("an installed keepalive with a dead seat accuses launchd, not silence",
     dutyIssues(r).some(e => /keepalive installed but the seat is down/.test(e.message)), JSON.stringify(dutyIssues(r)));
 
+  // (f)–(i) #14646: ALIVE is not AWAKE. The duty process once sat up for three days on a node
+  // binary a Homebrew upgrade had deleted mid-flight — parked, turnless, looking healthy. A seat
+  // that is up must have turned within 24h, and the fault says WHEN it last turned.
+  const turnLog = (rows) => rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+  const HOUR = 3600 * 1000;
+  hubState.dutySession = "claude:trantor-duty";
+  hubState.sessions = [{ session: "claude:trantor-duty", lastSeen: Date.now() }];
+  h = mkDutyHome({
+    ".agent-bus/duty.pid": String(process.pid),
+    ".agent-bus/logs/claude-trantor-duty.jsonl": turnLog([{ ts: Date.now() - 5 * 60 * 1000, persona: "claude", turn: 7 }]),
+  });
+  r = await runDuty(h);
+  ok("a live seat with a fresh turn reports the turn, not a fault",
+    dutyOks(r).some(e => /turned \d+m ago/.test(e.message)) && !dutyIssues(r).some(e => /turnless|NO turn/.test(e.message)),
+    JSON.stringify([...dutyOks(r), ...dutyIssues(r)]));
+
+  hubState.sessions = [{ session: "claude:trantor-duty", lastSeen: Date.now() }];
+  const stale = Date.now() - 52 * HOUR;
+  h = mkDutyHome({
+    ".agent-bus/duty.pid": String(process.pid),
+    ".agent-bus/logs/claude-trantor-duty.jsonl": turnLog([{ ts: stale, persona: "claude", boot: true }, { ts: stale, persona: "claude", turn: 3 }]),
+  });
+  r = await runDuty(h);
+  ok("a live seat whose last turn is 2 days old is ALIVE but turnless, with the time it last turned",
+    dutyIssues(r).some(e => /ALIVE but turnless/.test(e.message) && /last turn was 2d ago/.test(e.message) && /nothing has triaged the fleet since/.test(e.message))
+    && dutyIssues(r).every(e => !/running deaf/.test(e.message) || /turnless/.test(e.message)),
+    JSON.stringify(dutyIssues(r)));
+  ok("…and the fix restarts the seat",
+    dutyIssues(r).some(e => /trantor duty up/.test(e.fix || "")), JSON.stringify(dutyIssues(r).map(e => e.fix)));
+
+  h = mkDutyHome({
+    ".agent-bus/duty.pid": String(process.pid),
+    ".agent-bus/logs/claude-trantor-duty.jsonl": turnLog([{ ts: Date.now() - 60 * 1000, persona: "claude", boot: true }]),
+  });
+  r = await runDuty(h);
+  ok("a seat restarted a minute ago with no turn yet is a note, not a fault",
+    r.notes.some(e => String(e.section || "").startsWith("duty seat") && /restarted \d+m ago — no turn yet/.test(e.message))
+    && !dutyIssues(r).some(e => /turnless|NO turn/.test(e.message)),
+    JSON.stringify(r.notes.filter(e => String(e.section || "").startsWith("duty seat"))));
+
+  h = mkDutyHome({ ".agent-bus/duty.pid": String(process.pid) });
+  r = await runDuty(h);
+  ok("a live seat with no turn log at all is flagged as never having woken",
+    dutyIssues(r).some(e => /NO turn on record/.test(e.message)), JSON.stringify(dutyIssues(r)));
+
+  fh.close();
+}
+
+// 6. #14646 launch agents: a Homebrew node upgrade deletes the versioned Cellar path older
+// launchers pinned, launchd restarts the job into exit 126, and the seat dies silently while
+// everything else looks installed. The doctor flags every gone program path, every pinned Cellar
+// path (wrong even while it exists), and the duty launcher's own exec line (node INSIDE the script).
+{
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { keepalivePlist } = await import("../../bin/wake-nudge.mjs");
+  const { nodeResolverSnippet } = await import("../../lib/launch-node.mjs");
+  const HOUR = 3600 * 1000;
+  const agentsIssues = (r) => r.issues.filter(e => String(e.section || "").startsWith("launch agents"));
+  const agentsOks = (r) => r.ok.filter(e => String(e.section || "").startsWith("launch agents"));
+  const hubState = { dutySession: "", sessions: [] };
+  const http = await import("node:http");
+  const fh = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://x");
+    res.writeHead(200, { "content-type": "application/json" });
+    if (u.pathname === "/overseer/status") return res.end(JSON.stringify({ dutySession: hubState.dutySession }));
+    if (u.pathname === "/peers") return res.end(JSON.stringify({ sessions: hubState.sessions }));
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => fh.listen(0, "127.0.0.1", r));
+  const FURL = `http://127.0.0.1:${fh.address().port}`;
+  const mkHome = (files = {}) => {
+    const h = mkdtempSync(join(tmpdir(), "trantor-agents-"));
+    mkdirSync(join(h, ".agent-bus"), { recursive: true });
+    writeFileSync(join(h, ".agent-bus", "config.json"), JSON.stringify({ url: FURL }));
+    for (const [p, c] of Object.entries(files)) {
+      const f = join(h, p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, c);
+    }
+    return h;
+  };
+  const runHome = (home) => new Promise((resolve) => {
+    const kid = spawn(process.execPath, [join(HERE, "bin", "doctor.mjs"), "--json"], {
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+    });
+    let so = "";
+    kid.stdout?.on?.("data", (d) => (so += d));
+    kid.on("close", () => { try { resolve(JSON.parse(so)); } catch (e) { resolve({ ok: [], issues: [], notes: [], _err: String(e) }); } });
+  });
+
+  // (a) healthy: modern plists that resolve node at exec time, every program present
+  let h = mkHome({});
+  const agentsDir = join(h, "Library", "LaunchAgents"); mkdirSync(agentsDir, { recursive: true });
+  const script = join(h, "bin", "wake-nudge.mjs"); mkdirSync(join(h, "bin"), { recursive: true }); writeFileSync(script, "");
+  writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist"),
+    keepalivePlist({ bus: join(h, ".agent-bus"), hub: FURL, home: h, script, path: "/usr/bin:/bin" }));
+  writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.duty.plist"),
+    `<plist version="1.0"><dict><key>Label</key><string>com.trantor.duty</string><key>ProgramArguments</key><array><string>/bin/bash</string><string>${join(h, ".agent-bus", "duty-launch.sh")}</string></array></dict></plist>`);
+  mkdirSync(join(h, ".agent-bus", "trantor-duty"), { recursive: true });
+  writeFileSync(join(h, ".agent-bus", "duty-launch.sh"),
+    `#!/bin/bash\nexport PATH='/usr/bin:/bin'\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${JSON.stringify(join(HERE, "bin", "crew-runner.mjs"))} 'claude' ${JSON.stringify(join(h, ".agent-bus", "trantor-duty"))}\n`);
+  let r = await runHome(h);
+  ok("healthy modern launchers (exec-time node) read as ok, with no agent flagged",
+    agentsOks(r).some(e => /every com\.trantor\.\* launch agent's program path exists \(2 agents\)/.test(e.message))
+    && agentsIssues(r).length === 0,
+    JSON.stringify([...agentsOks(r), ...agentsIssues(r)]));
+
+  // (b) the incident itself: an old plist pinning a Cellar node (still present) plus a gone script
+  h = mkHome({});
+  mkdirSync(join(h, "Library", "LaunchAgents"), { recursive: true });
+  const fakeCellarNode = join(h, "fakebrew", "Cellar", "node", "26.7.0", "bin", "node");
+  mkdirSync(dirname(fakeCellarNode), { recursive: true }); writeFileSync(fakeCellarNode, "#!/bin/sh\n");
+  writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist"),
+    `<plist version="1.0"><dict><key>Label</key><string>com.trantor.wake-nudge</string><key>ProgramArguments</key><array><string>${fakeCellarNode}</string><string>/nowhere/bin/wake-nudge.mjs</string><string>run</string></array></dict></plist>`);
+  r = await runHome(h);
+  ok("a plist pinning an existing Cellar node is flagged as a time bomb (wrong even while it exists)",
+    agentsIssues(r).some(e => /com\.trantor\.wake-nudge: pins a versioned Homebrew Cellar path/.test(e.message) && e.message.includes(fakeCellarNode)),
+    JSON.stringify(agentsIssues(r).map(e => e.message)));
+  ok("…and its missing program path is a separate fault",
+    agentsIssues(r).some(e => /program path does not exist — \/nowhere\/bin\/wake-nudge\.mjs/.test(e.message)), JSON.stringify(agentsIssues(r).map(e => e.message)));
+  ok("…with the fix that rewrites the plist",
+    agentsIssues(r).some(e => /trantor duty up/.test(e.fix || "")), JSON.stringify(agentsIssues(r).map(e => e.fix)));
+
+  // (c) the duty launcher carries its node INSIDE the script: an old exec line is caught there
+  h = mkHome({
+    ".agent-bus/duty-launch.sh": `#!/bin/bash\nexport RUNNER_RULES='patrol with node /gone/patrol.mjs'\nexec "/opt/homebrew/Cellar/node/26.7.0/bin/node" "/gone/crew-runner.mjs" claude "/gone/dir"\n`,
+  });
+  r = await runHome(h);
+  ok("an old duty-launch.sh exec'ing a deleted Cellar node is flagged on the script itself",
+    agentsIssues(r).some(e => /duty launcher \(duty-launch\.sh\).*Cellar/.test(e.message) && /\/opt\/homebrew\/Cellar\/node\/26\.7\.0\/bin\/node/.test(e.message)),
+    JSON.stringify(agentsIssues(r).map(e => e.message)));
+  ok("…and paths inside the exported rules are not launcher programs",
+    !agentsIssues(r).some(e => /patrol\.mjs/.test(e.message)), JSON.stringify(agentsIssues(r).map(e => e.message)));
+
+  // (d) no ~/Library/LaunchAgents at all: the section says so quietly
+  h = mkHome({});
+  r = await runHome(h);
+  ok("a machine with no LaunchAgents gets a skip note, never a fault",
+    r.notes.some(e => String(e.section || "").startsWith("launch agents") && /no ~\/Library\/LaunchAgents/.test(e.message))
+    && agentsIssues(r).length === 0,
+    JSON.stringify(r.notes.filter(e => String(e.section || "").startsWith("launch agents"))));
+
   fh.close();
 }
 

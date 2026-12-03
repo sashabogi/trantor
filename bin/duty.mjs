@@ -20,6 +20,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
+import { nodeResolverSnippet } from "../lib/launch-node.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BUS = process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus");
@@ -166,11 +167,13 @@ function keepalivePlistBody() {
 }
 
 // A launcher carries the rules because their quotes, backticks and dollar signs cannot safely ride
-// a command line. Single-quote every value so bash 3.2 treats them literally.
+// a command line. Single-quote every value so bash 3.2 treats them literally. #14646: the node is
+// resolved at EXEC time (command -v node against the PATH exported above) — a pinned execPath is
+// a versioned Homebrew Cellar path that `brew upgrade node` deletes out from under launchd.
 function writeLauncher(env) {
   const shquote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const exports = Object.entries(env).map(([k, v]) => `export ${k}=${shquote(v)}`).join("\n");
-  writeFileSync(LAUNCHER, `#!/bin/bash\n# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(ROOT, "bin", "crew-runner.mjs"))} ${AGENT} ${JSON.stringify(DIR)}\n`, { mode: 0o700 });
+  writeFileSync(LAUNCHER, `#!/bin/bash\n# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${shquote(join(ROOT, "bin", "crew-runner.mjs"))} ${shquote(AGENT)} ${shquote(DIR)}\n`, { mode: 0o700 });
 }
 
 // The old headless start: a detached child of whoever ran `up`. No keepalive — it dies with a

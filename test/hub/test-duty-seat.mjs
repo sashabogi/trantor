@@ -159,6 +159,11 @@ console.log("\nBy default the seat runs headless under a launchd keepalive:");
   ok("the launcher still carries the rules, the model and the hub",
     r.launcher.length > 500 && /Trantor Duty Agent/.test(r.launcher) && /CREW_MODEL/.test(r.launcher) && /RELAY_URL/.test(r.launcher),
     `${r.launcher.length} chars`);
+  // #14646: the node must resolve at EXEC time — a pinned process.execPath is a versioned
+  // Homebrew Cellar path that `brew upgrade node` deletes (launchd then exits 126 on restart).
+  ok("the launcher resolves node at exec time, never a pinned Cellar path",
+    /command -v node/.test(r.launcher) && /exec "\$NODE_BIN"/.test(r.launcher) && !/Cellar\/node/.test(r.launcher),
+    r.launcher.split("\n").filter(l => /NODE_BIN|exec/.test(l)).join(" | ").slice(0, 200));
   ok("up SAYS the seat is headless under keepalive", /headless under the launchd keepalive/.test(r.stdout), r.stdout.slice(0, 200));
   ok("the seat actually ran under the keepalive (pid found, turn ran)", /pid [1-9]/.test(r.stdout) && /--model/.test(r.argv), r.stdout.slice(0, 140));
   // Backticks in the rules must survive Bash. Replace exec with a no-op and report lengths,

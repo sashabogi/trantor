@@ -10,7 +10,9 @@ mkdir -p "$HOME/.agent-bus"
 touch "$HOME/.agent-bus/.env"   # one place for provider API keys (e.g. DEEPSEEK_API_KEY=…)
 if [ "$(uname)" = "Darwin" ]; then
   PL="$HOME/Library/LaunchAgents/com.trantor.hub.plist"
-  sed -e "s|__NODE__|$NODE|" -e "s|__REPO__|$REPO|" "$REPO/deploy/com.trantor.hub.plist" > "$PL"
+  # #14646: no node path is baked in — the plist's bash -c resolves node at exec time, so a
+  # `brew upgrade node` cannot delete the binary out from under launchd.
+  sed -e "s|__REPO__|$REPO|" "$REPO/deploy/com.trantor.hub.plist" > "$PL"
   launchctl bootout "gui/$(id -u)/com.trantor.hub" 2>/dev/null || true
   # bootstrap can fail when the label is still loading or already loaded; retry once, then carry on
   # (the rest of setup must not abort under set -e).
@@ -33,18 +35,9 @@ if [ -f "$REPO/engine/install.sh" ]; then
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "  note: add ~/.local/bin to your PATH";; esac
 fi
 # Graft — local code-graph MCP tools every seat can call (token-saving retrieval; NanoNets, MIT).
-# Installed here so connect (next) wires it into each CLI; the graph self-refreshes per query and is
-# a no-op where a project has no index (built per project at crew launch). Non-fatal if it fails.
-#
-# We probe by BUILDING, not by `command -v graft`. A bin link proves nothing about whether graft can
-# parse: it depends on ten tree-sitter native bindings, all wired as `"install": "node-gyp-build"`.
-# npm v12 turns lifecycle scripts and implicit node-gyp builds OFF by default, and the prebuilds that
-# save us do not cover every platform — tree-sitter core and tree-sitter-python ship no linux-arm64.
-# There, the gyp fallback that used to compile them no longer runs, `graft` is still on PATH, and a
-# presence check prints a green tick over a tool that throws on first use. So the probe indexes a
-# one-file fixture (~0.2s) and requires the symbol back: exit 0 alone can mean "parsed nothing".
-# Every failure path is explicitly `|| rc=1` rather than leaning on set -e being suspended inside an
-# `if` condition: this must return a verdict, never abort setup.
+# Installed here so connect (next) wires it into each CLI; the graph self-refreshes per query and
+# is a no-op where a project has no index. Probed by BUILDING, not `command -v graft`: a bin link
+# proves nothing about whether graft can parse (native bindings npm v12 no longer builds).
 graft_works() {
   rc=0
   command -v graft >/dev/null 2>&1 || return 1

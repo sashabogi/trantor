@@ -6,12 +6,18 @@ import { spawnSync } from "node:child_process";
 import { plistBody, restoreScriptBody, restoreWired } from "../../bin/herdr-agent.mjs";
 
 const herdr = "/opt/herdr";
-const script = restoreScriptBody({ herdr, node: "/usr/bin/node", cli: "/opt/trantor/bin/cli.mjs", log: "/tmp/trantor-herdr-restore.log" });
+// #14646: no `node:` argument exists to pass — the script must resolve node at exec time
+// (`command -v node` against the PATH it exports, then the stable Homebrew/Intel symlinks).
+// The old default pinned process.execPath: under Homebrew that is a versioned Cellar path
+// that `brew upgrade node` deletes.
+const script = restoreScriptBody({ herdr, cli: "/opt/trantor/bin/cli.mjs", log: "/tmp/trantor-herdr-restore.log" });
 const plist = plistBody(herdr, "/Users/example/Library/LaunchAgents/trantor-herdr-restore.sh");
 assert.ok(plist.indexOf("trantor-herdr-restore.sh") < plist.indexOf("status: running"), "plist starts restore watcher before server status check");
 assert.ok(script.includes("TRANTOR_RESTORE_WAIT_SECONDS:-60"));
 assert.ok(script.includes("trantor-herdr-restore-$BOOT_KEY.done"));
 assert.ok(script.includes("\"$NODE_BIN\" \"$TRANTOR_CLI\" restore >> \"$RESTORE_LOG\" 2>&1"));
+assert.match(script, /NODE_BIN="\$\{TRANTOR_NODE_BIN:-\$\(command -v node 2>\/dev\/null\)\}"/, "node resolves at exec time, from PATH");
+assert.ok(!/Cellar\/node/.test(script), "no versioned Homebrew Cellar node path is baked in");
 assert.equal(restoreWired(plist, script), true);
 assert.equal(restoreWired(plist, ""), false);
 
@@ -26,7 +32,8 @@ try {
   chmodSync(fakeHerdr, 0o755);
   writeFileSync(fakeCli, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(join(root, "restore-calls.log"))}, 'called\\n');\n`);
   const generated = join(root, "restore.sh");
-  writeFileSync(generated, restoreScriptBody({ herdr: fakeHerdr, node: process.execPath, cli: fakeCli, log: restoreLog }));
+  // no `node:` argument: the script finds node itself, at exec time, through PATH
+  writeFileSync(generated, restoreScriptBody({ herdr: fakeHerdr, cli: fakeCli, log: restoreLog }));
   chmodSync(generated, 0o755);
   const env = { ...process.env, TRANTOR_RESTORE_MARKER_DIR: markerDir, TRANTOR_RESTORE_BOOT_KEY: "123", TRANTOR_RESTORE_WAIT_SECONDS: "2", TRANTOR_RESTORE_SLEEP_SECONDS: "0", TRANTOR_RESTORE_LOG: restoreLog };
   const first = spawnSync("/bin/bash", [generated], { encoding: "utf8", env: { ...env, HERDR_FAKE_RUNNING: "1" } });
