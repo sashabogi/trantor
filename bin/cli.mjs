@@ -20,6 +20,7 @@ const runCrew = () => {
 switch (cmd) {
   case "setup":   run("deploy/setup.sh", "/bin/bash"); break;
   case "doctor":  run("bin/doctor.mjs"); break;
+  case "canary":  run("bin/canary.mjs"); break;
   case "sim":     run("bin/sim.mjs"); break;
   case "connect": run("bin/connect.mjs"); break;
   case "profile": run("bin/profile.mjs"); break;
