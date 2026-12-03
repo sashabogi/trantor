@@ -83,7 +83,7 @@ override.
 `trantor advise` v2 takes a request already split into cards (kind, difficulty, subsystem, size,
 dependencies) and returns, per card: provider, model, effort, harness (crew seat, Claude sub-agent,
 Scrooge one-shot) and machine, plus the parallel groups and the expected wall time and spend. It
-weighs expected quality per cost per minute, paced against each provider's budget and reset. Claude
+ranks by expected time to an accepted result with cost as a tie-breaker (exact rule: R2 and R14, which win over this sentence), paced against each account's budget and reset. Claude
 seats and sub-agents are in the pool, priced by remaining weekly % and time to reset.
 
 The orchestrator's session start carries the ledger summary and the rule: check capacity, split
@@ -263,7 +263,7 @@ JS copy of the weighing (`scroogeModelFor`) goes away once the planner replaces 
 - Hub down: the CLI and MCP fall back to local balances and the last cached plan, mark the output
   local-only, and the executor does not take new leases.
 - Discovery down: the last good result, marked stale (R4).
-- Planner error: the orchestrator falls back to today's advisor behavior and says so.
+- Planner error: the orchestrator may read today's advisor output as advice only, and says so; no lease is taken and nothing launches from it (R10).
 - Targets: `/capacity` answers in under 1 second from cache; a plan for 20 cards in under 3 seconds.
 
 ### R7. Migration and rollback (gap 7)
@@ -330,12 +330,20 @@ One rule, applied in this order when the planner decides whether a model is elig
 - The orchestrator reserve belongs to the account the active orchestrator bills to, whichever
   harness it is: Claude Code bills to the Claude account, a Codex orchestrator to the Codex
   account, a DeepSeek-harness orchestrator to the DeepSeek prepaid balance. Each live orchestrator
-  registers its account with the hub; the reserve is 15% of each window of that account (or the
-  equivalent share of a prepaid daily limit).
+  registers its account with the hub; the reserve is 15% of each window of that account. For a
+  prepaid orchestrator account it is 15% of that account's daily limit (operator decisions), and
+  never less than $1.
 - Several orchestrators on one account share one reserve, sized for all of them.
 - Admission: a lease is granted only if the account's remaining window minus the reserve minus
   outstanding leases covers the estimate. Otherwise the planner picks the next eligible account or
   returns `no feasible assignment`.
+
+- **Stop-loss.** When an attempt's actual spend passes 150% of its lease, the executor pauses it,
+  fences it as in R10, and asks the orchestrator to approve more or stop. A day's prepaid spend that
+  reaches its limit stops new prepaid leases until the next day or an operator override.
+- **Migration to accounts.** Existing seats map to accounts from their CLI login (the same source
+  `lib/balances.mjs` already reads); a seat whose account cannot be determined is treated as its own
+  account with no shared budget data, and the plan says so.
 
 ### R12. Fitness counts verified outcomes only (2 reviewers)
 
