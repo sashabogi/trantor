@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { discoverModels, CACHE_TTL_MS, providerNames } from "../../lib/discovery/index.mjs";
 import { listModels } from "../../lib/discovery/codex.mjs";
 import { command, resultSchema } from "../../lib/discovery/common.mjs";
@@ -305,10 +306,96 @@ test("CLI --all --json emits every provider and provider aliases select the same
   const rows = await runModels(["--all", "--json"], opts);
   assert.deepEqual(JSON.parse(output[0]), rows);
   output.length = 0;
+  await runModels(["--all"], opts);
+  assert.equal(output[0], formatModels(rows));
+  output.length = 0;
   const selected = await runModels(["glm", "--json"], opts);
   assert.deepEqual(selected.map(row => row.provider), ["zai-coding-plan"]);
   await assert.rejects(runModels(["--invalid"], opts), /Usage/);
   await assert.rejects(runModels(["--all", "glm"], opts), /Choose/);
+});
+
+function legacyCli(t) {
+  const home = fixture(t);
+  const bin = join(home, "bin");
+  const store = join(home, ".token-scrooge");
+  const catalog = join(home, "models.json");
+  const calls = join(home, "calls.jsonl");
+  mkdirSync(bin);
+  mkdirSync(store);
+  writeFileSync(join(store, "registry.json"), JSON.stringify({ models: {}, providers: {} }));
+  const caps = join(store, "capabilities.json");
+  writeFileSync(caps, JSON.stringify({
+    "deepseek-v4-pro": { coding: 99 },
+    "qwen3.8-flash": { coding: 60, cost_in: 0.1, cost_out: 0.2 },
+    "qwen3.8-max": { coding: 76.2, cost_in: 2, cost_out: 6 },
+  }));
+  writeFileSync(catalog, JSON.stringify(["zai-coding-plan/deepseek-v4-pro", "zai-coding-plan/qwen3.8-flash"]));
+  executable(bin, "opencode", `
+    import { appendFileSync, readFileSync } from 'node:fs';
+    const args = process.argv.slice(2);
+    appendFileSync(${JSON.stringify(calls)}, JSON.stringify(['opencode', ...args])+'\\n');
+    const models = JSON.parse(readFileSync(${JSON.stringify(catalog)}, 'utf8'));
+    console.log(models.filter(id => id.startsWith(args[1]+'/')).join('\\n'));
+  `);
+  for (const name of ["codex", "kimi"]) executable(bin, name, `
+    import { appendFileSync } from 'node:fs';
+    appendFileSync(${JSON.stringify(calls)}, '${name} unexpected discovery');
+    process.exit(1);
+  `);
+  const run = args => {
+    const result = spawnSync(process.execPath, [join(root, "bin/models.mjs"), ...args], {
+      cwd: root, encoding: "utf8", timeout: 15000,
+      env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, SCROOGE_HOME: store, SCROOGE_ENV_FILE: "",
+        AGENT_BUS_DIR: join(home, "bus"), TRANTOR_SECRETS_BACKEND: "none" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return stripVTControlCharacters(result.stdout);
+  };
+  return { run, caps, catalog, calls };
+}
+
+test("plain provider detail caps the display, labels unpriced models and routes the full catalog", t => {
+  const { run, catalog } = legacyCli(t);
+  const models = ["deepseek-v4-pro", "qwen3.8-flash",
+    ...Array.from({ length: 58 }, (_, i) => `unpriced-${i}`), "qwen3.8-max"];
+  writeFileSync(catalog, JSON.stringify(models.map(id => `zai-coding-plan/${id}`)));
+  const output = run(["GLM"]);
+  assert.match(output, /^zai-coding-plan — 61 live models\n/);
+  assert.match(output, /  zai-coding-plan\/deepseek-v4-pro \(unpriced\)/);
+  assert.equal(output.split("\n").filter(line => line.startsWith("  zai-coding-plan/")).length, 60);
+  assert.match(output, /… \+1 more/);
+  for (const difficulty of ["easy", "medium", "hard"]) {
+    assert.match(output, new RegExp(`${difficulty} +→ zai-coding-plan/qwen3.8-${difficulty === "hard" ? "max" : "flash"}`));
+  }
+  assert.doesNotMatch(output, /scores |checkedAt:|source:/);
+  assert.equal(run(["zai-coding-plan"]), output);
+});
+
+test("plain provider detail preserves missing and stale score warnings", t => {
+  const { run, caps } = legacyCli(t);
+  const stale = new Date(Date.now() - 10 * 86400e3);
+  utimesSync(caps, stale, stale);
+  assert.match(run(["glm"]), /\(scores 10d old — run scrooge-capabilities to \(re\)score the catalog for accurate difficulty routing\)/);
+  rmSync(caps);
+  assert.match(run(["glm"]), /\(scores missing — run scrooge-capabilities to \(re\)score the catalog for accurate difficulty routing\)/);
+});
+
+test("no-argument CLI keeps the crew summary without running native discovery", t => {
+  const { run, calls } = legacyCli(t);
+  const output = run([]);
+  assert.match(output, /^CREW MODELS — opencode-driven seats \(● available now\)\n/);
+  assert.match(output, /glm +zai-coding-plan +2 live models +trantor models glm/);
+  assert.match(output, /detail \+ routing preview: trantor models <provider>/);
+  assert.doesNotMatch(output, /checkedAt:|source:|codex|kimi/);
+  const invoked = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(invoked.length > 0);
+  for (const args of invoked) assert.deepEqual(args.slice(0, 2), ["opencode", "models"]);
+});
+
+test("plain provider detail preserves the empty catalog message", t => {
+  const { run } = legacyCli(t);
+  assert.equal(run(["unknown-provider"]), "No live models for 'unknown-provider' (opencode offline / no key / unknown provider).\n");
 });
 
 test("installed CLI entrypoint lists native providers without opencode on PATH", t => {
