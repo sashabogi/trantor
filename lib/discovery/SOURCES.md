@@ -4,7 +4,7 @@ Research checked 2026-12-03. Discovery does not send inference prompts.
 
 | Adapter | Source | Evidence and limits |
 | --- | --- | --- |
-| OpenCode providers | `opencode models <provider> --refresh` | Installed CLI help documents refresh from models.dev. Catalog membership is `listed`, not proof of a paid entitlement. Provider-qualified IDs are preserved. https://opencode.ai/docs/models/ |
+| OpenCode providers | `opencode models --refresh`, then `opencode models <provider> --refresh` | Installed CLI help documents refresh from models.dev. Catalog membership is `listed`, not proof of a paid entitlement. Provider-qualified IDs are preserved. https://opencode.ai/docs/models/ |
 | Codex | `codex app-server`, initialize/initialized, paginated `model/list` | Official protocol returns picker models; the CLI may use its own cached catalog. Return `listed`, not inferred callability. https://developers.openai.com/codex/app-server/ |
 | Kimi | `kimi provider list --json` | Official command returns the effective providers/models tables, including managed models and user aliases. Configured membership is `listed`, not an entitlement check. Older CLIs without this command yield `unknown`. https://moonshotai.github.io/kimi-code/en/reference/kimi-command.html#kimi-provider-list |
 | Claude | authenticated `GET https://api.anthropic.com/v1/models` | API documents models available for use and pagination with `has_more`/`last_id`. `entitled` refers to the API credential only; does not establish Claude Code subscription access or remaining quota. OAuth-only Claude Code yields `unknown`. https://platform.claude.com/docs/en/api/models/list |
@@ -14,3 +14,5 @@ Research checked 2026-12-03. Discovery does not send inference prompts.
 `listed` means a source names the model. `entitled` requires an authenticated source explicitly documenting account availability. `callable` is reserved for an actual successful inference check; this read-only slice never emits it. `unknown` always includes a reason and never means zero models, zero quota, or unlimited usage. When no model ID is known, the unknown row has `id: null` (not a fabricated model name).
 
 A five-minute Trantor cache retains original `checkedAt` values. `--refresh` bypasses it. Upstream CLI catalogs can have their own caches; the source and reason describe that boundary. Credentials, raw command errors, and API bodies are never persisted or printed.
+
+OpenCode enumeration adds providers available to the CLI even when absent from Trantor's roster. API keys use the existing Trantor key-file/secret-store resolution. The cache fingerprint includes credentials and configuration as a SHA-256 digest, without writing their contents.

@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, statSync } from "node:fs";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { buildRoster, loadWorld } from "./advise.mjs";
+import { loadWorld } from "./advise.mjs";
+import { discoverModels } from "../lib/discovery/index.mjs";
 
 const H = homedir();
 const C = { dim: "\x1b[2m", grn: "\x1b[32m", gold: "\x1b[38;5;208m", off: "\x1b[0m" };
@@ -16,11 +17,6 @@ const SCROOGE = (() => {
   try { return execSync("command -v scrooge", { encoding: "utf8" }).trim(); } catch { return "scrooge"; }
 })();
 
-const liveModels = (providerOc) => {
-  try { return execSync(`opencode models ${providerOc} 2>/dev/null`, { encoding: "utf8" }).split("\n").filter(Boolean); }
-  catch { return []; }
-};
-
 function routePick(candList, diff) {
   const result = spawnSync("python3", [SCROOGE, "route", "--candidates", candList.join(" "),
     "-t", "code", "-d", diff, "--json"], { encoding: "utf8" });
@@ -28,41 +24,47 @@ function routePick(candList, diff) {
   catch { return { error: "router unavailable", unpriced: [] }; }
 }
 
-function listAll() {
-  const { roster, agents } = loadWorld();
-  if (!has("opencode")) { console.log("opencode not on PATH — it's the adapter that serves crew models. Install it, then re-run."); return; }
-  console.log("CREW MODELS — opencode-driven seats (● available now)\n");
-  for (const [label, s] of Object.entries(roster)) {
-    if (s.cli !== "opencode") continue;
-    const n = liveModels(s.providerOc).length;
-    const dot = agents.includes(label) ? `${C.grn}●${C.off}` : `${C.dim}○${C.off}`;
-    console.log(`  ${dot} ${label.padEnd(14)} ${C.dim}${s.providerOc}${C.off}  ${n} live models   ${C.dim}trantor models ${label}${C.off}`);
-  }
-  console.log(`\n${C.dim}detail + routing preview:${C.off} trantor models <provider>`);
+export function formatModels(rows) {
+  return rows.map(row => {
+    const lines = row.models.map(model =>
+      `  ${model.id ?? "?"}  [${model.state}]\n    source: ${model.source}\n    checkedAt: ${model.checkedAt}\n    ${model.reason}`);
+    return `${row.provider}\n${lines.join("\n")}`;
+  }).join("\n\n");
 }
 
-function detail(name) {
-  const { roster } = loadWorld();
-  const seat = roster[name] || Object.values(roster).find(s => s.providerOc === name);
-  const providerOc = seat?.providerOc || name;
-  const models = liveModels(providerOc);
-  if (!models.length) { console.log(`No live models for '${providerOc}' (opencode offline / no key / unknown provider).`); return; }
-  console.log(`${C.gold}${providerOc}${C.off} — ${models.length} live models\n`);
-  const picks = Object.fromEntries(["easy", "medium", "hard"].map(d => [d, routePick(models, d)]));
-  const unpriced = new Set(Object.values(picks).flatMap(p => p.unpriced || []));
-  for (const m of models.slice(0, 60)) console.log(`  ${m}${unpriced.has(m.split("/").at(-1)) ? " (unpriced)" : ""}`);
-  if (models.length > 60) console.log(`  ${C.dim}… +${models.length - 60} more${C.off}`);
-  if (existsSync(SCROOGE) || has("scrooge")) {
-    console.log(`\n${C.gold}router picks (code task):${C.off}`);
-    for (const d of ["easy", "medium", "hard"]) console.log(`  ${d.padEnd(7)} → ${picks[d].qualified || picks[d].error}`);
-    const caps = join(process.env.SCROOGE_HOME || join(H, ".token-scrooge"), "capabilities.json");
-    // only nag when the scores are missing or older than the weekly refresh allows for
-    const ageDays = existsSync(caps) ? (Date.now() - statSync(caps).mtimeMs) / 86400e3 : Infinity;
-    if (ageDays > 9) console.log(`${C.dim}(scores ${ageDays === Infinity ? "missing" : `${Math.floor(ageDays)}d old`} — run scrooge-capabilities to (re)score the catalog for accurate difficulty routing)${C.off}`);
+export async function runModels(args, options = {}) {
+  const flags = new Set(["--all", "--json", "--refresh", "--no-cache"]);
+  if (args.some(arg => arg.startsWith("-") && !flags.has(arg))) throw new Error("Usage: trantor models [provider | --all] [--json] [--refresh] [--no-cache]");
+  const names = args.filter(arg => !flags.has(arg));
+  if (names.length > 1 || (names.length && args.includes("--all"))) throw new Error("Choose one provider or --all");
+  const world = options.world ?? loadWorld();
+  const name = names[0]?.toLowerCase();
+  const seat = name && (world.roster[name] || Object.values(world.roster).find(item => item.provider === name || item.providerOc === name));
+  const provider = seat?.providerOc || seat?.provider || name;
+  const roster = provider && !Object.values(world.roster).some(item => item.providerOc === provider || item.provider === provider)
+    ? { ...world.roster, [provider]: { providerOc: provider } } : world.roster;
+  const rows = await discoverModels(roster, { ...options, refresh: args.includes("--refresh"),
+    cachePath: args.includes("--no-cache") ? false : options.cachePath });
+  const selected = provider ? rows.filter(row => row.provider === provider) : rows;
+  const output = options.output ?? console.log;
+  if (args.includes("--json")) { output(JSON.stringify(selected, null, 2)); return selected; }
+  output(formatModels(selected));
+  if (provider && seat?.cli === "opencode") {
+    const models = selected.flatMap(row => row.models).filter(model => model.id && model.state !== "unknown").map(model => model.id);
+    if (models.length && (existsSync(SCROOGE) || has("scrooge"))) {
+      output(`\n${C.gold}router picks (code task):${C.off}`);
+      for (const difficulty of ["easy", "medium", "hard"]) {
+        const pick = routePick(models, difficulty);
+        output(`  ${difficulty.padEnd(7)} → ${pick.qualified || pick.error}`);
+      }
+      const caps = join(process.env.SCROOGE_HOME || join(H, ".token-scrooge"), "capabilities.json");
+      const ageDays = existsSync(caps) ? (Date.now() - statSync(caps).mtimeMs) / 86400e3 : Infinity;
+      if (ageDays > 9) output("(scores missing or stale — run scrooge-capabilities to refresh routing scores)");
+    }
   }
+  return selected;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const arg = process.argv[2];
-  if (!arg) listAll(); else detail(arg.toLowerCase());
+  runModels(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
 }
