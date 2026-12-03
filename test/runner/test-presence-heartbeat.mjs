@@ -17,6 +17,8 @@ import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
 import { afterTurn } from "../../lib/burn-guard.mjs";
 import { snapshotBeforeCut } from "../../bin/cut-snapshot.mjs";
 import { newContainers, recordContainers } from "../../lib/docker-janitor.mjs";
+import * as usage from "../../lib/turn-usage.mjs";
+import * as fitness from "../../lib/fitness.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
@@ -66,7 +68,7 @@ echo 'the long turn is still working and its presence must remain online past th
   const logs = [];
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
-    ...fs, ...classify, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
+    ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
     process: { env, execPath: process.execPath },

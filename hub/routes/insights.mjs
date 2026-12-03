@@ -8,6 +8,32 @@ const TURN_OUTCOMES = new Set(["completed", "asked", "blocked", "no-delivery", "
 const stringWithin = (value, max) => typeof value === "string" && value.length > 0 && value.length <= max;
 const safeInteger = (value, min = 0) => Number.isSafeInteger(value) && value >= min;
 const optionalBoolean = (row, key) => row[key] === undefined || typeof row[key] === "boolean";
+const numberQuery = (value, fallback) => {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+function validAttempt(attempt, row, nowMs) {
+  if (!attempt || typeof attempt !== "object" || Array.isArray(attempt)) return null;
+  if (!stringWithin(attempt.id, 200) || !safeInteger(attempt.card, 1) || attempt.card !== row.card) return null;
+  if (attempt.seat !== `${row.persona}:${row.project}` || attempt.project !== row.project) return null;
+  if (!["provider", "effort", "harness", "taskKind", "difficulty", "machine"].every(key => stringWithin(attempt[key], 120))
+    || !stringWithin(attempt.model, 200)) return null;
+  if (!stringWithin(attempt.start, 40) || !stringWithin(attempt.end, 40)) return null;
+  const start = Date.parse(attempt.start), end = Date.parse(attempt.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end > nowMs + 60000) return null;
+  if (attempt.commit !== "" && (typeof attempt.commit !== "string" || !/^[0-9a-f]{40}$/i.test(attempt.commit))) return null;
+  if (!TURN_OUTCOMES.has(attempt.outcome) || attempt.outcome !== row.outcome || typeof attempt.infraFailure !== "boolean") return null;
+  if (!(attempt.tokens === null || safeInteger(attempt.tokens))) return null;
+  return {
+    id: attempt.id, card: attempt.card, seat: attempt.seat, project: attempt.project,
+    provider: attempt.provider, model: attempt.model, effort: attempt.effort, harness: attempt.harness,
+    taskKind: attempt.taskKind, difficulty: attempt.difficulty, machine: attempt.machine,
+    start: attempt.start, end: attempt.end, commit: attempt.commit, outcome: attempt.outcome,
+    infraFailure: attempt.infraFailure, tokens: attempt.tokens,
+  };
+}
 
 function validTurnRow(row, nowMs) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
@@ -28,7 +54,11 @@ function validTurnRow(row, nowMs) {
   if (row.cutSignal !== undefined && (typeof row.cutSignal !== "string" || row.cutSignal.length > 80)) return null;
   if (row.extensions !== undefined && !safeInteger(row.extensions)) return null;
   if (row.boxMs !== undefined && !safeInteger(row.boxMs)) return null;
-  return { ...row, id: row.id.toLowerCase(), verdict: row.verdict.slice(0, 600) };
+  const attempt = row.attempt === undefined ? null : validAttempt(row.attempt, row, nowMs);
+  if (row.attempt !== undefined && !attempt) return null;
+  const valid = { ...row, id: row.id.toLowerCase(), verdict: row.verdict.slice(0, 600) };
+  if (attempt) valid.attempt = attempt;
+  return valid;
 }
 
 export async function routeInsights({ res, q, P, req, auth, ctx }) {
@@ -57,17 +87,21 @@ export async function routeInsights({ res, q, P, req, auth, ctx }) {
       }
     }
     if (req.method === "GET" && P === "/telemetry/turns") {
-      const numberQuery = (value, fallback) => {
-        if (value === undefined || value === "") return fallback;
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : fallback;
-      };
       const limit = Math.min(1000, Math.max(1, Math.floor(numberQuery(q.limit, 1000))));
       const rows = turnTelemetry.readRows({
         project: q.project || "", agent: q.agent || "",
         since: numberQuery(q.since, 0), until: numberQuery(q.until, Number.MAX_SAFE_INTEGER),
       });
       return json(res, 200, { rows: filterReadable(auth, rows, row => row.project || "").slice(0, limit) });
+    }
+    if (req.method === "GET" && P === "/telemetry/attempts") {
+      const limit = Math.min(1000, Math.max(1, Math.floor(numberQuery(q.limit, 1000))));
+      const rows = turnTelemetry.readRows({
+        project: q.project || "", agent: q.agent || "",
+        since: numberQuery(q.since, 0), until: numberQuery(q.until, Number.MAX_SAFE_INTEGER),
+      });
+      const attempts = rows.filter(row => row.attempt).map(row => row.attempt);
+      return json(res, 200, { attempts: filterReadable(auth, attempts, attempt => attempt.project || "").slice(0, limit) });
     }
     if (req.method === "GET" && P === "/economics") {   // the brain's books, surfaced: scrooge ledger + quota profile
       const out = { scrooge: null, lifetime: null, profile: null };

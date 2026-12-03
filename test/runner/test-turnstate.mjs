@@ -20,6 +20,8 @@ import { withEnvFiles } from "../../lib/project.mjs";
 import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
 import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
 import { afterTurn } from "../../lib/burn-guard.mjs";
+import * as usage from "../../lib/turn-usage.mjs";
+import * as fitness from "../../lib/fitness.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
@@ -46,7 +48,7 @@ async function drill(t, { maxMs, cliBody }) {
   const rows = [], logs = [];
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
-    ...fs, ...classify, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
+    ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     // #6393: the store is keychain I/O, stubbed empty like the hub; the shell helpers are the real ones.
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
     // #7749: the real turn-state writer, aimed at the drill's bus dir — not the live ~/.agent-bus.
@@ -97,6 +99,11 @@ cat "$HOME/.agent-bus/${TS_FILE}" > "$HOME/midturn-capture.json"
 `,
   });
   assert.equal(r.rows[0].outcome, "completed");
+  assert.equal(r.rows[0].model, "unknown", "an unreadable model never falls back to cli-default");
+  assert.equal(r.rows[0].attempt.card, 7749);
+  assert.equal(r.rows[0].attempt.seat, "kimi:ts-drill");
+  assert.equal(r.rows[0].attempt.taskKind, "unknown");
+  assert.equal(r.rows[0].attempt.infraFailure, false);
   const after = readTurnStateFile(join(r.bus, TS_FILE));
   assert.equal(after.phase, "idle", `clean end must read idle, got ${after.phase}`);
   const mid = JSON.parse(fs.readFileSync(join(r.work, "midturn-capture.json"), "utf8"));

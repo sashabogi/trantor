@@ -159,6 +159,7 @@ switch (cmd) {
   case "seats": case "seat": run("bin/seats.mjs"); break;
   case "seat-why": case "why": run("bin/seat-why.mjs"); break;
   case "seat-record": run("bin/seat-record.mjs"); break;
+  case "fitness": run("bin/fitness.mjs"); break;
   case "telemetry": {
     // #14067: `trantor telemetry ship` is how existing history reaches the hub — this seat's log,
     // or every *.jsonl in the logs folder with --all. Always from the start of the file: a re-run
@@ -327,6 +328,7 @@ switch (cmd) {
   trantor state       a seat's working memory: show <seat> <card> [--json] · validate · reset --force · gc [--apply]
   trantor seat-why    WHY a seat is down (err file, logs, pids): seat-why <agent> [--json] — quota, auth, crash, or just no pane
   trantor seat-record the per-project seat record the advisor benches from (✓/∅/↩ per difficulty) — [--project p] [--reset <seat>] [--json]
+  trantor fitness     read-only model fitness by provider/model/effort/harness/task/difficulty/machine — [--project p] [--json]
   trantor telemetry ship  send turn history to the hub — this seat's log, or every log with --all; prints stored/duplicates/dropped per file
   trantor inbox       THIS session's unread bus messages, signed (works under enforce) — [--all] [--consume] [--json]
   trantor policy      the autonomy ladder: show | set <project> <1-4> | link <a> <b> --reason "<why>"

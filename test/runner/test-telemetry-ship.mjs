@@ -86,7 +86,7 @@ test("first ship with no cursor: turn rows only, oldest first, history rows get 
   const file = join(bus, "logs", "glm-5-trantor.jsonl");
   writeLog(file, [
     { ts: 1700000000000, persona: "glm-5", agent: "glm", project: "trantor", boot: true, hub: hub.base, pid: 1, version: "1" },
-    turnRow(1), turnRow(2),
+    turnRow(1, { attempt: { id: "attempt-1", card: 14067, seat: "glm-5:trantor", model: "glm-5.4", outcome: "completed", infraFailure: false } }), turnRow(2),
     { ts: 1700000000500, text: "a text note is never a turn", version: "1" },
     turnRow(3),
   ]);
@@ -95,6 +95,7 @@ test("first ship with no cursor: turn rows only, oldest first, history rows get 
   assert.equal(r.stored, 3);
   assert.deepEqual(hub.rows.map(row => row.turn), [1, 2, 3], "oldest first, boot and text rows never shipped");
   assert.equal(hub.rows[0].id, turnRowId("glm-5", "trantor", 1700000001000, 1));
+  assert.equal(hub.rows[0].attempt.model, "glm-5.4", "the nested attempt survives the write-ahead log and shipper");
   for (const row of hub.rows) assert.match(row.id, /^[0-9a-f]{32}$/);
   assert.equal(cursorValue(), fs.statSync(file).size, "the cursor lands at the end of the file");
   assert.equal(hub.rows[0].verdict, "turn 1 done", "a short verdict passes whole");

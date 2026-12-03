@@ -35,7 +35,8 @@ import {
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
-import { ocTurnUsage, dshTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput } from "../lib/turn-usage.mjs";
+import { ocTurnUsage, dshTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel, cliTurnModel } from "../lib/turn-usage.mjs";
+import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
 import { seatSignalPrefix } from "../lib/seat-signal-guard.mjs";
@@ -941,13 +942,14 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   // #10197: the card status snapshot the turn is judged against at its end — a move to
   // testing/done under the turn is delivery even without a commit. null = the hub read failed:
   // the delivery check stands down rather than claim no-delivery on a transport error.
-  let cardStatusBefore = null, cardLogBefore = [], cardDifficulty = "";
+  let cardStatusBefore = null, cardLogBefore = [], cardDifficulty = "", cardKind = "";
   if (!opts.state && sessionCard > 0) {
     try {
       const { task } = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${sessionCard}`);
       cardStatusBefore = task ? String(task.status || "") : null;
       cardLogBefore = task?.log || [];
       cardDifficulty = task?.difficulty || "";
+      cardKind = task?.kind || task?.taskKind || task?.task_kind || "";
     } catch { cardStatusBefore = null; }
   }
   // #9778: the docker snapshot the turn is judged against — containers the CLI spawns are recorded
@@ -1203,7 +1205,8 @@ exit $turn_exit`;
   // #5868: a NEW commit since turn start is real work, and an exit-0 turn with real output is
   // never re-labelled auth — the qwen specimen exited 0 with a shipped commit (aa3c340) while a
   // short capture of echoed contract text tripped the regex.
-  const newCommit = !!headBefore && gitOut(["rev-parse", "HEAD"], TURN_DIR) !== headBefore;
+  const headAfter = gitOut(["rev-parse", "HEAD"], TURN_DIR);
+  const newCommit = !!headBefore && headAfter !== headBefore;
   if (realExit === 0 && looksLikeAuthDeath(ownOut, newCommit)) {
     effExit = 1;
     authHit = AUTH_MARKER_RE.exec(ownOut)[0];
@@ -1332,7 +1335,25 @@ exit $turn_exit`;
   // empty/stalled turns to the card that produced nothing. `cut` stays too: the drills read it.
   const outcome = cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
   const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : outcome;
-  const telemetryRow = { ts: Date.now(), persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: MODEL || "cli-default", duration_ms: Date.now() - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
+  const endedAt = Date.now();
+  const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
+    : DRIVER === "kimi" ? kimiTurnModel(join(homedir(), ".kimi-code", "sessions"), sid, t0)
+    : DRIVER === "claude" ? claudeTurnModel(TRANSCRIPT_DIR, t0) : null;
+  const actualModel = transcriptModel || cliTurnModel(ownOut)
+    || (["codex", "kimi", "claude"].includes(DRIVER) ? "" : MODEL) || "unknown";
+  const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
+  if (sessionCard > 0) {
+    const failure = classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut).reason;
+    telemetryRow.attempt = {
+      id: `${SESSION}:${t0}:${TURN}`, card: sessionCard, seat: SESSION, project: PROJ,
+      provider: providerForModel(DRIVER, actualModel), model: actualModel,
+      effort: effortName(turnEffort.effort), harness: DRIVER,
+      taskKind: cardKind || "unknown", difficulty: cardDifficulty || "unknown",
+      machine: MACHINE_LABEL || "unknown", start: new Date(t0).toISOString(), end: new Date(endedAt).toISOString(),
+      commit: newCommit ? headAfter : "", outcome: finalOutcome,
+      infraFailure: isInfraFailure(finalOutcome, failure), tokens: Number.isFinite(tokens) ? tokens : null,
+    };
+  }
   if (usage) telemetryRow.usage = usage;
   if (dockerNew.length) telemetryRow.containers = dockerNew.map(c => c.name || c.id);
   if (cut) telemetryRow.cut = true;
