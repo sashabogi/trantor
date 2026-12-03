@@ -129,6 +129,20 @@ try {
   ok(storedRows.length === 3 && storedRows.every(item => item.agent === "kimi"), "the store reads filtered raw rows after restart");
   const storedNewest = runtime.turnTelemetry.readRows({ project, limit: 2 });
   ok(storedNewest.length === 2 && storedNewest[0].ts === now + 1000, "the store caps and orders raw reads newest first");
+
+  hub = await startTestHub({ dir });
+  const attempted = row({
+    attempt: {
+      id: "seat-a:telemetry:1000:1", card: 14066, seat: `seat-a:${project}`, project,
+      provider: "moonshot", model: "kimi-code/k4", effort: "default", harness: "kimi", taskKind: "unknown",
+      difficulty: "hard", machine: "netcup", start: new Date(now - 1000).toISOString(), end: new Date(now).toISOString(),
+      commit: "", outcome: "completed", infraFailure: false, tokens: 42,
+    },
+  });
+  result = await post(hub.base, seatA, [attempted]);
+  const attempts = await get(hub.base, seatA, `/telemetry/attempts?project=${project}`);
+  ok(result.status === 200 && result.body.stored === 1 && attempts.body.attempts.length === 1
+    && attempts.body.attempts[0].model === "kimi-code/k4", "the real hub stores and serves a card attempt with its actual model");
 } finally {
   if (hub) await hub.stop();
   rmSync(dir, { recursive: true, force: true });
