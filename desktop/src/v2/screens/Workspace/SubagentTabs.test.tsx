@@ -90,7 +90,9 @@ describe("sub-agent tabs", () => {
     expect(host.querySelector('[data-testid="subagent-pane"]')?.getAttribute("data-agent-id")).toBe("a1");
     expect(host.querySelector('input#v2-seatmsg')).toBeNull();
     expect(host.querySelector('button[aria-label^="Send to"]')).toBeNull();
-    expect(host.querySelector('[data-testid="terminal"]')).toBeNull();
+    // #14642: the crew seat's terminal stays attached in the hidden parking host; none shows in a slot.
+    expect(host.querySelector('[data-agent-slot] [data-testid="terminal"]')).toBeNull();
+    expect(host.querySelector('[data-agent-parking] [data-testid="terminal"]')).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seat views"]')).toBeNull();
     await click(tabFor("codex-8"));
     expect(host.querySelector('input#v2-seatmsg')).not.toBeNull();
