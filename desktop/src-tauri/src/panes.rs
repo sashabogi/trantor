@@ -239,11 +239,13 @@ pub(crate) fn orchestrator_status(project: String) -> Result<String, String> {
         .unwrap_or_default();
     for a in agents {
         if a.get("pane_id").and_then(|p| p.as_str()) == Some(pane.as_str()) {
-            return Ok(a
-                .get("agent_status")
-                .and_then(|s| s.as_str())
-                .unwrap_or("unknown")
-                .to_string());
+            let herdr_status = a.get("agent_status").and_then(|s| s.as_str()).unwrap_or("unknown");
+            // #14644: herdr's published status can sit on `working` for an idle Claude pane; the
+            // transcript's turn end overrules it.
+            return Ok(crate::turn_state::reconcile_orch_status(
+                herdr_status,
+                crate::turn_state::orch_turn_state(&project),
+            ));
         }
     }
     Ok("unknown".into())

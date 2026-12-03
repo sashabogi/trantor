@@ -42,6 +42,7 @@ mod transcript_facts;
 mod link_exists;
 mod watchers;
 mod panes;
+mod turn_state;
 mod pane_mode;
 mod agent_cli;
 mod file_ops;

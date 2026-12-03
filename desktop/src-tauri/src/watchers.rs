@@ -327,7 +327,14 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
                 }
                 continue;
             };
-            let seeded = herdr::agent_status(&pane).unwrap_or_else(|| "unknown".to_string());
+            // #14644: herdr's published status can stay `working` for an idle Claude pane, so the
+            // seed and every quiet tick defer to the transcript's turn end when it has one. Live
+            // frames stay herdr's: they are real transitions, and a prompt row can land a beat
+            // after herdr sees the turn start.
+            let reconciled = |st: String| -> String {
+                crate::turn_state::reconcile_orch_status(&st, crate::turn_state::orch_turn_state(&project))
+            };
+            let seeded = reconciled(herdr::agent_status(&pane).unwrap_or_else(|| "unknown".to_string()));
             trace(format!("status: seed pane={pane} st={seeded}"));
             let seeded_suggestion = read_suggestion(&seeded, &pane);
             if !emit(&seeded, &pane, seeded_suggestion, &mut last) {
@@ -338,7 +345,9 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
             // minutes (#5993) never errored, it just went silent. Break and resubscribe: the
             // fresh pass re-seeds from one socket query on arrival.
             let mut dead_ticks: u32 = 0;
-            match herdr::subscribe_status(&pane, Duration::from_secs(15)) {
+            // A 5s quiet tick (#14644): the tick is where a turn end herdr never reports reaches
+            // the chat, so the working line and the suggestion pills follow within seconds.
+            match herdr::subscribe_status(&pane, Duration::from_secs(5)) {
                 Ok(mut stream) => {
                   trace(format!("status: subscribed pane={pane}"));
                   loop {
@@ -392,6 +401,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
                             trace(format!("status: quiet tick pane={pane} agent_status={st:?}"));
                             match st {
                                 Some(st) => {
+                                    let st = reconciled(st);
                                     dead_ticks = 0;
                                     let suggestion = read_suggestion(&st, &pane);
                                     if !emit(&st, &pane, suggestion, &mut last) {
