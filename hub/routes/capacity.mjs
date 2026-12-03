@@ -39,7 +39,7 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
   const burnRows = turnTelemetry.readRows({ since: nowMs - 86400e3 });
   const lastRows = turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 });
   const { low, pct } = lowThresholds();
-  const seats = seatsView({ peers: state.peers, lastRows, nowMs, onlineMs: ONLINE_MS });
+  const seats = seatsView({ peers: state.peers, lastRows, messages: state.messages, nowMs, onlineMs: ONLINE_MS });
   const visibleSeats = filterReadable(auth, seats, (s) => s.project);
   const seatKey = (s) => `${s.persona}\u0000${s.project}`;
   const visibleKeys = new Set(visibleSeats.map(seatKey));

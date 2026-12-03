@@ -47,6 +47,7 @@ The row is the one the runner already writes at the end of every turn, plus thre
 | `model`, `duration_ms`, `tokens`, `usage` | As written today. `tokens` 0 means not reported. |
 | `exit`, `effExit`, `outcome`, `verdict` | As written today. `verdict` is cut to 600 characters. |
 | `cut`, `stalled`, `cutSignal`, `extensions`, `boxMs`, `containers` | Optional, as today. |
+| `stderrTail` | Optional on an unrecognized failure: the last 40 lines, redacted and capped at 8,000 characters (#14662). |
 
 Outcomes, as the runner names them today: `completed`, `asked`, `blocked`, `no-delivery`, `empty`,
 `stalled`, `cut`, `rejected`, `api-error`.
@@ -54,7 +55,8 @@ Outcomes, as the runner names them today: `completed`, `asked`, `blocked`, `no-d
 - **Failed** means any outcome except `completed`, `asked` and `blocked`.
 - **Wasted** is the same set: the turn cost time or tokens and delivered nothing.
 
-A row carries no prompt text and no output text.
+A row carries no prompt text and no ordinary output text. The one exception is an unrecognized
+failure's `stderrTail`: redacted by `lib/redact.mjs` before storage, never a full transcript.
 
 ## Runner: shipping
 

@@ -362,6 +362,7 @@ let consecFails = 0;
 // it every retry costs a turn for every live seat (monitoring doctrine: duration, not repetition).
 let announced = "";
 let lastErrText = "";
+let lastFailureTail = "";
 let lastPermissionReject = null;
 // #5481: the turn exited 0 with a NULL/empty transcript — the Inception/Mercury trap. The provider
 // burned its whole max_tokens budget on internal reasoning and returned a null completion; the
@@ -1318,10 +1319,10 @@ exit $turn_exit`;
   lastNoDelivery = noDelivery;
   lastNoDeliveryStatus = cardStatusAtEnd;
   if (noDelivery) log(`\x1b[33mexit 0 but the turn DELIVERED NOTHING on #${sessionCard} — no new commit, card still ${cardStatusAtEnd || "unknown"}\x1b[0m`);
-  // #5868: the verdict rides the telemetry row so a classification survives the pane scrolling
-  // away — the same "classified X because Y" shape the runner logs. A silent cut names its own
-  // verdict (#7752): the exit under it is the sweep's SIGPIPE. A box cut passes `cut` so its 137
-  // reads as the sweep's SIGKILL (#7099); a zero-usage turn names its own verdict too (#9724).
+  // #5868/#14662: the verdict rides telemetry; an unrecognized failure also keeps its redacted
+  // stderr tail on the row and card. A silent cut names its own verdict (#7752): the exit under it
+  // is the sweep's SIGPIPE. A box cut passes `cut` so its 137 reads as SIGKILL (#7099); zero usage
+  // names its own verdict too (#9724).
   const verdict = stallCut ? stallVerdict() : zeroUsage ? zeroUsageVerdict()
     : askVerdict ? askVerdict
     : blockedVerdict ? blockedVerdict
@@ -1333,6 +1334,8 @@ exit $turn_exit`;
   // empty/stalled turns to the card that produced nothing. `cut` stays too: the drills read it.
   const outcome = cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
   const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : outcome;
+  const failure = effExit !== 0 ? classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null;
+  lastFailureTail = failure?.reason === "crashed" ? failure.stderrTail : "";
   const endedAt = Date.now();
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
     : DRIVER === "kimi" ? kimiTurnModel(join(homedir(), ".kimi-code", "sessions"), sid, t0)
@@ -1340,8 +1343,9 @@ exit $turn_exit`;
   // #14654: structured transcript metadata, else the pinned model; free-text model: lines are never read.
   const actualModel = transcriptModel || MODEL || "unknown";
   const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
+  if (lastFailureTail) telemetryRow.stderrTail = lastFailureTail;
   if (sessionCard > 0) {
-    const failure = classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut).reason;
+    const failureReason = failure?.reason || classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut).reason;
     telemetryRow.attempt = {
       id: `${SESSION}:${t0}:${TURN}`, card: sessionCard, seat: SESSION, project: PROJ,
       provider: providerForModel(DRIVER, actualModel), model: actualModel,
@@ -1349,7 +1353,7 @@ exit $turn_exit`;
       taskKind: cardKind || "unknown", difficulty: cardDifficulty || "unknown",
       machine: MACHINE_LABEL || "unknown", start: new Date(t0).toISOString(), end: new Date(endedAt).toISOString(),
       commit: newCommit ? headAfter : "", outcome: finalOutcome,
-      infraFailure: isInfraFailure(finalOutcome, failure), tokens: Number.isFinite(tokens) ? tokens : null,
+      infraFailure: isInfraFailure(finalOutcome, failureReason), tokens: Number.isFinite(tokens) ? tokens : null,
     };
   }
   if (usage) telemetryRow.usage = usage;
@@ -2222,6 +2226,10 @@ async function resolveWakeCard(messages, { session }) {
         if (reason === "exhausted") quotaReset = quotaResetAt(rows);
       }
       savePending(pendingWake, pendingBcast);
+      if (reason === "crashed" && lastFailureTail && sessionCard > 0) {
+        const note = `turn failed with an unrecognized error (exit ${ec}); redacted stderr tail:\n${lastFailureTail.slice(-1600)}`;
+        await api("/task/update", { id: sessionCard, note, by: SESSION }).catch(() => {});
+      }
       await reportFailure(ec, "message", pendingWake.length, reason);
       // #6289: TWO consecutive failed turns on one contract PARK the seat — "stalled" for a
       // silent chain (#7752), time-box when the chain died to cuts, api-error otherwise —

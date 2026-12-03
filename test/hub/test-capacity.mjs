@@ -18,8 +18,8 @@ const outDir = join(ROOT, ".agent-bus-out");
 mkdirSync(outDir, { recursive: true });
 
 let passed = 0;
-const ok = (condition, name) => {
-  assert.ok(condition, name);
+const ok = (condition, name, detail = "") => {
+  assert.ok(condition, `${name}${detail ? ` — ${detail}` : ""}`);
   passed++;
   console.log(`  ✓ ${name}`);
 };
@@ -91,7 +91,10 @@ try {
   ok((await request(base, seatA, "/register", { session: seatA.name, status: "working", project, machine: "netcup", model: "glm-5.3", llm: "glm", kind: "agent" })).status === 200, "seatA registers with its machine and model");
   ok((await request(base, seatB, "/register", { session: seatB.name, status: "idle", project: other, machine: "macbook", model: "kimi", llm: "kimi", kind: "agent" })).status === 200, "seatB registers on the macbook");
 
-  const rowsA = [turnRow(), turnRow({ tokens: 1000, outcome: "api-error", verdict: "exit 1" })];
+  ok((await request(base, owner, "/send", { from: owner.name, to: seatA.name, text: "Contract #14662: keep the seat honest", project })).status === 200,
+    "a direct wake-worthy message waits on seatA's delivery ledger");
+
+  const rowsA = [turnRow(), turnRow({ tokens: 1000, outcome: "api-error", verdict: "exit 1", stderrTail: "mystery: frobnicate failed" })];
   const rowsB = [turnRow({ persona: "kimi-9", project: other, agent: "kimi", model: "kimi", machine: "macbook" })];
   const shippedA = await request(base, seatA, "/telemetry/turns", { rows: rowsA });
   const shippedB = await request(base, seatB, "/telemetry/turns", { rows: rowsB });
@@ -138,15 +141,23 @@ try {
   ok(macbook?.seats === 1, "the macbook's seat still counts");
 
   let seats = capacity.body.seats || [];
-  ok(seats.length === 1 && seats[0].session === seatA.name, "the reader sees only its project's seat");
-  ok(seats[0]?.model === "glm-5.3" && seats[0]?.machine === "netcup" && seats[0]?.online === true, "the seat row carries model, machine and liveness");
-  ok(seats[0]?.lastTurn?.ts === now - 1000 && seats[0]?.lastTurn?.outcome === "api-error" && seats[0]?.lastTurn?.model === "glm-5.3",
+  const seatRow = seats.find(s => s.session === seatA.name);
+  ok(seatRow && !seats.some(s => s.session === seatB.name), "the reader sees seatA and no projB seat", JSON.stringify(seats));
+  ok(seatRow?.model === "glm-5.3" && seatRow?.machine === "netcup" && seatRow?.online === true, "the seat row carries model, machine and liveness");
+  ok(seatRow?.lastTurn?.ts === now - 1000 && seatRow?.lastTurn?.outcome === "api-error" && seatRow?.lastTurn?.model === "glm-5.3",
     "the seat's last turn carries ts, outcome and the real model");
+  ok(seatRow?.lastTurn?.stderrTail === "mystery: frobnicate failed", "capacity retains the unrecognized failure's stderr tail");
+  ok(seatRow?.unconsumedWork?.count === 1 && seatRow?.flags.length === 0,
+    "young direct work is visible but is not yet a turnless fault");
+  const projects = await request(base, reader, "/projects", undefined, "GET");
+  const boardAgent = (projects.body.projects || []).find(p => p.project === project)?.agents.find(a => a.session === seatA.name);
+  ok(boardAgent?.unconsumedWork?.count === 1 && boardAgent.health === "ok" && boardAgent.flags.length === 0,
+    "the board shares the same delivery-ledger view without flagging young work");
 
   // ---- the owner sees everything ------------------------------------------------------------
   capacity = await request(base, owner, "/capacity", undefined, "GET");
   seats = capacity.body.seats || [];
-  ok(seats.length === 2 && seats.some((s) => s.session === seatB.name), "the owner sees both projects' seats");
+  ok(seats.length === 3 && seats.some((s) => s.session === seatB.name), "the owner sees both projects' seats and the human sender");
   const bySeat24 = capacity.body.burn?.windows?.["24h"]?.bySeat || [];
   ok(bySeat24.length === 2 && bySeat24.some((s) => s.persona === "kimi-9"), "the owner's per-seat burn spans projects");
 
