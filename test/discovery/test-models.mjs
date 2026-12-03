@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { discoverModels, CACHE_TTL_MS, providerNames } from "../../lib/discovery/index.mjs";
+import { listModels } from "../../lib/discovery/codex.mjs";
+import { command, resultSchema } from "../../lib/discovery/common.mjs";
+import { formatModels, runModels } from "../../bin/models.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const now = Date.parse("2026-12-03T12:00:00Z");
+const roster = { glm: { cli: "opencode", provider: "zai", providerOc: "zai-coding-plan" },
+  custom: { cli: "opencode", providerOc: "lab" } };
+const jsonResponse = body => ({ ok: true, json: async () => body });
+const options = overrides => ({ home: root, cwd: root, env: {}, now, cachePath: false,
+  command: async (binary, args) => binary === "kimi" ? JSON.stringify({ models: { "kimi-code/current": { model: "kimi-current" } } })
+    : args[1] === "--refresh" ? "" : `${args[1]}/glm-5.4\n${args[1]}/glm-5.4\n`,
+  codexModels: async () => [{ id: "codex-current", aliases: ["current"] }],
+  readJson: async () => null,
+  fetch: async () => { throw new Error("Unexpected network request"); }, ...overrides });
+const rowFor = (rows, provider) => rows.find(row => row.provider === provider);
+function fixture(t) {
+  const output = join(root, ".agent-bus-out");
+  mkdirSync(output, { recursive: true });
+  const path = mkdtempSync(join(output, "discovery-"));
+  t.after(() => rmSync(path, { force: true, recursive: true }));
+  return path;
+}
+function executable(path, name, source) {
+  writeFileSync(join(path, name), `#!${process.execPath}\n${source}`, { mode: 0o755 });
+}
+
+test("all native and configured OpenCode providers have source-attributed evidence", async () => {
+  const calls = [];
+  const rows = await discoverModels(roster, options({ command: async (binary, args) => {
+    calls.push([binary, args]);
+    return options().command(binary, args);
+  } }));
+  assert.deepEqual(rows.map(row => row.provider), ["codex", "kimi", "claude", "gemini", "qwen", "zai-coding-plan", "lab"]);
+  rows.forEach(row => resultSchema.parse(row));
+  const glm = rowFor(rows, "zai-coding-plan").models;
+  assert.equal(glm.length, 1);
+  assert.equal(glm[0].id, "zai-coding-plan/glm-5.4");
+  assert.equal(glm[0].state, "listed");
+  assert.equal(glm[0].checkedAt, new Date(now).toISOString());
+  assert.deepEqual(calls.find(([binary, args]) => binary === "opencode" && args[1] === "zai-coding-plan")[1], ["models", "zai-coding-plan", "--refresh"]);
+  assert.equal(rows.some(row => row.models.some(model => model.state === "callable")), false);
+});
+
+test("native Qwen does not become an OpenCode provider or disappear without opencode", async () => {
+  assert.equal(providerNames({ qwen: { cli: "opencode", providerOc: "qwen" } }).filter(name => name === "qwen").length, 1);
+  const rows = await discoverModels(roster, options({ command: async () => { throw new Error("CLI missing"); } }));
+  assert.equal(rowFor(rows, "codex").models[0].id, "codex-current");
+  for (const provider of ["kimi", "zai-coding-plan", "lab"]) assert.equal(rowFor(rows, provider).models[0].state, "unknown");
+});
+
+test("empty or unrelated OpenCode output means unknown, never zero", async () => {
+  for (const output of ["", "another/model\nwarning: failed\n"]) {
+    const rows = await discoverModels(roster, options({ command: async () => output }));
+    const glm = rowFor(rows, "zai-coding-plan");
+    assert.equal(glm.models[0].id, null);
+    assert.equal(glm.models[0].state, "unknown");
+    assert.match(formatModels([glm]), /\?  \[unknown\]/);
+    assert.doesNotMatch(formatModels([glm]), /0 models/);
+  }
+});
+
+test("Kimi keeps returned aliases without persisting credential fields", async () => {
+  const rows = await discoverModels({}, options({ command: async () => JSON.stringify({
+    providers: { managed: { apiKey: "SECRET" } }, models: { current: { model: "kimi-latest" }, stable: { model: "kimi-latest" } },
+  }) }));
+  const kimi = rowFor(rows, "kimi");
+  assert.deepEqual(kimi.models[0].aliases, ["current", "stable"]);
+  assert.equal(kimi.models[0].state, "listed");
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET/);
+});
+
+test("Claude follows API pagination and scopes entitlement to the API credential", async () => {
+  const calls = [];
+  const rows = await discoverModels({}, options({ env: { ANTHROPIC_API_KEY: "secret" }, fetch: async (url, init) => {
+    calls.push([url, init]);
+    return jsonResponse(calls.length === 1 ? { data: [{ id: "claude-first" }], has_more: true, last_id: "claude-first" }
+      : { data: [{ id: "claude-next" }], has_more: false, last_id: "claude-next" });
+  } }));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][0].searchParams.get("after_id"), "claude-first");
+  assert.equal(calls[0][1].headers["x-api-key"], "secret");
+  assert.equal(calls[0][1].redirect, "error");
+  assert.deepEqual(rowFor(rows, "claude").models.map(model => model.id), ["claude-first", "claude-next"]);
+  assert.equal(rowFor(rows, "claude").models[0].state, "entitled");
+  assert.match(rowFor(rows, "claude").models[0].reason, /subscription, quota and inference remain unchecked/);
+});
+
+test("Gemini follows page tokens, keeps generation models and does not leak its API key", async () => {
+  const calls = [];
+  const rows = await discoverModels({}, options({ env: { GEMINI_API_KEY: "secret" }, fetch: async (url, init) => {
+    calls.push([url, init]);
+    return jsonResponse(calls.length === 1 ? { models: [
+      { name: "models/gemini-first", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/embedding", supportedGenerationMethods: ["embedContent"] },
+    ], nextPageToken: "next" } : { models: [{ name: "models/gemini-next", supportedGenerationMethods: ["generateContent"] }] });
+  } }));
+  assert.equal(calls[1][0].searchParams.get("pageToken"), "next");
+  assert.equal(calls[0][1].headers["x-goog-api-key"], "secret");
+  const models = rowFor(rows, "gemini").models;
+  assert.deepEqual(models.map(model => model.id), ["gemini-first", "gemini-next"]);
+  assert.deepEqual(models[0].aliases, ["models/gemini-first"]);
+  assert.equal(models[0].state, "listed");
+  assert.doesNotMatch(JSON.stringify(rows), /secret/);
+});
+
+test("HTTP rejection, malformed bodies and repeated cursors yield unknown without partial success", async () => {
+  for (const fetch of [
+    async () => ({ ok: false, status: 401 }),
+    async () => jsonResponse({ data: [{ id: "first" }], has_more: true, last_id: "first" }),
+    async () => jsonResponse({ data: "invalid secret body" }),
+    async () => { throw new Error("secret network detail"); },
+  ]) {
+    const rows = await discoverModels({}, options({ env: { ANTHROPIC_API_KEY: "secret" }, fetch }));
+    assert.equal(rowFor(rows, "claude").models[0].state, "unknown");
+    assert.equal(rowFor(rows, "claude").models[0].id, null);
+    assert.doesNotMatch(JSON.stringify(rows), /secret/);
+  }
+});
+
+test("custom Claude/Vertex backends do not receive unrelated public catalog credentials", async () => {
+  const rows = await discoverModels({}, options({ env: { ANTHROPIC_API_KEY: "key", ANTHROPIC_BASE_URL: "https://gateway.invalid",
+    GEMINI_API_KEY: "key", GOOGLE_GENAI_USE_VERTEXAI: "true" } }));
+  assert.match(rowFor(rows, "claude").models[0].reason, /custom API backend/);
+  assert.match(rowFor(rows, "gemini").models[0].reason, /Vertex/);
+});
+
+test("Qwen project modelProviders replaces the user catalog and never implies entitlement", async () => {
+  const home = join(root, "user");
+  const rows = await discoverModels({}, options({ home, readJson: async path => path.startsWith(home)
+    ? { modelProviders: { openai: [{ id: "user-model" }] } }
+    : { modelProviders: { openai: [{ id: "project-model" }] } } }));
+  const qwen = rowFor(rows, "qwen");
+  assert.deepEqual(qwen.models.map(model => model.id), ["project-model"]);
+  assert.equal(qwen.models[0].source, join(root, ".qwen", "settings.json"));
+  assert.equal(qwen.models[0].state, "listed");
+});
+
+test("Qwen OAuth-only and empty configurations remain explicitly unknown", async () => {
+  for (const settings of [null, {}, { modelProviders: {} }]) {
+    const rows = await discoverModels({}, options({ readJson: async () => settings }));
+    assert.equal(rowFor(rows, "qwen").models[0].state, "unknown");
+  }
+});
+
+test("cache preserves checkedAt, expires at TTL, refreshes on demand and stores no credentials", async t => {
+  const path = fixture(t);
+  const cachePath = join(path, "cache.json");
+  let calls = 0;
+  const opts = options({ cachePath, env: { KIMI_API_KEY: "never-persist-this" }, command: async (...args) => {
+    calls++;
+    return options().command(...args);
+  } });
+  const first = await discoverModels(roster, opts);
+  const count = calls;
+  assert.deepEqual(await discoverModels(roster, { ...opts, now: now + 10 }), first);
+  assert.equal(calls, count);
+  await discoverModels(roster, { ...opts, now: now + CACHE_TTL_MS });
+  assert.equal(calls, count * 2);
+  await discoverModels(roster, { ...opts, now: now + CACHE_TTL_MS + 1, refresh: true });
+  assert.equal(calls, count * 3);
+  await discoverModels(roster, { ...opts, now: now + CACHE_TTL_MS + 2, env: { KIMI_API_KEY: "changed" } });
+  assert.equal(calls, count * 4);
+  assert.doesNotMatch(readFileSync(cachePath, "utf8"), /never-persist-this|changed/);
+});
+
+test("malformed and future-dated caches are refreshed", async t => {
+  const cachePath = join(fixture(t), "cache.json");
+  const opts = options({ cachePath });
+  writeFileSync(cachePath, "not json");
+  await discoverModels({}, opts);
+  const cache = JSON.parse(readFileSync(cachePath, "utf8"));
+  cache.rows[0].models[0].checkedAt = new Date(now + 10000).toISOString();
+  writeFileSync(cachePath, JSON.stringify(cache));
+  const rows = await discoverModels({}, opts);
+  assert.equal(rows[0].models[0].checkedAt, new Date(now).toISOString());
+});
+
+test("Codex performs initialization, paginates JSONL and exits its child before resolving", async t => {
+  const path = fixture(t);
+  const pidPath = join(path, "pid");
+  executable(path, "codex", `
+    import { createInterface } from 'node:readline';
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+    let initialized = false;
+    createInterface({ input: process.stdin }).on('line', line => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') console.log(JSON.stringify({id:msg.id,result:{}}));
+      if (msg.method === 'initialized') initialized = true;
+      if (msg.method === 'model/list') {
+        if (!initialized) process.exit(9);
+        const model = msg.params.cursor ? 'codex-two' : 'codex-one';
+        console.log(JSON.stringify({id:msg.id,result:{data:[{id:model+'-alias',model}],nextCursor:msg.params.cursor?null:'page-two'}}));
+      }
+    });
+  `);
+  const models = await listModels({ env: { PATH: path }, cwd: root, timeoutMs: 3000 });
+  assert.deepEqual(models.map(model => model.id), ["codex-one", "codex-two"]);
+  const pid = Number(readFileSync(pidPath, "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("Codex timeout kills a child that ignores SIGTERM", async t => {
+  const path = fixture(t);
+  const pidPath = join(path, "pid");
+  executable(path, "codex", `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+    process.on('SIGTERM', () => {});
+    setInterval(() => {}, 1000);
+  `);
+  await assert.rejects(listModels({ env: { PATH: path }, cwd: root, timeoutMs: 500 }), /timed out/);
+  const pid = Number(readFileSync(pidPath, "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("missing and failed CLIs expose actionable failures without stderr secrets", async t => {
+  const path = fixture(t);
+  const ctx = { env: { PATH: path }, cwd: root, timeoutMs: 2000 };
+  await assert.rejects(command("missing", [], ctx), /not installed/);
+  executable(path, "broken", "console.error('private-secret'); process.exit(1);");
+  await assert.rejects(command("broken", [], ctx), error => /failed or timed out/.test(error.message) && !error.message.includes("private-secret"));
+  await assert.rejects(listModels(ctx), /could not start/);
+});
+
+test("CLI --all --json emits every provider and provider aliases select the same result", async () => {
+  const output = [];
+  const opts = { ...options(), world: { roster }, output: line => output.push(line) };
+  const rows = await runModels(["--all", "--json"], opts);
+  assert.deepEqual(JSON.parse(output[0]), rows);
+  output.length = 0;
+  const selected = await runModels(["glm", "--json"], opts);
+  assert.deepEqual(selected.map(row => row.provider), ["zai-coding-plan"]);
+  await assert.rejects(runModels(["--invalid"], opts), /Usage/);
+  await assert.rejects(runModels(["--all", "glm"], opts), /Choose/);
+});
+
+test("installed CLI entrypoint lists native providers without opencode on PATH", t => {
+  const home = fixture(t);
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  const response = spawnSync(process.execPath, [join(root, "bin/cli.mjs"), "models", "--all", "--json", "--no-cache"], {
+    cwd: root, encoding: "utf8", timeout: 15000,
+    env: { HOME: home, PATH: bin, AGENT_BUS_DIR: join(home, "bus"), TRANTOR_SECRETS_BACKEND: "none" },
+  });
+  assert.equal(response.status, 0, response.stderr);
+  const rows = JSON.parse(response.stdout);
+  for (const provider of ["codex", "kimi", "claude", "gemini", "qwen", "zai-coding-plan"]) {
+    assert.equal(rowFor(rows, provider).models[0].state, "unknown");
+    assert.ok(rowFor(rows, provider).models[0].reason);
+  }
+});
+
+
+test("OpenCode discovers credential-only providers absent from Trantor's roster", async () => {
+  const rows = await discoverModels({}, options({ command: async (binary, args) => {
+    if (binary === "opencode" && args[1] === "--refresh") return "byok/new-model\nbyok/second-model\nwarning: connecting\n";
+    if (binary === "opencode" && args[1] === "byok") return "byok/new-model\nbyok/second-model\n";
+    return options().command(binary, args);
+  } }));
+  assert.deepEqual(rowFor(rows, "byok").models.map(model => model.id), ["byok/new-model", "byok/second-model"]);
+});
