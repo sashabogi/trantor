@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { CREW_ADAPTER_VERSION } from '../../lib/dispatcher/harness/contract.mjs';
 import { performance } from 'node:perf_hooks';
 import { readFileSync } from 'node:fs';
-import { plan, deriveCandidates, modelState, priorityPpm, fitnessEstimate, estimateCharges } from '../../lib/dispatcher/planner.mjs';
+import { plan, nextAdmission, deriveCandidates, modelState, priorityPpm, fitnessEstimate, estimateCharges } from '../../lib/dispatcher/planner.mjs';
 import { DEFAULT_POLICY, LEGACY_RATE_INPUTS, createPolicy } from '../../lib/dispatcher/policy.mjs';
 import { createSnapshot, canonicalJson } from '../../lib/dispatcher/snapshot.mjs';
 import { CandidateSchema, QualityPriorSchema } from '../../lib/dispatcher/schemas.mjs';
@@ -38,7 +39,7 @@ function fixture(count = 1) {
     machines: [{ id: 'host', health: obs({ cores: 8, cpuPct: 5, memUsed: 1_000_000, memTotal: 8_000_000_000,
       memPressurePct: 5, swapUsed: 0, swapTotal: 1_000_000, diskFree: 8_000_000_000, diskTotal: 16_000_000_000,
       seatsRunning: 0 }), tools: ['node', 'git'], credentialBindings: ['account'], maxSeats: count,
-      activeSeats: 0, adapterVersions: ['crew-v1'] }],
+      activeSeats: 0, adapterVersions: [CREW_ADAPTER_VERSION] }],
     seats: policy.roster.map(entry => ({ id: entry.seatId, machine: 'host', accountId: 'account', harness: 'crew',
       model: 'model', busy: false, lastBeatMs: NOW, lastTurnMs: NOW })),
     breakers: [], claims: [], fitness: [],
@@ -56,6 +57,24 @@ function inputs(f) {
 }
 const run = f => plan(inputs(f));
 const selected = decision => decision.assignments.filter(a => a.candidate !== null);
+
+test('planner qualification uses the exported adapter version exclusively', () => {
+  const f = fixture();
+  f.snapshot.machines[0].adapterVersions = [CREW_ADAPTER_VERSION];
+  assert.equal(selected(run(f)).length, 1);
+  f.snapshot.machines[0].adapterVersions = [`${CREW_ADAPTER_VERSION}-obsolete`];
+  assert.equal(selected(run(f)).length, 0);
+});
+
+test('transaction arbitration chooses exactly the full planner first assignment', () => {
+  for (const count of [1, 3, 20]) {
+    const input = inputs(fixture(count));
+    assert.deepEqual(nextAdmission(input), selected(plan(input))[0]);
+  }
+  const f = fixture();
+  f.policy.kill.fleet = true;
+  assert.equal(nextAdmission(inputs(f)), null);
+});
 function model(f, name, duration, rate) {
   f.snapshot.models.push({ ...structuredClone(f.snapshot.models[0]), model: name,
     invocation: obs({ model: name, seatId: 'seat-0', harness: 'crew' }) });

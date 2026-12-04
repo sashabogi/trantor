@@ -226,6 +226,17 @@ pub(crate) async fn trantor_cli(args: Vec<String>, label: &str) -> Result<String
     }
 }
 
+/// Mixed mode (#14621): publish every seat's committed diff to the hub from the project checkout,
+/// so the per-hunk review shows the seat's current tip. Runs `trantor review publish --json`.
+#[tauri::command]
+pub(crate) async fn review_publish(project: String) -> Result<String, String> {
+    let dir = crate::projects_folder::project_dir(&project)
+        .ok_or_else(|| format!("{project} has no checkout on this Mac"))?;
+    let mut cmd = trantor_cli::async_command();
+    cmd.args(["review", "publish", "--json"]).current_dir(dir);
+    run_command_output(cmd, "trantor review publish").await.map(|(stdout, _)| stdout)
+}
+
 #[tauri::command]
 pub(crate) async fn duty_start() -> Result<String, String> {
     trantor_cli(vec!["duty".into(), "up".into()], "trantor duty up").await

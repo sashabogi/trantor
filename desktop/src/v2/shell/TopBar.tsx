@@ -13,11 +13,11 @@ import { Popover, MenuItem } from "./Popover";
 import { PanelToggles } from "./PanelToggles";
 import { useTypeAhead } from "../ui/useTypeAhead";
 import type { Navigate } from "../routes";
-import { MODE_CONFIG, type Mode } from "./shellMode";
+import type { Mode } from "./shellMode";
 
 const MODES: readonly SegOption<Mode>[] = [
   { value: "orchestrator", label: "Orchestrator", icon: <Network size={13} aria-hidden />, title: "Run the crew: board, seats, decisions" },
-  { value: "mixed", label: "Mixed", icon: <SplitSquareHorizontal size={13} aria-hidden />, title: MODE_CONFIG.mixed.unavailable, disabled: true },
+  { value: "mixed", label: "Mixed", icon: <SplitSquareHorizontal size={13} aria-hidden />, title: "Review each seat's changes hunk by hunk before they land" },
   { value: "developer", label: "Developer", icon: <Code2 size={13} aria-hidden />, title: "Code first: files, diffs, terminal" },
 ];
 

@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { userInfo } from "node:os";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync,
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync,
   writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { prepareBoundary as prepareLinux } from "../../lib/dispatcher/harness/boundary-linux.mjs";
-import { prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
+import { createStop, prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
 mkdirSync(output, { recursive: true });
@@ -150,6 +150,25 @@ test("macOS Seatbelt grants external install prefixes read and execute access on
   assert.doesNotMatch(profile, /file-write\* \(subpath "\/tmp\/toolcache\/node"\)/);
 });
 
+test("macOS stop ignores EPERM from both kill paths and still proves containment", async t => {
+  const handle = { pid: 424242, identity: null };
+  let live = true;
+  const rows = () => live
+    ? [{ pid: handle.pid, parent: 1, group: handle.pid, start: "before stop" }]
+    : [];
+  const kill = t.mock.method(process, "kill", () => {
+    live = false;
+    const error = new Error("operation not permitted");
+    error.code = "EPERM";
+    throw error;
+  });
+  const stop = createStop(new Set([handle]), "attempt-eperm-1", rows);
+  const proof = await stop();
+  assert.deepEqual(kill.mock.calls.map(call => call.arguments),
+    [[handle.pid, "SIGKILL"], [-handle.pid, "SIGKILL"]]);
+  assert.deepEqual([proof.stopped, proof.containmentEmpty], [true, true]);
+});
+
 test("macOS sandbox-exec boundary permits claims and denies writes and orphan survival", {
   skip: process.platform === "darwin" ? false : "UNTESTED on Linux seat; run on the Mac",
 }, async t => {
@@ -190,10 +209,10 @@ test("macOS boundary executes node from an external prefix without granting writ
 }, async t => {
   const { work, root, scratchRoot } = fixture(t, "write-macos-prefix-");
   const prefix = join(work, "external-node");
+  const sourceNode = realpathSync(process.execPath);
+  cpSync(dirname(dirname(sourceNode)), prefix, { recursive: true });
   const bin = join(prefix, "bin");
   const node = join(bin, "node");
-  mkdirSync(bin, { recursive: true });
-  copyFileSync(process.execPath, node);
   chmodSync(node, 0o755);
   const boundary = await prepareMac({ root, scratchRoot, executionIdentity: userInfo().username,
     testOnly: true, claims: [{ kind: "file", key: "allowed.txt", mode: "write" }] }, "mac-prefix-test", 1);
