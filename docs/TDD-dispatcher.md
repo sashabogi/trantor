@@ -281,7 +281,7 @@ when a prior decision is pinned to an older version.
 type WorkCard = {
   project: string; card: number; revision: number; kind: string;
   difficulty: 'easy'|'medium'|'hard'; subsystem: string; size: 's'|'m'|'l';
-  deps: { project: string; card: number }[];
+  deps: { project: string; card: number }[]; depsBasis?: 'board';
   resources: ResourceRequest[]; needs: string[]; features: string[];
   effectClass: 'read-only'|'workspace'|'external';
   artifactKind: 'commit'|'report'|'review'|'no-change';
