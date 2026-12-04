@@ -1,8 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { surfaceFor } from "../../../features/workspace/herdr";
-import { previewNote, previewStore } from "./previewStore";
+import { PREVIEW_PROBE_MS, previewNeedsProbe, previewNote, previewOriginAlive, previewStore, type OriginAlive } from "./previewStore";
 
-export function usePreviews(project: string) {
+export function usePreviews(project: string, originAlive: OriginAlive = previewOriginAlive) {
   const items = useSyncExternalStore(previewStore.subscribe, () => previewStore.read(project));
   const [, tick] = useState(0);
   useEffect(() => {
@@ -20,5 +20,12 @@ export function usePreviews(project: string) {
     }, 12_000);
     return () => { alive = false; clearInterval(timer); };
   }, [project, items]);
+  // #14755: a chip outlives its server unless its origin is asked; ask only while a chip shows.
+  const probing = previewNeedsProbe(items);
+  useEffect(() => {
+    if (!probing) return;
+    const timer = setInterval(() => { void previewStore.probe(project, originAlive); }, PREVIEW_PROBE_MS);
+    return () => clearInterval(timer);
+  }, [project, probing, originAlive]);
   return items.map(p => ({ ...p, note: previewNote(p) }));
 }

@@ -42,6 +42,7 @@ mod problems;
 mod chat;
 mod transcript_facts;
 mod link_exists;
+mod preview_probe;
 mod watchers;
 mod panes;
 mod turn_state;

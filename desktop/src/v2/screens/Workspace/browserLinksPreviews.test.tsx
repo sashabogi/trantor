@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ChatLinks } from "../../chat/LinkContext";
 import { LinkAnchor } from "../../chat/Linked";
@@ -9,7 +9,7 @@ import { Markdown } from "../../chat/Markdown";
 import type { OpenLinkDeps } from "../../shell/openLink";
 import { openInBrowserTab } from "../../shell/openInBrowserTab";
 import { EMPTY_BROWSER_STATE } from "./browserModel";
-import { previewScanner, createPreviewStore, previewChipLabel, previewNote, previewStore } from "./previewStore";
+import { previewScanner, createPreviewStore, previewChipLabel, previewNote, previewStore, PREVIEW_PROBE_MS } from "./previewStore";
 import { previewTerminalDeps } from "./PreviewTerminal";
 import { Tabs } from "../../ui/Tabs";
 import { usePreviews } from "./usePreviews";
@@ -141,5 +141,47 @@ describe("B4 terminal previews", () => {
     previewStore.detect(project, "seat", "seat", url, "vite");
     expect(previewStore.read(project)).toHaveLength(1);
     expect(previewStore.read(project)[0]).toMatchObject({ running: true, offered: false });
+  });
+
+  it("#14755: a chip retires within a few seconds after its server exits, probing one origin at a time", async () => {
+    vi.useFakeTimers();
+    try {
+      const project = "b4-probe";
+      let listening = true;
+      const probes: unknown[] = [];
+      mockIPC((command, args) => {
+        if (command === "preview_origin_alive") { probes.push(args); return listening; }
+        if (command === "herdr_seats") return ["claude-3", "glm-5"].map(agent => ({ project, agent, kind: "seat", surface: "pane" }));
+      });
+      function Offers() {
+        const previews = usePreviews(project);
+        return <>{previews.filter(p => p.offered).map(p => <PreviewChip key={p.url} project={project} preview={p} open={async () => {}} />)}</>;
+      }
+      await act(async () => root.render(<Offers />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_MS * 3); });
+      expect(probes).toEqual([]);
+      // Start: the server announces itself on two paths of one origin, and a remote seat's chip is never probed.
+      await act(async () => {
+        previewStore.detect(project, "claude-3", "claude-3", "http://127.0.0.1:4477/", "dev server");
+        previewStore.detect(project, "glm-5", "glm-5", "http://127.0.0.1:4477/health", "dev server");
+        previewStore.detect(project, "kimi-9", "kimi-9", "http://localhost:3000/", "next", "netcup");
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_MS * 2); });
+      expect(probes).toEqual([{ host: "127.0.0.1", port: 4477 }, { host: "127.0.0.1", port: 4477 }]);
+      expect([...host.querySelectorAll("button")].map(b => b.textContent))
+        .toEqual(["Open 127.0.0.1:4477 in Browser", "Open 127.0.0.1:4477 in Browser", "Open localhost:3000 in Browser"]);
+      // Exit: one missed probe is a restart, two retire both chips on that origin.
+      listening = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_MS); });
+      expect(host.textContent).toContain("127.0.0.1:4477");
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_MS); });
+      expect([...host.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Open localhost:3000 in Browser"]);
+      expect(probes).toHaveLength(4);
+      // Nothing local left on screen: probing stops.
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREVIEW_PROBE_MS * 3); });
+      expect(probes).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
