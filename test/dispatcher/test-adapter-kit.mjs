@@ -15,7 +15,7 @@ test("shared crew adapter conformance fixtures pass and qualify only their exact
     boundary: createFakeBoundary(), qualification: report,
     verifyQualification: signed => signed.signature === "signed-pass" });
   assert.equal(adapter.capabilities().qualified, false);
-  assert.equal(adapter.capabilities({ ...report, adapterVersion: "crew-v2" }).qualified, false);
+  assert.equal(adapter.capabilities({ ...report, adapterVersion: "crew-v3" }).qualified, false);
   assert.equal(adapter.capabilities({ ...report, signature: undefined }).qualified, false);
   assert.equal(adapter.capabilities({ ...report, signature: "signed-pass" }).qualified, true);
 });

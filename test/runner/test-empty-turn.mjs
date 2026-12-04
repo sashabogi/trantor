@@ -4,12 +4,12 @@
 // beyond CLI chrome is EMPTY: logged, reported to the assigner as EMPTY (never "done"), its wake
 // NOT consumed; second hollow attempt parks. The both-streams-silent rule (#5481) stays. Hermetic.
 import http from "node:http";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
+import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { substantiveOutput, verdictFor, classifyFailure, SUBSTANTIVE_MIN } from "../../lib/classify-failure.mjs";
 
 let pass = 0, fail = 0;
@@ -129,14 +129,14 @@ exit 0
   chmodSync(join(fakebin, "codex"), 0o755);
   const PENDF = join(BUS, `pending-codex-${PROJ}.json`);
   const JSONL = join(BUS, "logs", `codex-${PROJ}.jsonl`);
-  const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
+  const runner = spawnRunner(["bin/crew-runner.mjs", "codex", REPO], {
     cwd: process.cwd(), stdio: "ignore",
     env: { ...drillEnv({ TRANTOR_NO_DESKTOP_NOTIFY: "1" }), HOME, PATH: `${fakebin}:${process.env.PATH}`,
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
   await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return {
