@@ -10,6 +10,7 @@ import { createFakeBoundary, createFakeProvider, createFakeSupervisor } from "./
 import { fixtureLaunch } from "./adapter-kit.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
+mkdirSync(output, { recursive: true });
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 function git(worktree, args) {

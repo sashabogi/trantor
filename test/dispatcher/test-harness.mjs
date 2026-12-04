@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createCrewAdapter } from "../../lib/dispatcher/harness/crew.mjs";
-import { createFileStore } from "../../lib/dispatcher/harness/contract.mjs";
 import { createFakeBoundary, createFakeProvider, createFakeSupervisor } from "./fake-supervisor.mjs";
 import { fixtureLaunch } from "./adapter-kit.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
+mkdirSync(output, { recursive: true });
 
 test("durable launch tokens serialize concurrent calls and survive an ACK loss", async t => {
   const work = mkdtempSync(join(output, "harness-journal-"));

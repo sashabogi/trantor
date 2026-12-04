@@ -9,6 +9,7 @@ import { prepareBoundary as prepareLinux } from "../../lib/dispatcher/harness/bo
 import { prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
+mkdirSync(output, { recursive: true });
 const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 function fixture(t, name) {
@@ -40,7 +41,9 @@ async function linuxBoundary(t) {
 
 const denied = result => assert.notEqual(result.code, 0, result.stdout + result.stderr);
 
-test("Linux bwrap/cgroup boundary permits claims and denies shell, alias, network and metadata escapes", async t => {
+test("Linux bwrap/cgroup boundary permits claims and denies shell, alias, network and metadata escapes", {
+  skip: process.platform === "linux" ? false : "Linux-only boundary; run on netcup",
+}, async t => {
   const { root, boundary } = await linuxBoundary(t);
   const sentinelBefore = hash(join(root, "sentinel.txt"));
   const gitBefore = hash(join(root, ".git", "config"));
@@ -82,7 +85,9 @@ test("Linux bwrap/cgroup boundary permits claims and denies shell, alias, networ
   assert.deepEqual([proof.stopped, proof.containmentEmpty], [true, true]);
 });
 
-test("Linux cancellation kills an orphan before private scratch cleanup", async t => {
+test("Linux cancellation kills an orphan before private scratch cleanup", {
+  skip: process.platform === "linux" ? false : "Linux-only boundary; run on netcup",
+}, async t => {
   const { boundary } = await linuxBoundary(t);
   const handle = await boundary.start(process.execPath, ["-e", `
     const { spawn } = require("node:child_process");
@@ -103,7 +108,9 @@ test("Linux cancellation kills an orphan before private scratch cleanup", async 
   assert.equal(existsSync(join(boundary.scratch, "orphan")), false);
 });
 
-test("hard-linked writable files and symlink escapes fail Linux qualification", async t => {
+test("hard-linked writable files and symlink escapes fail Linux qualification", {
+  skip: process.platform === "linux" ? false : "Linux-only boundary; run on netcup",
+}, async t => {
   const { root, work, scratchRoot } = fixture(t, "write-links-");
   rmSync(join(root, "allowed.txt"));
   linkSync(join(root, "sentinel.txt"), join(root, "allowed.txt"));
@@ -130,6 +137,7 @@ test("macOS Seatbelt profile denies by default and grants no implicit atomic-sav
   assert.doesNotMatch(profile, /file-write\* \(subpath "\/repo"\)/);
   assert.match(profile, /deny network\*/);
   assert.match(profile, /deny appleevent-send/);
+  assert.doesNotMatch(profile, /mach-privileged-port/);
   assert.match(profile, /org\.trantor\.attempt-proxy/);
 });
 
