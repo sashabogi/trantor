@@ -53,7 +53,7 @@ export function dropState(ctx, project, kind, agent = "", handle = "") {
 // never rm, never volumes; docker absent skips silently. Same kill-switch as the process kill.
 async function stopSeatContainers(ctx, project, agent) {
   if (ctx.dry || ctx.env?.CREW_NO_PROC_KILL === "1" || !project || !agent) return;
-  const r = dockerSweep({ path: dockerStatePathFor(agent, project) });
+  const r = dockerSweep({ path: dockerStatePathFor(agent, project), owner: `${agent}:${project}` });
   if (r.skipped || !r.stopped.length) return;
   console.log(`  🧹 ${agent}:${project} — stopped ${r.stopped.length} container(s): ${r.stopped.join(", ")}`);
   try {

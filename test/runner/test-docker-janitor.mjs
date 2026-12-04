@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // #9778 drill — the stale-resource janitor's docker half. Every docker interaction is an injected
 // exec: this test never starts a real container and never calls the real docker.
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -26,17 +26,17 @@ const fakeExec = (script) => {
   exec.calls = calls;
   return exec;
 };
-const psOut = (rows) => ({ status: 0, stdout: rows.map(([id, name]) => `${id} ${name}`).join("\n") + "\n" });
+const psOut = (rows) => ({ status: 0, stdout: rows.map(([id, name, seat = ""]) => `${id}\t${name}\t${seat}`).join("\n") + "\n" });
 
 console.log("# docker-janitor — snapshot, record, stop (#9778)");
 
 console.log("\n## docker ps parses; docker absent reads as null, never as empty");
 {
-  const exec = fakeExec(() => psOut([["a1b2", "supabase_db_proj"], ["c3d4", "supabase_kong_proj"]]));
+  const exec = fakeExec(() => psOut([["a1b2", "supabase_db_proj", "kimi-9:trantor"], ["c3d4", "supabase_kong_proj", "codex-8:trantor"]]));
   const list = listContainers(exec);
-  ok("ps output parses to id+name rows", list.length === 2 && list[0].id === "a1b2" && list[0].name === "supabase_db_proj", JSON.stringify(list));
-  ok("the exec ran exactly docker ps with the contract format",
-    exec.calls.length === 1 && exec.calls[0].join(" ") === "ps --format {{.ID}} {{.Names}}", JSON.stringify(exec.calls));
+  ok("ps output parses to id+name+seat rows", list.length === 2 && list[0].id === "a1b2" && list[0].name === "supabase_db_proj" && list[0].seat === "kimi-9:trantor", JSON.stringify(list));
+  ok("the exec ran exactly docker ps with the ownership-label format",
+    exec.calls.length === 1 && exec.calls[0].join(" ") === `ps --format {{.ID}}\t{{.Names}}\t{{.Label "com.trantor.seat"}}`, JSON.stringify(exec.calls));
   ok("docker absent (spawn error) → null", listContainers(fakeExec(() => ({ error: new Error("spawn docker ENOENT"), status: null }))) === null);
   ok("docker throwing → null", listContainers(fakeExec(() => { throw new Error("ENOENT"); })) === null);
   ok("daemon down (nonzero exit) → null", listContainers(fakeExec(() => ({ status: 1, stdout: "", stderr: "Cannot connect" }))) === null);
@@ -52,6 +52,13 @@ console.log("\n## newContainers diffs by id; an unobservable side diffs to nothi
   ok("a null before (docker absent at turn start) accuses nobody", newContainers(null, after).length === 0);
   ok("a null after (docker died mid-turn) accuses nobody", newContainers(before, null).length === 0);
   ok("identical snapshots diff empty", newContainers(before, before).length === 0);
+  const concurrent = [
+    { id: "glm5", name: "glm5-pg", seat: "glm-5:trantor" },
+    { id: "codex8", name: "codex8-14680-pg", seat: "codex-8:trantor" },
+  ];
+  const owned = newContainers([], concurrent, "glm-5:trantor");
+  ok("a concurrent sibling container is not attributed to this seat", owned.length === 1 && owned[0].id === "glm5", JSON.stringify(owned));
+  ok("an unlabelled container is not claimed by an owner-scoped turn", newContainers([], [{ id: "old", name: "legacy-pg" }], "glm-5:trantor").length === 0);
 }
 
 console.log("\n## recordContainers persists against the card and dedupes by id");
@@ -102,20 +109,59 @@ console.log("\n## sweep stops one card (or all), forgets what stopped, skips sil
     pr.stopped.join(",") === "kept_pg" && pr.failed.join(",") === "stuck_pg" && (loadContainers(partial).cards["1"] || []).map(c => c.id).join(",") === "bad1", JSON.stringify(pr));
 }
 
+console.log("\n## a parked seat stops only its own labelled containers");
+{
+  const path = join(TMP, "parked-glm.json");
+  writeFileSync(path, JSON.stringify({ cards: { "14723": [
+    { id: "glm5", name: "glm5-14723-pg" },
+    { id: "codex8", name: "codex8-14680-pg" },
+    { id: "legacy", name: "unlabelled-pg" },
+  ] } }));
+  const exec = fakeExec(args => {
+    if (args[0] === "ps") return psOut([
+      ["glm5", "glm5-14723-pg", "glm-5:trantor"],
+      ["codex8", "codex8-14680-pg", "codex-8:trantor"],
+      ["legacy", "unlabelled-pg", ""],
+    ]);
+    return { status: 0, stdout: `${args[1]}\n` };
+  });
+  const r = sweep({ path, exec, owner: "glm-5:trantor" });
+  const stops = exec.calls.filter(args => args[0] === "stop");
+  ok("the parked seat stops its own container", r.stopped.join(",") === "glm5-14723-pg", JSON.stringify(r));
+  ok("the other seat's labelled Postgres is never passed to docker stop",
+    stops.length === 1 && stops[0].join(",") === "stop,glm5", JSON.stringify(exec.calls));
+  ok("the foreign ledger misattribution is forgotten without stopping it",
+    !loadContainers(path).cards["14723"].some(c => c.id === "codex8"), JSON.stringify(loadContainers(path)));
+  ok("an unlabelled legacy ID remains recorded but is not stopped",
+    loadContainers(path).cards["14723"].map(c => c.id).join(",") === "legacy", JSON.stringify(loadContainers(path)));
+}
+
 console.log("\n## the runner and the down path are wired");
 {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const fakebin = join(TMP, "fakebin");
+  mkdirSync(fakebin);
+  const argsFile = join(TMP, "docker-args.json");
+  writeFileSync(join(fakebin, "docker"), `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\n`, { mode: 0o755 });
+  const wrapped = spawnSync(join(root, "bin", "heavy-gate-shim", "docker"), ["run", "--name", "glm5-pg", "postgres"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${join(root, "bin", "heavy-gate-shim")}:${fakebin}:${process.env.PATH}`, TRANTOR_DOCKER_SEAT: "glm-5:trantor" },
+  });
+  const forwarded = readFileSync(argsFile, "utf8").trim().split("\n");
+  ok("the seat shim labels docker run before forwarding it", wrapped.status === 0
+    && forwarded.join(",") === "run,--label,com.trantor.seat=glm-5:trantor,--name,glm5-pg,postgres", JSON.stringify({ wrapped, forwarded }));
   const runner = readFileSync(join(root, "bin", "crew-runner.mjs"), "utf8");
   ok("the runner still PARSES (an unescaped backtick in the RULES template reads as lint noise, not the syntax error it is)",
     spawnSync(process.execPath, ["--check", join(root, "bin", "crew-runner.mjs")], { encoding: "utf8" }).status === 0);
   ok("the runner imports the janitor lib", /from "\.\.\/lib\/docker-janitor\.mjs"/.test(runner));
   ok("the runner snapshots docker at turn start and end", (runner.match(/listContainers\(\)/g) || []).length >= 2);
   ok("new containers are recorded against the seat's card", /recordContainers\(\{ path: DOCKERF, card: sessionCard \|\| 0/.test(runner));
+  ok("turn snapshots record only this seat's labelled containers", runner.includes("newContainers(dockerBefore, listContainers(), `${PERSONA}:${PROJ}`)"));
   ok("a card reaching testing/done sweeps its containers", /task\.status === "testing" \|\| task\.status === "done"/.test(runner));
-  ok("a park sweeps the seat's containers", /janitorStop\(`seat parked/.test(runner));
+  ok("a park sweeps the seat's containers with its ownership label", /janitorStop\(`seat parked/.test(runner) && /dockerSweep\(\{ path: DOCKERF, card, owner: DOCKER_SEAT \}\)/.test(runner));
   ok("the crew RULES carry the stop-before-testing line", /stop them before moving your card to testing and name them in the note/.test(runner));
   const down = readFileSync(join(root, "bin", "crew", "state.mjs"), "utf8");
-  ok("trantor down <seat> sweeps the seat's recorded containers", /dockerSweep\(\{ path: dockerStatePathFor\(agent, project\) \}\)/.test(down));
+  ok("trantor down <seat> sweeps only the seat's labelled containers", down.includes("dockerSweep({ path: dockerStatePathFor(agent, project), owner: `${agent}:${project}` })"));
   ok("the down sweep respects CREW_NO_PROC_KILL and dry runs", /ctx\.dry \|\| ctx\.env\?\.CREW_NO_PROC_KILL === "1"/.test(down));
 }
 
