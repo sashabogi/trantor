@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { evidenceString } from '../../lib/dispatcher/accounts.mjs';
+import { createSnapshot } from '../../lib/dispatcher/snapshot.mjs';
+import { plan } from '../../lib/dispatcher/planner.mjs';
+import { createDispatcherStore } from '../../lib/dispatcher/store.mjs';
+import { createAdmission } from '../../lib/dispatcher/admission.mjs';
 import { fixture, NOW } from './b5-fixture.mjs';
 import { createExecutor } from '../../lib/dispatcher/executor.mjs';
 import { createFinancialOperations, affectedLeaseSetHash } from '../../lib/dispatcher/admission.mjs';
@@ -54,6 +58,81 @@ async function repairFixture(f, { idle = false } = {}) {
   return { ...f, finance, repairRequest: request, changeRepair,
     repair: (input = request, actor = { pubkey: 'owner' }) => finance.repairBinding('org', 'seat-0', input, actor) };
 }
+
+async function refresh(f) {
+  const { id: _id, hash: _hash, ...input } = f.snapshot;
+  const counters = (await f.pool.query('SELECT row FROM dispatcher_scheduling')).rows[0].row;
+  const snapshot = createSnapshot({ ...input, revision: input.revision + Number(counters.admissions) + 1,
+    asOfMs: f.clock(), schedulingCounters: counters });
+  const decision = plan({ snapshot, policy: f.policy, cards: snapshot.readyQueue });
+  await f.pool.query('INSERT INTO dispatcher_snapshots VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
+    ['org', snapshot.id, snapshot.hash, snapshot.policyVersion, snapshot.asOfMs, snapshot]);
+  await f.pool.query('INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
+    ['org', decision.id, 'p', snapshot.id, snapshot.policyVersion, f.clock(), decision]);
+  await f.change(1, authority => { authority.snapshot = snapshot; });
+  return { snapshot, decision, request: { ...f.request(1, `revision-${snapshot.revision}`), decisionId: decision.id } };
+}
+
+test('project kill fences in one transaction; clearing it cannot restart fenced work', async t => {
+  const f = await executionFixture(t);
+  await f.executor.runOnce('org', 'launch');
+  await assert.rejects(f.executor.kill('org', { project: 'p', enabled: true, reason: 'operator stop' }, f.actor), { status: 403 });
+  assert.equal((await f.executor.kill('org', { project: 'p', enabled: true, reason: 'operator stop' }, { pubkey: 'owner' })).stopped, 1);
+  await assert.rejects(f.admission.dispatch('org', f.request(1, 'after-kill'), f.actor), { code: 'kill_switch' });
+  assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 200);
+  await f.executor.kill('org', { project: 'p', enabled: false, reason: 'review complete' }, { pubkey: 'owner' });
+  assert.equal((await f.store.attempt('org', f.admitted.attemptId)).state, 'stopping');
+  await f.executor.runOnce('org', 'stop');
+  assert.equal(f.supervisor.launches(), 1);
+});
+
+test('restart rebuilds missing claims, preserves conservation and observes an existing token', async t => {
+  const f = await executionFixture(t);
+  await f.executor.runOnce('org', 'launch');
+  const { snapshot } = await refresh(f);
+  await f.pool.query('DELETE FROM dispatcher_claims');
+  const store = createDispatcherStore({ pool: f.pool, transaction: f.transaction });
+  const restarted = createExecutor({ store, adapterFor: async () => f.adapter, readAuthority: f.readAuthority, clock: f.clock });
+  assert.equal(store.isReady('org'), false);
+  const result = await restarted.recover('org', { snapshotId: snapshot.id, policyVersion: 'p1' });
+  assert.equal(result.claims, 2);
+  assert.equal(store.isReady('org'), true);
+  assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 200);
+  await restarted.runOnce('org', 'restart-observe');
+  assert.equal(f.supervisor.launches(), 1);
+  await f.pool.query("UPDATE dispatcher_leases SET row=jsonb_set(row,'{holds,0,amount}','0')");
+  await assert.rejects(restarted.recover('org', { snapshotId: snapshot.id, policyVersion: 'p1' }), { code: 'recovery_inconsistent' });
+  assert.equal(store.isReady('org'), false);
+});
+
+test('replacement requires proved handoff, increments generations and caps the card at two swaps', async t => {
+  const f = await executionFixture(t);
+  const readReplacement = async (client, { previousAttemptId, candidate }) => {
+    const row = (await client.query('SELECT row FROM dispatcher_attempt_generations WHERE attempt_id=$1 ORDER BY generation DESC LIMIT 1', [previousAttemptId])).rows[0].row;
+    return { verified: true, previousAttemptId, checkpointRef: row.checkpointRef || 'missing',
+      baseSha: 'a'.repeat(40), targetMachine: candidate.machine, receiptId: `fetch-${previousAttemptId}` };
+  };
+  const admission = createAdmission({ store: f.store, readAuthority: f.readAuthority, readReplacement, clock: f.clock });
+  let parent = f.admitted.attemptId;
+  for (let swap = 1; swap <= 3; swap++) {
+    await f.executor.runOnce('org', 'launch');
+    const next = await refresh(f);
+    await assert.rejects(admission.replace('org', { ...next.request, idempotencyKey: `early-${swap}` }, parent, f.actor), { code: 'handoff_unresolved' });
+    await f.executor.stop('org', parent, 'swap', f.actor);
+    await f.executor.runOnce('org', 'stop');
+    const request = { ...next.request, idempotencyKey: `swap-${swap}` };
+    if (swap === 3) {
+      await assert.rejects(admission.replace('org', request, parent, f.actor), { code: 'swap_limit' });
+      break;
+    }
+    const child = await admission.replace('org', request, parent, f.actor);
+    assert.equal(child.generation, swap + 1);
+    assert.equal((await f.store.attempt('org', child.attemptId)).swapCount, swap);
+    assert.equal((await f.pool.query('SELECT admissions::int FROM dispatcher_scheduling')).rows[0].admissions, 1);
+    parent = child.attemptId;
+  }
+  assert.equal(f.supervisor.launches(), 3);
+});
 
 test('signed idle binding repair is owner-only, replayable, and creates no allowance', async t => {
   const f = await repairFixture(await fixture(t), { idle: true });

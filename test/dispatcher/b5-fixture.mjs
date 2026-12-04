@@ -47,11 +47,11 @@ export async function database(t) {
   return { pool, transaction, store: createDispatcherStore({ pool, transaction }) };
 }
 
-export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50 } = {}) {
+export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50, projects = ['p'] } = {}) {
   const db = await database(t);
   let nowMs = NOW;
   const clock = () => nowMs;
-  const cards = Array.from({ length: count }, (_, i) => ({ project: 'p', card: i + 1, revision: 1,
+  const cards = Array.from({ length: count }, (_, i) => ({ project: projects[i % projects.length], card: i + 1, revision: 1,
     kind: 'cli', difficulty: 'easy', subsystem: 'dispatcher', size: 's', deps: [],
     resources: [{ repoId: 'repo', kind: 'file', key: `file-${i}`, mode: 'write' }],
     needs: ['node'], features: [], effectClass: 'workspace', artifactKind: 'commit', drillSpecId: 'drill',
@@ -78,7 +78,7 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
     machines: [{ id: 'host', health: observation({ cores: 8, cpuPct: 5, memUsed: 1_000_000, memTotal: 8_000_000_000,
       memPressurePct: 5, swapUsed: 0, swapTotal: 1_000_000, diskFree: 8_000_000_000, diskTotal: 16_000_000_000,
       seatsRunning: 0 }), tools: ['node', 'git'], credentialBindings: ['account'], maxSeats: count,
-      activeSeats: 0, adapterVersions: ['crew-v1', CREW_ADAPTER_VERSION] }],
+      activeSeats: 0, adapterVersions: [CREW_ADAPTER_VERSION] }],
     seats: rawPolicy.roster.map(r => ({ id: r.seatId, machine: 'host', accountId: 'account', harness: 'crew',
       model: 'model', busy: false, lastBeatMs: NOW, lastTurnMs: NOW })), breakers: [], claims: [], fitness: [],
     projectScheduling: ['p', 'q'].map((project, sidebarIndex) => ({ project, sidebarIndex, priorityRevision: 1,
@@ -86,10 +86,13 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
     schedulingCounters: { schedulingRevision: 1, admissions: 0, accounts: [{ accountId: 'account', lowRiskCards24h: 9,
       explorationAdmissions24h: 0, admittedCardRevisions: [] }] }, acceptedDependencies: [], degraded: [] });
   const decision = plan({ snapshot, policy, cards });
+  const decisions = new Map([['p', decision], ...projects.filter(p => p !== 'p').map(project =>
+    [project, plan({ snapshot, policy, cards: cards.filter(c => c.project === project) })])]);
   await db.pool.query("INSERT INTO identities VALUES('writer','org','agent','{\"p\":\"write\",\"q\":\"write\"}',NULL),('owner','org','human','{\"*\":\"owner\"}',NULL)");
   await db.pool.query('INSERT INTO dispatcher_policies VALUES($1,$2,$3,$4)', ['org', policy.version, policy.hash, policy]);
   await db.pool.query('INSERT INTO dispatcher_snapshots VALUES($1,$2,$3,$4,$5,$6)', ['org', snapshot.id, snapshot.hash, policy.version, NOW, snapshot]);
-  await db.pool.query('INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7)', ['org', decision.id, 'p', snapshot.id, policy.version, NOW, decision]);
+  for (const [project, choice] of decisions) await db.pool.query('INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7)',
+    ['org', choice.id, project, snapshot.id, policy.version, NOW, choice]);
   await db.pool.query('INSERT INTO dispatcher_scheduling VALUES($1,1,0,$2)', ['org', snapshot.schedulingCounters]);
   await db.pool.query('CREATE TABLE test_authority(card bigint PRIMARY KEY,row jsonb NOT NULL)');
   for (const card of cards) await db.pool.query('INSERT INTO test_authority VALUES($1,$2)', [card.card, {
@@ -100,13 +103,16 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
       writeBoundary: true, effectClasses: ['workspace'], inFlightBounds: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount: bound }] },
     launch: { contract: { effectClass: 'workspace' }, baseSha: 'a'.repeat(40), manifest: card.resources.map(({ kind, key, mode }) => ({ kind, key, mode })),
       accountBindingRef: 'r1', limits: { maxCalls: 1, maxSpendMicros: Math.ceil(1.5 * estimate) + bound, estimateMicros: estimate },
-      project: 'p', repoId: 'repo', host: 'host' }, producerIdentityIds: ['writer'], orchestrator: false,
+      project: card.project, repoId: 'repo', host: 'host' }, producerIdentityIds: ['writer'], orchestrator: false,
   }]);
   const readAuthority = async (client, { request }) => (await client.query('SELECT row FROM test_authority WHERE card=$1', [request.card])).rows[0].row;
   const admission = createAdmission({ store: db.store, readAuthority, clock });
   db.store.markRecovered('org');
-  const request = (card = 1, key = `key-${card}`) => ({ schemaVersion: 1, project: 'p', decisionId: decision.id,
-    card, cardRevision: 1, idempotencyKey: key, expectedPolicyVersion: policy.version });
+  const request = (card = 1, key = `key-${card}`) => {
+    const project = cards.find(c => c.card === card)?.project || 'p';
+    return { schemaVersion: 1, project, decisionId: decisions.get(project).id,
+      card, cardRevision: 1, idempotencyKey: key, expectedPolicyVersion: policy.version };
+  };
   return { ...db, clock, setNow: value => { nowMs = value; }, policy, snapshot, decision, admission, readAuthority, request,
     actor: { pubkey: 'writer' }, async change(card, operation) {
       await db.store.locked('org', async client => {
