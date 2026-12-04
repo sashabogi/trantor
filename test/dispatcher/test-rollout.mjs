@@ -121,6 +121,8 @@ pgTest('promotion requires approved cohort and integrated receipts; failure requ
   assert.equal((await f.pool.query("SELECT row FROM dispatcher_audit WHERE row->>'action'='policy-activated'")).rows[0].row.approvalId, 'approval');
   await f.service.recordDrill('org', { drill: 'D15', result: 'fail', testedSha: SHA, evidenceRef: 'failure', reason: 'unsafe' }, owner);
   const again = { ...activation, expectedVersion: target.version };
+  const clear = { project: null, enabled: false, reason: 'resume' };
+  await assert.rejects(f.service.executor.kill('org', clear, owner), { code: 'promotion_reapproval_required' });
   await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
   await f.service.recordDrill('org', { drill: 'D15', result: 'pass', testedSha: SHA, evidenceRef: 'live:D15', reason: 'repaired and rerun' }, owner);
   await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
@@ -131,6 +133,9 @@ pgTest('promotion requires approved cohort and integrated receipts; failure requ
   await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
   await f.service.registerEvidence('org', { ...evidence, expectedRevision: 1 }, owner);
   await f.service.activatePolicy('org', again, owner);
+  await f.service.executor.kill('org', clear, owner);
+  assert.equal((await f.pool.query("SELECT enabled FROM dispatcher_control WHERE scope='*'")).rows[0].enabled, false);
+  await assert.rejects(f.service.freezeBaseline('org', { project: 'p', fromMs: NOW, throughMs: f.clock() }, owner), { code: 'baseline_already_promoted' });
   const restarted = createDispatcherOperations({ durableStore: { createDispatcherStore: () => f.store }, orgId: 'org', clock: f.clock });
   assert.equal((await restarted.rolloutReport('org', { project: 'p' }, owner)).drills.length, 50);
   await assert.rejects(f.service.recordDrill('org', { drill: 'D12', result: 'pass', testedSha: SHA, evidenceRef: 'no', reason: 'deferred' }, owner), { status: 422 });
