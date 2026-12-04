@@ -63,6 +63,20 @@ ok(labeled.length === 2 && macLabeled?.seats === 2 && macLabeled?.seatsOnline ==
   "a lowercase label on the Mac joins the balances host into ONE row with seats 2/2");
 ok(macLabeled?.heartbeat === false, "the merged Mac row still has no beat until a runner heartbeat arms");
 
+// #36619 runner fallback (MACHINE_LABEL unset -> hostId().toLowerCase()): a persona-prefixed
+// seat reports its host, with NO balances row for that host at all — the reported machine alone
+// lists the row (null health, its seats, the age), and the host-prefixed orchestrator session
+// joins it because the host is now a machine the hub knows.
+const runnerReported = machinesView({ beats: [beat], nowMs: now, ttlMs: TTL, onlineMs: ONLINE,
+  balanceMachines: ["v2202redacted458947"],
+  peers: { ...peers, "claude-3:trantor": { ...peers["claude-3:trantor"], machine: "macbook-pro-m1" } } });
+const macReported = runnerReported.find((r) => r.machine === "macbook-pro-m1");
+ok(runnerReported.length === 2 && macReported?.seats === 2 && macReported?.seatsOnline === 2,
+  "a runner-reported machine lists with no balances host, and the host-prefixed session joins it: seats 2/2");
+ok(macReported?.heartbeat === false && macReported?.stale === true && macReported?.cpuPct == null
+  && macReported?.memUsed == null && macReported?.presenceAgeMs === 4e3,
+  "the runner-reported row carries null health and the freshest attributed seat's presence age");
+
 // A machine only the beat registry knows (a beat with no seats at all) still lists with 0/0.
 const beatOnly = machinesView({ beats: [{ ...beat, machine: "buildhost" }], peers: {}, nowMs: now, ttlMs: TTL, onlineMs: ONLINE, balanceMachines });
 const buildhost = beatOnly.find((r) => r.machine === "buildhost");
