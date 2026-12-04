@@ -99,12 +99,12 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   await f.service.registerBridgeGrant('local', bridgeGrant, owner);
   const data = sourceData(nowMs);
   const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
-  const registerEvidence = f.service.registerEvidence.bind(f.service);
-  f.service.registerEvidence = async (orgId, input, actor) => {
+  const registerEvidenceBatch = f.service.registerEvidenceBatch.bind(f.service);
+  f.service.registerEvidenceBatch = async (orgId, entries, actor) => {
     assert.equal(orgId, 'local');
-    assert.equal(input.expectedRevision, undefined);
+    assert.ok(entries.every(({ envelope }) => envelope.expectedRevision === undefined));
     assert.deepEqual(actor, { grant: 'bridge' });
-    return registerEvidence(orgId, input, actor);
+    return registerEvidenceBatch(orgId, entries, actor);
   };
   const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
@@ -311,11 +311,12 @@ test('one rejected envelope leaves later writes running and logs once until reco
   const logs = [];
   const writes = [];
   let rejectMachine = true;
-  const service = { registerEvidence: async (_orgId, envelope) => {
-    if (rejectMachine && envelope.kind === 'machine') throw Object.assign(new Error('conflict'), { code: 'evidence_conflict' });
+  const service = { registerEvidenceBatch: async (_orgId, entries) => entries.map(({ envelope }) => {
+    if (rejectMachine && envelope.kind === 'machine') return { error: { code: 'evidence_conflict' } };
     writes.push(envelope.kind);
-    return { replayed: false };
-  } };
+    return { result: { replayed: false }, observedAtMs: envelope.observedAtMs };
+  }) };
+
   const tick = () => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs, log: message => logs.push(message) }).tick();
   for (let i = 0; i < 3; i++) {
@@ -331,4 +332,91 @@ test('one rejected envelope leaves later writes running and logs once until reco
   rejectMachine = true;
   assert.equal((await tick()).rejected, 1);
   assert.equal(logs.length, 2);
+});
+
+pgTest('48-envelope bridge measures lock holders, batches once, and survives capacity contention', async t => {
+  const nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const data = sourceData(nowMs);
+  data.seats = Array.from({ length: 44 }, (_, i) => ({ ...data.seats[0], session: `seat-${i}:trantor` }));
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const envelopes = buildEvidence({ ...data, orgId: 'local', nowMs });
+  assert.equal(envelopes.length, 48);
+  const samples = [];
+  let caller = 'single-envelope';
+  const locked = f.service.store.locked;
+  f.service.store.locked = (orgId, operation) => {
+    const label = caller;
+    const queued = performance.now();
+    return locked(orgId, async client => {
+      const acquired = performance.now();
+      try { return await operation(client); }
+      finally { samples.push({ caller: label, waitMs: acquired - queued, heldMs: performance.now() - acquired }); }
+    });
+  };
+  for (const envelope of envelopes) await f.service.registerEvidence('local', envelope, { grant: 'bridge' });
+  assert.equal(samples.length, 48);
+  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources, clock: () => nowMs });
+  await f.pool.query('DELETE FROM dispatcher_evidence');
+  caller = 'bridge-batch';
+  const before = samples.length;
+  assert.deepEqual(await bridge.tick(), { observed: 48, written: 48, skipped: 0, rejected: 0 });
+  assert.equal(samples.length - before, 1);
+  caller = 'capacity';
+  await f.service.capacity('local', { project: 'trantor' }, owner);
+  for (const label of ['single-envelope', 'bridge-batch', 'capacity']) {
+    const rows = samples.filter(row => row.caller === label);
+    t.diagnostic(`${label}: locks=${rows.length}, heldTotalMs=${rows.reduce((n, row) => n + row.heldMs, 0).toFixed(1)}, heldMaxMs=${Math.max(...rows.map(row => row.heldMs)).toFixed(1)}`);
+  }
+  let acquired;
+  const holding = new Promise(resolve => { acquired = resolve; });
+  caller = 'slow-capacity';
+  const holder = f.service.store.locked('local', async client => {
+    acquired();
+    await client.query('SELECT pg_sleep(0.30)');
+  });
+  await holding;
+  await assert.rejects(bridge.tick(), { code: 'admission_busy' });
+  await holder;
+  assert.deepEqual(await bridge.tick(), { observed: 48, written: 0, skipped: 48, rejected: 0 });
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 48);
+});
+
+pgTest('batch savepoints preserve valid evidence and audits while rollback leaves bridge retryable', async t => {
+  const nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const data = sourceData(nowMs);
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const envelopes = buildEvidence({ ...data, orgId: 'local', nowMs });
+  const invalid = { ...envelopes[0], record: {} };
+  const outcomes = await f.service.registerEvidenceBatch('local', [{ envelope: invalid },
+    ...envelopes.map(envelope => ({ envelope }))], { grant: 'bridge' });
+  assert.ok(outcomes[0].error);
+  assert.equal(outcomes.slice(1).filter(outcome => outcome.result).length, 5);
+  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 5);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_window_balances')).rows[0].n, 1);
+  await f.pool.query('DELETE FROM dispatcher_evidence');
+  const locked = f.service.store.locked;
+  let abort = true;
+  f.service.store.locked = (orgId, operation) => locked(orgId, async client => {
+    const result = await operation(client);
+    if (abort) throw Object.assign(new Error('admission_busy'), { code: 'admission_busy', status: 503 });
+    return result;
+  });
+  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources, clock: () => nowMs });
+  await assert.rejects(bridge.tick(), { code: 'admission_busy' });
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 0);
+  abort = false;
+  let attempts = 0;
+  f.service.store.locked = (orgId, operation) => locked(orgId, async client => {
+    const result = await operation(client);
+    if (++attempts === 1) throw Object.assign(new Error('serialization'), { code: '40001' });
+    return result;
+  });
+  assert.equal((await bridge.tick()).written, 5);
+  assert.equal(attempts, 2);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 5);
+  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 10);
 });

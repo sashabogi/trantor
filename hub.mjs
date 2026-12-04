@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { assertNoSecrets } from "./lib/scrub.mjs";
+import { createDispatcherTick } from "./lib/dispatcher/store.mjs";
 import { DEFAULT_ORG } from "./lib/store-contract.mjs";
 import { createStoreRuntime } from "./hub/store.mjs";
 import { createAuthRuntime } from "./hub/auth.mjs";
@@ -141,16 +142,7 @@ const context = {
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL,
 };
 if (store.dispatcher && AUTH_MODE !== 'off') {
-  let ticking = false;
-  setInterval(async () => {
-    if (ticking) return;
-    ticking = true;
-    try { await store.dispatcher.tick(); }
-    catch (error) {
-      store.dispatcher.store.closeAdmission();
-      console.error(`[trantor] dispatcher unavailable: ${error.code || 'store_failure'}`);
-    } finally { ticking = false; }
-  }, 1000).unref();
+  setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
 }
 const sessionChat = createSessionRuntime({
   state: store.state, markDirty: store.markDirty,
