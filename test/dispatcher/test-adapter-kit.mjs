@@ -9,13 +9,13 @@ import { createFakeBoundary } from "./fake-supervisor.mjs";
 test("shared crew adapter conformance fixtures pass and qualify only their exact report", async () => {
   const report = await runAdapterContract({});
   assert.equal(report.result, "pass", JSON.stringify(report.fixtures.filter(fixture => fixture.result !== "pass")));
-  assert.equal(report.fixtures.length, 10);
+  assert.equal(report.fixtures.length, 11);
   assert.ok(report.fixtures.every(fixture => fixture.fixtureHash.startsWith("sha256:")));
   const adapter = createCrewAdapter({ store: createMemoryStore(), supervisor: {}, provider: {},
     boundary: createFakeBoundary(), qualification: report,
     verifyQualification: signed => signed.signature === "signed-pass" });
   assert.equal(adapter.capabilities().qualified, false);
-  assert.equal(adapter.capabilities({ ...report, adapterVersion: "crew-v3" }).qualified, false);
+  assert.equal(adapter.capabilities({ ...report, adapterVersion: "crew-v4" }).qualified, false);
   assert.equal(adapter.capabilities({ ...report, signature: undefined }).qualified, false);
   assert.equal(adapter.capabilities({ ...report, signature: "signed-pass" }).qualified, true);
 });
