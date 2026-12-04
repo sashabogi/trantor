@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { balancesPlist, runBalancesOnce } from "../../bin/balances-agent.mjs";
+import { plistPinnedPaths, plistProgramArguments } from "../../lib/launch-node.mjs";
+import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
+
+const root = resolve(".");
+const out = join(root, ".agent-bus-out");
+mkdirSync(out, { recursive: true });
+const dir = mkdtempSync(join(out, "balances-agent-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const calls = path => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+
+test("balances plist runs every four minutes through the stable node resolver", () => {
+  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", script: "/repo/bin/balances-agent.mjs", path: "/opt/homebrew/bin:/usr/bin:/bin" });
+  const args = plistProgramArguments(plist);
+  assert.deepEqual(args.slice(0, 2), ["/bin/bash", "-c"]);
+  assert.match(args[2], /command -v node/);
+  assert.match(args[2], /exec "\$NODE_BIN" '\/repo\/bin\/balances-agent\.mjs' 'run'/);
+  assert.match(plist, /<key>StartInterval<\/key><integer>240<\/integer>/);
+  assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
+  assert.match(plist, /<key>HOME<\/key><string>\/Users\/x<\/string>/);
+  assert.doesNotMatch(plist, /\/Cellar\/node/);
+  assert.deepEqual(plistPinnedPaths(plist).filter(path => path !== "/bin/bash"), ["/repo/bin/balances-agent.mjs"]);
+});
+
+test("required publishing fails only when neither hub accepts the snapshot", async () => {
+  const snapshot = { machine: "mac", balances: [] };
+  const targets = [];
+  const accepted = await publishBalanceSnapshot(snapshot, {
+    required: true,
+    post: async target => { targets.push(target); return { ok: target.startsWith("http"), status: 200 }; },
+  });
+  assert.equal(accepted, true);
+  assert.deepEqual(targets, ["/balances", "http://127.0.0.1:4477/balances"]);
+  targets.length = 0;
+  await publishBalanceSnapshot(snapshot, { post: async target => { targets.push(target); return { ok: true, status: 200 }; } });
+  assert.equal(targets.length, 2, "manual publishing still updates project and local hubs");
+  await assert.rejects(publishBalanceSnapshot(snapshot, {
+    required: true,
+    post: async () => ({ ok: false, status: 503 }),
+  }), /not accepted by either hub/);
+  const manual = await publishBalanceSnapshot(snapshot, { post: async () => { throw new Error("offline"); } });
+  assert.equal(manual, false);
+});
+
+test("collector failures log once per episode and recovery rearms logging", () => {
+  const bus = join(dir, "episode");
+  const messages = [];
+  let mode = "ok";
+  const options = {
+    bus,
+    log: message => messages.push(message),
+    runner: (node, args) => {
+      assert.equal(node, process.execPath);
+      assert.deepEqual(args.slice(1), ["--json", "--require-push"]);
+      return mode === "ok" ? { status: 0, stdout: "{}" } : { status: 1, stderr: "hub offline" };
+    },
+  };
+  assert.equal(runBalancesOnce(options), 0);
+  assert.deepEqual(messages, []);
+  mode = "fail";
+  assert.equal(runBalancesOnce(options), 1);
+  assert.equal(runBalancesOnce(options), 1);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /hub offline/);
+  assert.equal(existsSync(join(bus, "balances-collector.failed")), true);
+  mode = "ok";
+  assert.equal(runBalancesOnce(options), 0);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /recovered/);
+  assert.equal(existsSync(join(bus, "balances-collector.failed")), false);
+  mode = "fail";
+  assert.equal(runBalancesOnce(options), 1);
+  assert.equal(messages.length, 3);
+});
+
+test("balances agent install reloads through a refused first bootstrap", () => {
+  const fixture = join(dir, "reload");
+  const bin = join(fixture, "bin");
+  const home = join(fixture, "home");
+  const bus = join(home, ".agent-bus");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(bus, { recursive: true });
+  const patch = join(fixture, "as-darwin.cjs");
+  writeFileSync(patch, "Object.defineProperty(process, 'platform', { value: 'darwin' });\n");
+  const state = join(fixture, "launchd-state.json");
+  const log = join(fixture, "calls.jsonl");
+  writeFileSync(log, "");
+  writeFileSync(join(bin, "launchctl"), `#!${process.execPath}
+import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(['launchctl',...process.argv.slice(2)])+'\\n');
+const s = existsSync(process.env.BALANCES_TEST_STATE) ? JSON.parse(readFileSync(process.env.BALANCES_TEST_STATE, 'utf8')) : {loaded:true,boots:0};
+const cmd = process.argv[2];
+if (cmd === 'bootout') s.loaded = false;
+if (cmd === 'bootstrap') {
+  s.boots++;
+  if (process.env.BALANCES_TEST_BOOTSTRAP_EXIT === 'always' || s.boots === 1) { writeFileSync(process.env.BALANCES_TEST_STATE, JSON.stringify(s)); process.exit(5); }
+  s.loaded = true;
+}
+writeFileSync(process.env.BALANCES_TEST_STATE, JSON.stringify(s));
+if (cmd === 'list') console.log(s.loaded ? '7777\\t0\\tcom.trantor.balances' : 'PID\\tStatus\\tLabel');
+`, { mode: 0o700 });
+  const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus, PATH: `${bin}:${process.env.PATH}`, BALANCES_TEST_LOG: log, BALANCES_TEST_STATE: state };
+  const up = (extra = {}) => {
+    try {
+      const stdout = execFileSync(process.execPath, ["-r", patch, join(root, "bin", "balances-agent.mjs"), "up"], { env: { ...env, ...extra }, encoding: "utf8" });
+      return { code: 0, stdout };
+    } catch (error) {
+      return { code: error.status, stdout: error.stdout, stderr: error.stderr };
+    }
+  };
+  const good = up();
+  assert.equal(good.code, 0, good.stderr);
+  assert.match(good.stdout, /com\.trantor\.balances installed \(pid 7777\)/);
+  const plist = join(home, "Library", "LaunchAgents", "com.trantor.balances.plist");
+  assert.match(readFileSync(plist, "utf8"), /<key>StartInterval<\/key><integer>240<\/integer>/);
+  const rows = calls(log);
+  assert.ok(rows.some(row => row[1] === "bootout"));
+  assert.equal(rows.filter(row => row[1] === "bootstrap").length, 2);
+  const bad = up({ BALANCES_TEST_BOOTSTRAP_EXIT: "always" });
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr || bad.stdout, /NOT loaded/);
+});
+
+test("duty up installs both launchd services and duty down removes them", () => {
+  const fixture = join(dir, "duty");
+  const bin = join(fixture, "bin");
+  const home = join(fixture, "home");
+  const bus = join(home, ".agent-bus");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(bus, "keys"), { recursive: true });
+  for (const file of ["cli.mjs", "wake-nudge.mjs", "balances-agent.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
+  for (const folder of ["lib", "hooks"]) symlinkSync(join(root, folder), join(fixture, folder));
+  const patch = join(fixture, "as-darwin.cjs");
+  writeFileSync(patch, "Object.defineProperty(process, 'platform', { value: 'darwin' });\n");
+  const log = join(fixture, "calls.jsonl");
+  const state = join(fixture, "launchd-state.json");
+  writeFileSync(log, "");
+  writeFileSync(join(bin, "duty.mjs"), `import {appendFileSync} from 'node:fs';
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(['duty',...process.argv.slice(2)])+'\\n');
+console.log('com.trantor.duty '+(process.argv[2]||'status'));
+process.exit(Number(process.env.BALANCES_TEST_DUTY_EXIT||0));`);
+  writeFileSync(join(bin, "launchctl"), `#!${process.execPath}
+import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(['launchctl',...process.argv.slice(2)])+'\\n');
+const s = existsSync(process.env.BALANCES_TEST_STATE) ? JSON.parse(readFileSync(process.env.BALANCES_TEST_STATE, 'utf8')) : {loaded:[]};
+const cmd = process.argv[2];
+if (cmd === 'bootout') s.loaded = s.loaded.filter(label => !process.argv[3].endsWith(label));
+if (cmd === 'bootstrap') {
+  const label = process.argv[4].split('/').pop().replace('.plist','');
+  if (!s.loaded.includes(label)) s.loaded.push(label);
+}
+writeFileSync(process.env.BALANCES_TEST_STATE, JSON.stringify(s));
+if (cmd === 'list') console.log(s.loaded.map(label => '8888\\t0\\t'+label).join('\\n'));
+if (cmd === 'print') console.log(process.argv[3]);
+`, { mode: 0o700 });
+  writeFileSync(join(bus, "keys", "claude_trantor-duty.json"), JSON.stringify({ pubkey: "fixture", privkey: "fixture" }));
+  const env = { ...process.env, HOME: home, AGENT_BUS_DIR: bus, PATH: `${bin}:${process.env.PATH}`, NODE_OPTIONS: `--require ${patch}`, BALANCES_TEST_LOG: log, BALANCES_TEST_STATE: state };
+  const invoke = (args, extra = {}) => execFileSync(process.execPath, [join(bin, "cli.mjs"), "duty", ...args], { env: { ...env, ...extra }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const output = invoke(["up", "--hub", "http://localhost:54321"]);
+  assert.match(output, /com\.trantor\.wake-nudge installed/);
+  assert.match(output, /com\.trantor\.balances installed \(pid 8888\)/);
+  const wakePlist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
+  const balancesPlistPath = join(home, "Library", "LaunchAgents", "com.trantor.balances.plist");
+  assert.equal(existsSync(wakePlist), true);
+  assert.equal(existsSync(balancesPlistPath), true);
+  assert.equal(calls(log)[0][0], "duty");
+  assert.ok(calls(log).some(row => row[1] === "bootstrap" && row[3].includes("com.trantor.balances")));
+  assert.match(invoke(["status"]), /com\.trantor\.balances/);
+  invoke(["down"]);
+  assert.equal(existsSync(wakePlist), false);
+  assert.equal(existsSync(balancesPlistPath), false);
+  const before = calls(log).length;
+  assert.throws(() => invoke(["up"], { BALANCES_TEST_DUTY_EXIT: "7" }), error => error.status === 7);
+  assert.equal(calls(log).length, before + 1);
+  assert.equal(existsSync(balancesPlistPath), false);
+});

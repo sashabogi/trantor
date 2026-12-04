@@ -2,8 +2,8 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: config.json is user-editable external input; thresholds validates its optional number/object fields at that I/O boundary. */
 // trantor balances: how much credit is left on each provider, so you can refill before a build
 // stalls. Queries each provider with the env keys and pushes the snapshot to the hub.
-// Usage: trantor balances [--json] [--no-push]
-import { readFileSync, existsSync } from "node:fs";
+// Usage: trantor balances [--json] [--no-push] [--require-push]
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { fetchBalances, isLow, fmtBalance, snapshotPayload, DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../lib/balances.mjs";
@@ -12,18 +12,18 @@ import { detectedCliBalanceRows } from "../lib/providers.mjs";
 import { loadProfile } from "./profile.mjs";
 import { resolveKeys } from "../lib/provider-keys.mjs";
 import { publishUsageEnabled } from "../hooks/lib/balance-check.mjs";
+import { publishBalanceSnapshot } from "../lib/balance-publish.mjs";
 
 const args = process.argv.slice(2);
 const asJson = args.includes("--json");
 const noPush = args.includes("--no-push");
+const requirePush = args.includes("--require-push");
 
 // API-key providers stay profile-scoped so ambient keys are never scraped. Claude and Codex are
 // machine CLI logins: the registry admits them from binary + credential + live-probe detection.
 const profileProviders = loadProfile().providers || {};
 const configured = Object.keys(profileProviders);
 
-// Signed via the shared client: an unsigned POST is rejected under enforce.
-import { signedPost } from "../hooks/lib/api.mjs";
 let _qpct = DEFAULT_LOW_QUOTA_PCT;
 function thresholds() {
   try { const c = JSON.parse(readFileSync(join(homedir(), ".agent-bus", "config.json"), "utf8")); if (typeof c.lowQuotaPct === "number") _qpct = c.lowQuotaPct; if (c.lowBalance && typeof c.lowBalance === "object") return { ...DEFAULT_LOW, ...c.lowBalance }; } catch {}
@@ -36,16 +36,17 @@ const profileScoped = await fetchBalances(env, { only: configured.filter((provid
 const balances = [...detected, ...profileScoped];
 const low = thresholds();
 
-// Push the snapshot to the project hub and the LOCAL hub (best-effort); the machine key and
-// profile let a shared hub keep one snapshot per machine. #13919: "publishUsage": false in
-// config.json means a seats-only machine — skip both pushes; the report above still prints.
+// Push to the project and LOCAL hubs. Manual reports are best-effort;
+// --require-push makes the scheduled collector fail when neither hub accepts the snapshot.
+// "publishUsage": false means a seats-only machine: skip both pushes but still print the report.
+let publishFailed = false;
 if (!noPush && publishUsageEnabled()) {
   const snap = snapshotPayload(balances, { machine: hostId(), profile: profileProviders });
-  try { await signedPost("/balances", snap, { timeoutMs: 2500 }); } catch {}
-  try { await signedPost("http://127.0.0.1:4477/balances", snap, { timeoutMs: 2500 }); } catch {}
+  try { await publishBalanceSnapshot(snap, { required: requirePush }); }
+  catch (error) { publishFailed = true; console.error(`balances: ${error.message}`); }
 }
 
-if (asJson) { console.log(JSON.stringify({ balances, low: balances.filter((b) => isLow(b, low, _qpct)).map((b) => b.provider) }, null, 2)); process.exit(0); }
+if (asJson) { console.log(JSON.stringify({ balances, low: balances.filter((b) => isLow(b, low, _qpct)).map((b) => b.provider) }, null, 2)); process.exit(publishFailed ? 1 : 0); }
 
 if (!balances.length) {
   if (!configured.length) {
@@ -55,7 +56,7 @@ if (!balances.length) {
     console.log(`configured providers: ${configured.join(", ")} — but none expose a balance/quota API with a key present.`);
     console.log("(subscriptions like claude/codex/gemini have nothing to refill; prepaid/coding-plan providers need their key in the env.)");
   }
-  process.exit(0);
+  process.exit(publishFailed ? 1 : 0);
 }
 console.log("PROVIDER CREDITS\n");
 for (const b of balances) {
@@ -65,3 +66,4 @@ for (const b of balances) {
 }
 const lows = balances.filter((b) => isLow(b, low, _qpct));
 if (lows.length) console.log(`\n⚠ ${lows.length} provider(s) low — top up / pace: ${lows.map((b) => b.label).join(", ")}`);
+if (publishFailed) process.exitCode = 1;
