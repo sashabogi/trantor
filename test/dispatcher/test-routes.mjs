@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { startTestHub } from '../lib/test-hub.mjs';
 import { dispatcherUnavailable } from '../../hub/routes/dispatcher-operations.mjs';
+import { requireIdentity, storedScopeAllows } from '../../lib/dispatcher/admission.mjs';
 
 function transactionPool({ rollbackError = null, commitError = null } = {}) {
   const calls = [];
@@ -96,6 +97,25 @@ pgTest('migration runner resumes a committed batch and preserves all raw telemet
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_attempts')).rows[0].n, 0);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_acceptances')).rows[0].n, 0);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_legacy_turns')).rows[0].n, 2);
+});
+
+pgTest('real PgStore identity scope arrays authorize only the granted project and financial owner', async t => {
+  const connection = await postgresConnection();
+  const schema = `b6_auth_${randomBytes(8).toString('hex')}`;
+  const admin = new pg.Pool(connection);
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({ ...connection, options: `-c search_path=${schema}` });
+  t.after(async () => { await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); });
+  const store = new PgStore({ pool });
+  await store.init();
+  await store.upsertIdentity('local', { pubkey: 'writer', kind: 'agent', scopes: [{ project: 'p', role: 'write' }] });
+  await store.upsertIdentity('local', { pubkey: 'owner', kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
+  const row = await requireIdentity(pool, 'local', { pubkey: 'writer' }, 'p');
+  assert.equal(storedScopeAllows(row, 'p', ['read', 'write']), true);
+  await assert.rejects(requireIdentity(pool, 'local', { pubkey: 'writer' }, 'q'), { status: 403 });
+  await assert.rejects(requireIdentity(pool, 'local', { pubkey: 'writer' }, 'p', true), { status: 403 });
+  await requireIdentity(pool, 'local', { pubkey: 'owner' }, 'p', true);
+  await assert.rejects(requireIdentity(pool, 'local', { pubkey: 'owner' }, 'p', true, ['owner']), { status: 403 });
 });
 
 test('JSON hub retains legacy capacity and returns 503 for dispatcher interfaces', async t => {

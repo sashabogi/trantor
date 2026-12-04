@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WorkCardSchema, UsageEventSchema, ArtifactSchema, SnapshotSchema, PolicySchema } from '../../lib/dispatcher/schemas.mjs';
-import { DispatchRequestSchema, reject } from '../../lib/dispatcher/admission.mjs';
+import { DispatchRequestSchema, reject, storedScopeAllows } from '../../lib/dispatcher/admission.mjs';
 import { canonicalJson, verifySnapshot } from '../../lib/dispatcher/snapshot.mjs';
 import { verifyPolicy } from '../../lib/dispatcher/policy.mjs';
 import { plan } from '../../lib/dispatcher/planner.mjs';
@@ -19,8 +19,9 @@ export const AttemptEventSchema = z.discriminatedUnion('kind', [
 
 async function readable(client, orgId, actor, project) {
   const row = (await client.query('SELECT scopes,revoked_at FROM identities WHERE org_id=$1 AND pubkey=$2', [orgId, actor.pubkey])).rows[0];
-  if (!row || row.revoked_at != null || !['read','write','approver','owner'].includes(row.scopes[project])
-    && !['read','write','approver','owner'].includes(row.scopes['*'])) reject('permission_denied', 403);
+  if (!row || row.revoked_at != null || !storedScopeAllows(row, project, ['read','write','approver','owner'])) {
+    reject('permission_denied', 403);
+  }
 }
 
 async function advise(service, orgId, input, actor, auth) {
