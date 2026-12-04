@@ -382,15 +382,16 @@ export function WorkspaceScreen(props: ScreenProps) {
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
     <SeatPaneHosts key={project} project={project} seats={seats}>
-    <div ref={workspaceRef} data-layout={dev ? "developer" : "orchestrator"} data-settling={settling || undefined}
-      className="v2-layout-settle relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]">
+    <div ref={workspaceRef} data-layout={dev ? "developer" : "orchestrator"}
+      className="relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-[var(--v2-chrome)] p-[6px]">
       {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
         scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}
         view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} />}
-      <div data-region="center" className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
+      {/* #14733: only the centre is rearranged, so only it fades; a fading layer over the chat's scroller blanked its turns in WebKit. */}
+      <div data-region="center" data-settling={settling || undefined} className="v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
         {dev && <BottomPanel terminal={<Terminals key={project} project={project} />}

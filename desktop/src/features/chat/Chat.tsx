@@ -530,6 +530,16 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     if (now) rePin();
     else { pinnedRef.current = false; setPinned(false); }
   }, [rePin]);
+  // #14733: a mode switch or a drag resizes the column under the transcript; a pinned view stays on its foot.
+  useEffect(() => {
+    const el = transcript.current;
+    if (!el) return;
+    const toFoot = () => { if (pinnedRef.current) el.scrollTop = el.scrollHeight; };
+    window.addEventListener("resize", toFoot);
+    const observer = "ResizeObserver" in globalThis ? new ResizeObserver(toFoot) : null;
+    observer?.observe(el);
+    return () => { window.removeEventListener("resize", toFoot); observer?.disconnect(); };
+  }, []);
   const jumpToLatest = useCallback(() => {
     foot.current?.scrollIntoView({ behavior: "smooth" });
     rePin();
