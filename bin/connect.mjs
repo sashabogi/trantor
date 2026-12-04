@@ -2,7 +2,7 @@
 // trantor connect — wire every AI coding CLI on this machine to the bus, in one shot (idempotent;
 // --dry-run touches nothing). Writes the one "relay" MCP entry into each CLI's own config format,
 // with a timestamped .bak backup on first change. Claude Code rides the plugin: verified, not patched.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, realpathSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { execSync } from "node:child_process";
@@ -295,6 +295,15 @@ const found = out.length;
   else if (root && PROJECT_INFO.via === "git") {
     if (!DRY) writeProjectId(root, PROJECT_AT_CONNECT, "trantor connect");
     report("project", `id ${PROJECT_AT_CONNECT} recorded in ${PROJECT_MARKER} — commit it so worktrees and clones carry the identity`, root);
+  }
+  // Linked worktrees must not register themselves as the operator's checkout.
+  if (root && ["marker", "git"].includes(PROJECT_INFO.via) && statSync(join(root, ".git")).isDirectory()) {
+    if (!DRY) {
+      const path = join(root, PROJECT_MARKER);
+      const marker = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify({ ...marker, operatorCheckout: realpathSync(root) }, null, 2) + "\n");
+    }
+    report("project", `${DRY ? "would record" : "recorded"} operator checkout`, root);
   }
 }
 console.log(`trantor connect${DRY ? " (dry run)" : ""} — project: ${PROJECT_AT_CONNECT}, hub: ${URL_}`);

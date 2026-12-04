@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { mergeSeat } from "../../lib/integrate.mjs";
-import { cacheGitPolicy, gitPolicy, installGitGuard } from "../../lib/git-guard.mjs";
+import { cacheGitPolicy, checkoutRole, gitPolicy, installGitGuard } from "../../lib/git-guard.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 
@@ -36,15 +36,20 @@ function fixture(t) {
   return { dir, repo, bus, seat, before: git(repo, ["rev-parse", "HEAD"]) };
 }
 
-function integrate(f, hub, owner) {
+function integrate(f, hub, owner, args = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, "bin/integrate.mjs")], { cwd: f.repo,
+    const child = spawn(process.execPath, [join(ROOT, "bin/integrate.mjs"), ...args], { cwd: f.repo,
       env: { ...cleanEnv, AGENT_BUS_DIR: f.bus, RELAY_DATA_DIR: f.bus, RELAY_PROJECT: "p", RELAY_URL: hub,
         RELAY_OWNER_IDENTITY: owner.name, TRANTOR_NO_KEYCHAIN: "1" }, stdio: ["ignore", "pipe", "pipe"] });
     let text = "";
     child.stdout.on("data", chunk => { text += chunk; }); child.stderr.on("data", chunk => { text += chunk; });
     child.on("error", reject); child.on("close", code => resolve({ code, text }));
   });
+}
+
+function registerOperator(repo) {
+  mkdirSync(join(repo, ".trantor"));
+  writeFileSync(join(repo, ".trantor", "project.json"), JSON.stringify({ id: "p", operatorCheckout: repo }));
 }
 
 test("mergeSeat refuses unknown/Developer and stale review, while registered integration work stays free", t => {
@@ -58,6 +63,7 @@ test("mergeSeat refuses unknown/Developer and stale review, while registered int
     review: { reviewed: true, merge: true, tip: f.before } }).refused, true);
   assert.equal(git(f.repo, ["rev-parse", "HEAD"]), f.before);
   assert.equal(git(f.repo, ["status", "--porcelain"]), "");
+  registerOperator(f.repo);
   installGitGuard(f.repo, "p");
   const integration = join(f.dir, "integration");
   git(f.repo, ["worktree", "add", "-qb", "integration", integration]);
@@ -82,13 +88,29 @@ test("integrate refuses Developer/offline, requires Mixed tip approval, and land
     const value = await response.json(); assert.equal(response.status, 200, JSON.stringify(value)); return value;
   };
   await api("POST", "/enroll", { name: "operator", kind: "human" });
+  let saved = await api("PUT", "/projects/p/git-policy", { mode: "developer", revision: 0, overrides: {} });
+  assert.equal(existsSync(join(f.repo, ".trantor", "project.json")), false);
+  assert.equal(existsSync(join(f.repo, ".git", "trantor-git-guard.json")), false);
+  assert.equal(checkoutRole(f.repo), "unknown");
+  const dry = await integrate(f, hub.base, owner, ["--dry-run"]);
+  assert.equal(dry.code, 1, dry.text);
+  assert.match(dry.text, /Developer mode: land from the sidebar/);
+  assert.doesNotMatch(dry.text, /would merge/);
+  assert.equal(existsSync(join(f.repo, ".git", "trantor-git-guard.json")), false);
   const developer = await integrate(f, hub.base, owner);
   assert.equal(developer.code, 1, developer.text);
   assert.match(developer.text, /Developer mode: land from the sidebar/);
   assert.equal(git(f.repo, ["status", "--porcelain"]), "");
   const offline = await integrate(f, "http://127.0.0.1:1", owner);
   assert.equal(offline.code, 1); assert.match(offline.text, /Developer mode/);
-  let saved = await api("PUT", "/projects/p/git-policy", { mode: "mixed", revision: 0, overrides: {} });
+  registerOperator(f.repo);
+  const integration = join(f.dir, "integration");
+  git(f.repo, ["worktree", "add", "-qb", "integration", integration]);
+  const free = await integrate({ ...f, repo: integration }, hub.base, owner);
+  assert.equal(free.code, 0, free.text);
+  assert.match(free.text, /merged seat\/worker/);
+  assert.equal(git(f.repo, ["rev-parse", "HEAD"]), f.before);
+  saved = await api("PUT", "/projects/p/git-policy", { mode: "mixed", revision: saved.revision, overrides: {} });
   const pending = await integrate(f, hub.base, owner);
   assert.match(pending.text, /pending/);
   assert.equal(git(f.repo, ["rev-parse", "HEAD"]), f.before);

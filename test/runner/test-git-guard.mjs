@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cacheGitPolicy, cachedGitPolicy, GIT_POLICY_CACHE_MS, gitPolicy, installGitGuard, referenceVerdict } from "../../lib/git-guard.mjs";
+import { cacheGitPolicy, cachedGitPolicy, checkoutRole, GIT_POLICY_CACHE_MS, gitPolicy, installGitGuard, referenceVerdict } from "../../lib/git-guard.mjs";
 
 const output = fileURLToPath(new URL("../../.agent-bus-out/", import.meta.url));
 const operatorEnv = { ...process.env, TRANTOR_AGENT_IDENTITY: "", RELAY_SESSION: "",
@@ -13,7 +13,7 @@ const policy = mode => gitPolicy({ mode, overrides: {}, revision: 1, updatedBy: 
 const git = (repo, args, env = operatorEnv) => execFileSync("git", args, {
   cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
 }).trim();
-function fixture(t) {
+function fixture(t, register = true) {
   mkdirSync(output, { recursive: true });
   const dir = mkdtempSync(join(output, "git-guard-"));
   const repo = join(dir, "repo");
@@ -21,6 +21,10 @@ function fixture(t) {
   mkdirSync(repo);
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   git(repo, ["init", "-qb", "main"]);
+  if (register) {
+    mkdirSync(join(repo, ".trantor"));
+    writeFileSync(join(repo, ".trantor", "project.json"), JSON.stringify({ id: "p", operatorCheckout: repo }));
+  }
   git(repo, ["config", "user.name", "fixture"]);
   git(repo, ["config", "user.email", "fixture@example.test"]);
   writeFileSync(join(repo, "file"), "base\n");
@@ -32,6 +36,15 @@ function fixture(t) {
   return { repo, seat, before, run: (args, agent = "seat:test") => spawnSync("git", args, { cwd: repo,
     encoding: "utf8", env: { ...operatorEnv, TRANTOR_AGENT_IDENTITY: agent } }) };
 }
+
+test("missing registration leaves the reference hook off even with a strict cached policy", t => {
+  const f = fixture(t, false);
+  installGitGuard(f.repo, "p"); cacheGitPolicy(f.repo, "p", policy("developer"));
+  assert.equal(checkoutRole(f.repo), "unknown");
+  assert.equal(referenceVerdict(f.repo, "prepared", { RELAY_SESSION: "agent:p" }).allowed, true);
+  const result = f.run(["merge", "--ff-only", "seat/test"]);
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("reference hook refuses agent fast-forward in Developer and permits operator commands", t => {
   const f = fixture(t);
