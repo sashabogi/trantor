@@ -23,6 +23,7 @@ import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
 import { LandedSection } from "./LandedSection";
 import { StashesSection } from "./StashesSection";
+import { GitBar } from "./GitBar";
 import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
 import { readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
@@ -272,6 +273,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
           onOpenCommit={p.onOpenCommit} onSeen={markSeen} />
       )}
       <NeedsYou snap={snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
+      {layout.manualGit && p.scope === null && snap && <GitBar project={p.project} scope={null} snap={snap} onMutated={p.onMutated} />}
       {snap
         ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
           onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} />

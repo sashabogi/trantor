@@ -894,4 +894,19 @@ describe("the sidebar per mode (#14730)", () => {
     expect(reads).toBe(0);
     expect(commitBox()).not.toBeNull();
   });
+
+  it("the git bar (pull, push, branches) is Developer's alone, and only on the operator's checkout", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    expect(host.querySelector("[data-git-bar]")).not.toBeNull();
+    state = { kind: "ok", snap: SEAT_SNAP };
+    await render("trantor", "glm-5");
+    expect(host.querySelector("[data-git-bar]")).toBeNull();
+    for (const mode of ["orchestrator", "mixed"]) {
+      localStorage.setItem("trantor.v2.mode", mode);
+      state = { kind: "ok", snap: CHECKOUT_SNAP };
+      await render("trantor", null);
+      expect(host.querySelector("[data-git-bar]")).toBeNull();
+    }
+  });
 });
