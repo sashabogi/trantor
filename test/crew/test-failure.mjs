@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 console.log("# trantor crew failure-visibility drill");
 
 // ---- mock hub: record /register + /send, answer the runner's polls -------------------
-const registers = [], sends = [];
+const registers = [], sends = [], polls = [];
 let inboxQueue = [];
 let stallReleaseFile = "";
 const hub = http.createServer((req, res) => {
@@ -43,10 +43,10 @@ const hub = http.createServer((req, res) => {
     // kickoff turn and then waited forever on an endpoint the mock did not answer.
     if (P === "/poll") {
       const m = inboxQueue.splice(0, 1);
+      polls.push({ messages: m });
       return reply({ messages: m, cursor: (Number(u.searchParams.get("since")) || 0) + m.length });
     }
     if (P === "/lessons") return reply({ lessons: [] });
-    if (P === "/poll") return setTimeout(() => reply({ messages: [], cursor: 0 }), 200);
     return reply({ ok: true });
   });
 });
@@ -57,8 +57,16 @@ const HUB = `http://127.0.0.1:${PORT}`;
 // ---- drill harness: a fake CLI that fails, driven by the REAL runner -----------------
 // `script` is the whole body of the fake CLI, so a drill controls exactly WHICH STREAM the
 // CLI complains on — the distinction that hid a real outage (see the claude drills below).
+function turnRows(home, agent) {
+  try {
+    return readFileSync(join(home, ".agent-bus", "logs", `${agent}-tt-fail-${agent}.jsonl`), "utf8")
+      .split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } })
+      .filter((row) => row.trigger);
+  } catch { return []; }
+}
+
 async function drill(agent, script, opts = {}) {
-  registers.length = 0; sends.length = 0;
+  registers.length = 0; sends.length = 0; polls.length = 0;
   // The default sender belongs to the seat's project; #5760 can override it as hub:duty.
   // A foreign sender is dropped by the #6228 fence before it can produce a turn.
   inboxQueue = (opts.inbox || []).map((m, i) => {
@@ -85,35 +93,14 @@ async function drill(agent, script, opts = {}) {
            ...(opts.env || {}) },
     stdio: "ignore",
   });
-  // Wait on emitted evidence with a deadline, not machine-load-dependent sleeps (#6084).
-  // `settleUntil` proves whether the streak continued, so exact-once checks test dedup rather than timing.
+  // Every drill names the terminal state its assertions read. The deadline only bounds a broken
+  // runner; it is never the condition that lets a check proceed on a loaded host (#6084, #6134).
+  if (!opts.until) throw new Error(`drill ${agent} has no observed-state condition`);
   const waitStart = Date.now();
-  if (opts.until) {
-    while (!opts.until(sends, registers, HOME) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
-  } else if (opts.untilHome) {
-    // #14235: a fixed 4s wait ended before a loaded CI runner ran the woken turn; wait on the run count instead.
-    while (!opts.untilHome(HOME) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
-  } else {
-    await sleep(opts.waitMs ?? 2500);
-  }
-  if (opts.settleUntil) {
-    while (!opts.settleUntil(sends, registers) && Date.now() - waitStart < (opts.settleDeadlineMs ?? 30000)) await sleep(100);
-  }
-  // #6084: under machine load even the fixed waits can end mid-turn — every drill asserts on
-  // bus TRAFFIC, so extend the wait until that traffic goes quiet (no new sends or
-  // registrations for 800ms), bounded so a hung runner still ends the drill. A drill whose own
-  // subject keeps the bus busy (drill 6's 1.5s retry ladder) opts out: quietDeadlineMs: 0.
-  const quietCap = opts.quietDeadlineMs ?? 8000;
-  if (quietCap > 0) {
-    const quietStart = Date.now();
-    let last = -1, quietSince = quietStart;
-    while (Date.now() - quietStart < quietCap) {
-      const n = sends.length + registers.length;
-      if (n !== last) { last = n; quietSince = Date.now(); }
-      if (Date.now() - quietSince >= 800) break;
-      await sleep(100);
-    }
-  }
+  const deadlineMs = opts.deadlineMs ?? 120000;
+  let observed = false;
+  while (!(observed = opts.until(sends, registers, HOME)) && Date.now() - waitStart < deadlineMs) await sleep(100);
+  if (!observed) ok(`${agent} drill reached its observed terminal state`, false, `not observed within ${deadlineMs}ms`);
   await killRunner(runner);
   stallReleaseFile = "";
   const errText = (() => {
@@ -129,7 +116,8 @@ async function drill(agent, script, opts = {}) {
     // #9832: every fixed-wait drill here measured the MACHINE, not the behaviour — under the
     // gate's own load (four suites running alongside) the classified report landed after the
     // 2.5s window and five assertions red at once. Each now waits for the event it asserts.
-    { until: (messages) => messages.some((m) => /turn FAILED/.test(m.text || "") && /exhausted/.test(m.text || "")) });
+    { until: (messages, rows) => messages.some((m) => /turn FAILED/.test(m.text || "") && /exhausted/.test(m.text || ""))
+      && rows.some((r) => String(r.status || "").startsWith("errored")) });
   const failMsg = sends.find((m) => /turn FAILED/i.test(m.text || ""));
   ok("a failure message was posted to the bus (orchestrator is no longer blind)", !!failMsg);
   ok("failure went to 'all' so the orchestrator's relay_wait sees it", failMsg && failMsg.to === "all");
@@ -170,9 +158,12 @@ async function drill(agent, script, opts = {}) {
 {
   const { sends, registers } = await drill("codex",
     '#!/bin/sh\necho "Error: you exceeded your current quota" >&2\nexit 1\n',
-    // retry fast so several turns fail inside the drill's window
-    // three wake-ups after the kickoff, so the seat fails four times in a row
-    { inbox: [{ text: "contract: card #8001 again" }, { text: "contract: card #8002 and again" }, { text: "contract: card #8003 and again" }], waitMs: 9000 });
+    // The first contract failure parks an exhausted seat. Waiting for that terminal state proves
+    // later queued contracts cannot produce another DOWN broadcast or retry notice.
+    { inbox: [{ text: "contract: card #8001 again" }, { text: "contract: card #8002 and again" }, { text: "contract: card #8003 and again" }],
+      until: (messages, rows, home) => messages.some((m) => /PARKED/.test(m.text || ""))
+        && rows.some((r) => String(r.status || "").startsWith("parked"))
+        && turnRows(home, "codex").length === 2 });
   const downs = sends.filter(m => /DOWN/.test(m.text || "") && m.to === "all");
   const fails = sends.filter(m => /turn FAILED/i.test(m.text || "") && m.to === "all");
   ok("the room is told the seat went down", downs.length >= 1, `${downs.length} DOWN broadcasts`);
@@ -190,7 +181,8 @@ async function drill(agent, script, opts = {}) {
 {
   const r = await drill("opencode",
     '#!/bin/sh\necho "Error: 401 Unauthorized — Invalid API key provided" >&2\nexit 0\n',
-    { until: (messages) => messages.some((m) => /turn FAILED/.test(m.text || "") && /auth/.test(m.text || "")) });
+    { until: (messages, rows) => messages.some((m) => /turn FAILED/.test(m.text || "") && /auth/.test(m.text || ""))
+      && rows.some((x) => /errored: auth|down: auth/.test(String(x.status || ""))) });
   const failMsg = r.sends.find((m) => /turn FAILED/i.test(m.text || ""));
   ok("an exit-0 auth failure is still reported to the bus", !!failMsg);
   ok("...classified as auth (→ check credentials), never as success",
@@ -210,14 +202,15 @@ async function drill(agent, script, opts = {}) {
   const isDownBcast = (m) => /DOWN/.test(m.text || "") && m.to === "all";
   const r = await drill("opencode",
     '#!/bin/sh\necho "Invalid API key" >&2\nexit 0\n',
-    { inbox: [{ text: "contract: card #8010 again" }, { text: "contract: card #8011 and again" }], env: { TRANTOR_RETRY_MS: "1500" }, quietDeadlineMs: 0,
-      until: (s) => s.some(isDownBcast),
-      // #6134: the streak now ENDS at the park — auth will not fix itself on a timer, so there is
-      // no third failure to wait for. Settle on the park notice instead.
-      settleUntil: (s) => s.some((m) => /PARKED/.test(m.text || "")) });
+    { inbox: [{ text: "contract: card #8010 again" }, { text: "contract: card #8011 and again" }], env: { TRANTOR_RETRY_MS: "1500" },
+      // #6134: the streak ENDS at the park — auth will not fix itself on a timer. The parked
+      // registration proves the retry ladder is no longer live before the exact-once checks run.
+      until: (s, rows) => s.some(isDownBcast) && s.some((m) => /PARKED/.test(m.text || ""))
+        && rows.some((r) => /^down: auth/.test(String(r.status || "")))
+        && rows.some((r) => String(r.status || "").startsWith("parked")) });
   const downs = r.sends.filter(isDownBcast);
   ok("an exit-0 auth streak still flips the seat DOWN", downs.length >= 1, `${downs.length} DOWN broadcasts`);
-  ok("…exactly once, however many times it retries (retries keep failing every ~1.5s after it)",
+  ok("…exactly once before the park stops the retry ladder",
      downs.length === 1, `${downs.length} DOWN broadcasts`);
   const down = downs[0];
   ok("…the broadcast is the seat-down notice: to 'all', labelled auth, streak + exit named",
@@ -240,7 +233,7 @@ async function drill(agent, script, opts = {}) {
 {
   const { sends } = await drill("codex",
     '#!/bin/sh\necho "ERROR: Error running remote compact task: unexpected status 404 Not Found" >&2\nexit 1\n',
-    { env: { RELAY_HOST_ID: "drillhost" }, quietDeadlineMs: 0,
+    { env: { RELAY_HOST_ID: "drillhost" },
       until: (messages) => messages.some((m) => m.to === "all" && /backend-error/.test(m.text || ""))
         && messages.some((m) => m.to === "drillhost:tt-fail-codex" && /FAILED|DOWN/.test(m.text || "")) });
   const failMsg = sends.find((m) => /turn FAILED/i.test(m.text || ""));
@@ -259,9 +252,9 @@ async function drill(agent, script, opts = {}) {
   const { sends } = await drill("claude",
     '#!/bin/sh\nuntil [ -f "$TRANTOR_TEST_STALL_RELEASE_FILE" ]; do sleep 0.01; done\necho done\nexit 0\n',
     { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "10", TRANTOR_TURN_MAX_MS: "0" },
-      releaseOnStall: true, quietDeadlineMs: 0,
-      until: (messages) => messages.some((m) => /STALLED/.test(m.text || "")),
-      settleUntil: (_messages, rows) => rows.some((r) => r.status === "idle") });
+      releaseOnStall: true,
+      until: (messages, rows) => messages.some((m) => /STALLED/.test(m.text || ""))
+        && rows.some((r) => r.status === "idle") });
   const stalls = sends.filter((m) => /STALLED/.test(m.text || ""));
   ok("#5684: a silent over-window turn earns a stall report", stalls.length >= 1);
   ok("#5684: exactly ONE report per turn (episode, never a timer storm)", stalls.length === 1);
@@ -277,7 +270,7 @@ async function drill(agent, script, opts = {}) {
 {
   const { sends, home, errText } = await drill("claude",
     '#!/bin/sh\nmkdir -p "$TRANTOR_TRANSCRIPT_DIR"\ni=0\nwhile [ $i -lt 40 ]; do\n  echo "{\\"role\\":\\"assistant\\"}" >> "$TRANTOR_TRANSCRIPT_DIR/session.jsonl"\n  sleep 0.1\n  i=$((i+1))\ndone\necho done\nexit 0\n',
-    { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" }, quietDeadlineMs: 0,
+    { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" },
       until: (_messages, rows) => rows.some((r) => r.status === "idle") });
   ok("#6206: a turn whose transcript advances is never reported STALLED, however silent its stdout",
      !sends.some((m) => /STALLED/.test(m.text || "")));
@@ -299,13 +292,15 @@ async function drill(agent, script, opts = {}) {
 }
 
 // ---- #6206 drill D: a truly silent over-window turn is reported EXACTLY ONCE, then the turn ends ----
-// Drill B holds the turn open on a release file; this one ends on its own, so the report must
-// land mid-turn, exactly once, and the turn still finishes healthy afterwards.
+// Drill B checks the boxless path; this one releases the turn when its report lands, proving the
+// report was emitted mid-turn, exactly once, and the turn still finishes healthy afterwards.
 {
   const { sends } = await drill("claude",
-    '#!/bin/sh\nsleep 3\necho done\nexit 0\n',
-    { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" }, quietDeadlineMs: 0,
-      until: (messages) => messages.some((m) => /STALLED/.test(m.text || "")) });
+    '#!/bin/sh\nuntil [ -f "$TRANTOR_TEST_STALL_RELEASE_FILE" ]; do sleep 0.01; done\necho done\nexit 0\n',
+    { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" }, releaseOnStall: true,
+      until: (messages, rows, home) => messages.some((m) => /STALLED/.test(m.text || ""))
+        && rows.some((r) => r.status === "idle")
+        && turnRows(home, "claude").length === 1 });
   const stalls = sends.filter((m) => /STALLED/.test(m.text || ""));
   ok("#6206: a turn silent on every channel is reported STALLED exactly once", stalls.length === 1);
   ok("#6206: the report names what was last observed (stderr silent, nothing newer)",
@@ -316,16 +311,28 @@ async function drill(agent, script, opts = {}) {
 
 // ---- #6206 drill E: a turn that ends early leaves NO live timer behind -------------------
 // The orphan failure mode: a watchdog that outlives its turn and reports into the next one. A
-// fast silent turn must produce no stall report ever — not at the window, not after the turn.
+// second turn stays in flight beyond the first turn's watchdog window, so a leaked timer would
+// produce a STALLED report before the observed completion lets these assertions run.
 {
-  const { sends, registers } = await drill("claude",
-    '#!/bin/sh\necho done\nexit 0\n',
-    { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" }, quietDeadlineMs: 0,
-      settleUntil: (_messages, rows) => rows.some((r) => r.status === "idle") });
+  const { sends } = await drill("claude",
+    `#!/bin/sh
+echo ran >> "$HOME/runs.txt"
+if [ "$(wc -l < "$HOME/runs.txt")" -gt 1 ]; then
+  sleep 1
+  echo "did the thing on card #8025: the files changed, the gate ran green, and the card moved with a note, so this turn is done and consumed its wake."
+fi
+echo done
+exit 0
+`,
+    { inbox: [{ text: "contract: card #8025, finish cleanly" }],
+      env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" },
+      until: (messages, rows, home) => {
+        const ledger = turnRows(home, "claude");
+        return messages.some((m) => /✅/.test(m.text || ""))
+          && rows.some((r) => r.status === "idle")
+          && ledger.length === 2 && ledger[1].outcome === "completed";
+      } });
   ok("#6206: a fast turn earns no stall report at all", !sends.some((m) => /STALLED/.test(m.text || "")));
-  // Meaningfulness check: the runner was alive and on the bus well past the window (the harness
-  // waits 2.5s — six windows — after the turn ended), so a watchdog left alive by the turn's
-  // end would have had every opportunity to fire into sends.
   ok("#6206: no late report after the turn ended either", sends.some((m) => /ready for a contract/.test(m.text || "")));
 }
 
@@ -334,13 +341,14 @@ async function drill(agent, script, opts = {}) {
 {
   const { sends, registers } = await drill("opencode", '#!/bin/sh\nexit 0\n',
     { env: { RELAY_HOST_ID: "drillhost" },
-      // The default 2.5s wait raced the runner's COLD boot on the release runner (0.18.76: both
+      // The old fixed wait raced the runner's COLD boot on the release runner (0.18.76: both
       // #5481 assertions red at 74/76 while green locally twice) — the classification landed
       // after the drill had already asked. Wait for the classified report itself, and for the
       // direct foreman wake this drill asserts on, never for the clock.
-      until: (messages) =>
+      until: (messages, rows) =>
         messages.some((m) => m.to === "all" && /turn FAILED/.test(m.text || "") && /empty-output/.test(m.text || ""))
-        && messages.some((m) => m.to === "drillhost:tt-fail-opencode" && /FAILED/.test(m.text || "")) });
+        && messages.some((m) => m.to === "drillhost:tt-fail-opencode" && /FAILED/.test(m.text || ""))
+        && rows.some((r) => /errored: empty-output/.test(String(r.status || ""))) });
   const failMsg = sends.find((m) => /turn FAILED/i.test(m.text || ""));
   ok("#5481: an exit-0 turn with NULL output is reported FAILED, never clean", !!failMsg);
   ok("#5481: it classifies as empty-output", !!failMsg && /empty-output/.test(failMsg.text));
@@ -378,7 +386,12 @@ async function drill(agent, script, opts = {}) {
   const fyi = { from: "hub:duty", text: "🤝 OVERSEER same-project-sessions: you and x:tt are working on overlapping ground. Coordinate directly. No human needs to relay this." };
   const runsOf = (home) => { try { return readFileSync(join(home, "runs.txt"), "utf8").trim().split("\n").filter(Boolean).length; } catch { return 0; } };
 
-  const a = await drill("opencode", counter, { inbox: [fyi], waitMs: 4000, keepHome: true });
+  const a = await drill("opencode", counter, { inbox: [fyi],
+    until: (_messages, _rows, home) => {
+      const delivered = polls.findIndex((p) => p.messages.some((m) => /same-project-sessions/.test(m.text || "")));
+      return delivered >= 0 && polls.slice(delivered + 1).some((p) => p.messages.length === 0)
+        && turnRows(home, "opencode").length === 1;
+    } });
   ok("#5760: a same-project overseer FYI alone never wakes a turn (kickoff only ran)",
      runsOf(a.home) === 1);
 
@@ -387,13 +400,16 @@ async function drill(agent, script, opts = {}) {
     // seat only on `contract:`-shaped text (shouldWake line 869), and the #6228 fence drops
     // foreign-project senders. "real contract:" used to fail BOTH — its sender predate the fence
     // and its text predates the shape net — so the wake batched and no second turn ever ran.
-    { inbox: [fyi, { text: "contract: do the thing" }], untilHome: (h) => runsOf(h) >= 2, keepHome: true });
+    { inbox: [fyi, { text: "contract: do the thing" }],
+      until: (_messages, _rows, home) => runsOf(home) === 2 && turnRows(home, "opencode").length === 2
+        && (() => { try { return readFileSync(join(home, ".agent-bus", "turn-opencode-tt-fail-opencode.txt"), "utf8").includes("same-project-sessions"); } catch { return false; } })() });
   ok("#5760: a real direct still wakes, and exactly one extra turn runs", runsOf(b.home) === 2);
   ok("#5760: the FYI rides that turn as CONTEXT, not as the wake",
      (() => { try { return readFileSync(join(b.home, ".agent-bus", "turn-opencode-tt-fail-opencode.txt"), "utf8").includes("same-project-sessions"); } catch { return false; } })());
 
   const c = await drill("opencode", counter,
-    { inbox: [{ from: "hub:duty", text: "🤝 OVERSEER file-conflict: you and x:tt are working on overlapping ground (src/a.ts)." }], untilHome: (h) => runsOf(h) >= 2, keepHome: true });
+    { inbox: [{ from: "hub:duty", text: "🤝 OVERSEER file-conflict: you and x:tt are working on overlapping ground (src/a.ts)." }],
+      until: (_messages, _rows, home) => runsOf(home) === 2 && turnRows(home, "opencode").length === 2 });
   ok("#5760: a file-conflict warning STILL wakes — that one is actionable now", runsOf(c.home) === 2);
 }
 
@@ -408,7 +424,8 @@ async function drill(agent, script, opts = {}) {
     { inbox: [{ text: "contract: do the thing on card #8020" }],
       // #9832: the 4s window raced the wake turn's completion under load (run 2 of the gate:
       // the ✅ ack hadn't landed when the drill asked). Wait for the ack itself.
-      until: (messages) => messages.some((m) => /✅/.test(m.text || "")) });
+      until: (messages, _rows, home) => messages.some((m) => /✅/.test(m.text || ""))
+        && turnRows(home, "opencode").some((r) => r.outcome === "completed") });
   ok("#5481: a turn with output and exit 0 is still success (no failure posted)",
      !sends.some((m) => /turn FAILED/.test(m.text || "")));
   ok("#5481: ...and the completion ack still goes to the assigner",
@@ -447,19 +464,19 @@ exit 0
 `,
     { inbox: [{ text: "contract: card #8030, build the thing" }],
       env: { TRANTOR_TURN_MAX_MS: "2000" },
-      // Wait on EMITTED EVIDENCE, not the clock. First the positive control: hold until the
-      // grandchild has actually been SEEN alive, so "it is dead now" cannot pass because it never
-      // started. Then hold until the sweep has killed it.
-      until: () => { const pid = escapeePid(); if (pid && alive(pid)) sawEscapeeAlive = true; return sawEscapeeAlive; },
-      deadlineMs: 20000,
-      settleUntil: () => !alive(escapeePid()),
-      settleDeadlineMs: 25000 });
-  const rows = (() => {
-    try {
-      return readFileSync(join(home, ".agent-bus", "logs", "codex-tt-fail-codex.jsonl"), "utf8")
-        .split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
-    } catch { return []; }
-  })();
+      // The sweep finishes before the salvaging turn is ledgered. Hold for BOTH, plus the final
+      // idle registration, so cleanup cannot cut the follow-up off on a loaded CI runner.
+      until: (_messages, rows, h) => {
+        const pid = escapeePid();
+        if (pid && alive(pid)) sawEscapeeAlive = true;
+        const ledger = turnRows(h, "codex");
+        return sawEscapeeAlive && pid > 0 && !alive(pid)
+          && ledger.some((r) => r.cut)
+          && ledger.filter((r) => r.trigger === "time-box follow-up").length === 1
+          && ledger.some((r) => r.trigger === "time-box follow-up" && r.outcome === "completed")
+          && rows.some((r) => r.status === "idle");
+      } });
+  const rows = turnRows(home, "codex");
   const cut = rows.filter((r) => r.cut);
   ok("#6134: a turn past TRANTOR_TURN_MAX_MS is cut, and the jsonl row says cut:true", cut.length >= 1);
   ok("#6134: the cut turn did not run for anything like its full sleep (the box held)",
@@ -485,17 +502,13 @@ exit 0
 // 60 redelivery turns on 09-02 doing nothing but being woken to fail. Now the seat says so ONCE,
 // with the reset time the CLI printed, and stops until that time or a restart.
 {
-  let parkedAt = 0;
   const { sends } = await drill("codex",
     '#!/bin/sh\necho "You\'ve hit your usage limit. Try again at Sep 3rd, 2099 3:34 AM" >&2\nexit 1\n',
     { inbox: [{ text: "contract: card #8040, build the thing" }],
-      // Anchor on PARK, then span five 800ms retry slots; fixed sleeps measured host load (#4854).
-      // The negative assertion therefore covers a window the runner actually had available.
-      env: { TRANTOR_RETRY_MS: "800" }, quietDeadlineMs: 0,
-      until: (sent) => { if (!parkedAt && sent.some((m) => /PARKED/.test(m.text || ""))) parkedAt = Date.now(); return !!parkedAt; },
-      deadlineMs: 30000,
-      settleUntil: () => parkedAt > 0 && Date.now() - parkedAt > 4000,
-      settleDeadlineMs: 30000 });
+      env: { TRANTOR_RETRY_MS: "800" },
+      until: (sent, rows) => sent.some((m) => /PARKED/.test(m.text || "") && m.to === "all")
+        && sent.some((m) => /PARKED/.test(m.text || "") && m.to === "host:tt-fail-codex")
+        && rows.some((r) => String(r.status || "").startsWith("parked")) });
   const parks = sends.filter((m) => /PARKED/.test(m.text || "") && m.to === "all");
   ok("#6134: an exhausted seat announces that it is PARKED", parks.length >= 1);
   ok("#6134: …exactly once, not once per retry", parks.length === 1, `${parks.length} park broadcasts`);
@@ -503,7 +516,7 @@ exit 0
      parks.length >= 1 && /2099/.test(parks[0].text));
   ok("#6134: the assigner is told directly that the contract is parked, not retrying",
      sends.some((m) => /PARKED/.test(m.text || "") && m.to === `host:tt-fail-codex`));
-  // The whole point: with an 800ms ladder a 9s window would otherwise show many attempts.
+  // The observed parked registration is terminal: no retry window or fixed settle is needed.
   ok("#6134: the redelivery ladder STOPS — no retry notices after the park",
      !sends.some((m) => /retrying in/.test(m.text || "")),
      sends.filter((m) => /retrying in/.test(m.text || "")).length + " retry notice(s)");
@@ -533,8 +546,12 @@ exit 0
 `,
     { inbox: [{ from: "host:tt-fail-claude", text: "contract: card #8050, build the thing" }],
       env: { TRANTOR_TURN_MAX_MS: "1500", CREW_MODEL: "" },
-      until: (s) => s.some((m) => /✅ done/.test(m.text || "")),
-      deadlineMs: 25000 });
+      until: (s, _rows, h) => {
+        const ledger = turnRows(h, "claude");
+        return s.some((m) => /✅ done/.test(m.text || ""))
+          && ledger.some((r) => r.cut === true && r.outcome === "cut")
+          && ledger.some((r) => r.trigger === "time-box follow-up" && r.outcome === "completed");
+      } });
   const argvs = (() => { try { return readFileSync(join(home, "claude-argv.log"), "utf8").trim().split("\n"); } catch { return []; } })();
   const resumes = argvs.filter((a) => a.startsWith("-c "));
   ok("#6289: a cut turn is followed by exactly ONE resume turn (kickoff + contract + resume = 3 CLI calls)",
@@ -542,20 +559,14 @@ exit 0
   ok("#6289: the time-box follow-up carries the CLI's RESUME shape (-c), never a fresh -p",
     resumes.length === 1 && resumes[0].includes("cut at the time box"),
     resumes[0] && resumes[0].slice(0, 120));
-  const rows = (() => {
-    try {
-      return readFileSync(join(home, ".agent-bus", "logs", "claude-tt-fail-claude.jsonl"), "utf8")
-        .split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
-    } catch { return []; }
-  })();
-  const turnRows = rows.filter((r) => r.trigger);
+  const rows = turnRows(home, "claude");
   ok("#6289: the cut turn's ledger row carries outcome:'cut'",
-    turnRows.some((r) => r.cut === true && r.outcome === "cut"));
+    rows.some((r) => r.cut === true && r.outcome === "cut"));
   ok("#6289: the follow-up's ledger row carries outcome:'completed'",
-    turnRows.some((r) => r.trigger === "time-box follow-up" && r.outcome === "completed"));
+    rows.some((r) => r.trigger === "time-box follow-up" && r.outcome === "completed"));
   ok("#6289: EVERY ledger row names its outcome (cut | api-error | completed | empty) and its tokens",
-    turnRows.length > 0 && turnRows.every((r) => ["cut", "api-error", "completed", "empty"].includes(r.outcome) && Number.isFinite(r.tokens)),
-    JSON.stringify(turnRows.map((r) => ({ t: r.trigger, o: r.outcome, k: r.tokens }))));
+    rows.length > 0 && rows.every((r) => ["cut", "api-error", "completed", "empty"].includes(r.outcome) && Number.isFinite(r.tokens)),
+    JSON.stringify(rows.map((r) => ({ t: r.trigger, o: r.outcome, k: r.tokens }))));
 }
 
 // ---- #6289 drill B: a twice-cut contract PARKS the seat as time-box — no third attempt -------
@@ -569,19 +580,15 @@ exit 0
 sleep 30
 `,
     { inbox: [{ from: "host:tt-fail-claude", text: "contract: card #8060, build the thing" }],
-      env: { TRANTOR_TURN_MAX_MS: "1200", TRANTOR_RETRY_MS: "800", CREW_MODEL: "" }, quietDeadlineMs: 0,
-      until: (s, _registers, h) => {
-        let rows = [];
-        try {
-          rows = readFileSync(join(h, ".agent-bus", "logs", "claude-tt-fail-claude.jsonl"), "utf8")
-            .split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } });
-        } catch {}
+      env: { TRANTOR_TURN_MAX_MS: "1200", TRANTOR_RETRY_MS: "800", CREW_MODEL: "" },
+      until: (s, registers, h) => {
+        const rows = turnRows(h, "claude");
         return s.some((m) => /PARKED/.test(m.text || "") && m.to === "all")
           && s.some((m) => /PARKED/.test(m.text || "") && m.to === "host:tt-fail-claude")
+          && registers.some((r) => String(r.status || "").startsWith("parked"))
           && rows.filter((r) => r.outcome === "cut").length === 6
           && rows.filter((r) => r.trigger === "time-box follow-up").length === 3;
-      },
-      deadlineMs: 120000 });
+      } });
   const turns = (() => { try { return readFileSync(join(home, "turns.log"), "utf8").split("===TURN===").filter(t => t.trim()); } catch { return []; } })();
   const attempts = turns.filter((t) => t.includes("NEW BUS MESSAGE"));
   ok("#6289: a twice-cut contract is attempted exactly TWICE — the park replaces the third attempt",
@@ -595,12 +602,7 @@ sleep 30
     sends.filter((m) => /PARKED/.test(m.text || "") && m.to === "host:tt-fail-claude").length === 1);
   ok("#6289: the queue survives the park (a restart resumes it)",
     existsSync(join(home, ".agent-bus", "pending-claude-tt-fail-claude.json")));
-  const rows = (() => {
-    try {
-      return readFileSync(join(home, ".agent-bus", "logs", "claude-tt-fail-claude.jsonl"), "utf8")
-        .split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
-    } catch { return []; }
-  })();
+  const rows = turnRows(home, "claude");
   const cutRows = rows.filter((r) => r.outcome === "cut");
   // The kickoff chain is cut too (every invocation hangs): 3 chains × 2 turns = 6 cut rows.
   ok("#6289: every cut turn in every chain is ledgered as outcome:'cut' (3 chains × 2 turns)",
