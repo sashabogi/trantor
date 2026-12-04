@@ -78,11 +78,12 @@ console.log("\n## trantor seat-why names the park");
   ok("a park past its window is over — the seat reads live again", expired.state === "live", JSON.stringify(expired));
 }
 
-// ---- mock hub: one direct contract, then a second on demand -----------------------------------
+// ---- mock hub: one direct contract, then context and a waking follow-up on demand -------------
 const sends = [];
-let handed = 0, knockAt = 0;
+let handed = 0, contextAt = 0, knockAt = 0;
 const CONTRACT = { id: 7, from: "owner@laptop", text: "contract: work card #7914 now", ts: Date.now() };
-const KNOCK = { id: 8, from: "laptop:ttcut", text: "contract: the park is noted, take a turn on #7914 now", ts: Date.now() };
+const FYI = { id: 8, from: "laptop:ttcut", text: "wake:false context only — stay parked", wake: false, ts: Date.now() };
+const KNOCK = { id: 9, from: "laptop:ttcut", text: "contract: the park is noted, take a turn on #7914 now", ts: Date.now() };
 const hub = http.createServer((req, res) => {
   let buf = ""; req.on("data", c => (buf += c));
   req.on("end", () => {
@@ -99,9 +100,9 @@ const hub = http.createServer((req, res) => {
     if (P === "/poll") {
       const session = u.searchParams.get("session");
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...CONTRACT, to: session }], cursor: 1 }); }
-      // The knock is handed out only once the park exists, so the drill is testing an END to a
-      // park and never a message that raced it.
-      if (knockAt && handed === 1 && Date.now() >= knockAt) { handed = 2; return reply({ messages: [{ ...KNOCK, to: session }], cursor: 2 }); }
+      // Both follow-ups are handed out only once the park exists, so neither can race it.
+      if (contextAt && handed === 1 && Date.now() >= contextAt) { handed = 2; return reply({ messages: [{ ...FYI, to: session }], cursor: 2 }); }
+      if (knockAt && handed === 2 && Date.now() >= knockAt) { handed = 3; return reply({ messages: [{ ...KNOCK, to: session }], cursor: 3 }); }
       return setTimeout(() => reply({ messages: [], cursor: handed }), 200);
     }
     return reply({ ok: true });
@@ -220,8 +221,18 @@ ok("#7914: it carries the same evidence as the notice",
     JSON.stringify(why));
 }
 
-console.log("\n## a fresh direct message ends the park");
+console.log("\n## wake:false context leaves the park untouched");
 const turnsBefore = read(LOGF).split("===TURN===").filter(t => t.trim()).length;
+contextAt = Date.now();
+await sleep(5000);
+const turnsAfterContext = read(LOGF).split("===TURN===").filter(t => t.trim()).length;
+ok("#14758: a batched FYI buys no turn", turnsAfterContext === turnsBefore,
+  `${turnsBefore} turn(s) before the FYI, ${turnsAfterContext} after`);
+ok("#14758: a batched FYI neither clears the park record nor announces recovery",
+  existsSync(PARKF) && !sends.some(s => /recovered/.test(s.text || "")),
+  JSON.stringify({ park: existsSync(PARKF), recovered: sends.filter(s => /recovered/.test(s.text || "")).length }));
+
+console.log("\n## a fresh waking direct message ends the park");
 knockAt = Date.now();
 await sleep(9000);
 runner.kill("SIGKILL"); await sleep(200);
