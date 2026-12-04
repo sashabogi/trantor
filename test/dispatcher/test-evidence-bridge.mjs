@@ -20,13 +20,17 @@ async function integrationDatabase(t, clock) {
   await durableStore.init();
   await durableStore.upsertIdentity('local', { pubkey: 'owner', kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
   await durableStore.upsertIdentity('local', { pubkey: 'reader', kind: 'agent', scopes: [{ project: 'trantor', role: 'read' }] });
-  await durableStore.upsertIdentity('local', { pubkey: 'bridge-tool', kind: 'tool', scopes: [] });
   await migrateDispatcher({ store: durableStore });
   const service = createDispatcherOperations({ durableStore, orgId: 'local', clock });
   await service.activatePolicy('local', { expectedVersion: null, policy: DEFAULT_POLICY,
     reason: 'evidence bridge fixture', approvalId: 'shadow-only' }, { pubkey: 'owner' });
   return { pool, service };
 }
+
+const owner = { pubkey: 'owner' };
+const bridgeGrant = { grantId: 'bridge', scope: 'org', revoked: false,
+  kinds: ['account-window', 'machine', 'seat', 'model'],
+  sources: ['balances', 'machine-beats', 'presence', 'discovery-catalog'] };
 
 function sourceData(nowMs) {
   return {
@@ -52,46 +56,26 @@ test('balance translation uses B1 account binding and never turns an unmapped lo
   assert.deepEqual(evidence.record.windows, []);
 });
 
-pgTest('PG evidence bridge publishes fresh known evidence, expires stale input, and writes only through operations', async t => {
+pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires stale input', async t => {
   let nowMs = 2_000_000_000_000;
   const f = await integrationDatabase(t, () => nowMs);
-  const owner = { pubkey: 'owner' };
-  const collector = { pubkey: 'bridge-tool', machine: 'netcup' };
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
   const data = sourceData(nowMs);
   const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
-  let collectorCalls = 0;
-  let insideOperations = 0;
-  let insideBridge = 0;
-  const directQueries = [];
-  const registerCollector = f.service.registerCollector.bind(f.service);
-  f.service.registerCollector = async (...args) => {
-    collectorCalls++;
-    insideOperations++;
-    try { return await registerCollector(...args); } finally { insideOperations--; }
-  };
   const registerEvidence = f.service.registerEvidence.bind(f.service);
-  f.service.registerEvidence = async (...args) => {
-    insideOperations++;
-    try { return await registerEvidence(...args); } finally { insideOperations--; }
+  f.service.registerEvidence = async (orgId, input, actor) => {
+    assert.equal(orgId, 'local');
+    assert.equal(input.expectedRevision, undefined);
+    assert.deepEqual(actor, { grant: 'bridge' });
+    return registerEvidence(orgId, input, actor);
   };
-  const locked = f.service.store.locked.bind(f.service.store);
-  f.service.store.locked = (orgId, operation) => locked(orgId, client => operation({
-    query: (...args) => {
-      if (insideBridge && !insideOperations) directQueries.push(args[0]);
-      return client.query(...args);
-    },
-  }));
-  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', owner, collector, sources,
+  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  const runTick = async instance => {
-    insideBridge++;
-    try { return await instance.tick(); } finally { insideBridge--; }
-  };
 
-  const first = await runTick(bridge);
-  assert.equal(first.registered, true);
-  assert.equal(first.written, 5);
-  assert.equal(collectorCalls, 1);
+  const initial = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
+  assert.deepEqual([...initial.degraded].sort(), ['account_unknown', 'machine_unknown', 'model_unknown', 'seat_unknown']);
+  const first = await bridge.tick();
+  assert.deepEqual(first, { observed: 5, written: 5, skipped: 0 });
   const envelope = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(envelope.degraded, []);
   assert.equal(envelope.snapshot.accounts.length, 1);
@@ -100,30 +84,53 @@ pgTest('PG evidence bridge publishes fresh known evidence, expires stale input, 
   assert.equal(envelope.snapshot.machines[0].health.value.cores, 8);
   assert.equal(envelope.snapshot.models[0].model, 'kimi-code/default');
 
-  const rows = await f.pool.query(`SELECT kind,id,revision,row FROM dispatcher_evidence ORDER BY kind,id`);
+  const rows = await f.pool.query(`SELECT kind,id,revision,source,row,grant_id,registered_by FROM dispatcher_evidence ORDER BY kind,id`);
   assert.deepEqual([...new Set(rows.rows.map(row => row.kind))].sort(), ['account', 'ledger', 'machine', 'model', 'seat']);
+  assert.ok(rows.rows.every(row => row.grant_id === 'bridge' && row.registered_by === 'owner'));
+  assert.deepEqual(Object.fromEntries(rows.rows.map(row => [row.kind, row.source])), {
+    account: 'balances', ledger: 'balances', machine: 'machine-beats', model: 'discovery-catalog', seat: 'presence',
+  });
   assert.equal(rows.rows.find(row => row.kind === 'ledger').row.availableBeforeReserve, null);
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.lastTurnMs, nowMs - 2000);
   assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.seatId, 'kimi-9:trantor');
-  assert.ok(directQueries.length > 0);
-  for (const sql of directQueries) {
-    assert.match(sql, /SELECT kind,id,revision FROM dispatcher_evidence/);
-    assert.doesNotMatch(sql, /^\s*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)/i);
-  }
 
-  await runTick(bridge);
-  assert.equal(collectorCalls, 1);
-  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 10);
+  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 5 });
+  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
 
-  const restarted = createEvidenceBridge({ service: f.service, orgId: 'local', owner, collector, sources,
+  const restarted = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  await runTick(restarted);
-  assert.equal((await f.pool.query(`SELECT max(revision)::int AS revision FROM dispatcher_evidence`)).rows[0].revision, 3);
+  assert.deepEqual(await restarted.tick(), { observed: 5, written: 0, skipped: 5 });
+  assert.equal((await f.pool.query(`SELECT max(revision)::int AS revision FROM dispatcher_evidence`)).rows[0].revision, 1);
 
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
-  const stale = await runTick(restarted);
+  const stale = await restarted.tick();
   assert.equal(stale.observed, 0);
   assert.equal(stale.written, 0);
+  const expired = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
+  assert.deepEqual(expired.snapshot.accounts, []);
+  assert.deepEqual(expired.snapshot.machines, []);
+  assert.deepEqual(expired.snapshot.models, []);
+  assert.deepEqual([...expired.degraded].sort(), ['account_unknown', 'machine_unknown', 'model_unknown', 'seat_unknown']);
+});
+
+pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages to unknown', async t => {
+  let nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const data = sourceData(nowMs);
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
+    clock: () => nowMs });
+  assert.equal((await bridge.tick()).written, 5);
+
+  await f.service.registerBridgeGrant('local', { ...bridgeGrant, revoked: true }, owner);
+  await assert.rejects(bridge.tick(), { status: 403, code: 'permission_denied' });
+  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
+  const current = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
+  assert.deepEqual(current.degraded, []);
+
+  nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
+  assert.deepEqual(await bridge.tick(), { observed: 0, written: 0, skipped: 0 });
   const expired = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(expired.snapshot.accounts, []);
   assert.deepEqual(expired.snapshot.machines, []);
