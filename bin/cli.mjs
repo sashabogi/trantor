@@ -30,6 +30,7 @@ switch (cmd) {
   case "models": run("bin/models.mjs"); break;
   case "memory": run("bin/memory.mjs"); break;
   case "advise":  run("bin/advise.mjs"); break;
+  case "dispatch": run("bin/dispatch.mjs"); break;
   case "verify":  run("bin/crew-verify.mjs"); break;
   case "up":      runCrew(); break;
   case "open":    runCrew(); break;
@@ -314,10 +315,11 @@ switch (cmd) {
   trantor new         project genesis: new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--json] — creates <parent>/<name>, git main, docs/PRD.md + small CLAUDE.md, hooks, hub brief + first card (never spawns a session)
   trantor genesis-kickoff  internal wake prompt selector from the checkout + signed project board
   trantor balances    how much credit is left on each CONFIGURED provider (from your profile) — refill before you stall — [--json]
-  trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json]
+  trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json] [--version 1 [--snapshot <id>]]
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
-  trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it)
+  trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it); {"cards":[...]} asks the hub planner — [--json] [--snapshot <id>] [--policy <v>]
+  trantor dispatch    admit planned cards through the hub: --decision <id> [--card <n>] · status <attemptId> · preflight — [--json]
   trantor project     this checkout's identity: project [<id>] — records .trantor/project.json so a directory rename cannot orphan the board, pin and sessions
                       project permissions <name> [ask|bypass] — whether <name>'s agents ask before acting or act without asking; no value prints it
   trantor hub         run the hub in the foreground (setup installs it as a service instead)

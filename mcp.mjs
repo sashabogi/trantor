@@ -9,8 +9,10 @@ import { homedir, hostname } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
+import { buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
+import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
-import { resolveProject, hostId, resolveHubInfo, nonSeatReason, handoffDir, orchWriterSid } from "./lib/project.mjs";
+import { resolveProject, hostId, resolveHubInfo, nonSeatReason, handoffDir, orchWriterSid, busDir } from "./lib/project.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
 import { anchorCursor } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
@@ -323,17 +325,61 @@ server.tool("relay_project_brief", "Set a one-paragraph project brief shown on t
     return { content: [{ type: "text", text: `brief set for ${proj}` }] };
   });
 
-server.tool("relay_advise", "Ask how to execute a body of work before spending tokens. Returns mode (solo|scrooge|crew|hybrid), per-package executor+model routing and a cost estimate. Call at project kickoff and present the summary to the user before starting anything.",
-  { task: z.string(),
-    packages: z.array(z.object({ title: z.string(), difficulty: z.enum(["easy","medium","hard"]).optional(), kind: z.string().optional() })),
-    horizon: z.enum(["short","medium","long"]).optional() },
-  async ({ task, packages, horizon }) => {
+// #14678: cards/drafts go to the hub planner (POST /advise); the old {task, packages} shape keeps the
+// legacy advisor and rides along to the hub as drafts, so both answers arrive in one call.
+const dispatcherCards = z.array(z.record(z.string(), z.any()));
+const hubPost = (path, body) => signedPost(path, body, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
+const hubGet = (path) => signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 5000 });
+server.tool("relay_advise", "Ask how to execute work before spending tokens. With cards (dispatcher work cards) it returns the hub planner's decision, the same one `trantor advise --json` gives; with the old task+packages shape it returns the legacy recommendation plus the hub's draft decision. Present the summary to the user before starting.",
+  { task: z.string().optional(),
+    packages: z.array(z.object({ title: z.string(), difficulty: z.enum(["easy","medium","hard"]).optional(), kind: z.string().optional() })).optional(),
+    horizon: z.enum(["short","medium","long"]).optional(),
+    cards: dispatcherCards.optional().describe("work cards to plan (dispatchable)"),
+    drafts: dispatcherCards.optional().describe("unsaved cards with client-local ids (advice only)"),
+    snapshotId: z.string().optional(), policyVersion: z.string().optional() },
+  async ({ task, packages, horizon, cards, drafts, snapshotId, policyVersion }) => {
+    if (cards || drafts) {
+      const request = await buildAdviceRequest({ project: PROJECT, cards: cards || [], drafts: drafts || [], snapshotId, policyVersion });
+      const result = await requestAdvice({ post: hubPost, busDir: busDir(), request });
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: result.source === "refused" };
+    }
     // #7762: the advisor reads THIS project's seat record (derived, fail-open) so a seat whose
     // recent cards produced nothing is benched at that difficulty instead of re-picked as cheap.
     const world = loadWorld();
     try { world.record = await loadSeatRecord({ project: PROJECT }); } catch {}
-    const out = advise({ task, packages, horizon }, world);
+    const out = advise({ task, packages: packages || [], horizon }, world);
+    if (packages?.length) {
+      const request = await buildAdviceRequest({ project: PROJECT, drafts: packagesToDrafts(packages, PROJECT) });
+      out.dispatcher = await requestAdvice({ post: hubPost, busDir: null, request });
+    }
     return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
+  });
+
+server.tool("relay_capacity", "Read the hub's planning capacity for this project (GET /capacity?version=1). When the hub is unreachable it returns the last cached view marked localOnly with its age; never a dispatch token.",
+  { snapshotId: z.string().optional() },
+  async ({ snapshotId }) => {
+    const out = await readCapacity({ get: hubGet, busDir: busDir(), project: PROJECT, snapshotId: snapshotId || null });
+    return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
+  });
+
+server.tool("relay_dispatch", "Admit planned cards through the hub (POST /dispatch), the same path as `trantor dispatch`. action=dispatch submits every assigned card of decisionId (or only `cards`); status reads an attempt; preflight renders open regressions first, then capacity and feature wiring. Cached advice never launches.",
+  { action: z.enum(["dispatch", "status", "preflight"]).optional(),
+    decisionId: z.string().optional(), cards: z.array(z.number()).optional(),
+    attemptId: z.string().optional(), workCards: dispatcherCards.optional().describe("preflight: cards to wire features for") },
+  async ({ action = "dispatch", decisionId, cards, attemptId, workCards }) => {
+    const reply = (value, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }], isError });
+    if (action === "status") {
+      const r = await hubGet(`/dispatch/${encodeURIComponent(attemptId || "")}`);
+      return reply(r.ok ? r.json : { ok: false, status: r.status, code: r.json?.code || (r.status === 0 ? "hub_unreachable" : `http_${r.status}`) }, !r.ok);
+    }
+    if (action === "preflight") {
+      const parsed = await parseCards(workCards || []);
+      return reply(await preflight({ get: hubGet, busDir: busDir(), project: PROJECT, cards: parsed, rows: loadRegistry() }));
+    }
+    const cached = readCachedAdvice(busDir(), PROJECT);
+    if (!decisionId || cached?.decision?.id !== decisionId) return reply({ ok: false, code: "decision_unknown", decisionId: decisionId || null,
+      message: "not the last hub decision for this project; call relay_advise with cards first" }, true);
+    return reply(await dispatchDecision({ post: hubPost, decision: cached.decision, project: PROJECT, only: cards?.length ? cards : null }));
   });
 
 server.tool("relay_scrooge", "Delegate a small, self-contained piece of grunt work (draft, summarize, extract, classify, boilerplate) to a cheap external model via Scrooge. Returns the output plus the ledger receipt. Stateless one-shots only; use the crew for anything stateful or large.",
