@@ -47,7 +47,7 @@ function sourceData(nowMs) {
       subject: providerSubject({ provider: 'openrouter', loginId: 'fixture-user' }), kind: 'prepaid', ok: true, remaining: 12.5, currency: 'USD' }] }],
     machines: [{ machine: 'netcup', ts: nowMs - 1000, cores: 8, cpuPct: 25, memUsed: 1000,
       memTotal: 4000, memPressurePct: 20, diskFree: 2000, diskTotal: 5000 }],
-    seats: [{ session: 'kimi-9:trantor', project: 'trantor', machine: 'netcup', llm: 'kimi',
+    seats: [{ kind: 'agent', session: 'kimi-9:trantor', project: 'trantor', machine: 'netcup', llm: 'kimi',
       accountIdentity: { provider: 'openrouter', subject: providerSubject({ provider: 'openrouter', loginId: 'fixture-user' }) },
       model: 'kimi-code/default', status: 'working', online: true, lastSeen: nowMs - 1000,
       lastTurn: { ts: nowMs - 2000, model: 'kimi-code/default' } }],
@@ -68,8 +68,7 @@ test('presence translation keeps crew seats and lists machines without health be
       { session: 'old-7:trantor', machine: 'netcup', llm: 'codex', kind: 'agent', online: false, lastSeen: nowMs - DEFAULT_POLICY.machineTtlMs },
     ] });
   const seats = evidence.filter(row => row.kind === 'seat');
-  assert.deepEqual(seats.map(row => row.id).sort(), ['MacBook-Pro-M1:trantor', 'claude-3:trantor', 'kimi-9:trantor']);
-  assert.equal(seats.find(row => row.id === 'MacBook-Pro-M1:trantor').record.machine, 'MacBook-Pro-M1');
+  assert.deepEqual(seats.map(row => row.id).sort(), ['claude-3:trantor', 'kimi-9:trantor']);
   assert.ok(seats.every(row => row.record.accountId === null));
   const machines = evidence.filter(row => row.kind === 'machine');
   assert.deepEqual(machines.map(row => row.id).sort(), ['MacBook-Pro-M1', 'netcup']);
@@ -81,6 +80,25 @@ test('presence translation keeps crew seats and lists machines without health be
   assert.equal(mac.record.health.status, 'unknown');
   assert.equal(mac.record.health.value, null);
   assert.equal(machines.find(row => row.id === 'netcup').record.activeSeats, 1);
+});
+
+test('only runner-registered presence becomes a seat without degrading projected capacity', () => {
+  const nowMs = 2_000_000_000_000;
+  for (const kind of ['orch', '', undefined]) {
+    const data = sourceData(nowMs);
+    data.seats.push({ ...data.seats[0], session: 'MacBook-Pro-M1:trantor',
+      kind, accountIdentity: undefined });
+    const evidence = buildEvidence({ ...data, orgId: 'local', nowMs });
+    const records = type => evidence.filter(row => row.kind === type).map(row => row.record);
+    assert.deepEqual(records('seat').map(seat => seat.id), ['kimi-9:trantor']);
+    const projected = projectSnapshot({ id: 'fixture', asOfMs: nowMs,
+      policyVersion: 'fixture', plannerVersion: 'fixture', accounts: records('account'),
+      seats: records('seat'), machines: records('machine'), models: records('model'),
+      readyQueue: [], projectScheduling: [], acceptedDependencies: [], degraded: [] }, ['trantor']);
+    assert.equal(projected.snapshot.seats.length, 1);
+    assert.equal(projected.snapshot.seats[0].accountId, projected.snapshot.accounts[0].id);
+    assert.deepEqual(projected.degraded, []);
+  }
 });
 
 test('balance translation uses B1 account binding and never turns an unmapped login into a funded account', () => {
@@ -158,7 +176,7 @@ pgTest('presence-only machine evidence registers under the existing machine gran
   await f.service.registerBridgeGrant('local', bridgeGrant, owner);
   const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', clock: () => nowMs,
     sources: { balances: () => [], machines: () => [], discovery: () => [], seats: () => [{
-      session: 'MacBook-Pro-M1:trantor', machine: 'MacBook-Pro-M1', llm: 'claude',
+      kind: 'agent', session: 'MacBook-Pro-M1:trantor', machine: 'MacBook-Pro-M1', llm: 'claude',
       online: true, status: 'working', lastSeen: nowMs - 1000,
     }] } });
   assert.deepEqual(await bridge.tick(), { observed: 2, written: 2, skipped: 0, rejected: 0 });
