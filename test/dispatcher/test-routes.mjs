@@ -5,6 +5,10 @@ import { migrateDispatcher } from '../../bin/migrate-dispatcher.mjs';
 import { pgTest, postgresConnection } from './pg-fixture.mjs';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { startTestHub } from '../lib/test-hub.mjs';
+import { dispatcherUnavailable } from '../../hub/routes/dispatcher-operations.mjs';
 
 function transactionPool({ rollbackError = null, commitError = null } = {}) {
   const calls = [];
@@ -92,4 +96,34 @@ pgTest('migration runner resumes a committed batch and preserves all raw telemet
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_attempts')).rows[0].n, 0);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_acceptances')).rows[0].n, 0);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_legacy_turns')).rows[0].n, 2);
+});
+
+test('JSON hub retains legacy capacity and returns 503 for dispatcher interfaces', async t => {
+  const output = fileURLToPath(new URL('../../.agent-bus-out/', import.meta.url));
+  mkdirSync(output, { recursive: true });
+  const dir = mkdtempSync(`${output}b6-hub-`);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hub = await startTestHub({ dir, env: { RELAY_AUTH: 'off', RELAY_STORE: 'json', RELAY_HOST: '127.0.0.1' } });
+  t.after(() => hub.stop());
+  const capacity = await fetch(`${hub.base}/capacity`);
+  assert.equal(capacity.status, 200);
+  const legacy = await capacity.json();
+  for (const field of ['ts', 'budgets', 'burn', 'machines', 'staleAfterMs', 'seats']) assert.ok(field in legacy);
+  for (const [method, path] of [['GET', '/capacity?version=1&project=p'], ['POST', '/advise'],
+    ['POST', '/dispatch'], ['POST', '/dispatcher/control'], ['POST', '/dispatch/id/acceptance']]) {
+    const response = await fetch(`${hub.base}${path}`, { method });
+    assert.equal(response.status, 503, path);
+    assert.deepEqual(await response.json(), { schemaVersion: 1, code: 'dispatch_unavailable',
+      reasons: [{ code: 'dispatch_unavailable', resource: null, retryAtMs: null }], retryable: true });
+  }
+});
+
+test('auth-off is unavailable even with PG service; authenticated durable service proceeds', () => {
+  let status;
+  const ctx = { AUTH_MODE: 'off', dispatcher: {}, json: (_res, code) => { status = code; return true; } };
+  const request = { req: { method: 'POST' }, res: {}, P: '/dispatch', q: {}, ctx };
+  assert.equal(dispatcherUnavailable(request), true);
+  assert.equal(status, 503);
+  ctx.AUTH_MODE = 'enforce';
+  assert.equal(dispatcherUnavailable(request), false);
 });
