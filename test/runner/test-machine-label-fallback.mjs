@@ -20,6 +20,9 @@ const presenceSource = sourceSlice("    const presencePayload = {", "\n    write
 function runnerContext(machineLabel) {
   const calls = [];
   const context = createContext({
+    process: { env: {} }, cli: {}, join: (...parts) => parts.join('/'), homedir: () => '/fixture',
+    resolveKeys: env => env, resolveSecrets: () => ({}),
+    runnerAccountIdentity: ({ harness }) => ({ provider: harness, subject: null, reason: `subject_unavailable:${harness}` }),
     MACHINE_LABEL: machineLabel,
     hostId: () => "MacBook-Pro-M1",
     HUB: "http://hub.test",

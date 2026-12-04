@@ -58,6 +58,8 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
   let sawMarker = false, spawnResult;
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
+    resolveKeys: env => env,
+    runnerAccountIdentity: ({ harness }) => ({ provider: harness, subject: null, reason: `subject_unavailable:${harness}` }),
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     // #6393: the store is keychain I/O, stubbed empty like the hub; the shell helpers are the real ones.
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),

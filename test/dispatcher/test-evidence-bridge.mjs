@@ -1,4 +1,10 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { drillEnv } from '../drill-env.mjs';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import pg from 'pg';
@@ -193,7 +199,7 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   assert.deepEqual([...expired.degraded].sort(), ['account_unknown', 'bridge_grant_missing', 'machine_unknown', 'model_unknown', 'seat_unknown']);
 });
 
-test('projected capacity lists only matching seats and explains unmapped subjects', () => {
+test('projected capacity and CLI list matching seats without exposing subjects', async t => {
   const nowMs = 2_000_000_000_000;
   const data = sourceData(nowMs);
   const matched = data.seats[0];
@@ -206,6 +212,7 @@ test('projected capacity lists only matching seats and explains unmapped subject
   const snapshot = { id: 'fixture', asOfMs: nowMs, policyVersion: 'fixture', plannerVersion: 'fixture',
     accounts: records('account'), seats: records('seat'), machines: records('machine'), models: records('model'),
     readyQueue: [], projectScheduling: [], acceptedDependencies: [], degraded: [] };
+  snapshot.accounts[0].subject = matched.accountIdentity.subject;
   const projected = projectSnapshot(snapshot, ['trantor']);
   assert.deepEqual(projected.snapshot.seats.map(seat => seat.id), ['kimi-9:trantor']);
   assert.equal(projected.snapshot.seats[0].accountId, snapshot.accounts[0].id);
@@ -213,4 +220,35 @@ test('projected capacity lists only matching seats and explains unmapped subject
   assert.ok(!JSON.stringify(projected).includes('private:other'));
   const stale = buildEvidence({ ...data, balances: data.balances.map(row => ({ ...row, ts: nowMs - DEFAULT_POLICY.balanceTtlMs })), orgId: 'local', nowMs });
   assert.equal(stale.find(row => row.kind === 'seat').record.accountBindingReason, 'subject_unmatched:openrouter');
+  assert.ok(!JSON.stringify(projected).includes(matched.accountIdentity.subject));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const output = join(root, '.agent-bus-out');
+  mkdirSync(output, { recursive: true });
+  const home = mkdtempSync(join(output, 'capacity-subject-'));
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(projected));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  });
+  const result = await new Promise(resolve => {
+    const child = spawn(process.execPath, [join(root, 'bin/capacity.mjs'), '--version', '1', '--json'], {
+      cwd: root, env: { ...drillEnv(), HOME: home, AGENT_BUS_DIR: join(home, '.agent-bus'),
+        RELAY_URL: `http://127.0.0.1:${server.address().port}`, RELAY_SESSION: 'reader:trantor', RELAY_PROJECT: 'trantor' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '', err = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { err += chunk; });
+    child.on('exit', code => resolve({ code, out, err }));
+  });
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(JSON.parse(result.out).snapshot.seats.map(seat => seat.id), ['kimi-9:trantor']);
+  assert.ok(!result.out.includes(matched.accountIdentity.subject));
+  assert.doesNotMatch(result.out, /"s-[a-f0-9]{32}"/);
+
 });

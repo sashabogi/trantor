@@ -460,7 +460,7 @@ test('runner and balance collector emit the same opaque subject from one Codex l
   }
 });
 
-test('login readers keep missing, conflicting, and token-only accounts unmapped', t => {
+test('login readers keep missing and conflicting accounts unmapped', t => {
   const { home, put } = identityFixture(t);
   for (const provider of ['codex', 'claude', 'kimi', 'zai']) {
     assert.deepEqual(readProviderIdentity({ provider, home, env: {} }), {
@@ -475,11 +475,11 @@ test('login readers keep missing, conflicting, and token-only accounts unmapped'
   assert.equal(runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject,
     providerSubject({ provider: 'kimi', loginId: 'kimi-user' }));
   put('.local/share/opencode/auth.json', { zai: { key: 'secret-key', userId: 'zai-user' } });
-  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'secret-key' } }).subject,
-    providerSubject({ provider: 'zai', loginId: 'zai-user' }));
-  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'different-key' } }).subject, null);
+  const keyedSubject = providerSubject({ provider: 'zai', loginId: `key:${createHash('sha256').update('secret-key').digest('hex')}` });
+  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'secret-key' } }).subject, keyedSubject);
+  assert.notEqual(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'different-key' } }).subject, keyedSubject);
   put('.local/share/opencode/auth.json', { zai: { key: 'secret-key' } });
-  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: {} }).subject, null);
+  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: {} }).subject, keyedSubject);
   put('.codex/auth.json', { tokens: { access_token: 'secret', id_token: `x.${Buffer.from(JSON.stringify({ sub: 'codex-user' })).toString('base64url')}.y` } });
   assert.equal(runnerAccountIdentity({ harness: 'codex', home, env: {} }).subject,
     providerSubject({ provider: 'codex', loginId: 'codex-user' }));
@@ -508,6 +508,8 @@ test('presence ingestion preserves only opaque identity and clears a lost login'
       json: () => {}, now: () => 1, PEER_TTL_MS: 1000 } });
   await register({ provider: 'codex', subject, loginId: 'private-user', token: 'private-token' });
   assert.deepEqual(state.peers['codex:fixture'].accountIdentity, { provider: 'codex', subject, reason: null });
+  await register({ provider: 'codex', subject: [subject] });
+  assert.equal(state.peers['codex:fixture'].accountIdentity.subject, null);
   await register({ provider: 'codex', subject: 'private-token' });
   assert.deepEqual(state.peers['codex:fixture'].accountIdentity,
     { provider: 'codex', subject: null, reason: 'subject_unavailable:codex' });
@@ -526,4 +528,44 @@ test('a login rotation during collection cannot label the old balance with the n
   const [balance] = await fetchBalances({}, { only: ['codex'], home });
   assert.equal(balance.subject, null);
   assert.equal(balance.subjectReason, 'subject_unavailable:codex');
+});
+
+test('Kimi JWT user_id and API-key fingerprint match runner and collector subjects', async t => {
+  const { home, put } = identityFixture(t);
+  const jwt = `x.${Buffer.from(JSON.stringify({ user_id: 'kimi-jwt-user', sub: 'different-sub' })).toString('base64url')}.y`;
+  put('.kimi/credentials/kimi-code.json', { access_token: jwt });
+  assert.equal(runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject,
+    providerSubject({ provider: 'kimi', loginId: 'kimi-jwt-user' }));
+  const env = { ZAI_API_KEY: 'fixture-api-secret' };
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async url => ({ ok: true, text: async () => JSON.stringify({
+    data: url.includes('/subscription/') ? [] : { limits: [{ type: 'TOKENS_LIMIT', percentage: 20 }] } }) });
+  const [balance] = await fetchBalances(env, { only: ['zai'], home });
+  const runner = runnerAccountIdentity({ harness: 'opencode', model: 'zai-coding-plan/glm', home, env });
+  assert.equal(balance.subject, runner.subject);
+  assert.equal(balance.subject, providerSubject({ provider: 'zai',
+    loginId: `key:${createHash('sha256').update(env.ZAI_API_KEY).digest('hex')}` }));
+  assert.ok(!JSON.stringify({ balance, runner }).includes(env.ZAI_API_KEY));
+  assert.ok(!JSON.stringify({ balance, runner }).includes('key:'));
+  globalThis.fetch = async () => ({ ok: true, text: async () => JSON.stringify({
+    limits: [{ window: { duration: 300, timeUnit: 'minutes' }, detail: { remaining: 20, limit: 100 } }] }) });
+  const [kimiBalance] = await fetchBalances({}, { only: ['kimi'], home });
+  assert.equal(kimiBalance.subject, runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject);
+  assert.equal(kimiBalance.remainingPct, 20);
+  assert.ok(!JSON.stringify(kimiBalance).includes(jwt));
+
+});
+
+test('public balance JSON strips subjects while internal bridge input retains them', async () => {
+  const subject = providerSubject({ provider: 'codex', loginId: 'private-account' });
+  const state = { balances: { ts: 100, entries: [{ provider: 'codex', ok: true, subject,
+    billingSubject: subject, kind: 'windows', windows: [] }] } };
+  let response;
+  await routeAdmin({ req: { method: 'GET' }, P: '/balances', q: {}, auth: {},
+    ctx: { state, overseer: {}, now: () => 100,
+      json: (_res, _status, body) => { response = body; } } });
+  assert.equal(response.entries.length, 1);
+  assert.ok(!JSON.stringify(response).includes(subject));
+  assert.equal(state.balances.entries[0].subject, subject);
 });

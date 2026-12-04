@@ -70,8 +70,8 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (pr) { if (b.model) pr.model = String(b.model).slice(0, 80); if (b.llm) pr.llm = String(b.llm).slice(0, 40); if (b.kind) pr.kind = String(b.kind).slice(0, 40); }
       if (pr && Object.hasOwn(b, 'accountIdentity')) {
         const identity = b.accountIdentity;
-        const provider = /^[a-z0-9-]{1,60}$/.test(identity?.provider) ? identity.provider : 'unknown';
-        const subject = /^s-[a-f0-9]{32}$/.test(identity?.subject) ? identity.subject : null;
+        const provider = typeof identity?.provider === "string" && /^[a-z0-9-]{1,60}$/.test(identity.provider) ? identity.provider : 'unknown';
+        const subject = typeof identity?.subject === "string" && /^s-[a-f0-9]{32}$/.test(identity.subject) ? identity.subject : null;
         pr.accountIdentity = { provider, subject, reason: subject ? null : `subject_unavailable:${provider}` };
         markDirty();
       }
@@ -452,7 +452,8 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const entries = (snap?.entries || []).filter(e => detectedCli.has(e.provider) || profByCanon[canonP(e.provider)]).map(e => {
         const pv = profByCanon[canonP(e.provider)];
         if (!e.ok && isSub(pv?.tier)) return { provider: e.provider, label: e.label, kind: "subscription", plan: pv.plan, ok: true, remaining: null, low: false };
-        return { ...e, low: lowOf(e) };
+        const { subject: _subject, billingSubject: _billingSubject, ...entry } = e;
+        return { ...entry, low: lowOf(e) };
       });
       // List configured non-CLI subscriptions not already fetched. Claude/Codex may only come from
       // live registry detection above; a stale profile declaration cannot manufacture either row.
