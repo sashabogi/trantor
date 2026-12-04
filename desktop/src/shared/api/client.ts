@@ -55,6 +55,12 @@ export type Card = {
   count?: number;
 };
 
+export type WorktreeFile = { path: string; status: string; added: number | null; removed: number | null };
+export type WorktreeStatus = {
+  seat: string; project: string; machine: string; branch: string | null; head: string;
+  ahead: number | null; fileCount: number; files: WorktreeFile[]; observedAt: number; sequence: number;
+};
+
 // Event payloads are heterogeneous by `type` — the fields below are named per the actual event
 // kinds that carry them, instead of an open `[k: string]: unknown` index that gave every consumer
 // license to read anything and cast its way there. Add a field here (not a cast at the call site)
@@ -218,6 +224,10 @@ export class HubClient {
     const s = q.toString();
     return this.request<{ events: HubEvent[]; cursor?: number; latest?: number }>("GET", `/events${s ? "?" + s : ""}`);
   }
+  worktreeStatuses(project: string) {
+    const q = new URLSearchParams({ project });
+    return this.request<{ statuses: WorktreeStatus[] }>("GET", `/worktree-status?${q.toString()}`).then(r => r.statuses ?? []);
+  }
   /** A move may carry a card-log note (the hub appends it, capped at 40 per card) — Drill Mode
    *  (#6800) cites its screenshot there; the board's own drag/drop moves stay silent. */
   moveCard(id: number, status: string, note?: string) {
@@ -363,23 +373,37 @@ export class HubClient {
     return this.request("POST", "/send", { from: await this.me(), to, text, project });
   }
 
+  private stream(onData: (data: string) => void, onOpen?: () => void) {
+    let unlisten: (() => void) | undefined;
+    let stopped = false;
+    void (async () => {
+      const off = await listen<string>("hub-event", ev => { if (!stopped) onData(ev.payload); });
+      if (stopped) { off(); return; }
+      unlisten = off;
+      await invoke("start_stream", { base: this.baseUrl });
+      if (!stopped) onOpen?.(); // connected, even when no event has arrived yet
+    })();
+    return () => { stopped = true; unlisten?.(); };
+  }
+
   /**
    * Live event stream, fed by RUST (see identity.rs::stream). EventSource cannot send our auth
    * headers, so frame parsing, reconnect, backoff, and `since` resume all live in Rust now.
    */
   streamEvents(onEvent: (e: HubEvent) => void, onOpen?: () => void) {
-    let unlisten: (() => void) | undefined;
-    let stopped = false;
-    void (async () => {
-      unlisten = await listen<string>("hub-event", ev => {
-        if (stopped) return;
-        // onEvent expects a HubEvent; JSON.parse's `any` flows into that parameter with no cast.
-        try { onEvent(JSON.parse(ev.payload)); } catch { /* a bad frame must not kill the feed */ }
-      });
-      await invoke("start_stream", { base: this.baseUrl });
-      onOpen?.();   // connected — distinct from "an event arrived", which may be much later on an idle project
-    })();
-    return () => { stopped = true; unlisten?.(); };
+    return this.stream(data => {
+      // onEvent expects a HubEvent; JSON.parse's `any` flows into that parameter with no cast.
+      try { onEvent(JSON.parse(data)); } catch { /* a bad frame must not kill the feed */ }
+    }, onOpen);
+  }
+
+  streamWorktreeStatuses(project: string, onStatus: (status: WorktreeStatus) => void) {
+    return this.stream(data => {
+      try {
+        const event = JSON.parse(data);
+        if (event.type === "worktree-status" && event.project === project) onStatus(event.status);
+      } catch { /* a bad frame must not kill the feed */ }
+    });
   }
 }
 
