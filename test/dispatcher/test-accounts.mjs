@@ -562,15 +562,33 @@ test('Kimi JWT user_id and API-key fingerprint match runner and collector subjec
 
 });
 
-test('public balance JSON strips subjects while internal bridge input retains them', async () => {
+test('public balance JSON strips subjects while internal bridge input retains them', async (t) => {
+  const { home, put } = identityFixture(t);
+  const previousHome = process.env.HOME;
+  const previousBusDir = process.env.AGENT_BUS_DIR;
+  process.env.HOME = home;
+  process.env.AGENT_BUS_DIR = join(home, '.agent-bus');
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousBusDir === undefined) delete process.env.AGENT_BUS_DIR;
+    else process.env.AGENT_BUS_DIR = previousBusDir;
+  });
   const subject = providerSubject({ provider: 'codex', loginId: 'private-account' });
   const state = { balances: { ts: 100, entries: [{ provider: 'codex', ok: true, subject,
     billingSubject: subject, kind: 'windows', windows: [] }] } };
-  let response;
-  await routeAdmin({ req: { method: 'GET' }, P: '/balances', q: {}, auth: {},
-    ctx: { state, overseer: {}, now: () => 100,
-      json: (_res, _status, body) => { response = body; } } });
-  assert.equal(response.entries.length, 1);
-  assert.ok(!JSON.stringify(response).includes(subject));
-  assert.equal(state.balances.entries[0].subject, subject);
+  for (const providers of [{}, {
+    zai: { tier: 'capped-sub', plan: 'fixture-zai' },
+    deepseek: { tier: 'capped-sub', plan: 'fixture-deepseek' },
+  }]) {
+    put('.agent-bus/profile.json', { providers });
+    let response;
+    await routeAdmin({ req: { method: 'GET' }, P: '/balances', q: {}, auth: {},
+      ctx: { state, overseer: {}, now: () => 100,
+        json: (_res, _status, body) => { response = body; } } });
+    assert.deepEqual(response.entries.map(entry => entry.provider).sort(),
+      ['codex', ...Object.keys(providers)].sort());
+    assert.ok(!JSON.stringify(response).includes(subject));
+    assert.equal(state.balances.entries[0].subject, subject);
+  }
 });
