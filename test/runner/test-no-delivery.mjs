@@ -4,12 +4,12 @@
 // keeps today's label. #11551: a card already at testing/done at turn start is delivered — a
 // redelivered contract never parks; persona codex-2 running codex delivers normally.
 import http from "node:http";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
+import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 import { noDeliveryVerdict } from "../../lib/classify-failure.mjs";
 
 let pass = 0, fail = 0;
@@ -148,14 +148,14 @@ exit 0
   const JSONL = join(BUS, "logs", `${persona}-${PROJ}.jsonl`);   // telemetry is PERSONA-keyed (#11551)
   const runnerEnv = drillEnv({ TRANTOR_NO_DESKTOP_NOTIFY: "1" });
   if (persona !== "codex") runnerEnv.CREW_PERSONA = persona;   // the #11551 label/persona split
-  const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
+  const runner = spawnRunner(["bin/crew-runner.mjs", "codex", REPO], {
     cwd: process.cwd(), stdio: "ignore",
     env: { ...runnerEnv, HOME, PATH: `${fakebin}:${process.env.PATH}`,
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: followup ? "60000" : "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
   await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
+  killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return {

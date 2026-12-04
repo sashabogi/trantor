@@ -1,26 +1,13 @@
 #!/usr/bin/env node
-// trantor crew failure-visibility drill — proves a failed crew turn is surfaced to the bus
-// in real time (the orchestrator was previously blind: the runner swallowed the exit code).
-// THE SEAT-DOWN CONTRACT these drills assert (stated in bin/crew-runner.mjs's failure-visibility
-// and #6134/#6289 park blocks): a failing turn is announced to the room as a CHANGE of state
-// exactly once (the broadcast is the event); duration lives in the /register status
-// ("down: <reason> · N fails"), which costs nobody a turn; and a reason that cannot fix itself
-// (exhausted, auth) PARKS on the contract's second consecutive failure instead of riding the
-// redelivery ladder — one park line, queue held, resumed by `trantor up`.
-// Hermetic: a mock recording hub (never touches the real ~/.agent-bus/bus.json) + a fake CLI
-// that fails like an exhausted account. Exercises the REAL bin/crew-runner.mjs.
-// Shares NO state with sibling suites (#6084 audit): the mock hub listens on an EPHEMERAL
-// port (listen(0), never a fixed one) and every drill works in its own mkdtempSync directory,
-// so test-crew-completion / test-contracts running before it cannot collide with it.
-// NOTE on `npm test`: it chains suites with &&, so the first red suite hides every later one —
-// a failure in THIS file means the suites before it were green, and a failure BEFORE it means
-// this file never ran in that invocation.
+// Real runner + fake CLI + ephemeral mock hub: failures surface to the bus exactly once.
+// Presence carries ongoing failure counts; exhausted/auth parks on the second failure with its queue held.
+// Isolated ports and temporary directories keep sibling suites independent (#6084, #6134, #6289).
 import http from "node:http";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${!cond && detail ? ` — ${detail}` : ""}`); cond ? pass++ : fail++; };
@@ -72,11 +59,8 @@ const HUB = `http://127.0.0.1:${PORT}`;
 // CLI complains on — the distinction that hid a real outage (see the claude drills below).
 async function drill(agent, script, opts = {}) {
   registers.length = 0; sends.length = 0;
-  // Inbox fixtures are explicit records; #5760's legs set `from` to speak as hub:duty. The
-  // DEFAULT sender is project-true (`host:tt-fail-<agent>`, home project === the seat's) — the
-  // old default `host:drill` implied a foreign project, and since the #6228 fence the runner
-  // correctly dropped every synthetic wake before it reached a turn (#6301: 0 DOWN broadcasts,
-  // registers stuck at errored — the contract's second failing turn never existed).
+  // The default sender belongs to the seat's project; #5760 can override it as hub:duty.
+  // A foreign sender is dropped by the #6228 fence before it can produce a turn.
   inboxQueue = (opts.inbox || []).map((m, i) => {
     return { id: i + 1, from: m.from || `host:tt-fail-${agent}`, to: `${agent}:tt-fail-${agent}`, text: m.text, project: `tt-fail-${agent}` };
   });
@@ -92,7 +76,7 @@ async function drill(agent, script, opts = {}) {
 
   const HOME = join(work, "home");
   mkdirSync(join(HOME, ".agent-bus"), { recursive: true });
-  const runner = spawn("node", ["bin/crew-runner.mjs", agent, work], {
+  const runner = spawnRunner(["bin/crew-runner.mjs", agent, work], {
     cwd: process.cwd(),
     env: { ...drillEnv(), HOME, PATH: `${fakebin}:${process.env.PATH}`,
            RELAY_URL: HUB, RELAY_AGENT: agent, RELAY_PROJECT: `tt-fail-${agent}`,
@@ -101,12 +85,8 @@ async function drill(agent, script, opts = {}) {
            ...(opts.env || {}) },
     stdio: "ignore",
   });
-  // kickoff turn runs synchronously inside the runner; give it a moment to fail + report.
-  // #6084: a drill may instead wait for a CONDITION with a deadline. A fixed sleep measures
-  // the machine's load, not the behaviour — under load the streak had not finished when the
-  // kill landed and the DOWN count came back 0. `until` waits for the event itself;
-  // `settleUntil` then waits for proof the streak CONTINUED past it, so an "exactly once"
-  // assertion tests the dedup, not a race the drill happened to win.
+  // Wait on emitted evidence with a deadline, not machine-load-dependent sleeps (#6084).
+  // `settleUntil` proves whether the streak continued, so exact-once checks test dedup rather than timing.
   const waitStart = Date.now();
   if (opts.until) {
     while (!opts.until(sends) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
@@ -134,7 +114,7 @@ async function drill(agent, script, opts = {}) {
       await sleep(100);
     }
   }
-  runner.kill("SIGKILL");
+  killRunner(runner);
   await sleep(150);
   stallReleaseFile = "";
   const errText = (() => {
@@ -187,10 +167,7 @@ async function drill(agent, script, opts = {}) {
 }
 
 // ---- drill: a seat that STAYS down says so once, not once per retry -------------------
-// A permanently exhausted codex seat broadcast "DOWN" to `all` 31 times over six hours. Every
-// broadcast is a turn for every live seat, so two working agents spent an evening re-reading the
-// same sentence. The doctrine this project holds everyone else to is: report duration, not
-// repetition — a state that has not changed is not news.
+// Repeated DOWN broadcasts wake every live seat; unchanged state belongs in presence, not new turns.
 {
   const { sends, registers } = await drill("codex",
     '#!/bin/sh\necho "Error: you exceeded your current quota" >&2\nexit 1\n',
@@ -228,13 +205,8 @@ async function drill(agent, script, opts = {}) {
 }
 
 // ---- drill 6: an exit-0 auth STREAK flips the seat DOWN like any other failure ------------
-// #6084: deterministic under load. The old body slept a fixed 9s and hoped the runner had got
-// through the streak by then — under machine load the kill sometimes landed before the second
-// consecutive failure, and the DOWN count came back 0. Now the drill waits for the DOWN
-// broadcast itself (deadline 30s), then for the NEXT consecutive failure's registration
-// ("down: auth · 3 fails"). The third failure needs the redelivery ladder shortened
-// (TRANTOR_RETRY_MS, the lever the redelivery drill uses) — at the production 30s backoff a
-// failed turn holds its wake, so a 3rd failure simply never happens inside any test window.
+// Wait for DOWN and then PARK, not a fixed sleep that races loaded hosts (#6084).
+// A short retry override makes the streak deterministic; production's 30s backoff would outlive the drill.
 {
   const isDownBcast = (m) => /DOWN/.test(m.text || "") && m.to === "all";
   const r = await drill("opencode",
@@ -359,10 +331,7 @@ async function drill(agent, script, opts = {}) {
 }
 
 // ---- #5481 drill A: NULL output with exit 0 is a FAILURE (the Inception/Mercury trap) -----
-// Observed live (card #5481): the inception seat took three turns, every one exit 0, produced
-// ZERO file changes on an explicit build contract — the completion came back JSON null because
-// reasoning ate the max_tokens budget. Silence used to read as success: the runner acked "✅
-// done" while nothing was produced. An empty transcript on a clean exit is a failure shape.
+// Reasoning can exhaust max_tokens before emitting anything; a silent exit 0 must not acknowledge work.
 {
   const { sends, registers } = await drill("opencode", '#!/bin/sh\nexit 0\n',
     { env: { RELAY_HOST_ID: "drillhost" },
@@ -460,14 +429,9 @@ async function drill(agent, script, opts = {}) {
   const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
   let sawEscapeeAlive = false;
   const { sends, home } = await drill("codex",
-    // Hangs on the CONTRACT turn and nowhere else: the kickoff must not be cut (it would use up
-    // the one follow-up before the drill starts), and the follow-up must be able to land — that
-    // is the behaviour under test, a cut turn whose work still gets committed.
-    //
-    // The hung turn also spawns a grandchild that calls setsid, which is what codex does with its
-    // own commands: the child leaves the turn's process GROUP entirely, so a group signal cannot
-    // reach it. It stays a descendant, which is why the sweep walks `pgrep -P` instead. Perl
-    // rather than setsid(1): macOS ships /usr/bin/perl but no setsid binary.
+    // Only the contract hangs: kickoff and the salvaging follow-up must finish.
+    // Its grandchild calls setsid, escaping the turn's process group but not its descendant sweep.
+    // Perl provides setsid on macOS, which has no setsid(1) binary.
     `#!/bin/sh
 P="$HOME/.agent-bus/turn-codex-tt-fail-codex.txt"
 # #7759: the salvaged follow-up must clear the substantive floor, or the ledger row reads
@@ -526,11 +490,8 @@ exit 0
   const { sends } = await drill("codex",
     '#!/bin/sh\necho "You\'ve hit your usage limit. Try again at Sep 3rd, 2099 3:34 AM" >&2\nexit 1\n',
     { inbox: [{ text: "contract: card #8040, build the thing" }],
-      // #6134-followup, the #4854 lesson: this failed 1 run in 2 on a loaded machine because a
-      // fixed 9s sleep measures the LOAD, not the behaviour. Anchor on emitted evidence instead —
-      // hold until the park notice is actually on the bus, then hold a window measured from THAT
-      // moment which provably spans five missed retry slots at the 800ms ladder. The negative
-      // assertion below is then about a window the runner really had the chance to fill.
+      // Anchor on PARK, then span five 800ms retry slots; fixed sleeps measured host load (#4854).
+      // The negative assertion therefore covers a window the runner actually had available.
       env: { TRANTOR_RETRY_MS: "800" }, quietDeadlineMs: 0,
       until: (sent) => { if (!parkedAt && sent.some((m) => /PARKED/.test(m.text || ""))) parkedAt = Date.now(); return !!parkedAt; },
       deadlineMs: 30000,
@@ -550,10 +511,8 @@ exit 0
 }
 
 // ---- #6289 drill A: a cut turn's follow-up RESUMES the same CLI session, never a fresh -p ----
-// The second half of the 4.7h burn: a time-box cut re-ran as a FULL fresh turn, so the seat
-// re-read everything and re-did the work. The follow-up must ride the CLI's resume shape — for
-// claude that is argv `-c` (continue the session it was cut out of). Also pins #6289's ledger
-// rule: every row carries outcome (cut | api-error | completed) and tokens.
+// Claude's follow-up must use `-c`, avoiding a fresh turn that re-reads and repeats the work.
+// Ledger rows carry both outcome (cut | api-error | completed) and tokens.
 {
   const { sends, home } = await drill("claude",
     `#!/bin/sh
