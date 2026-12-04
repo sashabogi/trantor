@@ -342,6 +342,14 @@ export class HubClient {
   policy() {
     return this.request<{ autonomy: Record<string, number>; links: { projects: string[]; reason: string }[] }>("GET", "/policy");
   }
+  /** #14731: the per-project git landing policy. The body's shape is docs/CONTRACT-git-control.md's. */
+  gitPolicy(project: string) {
+    return this.request<unknown>("GET", `/projects/${encodeURIComponent(project)}/git-policy`);
+  }
+  /** A partial write: the desktop PUTs the mode on every switch; Settings PUTs overrides. */
+  gitPolicyPut(project: string, patch: { mode?: string; overrides?: unknown }) {
+    return this.request<unknown, typeof patch>("PUT", `/projects/${encodeURIComponent(project)}/git-policy`, patch);
+  }
   /** The overseer's own heartbeat + live watch state — quiet must be distinguishable from dead. */
   overseerStatus() {
     return this.request<OverseerStatus>("GET", "/overseer/status");

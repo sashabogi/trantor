@@ -6,6 +6,7 @@ import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
 import { shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
 import { useLocalHub } from "./shell/useLocalHub";
+import { putGitPolicyMode } from "./gitPolicy";
 import "./theme.css";
 import { Palette, type PaletteScope } from "../features/search/Palette";
 import { openBoardCard } from "./shell/boardIntent";
@@ -169,9 +170,11 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   }, [setActive, data.active]);
   // #14619: a mode rearranges the Workspace and never navigates; on another page it is only recorded,
   // so a review elsewhere is not pulled away. Both modes land on the Workspace when a project opens.
+  // #14731: every switch also PUTs the mode to the hub's git-policy route for the CLI and runner.
   const onMode = (next: Mode) => {
     if (next === mode || MODE_CONFIG[next].unavailable) return;
     saveMode(next);
+    if (data.active) void putGitPolicyMode(data.client, data.active, next);
   };
   const togglePalette = useCallback(() => setPalette(cur => (cur ? null : { kind: "global" })), []);
   usePaletteKey(togglePalette);
