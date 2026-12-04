@@ -88,12 +88,11 @@ echo 'the long turn is still working and its presence must remain online past th
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
-    resolveKeys: env => env,
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
     process: { env, execPath: process.execPath },
     homedir: () => work,
-    runnerAccountIdentity: options => runnerAccountIdentity({ ...options, home: work, env: {} }),
+    cachedAccountIdentity: runnerAccountIdentity({ harness: "kimi", home: work, env: {} }),
     hostId: () => "MacBook-Pro-M1",
     gitOut: () => "unchanged-head",
     registerStatus: async (status, extra = {}) => {
