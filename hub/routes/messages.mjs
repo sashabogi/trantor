@@ -2,6 +2,9 @@ import { sendMessage } from "../send-message.mjs";
 import { routeContractTransfer } from "./contract-transfer.mjs";
 import { setTimeout, setInterval, clearInterval } from "node:timers";
 
+// #14765: a parked long poll is a live seat; refresh lastSeen while it waits, under the 90 s seat TTL.
+const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 30_000);
+
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
   const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
@@ -81,11 +84,13 @@ function routeDelivery({ req, res, q, P, auth, ctx }) {
       const waitMs = Math.min(Number(q.wait || 25), 290) * 1000;   // allow long idle-park
       const deadline = now() + waitMs;
       let settled = false;
+      let touchedAt = now();
       const tick = () => {
         if (settled || res.headersSent || res.writableEnded || res.destroyed) {
           settled = true;
           return;
         }
+        if (now() - touchedAt >= POLL_TOUCH_MS) { touchedAt = now(); touch(q.session, undefined, undefined, undefined, auth); }
         const msgs = state.messages.filter(m => m.id > since && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
         if (msgs.length || now() >= deadline) { settled = true; touch(q.session, undefined, undefined, undefined, auth); const cursor = msgs.length ? msgs[msgs.length - 1].id : since; markDelivered(q.session, cursor); return json(res, 200, inboxResponse(auth, msgs, cursor)); }
         setTimeout(tick, 300);
