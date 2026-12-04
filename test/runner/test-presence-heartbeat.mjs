@@ -12,6 +12,7 @@ import { redactKeys } from "../../lib/redact.mjs";
 import { parseTurnTokens } from "../../lib/turn-policy.mjs";
 import { writeTurnState } from "../../lib/turnstate.mjs";
 import { withEnvFiles } from "../../lib/project.mjs";
+import { machineLabel } from "../../lib/machine-label.mjs";
 import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
 import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
 import { afterTurn } from "../../lib/burn-guard.mjs";
@@ -125,7 +126,7 @@ echo 'the long turn is still working and its presence must remain online past th
     EFFORT: null, EFFORT_FLAG: { flag: "", text: "" },
     TURN_DIR: repo, ERRF: join(work, "err.txt"), TRANSCRIPT_DIR: work, RUNNER_ID: "drill",
     MODEL: "", STATE_SCHEMA_FILE: "", TURN_MAX_MS: 10000, TURN: 0, sid: "", inFollowUp: true,
-    PRESENCE_MS: 150, MACHINE_LABEL: "", sessionCard: 13939,
+    PRESENCE_MS: 150, machineLabel, machineConfig: {}, sessionCard: 13939,
     // #13923: runTurn exports the seat-instance stamp into the turn shell.
     BOOT_TS: Date.now(),
     seatBuildCacheEnv: (env) => env,   // #12270: the shared-cache env is the runner's; identity here
@@ -134,7 +135,8 @@ echo 'the long turn is still working and its presence must remain online past th
     CAPCFG: { cap: 0 }, capFreshTurn: 0,
     DRIVER: "kimi", effortForTurn: () => ({ flag: "", text: "", changed: false }),
   });
-  runInContext(`const cli = ${kimiSource};\n${turnSource}`, context);
+  const labelSource = source.slice(source.indexOf("const MACHINE_LABEL ="), source.indexOf("\n\nfunction gitOut"));
+  runInContext(`${labelSource}\nconst cli = ${kimiSource};\n${turnSource}`, context);
   await runInContext('runTurn("hold a long working turn", true)', context);
 
   const peer = JSON.parse(fs.readFileSync(capture, "utf8"));
@@ -144,7 +146,8 @@ echo 'the long turn is still working and its presence must remain online past th
   const status = JSON.parse(fs.readFileSync(statusCapture, "utf8"));
   assert.equal(status.head, head, "the detached watchdog must report worktree state while spawnSync blocks the runner");
   assert.equal(status.branch, "seat/kimi");
-  assert.equal(status.machine, "macbook-pro-m1");
+  assert.equal(status.machine, "MacBook-Pro-M1");
+  assert.equal(peer.machine, status.machine, "presence and worktree reports must use the same machine evidence id");
   const ended = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
   assert.equal(ended.phase, "idle");
   await new Promise(resolve => setTimeout(resolve, 500));
