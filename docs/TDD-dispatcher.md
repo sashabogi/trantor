@@ -12,6 +12,21 @@ legacy-view repair is `2d994552`. Author worktree contains the supplied base
 `4fe5fed6e640b523ea06cd9b99fc90939e867aba`, reached by the explicitly authorized
 fast-forward to `fbb6febadc7266125d6c652c35f7f77a28ae3785`.
 
+## Revision 2 changelog (#14659)
+
+Revision of the document at `bf88a43f` (identical to the author file at `189e2981`).
+The operator's final request is closed in these sections:
+
+- §5.5: stop-loss ask/decision routes, payloads, financial authority, atomic E/H
+  replacement, resume/stop, expiry, replay and audit.
+- §5.6: account-binding repair API, evidence/revision checks, seat fencing and
+  explicit settlement of old leases before new-account admission.
+- §2: exact projection-hash payload and canonicalization rule.
+- §5 store tables: verifier grants/jobs and constraints, with DDL/route owners.
+- D10 and its numbered checks: observable authorization, races, holds and repairs.
+
+B11 remains deferred. No further scope cut or full reviewer round is implied.
+
 ## Revision 1 changelog (#14659)
 
 Revision of the reviewed `fbb6feba` document, following the operator's merged
@@ -177,7 +192,28 @@ fitness version and ordered project priority. Hash canonical JSON after sorting
 unordered collections by bytewise ID; preserve intentional card/project order.
 Hash excludes its own `hash` and `id`. Snapshot retrieval is authorized on every
 read. Store one internal snapshot; return caller-scoped projections with a separate
-projection hash. Never expose another project's cards, claims, decisions or seat
+projection hash. Use the same canonicalization for both hashes: recursively sort
+object keys by UTF-8 byte order, sort unordered entity arrays by their stable
+bytewise ID (tuple-key arrays by the canonical tuple), preserve declared ordered
+arrays, serialize null explicitly and integers in base 10 without whitespace, and
+hash the UTF-8 bytes with SHA-256 (`sha256:` plus lowercase hex). Reject duplicate
+keys/IDs and non-finite numbers; do not normalize string contents or omit nulls.
+
+For a projection, hash exactly `{schemaVersion,projectionVersion:1,snapshotId,
+asOfMs,policyVersion,plannerVersion,visibility,payload}` after authorization,
+redaction and exclusion of internal-only fields by the versioned projection allowlist. `payload` is the actual returned snapshot projection; `visibility` is the
+sorted set of readable project IDs plus the permitted aggregate categories and
+redaction-policy version. Include IDs that remain visible in payload; only the
+projection's own hash and opaque response ID are excluded, not entity IDs. Exclude
+request signatures, identity/session names, fetch time, transport metadata and the
+projectionHash field itself. Thus two authorized callers with identical visibility
+and payload get the same projectionHash; changes to visible content, visibility or
+redaction version change it. Hidden-only fields do not enter payload. The internal
+snapshot hash stays server-side for restricted callers; the envelope's snapshotHash
+is that projectionHash and carries `hashKind:'projection'`. It is never an admission
+authorization token. Canonical internal IDs may change when hidden state changes;
+that can change a projection hash through snapshotId without exposing hidden values.
+Never expose another project's cards, claims, decisions or seat
 identities through fleet budget visibility. Anonymous resource occupancy and account
 aggregate usage are enough for planning. Same-plan parity means the same authorized
 inputs, not different callers' redacted views.
@@ -290,7 +326,7 @@ type ResourceClaim = ResourceRequest & {
 };
 type Lease = {
   schemaVersion: 1; id: string; attemptId: string; generation: number;
-  accountBindingRevision: string; charges: Charge[]; claims: ResourceClaim[];
+  revision: number; accountBindingRevision: string; charges: Charge[]; claims: ResourceClaim[];
   state: 'held'|'quarantined'|'reconciled'|'released';
   acquiredAtMs: number; lastBeatMs: number | null; expiresAtMs: number;
   stopReason: string | null; stopProofId: string | null;
@@ -390,6 +426,10 @@ for the planning envelope; optional `snapshotId` requests a pinned retained view
   "schemaVersion": 1,
   "snapshotId": "s-104",
   "snapshotHash": "sha256:…",
+  "projectionHash": "sha256:…",
+  "hashKind": "projection",
+  "projectionVersion": 1,
+  "visibility": {"projects":["trantor"],"aggregates":["budgets","machine-headroom"],"redactionVersion":1},
   "asOfMs": 1796300000000,
   "policyVersion": "p-1",
   "localOnly": false,
@@ -704,8 +744,35 @@ bounded allowance. Recovery probes and cold-start exploration are separate count
 
 Add dispatcher tables alongside the existing PostgreSQL store: snapshots, policies,
 decisions, attempts, leases, window balances, usage events, claims, breakers,
-acceptances, audit events, idempotency receipts and launch outbox. New tables are
+acceptances, verifier_grants, verification_jobs, budget_asks,
+account_bindings, account_binding_repairs, attempt_generations, audit events,
+idempotency receipts and launch outbox. New tables are
 organization-scoped; payloads can be JSONB with explicit unique/indexed keys.
+
+The following storage records complete §3.1; codex-8 owns their additive DDL in
+`lib/dispatcher/store.mjs` under migration `dispatcher-v1`, while B6 owns the verifier
+and operations routes. No verifier worker gets direct table write credentials.
+
+| Table | Required persisted columns and constraints | Lifecycle |
+|---|---|---|
+| `verifier_grants` | `org_id`, `id` PK within org; `identity_id`, `project`, `machine`, `allowed_drill_spec_ids`, `expires_at_ms`, `granted_by`, `revoked_at_ms`, monotonic `revision`; FK to registered identity within org; index `(org_id,identity_id,project)`; all authorization reads check revocation/expiry | Owner-only registration/revocation; append audit event in the same transaction. Revocation immediately invalidates job claim/acceptance, cancels an active worker and requeues only after stop proof. Keep referenced records at least 180 days. |
+| `verification_jobs` | `org_id`, `id` PK; `project`, `attempt_id`, `artifact_hash`, `tested_sha` nullable for reports, `card_revision`, `drill_spec_id`, `registry_hash`, ordered `probe_ids`, `state`, `verifier_grant_id` nullable until claim, `grant_revision`, `nonce_hash`, `claim_sequence`, `lease_expires_at_ms`, `last_beat_ms`, `process_identity`, `stop_proof_id`, `result_hash`, `acceptance_id`, `created_at_ms`, `updated_at_ms`; composite org-scoped FKs to attempt/grant/acceptance | States queued, running, stopping, reconciling, passed, failed, cancelled. One nonterminal job for `(org,attempt,artifact_hash,card_revision,drill_spec_id,registry_hash)`; claim/renew/result CAS on state, claim sequence and current grant revision. Nonce plaintext appears only in the signed claim response. Result hash is write-once; retain job/result with attempt evidence for 180 days and longer while unresolved. |
+
+Queued jobs have null grant/nonce/claim timing/process/result fields. Running jobs
+require a live grant revision, nonce hash, positive claim sequence and lease deadline.
+Passed/failed jobs require a result hash and acceptance ID; verifier infrastructure
+failure cancels/requeues the job after stop proof instead of manufacturing a failed
+production drill. CHECK constraints enforce these shapes; all foreign keys include
+org_id and route checks require the job project to match its attempt and grant.
+
+The job-create idempotency key is unique by `(org,project,route,key)` and binds its
+request hash. Reissue after a failed/cancelled job uses a new key and job ID without
+erasing the prior result. `acceptances` has a unique `(org,job_id)` constraint; a job
+result and its acceptance commit together. §5.5/§5.6 control records use the same
+route-scoped idempotency store. `attempt_generations` has PK `(org,attempt_id,
+generation)` and unique launch token; replacing an attempt's current generation
+never deletes old token, usage or stop-proof history. All these tables participate
+in the §5.2 migration and §5.3 restart recovery before admission opens.
 
 Admission takes one PostgreSQL transaction and an organization advisory transaction
 lock (small fleet, no need for distributed fine-grained locks initially). Read active
@@ -723,7 +790,8 @@ window and resource or roll back all of them. Commit attempt, lease, audit and o
 before any launch. If the commit acknowledgement is lost, lookup by key resolves it.
 No provider/network call occurs while holding the transaction lock.
 
-The worker claims an outbox row, then calls `launch(launchToken, ...)`. The adapter
+The worker claims an outbox row, then calls `launch(launchToken, ...)`; a resume
+uses the same protocol with the new generation token and approved checkpoint. The adapter
 persists its token-to-process identity before acknowledging launch and supports
 `observe(launchToken)` after a lost response. Restart recovery observes pending
 launches before retrying. If the adapter cannot disprove a prior launch, mark
@@ -733,7 +801,7 @@ Idempotency makes requests repeatable; it does not claim exactly-once external e
 
 ### 5.1 Outbox retry, visibility and poison protocol
 
-Outbox row: `{id, attemptId, generation, command:'launch'|'observe'|'stop',
+Outbox row: `{id, attemptId, generation, command:'launch'|'resume'|'observe'|'stop',
 launchToken, state:'ready'|'claimed'|'complete'|'poison', deliveryCount, nextAtMs,
 claimedBy, claimExpiresAtMs, lastError, payloadHash}`. Claim with `FOR UPDATE SKIP
 LOCKED`, commit before I/O. Visibility is 60s; worker extends its claim every 10s
@@ -965,9 +1033,9 @@ bound; a token count alone is not a measured percentage of a provider window.
 
 At observed spend >1.5E, stop new tool/provider calls, cancel or stop the execution,
 and enter stopping/reconciling. Post an ask with actual spend, held liability and
-requested top-up. After stop proof, show paused. A signed approval atomically increases
-the reservation after fresh budget checks and resumes through a new generation;
-rejection finalizes it cancelled. Outstanding calls remain liabilities while paused.
+requested top-up. After stop proof, show paused. §5.5 defines the only approval
+route and its atomic reservation/generation update; §5.6 defines binding repair.
+Rejection cancels only after stop/effect proof and usage reconciliation. Outstanding calls remain liabilities while paused.
 The request for more does not extend a lease or authorize spend by itself.
 
 The daily limit is an admission limit with bounded in-flight liability; never market
@@ -979,6 +1047,239 @@ boundary reserves its maximum unresolved charge against the next daily window to
 Delayed receipts debit the occurrence day's ledger; unknown occurrence retains a
 hold in both possible days until reconciled. A provider quota reset similarly cannot
 launder an unresolved request into free capacity.
+
+### 5.5 Stop-loss top-up approval contract
+
+B6 owns these routes in `hub/routes/dispatcher-operations.mjs`; B5 supplies the
+transactional lease methods in `store.mjs`/`admission.mjs`. The financial approver is
+an authenticated **human operator with an explicit organization-wide `*` scope at
+role `owner`**, checked against the registered principal and project-link rules.
+A project-only owner, project approver, ordinary write/dispatch principal, producer
+principal or adapter credential cannot approve a top-up. `scopeAllows(...,"",owner)`
+is not sufficient if it accepts project-scoped owners; require the explicit `*`
+owner scope. Shared account spend affects other projects, which is why project
+approval alone is insufficient. Request signatures/nonces and idempotency checks
+remain mandatory. Neither an MCP tool argument nor an ask reply string grants this
+authority; UI/CLI ask actions call this exact authenticated route.
+
+When stop-loss triggers, the hub atomically fences the generation, retains the
+lease, and creates one `budget_asks` row per `(org,attempt,generation,stopEpisode)`.
+Fields are `{id,project,attemptId,leaseId,leaseRevision,generation,
+accountBindingRevision,policyVersion,spendEvidenceHash,charges,stopProofId,
+createdAtMs,expiresAtMs,state,decisionId}`. `charges` contains every implicated
+account/window/unit, cumulative observed S, current E, gross H, current unreflected
+hold, remaining allowance and requested total E. S/confidence are hub-derived from
+§5.4, not supplied by the approver. State is `stopping` until stop/effect proof,
+then `pending`; final states are `approved`, `stopped`, `expired` or `superseded`.
+The ask expires 30 minutes after creation. This is a decision deadline, not a timer
+that frees unresolved budget. Repeated telemetry updates the same episode and its
+evidence hash/revision rather than posting duplicate asks.
+
+`GET /dispatch/:attemptId/top-up` (project read scope) returns
+`200 {schemaVersion:1, ask: BudgetAsk, replayed:false}` or 404 when no ask exists.
+The producer may read the reason and proposed amount but cannot approve it. The
+operator submits `POST /dispatch/:attemptId/top-ups/:askId/decision`:
+
+```json
+{
+  "schemaVersion": 1,
+  "idempotencyKey": "topup-a17-ask4-1",
+  "action": "approve",
+  "expectedLeaseRevision": 8,
+  "expectedGeneration": 2,
+  "expectedAccountBindingRevision": "binding-7",
+  "expectedPolicyVersion": "p-3",
+  "spendEvidenceHash": "sha256:evidence-4",
+  "newEstimates": [
+    {"accountId":"acct-1","windowId":"daily-2026-12-04","unit":"usdMicros","totalEstimate":400000}
+  ],
+  "reason": "Approve the remaining verification work within the daily limit"
+}
+```
+
+The example shows one charge; production must send the complete canonical charge
+vector, including cash, quota and rollover windows. `totalEstimate` is the absolute
+new cumulative E for that account/window over this attempt, not a delta, and cannot
+be lower than the existing E or observed S. At least one E must increase. Action
+`stop` sends `newEstimates: []` and the same evidence/CAS fields. No payload field
+can set H, a daily limit, an account identity or a generation directly.
+
+Under the organization admission lock, authenticate again and resolve the
+idempotency receipt before evaluating expiry. Exact retry returns the stored result;
+changed payload with the same key returns 409. For `approve`, check ask pending/unexpired, attempt
+paused, stop proof complete, no unresolved external effects/unknown usage, matching
+lease/generation/binding/policy/evidence revisions, current claims, qualified adapter,
+kill switches and fresh balances. A late receipt changes the evidence hash and forces
+a new read; it cannot be ignored because a human approved an older number.
+
+For each window w compute server-side `E'_w = totalEstimate` and
+`H'_w = ceil(1.5 * E'_w) + B_w`, where B is the qualified adapter's current maximum
+additional call charge. H' must not be smaller than the existing gross H; a lower
+bound or a hold reduction belongs to separate reconciliation, not a top-up. This replaces E/H for the same attempt/window; it never
+resets S or double-adds the existing hold. Let `F_w` be the part of this attempt's
+spend proved already included in the balance observation and `U_w` its unresolved
+request bound. The new unreflected hold is
+`L'_w = max(0, max(H'_w, S_w + U_w) - F_w)`. F=0 without reflection proof. Compare
+this replacement ledger (all other holds unchanged) with fresh remaining minus
+reserve under §5's watermark/epoch rules. Both remaining allowance and daily limit
+must cover it. The atomic reserve change is `L'_w - L_w`, not a second H reservation;
+retain a larger existing uncertainty hold until its own reconciliation proves it
+releasable. Approval itself never waives the daily limit or reserve. Those require
+a separate authorized policy change, a new snapshot/ask and a fresh decision.
+
+Only if ALL windows pass, commit new E/H/holds, lease revision+1, ask approved,
+attempt generation+1, claims transferred to that generation, and one resume outbox
+command plus its idempotency/audit receipt in the SAME transaction. Attempt becomes
+`reserved` and lease `held`, with a fresh 10m heartbeat deadline. Retain old generation
+stop/usage evidence and issue a distinct launch token for the new generation.
+Resume uses the same attempt and card, existing artifact/checkpoint and idempotent
+adapter launch protocol; it is not a replacement-model selection, new fairness
+admission or automatic swap. Old-generation writes remain fenced. It may continue
+only when adapter observe proves no predecessor is live and that continuation is
+safe; otherwise remain reconciling and alert, with no replay of external effects.
+A poisoned/failed resume uses §5.1 and does not undo billing or approval history.
+
+Successful approval returns 202:
+
+```json
+{
+  "schemaVersion": 1,
+  "decisionId": "budget-decision-9",
+  "askId": "ask4",
+  "attemptId": "a17",
+  "leaseId": "lease17",
+  "leaseRevision": 9,
+  "generation": 3,
+  "state": "reserved",
+  "unreflectedHolds": [{"accountId":"acct-1","windowId":"daily-2026-12-04","unit":"usdMicros","amount":650000}],
+  "replayed": false,
+  "charges": [{"accountId":"acct-1","windowId":"daily-2026-12-04","unit":"usdMicros","estimate":400000,"maxLiability":650000}]
+}
+```
+
+Here B is 50000 and F=0 with no unresolved requests, so H=L=650000; the response also includes the actual unreflected
+holds calculated from fresh evidence, not an assumed balance. An exact retry returns
+200 with that decision receipt and `replayed:true`; `GET /dispatch/:id` supplies
+current execution state. Approval is not a claim that the process already resumed.
+
+For `stop`, mark the ask stopped, retain fencing and settle/release only proven-unused
+liability; return 200 with `state:'cancelled'` if stop/effect proof is complete, or
+202 `state:'reconciling'` while proof/charges remain unresolved. Stop is allowed
+while the ask is stopping as well as pending; it requires no new balance capacity.
+On the 30m deadline, the worker atomically marks the still-undecided ask expired
+and applies this stop path. It never auto-approves, auto-extends or drops holds.
+The decision and timeout race under the same lock; exactly one wins. HTTP timeout
+uses the admission SLO and same-key retry, never a second approval. Expired asks
+return 410; stale state/hash/revision or a competing decision returns 409; inadequate
+budget returns 429; unauthorized returns 403; malformed/incomplete vectors return
+422; kill/store unavailability returns 503. Failure commits no E/H or generation
+change; the original pause/holds remain. A stopped/cancelled attempt needs a new
+reviewed dispatch, not reopening its old ask.
+
+Audit records include actor principal/scope, reason, ask/attempt, request hash,
+evidence hash, old/new E/H/holds and revisions, policy/binding versions, stop proof,
+new generation/token reference and terminal response. Denials and timeout stops are
+also audited without secrets. Keep receipts with attempt history for 180 days and
+longer while unresolved. D10 exercises each result; no generic `/control` override
+or plain card-note acknowledgement may bypass this contract.
+
+### 5.6 Account-binding repair contract
+
+B6 owns `POST /dispatcher/account-bindings/:seatId/repairs` and
+`GET /dispatcher/account-binding-repairs/:repairId` in the operations route;
+glm-5's `accounts.mjs` validates collector evidence and canonical account identity;
+codex-8's store owns the atomic binding/hold mutations. Mutations require the same
+human, explicit organization-wide `*` owner authority as §5.5, with producer/adapter
+credentials excluded. Project write/approver scope can inspect the seat's permitted
+status and request help but cannot rebind a shared financial account. Read results
+are redacted by existing project visibility; only the owner sees cross-project
+lease IDs affected by a shared-account ambiguity.
+
+Request fields are required; null means the seat was unmapped:
+
+```json
+{
+  "schemaVersion": 1,
+  "idempotencyKey": "repair-codex8-binding7",
+  "expectedBindingRevision": "binding-7",
+  "expectedFromAccountId": "acct-old",
+  "toAccountId": "acct-canonical",
+  "identityEvidenceId": "identity-observation-18",
+  "expectedAffectedLeaseSetHash": "sha256:leases-18",
+  "expectedPolicyVersion": "p-3",
+  "outstandingLeaseAction": "stop-settle-reacquire",
+  "reason": "Seat login now resolves to the verified canonical billing subject"
+}
+```
+
+Account IDs must already identify registered canonical accounts; this route cannot
+create a new allowance, accept raw tokens or copy a remaining balance. Evidence is
+a signed collector observation of the seat/machine credential binding, provider,
+stable billing subject and target canonical account, received within 5m and bound
+to the seat's credential fingerprint/revision. The fingerprint is internal and not
+returned. A human assertion without collector evidence cannot convert an unknown
+identity into verified budget. If two account rows claim the same provider subject,
+return 409 `account_subject_conflict`, freeze admission on both implicated account
+pools as well as the seat, retain every hold and require reconciliation of those rows; do not choose one by name, move cash between them or
+merge allowances. Fresh identity proof does not itself prove a fresh balance.
+
+Under the same organization lock, check source/target subject uniqueness, evidence,
+policy/binding revision and the hash of ALL active seat leases and their revisions,
+including paused/reconciling ones. Persist `account_binding_repairs` with old and
+requested binding, evidence/hash, actor, 30m expiry, state and the exact affected
+lease IDs. Freeze the seat for new dispatch/resume, fence affected generations and
+enqueue their stops atomically. Supersede any undecided top-up asks on those leases.
+Return 202 `{schemaVersion:1,repairId,state:'reconciling',seatId,
+bindingRevision:<old>,fromAccountId,toAccountId,affectedLeaseIds,replayed:false}`.
+If no leases or unaccounted seat usage exist, the same transaction may complete the
+binding update immediately and return 200 with `state:'applied'` and its new revision.
+Exact retry returns the existing repair receipt, never a second stop or allowance.
+
+**Outstanding leases are not reassigned by editing accountId.** Costs and uncertain
+requests remain charged/held at their original billing account/window until evidence
+settles them. The supported move is stop, settle, then reacquire: prove old processes
+and effects stopped, preserve artifacts, cancel the old attempts and settle their
+actual charges on the proven paying account; release only unused old reservations.
+A genuinely changed login affects future calls, not old requests. Where the original
+binding was wrong, retain conservative holds in both possibly paying accounts while
+reconciling; append correcting usage entries on the proved paying account and reverse
+the false attribution only with provider/request evidence. Never move a liability
+merely to make the source account look available. Unprovable attribution blocks
+repair/admission and alerts; a timeout is not proof. Historical receipts/lease
+identities remain immutable, with explicit correction links rather than deletion.
+
+The worker completes a repair under the lock only after all listed attempts are
+terminal with stop/effect proof and fully accounted usage, no new seat lease appeared,
+and fresh identity evidence still resolves the same target. Recheck expiry, policy,
+source revision and target identity uniqueness. Then atomically set seat.accountId
+to the target, increment bindingRevision, append the repair audit and mark applied;
+retain old binding history and invalidate every cached decision for this seat.
+The affected old leases are terminal, never silently transferred or revived. New
+work requires a fresh plan and new leases from the destination's actual windows,
+prices, reserves and limits. No 1:1 conversion of quota percentages or prepaid cash
+is permitted across accounts. Same-account repairs also bump revision/invalidate
+plans but do not fabricate movement of funds.
+
+`GET .../:repairId` returns `{schemaVersion:1,repairId,state,seatId,
+oldBindingRevision,newBindingRevision,fromAccountId,toAccountId,
+leaseDisposition:[{leaseId,originalAccountId,state,retainedLiability}],
+expiresAtMs,reasons}`; newBindingRevision is null before applied. State is
+`reconciling`, `applied`, `expired` or `conflicted`. A target collision, changed
+credential/policy or concurrently changed lease set yields conflicted and leaves
+the seat frozen at its old binding. At 30m expiry mark expired and keep the seat
+frozen with unresolved holds; a fresh owner request/evidence is required to finish.
+Do not undo stops or resume old generations on expiry. On success, thaw only if
+current policy/fresh balance and all other eligibility checks allow it.
+
+Use 403 for wrong principal/scope; 409 for conflicting idempotency payload, binding,
+lease-set, subject or policy; 422 for malformed/unverifiable evidence; 503 for store
+unavailability. The transaction/HTTP timeout follows §5.3, and same-key replay
+retrieves the repair after a lost response. Audit old/new binding, actor/reason,
+evidence/source revisions, every hold disposition and compensating usage reference,
+stop proofs, expiry and final outcome for 180 days (longer while unresolved).
+Neither this API nor top-up approval grants cross-project mutation outside the
+operator's authorized organization. D10 proves that repair cannot launder a held
+liability or revive a stale-generation launch.
 
 ## 6. Fencing, exclusive claims and harnesses
 
@@ -1332,7 +1633,8 @@ rows below own the same file. Shared entrypoints belong to the integration owner
 other seats export modules and send the required wiring diff as a request.
 `hub/routes/dispatcher.mjs` owns advice/admission/attempt execution routes;
 `hub/routes/dispatcher-operations.mjs` owns verifier registration/jobs/acceptance,
-policy/weekly-proposal activation and canary reports. The integration owner wires
+policy/weekly-proposal activation, top-up decisions, account-binding repairs and
+canary reports. The integration owner wires
 both once and supplies the durable operations scheduler; no duplicate endpoints.
 Generated
 contracts must name these exact paths, not competing number prefixes or new branches.
@@ -1415,7 +1717,7 @@ promotion regardless of the number of other green tests.
 
 | ID / package | Action on built artifact | PASS; otherwise FAIL |
 |---|---|---|
-| D1 / B0,B3 | Pin one snapshot/policy and a 20-card DAG; call advise twice and through CLI/MCP; repeat with reordered unordered inputs and invalid schema/null balance | Same canonical decisions/hash and exclusions; testing deps wait; invalid schema rejected; null remains unknown; no observation/launch side effects. Cached capacity <1s and 20-card plan <3s p95 over 100 warm requests on each registered host. |
+| D1 / B0,B3 | Pin one snapshot/policy and a 20-card DAG; call advise twice and through CLI/MCP; repeat with reordered unordered inputs and invalid schema/null balance | Same canonical decisions/hash and exclusions; identical authorized projections hash equally, visible/redaction changes alter projectionHash, hidden fields never enter payload; testing deps wait; invalid schema rejected; null remains unknown; no observation/launch side effects. Cached capacity <1s and 20-card plan <3s p95 over 100 warm requests on each registered host. |
 | D2 / B4-B6 | Submit the same dispatch key concurrently, lose launch ACK, restart hub and adapter supervisor, resend | One durable attempt/process/lease/outbox identity; observe recovers it; altered payload gets 409. No second launch if its existence is uncertain. |
 | D3 / B1,B5,B6 | Two authorized projects concurrently take the last free shared account allowance | Exactly one feasible reservation commits; loser defers; every window and claim is all-or-nothing; no negative available allowance. Repeat with two hub workers. |
 | D4 / B1,B5 | Exhaust 5h but leave 7d free; repeat with stale/null balance, unmapped login and unknown price | No new lease on the account; reasons distinguish the failing window/source. Two machine logins sharing one account cannot double the allowance. Bounded approved escrow debits exactly one pool. |
@@ -1424,7 +1726,7 @@ promotion regardless of the number of other green tests.
 | D7 / B3,B5 | Advance beyond retry boundary with ten simultaneous recovery requests; run successful then failed probes | Exactly one bounded half-open probe; ordinary work remains blocked; success closes, failure backs off; unknown budget cannot launch probe; no probe quality credit. |
 | D8 / B4-B6 | Race a heartbeat with 10m silence expiry; keep the old process writing/spending during a network partition | Exactly one ordering wins. If expired, late writes rejected, claims/liabilities retained, no replacement. Only proved stop/effect reconciliation unlocks release; process absence by stale PID alone is insufficient. |
 | D9 / B2 | Producer reports testing/exit 0; verifier accepts a no-diff research report; fail a code drill; then rescue on another model | Pending is not success; accepted report succeeds; failed attempt remains failed; rescuer gets only its outcome; full card cost/time includes all attempts. Known pin fallback preserved; unknown actual model is not guessed. |
-| D10 / B1,B5,B10 | Stream estimated/billed/mixed-model/multi-window spend past 150% E; inject unknown usage and corrected receipts; test limit and top-up | Execution stops/fences; bounded in-flight liability retained; ask appears once; no new lease at limit; resume only after fresh atomic top-up approval. Unauthorized approval rejected. |
+| D10 / B1,B5,B6,B10 | Run the numbered D10 checks below for spend sources, top-up decisions and binding repairs | Every stated HTTP response, E/H/hold/generation delta, replay count and lease disposition must match; a missing or different assertion is FAIL. No role or transfer behavior is left to the tester to invent. |
 | D11 / B4,B5 (B11 later) | Crash midway through swap, with committed and dirty work and a long-running child | No overlapping writers; harvest ref and hashed dirty recovery artifact survive; replacement starts from verified base only after stop. Two swaps max; unavailable candidate produces explained stop. |
 | D12 / B11 follow-up only | Partition netcup during a Mac handoff; let a remote effect finish late; restore host | Mac cannot replace unresolved writer; late effect is reconciled once, never replayed; artifact hashes match after transfer; only then replacement starts. Repeat Mac -> netcup. |
 | D13 / B6,B7 | Codex orchestrates a crew-only batch on pinned qualified hosts via signed CLI/MCP; compare equivalent Claude request; attempt unrelated-project dispatch | Same plan for pinned identical inputs, Codex runs without Claude-only dependency; unrelated mutation rejected and hidden project contents never returned by capacity/explanations. |
@@ -1440,6 +1742,66 @@ promotion regardless of the number of other green tests.
 | D23 / B0,B5,B6 | Interrupt migration/backfill and snapshot build; ingest v1/v2 duplicates; restart with held leases; corrupt retained snapshot; run 1000 admissions with 20 clients | Raw rows/IDs preserved and backfill resumes; no invented acceptance; restart reconstructs holds/counters before admission; stale/corrupt snapshots cannot dispatch. Admission p95 <=1s/p99 <=2s and snapshot p95 <=500ms at §5.3 load; timeout rolls back with same-key retry. |
 | D24 / B4,B5 | Run the shared adapter kit and real Linux/macOS boundary tests on each host proposed for crew admission; try shell/symlink/rename/IPC escapes and orphan writes | Versioned report supports only proven capabilities; denied writes leave sentinel hashes unchanged; proxy fences calls; process/scratch cleanup proven. Missing sandbox support refuses admission. Fake tests never invoke real herdr. |
 | D25 / B7,B9,B10 | Advance weekly scheduler through restart and missing-usage cases; change a feature-mapped file, omit its feature, skip required host probe and break the daily canary | One auditable proposal per account/week, no activation without owner CAS; missing evidence yields no number. Required probes are attached by path/hash, skipped probe blocks acceptance, registry changes reverify; open regressions appear first in the common brief. |
+
+### D10: concrete top-up and account-repair checks
+
+Use a fresh fixture account/window with known USD microdollars, enough remaining
+allowance and reserve headroom, E=200000, B=50000, H=L=350000 and F=0. Other applicable
+windows must have the same independently checked coverage; do not omit prepaid cash
+or a subscription's second window. Inspect durable rows and adapter launch counts,
+not just UI text. B5's `test-admission.mjs`/`test-executor.mjs`, glm-5's
+`test-spend.mjs`/`test-accounts.mjs` and B6's `test-routes.mjs` own their respective
+checks; no new cross-seat file ownership is implied.
+
+1. Report estimated S=310000 (then replay it and replace with a billed receipt).
+   Exactly one stop episode/ask appears; state becomes stopping then paused after
+   stop proof. Hold remains >=350000; no call starts while fenced. Unknown/mixed
+   attribution substitutes its bound, freezes calls and cannot turn into zero or
+   double-count the billed replacement. One breached window stops the attempt even
+   if its other window has capacity.
+2. Submit the same valid approve payload as project writer, project approver,
+   project-only owner, producer and adapter: each returns 403 and changes no E/H,
+   hold, generation or outbox row. An independent human `*` owner with the matching
+   revisions/evidence approves total E'=400000: 202, H'=650000, L'=650000, reserved
+   delta=300000, lease revision+1 and generation+1, exactly one resume command.
+   S remains 310000. In a second fixture with F=100000 proven reflected, L changes
+   from 250000 to 550000, still delta=300000; neither observed spend nor the old hold
+   is reserved a second time. Resume acknowledges the new token only; old-generation
+   writes/calls stay rejected.
+3. Race two differently keyed approvals against the same ask: one commits, the
+   other returns 409. Exact same-key retry after lost ACK returns 200 replayed with
+   the original receipt and no second hold/resume; same key with changed E returns
+   409. Change spend evidence or binding revision before approval: 409 and no
+   mutation. Make any required window insufficient: 429, ALL E/H/holds unchanged,
+   still paused. At a reached daily limit, approval cannot bypass policy even for
+   the owner; restore coverage through the separate policy/refresh flow first.
+4. Reject via action=stop: 200 cancelled only after stop/effect/usage proof, otherwise
+   202 reconciling with retained liability. Advance past the 30m undecided deadline:
+   ask expired, no resume, no premature release; a late approve returns 410. Race
+   deadline against approval under the lock and assert exactly one final decision.
+   Restart before/after commit: audit/idempotency and one-generation resume survive.
+5. Repair an unmapped idle seat using fresh canonical collector evidence and the
+   human `*` owner: 200 applied, binding revision advances once, no budget created.
+   Writer/project-only owner/adapter repair returns 403. Stale revision or lease-set
+   hash returns 409; fabricated evidence returns 422; two account rows for the same
+   subject return 409 account_subject_conflict. Preserve the old binding/hold rows.
+6. Repair a seat with a live old-account lease: 202 reconciling, seat frozen, old
+   generation fenced and top-up ask superseded. Its outstanding charge/hold remains
+   on the original account; destination gains no duplicate allowance or running
+   attempt. Withhold stop/usage proof and advance 30m: repair expires and holds stay.
+   Reattempt with fresh owner evidence after proof; only then applied, old attempts
+   terminal/settled, unused old holds released, new binding revision recorded. A
+   new plan/dispatch acquires destination windows from their own measured budget;
+   old launch/approve payloads return 409 and cannot revive the source attempt.
+7. Inject evidence that prior charges may have been attributed to the wrong account:
+   hold both possible liabilities, do not refund either by rebinding. With definitive
+   provider/request evidence, append linked debit/correction entries once; only then
+   reconcile the false hold. Replay repair/usage events and verify conserved actual
+   spend and no duplicated cash/quota. Unprovable attribution stays blocked.
+8. Change target subject or policy while repair waits: conflicted, old binding stays,
+   seat remains frozen, no silent retarget. Lost repair response plus same-key retry
+   returns one repair; changed payload returns 409. Audit each actor/reason, prior/new
+   revision, charge disposition, timeout and stop proof. Missing audit is FAIL.
 
 Run first-wave conformance for the crew adapter with Codex orchestration and each
 crew CLI/host actually enabled. Require both fake protocol and real local boundary
@@ -1493,6 +1855,8 @@ Coverage map (a requirement has a build owner and a falsifiable drill):
 | Revision write boundaries/redaction ownership | §6.1/8; B4, glm-5 scrubber | D20,D24 |
 | Revision weekly limits/feature wiring | §7.1; B6/B7/B9/B10 | D25 |
 | Revision shared adapter kit | §6.2; B4 | D24 |
+| Revision 2 financial mutations | §5.5/5.6; B1/B5/B6/B10 | D10 numbered checks |
+| Revision 2 hashes and verifier storage | §2, §5 store tables; B0/B5/B6 | D1 projection equivalence/redaction; D21/D23 grant/job restart and uniqueness |
 
 The original Python retirement cut remains. The operator additionally deferred B11
 expansion to the Follow-up wave: its adapter/handoff conformance is not a first-wave
