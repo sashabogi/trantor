@@ -314,6 +314,7 @@ describe("the source control sidebar (#14044)", () => {
 
   // #14633: the untracked row's stage action is a visible, labeled chip — not the hover-only +.
   it("an untracked row shows a visible Stage action that moves it to Staged", async () => {
+    localStorage.setItem(MODE_KEY, "developer");
     untrackedPath = "made/new.ts";
     await mountScreen();
     await settle();

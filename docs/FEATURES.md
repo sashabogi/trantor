@@ -11,7 +11,8 @@ Rules for this file:
 - One row per feature. The `id` column is the probe's name in `lib/canary/probes.mjs`; a row whose
   id has no probe fails the canary, so the table and the code cannot drift apart.
 - A probe only reads: files, `git log`, `herdr agent list` / `herdr pane read`, the hub's public
-  `/health`, the npm registry, GitHub releases and the app's read socket. It never writes, sends,
+  `/health`, `trantor capacity --version 1 --json` (one signed GET of the planning view), the npm
+  registry, GitHub releases and the app's read socket. It never writes, sends,
   clicks, navigates, stages or commits.
 - A probe says `skip` when the thing it reads is not on this machine (no app running, no idle
   Claude pane, not macOS). A skip is never posted, and it neither opens nor closes an episode.
@@ -43,3 +44,5 @@ Rules for this file:
 | `workspace-layouts` | The Workspace layouts render | the running app's read socket returns the main window's text, non-empty and without an error screen | #14618 | `desktop/src/v2/shell/`, `desktop/src/v2/screens/Workspace/` | `workspace-layouts` | mac | yes |
 | `file-actions-no-commit` | File actions in the operator's own checkout don't commit | each known project's main checkout HEAD reflog for the last 7 days has no `create … in the app` / `delete … in the app` / `rename … in the app` commit | #14639 | `desktop/src-tauri/src/file_ops.rs` | `file-actions-no-commit` | mac | yes |
 | `launchers` | Every com.trantor.* launcher's program path exists | each `~/Library/LaunchAgents/com.trantor.*.plist`'s pinned paths exist and none is a versioned Homebrew Cellar path | #14646 | `lib/launchd.mjs`, `lib/launch-node.mjs` | `launchers` | mac | yes |
+| `dispatcher-runbook` | The dispatcher runbook names only commands and routes this tree serves (runbook: `docs/RUNBOOK-dispatcher.md`; drill: D15 in `test/dispatcher/test-rollout.mjs`) | every `trantor <cmd>` in `docs/RUNBOOK-dispatcher.md` is a subcommand in `bin/cli.mjs`, every `/dispatcher/…` route it names is in `hub/routes/dispatcher-operations.mjs` or `hub/routes/dispatcher.mjs`, and every `bin/*.mjs` it names exists; skips where the runbook is not shipped | #14682 | `docs/RUNBOOK-dispatcher.md`, `bin/cli.mjs`, `hub/routes/dispatcher-operations.mjs`, `hub/routes/dispatcher.mjs` | `dispatcher-runbook` | any | yes |
+| `dispatcher-fail-closed` | The planner's capacity view fails closed (runbook: `docs/RUNBOOK-dispatcher.md` "What failing closed looks like"; drill: D16 in `test/dispatcher/test-feature-wiring.mjs`) | `trantor capacity --version 1 --json` answers a planning view with a snapshot id and policy version, or a hub refusal with its code, or local-only with a named cause and no dispatch token | #14678 | `bin/capacity.mjs`, `lib/dispatcher/preflight.mjs`, `lib/dispatcher/snapshot.mjs` | `dispatcher-fail-closed` | any | yes |
