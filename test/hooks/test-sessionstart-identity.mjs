@@ -4,8 +4,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { cacheGitPolicy, gitPolicy, installGitGuard } from "../../lib/git-guard.mjs";
+
+const hookPath = fileURLToPath(new URL("../../hooks/sessionstart.mjs", import.meta.url));
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "session-identity-"));
@@ -16,7 +19,7 @@ function fixture() {
   const env = drillEnv({ RELAY_URL: "http://127.0.0.1:1", TRANTOR_AGENT_IDENTITY: "",
     CLAUDE_ENV_FILE: envFile, TRANTOR_NO_UPDATE_CHECK: "1", TRANTOR_NO_BALANCE_CHECK: "1",
     GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
-  const hook = (overrides = {}, cwd = repo) => spawnSync(process.execPath, ["hooks/sessionstart.mjs"], {
+  const hook = (overrides = {}, cwd = repo) => spawnSync(process.execPath, [hookPath], {
     input: JSON.stringify({ source: "startup", session_id: "conversation-id", cwd }),
     env: { ...env, ...overrides }, encoding: "utf8", timeout: 20000,
   });
