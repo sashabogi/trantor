@@ -674,8 +674,8 @@ async function balanceRows() {
 // ---- activity truth (#5965): the RUNNER is the source for this seat ----------------
 // The runner reports `working · <trigger>` at start and `idle` on a clean landing, bounded to 5s.
 // #7749: the live phase + its start ride the same call, so /peers answers what the seat does NOW.
-// The detached watchdog repeats the working payload once a minute: runTurn blocks this event loop.
-const PRESENCE_MS = Math.max(100, Number(process.env.RUNNER_PRESENCE_MS) || 60_000);
+// The detached watchdog repeats the working payload every 30s: runTurn blocks this event loop.
+const PRESENCE_MS = Math.max(100, Number(process.env.RUNNER_PRESENCE_MS) || 30_000);
 async function registerStatus(status, extra = {}) {
   if (extra.phase === "working") {
     lastTurnStartedAt = Number(extra.phaseSince) || Date.now();
