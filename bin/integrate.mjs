@@ -20,8 +20,9 @@ const a = resolveAutonomy(project);
 const hub = resolveHub(project);
 const identity = ownerIdentity();
 const role = checkoutRole(repo);
+const requiresLandingPolicy = role !== "seat" && role !== "integration";
 const policy = await readGitPolicy({ hub, identity, project });
-if (role === "operator") {
+if (requiresLandingPolicy) {
   if (!dry) { installGitGuard(repo, project); cacheGitPolicy(repo, project, policy); }
   for (const action of ["land", "integrate"]) {
     if (policy.effective[action] !== "click") continue;
@@ -62,7 +63,7 @@ for (const w of seats) {
   if (!ahead) continue;
   const tip = git(w.dir, ["rev-parse", branch]);
   let review = { reviewed: false, merge: true };
-  if (role === "operator") {
+  if (requiresLandingPolicy) {
     const required = policy.effective.land === "review" || policy.effective.integrate === "review";
     if (required && !dry) await publishSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip });
     review = await checkSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip, publish: !dry });
@@ -76,7 +77,7 @@ for (const w of seats) {
   if (review.reviewed) console.log(`  ${D}${w.agent}: ${review.reason}${R}`);
   if (dry) { console.log(`  ${D}[dry] would merge ${branch} (${ahead} commit(s))${R}`); merged.push(branch); continue; }
   const current = await readGitPolicy({ hub, identity, project });
-  if (role === "operator") cacheGitPolicy(repo, project, current);
+  if (requiresLandingPolicy) cacheGitPolicy(repo, project, current);
   const m = mergeSeat(repo, tip, { policy: current, review, action: "integrate" });
   if (m.refused) {
     console.log(`  ${Y}${branch}: ${m.detail}${R}`);
