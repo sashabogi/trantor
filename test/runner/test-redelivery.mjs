@@ -4,11 +4,11 @@
 // consumed only by a turn that exits 0, it survives a runner restart on disk, and it retries on
 // its own backoff. Hermetic: mock hub + a fake CLI that fails on command, driving the REAL runner.
 import http from "node:http";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -78,7 +78,7 @@ exit 0
     RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
     CREW_KICKOFF: "say hi and end your turn" };
   if (!noBackoffOverride) runnerEnv.TRANTOR_RETRY_MS = "1200";
-  const runner = spawn("node", ["bin/crew-runner.mjs", "codex", work], {
+  const runner = spawnRunner(["bin/crew-runner.mjs", "codex", work], {
     cwd: process.cwd(), stdio: "ignore",
     env: runnerEnv,
   });
@@ -87,7 +87,7 @@ exit 0
   const probe = setInterval(() => { if (existsSync(PENDF)) sawPendingOnDisk = true; }, 120);
   await sleep(waitMs);
   clearInterval(probe);
-  runner.kill("SIGKILL"); await sleep(150);
+  killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")),
     sends: [...sends], sawPendingOnDisk, pendingLeft: existsSync(PENDF), PENDF };

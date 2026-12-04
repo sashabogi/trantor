@@ -65,3 +65,74 @@ test("GET /telemetry/attempts flattens only card attempts and preserves the real
   assert.equal(response.attempts[0].commit, commit);
   assert.equal(response.attempts[0].infraFailure, false);
 });
+
+// #14672 (B2): v2 rows (§5.2) — v1 fields plus top-level execution links, same dedupe id; the
+// default legacy projection is unchanged, `?version=2` exposes executor attempts with explicit
+// pending/legacy status, and only a re-adjudicated independent acceptance counts.
+const acceptance = (over = {}) => ({
+  id: "acc-hub-1", verifier: "mac:telemetry", cardRevision: 3, attemptId: "exec-1",
+  artifactHash: "sha256:artifact-1", testedSha: null, drill: "D9", result: "pass",
+  evidenceRef: "evidence://drills/hub", atMs: now - 1000, ...over,
+});
+
+test("v2 turn rows ship their execution links; forged links drop the row, never downgrade (§5.2)", async () => {
+  const linked = { ...row(), v: 2, executionAttemptId: "exec-1", executionGeneration: 1, executionSegmentId: null };
+  const ok = await route({ method: "POST", path: "/telemetry/turns", body: { rows: [linked] } });
+  assert.equal(ok.stored, 1);
+  assert.equal(ok.dropped, 0);
+  assert.equal(ok.posted[0].v, 2);
+  assert.equal(ok.posted[0].executionAttemptId, "exec-1");
+  assert.equal(ok.posted[0].executionGeneration, 1);
+  assert.equal(ok.posted[0].id, row().id);   // the same turn-row dedupe id
+
+  const forged = { ...row(), v: 2, executionAttemptId: "exec-9" };   // no generation: unbound
+  const rejected = await route({ method: "POST", path: "/telemetry/turns", body: { rows: [forged] } });
+  assert.equal(rejected.stored, 0);
+  assert.equal(rejected.dropped, 1);
+
+  const stray = { ...row(), executionAttemptId: "exec-1", executionGeneration: 1 };
+  const v1 = await route({ method: "POST", path: "/telemetry/turns", body: { rows: [stray] } });
+  assert.equal(v1.stored, 1);
+  assert.equal("executionAttemptId" in v1.posted[0], false);   // v1 never carries execution links
+});
+
+test("attempt rows may carry verification evidence; malformed evidence drops the row", async () => {
+  const withAcceptance = row(attempt({ acceptance: acceptance(), producerIdentityIds: ["principal-producer"], cardRevision: 3 }));
+  const ok = await route({ method: "POST", path: "/telemetry/turns", body: { rows: [withAcceptance] } });
+  assert.equal(ok.stored, 1);
+  assert.equal(ok.posted[0].attempt.acceptance.verifier, "mac:telemetry");
+  assert.deepEqual(ok.posted[0].attempt.producerIdentityIds, ["principal-producer"]);
+
+  const malformed = row(attempt({ acceptance: { id: "x" } }));
+  const rejected = await route({ method: "POST", path: "/telemetry/turns", body: { rows: [malformed] } });
+  assert.equal(rejected.stored, 0);
+  assert.equal(rejected.dropped, 1);
+});
+
+test("GET /telemetry/attempts?version=2 shows explicit pending/legacy status and only verified acceptance", async () => {
+  // Report artifacts carry no commit sha: the acceptance binds by content hash instead (D9).
+  const managedRow = { ...row(attempt({ producerIdentityIds: ["principal-producer"], cardRevision: 3, commit: "" })),
+    v: 2, executionAttemptId: "exec-1", executionGeneration: 1, executionSegmentId: null };
+  const acceptedRow = { ...row(attempt({ acceptance: acceptance(), producerIdentityIds: ["principal-producer"], cardRevision: 3, commit: "" })),
+    id: "3".padStart(32, "0"), v: 2, executionAttemptId: "exec-1", executionGeneration: 1 };
+  const forgedRow = { ...row(attempt({ acceptance: acceptance({ verifier: "seat-a:telemetry", attemptId: "exec-2" }), producerIdentityIds: ["principal-producer"], cardRevision: 3, commit: "" })),
+    id: "4".padStart(32, "0"), v: 2, executionAttemptId: "exec-2", executionGeneration: 1 };
+  const legacy = row();
+  const response = await route({ method: "GET", path: "/telemetry/attempts?version=2&project=telemetry&limit=10",
+    stored: [managedRow, acceptedRow, forgedRow, legacy] });
+  assert.equal(response.code, 200);
+  assert.equal(response.attempts.length, 4);
+  const managed = response.attempts.find(a => a.id === "exec-1" && a.verification.acceptance === null);
+  assert.equal(managed.provenance, "managed");
+  assert.equal(managed.verification.status, "pending");
+  assert.equal(managed.producerIdentityIds[0], "principal-producer");
+  const accepted = response.attempts.find(a => a.verification.status === "accepted");
+  assert.equal(accepted.id, "exec-1");
+  assert.equal(accepted.verification.acceptance.verifier, "mac:telemetry");
+  const forged = response.attempts.find(a => a.id === "exec-2");
+  assert.equal(forged.verification.status, "pending");
+  assert.equal(forged.verification.rejected[0].reason, "acceptance_producer_forged");
+  const legacyAttempt = response.attempts.find(a => a.provenance === "legacy");
+  assert.equal(legacyAttempt.verification.status, "legacy");
+  assert.equal(legacyAttempt.id, "codex-8:trantor:1000:1");
+});

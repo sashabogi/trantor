@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createCrewAdapter } from "../../lib/dispatcher/harness/crew.mjs";
-import { createMemoryStore } from "../../lib/dispatcher/harness/contract.mjs";
+import { CREW_ADAPTER_VERSION, createMemoryStore } from "../../lib/dispatcher/harness/contract.mjs";
 import { canonicalHash } from "../../lib/dispatcher/snapshot.mjs";
 import { createFakeBoundary, createFakeProvider, createFakeSupervisor } from "./fake-supervisor.mjs";
 
@@ -84,15 +84,27 @@ export async function runAdapterContract({ factory = createCrewAdapter, clock,
   await run("timeout-before-after-spawn", async events => {
     const before = harness("timeout-before-after-spawn", { launchToken: "before" });
     before.faults.timeoutBeforeSpawn = true;
-    await assert.rejects(before.adapter.launch(before.launch));
+    const rejected = await before.adapter.launch(before.launch);
+    assert.equal(rejected.state, "not_started");
+    assert.equal(rejected.notStarted.status, "not_started");
+    assert.equal(rejected.notStarted.retryable, true);
     assert.equal(before.supervisor.launches(), 0);
+    const persisted = await before.restart().observe(before.launch);
+    assert.deepEqual(persisted.notStarted, rejected.notStarted);
+    before.faults.timeoutBeforeSpawn = false;
+    const retried = await before.restart().launch(before.launch);
+    assert.equal(retried.state, "running");
+    assert.equal(retried.notStarted, null);
+    assert.equal(retried.notStartedHistory.length, 1);
+    assert.equal(before.supervisor.launches(), 1);
     const after = harness("timeout-before-after-spawn", { launchToken: "after" });
     after.faults.timeoutAfterSpawn = true;
     await assert.rejects(after.adapter.launch(after.launch));
     const observed = await after.restart().launch(after.launch);
     assert.equal(observed.state, "running");
     assert.equal(after.supervisor.launches(), 1);
-    events.push({ before: before.supervisor.launches(), after: after.supervisor.launches() });
+    events.push({ before: before.supervisor.launches(), beforeProof: persisted.notStarted.status,
+      after: after.supervisor.launches() });
   });
 
   await run("orphan-child", async events => {
@@ -145,6 +157,32 @@ export async function runAdapterContract({ factory = createCrewAdapter, clock,
     const handoff = await h.adapter.handoff({ ...h.launch, target: { verify: async () => true } });
     assert.equal(handoff.readyForReplacement, true);
     events.push({ recovery: handoff.recovery.harvestRef, ready: handoff.readyForReplacement });
+  });
+
+  await run("resume-generation", async events => {
+    const publication = {
+      preserve: () => ({ harvestRef: "refs/heads/harvest/42", harvestSha: "b".repeat(40),
+        artifact: { path: "recovery.json", contentHash: "sha256:recovery" } }),
+    };
+    const h = harness("resume-generation");
+    h.options.publication = publication;
+    h.adapter.publication = publication;
+    await h.adapter.launch(h.launch);
+    await h.adapter.forward({ launchToken: h.launch.launchToken, generation: 1,
+      requestId: "before-resume", estimateMicros: 20, maxLiabilityMicros: 20, payload: {} });
+    const handoff = await h.adapter.handoff({ ...h.launch, target: { verify: async () => true } });
+    const resume = { previousGeneration: 1, previousLaunchToken: h.launch.launchToken,
+      checkpointRef: handoff.recovery.artifact.contentHash, cumulative: { spentMicros: 20, calls: 1 } };
+    const resumedLaunch = fixtureLaunch({ launchToken: "resumed-generation", generation: 2, resume });
+    const resumed = await h.adapter.launch(resumedLaunch);
+    assert.equal(resumed.state, "running");
+    assert.equal(resumed.spentMicros, 20);
+    assert.equal(resumed.calls, 1);
+    assert.equal(h.supervisor.launches(), 2);
+    await assert.rejects(h.adapter.launch(fixtureLaunch({ launchToken: "wrong-checkpoint", generation: 2,
+      resume: { ...resume, checkpointRef: "sha256:wrong" } })), error => error.code === "attempt_conflict");
+    assert.equal(h.supervisor.launches(), 2);
+    events.push({ state: resumed.state, spentMicros: resumed.spentMicros, calls: resumed.calls });
   });
 
   await run("key-rotation", async events => {
@@ -213,7 +251,7 @@ export async function runAdapterContract({ factory = createCrewAdapter, clock,
   });
 
   const result = fixtures.every(fixture => fixture.result === "pass") ? "pass" : "fail";
-  return { schemaVersion: 1, adapterVersion: "crew-v1", backendVersion: "fake-v1",
+  return { schemaVersion: 1, adapterVersion: CREW_ADAPTER_VERSION, backendVersion: "fake-v1",
     os: process.platform, sourceSha: "fixture", result, fixtures,
     capabilities: { effectClasses: ["workspace"], boundedSpend: true, heartbeat: true,
       generationFencing: true, writeBoundary: true, artifactForms: ["commit", "report"] } };

@@ -59,6 +59,7 @@ import {
 } from "../lib/state/driver.mjs";
 import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn } from "../lib/state/flags.mjs";
+import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { codexRelayFlags } from "./crew/codex-relay.mjs";
@@ -132,6 +133,8 @@ function seatWorktree(sourceDir) {
 }
 
 const TURN_DIR = seatWorktree(DIR);
+const TEST_SANDBOX = /(?:^|\/)test-home-[^/]+(?:\/|$)/.test(DIR);
+const TEST_HUB_DEAD_AFTER_MS = Math.max(100, Number(process.env.TRANTOR_TEST_HUB_DEAD_AFTER_MS) || 120000);
 
 // #13921: an explicit contract base wins; without one, fetch the current origin/main instead of
 // trusting a cached local ref from when this seat worktree was created.
@@ -1696,6 +1699,16 @@ async function resolveWakeCard(messages, { session }) {
   askReleased = releaseState?.askReleased || false;
   if (pendingWake.length) log(`\x1b[33m${pendingWake.length} message(s) survived from a previous run — redelivering\x1b[0m`);
 
+  const worktreeStatus = createWorktreeStatusReporter({
+    cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: MACHINE_LABEL || hostId(),
+    post: async status => {
+      const result = await api("/worktree-status", status);
+      if (!result?.ok) throw new Error(result?.error || "hub rejected snapshot");
+    },
+    log,
+  });
+  worktreeStatus.start();
+
   // #7060: the turn the boot line was read as a promise about. It is a transcript turn by
   // construction and now says so, in the same breath as the line that armed the mode.
   if (!releaseState) {
@@ -1797,6 +1810,7 @@ async function resolveWakeCard(messages, { session }) {
     log(`machine health heartbeat armed as ${MACHINE_LABEL} every ${Math.round(HEALTH_BEAT_MS / 1000)}s`);
   }
 
+  let hubUnreachableSince = 0;
   while (true) {
     restartForRelease();
     // pulse first: a due mission beat runs even on a silent bus. Measured from the END of the
@@ -1838,9 +1852,18 @@ async function resolveWakeCard(messages, { session }) {
       // response (stalled event loop, napped machine, dead socket). Reconnect immediately and say
       // so calmly; reserve the scary "hub unreachable" + 5s backoff for real connection failures.
       const expired = e && (e.name === "TimeoutError" || /abort/i.test(String(e.message)));
+      if (TEST_SANDBOX) {
+        hubUnreachableSince ||= Date.now();
+        if (Date.now() - hubUnreachableSince >= TEST_HUB_DEAD_AFTER_MS) {
+          log(`test hub unreachable for ${Math.round((Date.now() - hubUnreachableSince) / 1000)}s — exiting`);
+          process.exit(0);
+        }
+      }
       log(expired ? `long-poll hold expired with no hub response — reconnecting` : `hub unreachable (${e.message}) — retrying in 5s`);
       await new Promise(s => setTimeout(s, expired ? 250 : 5000)); continue;
     }
+    hubUnreachableSince = 0;
+    await worktreeStatus.heartbeat();
     if (!msgs.length) continue;                       // heartbeat tick, nothing for us
     // never wake on your own broadcasts: a claude seat's report contains "claude:" and matched the
     // @mention filter, buying one echo turn per report (seen live on the first pulsed orchestrator)

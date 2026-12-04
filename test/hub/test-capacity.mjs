@@ -140,6 +140,22 @@ try {
     "a machine presence knows but no runner beats lists with nulls");
   ok(macbook?.seats === 1, "the macbook's seat still counts");
 
+  // ---- #14702: the operator's Mac, whose clients carry no machine label ---------------------
+  // The grammar rejects "MacBook-Pro-M1", so its sessions register with no machine; the hub still
+  // knows the host from its balances snapshot and the "host:project" session id.
+  ok((await request(base, seatA, "/register", { session: "MacBook-Pro-M1:projA", status: "orchestrating", project, kind: "orch" })).status === 200,
+    "the Mac's orchestrator session registers with no machine label");
+  ok((await request(base, owner, "/balances", { machine: "MacBook-Pro-M1", ts: now, by: seatA.name, balances: [] })).status === 200,
+    "the Mac's balances snapshot posts under its host name");
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  machines = capacity.body.machines || [];
+  const macHost = machines.find((m) => m.machine === "MacBook-Pro-M1");
+  ok(machines.length === 3, "the Mac lists beside netcup and macbook — no balances-only host row", JSON.stringify(machines.map((m) => m.machine)));
+  ok(macHost?.heartbeat === false && macHost?.cpuPct == null && macHost?.ageMs == null && macHost?.stale === true,
+    "the Mac row carries null health with no beat");
+  ok(macHost?.seats === 1 && macHost?.seatsOnline === 1 && (macHost?.presenceAgeMs ?? -1) >= 0,
+    "the Mac's unlabeled session counts via its host prefix");
+
   let seats = capacity.body.seats || [];
   const seatRow = seats.find(s => s.session === seatA.name);
   ok(seatRow && !seats.some(s => s.session === seatB.name), "the reader sees seatA and no projB seat", JSON.stringify(seats));
@@ -157,7 +173,8 @@ try {
   // ---- the owner sees everything ------------------------------------------------------------
   capacity = await request(base, owner, "/capacity", undefined, "GET");
   seats = capacity.body.seats || [];
-  ok(seats.length === 3 && seats.some((s) => s.session === seatB.name), "the owner sees both projects' seats and the human sender");
+  ok(seats.length === 4 && seats.some((s) => s.session === seatB.name) && seats.some((s) => s.session === "MacBook-Pro-M1:projA"),
+    "the owner sees both projects' seats, the human sender and the Mac's unlabeled session");
   const bySeat24 = capacity.body.burn?.windows?.["24h"]?.bySeat || [];
   ok(bySeat24.length === 2 && bySeat24.some((s) => s.persona === "kimi-9"), "the owner's per-seat burn spans projects");
 
