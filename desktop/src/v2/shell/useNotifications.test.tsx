@@ -3,8 +3,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { HubEvent, Peer } from "../../shared/api/client";
+import type { HubEvent, PacingReport, Peer } from "../../shared/api/client";
 import { useNotifications } from "./useNotifications";
+import { hubPacingSource } from "../dispatcher/alerts";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -65,5 +66,24 @@ describe("useNotifications", () => {
     await settle();
     expect(emit).toBeNull();
     act(() => root.unmount());
+  });
+
+  it("reads the active project's pacing once through the hub client when the app is focused, and not when it is not", async () => {
+    const reads: string[] = [];
+    const pacingClient = { dispatcherPacing: async (project: string): Promise<PacingReport> => { reads.push(project); return { asOfMs: 0, accounts: [] }; } };
+    const source = hubPacingSource(pacingClient, "trantor");
+    function Focused() { useNotifications(client, "sasha@mac", source); return null; }
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    act(() => root.render(<Focused />));
+    await settle();
+    expect(reads).toEqual([]);
+    act(() => root.unmount());
+    vi.spyOn(document, "hasFocus").mockImplementation(() => true);
+    const again = createRoot(document.createElement("div"));
+    act(() => again.render(<Focused />));
+    await settle();
+    expect(reads).toEqual(["trantor"]);
+    act(() => again.unmount());
   });
 });
