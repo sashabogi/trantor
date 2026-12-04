@@ -5,6 +5,11 @@ import { dirname, join } from "node:path";
 import { createPersistHealth } from "../lib/persist-health.mjs";
 import { DEFAULT_ORG } from "../lib/store-contract.mjs";
 import { createDispatcherOperations } from "../lib/dispatcher/operations.mjs";
+import { machineHealthRows } from "../lib/capacity-machines.mjs";
+import { seatsView } from "../lib/capacity.mjs";
+import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
+import { readConfig } from "../lib/project.mjs";
+import { loadWorld } from "../bin/advise.mjs";
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
@@ -437,7 +442,31 @@ setInterval(persist, persistTickMs).unref?.();
   let dispatcher = null;
   if (durableStore) {
     const migrated = (await durableStore.pool.query("SELECT to_regclass('dispatcher_integration_migrations') AS name")).rows[0]?.name;
-    if (migrated) dispatcher = createDispatcherOperations({ durableStore, orgId: ORG_ID, source: HUB_SRC });
+    if (migrated) {
+      let discovery = null;
+      let discoveryAt = 0;
+      const evidenceSources = {
+        balances: () => Object.keys(state.balancesByMachine).length
+          ? Object.entries(state.balancesByMachine).map(([machine, snapshot]) => ({ ...snapshot, machine }))
+          : [state.balances],
+        machines: () => machineHealthRows(Date.now()),
+        seats: () => {
+          const nowMs = Date.now();
+          return seatsView({ peers: state.peers, messages: state.messages, nowMs,
+            onlineMs: Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000),
+            lastRows: turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 }) });
+        },
+        discovery: () => {
+          if (!discovery || Date.now() - discoveryAt >= CACHE_TTL_MS) {
+            discoveryAt = Date.now();
+            discovery = discoverModels(loadWorld().roster).catch(error => { discovery = null; throw error; });
+          }
+          return discovery;
+        },
+      };
+      dispatcher = createDispatcherOperations({ durableStore, orgId: ORG_ID, source: HUB_SRC, evidenceSources,
+        dispatcherBridgeGrant: process.env.RELAY_DISPATCHER_BRIDGE_GRANT || readConfig().dispatcherBridgeGrant || null });
+    }
   }
   return {
     dispatcher,
