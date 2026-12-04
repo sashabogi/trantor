@@ -25,8 +25,6 @@ const ORCHESTRATOR: ModeConfig = {
   ownCheckoutMutations: false,
 };
 
-const MIXED: ModeConfig = { ...ORCHESTRATOR, unavailable: "Mixed mode comes next: it needs keep or undo per change and approval rules on the hub" };
-
 // #14619: Developer rearranges the Workspace into the IDE layout instead of landing on a Code lens.
 const DEVELOPER: ModeConfig = {
   landing: "workspace",
@@ -34,6 +32,10 @@ const DEVELOPER: ModeConfig = {
   railKey: "trantor.v2.rail.expanded.developer",
   ownCheckoutMutations: true,
 };
+
+// #14621: Mixed is the Developer layout with the selected seat's changes up for per-hunk review.
+// Reviewing is not editing, so it keeps Orchestrator's hands off the operator's own checkout.
+const MIXED: ModeConfig = { ...DEVELOPER, railKey: "trantor.v2.rail.expanded.mixed", ownCheckoutMutations: false };
 
 export const MODE_CONFIG = { orchestrator: ORCHESTRATOR, mixed: MIXED, developer: DEVELOPER } satisfies Record<Mode, ModeConfig>;
 
@@ -44,7 +46,8 @@ const listeners = new Set<() => void>();
 /** The stored mode. A mode that cannot be picked reads as Orchestrator. */
 export function readMode(): Mode {
   try {
-    return localStorage.getItem(MODE_KEY) === "developer" ? "developer" : "orchestrator";
+    const stored = localStorage.getItem(MODE_KEY);
+    return stored === "developer" || stored === "mixed" ? stored : "orchestrator";
   } catch { return sessionMode; }
 }
 
@@ -66,9 +69,9 @@ export function useShellMode(): Mode {
   return useSyncExternalStore(subscribe, readMode);
 }
 
-/** #14618: the layout whose column sizes a mode uses; Mixed would share Orchestrator's regions. */
+/** #14618: the layout whose column sizes a mode uses; Mixed shares Developer's regions (#14621). */
 export type LayoutName = "orchestrator" | "developer";
-export const layoutOf = (m: Mode): LayoutName => (m === "developer" ? "developer" : "orchestrator");
+export const layoutOf = (m: Mode): LayoutName => (m === "orchestrator" ? "orchestrator" : "developer");
 
 /** The lens a project opens on right now, for click handlers outside the shell. */
 export const landingLens = (): LensScreen => MODE_CONFIG[readMode()].landing;

@@ -105,10 +105,12 @@ describe("ShellV2", () => {
     expect(tabs()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
     expect(host.querySelector("main h1")).toBeNull();
     expect(mode("Developer")?.getAttribute("aria-pressed")).toBe("true");
+    // #14621: Mixed is the Developer layout with the selected seat's changes up for review.
     await act(async () => { mode("Mixed")?.click(); });
-    expect(mode("Mixed")?.getAttribute("aria-disabled")).toBe("true");
-    expect(mode("Mixed")?.getAttribute("title")).toContain("Mixed mode comes next");
-    expect(mode("Developer")?.getAttribute("aria-pressed")).toBe("true");
+    expect(mode("Mixed")?.getAttribute("aria-disabled")).toBeNull();
+    expect(mode("Mixed")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-layout="developer"]')).not.toBeNull();
+    expect(tabs()).toEqual(["Workspace", "Graph", "Board", "Feed", "Bus"]);
     await act(async () => { mode("Orchestrator")?.click(); });
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
     expect(host.querySelector('[data-layout="orchestrator"]')).not.toBeNull();

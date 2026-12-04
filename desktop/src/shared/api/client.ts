@@ -165,6 +165,22 @@ export type ProjectPhase = { key: string; goal: string; crew: PhaseCard[]; orche
 export type ProjectPhases = { brief: string; phases: ProjectPhase[] };
 
 /** POST /invite's answer: the token plus the scopes the hub actually stored (it may fold a role it does not know down to read). */
+export type ReviewAction = "approve" | "reject" | "ask";
+export type ReviewHunk = {
+  id: string; path: string;
+  /** Added, removed and context lines only: no @@ header, so no line numbers. */
+  body: string;
+  decision: { action: ReviewAction; by: string; at: number; note?: string; question?: string } | null;
+};
+export type SeatReview = {
+  project: string; seat: string; tip: string; base: string; hunks: ReviewHunk[];
+  pendingCount: number; approvedTip: string | null; reapprove: boolean;
+};
+export type ReviewDecisionInput = {
+  project: string; seat: string; tip: string; id: string; decision: ReviewAction;
+  card?: number; note?: string; question?: string;
+};
+
 export type PairInviteResponse = {
   ok: boolean;
   token: string;
@@ -363,6 +379,20 @@ export class HubClient {
   private async me(): Promise<string> {
     if (!this.meCache) this.meCache = await invoke<string>("identity_name", { base: this.baseUrl });
     return this.meCache;
+  }
+
+  /** #14621 per-hunk review (docs/CONTRACT-review.md). Null when no snapshot has been published. */
+  async review(project: string, seat: string): Promise<SeatReview | null> {
+    try {
+      return await this.request<SeatReview>("GET", `/review?${new URLSearchParams({ project, seat })}`);
+    } catch (e) {
+      if (e instanceof Error && / → 404/.test(e.message)) return null;
+      throw e;
+    }
+  }
+  /** One decision at the review's tip. Reject needs `note`, Ask needs `question`, both need `card`. */
+  reviewDecision(input: ReviewDecisionInput) {
+    return this.request<SeatReview, ReviewDecisionInput>("POST", "/review/decision", input);
   }
 
   /**

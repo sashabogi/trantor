@@ -118,9 +118,9 @@ describe("the title row", () => {
     expect(menu.textContent).toContain("Orchestrator");
     act(() => { menu.click(); });
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Mode"] [role="menuitem"]')];
-    expect(items.map(i => i.textContent)).toEqual(["Orchestrator", "Developer"]);
-    expect(document.querySelector('[role="menu"][aria-label="Mode"] [aria-disabled="true"]')?.textContent).toContain("Mixed mode comes next");
-    act(() => { items[1].click(); });
+    expect(items.map(i => i.textContent)).toEqual(["Orchestrator", "Mixed", "Developer"]);
+    expect(document.querySelector('[role="menu"][aria-label="Mode"] [aria-disabled="true"]')).toBeNull();
+    act(() => { items[2].click(); });
     expect(onMode).toHaveBeenCalledWith("developer");
     // search keeps its full launcher until the next fold
     expect(row().querySelector('button[aria-label="Search"]')?.textContent).toContain("Search alpha");
