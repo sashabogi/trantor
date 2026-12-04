@@ -57,6 +57,7 @@ mod succession;
 mod drafts;
 mod git_panel;
 mod ci_status;
+mod git_pr;
 mod git_scope;
 mod git_checkout;
 mod git_branch;
@@ -92,6 +93,8 @@ use succession::*;
 use drafts::*;
 #[allow(unused_imports)]
 use git_panel::*;
+#[allow(unused_imports)]
+use git_pr::*;
 #[allow(unused_imports)]
 use git_scope::*;
 #[allow(unused_imports)]
