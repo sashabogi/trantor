@@ -31,6 +31,15 @@ export function balancesPlist({ bus, home = homedir(), script = SELF, path = pro
 `;
 }
 
+// #14753: an empty project signs as "<host>:" and the shared hub answers 401, so up refuses it.
+export function installContext(argv = [], context = sessionContext(), env = process.env) {
+  const at = argv.indexOf("--project");
+  const project = at >= 0 ? String(argv[at + 1] || "") : context.project;
+  if (!project || project.startsWith("-")) throw new Error("balances collector needs a project identity: run `up` from a project checkout or pass --project <name>");
+  const session = at >= 0 && !env.RELAY_SESSION ? `${context.session.split(":")[0]}:${project}` : context.session;
+  return { session, project };
+}
+
 function errorDetail(result) {
   const detail = String(result.error?.message || result.stderr || result.stdout || `balances exited with status ${result.status ?? "unknown"}`).trim();
   return detail.slice(0, 1000);
@@ -79,9 +88,10 @@ async function main() {
     process.exitCode = runBalancesOnce({ bus });
   } else if (cmd === "up") {
     if (process.platform !== "darwin") throw new Error("balances collector requires launchd");
+    const context = installContext(process.argv.slice(3));
     mkdirSync(bus, { recursive: true });
     mkdirSync(dirname(plist), { recursive: true });
-    writeFileSync(plist, balancesPlist({ bus }), { mode: 0o600 });
+    writeFileSync(plist, balancesPlist({ bus, context }), { mode: 0o600 });
     const reloaded = reloadLaunchAgent({ label: BALANCES_LABEL, plist, domain: `gui/${process.getuid?.() ?? 0}` });
     if (!reloaded.ok) throw new Error(reloaded.error);
     console.log(`${BALANCES_LABEL} installed${reloaded.pid ? ` (pid ${reloaded.pid})` : ""}; collecting every 4 minutes`);
@@ -93,7 +103,7 @@ async function main() {
   } else if (cmd === "status") {
     console.log(existsSync(plist) ? launchctl(["print", service]) : `${BALANCES_LABEL} not installed`);
   } else {
-    throw new Error("usage: node bin/balances-agent.mjs up|down|status|run");
+    throw new Error("usage: node bin/balances-agent.mjs up [--project <name>]|down|status|run");
   }
 }
 

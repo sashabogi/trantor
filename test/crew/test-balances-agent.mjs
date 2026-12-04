@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { balancesPlist, runBalancesOnce } from "../../bin/balances-agent.mjs";
+import { balancesPlist, installContext, runBalancesOnce } from "../../bin/balances-agent.mjs";
 import { plistPinnedPaths, plistProgramArguments } from "../../lib/launch-node.mjs";
 import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
 
@@ -208,4 +208,14 @@ if (cmd === 'print') console.log(process.argv[3]);
   assert.throws(() => invoke(["up"], { BALANCES_TEST_DUTY_EXIT: "7" }), error => error.status === 7);
   assert.equal(calls(log).length, before + 1);
   assert.equal(existsSync(balancesPlistPath), false);
+});
+
+test("up refuses an empty project and --project names the signing session", () => {
+  const empty = { session: "MacBook-Pro-M1:", project: "" };
+  assert.throws(() => installContext([], empty, {}), /run `up` from a project checkout or pass --project <name>/);
+  assert.throws(() => installContext(["--project"], empty, {}), /pass --project <name>/);
+  assert.deepEqual(installContext(["--project", "trantor"], empty, {}), { session: "MacBook-Pro-M1:trantor", project: "trantor" });
+  assert.deepEqual(installContext([], { session: "MacBook-Pro-M1:trantor", project: "trantor" }, {}), { session: "MacBook-Pro-M1:trantor", project: "trantor" });
+  assert.deepEqual(installContext(["--project", "trantor"], { session: "claude:trantor-duty", project: "trantor-duty" }, { RELAY_SESSION: "claude:trantor-duty" }),
+    { session: "claude:trantor-duty", project: "trantor" });
 });
