@@ -48,7 +48,7 @@ test("workspace launch refuses to run without a write boundary", async t => {
   const adapter = createCrewAdapter({ journalFile: join(work, "journal.json"), supervisor,
     provider: createFakeProvider() });
   const rejected = await adapter.launch(fixtureLaunch());
-  assert.equal(rejected.state, "launching");
+  assert.equal(rejected.state, "not_started");
   assert.equal(rejected.notStarted.status, "not_started");
   assert.equal(rejected.notStarted.code, "dispatch_unavailable");
   assert.equal(rejected.notStarted.retryable, false);
@@ -66,7 +66,7 @@ test("definite pre-spawn receipts survive restart and authorize one same-token r
   const first = createCrewAdapter({ journalFile: journal, supervisor, provider,
     boundary: createFakeBoundary(), clock: () => 1000 });
   const rejected = await first.launch(launch);
-  assert.equal(rejected.state, "launching");
+  assert.equal(rejected.state, "not_started");
   assert.equal(rejected.notStarted.status, "not_started");
   assert.equal(rejected.notStarted.launchToken, launch.launchToken);
   assert.equal(rejected.notStarted.requestHash, JSON.parse(readFileSync(journal, "utf8"))[launch.launchToken].requestHash);
@@ -84,6 +84,103 @@ test("definite pre-spawn receipts survive restart and authorize one same-token r
   assert.equal(retried[0].notStarted, null);
   assert.equal(retried[0].launchAttempt, 2);
   assert.equal(retried[0].notStartedHistory.length, 1);
+});
+
+test("resume carries cumulative usage and rejects cross-generation double spend", async t => {
+  const work = mkdtempSync(join(output, "harness-resume-spend-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const supervisor = createFakeSupervisor();
+  const provider = createFakeProvider();
+  const adapter = createCrewAdapter({ journalFile: join(work, "journal.json"), supervisor, provider,
+    boundary: createFakeBoundary() });
+  const first = fixtureLaunch({ limits: { maxCalls: 1, maxSpendMicros: 100,
+    estimateMicros: 60, heartbeatMs: 30_000, leaseSilenceMs: 600_000 } });
+  await adapter.launch(first);
+  await adapter.forward({ launchToken: first.launchToken, generation: 1, requestId: "first-call",
+    estimateMicros: 60, maxLiabilityMicros: 60, payload: null });
+  const stopped = await adapter.cancel(first);
+  assert.equal(stopped.spentMicros, 60);
+  assert.equal(stopped.calls, 1);
+  const exited = await adapter.observe(first);
+  assert.equal(exited.state, "exited");
+  assert.equal(exited.evidence.stopProof.stopped, true);
+
+  const second = fixtureLaunch({ launchToken: "token-resumed", generation: 2,
+    limits: { maxCalls: 2, maxSpendMicros: 100, estimateMicros: 100,
+      heartbeatMs: 30_000, leaseSilenceMs: 600_000 },
+    resume: { previousGeneration: 1, previousLaunchToken: first.launchToken,
+      checkpointRef: "sha256:approved-checkpoint", cumulative: { spentMicros: 60, calls: 1 } } });
+  const resumed = await adapter.launch(second);
+  assert.equal(resumed.state, "running");
+  assert.equal(resumed.spentMicros, 60);
+  assert.equal(resumed.calls, 1);
+  assert.equal(resumed.checkpointRef, "sha256:approved-checkpoint");
+  assert.equal((await adapter.launch(second)).state, "running");
+  assert.equal(supervisor.launches(), 2);
+  await assert.rejects(adapter.forward({ launchToken: second.launchToken, generation: 2,
+    requestId: "double-spend", estimateMicros: 50, maxLiabilityMicros: 50, payload: null }),
+  error => error.code === "budget_deferred");
+  await adapter.forward({ launchToken: second.launchToken, generation: 2, requestId: "remaining-spend",
+    estimateMicros: 40, maxLiabilityMicros: 40, payload: null });
+  const cumulative = await adapter.observe(second);
+  assert.equal(cumulative.spentMicros, 100);
+  assert.equal(cumulative.calls, 2);
+  await assert.rejects(adapter.forward({ launchToken: second.launchToken, generation: 2,
+    requestId: "third-call", estimateMicros: 0, maxLiabilityMicros: 1, payload: null }),
+  error => error.code === "budget_deferred");
+  assert.equal(provider.requests.size, 2);
+
+  const overLimit = fixtureLaunch({ launchToken: "token-over-limit", generation: 3,
+    limits: { maxCalls: 3, maxSpendMicros: 99, estimateMicros: 60,
+      heartbeatMs: 30_000, leaseSilenceMs: 600_000 },
+    resume: { previousGeneration: 2, previousLaunchToken: second.launchToken,
+      checkpointRef: "sha256:approved-checkpoint", cumulative: { spentMicros: 100, calls: 2 } } });
+  await assert.rejects(adapter.launch(overLimit), error => error.code === "budget_deferred");
+  const understated = fixtureLaunch({ ...overLimit, launchToken: "token-understated",
+    limits: { ...overLimit.limits, maxSpendMicros: 200 },
+    resume: { ...overLimit.resume, cumulative: { spentMicros: 60, calls: 1 } } });
+  await assert.rejects(adapter.launch(understated), error => error.code === "attempt_conflict");
+  assert.equal(supervisor.launches(), 2);
+});
+
+test("resume requires a settled predecessor and unknown same-token retries never respawn", async t => {
+  const work = mkdtempSync(join(output, "harness-resume-unknown-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const journal = join(work, "journal.json");
+  const faults = {};
+  const supervisor = createFakeSupervisor(faults);
+  const provider = createFakeProvider();
+  const adapter = createCrewAdapter({ journalFile: journal, supervisor, provider,
+    boundary: createFakeBoundary() });
+  const first = fixtureLaunch();
+  await adapter.launch(first);
+  const resume = fixtureLaunch({ launchToken: "token-live-resume", generation: 2,
+    resume: { previousGeneration: 1, previousLaunchToken: first.launchToken,
+      checkpointRef: "sha256:approved-checkpoint", cumulative: { spentMicros: 0, calls: 0 } } });
+  await assert.rejects(adapter.launch(resume), error => error.code === "attempt_conflict");
+  assert.equal(supervisor.launches(), 1);
+  faults.observeCrash = true;
+  const unknown = await adapter.observe(first);
+  assert.equal(unknown.state, "unknown");
+  assert.equal(unknown.evidence.reason, "supervisor_observe_failed");
+  await assert.rejects(adapter.launch(resume), error => error.code === "attempt_conflict");
+  assert.equal(supervisor.launches(), 1);
+
+  const lostFaults = { lostLaunchAck: true, observeCrash: true };
+  const lostSupervisor = createFakeSupervisor(lostFaults);
+  const lost = fixtureLaunch({ launchToken: "lost-ack-unknown" });
+  const beforeCrash = createCrewAdapter({ journalFile: journal, supervisor: lostSupervisor, provider,
+    boundary: createFakeBoundary() });
+  await assert.rejects(beforeCrash.launch(lost), /acknowledgement lost/);
+  const restarted = createCrewAdapter({ journalFile: journal, supervisor: lostSupervisor, provider,
+    boundary: createFakeBoundary() });
+  assert.equal((await restarted.observe(lost)).state, "unknown");
+  assert.equal((await restarted.launch(lost)).state, "unknown");
+  assert.equal(lostSupervisor.launches(), 1);
+  assert.equal(JSON.parse(readFileSync(journal, "utf8"))[lost.launchToken].observation.state, "unknown");
+  lostFaults.observeCrash = false;
+  assert.equal((await restarted.launch(lost)).state, "running");
+  assert.equal(lostSupervisor.launches(), 1);
 });
 
 test("per-window in-flight bounds reflect remaining liability and unresolved calls", async t => {

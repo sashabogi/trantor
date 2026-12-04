@@ -50,7 +50,7 @@ test("mid-swap stop crash preserves harvest and dirty recovery without releasing
     manifest: [{ kind: "tree", key: "src", mode: "write" }] });
   await adapter.launch(launch);
   await assert.rejects(adapter.cancel({ launchToken: launch.launchToken, generation: 1 }), /stop crash/);
-  assert.equal((await adapter.observe({ launchToken: launch.launchToken })).state, "stopping");
+  assert.equal((await adapter.observe({ launchToken: launch.launchToken })).state, "unknown");
   faults.stopCrash = false;
   supervisor.resolveOrphan(launch.launchToken);
   const stopped = await adapter.cancel({ launchToken: launch.launchToken, generation: 1 });
@@ -67,6 +67,15 @@ test("mid-swap stop crash preserves harvest and dirty recovery without releasing
   assert.equal(recovery.baseSha, baseSha);
   assert.ok(recovery.files.some(file => file.path === "src/allowed.txt"));
   assert.ok(recovery.files.some(file => file.path === "src/new.txt"));
+  const resumedLaunch = fixtureLaunch({ ...launch, launchToken: "resumed-after-stop", generation: 2,
+    resume: { previousGeneration: 1, previousLaunchToken: launch.launchToken,
+      checkpointRef: handoff.recovery.artifact.contentHash, cumulative: { spentMicros: 0, calls: 0 } } });
+  const resumed = await adapter.launch(resumedLaunch);
+  assert.equal(resumed.state, "running");
+  assert.equal(resumed.checkpointRef, handoff.recovery.artifact.contentHash);
+  assert.equal(supervisor.launches(), 2);
+  assert.equal((await adapter.launch(resumedLaunch)).state, "running");
+  assert.equal(supervisor.launches(), 2);
 });
 
 test("out-of-manifest and stale-generation publication leave sentinel hashes unchanged", async t => {

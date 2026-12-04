@@ -85,7 +85,7 @@ export async function runAdapterContract({ factory = createCrewAdapter, clock,
     const before = harness("timeout-before-after-spawn", { launchToken: "before" });
     before.faults.timeoutBeforeSpawn = true;
     const rejected = await before.adapter.launch(before.launch);
-    assert.equal(rejected.state, "launching");
+    assert.equal(rejected.state, "not_started");
     assert.equal(rejected.notStarted.status, "not_started");
     assert.equal(rejected.notStarted.retryable, true);
     assert.equal(before.supervisor.launches(), 0);
@@ -157,6 +157,32 @@ export async function runAdapterContract({ factory = createCrewAdapter, clock,
     const handoff = await h.adapter.handoff({ ...h.launch, target: { verify: async () => true } });
     assert.equal(handoff.readyForReplacement, true);
     events.push({ recovery: handoff.recovery.harvestRef, ready: handoff.readyForReplacement });
+  });
+
+  await run("resume-generation", async events => {
+    const publication = {
+      preserve: () => ({ harvestRef: "refs/heads/harvest/42", harvestSha: "b".repeat(40),
+        artifact: { path: "recovery.json", contentHash: "sha256:recovery" } }),
+    };
+    const h = harness("resume-generation");
+    h.options.publication = publication;
+    h.adapter.publication = publication;
+    await h.adapter.launch(h.launch);
+    await h.adapter.forward({ launchToken: h.launch.launchToken, generation: 1,
+      requestId: "before-resume", estimateMicros: 20, maxLiabilityMicros: 20, payload: {} });
+    const handoff = await h.adapter.handoff({ ...h.launch, target: { verify: async () => true } });
+    const resume = { previousGeneration: 1, previousLaunchToken: h.launch.launchToken,
+      checkpointRef: handoff.recovery.artifact.contentHash, cumulative: { spentMicros: 20, calls: 1 } };
+    const resumedLaunch = fixtureLaunch({ launchToken: "resumed-generation", generation: 2, resume });
+    const resumed = await h.adapter.launch(resumedLaunch);
+    assert.equal(resumed.state, "running");
+    assert.equal(resumed.spentMicros, 20);
+    assert.equal(resumed.calls, 1);
+    assert.equal(h.supervisor.launches(), 2);
+    await assert.rejects(h.adapter.launch(fixtureLaunch({ launchToken: "wrong-checkpoint", generation: 2,
+      resume: { ...resume, checkpointRef: "sha256:wrong" } })), error => error.code === "attempt_conflict");
+    assert.equal(h.supervisor.launches(), 2);
+    events.push({ state: resumed.state, spentMicros: resumed.spentMicros, calls: resumed.calls });
   });
 
   await run("key-rotation", async events => {
