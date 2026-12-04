@@ -5,7 +5,6 @@ use super::*;
 struct Fixture {
     tmp: std::path::PathBuf,
     repo: std::path::PathBuf,
-    remote: std::path::PathBuf,
     calls: std::path::PathBuf,
     gh: std::path::PathBuf,
 }
@@ -56,12 +55,12 @@ fn fixture(tag: &str) -> Fixture {
     git(&repo, &["switch", "-qc", "seat/feature"]);
     commit_file(&repo, "feature.txt", "feature\n", "the feature");
     let gh = tmp.join("gh");
-    Fixture { tmp, repo, remote, calls, gh }
+    Fixture { tmp, repo, calls, gh }
 }
 
 impl Fixture {
     /// Installs gh's answers; called once the repo's sha is knowable.
-    fn gh_answers(mut self, body: &str) -> Self {
+    fn gh_answers(self, body: &str) -> Self {
         crate::test_support::write_script(&self.gh, &format!(r#"#!/bin/sh
 printf '%s\n' "$*" >> {calls}
 case "$*" in

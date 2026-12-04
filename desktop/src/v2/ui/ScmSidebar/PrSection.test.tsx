@@ -9,6 +9,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ScmSidebar } from "./index";
 import { saveMode } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
+import type { CheckLog, PrCheck, PrStatus, PullRequest } from "../../screens/Code/prApi";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,18 +20,18 @@ const SNAPSHOT: ScopeSnapshot = {
   status: [], counts: [], log: LOG, seatBacked: false, readAt: Date.now(),
 };
 const PANEL = { branch: "seat/glm-5", upstream: null, remote: "origin", ahead: 2, behind: null, status: [], counts: [], log: LOG };
-const PR = { number: 7, title: "#14731 the GitHub controls", state: "OPEN", isDraft: false, url: "https://github.com/owner/app/pull/7" };
-const CHECKS = [
+const PR: PullRequest = { number: 7, title: "#14731 the GitHub controls", state: "OPEN", isDraft: false, url: "https://github.com/owner/app/pull/7" };
+const CHECKS: PrCheck[] = [
   { name: "Build", state: "green", url: "https://github.com/owner/app/actions/runs/11", databaseId: 11 },
   { name: "Lint", state: "red", url: "https://github.com/owner/app/actions/runs/12", databaseId: 12 },
 ];
 
 type IpcArgs = { command: string; args: { project?: string; scope?: string; agent?: string; title?: string; databaseId?: number } };
 let calls: IpcArgs[];
-let statusReply: unknown;
+let statusReply: PrStatus;
 let created = false;
-let createReply: unknown;
-let logReply: unknown;
+let createReply: PullRequest | Error;
+let logReply: CheckLog;
 let mutations: number;
 let host: HTMLDivElement;
 let root: Root;
@@ -53,8 +54,7 @@ beforeEach(() => {
     const args = (payload ?? {}) as IpcArgs["args"];
     calls.push({ command, args });
     if (command === "git_panel") return JSON.stringify(PANEL);
-    if (command === "gh_pr_status") return JSON.stringify(created && statusReply && typeof statusReply === "object" && "pr" in statusReply
-      ? { ...statusReply, pr: PR, checks: CHECKS } : statusReply);
+    if (command === "gh_pr_status") return JSON.stringify(created ? { ...statusReply, pr: PR, checks: CHECKS } : statusReply);
     if (command === "gh_pr_create") {
       if (createReply instanceof Error) throw createReply;
       created = true;
@@ -101,7 +101,7 @@ describe("PrSection", () => {
 
   it("a failed check opens its log in a dialog; a passing check does not", async () => {
     await render();
-    const logButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Log");
+    const logButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Log") ?? null;
     expect(logButton).not.toBeNull();
     await click(logButton);
     const dialog = host.querySelector('[role="dialog"]');
@@ -110,7 +110,7 @@ describe("PrSection", () => {
     expect(calls.find(c => c.command === "gh_pr_check_log")?.args).toMatchObject({ project: "trantor", scope: "project", databaseId: 12 });
     await click([...(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(b => b.textContent === "Close") ?? null);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    const openOnly = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Open");
+    const openOnly = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Open") ?? null;
     await click(openOnly);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });

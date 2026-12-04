@@ -217,6 +217,13 @@ export type PacingAccount = {
 };
 export type PacingReport = { asOfMs: number; accounts: PacingAccount[] };
 
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+export type GitPolicyOverrides = Partial<Record<"orchestrator" | "mixed" | "developer", {
+  land?: "auto" | "review" | "click";
+  integrate?: "auto" | "review" | "click";
+  push?: "autonomy" | "click";
+}>>;
+
 export class HubClient {
   constructor(readonly baseUrl: string, private readonly transport: HubRequest = args => invoke("hub_request", args)) {}
 
@@ -344,11 +351,11 @@ export class HubClient {
   }
   /** #14731: the per-project git landing policy. The body's shape is docs/CONTRACT-git-control.md's. */
   gitPolicy(project: string) {
-    return this.request<unknown>("GET", `/projects/${encodeURIComponent(project)}/git-policy`);
+    return this.request<JsonValue>("GET", `/projects/${encodeURIComponent(project)}/git-policy`);
   }
-  /** A partial write: the desktop PUTs the mode on every switch; Settings PUTs overrides. */
-  gitPolicyPut(project: string, patch: { mode?: string; overrides?: unknown }) {
-    return this.request<unknown, typeof patch>("PUT", `/projects/${encodeURIComponent(project)}/git-policy`, patch);
+  /** The complete revisioned write required by the hub's git-policy schema. */
+  gitPolicyPut(project: string, patch: { mode: "orchestrator" | "mixed" | "developer"; overrides: GitPolicyOverrides; revision: number }) {
+    return this.request<JsonValue, typeof patch>("PUT", `/projects/${encodeURIComponent(project)}/git-policy`, patch);
   }
   /** The overseer's own heartbeat + live watch state — quiet must be distinguishable from dead. */
   overseerStatus() {

@@ -343,6 +343,7 @@ pub fn run() {
             crate::projects_folder::projects_root_get,
             crate::projects_folder::projects_root_set,
             crate::projects_folder::project_folder_set,
+            crate::projects_folder::operator_checkout_set,
             project_lens_get,
             project_lens_set,
             composer_draft_get,

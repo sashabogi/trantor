@@ -106,6 +106,31 @@ pub(crate) fn project_folder_set(project: String, path: PathBuf) -> Result<(), S
     save(&config_path(), Some(&project), Some(path))
 }
 
+fn record_operator_checkout(directory: &Path) -> Result<PathBuf, String> {
+    let checkout = fs::canonicalize(directory).map_err(|e| format!("cannot resolve the operator checkout: {e}"))?;
+    let folder = checkout.join(".trantor");
+    let path = folder.join("project.json");
+    let mut model = match fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str::<Value>(&raw).map_err(|e| format!(".trantor/project.json is invalid: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(format!("cannot read .trantor/project.json: {e}")),
+    };
+    let object = model.as_object_mut().ok_or(".trantor/project.json is not an object")?;
+    object.insert("operatorCheckout".into(), json!(checkout));
+    fs::create_dir_all(&folder).map_err(|e| format!("cannot create .trantor: {e}"))?;
+    let temp = folder.join(format!(".project.json.{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_vec_pretty(&model).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("cannot write .trantor/project.json: {e}"))?;
+    fs::rename(&temp, &path).map_err(|e| format!("cannot replace .trantor/project.json: {e}"))?;
+    Ok(checkout)
+}
+
+#[tauri::command]
+pub(crate) fn operator_checkout_set(project: String) -> Result<(), String> {
+    let directory = project_dir(&project).ok_or_else(|| format!("no local checkout for {project}"))?;
+    record_operator_checkout(&directory).map(|_| ())
+}
+
 pub(crate) fn project_dir(project: &str) -> Option<PathBuf> {
     let prefs = preferences(&config_path());
     let root = resolve_root(std::env::var_os("TRANTOR_DEV_ROOT").map(PathBuf::from), prefs.projects_root.clone(), &home());
@@ -241,6 +266,23 @@ mod tests {
         fs::write(records.join("s.jsonl"), format!("{}\n", json!({"cwd": cwd}))).unwrap();
         assert_eq!(claude_checkout_cached(&t.0, "cached-app"), None, "a miss is remembered for the TTL");
         assert_eq!(claude_checkout(&t.0, "cached-app"), Some(cwd), "the uncached scan sees the new record");
+    }
+
+    #[test]
+    fn project_open_preserves_marker_fields_and_records_the_canonical_checkout() {
+        let t = Temp::new(); let checkout = t.dir("checkout");
+        fs::create_dir_all(checkout.join(".trantor")).unwrap();
+        let path = checkout.join(".trantor/project.json");
+        fs::write(&path, r#"{"id":"canonical","since":"2026-12-04"}"#).unwrap();
+        let recorded = record_operator_checkout(&checkout).unwrap();
+        let model: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(model["id"], "canonical");
+        assert_eq!(model["since"], "2026-12-04");
+        assert_eq!(model["operatorCheckout"], json!(recorded));
+        assert_eq!(record_operator_checkout(&checkout).unwrap(), recorded);
+        fs::write(&path, "not json").unwrap();
+        assert!(record_operator_checkout(&checkout).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
     }
 
     #[test]

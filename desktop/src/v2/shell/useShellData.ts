@@ -38,7 +38,13 @@ function useProjects() {
     const t = setInterval(pull, 45_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
-  useEffect(() => { try { if (active) localStorage.setItem(PROJECT_KEY, active); } catch { /* storage blocked */ } }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    try { localStorage.setItem(PROJECT_KEY, active); } catch { /* storage blocked */ }
+    void invoke("operator_checkout_set", { project: active }).catch(e => {
+      console.warn(`[trantor] could not record the operator checkout for ${active}:`, e instanceof Error ? e.message : String(e));
+    });
+  }, [active]);
   return { projects, active, setActive, addProject };
 }
 

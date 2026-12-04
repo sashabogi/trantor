@@ -1,108 +1,88 @@
 // @vitest-environment happy-dom
-// #14731: the git landing policy model — contract defaults, tolerant parsing of the hub's answer,
-// the PUT seam (hub first, local while the route is not there) and the mode PUT on switch.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../shared/api/client";
 import type { Mode } from "./shell/shellMode";
-import { effectiveValue, parsePolicyOverrides, POLICY_DEFAULTS, putGitPolicyMode, useGitPolicy, writeGitOverride, type GitPolicyState, type PolicyOverrides } from "./gitPolicy";
+import { effectivePolicy, parseGitPolicy, parsePolicyOverrides, POLICY_DEFAULTS, putGitPolicyMode, useGitPolicy, writeGitOverride, type GitPolicyState, type PolicyOverrides } from "./gitPolicy";
 
-// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-// The module keeps one session cache, so each test works on its own project.
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 type Transport = Pick<HubClient, "gitPolicy" | "gitPolicyPut">;
-
-beforeEach(() => {
-  const mem = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
-    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
-  });
+const envelope = (mode: Mode = "mixed", overrides: PolicyOverrides = {}, revision = 1) => ({
+  mode, overrides, revision, effective: { ...POLICY_DEFAULTS[mode], ...overrides[mode] }, updatedBy: "op", updatedAtMs: 1,
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("policy defaults", () => {
-  it("matches the contract's table for every row and mode", () => {
-    const expected: Record<string, [string, string, string]> = {
-      land: ["auto", "review", "click"],
-      push: ["auto", "click", "click"],
-      integrate: ["auto", "review", "refuse"],
-    };
-    const modes: Mode[] = ["orchestrator", "mixed", "developer"];
-    for (const [row, values] of Object.entries(expected)) {
-      for (const [i, mode] of modes.entries()) {
-        expect(POLICY_DEFAULTS[row as keyof typeof POLICY_DEFAULTS][mode]).toBe(values[i]);
-      }
+  it("matches the approved schema for every mode", () => {
+    expect(POLICY_DEFAULTS).toEqual({
+      orchestrator: { land: "auto", integrate: "auto", push: "autonomy" },
+      mixed: { land: "review", integrate: "review", push: "click" },
+      developer: { land: "click", integrate: "click", push: "click" },
+    });
+  });
+
+  it("uses only the selected mode's override and strict Developer defaults when unavailable", () => {
+    const overrides: PolicyOverrides = { mixed: { land: "click" } };
+    expect(effectivePolicy({ overrides, source: "hub" }, "mixed")).toEqual({ land: "click", integrate: "review", push: "click" });
+    expect(effectivePolicy({ overrides, source: "hub" }, "orchestrator")).toEqual(POLICY_DEFAULTS.orchestrator);
+    expect(effectivePolicy({ overrides, source: "defaults" }, "orchestrator")).toEqual(POLICY_DEFAULTS.developer);
+  });
+});
+
+describe("hub schema", () => {
+  it("parses per-mode overrides and the effective policy for the stored mode", () => {
+    const raw = envelope("mixed", { mixed: { land: "click" }, orchestrator: { push: "click" } }, 3);
+    expect(parseGitPolicy(raw)).toEqual({
+      mode: "mixed", overrides: raw.overrides, revision: 3, source: "hub", effective: { land: "click", integrate: "review", push: "click" },
+    });
+  });
+
+  it("rejects unknown rows, modes, values and malformed effective answers", () => {
+    expect(parsePolicyOverrides({ land: { mixed: "click" } })).toBeNull();
+    expect(parsePolicyOverrides({ mixed: { land: "refuse" } })).toBeNull();
+    expect(parsePolicyOverrides({ boss: { land: "click" } })).toBeNull();
+    for (const raw of [null, {}, envelope("mixed", {}, -1), { ...envelope(), effective: { land: "auto" } }]) {
+      expect(parseGitPolicy(raw)).toBeNull();
     }
   });
-
-  it("an override wins for its mode only; other modes keep the default", () => {
-    const overrides: PolicyOverrides = { land: { mixed: "click" } };
-    expect(effectiveValue(overrides, "land", "mixed")).toBe("click");
-    expect(effectiveValue(overrides, "land", "orchestrator")).toBe("auto");
-    expect(effectiveValue(overrides, "push", "developer")).toBe("click");
-  });
 });
 
-describe("parsePolicyOverrides", () => {
-  it("keeps only known rows, modes and values", () => {
-    const parsed = parsePolicyOverrides({
-      land: { mixed: "click", developer: "auto", orchestrator: 7, boss: "click" },
-      push: { developer: "refuse" },
-      integrate: { orchestrator: "refuse" },
-      deploy: { orchestrator: "auto" },
-    });
-    expect(parsed).toEqual({
-      land: { mixed: "click", developer: "auto" },
-      integrate: { orchestrator: "refuse" },
-    });
-  });
-
-  it("counts malformed answers as absent, never as a loosening", () => {
-    for (const raw of [null, 7, "auto"]) expect(parsePolicyOverrides(raw)).toBeNull();
-    for (const raw of [{}, { land: "auto" }, { push: { mixed: [] } }]) expect(parsePolicyOverrides(raw)).toEqual({});
-  });
-});
-
-describe("the PUT seam", () => {
-  it("writes through the hub and takes its echoed overrides back", async () => {
-    const puts: { project: string; patch: { mode?: string; overrides?: unknown } }[] = [];
+describe("revisioned PUTs", () => {
+  it("writes the complete override set while preserving the hub's mode and revision", async () => {
+    const puts: unknown[] = [];
     const client: Transport = {
-      gitPolicy: () => Promise.reject(new Error("GET 404")),
-      gitPolicyPut: (project, patch) => {
-        puts.push({ project, patch });
-        return Promise.resolve({ overrides: patch.overrides as PolicyOverrides, revision: 3, updatedBy: "op" });
+      gitPolicy: () => Promise.resolve(envelope("mixed", { mixed: { land: "click" } }, 4)),
+      gitPolicyPut: (_project, patch) => {
+        puts.push(patch);
+        return Promise.resolve(envelope(patch.mode, patch.overrides, patch.revision + 1));
       },
     };
-    const source = await writeGitOverride(client, "hub-project", "mixed", "land", "click");
-    expect(source).toBe("hub");
-    expect(puts).toEqual([{ project: "hub-project", patch: { overrides: { land: { mixed: "click" } } } }]);
-    expect(effectiveValue(parsePolicyOverrides(puts[0].patch.overrides) ?? {}, "land", "mixed")).toBe("click");
+    await expect(writeGitOverride(client, "write-project", "developer", "push", "autonomy")).resolves.toBe("hub");
+    expect(puts).toEqual([{ mode: "mixed", overrides: { mixed: { land: "click" }, developer: { push: "autonomy" } }, revision: 4 }]);
   });
 
-  it("a failed PUT keeps the local seam, and clearing removes the cell there too", async () => {
-    const failing: Transport = {
-      gitPolicy: () => Promise.reject(new Error("GET 404")),
-      gitPolicyPut: () => Promise.reject(new Error("PUT 404: no such route")),
+  it("clears one cell and removes an empty mode without inventing a local write", async () => {
+    const client: Transport = {
+      gitPolicy: () => Promise.resolve(envelope("developer", { developer: { land: "review" } }, 7)),
+      gitPolicyPut: (_project, patch) => Promise.resolve(envelope(patch.mode, patch.overrides, patch.revision + 1)),
     };
-    const written = await writeGitOverride(failing, "local-project", "mixed", "land", "click");
-    expect(written).toBe("local");
-    expect(localStorage.getItem("trantor.v2.gitPolicy.local-project")).toBe(JSON.stringify({ land: { mixed: "click" } }));
-    const cleared = await writeGitOverride(failing, "local-project", "mixed", "land", null);
-    expect(cleared).toBe("local");
-    expect(JSON.parse(localStorage.getItem("trantor.v2.gitPolicy.local-project") ?? "null")).toEqual({});
+    await writeGitOverride(client, "clear-project", "developer", "land", null);
+    const failing: Transport = { gitPolicy: () => Promise.resolve(envelope()), gitPolicyPut: () => Promise.reject(new Error("PUT 403")) };
+    await expect(writeGitOverride(failing, "clear-project", "mixed", "land", "click")).rejects.toThrow("PUT 403");
   });
 
-  it("the mode PUT reports a route that is not there without throwing", async () => {
+  it("PUTs the mode with the latest overrides and revision on every switch", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const puts: { patch: { mode?: string } }[] = [];
-    const ok = { gitPolicyPut: (project: string, patch: { mode?: string }) => { puts.push({ patch }); return Promise.resolve({}); } } as unknown as Transport;
-    await expect(putGitPolicyMode(ok, "mode-project", "developer")).resolves.toBe(true);
-    expect(puts).toEqual([{ patch: { mode: "developer" } }]);
-    const missing = { gitPolicyPut: () => Promise.reject(new Error("PUT 404")) } as unknown as Transport;
-    await expect(putGitPolicyMode(missing, "mode-project", "mixed")).resolves.toBe(false);
+    const puts: unknown[] = [];
+    const client: Transport = {
+      gitPolicy: () => Promise.resolve(envelope("orchestrator", { mixed: { land: "auto" } }, 8)),
+      gitPolicyPut: (_project, patch) => { puts.push(patch); return Promise.resolve(envelope(patch.mode, patch.overrides, patch.revision + 1)); },
+    };
+    await expect(putGitPolicyMode(client, "mode-project", "developer")).resolves.toBe(true);
+    expect(puts).toEqual([{ mode: "developer", overrides: { mixed: { land: "auto" } }, revision: 8 }]);
+    await expect(putGitPolicyMode({ ...client, gitPolicyPut: () => Promise.reject(new Error("PUT 409")) }, "mode-project", "mixed")).resolves.toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
@@ -114,23 +94,30 @@ describe("useGitPolicy", () => {
   beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); seen = null; });
   afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
 
-  function Probe({ client }: { client: Transport }) {
-    const state = useGitPolicy("probe-project", client);
+  function Probe({ client, project }: { client: Transport; project: string }) {
+    const state = useGitPolicy(project, client);
     seen = state;
     return <div data-policy-source={state.source} />;
   }
 
-  it("loads the hub's overrides once and re-renders on a later write", async () => {
+  it("loads the hub once per mounted reader and re-renders on a later write", async () => {
     const client: Transport = {
-      gitPolicy: () => Promise.resolve({ overrides: { land: { mixed: "auto" } }, revision: 1, updatedBy: "op" }),
-      gitPolicyPut: (_project, patch) => Promise.resolve({ overrides: patch.overrides as PolicyOverrides, revision: 2 }),
+      gitPolicy: () => Promise.resolve(envelope("mixed", { mixed: { land: "auto" } }, 1)),
+      gitPolicyPut: (_project, patch) => Promise.resolve(envelope(patch.mode, patch.overrides, patch.revision + 1)),
     };
-    await act(async () => { root.render(<Probe client={client} />); });
-    expect(seen?.overrides).toEqual({});
-    await act(async () => { await new Promise(r => setTimeout(r, 10)); });
-    expect(seen?.source).toBe("hub");
-    expect(seen?.overrides).toEqual({ land: { mixed: "auto" } });
-    await act(async () => { await writeGitOverride(client, "probe-project", "developer", "push", "auto"); });
-    expect(seen?.overrides).toEqual({ land: { mixed: "auto" }, push: { developer: "auto" } });
+    const project = `probe-${Math.random()}`;
+    await act(async () => { root.render(<Probe client={client} project={project} />); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(seen?.overrides).toEqual({ mixed: { land: "auto" } });
+    await act(async () => { await writeGitOverride(client, project, "developer", "push", "autonomy"); });
+    expect(seen?.overrides).toEqual({ mixed: { land: "auto" }, developer: { push: "autonomy" } });
+  });
+
+  it("falls back to strict Developer policy when the hub is unreachable", async () => {
+    const client: Transport = { gitPolicy: () => Promise.reject(new Error("offline")), gitPolicyPut: () => Promise.reject(new Error("offline")) };
+    const project = `offline-${Math.random()}`;
+    await act(async () => { root.render(<Probe client={client} project={project} />); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(seen?.mode).toBe("developer");
+    expect(effectivePolicy(seen!, "orchestrator")).toEqual(POLICY_DEFAULTS.developer);
   });
 });

@@ -2,7 +2,7 @@
 export type SectionId =
   | "general" | "notifications" | "keyboard" | "accounts" | "phone"
   | "agents" | "autonomy" | "agreements"
-  | "extensions" | "hub" | "identity" | "about";
+  | "source" | "extensions" | "hub" | "identity" | "about";
 
 export type SectionDef = {
   id: SectionId;
@@ -24,6 +24,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "deploy", "replace a dead seat", "retry a failed turn", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "always asks", "force-push", "scope"] },
   { id: "agreements", group: "Crew", label: "Working agreements", desc: "what every seat is held to", rows: ["one card one branch", "drill", "red blocks merge", "blast radius", "commit"] },
+  { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub and machines", desc: "Connections, machines and health", rows: ["hub", "pins", "reachable", "tailnet"] },
   { id: "identity", group: "System", label: "Identity and keys", desc: "signed requests, keychain", rows: ["signed", "key", "identity"] },

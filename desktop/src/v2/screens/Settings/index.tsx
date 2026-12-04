@@ -8,6 +8,7 @@ import { KeyboardPage } from "./KeyboardPage";
 import { WorkingAgreements } from "./PolicyCards";
 import { AccountsPage, AgentClisCard, AgentsPage, HubPage, IdentityPage, PhoneCard } from "./SystemPages";
 import { SettingsNav } from "./SettingsNav";
+import { SourceControlPage } from "./SourceControlPage";
 import { SECTIONS, filterSections, type SectionId } from "./sections";
 import { takeSettingsSection, watchSettingsSection } from "../../shell/settingsIntent";
 import { useSettingsData } from "./useSettingsData";
@@ -69,6 +70,7 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
       </>
     );
     case "agreements": return <WorkingAgreements />;
+    case "source": return <SourceControlPage client={props.client} project={props.project} query={query} />;
     case "extensions": return (
       <div className="flex items-center gap-3">
         <span className="text-v2-base text-[var(--v2-muted)]">Extensions and tools open as their own screen.</span>
