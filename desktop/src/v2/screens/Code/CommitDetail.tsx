@@ -37,12 +37,14 @@ function Actions({ title, sha, githubUrl, acts, project, scope, onMutated, onErr
   );
 }
 
-function showLetter(status: string): Letter {
+/** git's name-status letter to the chip letter; shared with the Landed group (#14697). */
+export function showLetter(status: string): Letter {
   return status.startsWith("A") ? "A" : status.startsWith("D") ? "D" : status.startsWith("R") ? "R" : "M";
 }
 
-function CommitBody({ show, acts, project, scope, onOpenFile }: { show: CommitPatch; acts: Acts; project: string; scope: string | null; onOpenFile?: (path: string) => void }) {
-  const [selected, setSelected] = useState<string | null>(null);
+function CommitBody({ show, acts, project, scope, onOpenFile, initialFile }: { show: CommitPatch; acts: Acts; project: string; scope: string | null; onOpenFile?: (path: string) => void; initialFile?: string | null }) {
+  // The initial selection is the file a landed row asked about (#14697); picking a chip moves it.
+  const [selected, setSelected] = useState<string | null>(initialFile ?? null);
   const chips: ChipFile[] = show.files.map(f => ({ path: f.path, letter: showLetter(f.status), plus: f.plus, minus: f.minus }));
   const current = selected && chips.some(c => c.path === selected) ? selected : chips[0]?.path ?? null;
   return <DiffPane chips={chips} selected={current} onSelect={setSelected} patch={show.state} onAddToChat={acts.addToChat} onOpenFile={onOpenFile} empty="This commit changes no file text." project={project} scope={scope} />;
@@ -63,9 +65,9 @@ function useMeta(project: string, scope: string | null, sha: string) {
   return { meta, error };
 }
 
-function SingleCommit({ row, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal, onOpenFile }: {
+function SingleCommit({ row, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal, onOpenFile, selectedFile }: {
   row: HistoryRow; project: string; scope: string | null; cards: Card[]; acts: Acts; onNavigate: Navigate; onMutated: () => void; onError: (message: string) => void;
-  onSelectCommit: (sha: string) => void; openExternal: OpenExternal; onOpenFile?: (path: string) => void;
+  onSelectCommit: (sha: string) => void; openExternal: OpenExternal; onOpenFile?: (path: string) => void; selectedFile?: string | null;
 }) {
   const who = row.seat ?? row.author;
   const card = row.card === null ? null : cards.find(c => c.id === row.card) ?? null;
@@ -99,7 +101,7 @@ function SingleCommit({ row, project, scope, cards, acts, onNavigate, onMutated,
           </div>
         )}
       </div>
-      <CommitBody key={row.sha} show={show} acts={acts} project={project} scope={scope} onOpenFile={onOpenFile} />
+      <CommitBody key={`${row.sha}:${selectedFile ?? ""}`} show={show} acts={acts} project={project} scope={scope} onOpenFile={onOpenFile} initialFile={selectedFile} />
     </div>
   );
 }
@@ -119,22 +121,22 @@ export function UnlandedDetail({ branch, count, diff, acts, project, scope, onOp
   );
 }
 
-function CommitFromSha({ sha, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal, onOpenFile }: {
+function CommitFromSha({ sha, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal, onOpenFile, selectedFile }: {
   sha: string; project: string; scope: string | null; cards: Card[]; acts: Acts; onNavigate: Navigate;
-  onMutated: () => void; onError: (message: string) => void; onSelectCommit: (sha: string) => void; openExternal: OpenExternal; onOpenFile?: (path: string) => void;
+  onMutated: () => void; onError: (message: string) => void; onSelectCommit: (sha: string) => void; openExternal: OpenExternal; onOpenFile?: (path: string) => void; selectedFile?: string | null;
 }) {
   const { meta, error } = useMeta(project, scope, sha);
   if (error) return <div role="alert" className="px-4 py-6 text-v2-base text-[var(--v2-bad)]">{error}</div>;
   if (!meta) return <div className="px-4 py-6 text-v2-base text-[var(--v2-muted)]">Reading {sha.slice(0, 8)}</div>;
   const row = toRow(meta, { seats: [], branch: null });
-  return <SingleCommit row={row} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} />;
+  return <SingleCommit row={row} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} selectedFile={selectedFile} />;
 }
 
-export function CommitDetail({ row, selectedSha, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal = openUrl, onOpenFile }: {
-  row: HistoryRow | null; selectedSha?: string | null; project: string; scope: string | null; cards: Card[]; acts: Acts; onNavigate: Navigate;
+export function CommitDetail({ row, selectedSha, selectedFile, project, scope, cards, acts, onNavigate, onMutated, onError, onSelectCommit, openExternal = openUrl, onOpenFile }: {
+  row: HistoryRow | null; selectedSha?: string | null; selectedFile?: string | null; project: string; scope: string | null; cards: Card[]; acts: Acts; onNavigate: Navigate;
   onMutated: () => void; onError: (message: string) => void; onSelectCommit: (sha: string) => void; openExternal?: OpenExternal; onOpenFile?: (path: string) => void;
 }) {
-  if (row) return <SingleCommit row={row} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} />;
-  if (selectedSha) return <CommitFromSha sha={selectedSha} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} />;
+  if (row) return <SingleCommit row={row} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} selectedFile={selectedFile} />;
+  if (selectedSha) return <CommitFromSha sha={selectedSha} project={project} scope={scope} cards={cards} acts={acts} onNavigate={onNavigate} onMutated={onMutated} onError={onError} onSelectCommit={onSelectCommit} openExternal={openExternal} onOpenFile={onOpenFile} selectedFile={selectedFile} />;
   return <div className="flex flex-1 items-center justify-center px-6 text-v2-base text-[var(--v2-muted)]">Pick a commit to read it.</div>;
 }

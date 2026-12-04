@@ -42,6 +42,8 @@ export function DiffDocument(p: { project: string; snap: ScopeSnapshot; path: st
 export type HistoryDocumentProps = {
   project: string; snap: ScopeSnapshot; seats: SeatInfo[]; cards: Card[]; acts: ChatActs; picker: PickerActions;
   selectedKey: string | null; onSelectKey: (key: string) => void;
+  /** #14697: the landed file whose diff opens the commit — the detail focuses it when present */
+  selectedFile?: string | null;
   onNavigate: Navigate; onMutated: () => void; onError: (message: string) => void;
   onOpenFile: (path: string) => void; onOpenConflict: (path: string | null) => void;
 };
@@ -66,7 +68,7 @@ export function HistoryDocument(p: HistoryDocumentProps) {
         <div className="flex min-h-0 min-w-0 flex-1">
           {key === UNLANDED_KEY && ahead
             ? <UnlandedDetail branch={p.snap.branch} count={ahead} diff={diff} acts={p.acts} project={p.project} scope={p.snap.scope} onOpenFile={p.onOpenFile} />
-            : <CommitDetail row={row} selectedSha={key === UNLANDED_KEY ? null : key} project={p.project} scope={p.snap.scope} cards={p.cards} acts={p.acts}
+            : <CommitDetail row={row} selectedSha={key === UNLANDED_KEY ? null : key} selectedFile={p.selectedFile} project={p.project} scope={p.snap.scope} cards={p.cards} acts={p.acts}
               onNavigate={p.onNavigate} onMutated={p.onMutated} onError={p.onError} onSelectCommit={p.onSelectKey} onOpenFile={p.onOpenFile} />}
         </div>
       </div>

@@ -211,6 +211,156 @@ pub(crate) struct GitPanel {
     /// Untracked and binary paths are absent: git counts neither, and null beats a fake zero.
     pub(crate) counts: Vec<SeatDiffFile>,
     pub(crate) log: Vec<GitLogEntry>,
+    /// #14697: the commits that reached this checkout since `since` — merges included, each with
+    /// its first-parent files. Empty unless the sidebar sent a reference sha.
+    pub(crate) landed: LandedLog,
+}
+
+/// One file a landed commit touched, by git's name-status letter with numstat counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct LandedFile {
+    pub(crate) path: String,
+    pub(crate) status: String,
+    pub(crate) plus: Option<u64>,
+    pub(crate) minus: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct LandedCommit {
+    pub(crate) sha: String,
+    pub(crate) author: String,
+    /// author date, relative — git's own rendering, shown as-is
+    pub(crate) when: String,
+    pub(crate) subject: String,
+    /// a merge commit (more than one parent): its files are the first-parent diff, what the merge landed
+    pub(crate) merge: bool,
+    pub(crate) files: Vec<LandedFile>,
+}
+
+/// `stale`: the reference sha no longer resolves in this checkout, so the list is empty and the
+/// caller re-marks its baseline rather than never seeing landings again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+pub(crate) struct LandedLog {
+    pub(crate) commits: Vec<LandedCommit>,
+    /// more than LANDED_LIMIT commits arrived; only the newest are listed
+    pub(crate) truncated: bool,
+    pub(crate) stale: bool,
+}
+
+/// The mainline commits one Landed group shows: enough to read what landed, never a history read.
+pub(crate) const LANDED_LIMIT: usize = 30;
+
+/// One `\x1e`-separated `git log --name-status` record: the header fields plus this commit's own
+/// file rows, kept as text so join_show_files can pair them with the numstat side. No I/O.
+pub(crate) fn parse_landed_records(raw: &str) -> Vec<(GitLogEntry, bool, String)> {
+    let mut out = Vec::new();
+    for record in raw.split('\x1e') {
+        let mut lines = record.lines();
+        let Some(header) = lines.next() else { continue };
+        let fields: Vec<&str> = header.split('\x1f').collect();
+        if fields.len() != 5 {
+            continue;
+        }
+        // A blank line ends each record's file block; rows without the STATUS\tpath shape are skipped.
+        let files = lines
+            .filter(|l| !l.trim().is_empty())
+            .filter_map(|l| l.split_once('\t'))
+            .filter(|(status, path)| !status.trim().is_empty() && !path.trim().is_empty())
+            .map(|(status, path)| format!("{status}\t{path}"))
+            .collect::<Vec<String>>()
+            .join("\n");
+        out.push((
+            GitLogEntry {
+                sha: fields[0].to_string(),
+                author: fields[1].to_string(),
+                when: fields[2].to_string(),
+                subject: fields[3].to_string(),
+            },
+            fields[4].split_whitespace().count() > 1,
+            files,
+        ));
+    }
+    out
+}
+
+/// The `--numstat` twin: each record's sha with this commit's own numstat rows, joined as text.
+pub(crate) fn parse_landed_numstat(raw: &str) -> Vec<(String, String)> {
+    raw.split('\x1e')
+        .filter_map(|record| {
+            let mut lines = record.lines();
+            let sha = lines.next()?.trim();
+            if sha.is_empty() {
+                return None;
+            }
+            let numstat = lines.filter(|l| !l.trim().is_empty()).collect::<Vec<&str>>().join("\n");
+            Some((sha.to_string(), numstat))
+        })
+        .collect()
+}
+
+/// The commits that reached this checkout since `since`, mainline only (`--first-parent`), each
+/// merge's files being what the merge landed (first-parent diff). A `since` that no longer
+/// resolves is a stale marker, not an error: empty list, stale flag, the caller re-marks.
+pub(crate) async fn landed_since(dir: &Path, since: &str) -> LandedLog {
+    if !valid_commit_id(since) {
+        return LandedLog { stale: true, ..LandedLog::default() };
+    }
+    let resolves = run_git_text_io(dir, &["rev-parse", "--verify", "--quiet", &format!("{since}^{{commit}}")]).await;
+    if resolves.map(|r| r.trim().is_empty()).unwrap_or(true) {
+        return LandedLog { stale: true, ..LandedLog::default() };
+    }
+    let range = format!("{since}..HEAD");
+    let log_args = |what: &str, format: &str| -> Vec<String> {
+        [
+            "log".to_string(),
+            format!("--max-count={}", LANDED_LIMIT),
+            "--first-parent".to_string(),
+            "--diff-merges=first-parent".to_string(),
+            "--no-renames".to_string(),
+            format!("--pretty=format:{format}"),
+            what.to_string(),
+            range.clone(),
+        ]
+        .to_vec()
+    };
+    let run_log = async |what: &str, format: &str| {
+        let args = log_args(what, format);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_git_text_io(dir, &refs).await
+    };
+    let Ok(name_status) = run_log("--name-status", "\u{1e}%h\u{1f}%an\u{1f}%ar\u{1f}%s\u{1f}%P").await else {
+        return LandedLog::default();
+    };
+    if name_status.trim().is_empty() {
+        return LandedLog::default();
+    }
+    let numstat = run_log("--numstat", "\u{1e}%h").await.unwrap_or_default();
+    let counts = parse_landed_numstat(&numstat);
+    let records = parse_landed_records(&name_status);
+    let commits = records
+        .into_iter()
+        .map(|(entry, merge, files)| {
+            let joined = join_show_files(&files, counts.iter().find(|(sha, _)| *sha == entry.sha).map(|(_, n)| n.as_str()).unwrap_or(""));
+            LandedCommit {
+                files: joined
+                    .into_iter()
+                    .map(|f| LandedFile { path: f.path, status: f.status, plus: f.plus, minus: f.minus })
+                    .collect(),
+                sha: entry.sha,
+                author: entry.author,
+                when: entry.when,
+                subject: entry.subject,
+                merge,
+            }
+        })
+        .collect::<Vec<LandedCommit>>();
+    let truncated = commits.len() >= LANDED_LIMIT
+        && run_git_text_io(dir, &["rev-list", "--count", "--first-parent", &range])
+            .await
+            .ok()
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .is_some_and(|n| n > LANDED_LIMIT);
+    LandedLog { commits, truncated, stale: false }
 }
 
 /// The seat's worktree, validated. The same guards seat_diff applies — project and agent name a
@@ -466,7 +616,9 @@ fn is_repo(worktree: &Path) -> bool {
 }
 
 /// The panel snapshot for one checkout (a seat worktree or, #13988 drill, the main checkout).
-pub(crate) async fn git_panel_at(worktree: &Path, limit: u32) -> Result<GitPanel, String> {
+/// `since` names the reference the #14697 Landed group reads from: the sha the operator last
+/// looked at, so commits that landed since show with their first-parent files.
+pub(crate) async fn git_panel_at(worktree: &Path, limit: u32, since: Option<&str>) -> Result<GitPanel, String> {
     let branch = run_git_text_io(worktree, &["branch", "--show-current"])
         .await?
         .trim()
@@ -490,6 +642,7 @@ pub(crate) async fn git_panel_at(worktree: &Path, limit: u32) -> Result<GitPanel
             status,
             counts,
             log: Vec::new(),
+            landed: LandedLog::default(),
         });
     }
 
@@ -509,6 +662,10 @@ pub(crate) async fn git_panel_at(worktree: &Path, limit: u32) -> Result<GitPanel
         )
         .await?,
     );
+    let landed = match since.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(since) => landed_since(worktree, since).await,
+        None => LandedLog::default(),
+    };
 
     Ok(GitPanel {
         branch,
@@ -519,6 +676,7 @@ pub(crate) async fn git_panel_at(worktree: &Path, limit: u32) -> Result<GitPanel
         status,
         counts,
         log,
+        landed,
     })
 }
 
@@ -529,10 +687,11 @@ pub(crate) async fn git_panel(
     agent: Option<String>,
     scope: Option<String>,
     limit: Option<u32>,
+    since: Option<String>,
 ) -> Result<String, String> {
     let scope = parse_scope(agent.as_deref(), scope.as_deref())?;
     let dir = scope_dir(&project, &scope)?;
-    serde_json::to_string(&git_panel_at(&dir, log_limit(limit)).await?).map_err(|e| e.to_string())
+    serde_json::to_string(&git_panel_at(&dir, log_limit(limit), since.as_deref()).await?).map_err(|e| e.to_string())
 }
 
 /// Prove `rel` stays inside `root`, symlinks and all: the shared path guard every git/fs handler
@@ -675,6 +834,41 @@ mod git_panel_tests {
         assert_eq!(log[0].subject, "fix: the thing");
         assert_eq!(log[1].sha, "5678efg");
         assert_eq!(log[1].subject, "add: panel");
+    }
+
+    #[test]
+    fn landed_records_split_the_log_and_carry_each_commits_own_file_rows() {
+        // \x1e starts a record, \x1f splits the header; file rows follow until the blank separator.
+        let raw = "\u{1e}1a71e51\x1fAda\x1f0 seconds ago\x1fMerge seat\x1fp1 p2\nM\tsrc/a.ts\nA\tsrc/b.ts\n\n\u{1e}6795913\x1fBob\x1f12 seconds ago\x1ffirst\x1fp0\nA\tsrc/a.ts\n";
+        let records = parse_landed_records(raw);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].0.subject, "Merge seat");
+        assert!(records[0].1, "two parents make a merge");
+        assert_eq!(records[0].2, "M\tsrc/a.ts\nA\tsrc/b.ts");
+        assert!(!records[1].1);
+        assert_eq!(records[1].0.sha, "6795913");
+    }
+
+    #[test]
+    fn landed_records_skip_short_headers_and_malformed_file_rows() {
+        // A root commit has NO parents: the header's fifth field is empty but the split still sees 5.
+        let root = parse_landed_records("\u{1e}8a30f8c\x1fBob\x1fnow\x1fbase\x1f\nA\ta.ts\n");
+        assert_eq!(root.len(), 1);
+        assert!(!root[0].1);
+        // A header with too few fields, a row without a tab, and a stray blank are all skipped.
+        assert!(parse_landed_records("\u{1e}short\x1fonly\x1fthree\nnot-a-row\n").is_empty());
+    }
+
+    #[test]
+    fn landed_numstat_pairs_each_sha_with_its_own_rows() {
+        let raw = "\u{1e}1a71e51\n1\t0\tsrc/a.ts\n1\t0\tsrc/b.ts\n\n\u{1e}6795913\n1\t0\tsrc/a.ts\n";
+        assert_eq!(
+            parse_landed_numstat(raw),
+            vec![
+                ("1a71e51".to_string(), "1\t0\tsrc/a.ts\n1\t0\tsrc/b.ts".to_string()),
+                ("6795913".to_string(), "1\t0\tsrc/a.ts".to_string()),
+            ]
+        );
     }
 
     #[test]

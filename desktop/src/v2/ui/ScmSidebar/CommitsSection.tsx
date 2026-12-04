@@ -7,7 +7,8 @@ import { ListRow } from "../ListRow";
 
 const HIGHLIGHT_MS = 2_500;
 
-function useNewCommits(log: GitLogEntry[]): Set<string> {
+/** Commits that appeared on a later poll, glowing briefly — the Landed group reuses it (#14697). */
+export function useNewCommits(log: GitLogEntry[]): Set<string> {
   const seen = useRef<Set<string> | null>(null);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

@@ -21,10 +21,11 @@ import { BranchesSection } from "./BranchesSection";
 import { ChangesSection } from "./ChangesSection";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
+import { LandedSection } from "./LandedSection";
 import { StashesSection } from "./StashesSection";
 import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
-import { readScmView, writeScmView, type ScmView } from "./sectionState";
+import { readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
 import { SearchPane } from "../../screens/Code/SearchPane";
 
 export type ScmSidebarProps = {
@@ -43,7 +44,8 @@ export type ScmSidebarProps = {
   /** a tree row, or a search match at its line and column */
   onOpenFile: (path: string, line?: number, column?: number) => void;
   onOpenChange: (path: string) => void;
-  onOpenCommit: (sha: string) => void;
+  /** #14697: a commit opens in History, a landed file's diff names the file to focus */
+  onOpenCommit: (sha: string, path?: string) => void;
   onOpenConflict?: (path: string) => void;
   /** the change whose diff the host is showing, if any */
   selectedPath?: string | null;
@@ -231,8 +233,18 @@ function ScmSidebarView(p: ViewProps) {
 function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   const { snap } = p;
   const files = snap?.status.length ?? p.worktrees.find(w => worktreeScope(w) === p.scope)?.changed;
+  // #14697: Mark seen moves the reference to HEAD and re-reads, so the group clears and the next
+  // landing starts a fresh one.
+  const markSeen = () => {
+    if (snap?.log[0]) writeLandedSeen(p.project, snap.scope, snap.log[0].sha);
+    p.onMutated();
+  };
   return (
     <>
+      {snap && (snap.landed?.length ?? 0) > 0 && (
+        <LandedSection commits={snap.landed ?? []} truncated={snap.landedMore ?? false} log={snap.log}
+          onOpenCommit={p.onOpenCommit} onSeen={markSeen} />
+      )}
       <NeedsYou snap={snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
       {snap
         ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}

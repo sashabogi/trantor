@@ -43,8 +43,9 @@ export function useWorkbench(project: string, host: WorkbenchHost = {}) {
     open({ id: `conflict:${scope ?? ""}`, kind: "conflict", label: "Merge conflicts", scope, path: path ?? undefined });
     onOpened?.();
   }, [open, onOpened]);
-  const openHistory = useCallback((scope: string | null, sha?: string) => {
-    open({ id: `history:${scope ?? ""}`, kind: "history", label: scope ? `History · ${scope}` : "History", scope, sha });
+  // #14697: `file` names the landed file whose diff the History document should focus.
+  const openHistory = useCallback((scope: string | null, sha?: string, file?: string) => {
+    open({ id: `history:${scope ?? ""}`, kind: "history", label: scope ? `History · ${scope}` : "History", scope, sha, path: file });
     onOpened?.();
   }, [open, onOpened]);
   const openRemote = useCallback((seat: string, machine: string) => {

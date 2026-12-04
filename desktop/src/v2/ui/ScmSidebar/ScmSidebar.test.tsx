@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ScmSidebar } from "./index";
 import { flatChanges, groupChanges } from "./ChangesSection";
-import { readScmSectionOpen, readScmView, writeScmSectionOpen, writeScmView, SCM_KEY_PREFIX } from "./sectionState";
+import { readLandedSeen, readScmSectionOpen, readScmView, writeLandedSeen, writeScmSectionOpen, writeScmView, SCM_KEY_PREFIX } from "./sectionState";
 import { useScopeGit } from "../../screens/Code/useScopeGit";
 import type { SeatInfo } from "../../screens/Code/model";
 import type { ScopeSnapshot, ScopeState } from "../../screens/Code/useScopeGit";
@@ -30,6 +30,17 @@ const PANEL = { branch: "seat/glm-5", upstream: null, remote: "origin", ahead: 2
 const SEAT_SNAP: ScopeSnapshot = { scope: "glm-5", branch: "seat/glm-5", upstream: null, remote: "origin", ahead: 2, behind: null, status: STATUS, counts: [{ path: "bin/a.mjs", plus: 4, minus: 1 }], log: LOG, seatBacked: true, readAt: Date.now() };
 const CHECKOUT_SNAP: ScopeSnapshot = { scope: null, branch: "main", upstream: "origin/main", remote: "origin", ahead: 0, behind: 0, status: STATUS, counts: [], log: LOG, seatBacked: false, readAt: Date.now() };
 const ROOTS = JSON.stringify([{ name: "README.md", path: "README.md", dir: false, status: "M" }]);
+// #14697: what git_panel returns for the Landed read — a merge (first-parent files) and a commit.
+const LANDED = [
+  {
+    sha: "m1e2d3c4", author: "orchestrator", when: "1 minute ago", subject: "Merge seat/glm-5 into wave7", merge: true,
+    files: [
+      { path: "src/v2/ui/LandedSection.tsx", status: "A", plus: 60, minus: 0 },
+      { path: "desktop/src-tauri/src/lib.rs", status: "M", plus: 4, minus: 1 },
+    ],
+  },
+  { sha: "bb9876a", author: "glm-5", when: "2 minutes ago", subject: "#14697 the landed read", merge: false, files: [{ path: "bin/a.mjs", status: "M", plus: 2, minus: 0 }] },
+];
 const SEATS: SeatInfo[] = [
   { seat: "glm-5", presence: "working", branch: "seat/glm-5", ahead: 2, machine: null, hasWorktree: true },
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "netcup", hasWorktree: false },
@@ -38,7 +49,8 @@ const SEATS: SeatInfo[] = [
 type IpcArgs = { project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string };
 type Call = { command: string; args: IpcArgs };
 let calls: Call[];
-type Opened = { file: string[]; change: string[]; commit: string[] };
+type OpenedCommit = { sha: string; path?: string };
+type Opened = { file: string[]; change: string[]; commit: OpenedCommit[] };
 const opened: Opened = { file: [], change: [], commit: [] };
 let picked: (string | null)[];
 let fetchReply: (() => void | Promise<void>) | null;
@@ -47,6 +59,8 @@ let mutations: number;
 let worktreeReply: unknown[];
 let conflicts: string[];
 let created: string[];
+let filesReply: string | null;
+let panelReply: string | null;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -61,6 +75,8 @@ beforeEach(() => {
   worktreeReply = [];
   conflicts = [];
   created = [];
+  filesReply = null;
+  panelReply = null;
   state = { kind: "ok", snap: SEAT_SNAP };
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -71,9 +87,10 @@ beforeEach(() => {
     // SAFETY: mockIPC types payload as unknown; these commands are invoked with an object of named args.
     const args = (payload ?? {}) as IpcArgs;
     calls.push({ command, args });
-    if (command === "project_files") return ROOTS;
+    if (command === "project_files") return filesReply ?? ROOTS;
     // #14639: a created file lands untracked, as git reports it after the disk-only create.
     if (command === "git_panel") {
+      if (panelReply) return panelReply;
       const untracked = created.map(path => ({ path, x: "?", y: "?" }));
       return JSON.stringify(untracked.length ? { ...PANEL, status: [...STATUS, ...untracked] } : PANEL);
     }
@@ -102,7 +119,7 @@ const render = async (project = "trantor", scope: string | null = "glm-5", selec
   await act(async () => {
     root.render(<ScmSidebar project={project} scope={scope} scopeName={scope ?? "project checkout"} state={state} seats={SEATS}
       onPickScope={s => picked.push(s)} onMutated={() => { mutations += 1; }} selectedPath={selectedPath}
-      onOpenFile={p => opened.file.push(p)} onOpenChange={p => opened.change.push(p)} onOpenCommit={s => opened.commit.push(s)}
+      onOpenFile={p => opened.file.push(p)} onOpenChange={p => opened.change.push(p)} onOpenCommit={(s, path) => opened.commit.push({ sha: s, path })}
       onOpenConflict={p => conflicts.push(p)} />);
   });
   await flush(); await flush();
@@ -159,6 +176,16 @@ describe("section persistence", () => {
     writeScmView("files");
     expect(localStorage.getItem(`${SCM_KEY_PREFIX}.view`)).toBe("files");
     expect(readScmView()).toBe("files");
+  });
+
+  it("keeps the landed reference per project and scope under trantor.v2.scm.landed (#14697)", () => {
+    expect(readLandedSeen("trantor", null)).toBeNull();
+    writeLandedSeen("trantor", null, "abc1234");
+    expect(readLandedSeen("trantor", null)).toBe("abc1234");
+    expect(readLandedSeen("trantor", "glm-5")).toBeNull();
+    writeLandedSeen("trantor", "glm-5", "fedcba9");
+    expect(readLandedSeen("trantor", "glm-5")).toBe("fedcba9");
+    expect(readLandedSeen("other", null)).toBeNull();
   });
 });
 
@@ -315,7 +342,7 @@ describe("the sidebar", () => {
     expect(opened.change).toEqual(["bin/a.mjs"]);
     await openGroup("commits");
     await click(host.querySelector('[data-sha="abc1234def"]'));
-    expect(opened.commit).toEqual(["abc1234def"]);
+    expect(opened.commit).toEqual([{ sha: "abc1234def" }]);
     await showFiles();
     await flush();
     await click(host.querySelector('[role="treeitem"][data-path="README.md"]'));
@@ -699,5 +726,82 @@ describe("Controls a developer expects (#14268)", () => {
     await act(async () => { host.querySelector("#v2-commit-msg")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true })); });
     await flush();
     expect(calls.find(c => c.command === "git_commit")?.args).toMatchObject({ message: "keyboard commit" });
+  });
+});
+
+describe("Landed (#14697)", () => {
+  it("renders nothing extra while nothing landed", async () => {
+    state = { kind: "ok", snap: { ...SEAT_SNAP, landed: [] } };
+    await render();
+    expect(host.querySelector('[data-section="landed"]')).toBeNull();
+    expect(host.textContent).not.toContain("Mark seen");
+    state = { kind: "ok", snap: SEAT_SNAP };
+    await render();
+    expect(host.querySelector('[data-section="landed"]')).toBeNull();
+  });
+
+  it("leads Changes with the landed commits, the merge first with its first-parent files", async () => {
+    state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
+    await render();
+    expect([...host.querySelectorAll("section")].map(s => s.getAttribute("data-section")))
+      .toEqual(["landed", "staged", "changes", "commits", "stashes", "branches"]);
+    const merge = host.querySelector('[data-landed="m1e2d3c4"]');
+    expect(merge?.querySelector('[data-sha="m1e2d3c4"]')?.textContent).toContain("Merge seat/glm-5 into wave7");
+    expect(merge?.querySelector("[data-merge]")?.textContent).toBe("merge");
+    expect(merge?.querySelector('[data-landed-file="src/v2/ui/LandedSection.tsx"]')).not.toBeNull();
+    expect(merge?.querySelector('[data-landed-file="desktop/src-tauri/src/lib.rs"]')?.parentElement?.lastElementChild?.textContent).toBe("M");
+    expect(merge?.querySelector('[data-landed-file="src/v2/ui/LandedSection.tsx"]')?.textContent).toContain("+60");
+    expect(host.querySelector('[data-landed="bb9876a"] [data-merge]')).toBeNull();
+    expect(host.querySelector('section[data-section="landed"] [data-count]')?.textContent).toBe("2");
+  });
+
+  it("a landed file opens its diff, and the commit row opens the commit", async () => {
+    state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
+    await render();
+    await click(host.querySelector('button[data-landed-file="src/v2/ui/LandedSection.tsx"]'));
+    await click(host.querySelector('button[data-landed-file="bin/a.mjs"]'));
+    await click(host.querySelector('[data-landed="m1e2d3c4"] [data-sha="m1e2d3c4"]'));
+    expect(opened.commit).toEqual([
+      { sha: "m1e2d3c4", path: "src/v2/ui/LandedSection.tsx" },
+      { sha: "bb9876a", path: "bin/a.mjs" },
+      { sha: "m1e2d3c4" },
+    ]);
+  });
+
+  it("Mark seen records HEAD as the new reference and re-reads", async () => {
+    state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
+    await render();
+    await click([...host.querySelectorAll("button")].find(b => b.textContent === "Mark seen") ?? null);
+    expect(readLandedSeen("trantor", "glm-5")).toBe("abc1234def");
+    expect(mutations).toBe(1);
+  });
+
+  it("a landed file's folder wears a calm dot in Files; an uncommitted mark outranks it", async () => {
+    // the tree reads the shared store, not the injected state: the panel's own reply carries landed
+    filesReply = JSON.stringify([{ name: "src", path: "src", dir: true, status: "" }, { name: "README.md", path: "README.md", dir: false, status: "M" }]);
+    panelReply = JSON.stringify({ ...PANEL, status: STATUS.filter(e => !e.path.startsWith("src/")), landed: { commits: LANDED, truncated: false, stale: false } });
+    function Host() {
+      const { state: live } = useScopeGit("trantor", "glm-5");
+      return <ScmSidebar project="trantor" scope="glm-5" scopeName="glm-5" state={live} seats={SEATS}
+        onPickScope={() => undefined} onMutated={() => undefined}
+        onOpenFile={() => undefined} onOpenChange={() => undefined} onOpenCommit={() => undefined} />;
+    }
+    await act(async () => { root.render(<Host />); });
+    await flush(); await flush();
+    expect(host.querySelector('[data-section="landed"]')).not.toBeNull();
+    await showFiles();
+    await flush();
+    expect(host.querySelector('[role="treeitem"][data-path="src"] [data-folder-dot]')?.getAttribute("data-folder-dot")).toBe("accent");
+    // a fresh root re-subscribes: unmounting dropped the store entry, so it re-reads the conflicted status
+    await act(async () => { root.unmount(); });
+    panelReply = JSON.stringify({ ...PANEL, landed: { commits: LANDED, truncated: false, stale: false } });
+    const second = document.createElement("div");
+    document.body.append(second);
+    const root2 = createRoot(second);
+    await act(async () => { root2.render(<Host />); });
+    await flush();
+    expect(second.querySelector('[role="treeitem"][data-path="src"] [data-folder-dot]')?.getAttribute("data-folder-dot")).toBe("bad");
+    await act(async () => { root2.unmount(); });
+    second.remove();
   });
 });

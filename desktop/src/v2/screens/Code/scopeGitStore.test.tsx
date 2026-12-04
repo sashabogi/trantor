@@ -12,9 +12,11 @@ import { useExplorerData } from "../../ui/useExplorerData";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type Call = { command: string; agent?: string; scope?: string };
+type Call = { command: string; agent?: string; scope?: string; since?: string };
 let calls: Call[];
 let branch: string;
+let headSha: string;
+let landedReply: string | null;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -26,6 +28,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
   branch = "main";
+  headSha = "";
+  landedReply = null;
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -33,9 +37,9 @@ beforeEach(() => {
   });
   mockIPC((command, payload) => {
     // SAFETY: mockIPC types payload as unknown; these commands are invoked with an object of named args.
-    const args = (payload ?? {}) as { agent?: string; scope?: string };
-    calls.push({ command, agent: args.agent, scope: args.scope });
-    if (command === "git_panel") return JSON.stringify({ branch, upstream: null, remote: null, ahead: 0, behind: null, status: [{ path: "a.ts", x: " ", y: "M" }], counts: [], log: [] });
+    const args = (payload ?? {}) as { agent?: string; scope?: string; since?: string };
+    calls.push({ command, agent: args.agent, scope: args.scope, since: args.since });
+    if (command === "git_panel") return JSON.stringify({ branch, upstream: null, remote: null, ahead: 0, behind: null, status: [{ path: "a.ts", x: " ", y: "M" }], counts: [], log: headSha ? [{ sha: headSha, author: "a", when: "now", subject: "s" }] : [], landed: landedReply ? JSON.parse(landedReply) : undefined });
     if (command === "project_files") return "[]";
     if (command === "plugin:event|listen") return 1;
     return null;
@@ -145,5 +149,46 @@ describe("the hooks that share it", () => {
     act(() => { refresh(); });
     await advance(10);
     expect(panels()).toHaveLength(2);
+  });
+});
+
+describe("the landed read rides the shared poll (#14697)", () => {
+  it("the first read marks HEAD as the baseline and every later read sends it as since", async () => {
+    headSha = "abc1234";
+    const seen: ScopeState[] = [];
+    const sub = subscribeScopeGit("trantor", null, s => seen.push(s));
+    await advance(10);
+    expect(panels()[0]?.since).toBeUndefined();
+    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBe("abc1234");
+    await advance(SCOPE_POLL_MS);
+    expect(panels()[1]?.since).toBe("abc1234");
+    const last = lastOf(seen);
+    expect(last?.kind === "ok" ? last.snap.landed : null).toEqual([]);
+    sub.unsubscribe();
+  });
+
+  it("the panel's landed commits and truncation reach the snapshot", async () => {
+    localStorage.setItem("trantor.v2.scm.landed.trantor.project", "abc1234");
+    landedReply = JSON.stringify({ commits: [{ sha: "m1", author: "o", when: "now", subject: "Merge seat", merge: true, files: [{ path: "a.ts", status: "M", plus: 1, minus: 0 }] }], truncated: true, stale: false });
+    const seen: ScopeState[] = [];
+    const sub = subscribeScopeGit("trantor", null, s => seen.push(s));
+    await advance(10);
+    expect(panels()[0]?.since).toBe("abc1234");
+    const last = lastOf(seen);
+    expect(last?.kind === "ok" ? last.snap.landed : null).toEqual([{ sha: "m1", author: "o", when: "now", subject: "Merge seat", merge: true, files: [{ path: "a.ts", status: "M", plus: 1, minus: 0 }] }]);
+    expect(last?.kind === "ok" ? last.snap.landedMore : null).toBe(true);
+    sub.unsubscribe();
+  });
+
+  it("a marker that no longer resolves re-marks to the current head", async () => {
+    localStorage.setItem("trantor.v2.scm.landed.trantor.project", "deadbeef");
+    headSha = "abc1234";
+    landedReply = JSON.stringify({ commits: [], truncated: false, stale: true });
+    const sub = subscribeScopeGit("trantor", null, () => undefined);
+    await advance(10);
+    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBe("abc1234");
+    await advance(SCOPE_POLL_MS);
+    expect(panels()[1]?.since).toBe("abc1234");
+    sub.unsubscribe();
   });
 });

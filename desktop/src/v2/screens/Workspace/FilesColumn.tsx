@@ -29,7 +29,8 @@ export type FilesColumnProps = {
   onPickScope: (seat: string | null) => void;
   onOpenFile: (path: string, line?: number, column?: number) => void;
   onOpenChange: (path: string) => void;
-  onOpenCommit: (sha: string) => void;
+  /** #14697: a landed file's diff opens its commit focused on that file */
+  onOpenCommit: (sha: string, path?: string) => void;
   /** #14265: the scope the sidebar is showing, a wt: scope while an agent worktree is picked */
   onShownScope?: (scope: string | null) => void;
   /** #14344: the file the host last opened, so its row shows as selected like in Code */

@@ -66,3 +66,20 @@ export function readScmView(): ScmView {
 export function writeScmView(view: ScmView): void {
   try { localStorage.setItem(`${SCM_KEY_PREFIX}.view`, view); } catch { /* storage blocked: the choice lasts the session */ }
 }
+
+// #14697: the sha HEAD sat at when the operator last looked at this checkout — the reference the
+// Landed group reads from and the panel's `since` arg. Marking seen sets it to HEAD again.
+const landedSeenKey = (project: string, scope: string | null) => `${SCM_KEY_PREFIX}.landed.${project}.${scope ?? "project"}`;
+const landedSeen = new Map<string, string>();
+
+/** The reference sha for this (project, scope), or null when it has never been marked. */
+export function readLandedSeen(project: string, scope: string | null): string | null {
+  const key = landedSeenKey(project, scope);
+  try { return localStorage.getItem(key) ?? landedSeen.get(key) ?? null; } catch { return landedSeen.get(key) ?? null; }
+}
+
+export function writeLandedSeen(project: string, scope: string | null, sha: string): void {
+  const key = landedSeenKey(project, scope);
+  landedSeen.set(key, sha);
+  try { localStorage.setItem(key, sha); } catch { /* storage blocked: the reference lasts the session */ }
+}
