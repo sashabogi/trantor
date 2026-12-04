@@ -193,14 +193,8 @@ mod tests {
             Self(dir)
         }
         fn script(&self, name: &str, body: &str) -> PathBuf {
-            use std::os::unix::fs::PermissionsExt;
             let path = self.0.join(name);
-            // #14567: parallel forks must not inherit a writable script fd and cause ETXTBSY.
-            let status = std::process::Command::new("/bin/sh")
-                .args(["-c", "printf '%s\\n' '#!/bin/sh' \"$1\" > \"$2\"", "fixture-writer"])
-                .arg(body).arg(&path).status().expect("write fixture script");
-            assert!(status.success(), "fixture writer failed: {status}");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_support::write_script(&path, &format!("#!/bin/sh\n{body}\n"));
             path
         }
     }
