@@ -18,6 +18,15 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
     const orgId = service.orgId(auth);
     if (!orgId) reject('permission_denied', 403);
     const actor = { pubkey: auth.pubkey };
+    const rolloutRoutes = { '/dispatcher/rollout/shadow': 'shadowTick', '/dispatcher/rollout/rating': 'rateShadow',
+      '/dispatcher/rollout/freeze': 'freezeRollout', '/dispatcher/rollout/drill': 'recordDrill',
+      '/dispatcher/policy/rollback': 'rollbackPolicy' };
+    if (req.method === 'POST' && Object.hasOwn(rolloutRoutes, P)) {
+      return ctx.json(res, 200, await service[rolloutRoutes[P]](orgId, await ctx.body(req), actor));
+    }
+    if (req.method === 'GET' && P === '/dispatcher/rollout') {
+      return ctx.json(res, 200, await service.rolloutReport(orgId, q, actor));
+    }
     if (req.method === 'POST' && P === '/dispatcher/verifiers') {
       return ctx.json(res, 200, await service.verifier.registerGrant(orgId, await ctx.body(req), actor));
     }
