@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { userInfo } from "node:os";
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync,
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync,
   writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareBoundary as prepareLinux } from "../../lib/dispatcher/harness/boundary-linux.mjs";
@@ -143,6 +143,13 @@ test("macOS Seatbelt profile denies by default and grants no implicit atomic-sav
   assert.match(profile, /org\.trantor\.attempt-proxy/);
 });
 
+test("macOS Seatbelt grants external install prefixes read and execute access only", () => {
+  const profile = seatbeltProfile("/repo", [], "/scratch", undefined, ["/tmp/toolcache/node"]);
+  assert.match(profile, /file-read\* file-read-metadata file-map-executable \(subpath "\/tmp\/toolcache\/node"\)/);
+  assert.match(profile, /\(allow process-exec \(subpath "\/tmp\/toolcache\/node"\)\)/);
+  assert.doesNotMatch(profile, /file-write\* \(subpath "\/tmp\/toolcache\/node"\)/);
+});
+
 test("macOS sandbox-exec boundary permits claims and denies writes and orphan survival", {
   skip: process.platform === "darwin" ? false : "UNTESTED on Linux seat; run on the Mac",
 }, async t => {
@@ -176,4 +183,33 @@ test("macOS sandbox-exec boundary permits claims and denies writes and orphan su
   assert.equal(proof.containmentEmpty, true);
   assert.equal(existsSync(join(boundary.scratch, "home", "orphan")), false);
   assert.equal(hash(join(root, "sentinel.txt")), before);
+});
+
+test("macOS boundary executes node from an external prefix without granting writes", {
+  skip: process.platform === "darwin" ? false : "UNTESTED on Linux seat; run on the Mac",
+}, async t => {
+  const { work, root, scratchRoot } = fixture(t, "write-macos-prefix-");
+  const prefix = join(work, "external-node");
+  const bin = join(prefix, "bin");
+  const node = join(bin, "node");
+  mkdirSync(bin, { recursive: true });
+  copyFileSync(process.execPath, node);
+  chmodSync(node, 0o755);
+  const boundary = await prepareMac({ root, scratchRoot, executionIdentity: userInfo().username,
+    testOnly: true, claims: [{ kind: "file", key: "allowed.txt", mode: "write" }] }, "mac-prefix-test", 1);
+  t.after(() => boundary.cleanup());
+  const direct = await boundary.run(node, ["-e",
+    `require("node:fs").writeFileSync(${JSON.stringify(join(root, "allowed.txt"))}, "direct")`]);
+  assert.equal(direct.code, 0, direct.stderr);
+  assert.equal(readFileSync(join(root, "allowed.txt"), "utf8"), "direct");
+  const script = join(bin, "run-node");
+  writeFileSync(script, `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(join(root, "allowed.txt"))}, "shebang");\n`);
+  chmodSync(script, 0o755);
+  const interpreted = await boundary.run(script, [], { env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` } });
+  assert.equal(interpreted.code, 0, interpreted.stderr);
+  assert.equal(readFileSync(join(root, "allowed.txt"), "utf8"), "shebang");
+  const deniedPath = join(prefix, "denied.txt");
+  denied(await boundary.run(node, ["-e",
+    `require("node:fs").writeFileSync(${JSON.stringify(deniedPath)}, "escape")`]));
+  assert.equal(existsSync(deniedPath), false);
 });
