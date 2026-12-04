@@ -42,6 +42,10 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
       await requireRole(client, orgId, actor, project, ['read', 'write', 'approver', 'owner']);
       return operation(client);
     });
+    if (req.method === 'GET' && P === '/dispatcher/pacing') {
+      const request = z.strictObject({ project: z.string().min(1).max(8192) }).parse(q);
+      return ctx.json(res, 200, await service.pacing(orgId, request, actor));
+    }
     if (req.method === 'GET' && P === '/capacity') {
       if (q.version !== '1' || !q.project) reject('schema_invalid', 422);
       return ctx.json(res, 200, await service.capacity(orgId, q, actor));

@@ -8,7 +8,7 @@ import pg from 'pg';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { startTestHub } from '../lib/test-hub.mjs';
-import { dispatcherUnavailable } from '../../hub/routes/dispatcher-operations.mjs';
+import { dispatcherUnavailable, routeDispatcherOperations } from '../../hub/routes/dispatcher-operations.mjs';
 import { requireIdentity, storedScopeAllows } from '../../lib/dispatcher/admission.mjs';
 import { createDispatcherOperations } from '../../lib/dispatcher/operations.mjs';
 import { DEFAULT_POLICY, createPolicy } from '../../lib/dispatcher/policy.mjs';
@@ -311,4 +311,109 @@ pgTest('registered PG authority composes a snapshot and admits exactly once with
   assert.equal((await service.admission.dispatch('local', request, { pubkey: 'writer' })).attemptId, receipt.attemptId);
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM dispatcher_attempts')).rows[0].n, 1);
   assert.ok((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount > 0);
+});
+
+
+async function pacingFixture(t) {
+  let nowMs = Date.UTC(2026, 11, 4, 12);
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.durableStore.upsertIdentity('local', { pubkey: 'reader', kind: 'human', scopes: [{ project: 'p', role: 'read' }] });
+  const { hash: _hash, ...rawPolicy } = DEFAULT_POLICY;
+  const policy = createPolicy({ ...rawPolicy, version: 'pacing', createdAtMs: nowMs, modeByProject: { p: 'shadow' } });
+  await f.service.activatePolicy('local', { expectedVersion: null, policy, reason: 'pacing test', approvalId: 'shadow' }, { pubkey: 'owner' });
+  const day = 86400_000;
+  const window = (id, kind, value) => ({ id, accountId: 'account', kind, unit: 'usdMicros',
+    startsAtMs: Math.floor(nowMs / day) * day, resetsAtMs: (Math.floor(nowMs / day) + 1) * day,
+    capacity: 10_000_000, remaining: { value, observedAtMs: nowMs, receivedAtMs: nowMs,
+      source: 'balances', status: value == null ? 'unknown' : 'ok', reason: value == null ? 'not reported' : null,
+      sourceRevision: '1' }, accountedThroughEvent: null, reserve: 0, heldLiability: 0, dailyTimeZone: 'UTC' });
+  const account = { id: 'account', provider: 'provider', bindingRevision: '1', status: 'verified', orchestratorCount: 0,
+    windows: [window('daily:UTC:2026-12-04', 'daily', 1_000_000), window('cash', 'prepaid', 4_000_000)] };
+  let revision = 0;
+  const register = async () => {
+    await f.service.registerEvidence('local', { kind: 'account', id: account.id, expectedRevision: revision++,
+      source: 'balances', sourceRef: 'fixture', observedAtMs: nowMs, expiresAtMs: nowMs + day, record: account }, { pubkey: 'owner' });
+  };
+  await register();
+  const call = (project = 'p', service = f.service, auth = { ok: true, pubkey: 'reader', identity: {} }) =>
+    routeDispatcherOperations({ req: { method: 'GET' }, res: {}, P: '/dispatcher/pacing',
+      q: project == null ? {} : { project }, auth, ctx: { AUTH_MODE: 'enforce', dispatcher: service,
+        json: (_res, status, body) => ({ status, body }) } });
+  return { ...f, account, register, call, now: () => nowMs, advance: () => { nowMs += 60_000; } };
+}
+
+pgTest('pacing route allows project readers, denies other projects and preserves unknowns', async t => {
+  const f = await pacingFixture(t);
+  const result = await f.call();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.asOfMs, f.now());
+  const account = result.body.accounts[0];
+  assert.equal(account.forecast, null);
+  assert.equal(account.forecastReason, 'burn_unknown');
+  assert.equal(account.lowBalance.warning.action, 'top-up');
+  assert.equal(account.proposal.status, 'insufficient');
+  assert.equal(account.proposal.proposedLimitMicros, null);
+  assert.equal(account.proposal.missingDays.length, 7);
+  assert.equal((await f.call('private')).status, 403);
+  assert.equal((await f.call(null)).status, 422);
+  assert.equal((await f.call('p', f.service, { ok: true, pubkey: 'reader', identity: { orgId: 'other' } })).status, 403);
+  for (const w of f.account.windows) { w.remaining.value = null; w.remaining.status = 'unknown'; }
+  await f.register();
+  const unknown = (await f.call()).body.accounts[0];
+  assert.equal(unknown.balanceMicros, null);
+  assert.equal(unknown.balanceReason, 'cash_unknown');
+  assert.equal(unknown.remainingMicros, null);
+  assert.equal(unknown.forecast, null);
+  assert.equal(unknown.forecastReason, 'remaining_unknown');
+  assert.equal(unknown.lowBalance.warning, null);
+  await f.pool.query("UPDATE identities SET revoked_at=$1 WHERE pubkey='reader'", [f.now()]);
+  assert.equal((await f.call()).status, 403);
+});
+
+pgTest('pacing samples persist across service restart and advance once per minute through alert and clear', async t => {
+  const f = await pacingFixture(t);
+  const upstream = await fixture(t);
+  await f.pool.query('INSERT INTO dispatcher_policies VALUES($1,$2,$3,$4)', ['local', upstream.policy.version, upstream.policy.hash, upstream.policy]);
+  await f.pool.query('INSERT INTO dispatcher_snapshots VALUES($1,$2,$3,$4,$5,$6)',
+    ['local', upstream.snapshot.id, upstream.snapshot.hash, upstream.policy.version, upstream.clock(), upstream.snapshot]);
+  await f.pool.query('INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7)',
+    ['local', upstream.decision.id, 'p', upstream.snapshot.id, upstream.policy.version, upstream.clock(), upstream.decision]);
+  await f.pool.query(`INSERT INTO dispatcher_attempts VALUES('local','usage-attempt','p',1,1,$1,'lease',1,'key','hash','token','accepted',$2)`,
+    [upstream.decision.id, { id: 'usage-attempt', project: 'p', card: 1 }]);
+  let sequence = 0;
+  const receipt = async (ts, amount) => {
+    const id = `event-${sequence++}`;
+    const row = { id, attemptId: 'usage-attempt', accountId: 'account', requestId: id, generation: 1,
+      occurredAtMs: ts, receivedAtMs: ts, requestSequence: 1, measurement: 'delta',
+      charges: [{ accountId: 'account', windowId: f.account.windows[0].id, unit: 'usdMicros', amount, confidence: 'billed', eventIds: [id] }] };
+    await f.pool.query('INSERT INTO dispatcher_usage VALUES($1,$2,$3,$4,$5,1,$6)',
+      ['local', id, 'usage-attempt', 'account', id, row]);
+  };
+  for (let back = 15; back >= 1; back--) await receipt(f.now() - back * 60_000, 100_000);
+  const first = (await f.call()).body.accounts[0];
+  assert.equal(first.forecast.runsOutBeforeReset, true);
+  assert.equal(first.pacing.consecutiveRunsOut, 1);
+  assert.deepEqual((await f.call()).body.accounts[0].pacing, first.pacing);
+  const restarted = createDispatcherOperations({ durableStore: f.durableStore, orgId: 'local', clock: f.now });
+  assert.deepEqual((await f.call('p', restarted)).body.accounts[0].pacing, first.pacing);
+  for (let sample = 0; sample < 2; sample++) {
+    await receipt(f.now(), 100_000);
+    f.advance();
+    await f.call();
+  }
+  const alert = (await f.call()).body.accounts[0];
+  assert.equal(alert.pacing.status, 'alert');
+  assert.equal(alert.pacing.alertedAtMs, f.now());
+  for (let sample = 0; sample < 5; sample++) {
+    await receipt(f.now(), 100_000);
+    f.advance();
+    f.account.windows[0].remaining.value = 1_000_000_000;
+    for (const w of f.account.windows) w.remaining.observedAtMs = f.now();
+    await f.register();
+    const safe = (await f.call()).body.accounts[0];
+    assert.equal(safe.pacing.status, sample === 4 ? 'ok' : 'alert');
+  }
+  assert.equal((await f.call()).body.accounts[0].pacing.clearedAtMs, f.now());
+  const count = (await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_audit WHERE row->>'action'='pacing-sample'")).rows[0].n;
+  assert.equal(count, 8);
 });
