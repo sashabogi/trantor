@@ -9,7 +9,7 @@ import { homedir, hostname } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
-import { buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
+import { adviseCards, buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
 import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
 import { resolveProject, hostId, resolveHubInfo, nonSeatReason, handoffDir, orchWriterSid, busDir } from "./lib/project.mjs";
@@ -330,17 +330,16 @@ server.tool("relay_project_brief", "Set a one-paragraph project brief shown on t
 const dispatcherCards = z.array(z.record(z.string(), z.any()));
 const hubPost = (path, body) => signedPost(path, body, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
 const hubGet = (path) => signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 5000 });
-server.tool("relay_advise", "Ask how to execute work before spending tokens. With cards (dispatcher work cards) it returns the hub planner's decision, the same one `trantor advise --json` gives; with the old task+packages shape it returns the legacy recommendation plus the hub's draft decision. Present the summary to the user before starting.",
+server.tool("relay_advise", "Ask how to execute work before spending tokens. With cards (card numbers) it fetches each card's current WorkCard from the hub and returns the hub planner's decision, the same one `trantor advise --json` gives; with the old task+packages shape it returns the legacy recommendation plus the hub's draft decision. Present the summary to the user before starting.",
   { task: z.string().optional(),
     packages: z.array(z.object({ title: z.string(), difficulty: z.enum(["easy","medium","hard"]).optional(), kind: z.string().optional() })).optional(),
     horizon: z.enum(["short","medium","long"]).optional(),
-    cards: dispatcherCards.optional().describe("work cards to plan (dispatchable)"),
+    cards: z.array(z.union([z.number().int().positive(), z.record(z.string(), z.any())])).optional().describe("card numbers to plan (dispatchable); the hub's current WorkCard is fetched for each"),
     drafts: dispatcherCards.optional().describe("unsaved cards with client-local ids (advice only)"),
     snapshotId: z.string().optional(), policyVersion: z.string().optional() },
   async ({ task, packages, horizon, cards, drafts, snapshotId, policyVersion }) => {
     if (cards || drafts) {
-      const request = await buildAdviceRequest({ project: PROJECT, cards: cards || [], drafts: drafts || [], snapshotId, policyVersion });
-      const result = await requestAdvice({ post: hubPost, busDir: busDir(), request });
+      const result = await adviseCards({ get: hubGet, post: hubPost, busDir: busDir(), project: PROJECT, cards: cards || [], drafts: drafts || [], snapshotId, policyVersion });
       return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: result.source === "refused" };
     }
     // #7762: the advisor reads THIS project's seat record (derived, fail-open) so a seat whose

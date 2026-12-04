@@ -17,7 +17,7 @@ with `dispatch_unavailable`.
 |---|---|---|---|
 | Planning view (snapshot, policy, degraded inputs) | `trantor capacity --version 1` (`--json` for the envelope, `--snapshot <id>` to pin one) | any reader | prints `planning snapshot s-… · policy …`, or a named local-only or refused line (see below) |
 | Display ledger (budgets, burn, machines) | `trantor capacity` | any reader | prints `TRANTOR CAPACITY` |
-| Advice from the hub planner | `trantor advise` with `{"cards":[...]}` on stdin (`--snapshot <id>`, `--policy <v>`) | any reader | `trantor advise --demo` prints the local Advisor; with cards it prints the hub decision or `ADVICE REFUSED: <code>` |
+| Advice from the hub planner | `trantor advise --card <n>` (repeatable) or `{"cards":[<n>,...]}` on stdin (`--snapshot <id>`, `--policy <v>`); the CLI fetches each card's current WorkCard from the hub's snapshot and pins the advice to it. A card outside the ready queue is refused as `card_not_ready` | any reader | `trantor advise --demo` prints the local Advisor; with cards it prints the hub decision or `ADVICE REFUSED: <code>` |
 | Preflight (planning view, feature probes, regressions) | `trantor dispatch preflight` | crew seat | prints `CAPACITY …` and any `INCIDENT` lines first |
 | Admit planned cards | `trantor dispatch --decision <id> [--card <n>]` | crew seat | `trantor dispatch --help` prints the usage; a refusal names its code |
 | Attempt status | `trantor dispatch status <attemptId>` | crew seat | prints the attempt state |
