@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "version": "dispatcher-v1-defaults",
+  "parentVersion": null,
+  "createdAtMs": 0,
+  "createdBy": "builtin-defaults",
+  "plannerVersion": "dispatcher-v1",
+  "modeByProject": {},
+  "roster": [],
+  "placementByKind": {},
+  "discoveryTtlMs": 172800000,
+  "invocationTtlMs": 86400000,
+  "balanceTtlMs": 300000,
+  "machineTtlMs": 90000,
+  "heartbeatMs": 30000,
+  "leaseSilenceMs": 600000,
+  "reserveFractionPpm": 150000,
+  "prepaidReserveFloorMicros": 250000,
+  "dailyLimits": {
+    "deepseek": {
+      "usdMicros": 2000000,
+      "timeZone": "UTC"
+    },
+    "openrouter": {
+      "usdMicros": 3000000,
+      "timeZone": "UTC"
+    }
+  },
+  "accountOverrides": [],
+  "qualityPriors": [],
+  "capabilityFloors": [
+    {
+      "difficulty": "easy",
+      "kind": "code",
+      "minimumScorePpm": 0
+    },
+    {
+      "difficulty": "medium",
+      "kind": "code",
+      "minimumScorePpm": 350000
+    },
+    {
+      "difficulty": "hard",
+      "kind": "code",
+      "minimumScorePpm": 550000
+    }
+  ],
+  "exploration": {
+    "fractionPpm": 100000,
+    "minimumBatch": 10
+  },
+  "ranking": {
+    "tieRatioPpm": 1100000,
+    "priorityBasesPpm": [
+      1000000,
+      700000,
+      500000,
+      350000,
+      250000
+    ],
+    "deadlineHorizonMs": 172800000,
+    "agingPerHourPpm": 50000,
+    "agingCapPpm": 2000000
+  },
+  "retry": {
+    "maxSwaps": 2,
+    "backoffMs": [
+      30000,
+      120000
+    ]
+  },
+  "machineLimits": {
+    "cpuPct": 85,
+    "memPressurePct": 90,
+    "minDiskFreeBytes": 2147483648,
+    "minFreeMemoryBytes": 1073741824
+  },
+  "kill": {
+    "fleet": false,
+    "projects": []
+  },
+  "exclusions": [],
+  "hash": "sha256:8520e6f7e1f530b54ce0f80b58233d6901bc6f5b51f676dcd23dec622029d4ef"
+}
