@@ -112,7 +112,7 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   const initial = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual([...initial.degraded].sort(), ['account_unknown', 'machine_unknown', 'model_unknown', 'seat_unknown']);
   const first = await bridge.tick();
-  assert.deepEqual(first, { observed: 5, written: 5, skipped: 0 });
+  assert.deepEqual(first, { observed: 5, written: 5, skipped: 0, rejected: 0 });
   const envelope = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(envelope.degraded, []);
   assert.equal(envelope.snapshot.seats.length, 1);
@@ -133,12 +133,12 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.lastTurnMs, nowMs - 2000);
   assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.seatId, 'kimi-9:trantor');
 
-  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 5 });
+  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
   assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
 
   const restarted = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  assert.deepEqual(await restarted.tick(), { observed: 5, written: 0, skipped: 5 });
+  assert.deepEqual(await restarted.tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
   assert.equal((await f.pool.query(`SELECT max(revision)::int AS revision FROM dispatcher_evidence`)).rows[0].revision, 1);
 
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
@@ -161,7 +161,7 @@ pgTest('presence-only machine evidence registers under the existing machine gran
       session: 'MacBook-Pro-M1:trantor', machine: 'MacBook-Pro-M1', llm: 'claude',
       online: true, status: 'working', lastSeen: nowMs - 1000,
     }] } });
-  assert.deepEqual(await bridge.tick(), { observed: 2, written: 2, skipped: 0 });
+  assert.deepEqual(await bridge.tick(), { observed: 2, written: 2, skipped: 0, rejected: 0 });
   const rows = (await f.pool.query(`SELECT kind,source,source_ref FROM dispatcher_evidence ORDER BY kind`)).rows;
   assert.deepEqual(rows, [
     { kind: 'machine', source: 'machine-beats', source_ref: `presence:MacBook-Pro-M1:${nowMs - 1000}` },
@@ -184,14 +184,14 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   assert.equal((await bridge.tick()).written, 5);
 
   await f.service.registerBridgeGrant('local', { ...bridgeGrant, revoked: true }, owner);
-  await assert.rejects(bridge.tick(), { status: 403, code: 'permission_denied' });
+  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 0, rejected: 5 });
   assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
   const current = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   // #14735: a revoked grant turns the bridge off, which the snapshot names while the evidence is still fresh.
   assert.deepEqual(current.degraded, ['bridge_grant_missing']);
 
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
-  assert.deepEqual(await bridge.tick(), { observed: 0, written: 0, skipped: 0 });
+  assert.deepEqual(await bridge.tick(), { observed: 0, written: 0, skipped: 0, rejected: 0 });
   const expired = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(expired.snapshot.accounts, []);
   assert.deepEqual(expired.snapshot.machines, []);
@@ -251,4 +251,84 @@ test('projected capacity and CLI list matching seats without exposing subjects',
   assert.ok(!result.out.includes(matched.accountIdentity.subject));
   assert.doesNotMatch(result.out, /"s-[a-f0-9]{32}"/);
 
+});
+
+pgTest('changed presence fields at fixed source times conflict, then bridge observations recover across ticks and restarts', async t => {
+  let nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const data = sourceData(nowMs);
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const make = (service = f.service) => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
+    clock: () => nowMs });
+  assert.equal((await make().tick()).written, 5);
+  const before = make().build(data);
+  data.seats[0].online = false;
+  nowMs += 1000;
+  const after = make().build(data);
+  for (const kind of ['machine', 'seat']) {
+    const old = before.find(row => row.kind === kind);
+    const changed = after.find(row => row.kind === kind);
+    assert.equal(changed.observedAtMs, old.observedAtMs);
+    if (kind === 'machine') {
+      assert.equal(old.record.activeSeats, 1);
+      assert.equal(changed.record.activeSeats, 0);
+      assert.equal(changed.record.health.value.seatsRunning, 0);
+    } else {
+      assert.equal(old.record.busy, true);
+      assert.equal(changed.record.busy, false);
+    }
+    await assert.rejects(f.service.registerEvidence('local', changed, { grant: 'bridge' }), { code: 'evidence_conflict' });
+  }
+  assert.deepEqual(await make().tick(), { observed: 5, written: 2, skipped: 3, rejected: 0 });
+  nowMs += 1000;
+  assert.deepEqual(await make().tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
+  const rows = (await f.pool.query(`SELECT kind,observed_at_ms,expires_at_ms,row FROM dispatcher_evidence
+    WHERE kind IN ('machine','seat') AND revision=2 ORDER BY kind`)).rows;
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(Number(row.observed_at_ms), nowMs - 1000);
+    assert.equal(Number(row.expires_at_ms), after.find(e => e.kind === row.kind).expiresAtMs);
+  }
+  const restarted = createDispatcherOperations({ durableStore: new PgStore({ pool: f.pool }), orgId: 'local', clock: () => nowMs });
+  assert.deepEqual(await make(restarted).tick(), { observed: 5, written: 2, skipped: 3, rejected: 0 });
+  nowMs += 1000;
+  assert.deepEqual(await make(restarted).tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
+  data.seats[0].lastTurn.ts += 1;
+  data.seats[0].accountIdentity = null;
+  assert.equal((await make(restarted).tick()).rejected, 0);
+  const latest = (await f.pool.query(`SELECT row FROM dispatcher_evidence WHERE kind='seat' ORDER BY revision DESC LIMIT 1`)).rows[0].row;
+  assert.equal(latest.lastTurnMs, data.seats[0].lastTurn.ts);
+  assert.equal(latest.accountId, null);
+  nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
+  assert.deepEqual(await make(restarted).tick(), { observed: 0, written: 0, skipped: 0, rejected: 0 });
+});
+
+test('one rejected envelope leaves later writes running and logs once until recovery', async () => {
+  let nowMs = 2_000_000_000_000;
+  const data = sourceData(nowMs);
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const logs = [];
+  const writes = [];
+  let rejectMachine = true;
+  const service = { registerEvidence: async (_orgId, envelope) => {
+    if (rejectMachine && envelope.kind === 'machine') throw Object.assign(new Error('conflict'), { code: 'evidence_conflict' });
+    writes.push(envelope.kind);
+    return { replayed: false };
+  } };
+  const tick = () => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
+    clock: () => nowMs, log: message => logs.push(message) }).tick();
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await tick(), { observed: 5, written: 4, skipped: 0, rejected: 1 });
+    nowMs++;
+  }
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /machine:netcup: evidence_conflict/);
+  assert.equal(writes.filter(kind => kind === 'seat').length, 3);
+  assert.equal(writes.filter(kind => kind === 'model').length, 3);
+  rejectMachine = false;
+  assert.equal((await tick()).rejected, 0);
+  rejectMachine = true;
+  assert.equal((await tick()).rejected, 1);
+  assert.equal(logs.length, 2);
 });
