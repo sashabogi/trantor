@@ -2,6 +2,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { classifyAttemptVerification, validateAcceptanceRecord } from "../../lib/dispatcher/acceptance.mjs";
 
 let ledgerCache = { mtimeMs: -1, rows: [] };
 const TURN_OUTCOMES = new Set(["completed", "asked", "blocked", "no-delivery", "empty", "stalled", "cut", "rejected", "api-error"]);
@@ -26,19 +27,34 @@ function validAttempt(attempt, row, nowMs) {
   if (attempt.commit !== "" && (typeof attempt.commit !== "string" || !/^[0-9a-f]{40}$/i.test(attempt.commit))) return null;
   if (!TURN_OUTCOMES.has(attempt.outcome) || attempt.outcome !== row.outcome || typeof attempt.infraFailure !== "boolean") return null;
   if (!(attempt.tokens === null || safeInteger(attempt.tokens))) return null;
-  return {
+  // B2 (#14672): additive verification evidence, validated but NOT trusted — a producer-embedded
+  // acceptance is re-adjudicated on every read and never counts unless it survives independence.
+  const acceptance = attempt.acceptance == null ? null : validateAcceptanceRecord(attempt.acceptance);
+  if (attempt.acceptance != null && !acceptance) return null;
+  const producerIdentityIds = attempt.producerIdentityIds === undefined || attempt.producerIdentityIds === null
+    ? undefined : (Array.isArray(attempt.producerIdentityIds) && attempt.producerIdentityIds.length <= 100
+      && attempt.producerIdentityIds.every(id => stringWithin(id, 200)) ? attempt.producerIdentityIds : null);
+  if (producerIdentityIds === null) return null;
+  const cardRevision = attempt.cardRevision === undefined || attempt.cardRevision === null
+    ? undefined : (safeInteger(attempt.cardRevision) ? attempt.cardRevision : null);
+  if (cardRevision === null) return null;
+  const valid = {
     id: attempt.id, card: attempt.card, seat: attempt.seat, project: attempt.project,
     provider: attempt.provider, model: attempt.model, effort: attempt.effort, harness: attempt.harness,
     taskKind: attempt.taskKind, difficulty: attempt.difficulty, machine: attempt.machine,
     start: attempt.start, end: attempt.end, commit: attempt.commit, outcome: attempt.outcome,
     infraFailure: attempt.infraFailure, tokens: attempt.tokens,
   };
+  if (acceptance !== null) valid.acceptance = acceptance;
+  if (producerIdentityIds !== undefined) valid.producerIdentityIds = producerIdentityIds;
+  if (cardRevision !== undefined) valid.cardRevision = cardRevision;
+  return valid;
 }
 
 function validTurnRow(row, nowMs) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   if ("prompt" in row || "output" in row || "text" in row) return null;
-  if (typeof row.id !== "string" || !/^[0-9a-f]{32}$/i.test(row.id) || row.v !== 1) return null;
+  if (typeof row.id !== "string" || !/^[0-9a-f]{32}$/i.test(row.id) || (row.v !== 1 && row.v !== 2)) return null;
   if (!safeInteger(row.ts, 1) || row.ts > nowMs + 60000 || !safeInteger(row.turn, 1)) return null;
   if (!stringWithin(row.persona, 120) || !stringWithin(row.agent, 80) || !stringWithin(row.project, 80)) return null;
   // A machine with no label configured reports "" (lib/machine-label.mjs): that is a valid row, not a dropped one.
@@ -55,11 +71,53 @@ function validTurnRow(row, nowMs) {
   if (row.stderrTail !== undefined && (typeof row.stderrTail !== "string" || row.stderrTail.length > 8000)) return null;
   if (row.extensions !== undefined && !safeInteger(row.extensions)) return null;
   if (row.boxMs !== undefined && !safeInteger(row.boxMs)) return null;
+  // B2 (#14672, §5.2): v2 adds top-level executionAttemptId/generation/segmentId to the same v1
+  // fields and the same dedupe ID. Links are all-null, or a non-null attempt id with a positive
+  // generation (segment may stay null when unknown); unbound/forged v2 links are rejected, never
+  // stored, and never downgraded to v1.
+  if (row.v === 2) {
+    const attemptIdOk = row.executionAttemptId == null || stringWithin(row.executionAttemptId, 200);
+    const generationOk = row.executionGeneration == null || safeInteger(row.executionGeneration, 1);
+    const segmentOk = row.executionSegmentId == null || stringWithin(row.executionSegmentId, 200);
+    const linked = row.executionAttemptId != null && row.executionGeneration != null;
+    const unlinked = row.executionAttemptId == null && row.executionGeneration == null;
+    if (!attemptIdOk || !generationOk || !segmentOk || (!linked && !unlinked)) return null;
+  }
   const attempt = row.attempt === undefined ? null : validAttempt(row.attempt, row, nowMs);
   if (row.attempt !== undefined && !attempt) return null;
   const valid = { ...row, id: row.id.toLowerCase(), verdict: row.verdict.slice(0, 600) };
+  if (row.v === 1) {
+    delete valid.executionAttemptId;
+    delete valid.executionGeneration;
+    delete valid.executionSegmentId;
+  } else {
+    valid.executionAttemptId = row.executionAttemptId == null ? null : String(row.executionAttemptId);
+    valid.executionGeneration = row.executionGeneration == null ? null : Number(row.executionGeneration);
+    valid.executionSegmentId = row.executionSegmentId == null ? null : String(row.executionSegmentId);
+  }
   if (attempt) valid.attempt = attempt;
   return valid;
+}
+
+// The v2 executor-attempt view (§5.2 read projection): attempts with explicit pending/legacy
+// status. Only an acceptance that survives read-side re-adjudication marks accepted/failed; a
+// producer-embedded acceptance is rejected and the attempt stays pending.
+function executorAttemptView(row) {
+  const attempt = row.attempt;
+  const verification = classifyAttemptVerification({ ...attempt, executionAttemptId: row.executionAttemptId == null ? null : row.executionAttemptId });
+  return {
+    id: row.executionAttemptId != null ? row.executionAttemptId : attempt.id,
+    generation: row.executionGeneration == null ? null : row.executionGeneration,
+    segmentId: row.executionSegmentId == null ? null : row.executionSegmentId,
+    provenance: row.executionAttemptId != null ? "managed" : "legacy",
+    project: attempt.project, card: attempt.card, cardRevision: attempt.cardRevision === undefined ? null : attempt.cardRevision,
+    seat: attempt.seat, producerIdentityIds: attempt.producerIdentityIds === undefined ? [] : attempt.producerIdentityIds,
+    provider: attempt.provider, model: attempt.model, effort: attempt.effort, harness: attempt.harness,
+    taskKind: attempt.taskKind, difficulty: attempt.difficulty, machine: attempt.machine,
+    outcome: attempt.outcome, start: attempt.start, end: attempt.end, commit: attempt.commit,
+    tokens: attempt.tokens, infraFailure: attempt.infraFailure,
+    verification: { status: verification.status, acceptance: verification.acceptance, rejected: verification.rejected },
+  };
 }
 
 export async function routeInsights({ res, q, P, req, auth, ctx }) {
@@ -101,8 +159,14 @@ export async function routeInsights({ res, q, P, req, auth, ctx }) {
         project: q.project || "", agent: q.agent || "",
         since: numberQuery(q.since, 0), until: numberQuery(q.until, Number.MAX_SAFE_INTEGER),
       });
-      const attempts = rows.filter(row => row.attempt).map(row => row.attempt);
-      return json(res, 200, { attempts: filterReadable(auth, attempts, attempt => attempt.project || "").slice(0, limit) });
+      const withAttempts = rows.filter(row => row.attempt);
+      // Default remains the legacy projection (§5.2); `?version=2` exposes executor attempts with
+      // explicit pending/legacy status. Operational "completed" stats never change here.
+      if (q.version === "2") {
+        const projected = withAttempts.map(row => executorAttemptView(row));
+        return json(res, 200, { attempts: filterReadable(auth, projected, attempt => attempt.project || "").slice(0, limit) });
+      }
+      return json(res, 200, { attempts: filterReadable(auth, withAttempts.map(row => row.attempt), attempt => attempt.project || "").slice(0, limit) });
     }
     if (req.method === "GET" && P === "/economics") {   // the brain's books, surfaced: scrooge ledger + quota profile
       const out = { scrooge: null, lifetime: null, profile: null };
