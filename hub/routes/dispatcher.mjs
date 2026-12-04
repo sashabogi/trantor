@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WorkCardSchema, UsageEventSchema, ArtifactSchema, SnapshotSchema, PolicySchema } from '../../lib/dispatcher/schemas.mjs';
+import { WorkCardSchema, UsageEventSchema, ArtifactSchema, SnapshotSchema, PolicySchema, MAX_ADVISE_CARDS } from '../../lib/dispatcher/schemas.mjs';
 import { DispatchRequestSchema, reject, storedScopeAllows } from '../../lib/dispatcher/admission.mjs';
 import { canonicalJson, verifySnapshot } from '../../lib/dispatcher/snapshot.mjs';
 import { verifyPolicy } from '../../lib/dispatcher/policy.mjs';
@@ -8,8 +8,8 @@ import { plan } from '../../lib/dispatcher/planner.mjs';
 const text = z.string().min(1).max(8192);
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const AdviceRequestSchema = z.strictObject({ schemaVersion: z.literal(1), project: text,
-  snapshotId: text.optional(), policyVersion: text.optional(), cards: z.array(WorkCardSchema),
-  drafts: z.array(WorkCardSchema).optional() });
+  snapshotId: text.optional(), policyVersion: text.optional(), cards: z.array(WorkCardSchema).max(MAX_ADVISE_CARDS),
+  drafts: z.array(WorkCardSchema).max(MAX_ADVISE_CARDS).optional() }).refine(r => r.cards.length + (r.drafts?.length || 0) <= MAX_ADVISE_CARDS);
 export const AdviceAuthoritySchema = z.strictObject({ snapshot: SnapshotSchema, policy: PolicySchema });
 export const AttemptEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('usage'), event: UsageEventSchema }),
@@ -22,13 +22,14 @@ async function readable(client, orgId, actor, project) {
   if (!row || row.revoked_at != null || !storedScopeAllows(row, project, ['read','write','approver','owner'])) {
     reject('permission_denied', 403);
   }
+  return row;
 }
 
 async function advise(service, orgId, input, actor, auth) {
   const request = AdviceRequestSchema.parse(input);
   if ([...request.cards, ...request.drafts || []].some(c => c.project !== request.project)) reject('permission_denied', 403);
   return service.store.locked(orgId, async client => {
-    await readable(client, orgId, actor, request.project);
+    const identity = await readable(client, orgId, actor, request.project);
     const authority = AdviceAuthoritySchema.parse(await service.readAdvice(client, { orgId, request, actor }));
     let snapshot;
     try { snapshot = verifySnapshot(authority.snapshot); verifyPolicy(authority.policy); } catch { reject('snapshot_invalid'); }
@@ -38,12 +39,15 @@ async function advise(service, orgId, input, actor, auth) {
       const stored = snapshot.readyQueue.find(c => c.project === card.project && c.card === card.card);
       if (!stored || canonicalJson(stored) !== canonicalJson(card)) reject('card_stale');
     }
-    const decision = plan({ ...authority, cards: [...request.cards, ...request.drafts || []] });
+    const cards = [...request.cards, ...request.drafts || []].sort((a,b) => a.project < b.project ? -1 : a.project > b.project ? 1 : a.card - b.card);
+    if (new Set(cards.map(c => `${c.project}:${c.card}`)).size !== cards.length
+      || request.drafts?.some(c => snapshot.readyQueue.some(s => s.project === c.project && s.card === c.card))) reject('schema_invalid', 422);
+    const decision = plan({ ...authority, cards });
     const dispatchable = !request.drafts?.length;
     if (dispatchable) await client.query(`INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7)
       ON CONFLICT(org_id,id) DO NOTHING`, [orgId, decision.id, request.project, decision.snapshotId,
       decision.policyVersion, decision.createdAtMs, decision]);
-    return { schemaVersion: 1, dispatchable, decision: service.projectDecision(decision, auth) };
+    return { schemaVersion: 1, dispatchable, decision: service.projectDecision(decision, { ...auth, identity }) };
   });
 }
 
@@ -62,6 +66,10 @@ export async function routeDispatcher({ req, res, q: _q, P, auth, ctx }) {
     if (advice) return ctx.json(res, 200, await advise(service, orgId, await ctx.body(req), actor, auth));
     if (dispatch) {
       const input = DispatchRequestSchema.parse(await ctx.body(req));
+      if (ctx.crossProjectGuard) {
+        const cross = ctx.crossProjectGuard(auth, '/dispatch', input);
+        if (!cross.ok) reject('permission_denied', 403);
+      }
       const result = await service.admission.dispatch(orgId, input, actor);
       return ctx.json(res, result.replayed ? 200 : 202, result);
     }
