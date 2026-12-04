@@ -68,7 +68,9 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // #6148: WHAT a session is rides its peer row (kind "genesis" = the CLI's brief-poster,
       // "agent" = a crew seat) — /peers hands it to the app so the seat strip can tell them apart.
       if (pr) { if (b.model) pr.model = String(b.model).slice(0, 80); if (b.llm) pr.llm = String(b.llm).slice(0, 40); if (b.kind) pr.kind = String(b.kind).slice(0, 40); }
-      if (pr && Object.hasOwn(b, 'accountIdentity')) {
+      // Hooks and MCP beats share the runner's session name; only the runner may rotate or clear its account binding.
+      const fromRunner = typeof b.persona === "string" && b.persona.length > 0 && typeof b.agent === "string" && b.agent.length > 0;
+      if (pr && fromRunner && Object.hasOwn(b, 'accountIdentity')) {
         const identity = b.accountIdentity;
         const provider = typeof identity?.provider === "string" && /^[a-z0-9-]{1,60}$/.test(identity.provider) ? identity.provider : 'unknown';
         const subject = typeof identity?.subject === "string" && /^s-[a-f0-9]{32}$/.test(identity.subject) ? identity.subject : null;
