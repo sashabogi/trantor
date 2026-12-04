@@ -6,7 +6,7 @@
 
 // Hermetic: temp data dir, no provider network.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../../lib/identity.mjs";
@@ -160,6 +160,31 @@ try {
   ok(seats.length === 3 && seats.some((s) => s.session === seatB.name), "the owner sees both projects' seats and the human sender");
   const bySeat24 = capacity.body.burn?.windows?.["24h"]?.bySeat || [];
   ok(bySeat24.length === 2 && bySeat24.some((s) => s.persona === "kimi-9"), "the owner's per-seat burn spans projects");
+
+  // ---- crew spend: scrooge one-shot receipts join the burn view (#14671) ---------------------
+  // Real dollars only — the hub host's ledger, the same file /economics reads; failures cost
+  // nothing and never appear. The hub's HOME is this test dir, so the fixture is hermetic.
+  const ledgerDir = join(dir, ".token-scrooge");
+  mkdirSync(ledgerDir, { recursive: true });
+  const nowS = Math.floor(now / 1000);
+  writeFileSync(join(ledgerDir, "calls.jsonl"), [
+    JSON.stringify({ ts: nowS - 600, provider: "deepseek", model: "deepseek-v4-pro", task: "code", project, cwd: dir, tokens_in: 1000, tokens_out: 200, cost_usd: 0.00123, duration_ms: 5000, ok: true }),
+    JSON.stringify({ ts: nowS - 5000, provider: "openrouter", model: "or-model", task: "code", project: other, cwd: dir, tokens_in: 500, tokens_out: 100, cost_usd: 0.0005, duration_ms: 3000, ok: true }),
+    JSON.stringify({ ts: nowS - 700, provider: "deepseek", model: "deepseek-v4-pro", task: "code", project, cwd: dir, ok: false, error: "HTTP 429", duration_ms: 100 }),
+    "not-json",
+  ].join("\n") + "\n");
+  capacity = await request(base, reader, "/capacity", undefined, "GET");
+  const spend24 = capacity.body.burn?.windows?.["24h"];
+  const spend1h = capacity.body.burn?.windows?.["1h"];
+  ok(spend24?.spendUsdMicros === 1730, "crew USD spend joins the burn totals ($0.00123 + $0.0005, failures and junk lines excluded)");
+  ok(spend24?.spendBilledUsdMicros === 0 && spend24?.spendEstimatedUsdMicros === 1730, "scrooge receipts are labelled estimated, never billed");
+  ok(spend24?.spendUnknownCount === 0, "unknown receipts count separately and never sum as zero");
+  ok(spend1h?.spendUsdMicros === 1230, "the 1h window counts only recent receipts");
+  const oneShotSeat = (spend1h?.bySeat || []).find((s) => s.persona === "");
+  ok(oneShotSeat && oneShotSeat.spendUsdMicros === 1230 && oneShotSeat.project === project && oneShotSeat.spendCalls === 1,
+    "the one-shot seat row carries its project's spend");
+  ok((spend24?.bySeat || []).every((s) => s.project !== other), "the projA reader never sees projB's spend rows");
+  ok(spend24?.turns === 3 && spend24?.tokens === 1084, "adding spend leaves the turn/token burn untouched");
 
   // ---- staleness and auth -------------------------------------------------------------------
   await new Promise((resolve) => setTimeout(resolve, 500));   // > RELAY_HEALTH_STALE_MS=400

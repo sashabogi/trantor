@@ -68,6 +68,17 @@ export type TerminalDeps = {
   subscribeDragDrop(handler: (event: PaneDragDropEvent) => void): () => void;
 };
 
+/** After a lost WebGL context: drop the addon (xterm swaps its DOM renderer back in) and repaint
+ *  every row, since the fallback renderer starts empty and would otherwise wait for new output. */
+export function recoverFromContextLoss(
+  term: { refresh(start: number, end: number): void; readonly rows: number },
+  addon: { dispose(): void },
+): void {
+  void invoke("app_log", { line: "terminal #14686 webgl context lost; falling back to the DOM renderer" }).catch(() => {});
+  try { addon.dispose(); } catch { /* already gone */ }
+  try { term.refresh(0, Math.max(0, term.rows - 1)); } catch { /* terminal disposed meanwhile */ }
+}
+
 // The real xterm wiring lives here and nowhere else, so its concrete types line up naturally
 // instead of being asserted into place at a call site.
 function createXtermSession(host: HTMLElement): PaneSession {
@@ -88,7 +99,9 @@ function createXtermSession(host: HTMLElement): PaneSession {
   try {
     const addon = new WebglAddon();
     term.loadAddon(addon);
-    addon.onContextLoss(() => { try { addon.dispose(); } catch { /* already gone */ } webgl = null; });
+    // #14686: the addon is pinned to xterm 5's line; a mismatched one threw in dispose, leaked its
+    // context and left the evicted orchestrator terminal blank (held by TerminalPane.test.tsx).
+    addon.onContextLoss(() => { webgl = null; recoverFromContextLoss(term, addon); });
     webgl = addon;
   } catch { webgl = null; }
 

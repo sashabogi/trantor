@@ -10,6 +10,8 @@ mod asks;
 mod dismissals;
 mod genesis;
 mod graft_cli;
+#[cfg(test)]
+mod test_support;
 mod right_panel;
 mod cc_suggestion;
 mod composer_draft;
