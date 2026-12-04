@@ -414,9 +414,10 @@ const PARKF = join(homedir(), ".agent-bus", `park-${PERSONA}-${PROJ}.json`);
 // #9778: the seat's recorded containers, persisted per seat so a card close, a park or
 // `trantor down <seat>` can stop what the seat started even after this runner is gone.
 const DOCKERF = dockerStatePathFor(PERSONA, PROJ);
+const DOCKER_SEAT = `${PERSONA}:${PROJ}`;
 // One bus line per sweep, naming what was stopped; docker absent sweeps stay silent by contract.
 async function janitorStop(why, card) {
-  const r = dockerSweep({ path: DOCKERF, card });
+  const r = dockerSweep({ path: DOCKERF, card, owner: DOCKER_SEAT });
   if (r.skipped || !r.stopped.length) return;
   const text = `🧹 ${SESSION} stopped ${r.stopped.length} container(s) (${why}): ${r.stopped.join(", ")}${r.failed.length ? ` · could not stop: ${r.failed.join(", ")}` : ""}`;
   log(text);
@@ -1121,6 +1122,7 @@ exit $turn_exit`;
     // so a handoff spawn would only leak an unmanaged interactive window.
     TRANTOR_NO_HANDOFF_SPAWN: "1", TRANTOR_NO_BATON_SPAWN: "1",
     TRANTOR_HEAVY_GATE_WAIT_DIR: HEAVY_WAIT_DIR,
+    TRANTOR_DOCKER_SEAT: `${PERSONA}:${PROJ}`,
     // Spelled out here, not HEAVY_SHIM_DIR: the turn drills run this function alone, without the module's constants (#14048).
     PATH: `${join(import.meta.dirname, "heavy-gate-shim")}:${process.env.PATH || ""}`,
     // #6206: the seat's transcript dir — a real CLI ignores it, a drill's fake CLI writes
@@ -1250,7 +1252,7 @@ exit $turn_exit`;
   const busActive = await busActivitySince(busSeqBefore);
   // #9778: containers this turn created are recorded against its card — and land on the telemetry
   // row, which is the ledger the seat record (#7762) is derived from.
-  const dockerNew = newContainers(dockerBefore, listContainers());
+  const dockerNew = newContainers(dockerBefore, listContainers(), `${PERSONA}:${PROJ}`);
   if (dockerNew.length) {
     recordContainers({ path: DOCKERF, card: sessionCard || 0, containers: dockerNew });
     log(`turn started ${dockerNew.length} container(s) — recorded against #${sessionCard || 0}: ${dockerNew.map(c => c.name || c.id).join(", ")}`);
