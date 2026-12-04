@@ -7,15 +7,16 @@ import { fileURLToPath } from "node:url";
 import { stableNodeExec } from "../lib/launch-node.mjs";
 import { reloadLaunchAgent } from "../lib/launchd.mjs";
 import { busDir } from "../lib/project.mjs";
+import { sessionContext } from "../hooks/lib/api.mjs";
 
 export const BALANCES_LABEL = "com.trantor.balances";
 const SELF = fileURLToPath(import.meta.url);
 const BALANCES_SCRIPT = join(dirname(SELF), "balances.mjs");
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 
-export function balancesPlist({ bus, home = homedir(), script = SELF, path = process.env.PATH || "/usr/bin:/bin" }) {
+export function balancesPlist({ bus, home = homedir(), script = SELF, path = process.env.PATH || "/usr/bin:/bin", context = sessionContext() }) {
   const body = stableNodeExec(script, ["run"]);
-  const env = { AGENT_BUS_DIR: bus, HOME: home, PATH: path };
+  const env = { AGENT_BUS_DIR: bus, HOME: home, PATH: path, RELAY_SESSION: context.session, RELAY_PROJECT: context.project };
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>

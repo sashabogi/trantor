@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { balancesPlist, runBalancesOnce } from "../../bin/balances-agent.mjs";
 import { plistPinnedPaths, plistProgramArguments } from "../../lib/launch-node.mjs";
 import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
@@ -16,7 +17,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const calls = path => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 
 test("balances plist runs every four minutes through the stable node resolver", () => {
-  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", script: "/repo/bin/balances-agent.mjs", path: "/opt/homebrew/bin:/usr/bin:/bin" });
+  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", script: "/repo/bin/balances-agent.mjs", path: "/opt/homebrew/bin:/usr/bin:/bin", context: { session: "MacBook-Pro-M1:trantor", project: "trantor" } });
   const args = plistProgramArguments(plist);
   assert.deepEqual(args.slice(0, 2), ["/bin/bash", "-c"]);
   assert.match(args[2], /command -v node/);
@@ -24,28 +25,54 @@ test("balances plist runs every four minutes through the stable node resolver", 
   assert.match(plist, /<key>StartInterval<\/key><integer>240<\/integer>/);
   assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(plist, /<key>HOME<\/key><string>\/Users\/x<\/string>/);
+  assert.match(plist, /<key>RELAY_SESSION<\/key><string>MacBook-Pro-M1:trantor<\/string>/);
+  assert.match(plist, /<key>RELAY_PROJECT<\/key><string>trantor<\/string>/);
   assert.doesNotMatch(plist, /\/Cellar\/node/);
   assert.deepEqual(plistPinnedPaths(plist).filter(path => path !== "/bin/bash"), ["/repo/bin/balances-agent.mjs"]);
 });
 
-test("required publishing fails only when neither hub accepts the snapshot", async () => {
+test("required publishing needs the project hub even when the local hub accepts", async () => {
   const snapshot = { machine: "mac", balances: [] };
   const targets = [];
   const accepted = await publishBalanceSnapshot(snapshot, {
     required: true,
-    post: async target => { targets.push(target); return { ok: target.startsWith("http"), status: 200 }; },
+    post: async target => { targets.push(target); return { ok: target === "/balances", status: target === "/balances" ? 200 : 503 }; },
   });
   assert.equal(accepted, true);
   assert.deepEqual(targets, ["/balances", "http://127.0.0.1:4477/balances"]);
+  await assert.rejects(publishBalanceSnapshot(snapshot, {
+    required: true,
+    post: async target => ({ ok: target !== "/balances", status: target === "/balances" ? 401 : 200 }),
+  }), /not accepted by the project hub.*401/);
   targets.length = 0;
   await publishBalanceSnapshot(snapshot, { post: async target => { targets.push(target); return { ok: true, status: 200 }; } });
   assert.equal(targets.length, 2, "manual publishing still updates project and local hubs");
   await assert.rejects(publishBalanceSnapshot(snapshot, {
     required: true,
     post: async () => ({ ok: false, status: 503 }),
-  }), /not accepted by either hub/);
+  }), /not accepted by the project hub/);
   const manual = await publishBalanceSnapshot(snapshot, { post: async () => { throw new Error("offline"); } });
   assert.equal(manual, false);
+});
+
+test("shared 401 and local 200 exits non-zero and logs one episode", () => {
+  const bus = join(dir, "required-project-hub");
+  const script = join(dir, "required-project-hub.mjs");
+  const publisher = pathToFileURL(join(root, "lib", "balance-publish.mjs")).href;
+  writeFileSync(script, `import { publishBalanceSnapshot } from ${JSON.stringify(publisher)};
+try {
+  await publishBalanceSnapshot({}, { required: true, post: async target => ({ ok: target !== "/balances", status: target === "/balances" ? 401 : 200 }) });
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
+`);
+  const messages = [];
+  const options = { bus, script, log: message => messages.push(message) };
+  assert.equal(runBalancesOnce(options), 1);
+  assert.equal(runBalancesOnce(options), 1);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /not accepted by the project hub.*401/);
 });
 
 test("collector failures log once per episode and recovery rearms logging", () => {
@@ -114,11 +141,13 @@ if (cmd === 'list') console.log(s.loaded ? '7777\\t0\\tcom.trantor.balances' : '
       return { code: error.status, stdout: error.stdout, stderr: error.stderr };
     }
   };
-  const good = up();
+  const good = up({ RELAY_SESSION: "owner:trantor", RELAY_PROJECT: "trantor" });
   assert.equal(good.code, 0, good.stderr);
   assert.match(good.stdout, /com\.trantor\.balances installed \(pid 7777\)/);
   const plist = join(home, "Library", "LaunchAgents", "com.trantor.balances.plist");
   assert.match(readFileSync(plist, "utf8"), /<key>StartInterval<\/key><integer>240<\/integer>/);
+  assert.match(readFileSync(plist, "utf8"), /<key>RELAY_SESSION<\/key><string>owner:trantor<\/string>/);
+  assert.match(readFileSync(plist, "utf8"), /<key>RELAY_PROJECT<\/key><string>trantor<\/string>/);
   const rows = calls(log);
   assert.ok(rows.some(row => row[1] === "bootout"));
   assert.equal(rows.filter(row => row[1] === "bootstrap").length, 2);

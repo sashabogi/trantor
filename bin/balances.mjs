@@ -37,7 +37,7 @@ const balances = [...detected, ...profileScoped];
 const low = thresholds();
 
 // Push to the project and LOCAL hubs. Manual reports are best-effort;
-// --require-push makes the scheduled collector fail when neither hub accepts the snapshot.
+// --require-push makes the scheduled collector fail unless the project hub accepts the snapshot.
 // "publishUsage": false means a seats-only machine: skip both pushes but still print the report.
 let publishFailed = false;
 if (!noPush && publishUsageEnabled()) {
