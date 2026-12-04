@@ -417,6 +417,31 @@ integration enforces the byte limit before parsing; these schemas enforce field
 and collection bounds. Wire schemas validate data, not verifier authorization,
 resource enforcement, DAG readiness, or transactional admission.
 
+B3 gate ruling (#14674): `Candidate.model` is nullable only for the existing live
+CLI-default seat/harness. `QualityPrior` additionally requires `rates:
+{usdMicrosPerMTok: integer|null, quotaMillionthsPerMTok: integer|null}`,
+`rateSource: string`, and `rateAsOfMs: integer`. Rates cover one million total
+tokens. The planner computes each window's E as ceil(tokenEstimate × rate / 1e6);
+any missing rate excludes the candidate as `no_estimate`. `Charge.maxLiability`
+equals E in shadow output; it is not a reservation. B5 adds its in-flight bound B
+and computes H at admission. Legacy rate seeds use the larger input/output price
+from `engine/registry.template.json`, with timestamp zero and explicit provenance;
+quota rates stay null until calibrated or supplied by an operator. Missing duration
+and success priors are never fabricated to make those seeds launchable.
+Unknown CLI defaults retain `model:null` but defer with `no_estimate` in the first
+wave; the gate explicitly deferred nullable-model priors/fitness cells to follow-up.
+
+`lib/dispatcher/planner.mjs` exports pure `plan({snapshot, policy, cards})` and
+candidate/evidence/fitness/priority helpers. It derives canonical candidate IDs,
+uses `crew-v1` qualification, and returns shadow `Decision` data. It evaluates the
+complete internal ready queue, including competing projects; the hub must authorize
+inputs and filter outputs before exposing them. Batch IDs hash the sorted unique
+project/card/revision set within the owning hub; B5 owns organization scoping,
+immutable batch membership, durable counters, admission CAS and recovery probes.
+The planner never advances a breaker or persists a fairness/exploration counter.
+Resource keys must already have symlink aliases resolved by collection/admission;
+the pure overlap check folds case conservatively and rejects traversal.
+
 `CandidateScore` extends `Candidate` with `expectedMs`, `qualityProbabilityPpm`,
 `sampleCount`, `poolLevel`, `normalizedCostPpm`, `rank`, and `constraints`.
 Pool levels are `exact`, `without-machine`, `without-kind`, `without-effort`, `prior`.
