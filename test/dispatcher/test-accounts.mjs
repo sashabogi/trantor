@@ -4,10 +4,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createPrivateKey, sign as cryptoSign, createHash } from 'node:crypto';
-import { accountId, bindAccounts, observationFreshness, protectedReserve, activeOverride,
+import { resolveSeatAccount, providerSubject, readProviderIdentity, runnerAccountIdentity, accountId, bindAccounts, observationFreshness, protectedReserve, activeOverride,
   escrowDebits, windowAdmission, admitCharges, epochUsage, epochAvailability, canReanchor,
   dailyWindow, zoneChangeKeepsAllowance, applyRollover, boundaryHolds,
   evidenceString, validateBindingRepairEvidence, EVIDENCE_FRESH_MS } from '../../lib/dispatcher/accounts.mjs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { routeAdmin } from '../../hub/routes/admin.mjs';
+import { fetchBalances, snapshotPayload } from '../../lib/balances.mjs';
 import { DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 
 const POLICY = DEFAULT_POLICY;
@@ -413,4 +418,177 @@ test('a malformed repair request or an unsupported lease disposition is rejected
   const transfer = repairFixture({ requestOverrides: { outstandingLeaseAction: 'transfer-leases' } });
   assert.equal(validateBindingRepairEvidence(transfer).reasons[0], 'unsupported_lease_action');
   assert.equal(validateBindingRepairEvidence({}).reasons[0], 'request_malformed');
+});
+
+function identityFixture(t) {
+  const output = fileURLToPath(new URL('../../.agent-bus-out/', import.meta.url));
+  mkdirSync(output, { recursive: true });
+  const home = mkdtempSync(join(output, 'account-login-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const put = (path, value) => {
+    const file = join(home, path);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, JSON.stringify(value));
+  };
+  return { home, put };
+}
+
+test('provider subject uses the agreed hash and rejects missing or email-only identities', () => {
+  const subject = providerSubject({ provider: 'codex', loginId: 'account-1' });
+  assert.equal(subject, `s-${createHash('sha256').update('codex\u0000account-1').digest('hex').slice(0, 32)}`);
+  assert.notEqual(subject, providerSubject({ provider: 'claude', loginId: 'account-1' }));
+  for (const loginId of [null, undefined, '', {}, ['account-1'], 'user@example.test']) {
+    assert.equal(providerSubject({ provider: 'codex', loginId }), null);
+  }
+});
+
+test('runner and balance collector emit the same opaque subject from one Codex login', async t => {
+  const { home, put } = identityFixture(t);
+  put('.codex/auth.json', { tokens: { account_id: 'account-fixture', access_token: 'secret-access',
+    id_token: `x.${Buffer.from(JSON.stringify({ sub: 'user-fixture', email: 'private@example.test' })).toString('base64url')}.y` } });
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ rate_limit: {
+    primary_window: { used_percent: 15, limit_window_seconds: 18000 } } }) });
+  const [balance] = await fetchBalances({}, { only: ['codex'], home });
+  const runner = runnerAccountIdentity({ harness: 'codex', home, env: {} });
+  assert.equal(balance.subject, runner.subject);
+  assert.equal(balance.subject, providerSubject({ provider: 'codex', loginId: 'account-fixture' }));
+  assert.equal(balance.subjectReason, null);
+  assert.ok(!JSON.stringify(balance).includes(balance.subject));
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(balance)), 'subject'), false);
+  const pushed = snapshotPayload([balance], { machine: 'fixture', profile: {} });
+  assert.equal(JSON.parse(JSON.stringify(pushed)).balances[0].subject, runner.subject);
+
+  for (const secret of ['account-fixture', 'user-fixture', 'secret-access', 'private@example.test']) {
+    assert.ok(!JSON.stringify({ balance, runner }).includes(secret));
+  }
+});
+
+test('login readers keep missing and conflicting accounts unmapped', t => {
+  const { home, put } = identityFixture(t);
+  for (const provider of ['codex', 'claude', 'kimi', 'zai']) {
+    assert.deepEqual(readProviderIdentity({ provider, home, env: {} }), {
+      provider, subject: null, reason: `subject_unavailable:${provider}` });
+  }
+  put('.claude.json', { oauthAccount: { accountUuid: 'claude-user' } });
+  assert.equal(readProviderIdentity({ provider: 'claude', home, env: {} }).subject,
+    providerSubject({ provider: 'claude', loginId: 'claude-user' }));
+  put('.claude/.credentials.json', { claudeAiOauth: { accountUuid: 'other-user' } });
+  assert.equal(readProviderIdentity({ provider: 'claude', home, env: {} }).subject, null);
+  put('.kimi-code/credentials/kimi-code.json', { access_token: 'secret', user_id: 'kimi-user' });
+  assert.equal(runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject,
+    providerSubject({ provider: 'kimi', loginId: 'kimi-user' }));
+  put('.local/share/opencode/auth.json', { zai: { key: 'secret-key', userId: 'zai-user' } });
+  const keyedSubject = providerSubject({ provider: 'zai', loginId: `key:${createHash('sha256').update('secret-key').digest('hex')}` });
+  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'secret-key' } }).subject, keyedSubject);
+  assert.notEqual(runnerAccountIdentity({ harness: 'glm', home, env: { ZAI_API_KEY: 'different-key' } }).subject, keyedSubject);
+  put('.local/share/opencode/auth.json', { zai: { key: 'secret-key' } });
+  assert.equal(runnerAccountIdentity({ harness: 'glm', home, env: {} }).subject, keyedSubject);
+  put('.codex/auth.json', { tokens: { access_token: 'secret', id_token: `x.${Buffer.from(JSON.stringify({ sub: 'codex-user' })).toString('base64url')}.y` } });
+  assert.equal(runnerAccountIdentity({ harness: 'codex', home, env: {} }).subject,
+    providerSubject({ provider: 'codex', loginId: 'codex-user' }));
+  writeFileSync(join(home, '.codex/auth.json'), 'broken');
+  assert.equal(runnerAccountIdentity({ harness: 'codex', home, env: {} }).reason, 'subject_unavailable:codex');
+});
+
+test('seat account matching requires one verified subject and never guesses by provider', () => {
+  const identity = { provider: 'codex', subject: providerSubject({ provider: 'codex', loginId: 'fixture' }) };
+  const account = { ...identity, id: 'a-fixture', status: 'verified' };
+  assert.deepEqual(resolveSeatAccount({ identity, accounts: [account] }), { accountId: 'a-fixture', reason: null });
+  assert.deepEqual(resolveSeatAccount({ identity, accounts: [account, { ...account, id: 'a-other' }] }),
+    { accountId: null, reason: 'subject_ambiguous:codex' });
+  assert.deepEqual(resolveSeatAccount({ identity: { provider: 'codex', subject: null }, accounts: [account] }),
+    { accountId: null, reason: 'subject_unavailable:codex' });
+  assert.deepEqual(resolveSeatAccount({ identity, accounts: [{ ...account, subject: 'other' }] }),
+    { accountId: null, reason: 'subject_unmatched:codex' });
+});
+
+test('presence ingestion preserves only opaque identity and clears a lost login', async () => {
+  const state = { peers: { 'codex:fixture': {} } };
+  const subject = providerSubject({ provider: 'codex', loginId: 'fixture-user' });
+  const register = async accountIdentity => routeAdmin({ req: { method: 'POST' }, P: '/register', auth: {},
+    ctx: { state, overseer: {}, body: async () => ({ session: 'codex:fixture', accountIdentity }),
+      crossProjectGuard: () => ({ ok: true }), touch: () => {}, markDirty: () => {},
+      json: () => {}, now: () => 1, PEER_TTL_MS: 1000 } });
+  await register({ provider: 'codex', subject, loginId: 'private-user', token: 'private-token' });
+  assert.deepEqual(state.peers['codex:fixture'].accountIdentity, { provider: 'codex', subject, reason: null });
+  await register({ provider: 'codex', subject: [subject] });
+  assert.equal(state.peers['codex:fixture'].accountIdentity.subject, null);
+  await register({ provider: 'codex', subject: 'private-token' });
+  assert.deepEqual(state.peers['codex:fixture'].accountIdentity,
+    { provider: 'codex', subject: null, reason: 'subject_unavailable:codex' });
+  assert.ok(!JSON.stringify(state).includes('private'));
+});
+
+test('a login rotation during collection cannot label the old balance with the new subject', async t => {
+  const { home, put } = identityFixture(t);
+  put('.codex/auth.json', { tokens: { account_id: 'before', access_token: 'before-token' } });
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => {
+    put('.codex/auth.json', { tokens: { account_id: 'after', access_token: 'after-token' } });
+    return { ok: true, json: async () => ({ rate_limit: { primary_window: { used_percent: 15 } } }) };
+  };
+  const [balance] = await fetchBalances({}, { only: ['codex'], home });
+  assert.equal(balance.subject, null);
+  assert.equal(balance.subjectReason, 'subject_unavailable:codex');
+});
+
+test('Kimi JWT user_id and API-key fingerprint match runner and collector subjects', async t => {
+  const { home, put } = identityFixture(t);
+  const jwt = `x.${Buffer.from(JSON.stringify({ user_id: 'kimi-jwt-user', sub: 'different-sub' })).toString('base64url')}.y`;
+  put('.kimi/credentials/kimi-code.json', { access_token: jwt });
+  assert.equal(runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject,
+    providerSubject({ provider: 'kimi', loginId: 'kimi-jwt-user' }));
+  const env = { ZAI_API_KEY: 'fixture-api-secret' };
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async url => ({ ok: true, text: async () => JSON.stringify({
+    data: url.includes('/subscription/') ? [] : { limits: [{ type: 'TOKENS_LIMIT', percentage: 20 }] } }) });
+  const [balance] = await fetchBalances(env, { only: ['zai'], home });
+  const runner = runnerAccountIdentity({ harness: 'opencode', model: 'zai-coding-plan/glm', home, env });
+  assert.equal(balance.subject, runner.subject);
+  assert.equal(balance.subject, providerSubject({ provider: 'zai',
+    loginId: `key:${createHash('sha256').update(env.ZAI_API_KEY).digest('hex')}` }));
+  assert.ok(!JSON.stringify({ balance, runner }).includes(env.ZAI_API_KEY));
+  assert.ok(!JSON.stringify({ balance, runner }).includes('key:'));
+  globalThis.fetch = async () => ({ ok: true, text: async () => JSON.stringify({
+    limits: [{ window: { duration: 300, timeUnit: 'minutes' }, detail: { remaining: 20, limit: 100 } }] }) });
+  const [kimiBalance] = await fetchBalances({}, { only: ['kimi'], home });
+  assert.equal(kimiBalance.subject, runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject);
+  assert.equal(kimiBalance.remainingPct, 20);
+  assert.ok(!JSON.stringify(kimiBalance).includes(jwt));
+
+});
+
+test('public balance JSON strips subjects while internal bridge input retains them', async (t) => {
+  const { home, put } = identityFixture(t);
+  const previousHome = process.env.HOME;
+  const previousBusDir = process.env.AGENT_BUS_DIR;
+  process.env.HOME = home;
+  process.env.AGENT_BUS_DIR = join(home, '.agent-bus');
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousBusDir === undefined) delete process.env.AGENT_BUS_DIR;
+    else process.env.AGENT_BUS_DIR = previousBusDir;
+  });
+  const subject = providerSubject({ provider: 'codex', loginId: 'private-account' });
+  const state = { balances: { ts: 100, entries: [{ provider: 'codex', ok: true, subject,
+    billingSubject: subject, kind: 'windows', windows: [] }] } };
+  for (const providers of [{}, {
+    zai: { tier: 'capped-sub', plan: 'fixture-zai' },
+    deepseek: { tier: 'capped-sub', plan: 'fixture-deepseek' },
+  }]) {
+    put('.agent-bus/profile.json', { providers });
+    let response;
+    await routeAdmin({ req: { method: 'GET' }, P: '/balances', q: {}, auth: {},
+      ctx: { state, overseer: {}, now: () => 100,
+        json: (_res, _status, body) => { response = body; } } });
+    assert.deepEqual(response.entries.map(entry => entry.provider).sort(),
+      ['codex', ...Object.keys(providers)].sort());
+    assert.ok(!JSON.stringify(response).includes(subject));
+    assert.equal(state.balances.entries[0].subject, subject);
+  }
 });

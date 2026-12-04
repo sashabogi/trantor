@@ -14,12 +14,27 @@ const sourceSlice = (start, end) => {
 };
 
 const apiSource = sourceSlice("async function api(path, body) {", "\n// ---- cmux sidebar integration");
+const identitySource = sourceSlice("const ACCOUNT_IDENTITY_REFRESH_MS", "// ---- activity truth");
 const statusSource = sourceSlice("async function registerStatus(status, extra = {}) {", "\n// ---- telling the ASSIGNER");
 const presenceSource = sourceSlice("    const presencePayload = {", "\n    writeFileSync(STAMPF");
 
 function runnerContext(machineLabel) {
   const calls = [];
+  const identityReads = [];
+  const secretsReads = [];
+  const timers = [];
   const context = createContext({
+    process: { env: {} }, cli: {}, join: (...parts) => parts.join('/'), homedir: () => '/fixture',
+    resolveKeys: env => env, resolveSecrets: () => { secretsReads.push(true); return {}; },
+    runnerAccountIdentity: ({ harness }) => {
+      identityReads.push(true);
+      return { provider: harness, subject: `s-${String(identityReads.length).padStart(32, "0")}`, reason: null };
+    },
+    setInterval: (refresh, interval) => {
+      const timer = { refresh, interval, unreferenced: false };
+      timers.push(timer);
+      return { unref: () => { timer.unreferenced = true; } };
+    },
     MACHINE_LABEL: machineLabel,
     hostId: () => "MacBook-Pro-M1",
     HUB: "http://hub.test",
@@ -41,10 +56,11 @@ function runnerContext(machineLabel) {
     trigger: "contract",
     sessionCard: 14702,
   });
+  runInContext(identitySource, context);
   runInContext(apiSource, context);
   runInContext(statusSource, context);
   runInContext(`${presenceSource}\nglobalThis.watchdogPayload = presencePayload;`, context);
-  return { calls, context };
+  return { calls, context, identityReads, secretsReads, timers };
 }
 
 async function payloads(machineLabel) {
@@ -70,4 +86,26 @@ test("a configured machine label overrides the host id on all three register pay
   for (const [name, payload] of Object.entries(actual)) {
     assert.equal(payload.machine, "netcup", name);
   }
+});
+
+test("ten presence beats and a watchdog stamp resolve identity and keychain only once", async () => {
+  const { context, calls, identityReads, secretsReads, timers } = runnerContext("netcup");
+  assert.equal(identityReads.length, 1, "identity is populated at startup");
+  for (let beat = 0; beat < 10; beat++) await context.registerStatus("idle");
+  assert.equal(calls.length, 10);
+  assert.equal(identityReads.length, 1);
+  assert.equal(secretsReads.length, 1);
+  assert.ok(calls.every(call => JSON.stringify(call.payload.accountIdentity) === JSON.stringify(context.watchdogPayload.accountIdentity)));
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].interval, 5 * 60_000);
+  assert.equal(timers[0].unreferenced, true);
+  timers[0].refresh();
+  assert.equal(identityReads.length, 2, "the independent five-minute timer refreshes identity");
+  assert.equal(secretsReads.length, 2);
+  await context.registerStatus("idle");
+  assert.equal(identityReads.length, 2, "a beat after refresh still performs no identity reads");
+  assert.notEqual(calls.at(-1).payload.accountIdentity.subject, calls[0].payload.accountIdentity.subject);
+  runInContext(`{ ${presenceSource}\nglobalThis.watchdogPayload = presencePayload; }`, context);
+  assert.equal(context.watchdogPayload.accountIdentity.subject, calls.at(-1).payload.accountIdentity.subject);
+  assert.equal(identityReads.length, 2, "a new watchdog stamp uses the refreshed cache without reading");
 });

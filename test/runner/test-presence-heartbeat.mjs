@@ -18,6 +18,7 @@ import { afterTurn } from "../../lib/burn-guard.mjs";
 import { snapshotBeforeCut } from "../../bin/cut-snapshot.mjs";
 import { newContainers, recordContainers } from "../../lib/docker-janitor.mjs";
 import * as usage from "../../lib/turn-usage.mjs";
+import { runnerAccountIdentity, providerSubject } from "../../lib/dispatcher/accounts.mjs";
 import * as fitness from "../../lib/fitness.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
@@ -36,6 +37,9 @@ test("a working turn stays online beyond the hub's online window", async t => {
   const repo = join(work, "repo");
   const session = "kimi:presence-drill";
   fs.mkdirSync(bus);
+  fs.mkdirSync(join(work, ".kimi-code", "credentials"), { recursive: true });
+  fs.writeFileSync(join(work, ".kimi-code", "credentials", "kimi-code.json"),
+    JSON.stringify({ access_token: "fixture-secret", user_id: "fixture-user" }));
   fs.mkdirSync(bin);
   fs.mkdirSync(repo);
   for (const args of [
@@ -88,6 +92,7 @@ echo 'the long turn is still working and its presence must remain online past th
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
     process: { env, execPath: process.execPath },
     homedir: () => work,
+    cachedAccountIdentity: runnerAccountIdentity({ harness: "kimi", home: work, env: {} }),
     hostId: () => "MacBook-Pro-M1",
     gitOut: () => "unchanged-head",
     registerStatus: async (status, extra = {}) => {
@@ -105,7 +110,13 @@ echo 'the long turn is still working and its presence must remain online past th
     killWatchdog: () => { try { watchdog?.kill("SIGTERM"); } catch {} },
     spawn: (cmd, args, opts) => {
       const child = spawn(cmd, args, { ...opts, env, stdio: ["ignore", "ignore", "inherit"] });
-      if (args[0]?.endsWith("turn-watchdog.mjs")) watchdog = child;
+      if (args[0]?.endsWith("turn-watchdog.mjs")) {
+        watchdog = child;
+        const stamp = JSON.parse(fs.readFileSync(args[1], "utf8"));
+        assert.equal(stamp.presence.payload.accountIdentity.subject,
+          providerSubject({ provider: "kimi", loginId: "fixture-user" }));
+        assert.ok(!JSON.stringify(stamp).includes('fixture-secret'));
+      }
       return child;
     },
     telemetry: record,

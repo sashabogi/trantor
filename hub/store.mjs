@@ -454,7 +454,8 @@ setInterval(persist, persistTickMs).unref?.();
           const nowMs = Date.now();
           return seatsView({ peers: state.peers, messages: state.messages, nowMs,
             onlineMs: Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000),
-            lastRows: turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 }) });
+            lastRows: turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 }) })
+            .map(seat => ({ ...seat, accountIdentity: state.peers[seat.session]?.accountIdentity }));
         },
         discovery: () => {
           if (!discovery || Date.now() - discoveryAt >= CACHE_TTL_MS) {

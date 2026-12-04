@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // trantor crew runner — keeps a crew agent alive without burning tokens: it long-polls the bus
 // (zero tokens) and resumes the CLI with each message. Usage: node crew-runner.mjs <agent> [dir]
+import { resolveKeys } from "../lib/provider-keys.mjs";
+import { runnerAccountIdentity } from "../lib/dispatcher/accounts.mjs";
 import { execSync, spawnSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, statSync, rmSync } from "node:fs";
@@ -675,6 +677,16 @@ async function balanceRows() {
   } catch { return []; }
 }
 
+// Identity refresh runs outside presence: keychain lookups must not scale with beat frequency.
+const ACCOUNT_IDENTITY_REFRESH_MS = 5 * 60_000;
+let cachedAccountIdentity;
+function refreshAccountIdentity() {
+  cachedAccountIdentity = runnerAccountIdentity({ harness: AGENT, model: MODEL,
+    env: resolveKeys(process.env, [cli.env, join(homedir(), ".agent-bus", ".env")].filter(Boolean), resolveSecrets(process.env)) });
+}
+refreshAccountIdentity();
+setInterval(refreshAccountIdentity, ACCOUNT_IDENTITY_REFRESH_MS).unref();
+
 // ---- activity truth (#5965): the RUNNER is the source for this seat ----------------
 // The runner reports `working · <trigger>` at start and `idle` on a clean landing, bounded to 5s.
 // #7749: the live phase + its start ride the same call, so /peers answers what the seat does NOW.
@@ -688,6 +700,7 @@ async function registerStatus(status, extra = {}) {
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
   payload.machine = MACHINE_LABEL || hostId().toLowerCase();
+  payload.accountIdentity = cachedAccountIdentity;
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -1052,6 +1065,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     const presencePayload = { session: SESSION, project: PROJ, status: `working · ${trigger}`, persona: PERSONA,
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
     presencePayload.machine = MACHINE_LABEL || hostId().toLowerCase();
+    presencePayload.accountIdentity = cachedAccountIdentity;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
       worktree: { cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: presencePayload.machine } }));
