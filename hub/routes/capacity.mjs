@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../../lib/balances.mjs";
 import { recordMachineBeat, machineHealthRows, CAPACITY_STALE_MS } from "../../lib/capacity-machines.mjs";
-import { budgetsView, burnView, seatsView, machineSeatCounts } from "../../lib/capacity.mjs";
+import { budgetsView, burnView, seatsView, machinesView } from "../../lib/capacity.mjs";
 import { readScroogeLedger, scroogeReceipts } from "../../lib/dispatcher/spend.mjs";
 
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: config.json is user-editable external input; lowThresholds validates its optional number/object fields at that I/O boundary, the same guard GET /balances uses. */
@@ -64,26 +64,14 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
     .map((r) => `${r.persona || ""}\u0000${r.project || ""}`));
   const canSee = (s) => visibleKeys.has(seatKey(s)) || visibleReceiptKeys.has(seatKey(s));
 
-  // Machine rows: the beat registry joined with seat counts; a machine that only presence knows
-  // (no runner heartbeat, e.g. the operator's Mac) still lists, with nulls and its seat count.
-  const seatCounts = machineSeatCounts(state.peers, nowMs, { ttlMs: PEER_TTL_MS, onlineMs: ONLINE_MS });
-  const machines = [];
-  const seen = new Set();
-  for (const h of machineHealthRows(nowMs)) {
-    seen.add(h.machine);
-    const counts = seatCounts.get(h.machine);
-    machines.push({ ...h, seats: counts?.seats || 0, seatsOnline: counts?.seatsOnline || 0, heartbeat: true });
-  }
-  for (const [machine, counts] of seatCounts) {
-    if (seen.has(machine)) continue;
-    machines.push({
-      machine, cpuPct: null, memUsed: null, memTotal: null, cores: null, memPressurePct: null,
-      swapUsed: null, swapTotal: null, diskFree: null, diskTotal: null,
-      ts: null, ageMs: null, stale: true, heartbeat: false,
-      seats: counts.seats, seatsOnline: counts.seatsOnline,
-    });
-  }
-  machines.sort((a, b) => a.machine.localeCompare(b.machine));
+  // Machine rows (#14702): the beat registry joined with seat counts over every machine name the
+  // hub knows — beat labels, presence labels, balances host names — case-insensitively, with an
+  // unlabeled "host:project" session attributed to a known host (the operator's Mac).
+  const machines = machinesView({
+    beats: machineHealthRows(nowMs), peers: state.peers, nowMs,
+    ttlMs: PEER_TTL_MS, onlineMs: ONLINE_MS,
+    balanceMachines: Object.keys(state.balancesByMachine || {}),
+  });
 
   return json(res, 200, {
     ts: nowMs,
