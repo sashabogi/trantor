@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PgStore } from '../../lib/store-pg.mjs';
+import { migrateDispatcher } from '../../bin/migrate-dispatcher.mjs';
+import { pgTest, postgresConnection } from './pg-fixture.mjs';
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
 
 function transactionPool({ rollbackError = null, commitError = null } = {}) {
   const calls = [];
@@ -62,4 +66,30 @@ test('dispatcher store uses the bound PgStore transaction hook', async () => {
   assert.equal(await f.store.createDispatcherStore().locked('org', () => 7), 7);
   assert.equal(f.calls[0][1], 'BEGIN ISOLATION LEVEL SERIALIZABLE');
   assert.equal(f.calls.at(-1)[1], 'COMMIT');
+});
+
+pgTest('migration runner resumes a committed batch and preserves all raw telemetry', async t => {
+  const connection = await postgresConnection();
+  const schema = `b6_${randomBytes(8).toString('hex')}`;
+  const admin = new pg.Pool(connection);
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({ ...connection, options: `-c search_path=${schema}` });
+  t.after(async () => { await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); });
+  await pool.query(`CREATE TABLE identities(org_id text,pubkey text PRIMARY KEY);
+    CREATE TABLE turns(org_id text,id text,ts bigint,row jsonb,PRIMARY KEY(org_id,id));
+    INSERT INTO turns VALUES('org','one',1,'{"outcome":"completed"}'),('org','two',2,'{"outcome":"failed"}')`);
+  const original = (await pool.query('SELECT id,md5(row::text) AS hash FROM turns ORDER BY id')).rows;
+  const store = new PgStore({ pool });
+  await assert.rejects(migrateDispatcher({ store, batchSize: 1,
+    onCheckpoint: () => { throw new Error('interrupted after commit'); } }), /interrupted after commit/);
+  const partial = (await pool.query('SELECT checkpoint,completed_at_ms FROM dispatcher_migrations')).rows[0];
+  assert.equal(partial.checkpoint.scanned, 1);
+  assert.equal(partial.completed_at_ms, null);
+  assert.deepEqual(await migrateDispatcher({ store, batchSize: 1 }),
+    { lastKey: { orgId: 'org', id: 'two' }, scanned: 2, complete: true });
+  assert.equal((await migrateDispatcher({ store })).scanned, 2);
+  assert.deepEqual((await pool.query('SELECT id,md5(row::text) AS hash FROM turns ORDER BY id')).rows, original);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_attempts')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_acceptances')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM dispatcher_legacy_turns')).rows[0].n, 2);
 });
