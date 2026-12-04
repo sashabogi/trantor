@@ -102,9 +102,9 @@ test('JSON hub retains legacy capacity and returns 503 for dispatcher interfaces
   const output = fileURLToPath(new URL('../../.agent-bus-out/', import.meta.url));
   mkdirSync(output, { recursive: true });
   const dir = mkdtempSync(`${output}b6-hub-`);
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const hub = await startTestHub({ dir, env: { RELAY_AUTH: 'off', RELAY_STORE: 'json', RELAY_HOST: '127.0.0.1' } });
-  t.after(() => hub.stop());
+  let hub;
+  t.after(async () => { await hub?.stop(); rmSync(dir, { recursive: true, force: true }); });
+  hub = await startTestHub({ dir, env: { RELAY_AUTH: 'off', RELAY_STORE: 'json', RELAY_HOST: '127.0.0.1' } });
   const capacity = await fetch(`${hub.base}/capacity`);
   assert.equal(capacity.status, 200);
   const legacy = await capacity.json();
