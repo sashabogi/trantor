@@ -442,3 +442,51 @@ describe("intents that opened Code land in the Workspace", () => {
     expect(currentGraphBack()).toBeNull();
   });
 });
+
+describe("Mixed mode (#14621)", () => {
+  // The centre the Mixed layout really renders, not MixedReview on its own: the drill found it never mounted.
+  const review = (seat: string) => ({
+    project: "trantor", seat, tip: "a".repeat(40), base: "b".repeat(40), approvedTip: null, pendingCount: 1, reapprove: false,
+    hunks: [{ id: "1".repeat(64), path: "bin/a.mjs", body: " ctx\n-old\n+new\n", decision: null }],
+  });
+  const mixedClient = () => new HubClient("http://hub.test", async ({ method, path }) => {
+    if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+    if (method === "GET" && path.startsWith("/review?")) {
+      const seat = new URLSearchParams(path.slice(8)).get("seat") ?? "";
+      return { status: 200, body: JSON.stringify(review(seat)) };
+    }
+    return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
+  });
+  const mountMixed = async () => {
+    mem.set(MODE_KEY, "mixed");
+    await act(async () => {
+      root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={mixedClient()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
+    });
+    await flush(); await flush();
+  };
+
+  it("shows the seat's per-hunk review with Approve in the Developer layout's centre", async () => {
+    await mountMixed();
+    expect(host.querySelector('[data-layout="developer"]')).not.toBeNull();
+    const centre = host.querySelector('[data-slot="review"]');
+    expect(centre).not.toBeNull();
+    expect(button("Approve", centre ?? host)).not.toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')?.className).toContain("hidden");
+  });
+
+  it("a file opened from Files fronts the document, and the pinned Review tab brings the review back", async () => {
+    await mountMixed();
+    await click(button("Files", column() ?? host));
+    await click(column()?.querySelector('[role="treeitem"][data-path="README.md"]') ?? null);
+    expect(activeDoc()).toBe("file::README.md");
+    expect(host.querySelector('[data-slot="review"]')).toBeNull();
+    await click(button("Review"));
+    expect(button("Approve", host.querySelector('[data-slot="review"]') ?? host)).not.toBeNull();
+  });
+
+  it("Developer mode keeps the documents centre with no review", async () => {
+    await mount();
+    expect(host.querySelector('[data-slot="review"]')).toBeNull();
+    expect(button("Approve")).toBeNull();
+  });
+});

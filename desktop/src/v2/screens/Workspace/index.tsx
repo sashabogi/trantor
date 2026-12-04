@@ -97,7 +97,9 @@ function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) 
 }
 
 function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive }: ScreenProps) {
-  const dev = layoutOf(useShellMode()) === "developer";
+  const shellMode = useShellMode();
+  const dev = layoutOf(shellMode) === "developer";
+  const mixed = shellMode === "mixed";
   const settling = useLayoutSettle(dev);
   const data = useWorkspaceData(client, project);
   const [selKey, setSelKeyState] = useState<string | null>(() => readSeat(project));
@@ -142,13 +144,13 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* storage blocked: the layout lasts the session */ }
   }, []);
 
-  return { client, project, onNavigate, wake, orchestratorLive, dev, settling, data, setSelKey, layout, tab, setTab,
+  return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, layout, tab, setTab,
     pickTab, browserMax, setBrowserMax, messageRef, workspaceRef, filesCol, chatCol, showFiles, showChat, mayDo,
     crew, previews, seats, selected, pane, diff, pickLayout };
 }
 
 function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
-  const { client, project, dev, selected, seats, setSelKey, pickLayout, pickTab, showFiles, layout, browserMax, tab } = s;
+  const { client, project, dev, mixed, selected, seats, setSelKey, pickLayout, pickTab, showFiles, layout, browserMax, tab } = s;
   // The active center view is independent of the documents kept open in the workbench.
   const [docFront, setDocFront] = useState(false);
   const [browserLoading, setBrowserLoading] = useState(false);
@@ -207,12 +209,15 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
 
   const focusSeat = (key: string) => {
     setSelKey(key);
+    // #14621: picking a seat in Mixed brings its review back to the front.
+    if (mixed) setDocFront(false);
     if (dev) sendBottomPanel("show-agent");
     else selectView("terminal");
   };
   // #14505: maximized, the browser is the Workspace: the side columns and the seat strip fold away.
   const browserFull = !dev && !docFront && browserMax && layout === "focus" && tab === "browser";
-  const docsShown = dev || (docFront && bench.docs.tabs.length > 0);
+  // #14621: Mixed uses the Developer layout, but its centre is the seat's review until a document is fronted.
+  const docsShown = mixed ? docFront && bench.docs.tabs.length > 0 : dev || (docFront && bench.docs.tabs.length > 0);
   // A hidden seat view must not keep the native browser page over the documents.
   const seatMounted = !dev && (!docsShown || tab !== "browser");
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
@@ -323,12 +328,10 @@ function MixedCenter(s: WorkspaceModel & { selected: NonNullable<WorkspaceModel[
 function WorkspaceBody(s: WorkspaceModel) {
   const { data, selected, tab, project, previews, browserMax, setBrowserMax, layout, client, selectedHolds, diff,
     messageRef, setBrowserLoading, messageDraft, seats, focusSeat, needs, dev } = s;
-  const mixed = useShellMode() === "mixed";
   if (data.error && data.seats === null) return <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>;
   if (data.seats === null) return <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div>;
   if (!selected && tab === "browser") return <BrowserTab project={project} previews={previews} maximized={browserMax} onMaximize={setBrowserMax} />;
   if (!selected) return <EmptyCrew />;
-  if (mixed) return <MixedCenter {...s} selected={selected} />;
   if (layout === "focus") {
     return <WorkArea client={client} project={project} seat={selected} holds={selectedHolds}
       diff={diff} tab={tab} messageRef={messageRef} onDecided={data.refresh} onBrowserLoading={setBrowserLoading}
@@ -341,7 +344,7 @@ function WorkspaceBody(s: WorkspaceModel) {
 function WorkspaceCenter(s: WorkspaceModel) {
   const { client, pane, data, browserFull, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo,
     needs, orchestratorLive, wake, onNavigate, bench, docsShown, setDocFront, showSearch, tab, selectView, diff,
-    message, browserLoading, seatInfos, askSeats, addToChat, messageSeat, seatMounted } = s;
+    message, browserLoading, seatInfos, askSeats, addToChat, messageSeat, seatMounted, mixed } = s;
   return (
     <div {...pane} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-bg)]">
       {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
@@ -351,6 +354,7 @@ function WorkspaceCenter(s: WorkspaceModel) {
         <div className="m-5"><StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /></div>
       )}
       {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSearch={showSearch}
+        onReview={mixed ? () => setDocFront(false) : undefined}
         seatBar={!dev && selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
           tab, onTab: selectView, changed: diff.diff?.files.length ?? 0,
           onNavigate, onMessage: message, browserLoading: tab === "browser" && browserLoading } : undefined} />}
@@ -360,6 +364,9 @@ function WorkspaceCenter(s: WorkspaceModel) {
           onAddToChat={addToChat} onSendToSeat={(seat, text) => messageSeat(seat, text)} onMessageSeat={seat => messageSeat(seat)}
           visible={docsShown} previews={previews} />
       </div>
+      {mixed && !docsShown && <div data-slot="review" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {selected ? <MixedCenter {...s} selected={selected} /> : data.seats === null ? <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div> : <EmptyCrew />}
+      </div>}
       {seatMounted && <div data-slot="seat" className={docsShown ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}><WorkspaceBody {...s} /></div>}
     </div>
   );
