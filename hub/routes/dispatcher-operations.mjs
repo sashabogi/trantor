@@ -68,6 +68,9 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
     if (req.method === 'POST' && P === '/dispatcher/collectors') {
       return ctx.json(res, 200, await service.registerCollector(orgId, await ctx.body(req), actor));
     }
+    if (req.method === 'POST' && P === '/dispatcher/bridge-grants') {
+      return ctx.json(res, 200, await service.registerBridgeGrant(orgId, await ctx.body(req), actor));
+    }
     if (req.method === 'POST' && P === '/dispatcher/policy/activate') {
       return ctx.json(res, 200, await service.activatePolicy(orgId, await ctx.body(req), actor));
     }

@@ -141,6 +141,11 @@ const canRead = (auth, project) => AUTH_MODE !== "enforce" && !auth?.identity
   ? true
   : isDutyIdentity(auth) || scopeAllows(auth?.identity, project, "read");
 function projectFromRequest(P, q, b, method) {
+  const gitPolicyPath = /^\/projects\/([^/]+)\/git-policy$/.exec(P);
+  if (gitPolicyPath) {
+    try { return canon(decodeURIComponent(gitPolicyPath[1])); }
+    catch { return ""; }
+  }
   if (P === "/task/update" || P === "/card") {
     const t = state.tasks.find(x => x.id === Number(b?.id ?? q?.id));
     return t?.project || "";
