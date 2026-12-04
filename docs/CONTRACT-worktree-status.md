@@ -36,7 +36,7 @@ The runner treats collection and transport as best-effort: a Git or hub failure 
 
 ## Timing
 
-The runner scans for worktree changes once per second. A changed digest schedules one report after a 2,000 ms quiet period; further changes restart that timer, so an edit burst produces one debounced report. Each runner heartbeat also collects and sends the current snapshot, even when unchanged, so the latest state is refreshed after a quiet period or recovered transport failure. A clean worktree is reported with `fileCount: 0` and `files: []`.
+The runner scans for worktree changes every 3,000 ms using asynchronous Git and file I/O. A changed digest schedules one report after a 2,000 ms quiet period; further changes restart that timer, so an edit burst produces one debounced report. Numstat runs only when the porcelain digest changes; unchanged scans reuse the prior file list and diffstats. Each runner heartbeat also collects and sends the current snapshot, even when unchanged, so the latest state is refreshed after a quiet period or recovered transport failure. A clean worktree is reported with `fileCount: 0` and `files: []`.
 
 ## Hub API and live delivery
 
@@ -45,3 +45,7 @@ The runner scans for worktree changes once per second. A changed digest schedule
 - `GET /worktree-status?project=<project>` returns `{ "statuses": [<snapshot>, ...] }`, sorted by seat then machine. Only identities with read access to that project may read it; other identities receive 403. There is no unauthenticated or cross-project listing.
 
 Snapshots are live in-memory hub state. A hub restart may leave the list empty until runner heartbeats repopulate it; no historical worktree contents are retained.
+
+## Desktop subscription lifecycle
+
+The desktop subscribes to `worktree-status` events only while a sidebar showing seat rows is visible and the app is active. Closing or hiding that view closes the subscription; there is no background polling while it is hidden. When the sidebar becomes visible again, it performs one project-scoped GET to catch up, then resumes the live subscription.
