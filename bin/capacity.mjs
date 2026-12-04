@@ -6,7 +6,7 @@
 // Degraded by design: when the hub is unreachable the CLI falls back to the LOCAL provider
 // balances (same sources `trantor balances` reads) and says it is local-only — machines, seats and
 // burn rate print unknown, never a guess.
-// Usage: trantor capacity [--json]
+// Usage: trantor capacity [--json] [--version 1 [--snapshot <id>]]
 import { signedGet, sessionContext, relayUrl } from "../hooks/lib/api.mjs";
 import { fetchBalances, fmtBalance } from "../lib/balances.mjs";
 import { loadProfile } from "./profile.mjs";
@@ -18,6 +18,22 @@ const args = process.argv.slice(2);
 const asJson = args.includes("--json");
 const { project } = sessionContext();
 const hub = relayUrl(project);
+
+// #14678: --version 1 is the planner's envelope; an unreachable hub gives the cached one, localOnly, no token.
+const versionAt = args.indexOf("--version");
+if (versionAt > -1 && args[versionAt + 1] === "1") {
+  const { readCapacity } = await import("../lib/dispatcher/preflight.mjs");
+  const { busDir } = await import("../lib/project.mjs");
+  const snapshotAt = args.indexOf("--snapshot");
+  const envelope = await readCapacity({ get: (path) => signedGet(path, { timeoutMs: 5000, project }), busDir: busDir(), project,
+    snapshotId: snapshotAt > -1 ? args[snapshotAt + 1] : null });
+  if (asJson) console.log(JSON.stringify(envelope, null, 2));
+  else if (envelope.refused) console.log(`hub refused the planning view: ${envelope.code}`);
+  else if (envelope.localOnly) console.log(`hub unreachable (${envelope.reason}) — LOCAL ONLY: ${envelope.envelope ? `cached planning view ${Math.round(envelope.sourceAgeMs / 1000)}s old` : "no cached planning view"}; no dispatch token.`);
+  else if (!envelope.versioned) console.log("this hub has no planning view yet (it answered with the display ledger); run trantor capacity for that view");
+  else console.log(`planning snapshot ${envelope.snapshotId} · policy ${envelope.policyVersion ?? "unknown"}${envelope.degraded?.length ? ` · degraded: ${envelope.degraded.join(", ")}` : ""}`);
+  process.exit(envelope.refused ? 1 : 0);
+}
 
 const response = await signedGet(`/capacity?project=${encodeURIComponent(project)}`, { timeoutMs: 5000, project });
 
@@ -36,7 +52,7 @@ if (!response.ok) {
   const balances = [...detected, ...profileScoped];
   const reason = response.reason || "unreachable";
   if (asJson) {
-    console.log(JSON.stringify({ degraded: "local-only", reason, hub, balances, budgets: null, burn: null, machines: null, seats: null }, null, 2));
+    console.log(JSON.stringify({ degraded: "local-only", localOnly: true, reason, hub, balances, budgets: null, burn: null, machines: null, seats: null }, null, 2));
   } else {
     console.log(`hub unreachable (${reason}) — LOCAL BALANCES ONLY; machines, seats and burn rate unknown.`);
     console.log(`hub: ${hub}\n`);

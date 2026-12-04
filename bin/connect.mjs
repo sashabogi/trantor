@@ -9,6 +9,7 @@ import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseJsonc } from "../lib/jsonc.mjs";
 import { resolveProjectInfo, resolveHubInfo, gitRoot, writeProjectId, PROJECT_MARKER } from "../lib/project.mjs";
+import { BRIEF_MARKER, upsertBriefBlock } from "../lib/dispatcher/preflight.mjs";
 
 const DRY = process.argv.includes("--dry-run");
 const MCP = join(dirname(dirname(fileURLToPath(import.meta.url))), "mcp.mjs");
@@ -19,9 +20,7 @@ const MCP = join(dirname(dirname(fileURLToPath(import.meta.url))), "mcp.mjs");
 const PROJECT_INFO = resolveProjectInfo(process.cwd());
 const PROJECT_AT_CONNECT = PROJECT_INFO.project;
 const URL_ = resolveHubInfo(PROJECT_AT_CONNECT).url;
-// #14536: graft is no longer an agent MCP server (0 calls from Claude sessions in 30 days, a handful
-// from seats, ~900 tokens of tool list per turn). The desktop app still runs the graft CLI itself.
-// Connect removes the entries older versions wrote.
+// #14536: graft is no longer an agent MCP server; connect removes the entries older versions wrote.
 // The [mcp_servers.graft] table up to the next table, and the comment line connect wrote for it,
 // which a later relay env refresh can leave separated from the table.
 function removeCodexGraft(toml) {
@@ -106,6 +105,14 @@ if (has("codex")) {
       note = "relay env refreshed";
     }
     report("codex", note, p);
+  }
+  // #14678: Codex has no session hook, so the shared orchestrator brief goes in its global instructions file.
+  const agentsMd = join(homedir(), ".codex", "AGENTS.md");
+  const curMd = existsSync(agentsMd) ? readFileSync(agentsMd, "utf8") : "";
+  const nextMd = upsertBriefBlock(curMd);
+  if (nextMd !== curMd) {
+    if (!DRY) { if (existsSync(agentsMd)) backup(agentsMd); else mkdirSync(dirname(agentsMd), { recursive: true }); writeFileSync(agentsMd, nextMd); }
+    report("codex", curMd.includes(BRIEF_MARKER) ? "orchestrator brief refreshed" : "orchestrator brief written", agentsMd);
   }
   const g = existsSync(p) ? readFileSync(p, "utf8") : "";
   const ungrafted = removeCodexGraft(g);

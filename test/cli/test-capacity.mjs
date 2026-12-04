@@ -5,6 +5,7 @@
 // stub PATH so no provider binary is probed, no provider network.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,6 +86,34 @@ try {
   const degraded = JSON.parse(deadJson.out);
   ok(degraded.degraded === "local-only" && degraded.machines === null && degraded.burn === null && Array.isArray(degraded.balances),
     "the degraded JSON marks itself local-only with null machines and burn");
+  ok(degraded.localOnly === true, "the degraded JSON also carries localOnly");
+
+  // #14678: --version 1 is the planner's envelope; the hub's absence gives the cached one, local-only.
+  const unversioned = JSON.parse((await runCli(env, ["--version", "1", "--json"])).out);
+  ok(unversioned.versioned === false && unversioned.localOnly === false, "a hub without the planning view answers unversioned, not as a snapshot");
+  const planBus = mkdtempSync(join(outDir, "capacity-plan-"));
+  const planHub = createServer((req, res) => {
+    const url = new URL(req.url, "http://hub");
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(url.pathname === "/capacity" && url.searchParams.get("version") === "1"
+      ? { schemaVersion: 1, snapshotId: url.searchParams.get("snapshotId") || "s-104", policyVersion: "p-1", localOnly: false, degraded: ["balances-stale"] } : {}));
+  });
+  await new Promise((r) => planHub.listen(0, "127.0.0.1", r));
+  try {
+    const planEnv = { HOME: home, AGENT_BUS_DIR: planBus, RELAY_URL: `http://127.0.0.1:${planHub.address().port}`, CLAUDE_PROJECT_DIR: projectDir };
+    const plan = await runCli(planEnv, ["--version", "1"]);
+    ok(plan.code === 0 && /planning snapshot s-104 · policy p-1 · degraded: balances-stale/.test(plan.out), "the planning view names snapshot, policy and degraded inputs");
+    const pinned = JSON.parse((await runCli(planEnv, ["--version", "1", "--snapshot", "s-99", "--json"])).out);
+    ok(pinned.snapshotId === "s-99" && pinned.versioned === true, "--snapshot asks for a pinned retained view");
+  } finally {
+    await new Promise((r) => planHub.close(r));
+  }
+  const offline = { HOME: home, AGENT_BUS_DIR: planBus, RELAY_URL: "http://127.0.0.1:1", CLAUDE_PROJECT_DIR: projectDir };
+  const cachedPlan = JSON.parse((await runCli(offline, ["--version", "1", "--json"])).out);
+  ok(cachedPlan.localOnly === true && cachedPlan.dispatchToken === null && cachedPlan.envelope?.snapshotId === "s-99" && cachedPlan.sourceAgeMs >= 0,
+    "with the hub gone the last planning view comes back local-only, with its age and no dispatch token");
+  const cachedText = await runCli(offline, ["--version", "1"]);
+  ok(cachedText.code === 0 && /LOCAL ONLY: cached planning view \d+s old; no dispatch token/.test(cachedText.out), "the human run says local-only and how old the view is");
 } finally {
   await hub.stop();
 }

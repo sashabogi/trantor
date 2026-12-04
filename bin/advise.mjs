@@ -241,19 +241,35 @@ export function advise(input, world = loadWorld()) {
   return recommendation;
 }
 
-// ---- CLI ----
-// is-main guard via PROPERLY ENCODED file URL — a hand-built `file://${argv[1]}` silently no-ops when the
-// install path contains a URL-reserved char (e.g. a SPACE in ".../Application Support/..."). See profile.mjs.
+// #14678: stdin carrying {cards|drafts}, or --snapshot/--policy, asks the hub's planner (POST /advise);
+// {task, packages} keeps the legacy advisor above, usable in shadow mode.
+async function hubAdvice(input, argv) {
+  const { signedPost, sessionContext } = await import("../hooks/lib/api.mjs");
+  const { buildAdviceRequest, requestAdvice, renderAdvice } = await import("../lib/dispatcher/preflight.mjs");
+  const flag = (name) => { const i = argv.indexOf(name); return i > -1 ? argv[i + 1] : undefined; };
+  const project = input.project || sessionContext().project;
+  const request = await buildAdviceRequest({ project, cards: input.cards || [], drafts: input.drafts || [],
+    snapshotId: flag("--snapshot") || input.snapshotId, policyVersion: flag("--policy") || input.policyVersion });
+  const result = await requestAdvice({ post: (path, body) => signedPost(path, body, { project, timeoutMs: 10000 }), busDir: busDir(), request });
+  console.log(argv.includes("--json") ? JSON.stringify(result, null, 2) : renderAdvice(result));
+  return result.source === "refused" ? 1 : 0;
+}
+
+// ---- CLI ---- is-main guard via an ENCODED file URL: a hand-built `file://${argv[1]}` no-ops when the
+// install path holds a URL-reserved char (a SPACE in ".../Application Support/..."). See profile.mjs.
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input;
-  if (process.argv.includes("--demo")) {
+  const argv = process.argv.slice(2);
+  if (!argv.includes("--demo")) {
+    const stdin = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
+    input = stdin ? JSON.parse(stdin) : { packages: [] };
+    if (input.cards || input.drafts || argv.includes("--snapshot") || argv.includes("--policy")) process.exit(await hubAdvice(input, argv));
+  }
+  if (argv.includes("--demo")) {
     input = { task: "neon asteroids game", packages: [
       { title: "engine+integration", difficulty: "hard" }, { title: "render/bloom", difficulty: "hard" },
       { title: "combat+ui", difficulty: "medium" }, { title: "audio", difficulty: "medium" },
       { title: "readme+badges", difficulty: "easy" } ] };
-  } else {
-    const stdin = readFileSync(0, "utf8").trim();
-    input = stdin ? JSON.parse(stdin) : { packages: [] };
   }
   const world = loadWorld();
   // #7762: fold this project's seat record into the routing (fail-open — no hub, no record,
