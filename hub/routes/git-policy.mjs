@@ -23,7 +23,7 @@ export async function routeGitPolicy({ req, res, P, auth, ctx }) {
   const meta = ctx.state.projectMeta[project] ?? {};
   const previous = gitPolicy(meta.gitPolicy);
   if (input.data.revision !== previous.revision) return ctx.json(res, 409, { error: "stale git policy", policy: previous });
-  const next = { ...input.data, revision: previous.revision + 1, updatedBy: auth.identity.pubkey };
+  const next = { ...input.data, revision: previous.revision + 1, updatedBy: auth.identity.pubkey, updatedAtMs: Date.now() };
   ctx.state.projectMeta[project] = { ...meta, gitPolicy: next };
   ctx.markDirty();
   return ctx.json(res, 200, gitPolicy(next));

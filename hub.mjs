@@ -18,6 +18,7 @@ import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
+import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
 import { migrateReviews } from "./hub/review-store.mjs";
 import { routeDevices } from "./hub/routes/devices.mjs";
@@ -155,7 +156,7 @@ const sessionChat = createSessionRuntime({
   appendEvent: events.appendEvent, pushEventToStreams: events.pushEventToStreams, notifier,
   attachmentsDir: join(DATA_DIR, "attachments"),
 });
-const routes = [routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -177,7 +178,7 @@ function requestHandler(runtime, ctx, gate = null) {
       if (dispatcherUnavailable({ req, res, P, q, ctx })) return;
       const cap = gate ? runtime.bodyCap(P) : runtime.ownerBodyCap(req, P);
       let ownerAuth;
-      if (req.method === "POST") {
+      if (req.method === "POST" || req.method === "PUT") {
         const raw = await runtime.rawBody(req, cap);
         if (raw === undefined) return runtime.json(res, 413, { error: `request body over the ${cap} byte cap` });
         if (req._bodyBytes > runtime.bodyCap(P)) {
