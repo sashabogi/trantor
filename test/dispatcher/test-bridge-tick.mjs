@@ -79,8 +79,10 @@ test('single active org grant ingests through operations tick and dedupes across
   await f.register('revoked', { revoked: true });
   await f.register('expired', { expiresAtMs: 10_001 });
   f.advance();
-  await f.durableStore.upsertIdentity('another-org', { pubkey: owner.pubkey, kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
-  await f.service.registerBridgeGrant('another-org', { ...grant, grantId: 'foreign' }, owner);
+  const foreignOwner = { pubkey: 'foreign-owner' };
+  await f.durableStore.createOrg({ id: 'another-org', name: 'Foreign org', ownerPubkey: foreignOwner.pubkey });
+  await f.durableStore.upsertIdentity('another-org', { pubkey: foreignOwner.pubkey, kind: 'human', scopes: [{ project: '*', role: 'owner' }] });
+  await f.service.registerBridgeGrant('another-org', { ...grant, grantId: 'foreign' }, foreignOwner);
   await f.service.tick();
   await f.create().tick();
   assert.equal(f.reads(), 2);
