@@ -127,7 +127,8 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   await assert.rejects(bridge.tick(), { status: 403, code: 'permission_denied' });
   assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
   const current = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
-  assert.deepEqual(current.degraded, []);
+  // #14735: a revoked grant turns the bridge off, which the snapshot names while the evidence is still fresh.
+  assert.deepEqual(current.degraded, ['bridge_grant_missing']);
 
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
   assert.deepEqual(await bridge.tick(), { observed: 0, written: 0, skipped: 0 });
@@ -135,5 +136,5 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   assert.deepEqual(expired.snapshot.accounts, []);
   assert.deepEqual(expired.snapshot.machines, []);
   assert.deepEqual(expired.snapshot.models, []);
-  assert.deepEqual([...expired.degraded].sort(), ['account_unknown', 'machine_unknown', 'model_unknown', 'seat_unknown']);
+  assert.deepEqual([...expired.degraded].sort(), ['account_unknown', 'bridge_grant_missing', 'machine_unknown', 'model_unknown', 'seat_unknown']);
 });
