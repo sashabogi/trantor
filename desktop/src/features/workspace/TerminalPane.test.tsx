@@ -2,10 +2,12 @@
 // The pane is exercised through injected dependencies, never module mocking: it runs its real
 // effects against a faithful stand-in (terminalDouble.ts) implementing the same surface the
 // production wiring does.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { TerminalPane } from "./TerminalPane";
+import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
 
@@ -375,5 +377,42 @@ describe("TerminalPane drag-drop (#5949, leak fixed #5949-bounce)", () => {
     pointInsidePane();
     act(() => { d.emitDragDrop({ type: "drop", paths: ["/Users/me/照片.md"], position: { x: 1, y: 1 } }); });
     expect(d.written[d.written.length - 1]?.data).toBe("'/Users/me/照片.md' ");
+  });
+});
+
+// #14686: @xterm/addon-webgl 0.19 is built for xterm 6. Under xterm 5 its dispose read
+// `_core._store`, threw, never reinstalled the DOM renderer and leaked the GL context. WebKit then
+// evicted the oldest live context, the parked-and-reattached orchestrator terminal, which went
+// blank or lost most of its glyphs. The pair below must stay matched.
+describe("xterm WebGL addon pairing (#14686)", () => {
+  // happy-dom leaves import.meta.url unusable as a file path; vitest runs from the desktop root.
+  const modules = join(process.cwd(), "node_modules");
+  const pkgVersion = (name: string) =>
+    // SAFETY: every npm package.json carries a string "version"; only that field is read.
+    (JSON.parse(readFileSync(join(modules, name, "package.json"), "utf8")) as { version: string }).version;
+
+  it("installs the addon line built for the installed xterm major", () => {
+    const xtermMajor = pkgVersion("@xterm/xterm").split(".")[0];
+    const webglMinor = pkgVersion("@xterm/addon-webgl").split(".").slice(0, 2).join(".");
+    expect({ xtermMajor, webglMinor }).toEqual({ xtermMajor: "5", webglMinor: "0.18" });
+  });
+
+  it("ships an addon whose dispose never reaches the xterm 6 internal that threw", () => {
+    const bundle = readFileSync(join(modules, "@xterm/addon-webgl/lib/addon-webgl.js"), "utf8");
+    expect(bundle.includes("_core._store")).toBe(false);
+  });
+
+  it("recovers from a lost context by dropping the addon and repainting every row", () => {
+    const calls: string[] = [];
+    const term = { rows: 24, refresh: (start: number, end: number) => { calls.push(`refresh ${start}-${end}`); } };
+    recoverFromContextLoss(term, { dispose: () => { calls.push("dispose"); } });
+    expect(calls).toEqual(["dispose", "refresh 0-23"]);
+  });
+
+  it("still repaints when the addon's own dispose throws", () => {
+    const calls: string[] = [];
+    const term = { rows: 10, refresh: (start: number, end: number) => { calls.push(`refresh ${start}-${end}`); } };
+    recoverFromContextLoss(term, { dispose: () => { throw new TypeError("_store is undefined"); } });
+    expect(calls).toEqual(["refresh 0-9"]);
   });
 });
