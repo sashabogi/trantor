@@ -42,9 +42,14 @@ export function useNotifications(
   usePacingAlerts(pacing, declared);
 }
 
+/** The app window is in front: visible and holding focus. */
+function appFocused(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
 /**
- * #14680: reads the hub's pacing state each minute and offers one notification per episode
- * that opened. No source (the route has not shipped) means no polling at all.
+ * #14680: reads the hub's pacing state each minute while the app is focused and offers one
+ * notification per episode that opened. Regaining focus reads at once; no source means no polling.
  */
 function usePacingAlerts(source: PacingSource | undefined, declared: () => Declared): void {
   const declaredRef = useRef(declared);
@@ -65,8 +70,26 @@ function usePacingAlerts(source: PacingSource | undefined, declared: () => Decla
         saveLedger(markDelivered(readLedger(), n.key, ok));
       }
     };
-    void pull();
-    const timer = setInterval(() => void pull(), PACING_EVERY_MS);
-    return () => { alive = false; clearInterval(timer); };
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const follow = () => {
+      if (appFocused() && timer === null) {
+        void pull();
+        timer = setInterval(() => void pull(), PACING_EVERY_MS);
+      } else if (!appFocused() && timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    follow();
+    window.addEventListener("focus", follow);
+    window.addEventListener("blur", follow);
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      alive = false;
+      if (timer !== null) clearInterval(timer);
+      window.removeEventListener("focus", follow);
+      window.removeEventListener("blur", follow);
+      document.removeEventListener("visibilitychange", follow);
+    };
   }, [source]);
 }

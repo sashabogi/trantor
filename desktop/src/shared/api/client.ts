@@ -188,6 +188,35 @@ export type PairInviteResponse = {
   expiresAt: number;
 };
 
+// #14680: the body of GET /dispatcher/pacing, one entry per account (lib/dispatcher/forecast.mjs shapes).
+/** forecast.mjs pacingHysteresis().state */
+export type PacingState = {
+  status: "ok" | "alert"; consecutiveRunsOut: number; consecutiveSafe: number;
+  alertedAtMs: number | null; clearedAtMs: number | null;
+};
+/** forecast.mjs forecastToReset() */
+export type ForecastSample =
+  | { valid: true; hoursToReset: number; projectedSpendMicros: number; projectedRemainingMicros: number; runsOutBeforeReset: boolean; headroomPpm: number | null }
+  | { valid: false; reason: string };
+/** forecast.mjs lowBalanceWarning(): the hub keeps the day's last warning beside its dedupe state. */
+export type LowBalance = {
+  warning: { day: string; dailyLimitMicros: number; spentTodayMicros: number; cashMicros: number; usedPpm: number; action: "top-up" } | null;
+  state: { day: string; warned: boolean; triggerActive: boolean };
+};
+/** forecast.mjs weeklyProposal(), the fields this surface shows. */
+export type WeeklyProposal = {
+  id: string; accountId: string; week: string; policyVersion: string; evidenceHash: string;
+  kind: "proposal" | "pause_or_top_up" | "insufficiency";
+  status: "insufficient" | "pending" | "accepted" | "rejected" | "superseded";
+  currentLimitMicros: number | null; proposedLimitMicros: number | null; missingDays: string[];
+  projectedRunwayDays: number | null;
+};
+export type PacingAccount = {
+  accountId: string; provider: string; resetsAtMs: number | null;
+  pacing: PacingState; forecast: ForecastSample | null; lowBalance: LowBalance | null; proposal: WeeklyProposal | null;
+};
+export type PacingReport = { asOfMs: number; accounts: PacingAccount[] };
+
 export class HubClient {
   constructor(readonly baseUrl: string, private readonly transport: HubRequest = args => invoke("hub_request", args)) {}
 
@@ -239,6 +268,10 @@ export class HubClient {
     for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
     const s = q.toString();
     return this.request<{ events: HubEvent[]; cursor?: number; latest?: number }>("GET", `/events${s ? "?" + s : ""}`);
+  }
+  /** #14680: the dispatcher's pacing forecast for the accounts a project can spend. */
+  dispatcherPacing(project: string) {
+    return this.request<PacingReport>("GET", `/dispatcher/pacing?${new URLSearchParams({ project }).toString()}`);
   }
   worktreeStatuses(project: string) {
     const q = new URLSearchParams({ project });

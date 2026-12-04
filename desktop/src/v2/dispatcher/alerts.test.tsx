@@ -5,8 +5,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { HubClient } from "../../shared/api/client";
 import {
-  alertRows, EMPTY_LEDGER, loadLedger, markDelivered, reconcile, resetLedgerCache, resetLabel, saveLedger, useAlertLedger,
+  alertRows, EMPTY_LEDGER, hubPacingSource, loadLedger, markDelivered, reconcile, resetLedgerCache, resetLabel, saveLedger, useAlertLedger,
   type Ledger, type PacingAccount, type PacingReport, type PacingSource, type PacingState,
 } from "./alerts";
 import { PACING_EVERY_MS, useNotifications } from "../shell/useNotifications";
@@ -153,6 +154,7 @@ describe("labels", () => {
 // ---- the hook, end to end through the IPC seam --------------------------------------------------
 
 let sent: string[] = [];
+let focused = true;
 const quietClient = { peers: async () => [], streamEvents: () => () => {} };
 
 function Shell({ source }: { source: PacingSource }) {
@@ -178,9 +180,11 @@ describe("useNotifications pacing feed", () => {
       removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
     });
     resetLedgerCache();
+    focused = true;
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   });
-  afterEach(() => { clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); resetLedgerCache(); });
+  afterEach(() => { clearMocks(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetLedgerCache(); });
 
   it("sends one notification across many minutes of a held alert, shows its duration, and a restart does not repeat it", async () => {
     let reads = 0;
@@ -222,5 +226,37 @@ describe("useNotifications pacing feed", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5 * PACING_EVERY_MS); });
     expect(sent).toEqual([]);
     act(() => root.unmount());
+  });
+
+  it("polls only while the app is focused, and reads at once when focus returns", async () => {
+    let reads = 0;
+    const source: PacingSource = { read: async () => { reads += 1; return report(T0, []); } };
+    focused = false;
+    const root = createRoot(document.createElement("div"));
+    await act(async () => { root.render(<Shell source={source} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * PACING_EVERY_MS); });
+    expect(reads).toBe(0);
+
+    focused = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(reads).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * PACING_EVERY_MS); });
+    expect(reads).toBe(3);
+
+    focused = false;
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * PACING_EVERY_MS); });
+    expect(reads).toBe(3);
+    act(() => root.unmount());
+  });
+});
+
+describe("hubPacingSource", () => {
+  it("reads GET /dispatcher/pacing for the project through the signed hub transport", async () => {
+    const calls: { base: string; method: string; path: string }[] = [];
+    const body = report(T0, [account({ pacing: alerting(T0) })]);
+    const client = new HubClient("http://hub.test", async args => { calls.push(args); return { status: 200, body: JSON.stringify(body) }; });
+    expect(await hubPacingSource(client, "trantor").read()).toEqual(body);
+    expect(calls).toEqual([{ base: "http://hub.test", method: "GET", path: "/dispatcher/pacing?project=trantor", body: null }]);
   });
 });

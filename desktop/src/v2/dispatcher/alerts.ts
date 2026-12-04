@@ -4,38 +4,17 @@
 // nothing counts samples or times anything.
 import { useSyncExternalStore } from "react";
 
-/** forecast.mjs pacingHysteresis().state */
-export type PacingState = {
-  status: "ok" | "alert"; consecutiveRunsOut: number; consecutiveSafe: number;
-  alertedAtMs: number | null; clearedAtMs: number | null;
-};
-/** forecast.mjs forecastToReset() */
-export type ForecastSample =
-  | { valid: true; hoursToReset: number; projectedSpendMicros: number; projectedRemainingMicros: number; runsOutBeforeReset: boolean; headroomPpm: number | null }
-  | { valid: false; reason: string };
-/** forecast.mjs lowBalanceWarning(): the hub keeps the day's last warning beside its dedupe state. */
-export type LowBalance = {
-  warning: { day: string; dailyLimitMicros: number; spentTodayMicros: number; cashMicros: number; usedPpm: number; action: "top-up" } | null;
-  state: { day: string; warned: boolean; triggerActive: boolean };
-};
-/** forecast.mjs weeklyProposal(), the fields this surface shows. */
-export type WeeklyProposal = {
-  id: string; accountId: string; week: string; policyVersion: string; evidenceHash: string;
-  kind: "proposal" | "pause_or_top_up" | "insufficiency";
-  status: "insufficient" | "pending" | "accepted" | "rejected" | "superseded";
-  currentLimitMicros: number | null; proposedLimitMicros: number | null; missingDays: string[];
-  projectedRunwayDays: number | null;
-};
-export type PacingAccount = {
-  accountId: string; provider: string; resetsAtMs: number | null;
-  pacing: PacingState; forecast: ForecastSample | null; lowBalance: LowBalance | null; proposal: WeeklyProposal | null;
-};
-/** The body of GET /dispatcher/pacing. */
-export type PacingReport = { asOfMs: number; accounts: PacingAccount[] };
+import type { HubClient, PacingAccount, PacingReport, WeeklyProposal, LowBalance } from "../../shared/api/client";
+export type { ForecastSample, LowBalance, PacingAccount, PacingReport, PacingState, WeeklyProposal } from "../../shared/api/client";
 
-/** The seam the hub route fills. Until it ships, no source is passed and nothing polls. */
+/** The seam the hub route fills; with no source passed, nothing polls. */
 export interface PacingSource { read(): Promise<PacingReport> }
 export const PACING_ROUTE = "GET /dispatcher/pacing";
+
+/** Reads the active project's pacing through the shell's signed hub client. */
+export function hubPacingSource(client: Pick<HubClient, "dispatcherPacing">, project: string): PacingSource {
+  return { read: () => client.dispatcherPacing(project) };
+}
 
 export type EpisodeKind = "pace" | "low-balance" | "proposal" | "insufficient";
 export type Episode = {

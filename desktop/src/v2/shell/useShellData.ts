@@ -6,6 +6,7 @@ import { HubClient, hubForProject, knownProjects } from "../../shared/api/client
 import { countUnseen, onSeenChange } from "../../shared/seen";
 import { useDecisionTotal } from "./decisions";
 import { useNotifications } from "./useNotifications";
+import { hubPacingSource } from "../dispatcher/alerts";
 import { useAppUpdate } from "./useAppUpdate";
 
 export const LOCAL_HUB = "http://127.0.0.1:4477";
@@ -111,6 +112,8 @@ export function useShellData() {
   const needsYou = useDecisionTotal(client);
   const { live, states: orchestratorStateMap } = useLiveProjects();
   const update = useAppUpdate();
-  useNotifications(client, me);
+  // #14680: pacing is read for the active project; none chosen yet means nothing polls.
+  const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
+  useNotifications(client, me, pacing);
   return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, states: orchestratorStateMap, update };
 }
