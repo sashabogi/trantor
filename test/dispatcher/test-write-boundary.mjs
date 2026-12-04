@@ -222,7 +222,7 @@ test("macOS boundary executes node from an external prefix without granting writ
   assert.equal(direct.code, 0, direct.stderr);
   assert.equal(readFileSync(join(root, "allowed.txt"), "utf8"), "direct");
   const script = join(bin, "run-node");
-  writeFileSync(script, `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(join(root, "allowed.txt"))}, "shebang");\n`);
+  writeFileSync(script, `#!/usr/bin/env node\nprocess.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(join(root, "allowed.txt"))}, "shebang");\n`);
   chmodSync(script, 0o755);
   const interpreted = await boundary.run(script, [], { env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` } });
   assert.equal(interpreted.code, 0, interpreted.stderr);
