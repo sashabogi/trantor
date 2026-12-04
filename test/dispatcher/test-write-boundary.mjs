@@ -6,7 +6,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
   writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareBoundary as prepareLinux } from "../../lib/dispatcher/harness/boundary-linux.mjs";
-import { prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
+import { createStop, prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
 mkdirSync(output, { recursive: true });
@@ -141,6 +141,25 @@ test("macOS Seatbelt profile denies by default and grants no implicit atomic-sav
   assert.match(profile, /subpath "\/private\/var\/db\/dyld"/);
   assert.match(profile, /subpath "\/System\/Volumes\/Preboot\/Cryptexes"/);
   assert.match(profile, /org\.trantor\.attempt-proxy/);
+});
+
+test("macOS stop ignores EPERM from both kill paths and still proves containment", async t => {
+  const handle = { pid: 424242, identity: null };
+  let live = true;
+  const rows = () => live
+    ? [{ pid: handle.pid, parent: 1, group: handle.pid, start: "before stop" }]
+    : [];
+  const kill = t.mock.method(process, "kill", () => {
+    live = false;
+    const error = new Error("operation not permitted");
+    error.code = "EPERM";
+    throw error;
+  });
+  const stop = createStop(new Set([handle]), "attempt-eperm-1", rows);
+  const proof = await stop();
+  assert.deepEqual(kill.mock.calls.map(call => call.arguments),
+    [[handle.pid, "SIGKILL"], [-handle.pid, "SIGKILL"]]);
+  assert.deepEqual([proof.stopped, proof.containmentEmpty], [true, true]);
 });
 
 test("macOS sandbox-exec boundary permits claims and denies writes and orphan survival", {
