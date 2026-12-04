@@ -431,3 +431,19 @@ test('exploration-only candidates cannot narrow the normal time tie set', () => 
   f.snapshot.models[2].invocation = obs(null);
   assert.equal(selected(run(f))[0].candidate.model, 'cheaper-normal');
 });
+
+test('a stale catalog identity cannot erase the model identified by a successful invocation', () => {
+  const f = fixture();
+  f.snapshot.models[0].model = 'catalog-old';
+  f.snapshot.models[0].catalog = obs(null);
+  assert.equal(selected(run(f))[0].candidate.model, 'model');
+});
+
+test('an unknown task kind cannot use an invented kind-specific prior', () => {
+  const f = fixture();
+  f.snapshot.readyQueue[0].kind = 'custom';
+  f.policy.qualityPriors[0].kind = 'custom';
+  assert.equal(selected(run(f)).length, 0);
+  f.policy.qualityPriors[0].kind = '*';
+  assert.equal(selected(run(f)).length, 1);
+});
