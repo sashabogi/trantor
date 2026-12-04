@@ -120,3 +120,8 @@ echo 'the long turn is still working and its presence must remain online past th
   const later = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
   assert.equal(later.lastSeen, ended.lastSeen, "the heartbeat must stop when the turn ends");
 });
+
+test("managed attempts default to a 30s watchdog heartbeat independent of the blocking turn", () => {
+  assert.match(source, /PRESENCE_MS = Math\.max\(100, Number\(process\.env\.RUNNER_PRESENCE_MS\) \|\| 30_000\)/);
+  assert.match(source, /presence: \{ intervalMs: PRESENCE_MS, payload: presencePayload \}/);
+});
