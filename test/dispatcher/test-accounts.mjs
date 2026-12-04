@@ -540,6 +540,22 @@ test('a login rotation during collection cannot label the old balance with the n
   assert.equal(balance.subjectReason, 'subject_unavailable:codex');
 });
 
+test('Kimi OAuth identity wins over an API key; the key is only the no-OAuth fallback', t => {
+  const { home, put } = identityFixture(t);
+  const env = { KIMI_API_KEY: 'fixture-kimi-secret' };
+  const keySubject = providerSubject({ provider: 'kimi',
+    loginId: `key:${createHash('sha256').update(env.KIMI_API_KEY).digest('hex')}` });
+  assert.equal(readProviderIdentity({ provider: 'kimi', home, env }).subject, keySubject);
+
+  put('.kimi-code/credentials/kimi-code.json', { access_token: 'secret-access', user_id: 'kimi-oauth-user' });
+  const identity = readProviderIdentity({ provider: 'kimi', home, env });
+  assert.deepEqual(identity, { provider: 'kimi',
+    subject: providerSubject({ provider: 'kimi', loginId: 'kimi-oauth-user' }), reason: null });
+  assert.notEqual(identity.subject, keySubject);
+  assert.ok(!JSON.stringify(identity).includes(env.KIMI_API_KEY));
+  assert.ok(!JSON.stringify(identity).includes('kimi-oauth-user'));
+});
+
 test('Kimi JWT user_id and API-key fingerprint match runner and collector subjects', async t => {
   const { home, put } = identityFixture(t);
   const jwt = `x.${Buffer.from(JSON.stringify({ user_id: 'kimi-jwt-user', sub: 'different-sub' })).toString('base64url')}.y`;
