@@ -83,13 +83,20 @@ test("signed PUT authenticates its body and persists policy across a real hub re
   const output = fileURLToPath(new URL("../../.agent-bus-out/", import.meta.url));
   mkdirSync(output, { recursive: true });
   const dir = mkdtempSync(`${output}git-policy-`);
+  const { execFileSync } = await import("node:child_process");
+  const repo = `${dir}/p`;
+  mkdirSync(repo);
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", TRANTOR_AGENT_IDENTITY: "", RELAY_SESSION: "" };
+  for (const args of [["init", "-qb", "main"], ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "base"]]) {
+    execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" });
+  }
   const owner = generate();
   const reader = generate();
   const other = generate();
   let hub;
   t.after(async () => { await hub?.stop(); rmSync(dir, { recursive: true, force: true }); });
   const env = { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_HOST: "127.0.0.1", RELAY_STORE: "json",
-    RELAY_STATE: `${dir}/bus.json`, AGENT_BUS_DIR: dir, RELAY_BOOTSTRAP_TOKEN: "", RELAY_DATABASE_URL: "", POSTGRES_URL: "" };
+    TRANTOR_DEV_ROOT: dir, RELAY_STATE: `${dir}/bus.json`, AGENT_BUS_DIR: dir, RELAY_BOOTSTRAP_TOKEN: "", RELAY_DATABASE_URL: "", POSTGRES_URL: "" };
   hub = await startTestHub({ dir, env });
   const call = async (who, method, path, input, signedInput = input) => {
     const body = input === undefined ? undefined : JSON.stringify(input);
@@ -106,6 +113,8 @@ test("signed PUT authenticates its body and persists policy across a real hub re
   }
   const path = "/projects/p/git-policy";
   assert.equal((await call(reader, "GET", path)).body.mode, "developer");
+  assert.ok(existsSync(`${repo}/.git/hooks/reference-transaction`));
+  assert.equal(JSON.parse(readFileSync(`${repo}/.git/trantor-git-policy.json`, "utf8")).policy.mode, "developer");
   assert.equal((await call(other, "GET", path)).status, 403);
   assert.equal((await call(reader, "PUT", path, update())).status, 403);
   assert.equal((await call(owner, "PUT", path, update("orchestrator"), update("developer"))).status, 401);
@@ -114,6 +123,7 @@ test("signed PUT authenticates its body and persists policy across a real hub re
   assert.equal(saved.body.mode, "orchestrator");
   assert.equal(saved.body.updatedBy, owner.pubkey);
   assert.ok(saved.body.updatedAtMs > 0);
+  assert.equal(JSON.parse(readFileSync(`${repo}/.git/trantor-git-policy.json`, "utf8")).policy.mode, "orchestrator");
   assert.equal((await call(owner, "PUT", path, update())).status, 409);
   const deadline = Date.now() + 5000;
   while (!existsSync(`${dir}/bus.json`) || !readFileSync(`${dir}/bus.json`, "utf8").includes('"gitPolicy"')) {
