@@ -2,7 +2,7 @@
 // checkout, both through git_panel (the checkout by scope "project", #13988 drill).
 // #14344: the read itself lives in scopeGitStore, shared by everything that watches this scope.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GitLineCount, GitLogEntry, GitStatusEntry } from "../../../features/code/gitApi";
+import type { GitLandedCommit, GitLineCount, GitLogEntry, GitStatusEntry } from "../../../features/code/gitApi";
 import { subscribeScopeGit, type ScopeGitSubscription } from "./scopeGitStore";
 
 export type ScopeSnapshot = {
@@ -17,6 +17,10 @@ export type ScopeSnapshot = {
   status: GitStatusEntry[];
   counts: GitLineCount[];
   log: GitLogEntry[];
+  /** #14697: commits that landed since the operator last looked; absent when no reference was sent. */
+  landed?: GitLandedCommit[];
+  /** more commits landed than the read lists */
+  landedMore?: boolean;
   /** a seat's worktree; false is the main checkout, whose push/discard policy comes from the shell mode. */
   seatBacked: boolean;
   readAt: number;

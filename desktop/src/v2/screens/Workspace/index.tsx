@@ -201,7 +201,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const openFile = (path: string, line?: number, column?: number) => { setOpenedPath(path); bench.openFile(path, leftScope, line, column); };
   const openChange = (path: string) => { setOpenedPath(path); bench.openDiff(path, leftScope); };
   const openConflict = (path: string) => { setOpenedPath(path); bench.openConflict(path, leftScope); };
-  const openCommit = (sha: string) => { bench.openHistory(leftScope, sha); };
+  const openCommit = (sha: string, file?: string) => { bench.openHistory(leftScope, sha, file); };
 
   const focusSeat = (key: string) => {
     setSelKey(key);

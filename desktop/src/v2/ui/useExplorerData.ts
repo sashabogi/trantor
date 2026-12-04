@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { projectFiles, type FileEntry } from "../../features/code/fileApi";
 import { useScopeGit } from "../screens/Code/useScopeGit";
-import { rollUp, type FolderMark } from "./explorerStatus";
+import { rollUp, rollUpLanded, type FolderMark } from "./explorerStatus";
 
 const POLL_MS = 10_000;
 type Row = { entry: FileEntry; depth: number };
@@ -96,6 +96,13 @@ export function useExplorerData(project: string, seat: string | null): ExplorerD
   const snap = gitState.kind === "ok" ? gitState.snap : null;
   const gitStatus = useMemo(() => new Map((snap?.status ?? []).map(s => [s.path, { x: s.x, y: s.y }])), [snap]);
   const counts = useMemo(() => new Map((snap?.counts ?? []).map(c => [c.path, { plus: c.plus, minus: c.minus }])), [snap]);
-  const folders = useMemo(() => rollUp(snap?.status ?? []), [snap]);
+  // #14697: landed files dot their folders too — an uncommitted mark always outranks the landing.
+  const folders = useMemo(() => {
+    const marks = rollUp(snap?.status ?? []);
+    for (const [dir, mark] of rollUpLanded((snap?.landed ?? []).flatMap(c => c.files.map(f => f.path)))) {
+      if (!marks.has(dir)) marks.set(dir, mark);
+    }
+    return marks;
+  }, [snap]);
   return { roots, error, rows, expanded, toggle, expand, refresh, gitStatus, counts, folders };
 }

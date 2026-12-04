@@ -22,6 +22,8 @@ const MODIFIED: Decoration = { letter: "M", tone: "warn", label: "Modified", sta
 const RENAMED: Decoration = { letter: "R", tone: "accent", label: "Renamed", staging: "", rank: 2 };
 const ADDED: Decoration = { letter: "A", tone: "ok", label: "Added", staging: "", rank: 1 };
 const UNTRACKED: Decoration = { letter: "U", tone: "ok", label: "Untracked", staging: "", rank: 1 };
+/** #14697: a folder holding files a landed commit touched — calm accent, never shown as a letter. */
+const LANDED: Decoration = { letter: "L", tone: "accent", label: "Landed", staging: "", rank: 1 };
 
 const isConflict = (x: string, y: string) => x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D");
 
@@ -77,6 +79,21 @@ export function rollUp(entries: GitPath[]): Map<string, FolderMark> {
 }
 
 export const folderTitle = (count: number) => `${count} changed ${count === 1 ? "file" : "files"} inside`;
+
+/** #14697: the ancestors of files a landed commit touched, marked calm accent so a merge's
+ * folders show a dot even with nothing uncommitted inside. */
+export function rollUpLanded(paths: string[]): Map<string, FolderMark> {
+  const marks = new Map<string, FolderMark>();
+  for (const path of paths) {
+    const parts = path.replace(/\/$/, "").split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join("/");
+      const cur = marks.get(dir);
+      marks.set(dir, cur ? { count: cur.count + 1, top: cur.top } : { count: 1, top: LANDED });
+    }
+  }
+  return marks;
+}
 
 export function countsLabel(plus?: number | null, minus?: number | null): string {
   return plus == null || minus == null ? "" : `+${plus} −${minus}`;

@@ -88,7 +88,7 @@ async fn project_panel_reads_branch_status_counts_and_log() {
     let (tmp, repo) = fixture("panel");
     git(&repo, &["add", "a.txt"]);
     std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
-    let panel = git_panel_at(&repo, log_limit(None)).await.unwrap();
+    let panel = git_panel_at(&repo, log_limit(None), None).await.unwrap();
     assert_eq!(panel.branch, "main");
     assert_eq!(panel.upstream, None);
     assert_eq!(panel.ahead, Some(0), "on main itself nothing is unlanded");
@@ -100,7 +100,7 @@ async fn project_panel_reads_branch_status_counts_and_log() {
     assert_eq!(panel.log.len(), 2);
     assert_eq!(panel.log[0].subject, "second: add b");
     assert_eq!(panel.log[1].author, "Tess");
-    assert_eq!(git_panel_at(&repo, log_limit(Some(1))).await.unwrap().log.len(), 1);
+    assert_eq!(git_panel_at(&repo, log_limit(Some(1)), None).await.unwrap().log.len(), 1);
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

@@ -17,12 +17,14 @@ function scopeArgs(agent: GitScopeArg): { agent: string } | { scope: "project" }
   return agent ? { agent } : { scope: "project" };
 }
 
-type PanelArgs = { project: string; agent?: string; scope?: "project"; limit?: number };
+type PanelArgs = { project: string; agent?: string; scope?: "project"; limit?: number; since?: string };
 
-/** `limit` is the log length; Rust defaults to the seat panel's 15 and caps it at 200. */
-export async function scopePanel(project: string, agent: GitScopeArg, limit?: number): Promise<GitPanelSnapshot> {
+/** `limit` is the log length; Rust defaults to the seat panel's 15 and caps it at 200.
+ * #14697: `since` is the sha the operator last looked at — the panel answers the Landed read. */
+export async function scopePanel(project: string, agent: GitScopeArg, limit?: number, since?: string): Promise<GitPanelSnapshot> {
   const args: PanelArgs = { project, ...scopeArgs(agent) };
   if (limit !== undefined) args.limit = limit;
+  if (since !== undefined) args.since = since;
   return JSON.parse(await invoke<string>("git_panel", args));
 }
 

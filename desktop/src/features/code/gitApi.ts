@@ -9,6 +9,17 @@ export type GitStatusEntry = { path: string; x: string; y: string };
 
 export type GitLogEntry = { sha: string; author: string; when: string; subject: string };
 
+/** One file a landed commit touched (#14697): git's name-status letter with its numstat counts. */
+export type GitLandedFile = { path: string; status: string; plus: number | null; minus: number | null };
+
+/** A commit that reached this checkout since the operator last looked; a merge carries its
+ * first-parent diff — what the merge landed, not the merged branch's own history. */
+export type GitLandedCommit = { sha: string; author: string; when: string; subject: string; merge: boolean; files: GitLandedFile[] };
+
+/** The Landed group's read: the mainline commits since a reference sha, `truncated` when more
+ * than the limit arrived, `stale` when the reference no longer resolves (nothing is claimed). */
+export type GitLandedLog = { commits: GitLandedCommit[]; truncated: boolean; stale: boolean };
+
 /** +N/−N for one changed path vs HEAD. Untracked and binary paths are absent — git counts
  *  neither, and a fake zero would read as "known small". null counts (binary) are carried, not
  *  zeroed: the chip renders nothing for a path git could not measure. */
@@ -104,6 +115,8 @@ export type GitPanelSnapshot = {
   status: GitStatusEntry[];
   counts: GitLineCount[];
   log: GitLogEntry[];
+  /** #14697: present only when the reader sent the reference sha it last looked at */
+  landed?: GitLandedLog;
 };
 
 export async function gitPanel(project: string, agent: string): Promise<GitPanelSnapshot> {

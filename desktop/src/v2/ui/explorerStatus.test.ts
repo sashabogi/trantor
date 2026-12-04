@@ -1,6 +1,6 @@
 // #13987 drill: every porcelain code the Explorer can meet maps to one letter, tone and plain label.
 import { describe, expect, it } from "vitest";
-import { LEGEND, countsLabel, decorate, decorateCode, decorationTitle, folderTitle, rollUp } from "./explorerStatus";
+import { LEGEND, countsLabel, decorate, decorateCode, decorationTitle, folderTitle, rollUp, rollUpLanded } from "./explorerStatus";
 
 const glyphOf = (x: string, y: string) => { const d = decorate(x, y); return d && [d.letter, d.tone, d.label, d.staging]; };
 const title = (x: string, y: string) => { const d = decorate(x, y); return d ? decorationTitle(d) : ""; };
@@ -71,6 +71,20 @@ describe("rollUp", () => {
   });
   it("ranks added/untracked lowest", () => {
     expect(rollUp([{ path: "d/a", x: "?", y: "?" }, { path: "d/b", x: " ", y: "M" }]).get("d")?.top.letter).toBe("M");
+  });
+});
+
+describe("rollUpLanded (#14697)", () => {
+  it("marks every ancestor of a landed file calm accent with its count", () => {
+    const m = rollUpLanded(["src/v2/ui/LandedSection.tsx", "src/v2/screens/Code/model.ts"]);
+    expect(m.get("src")).toMatchObject({ count: 2, top: { letter: "L", tone: "accent" } });
+    expect(m.get("src/v2")).toMatchObject({ count: 2 });
+    expect(m.get("src/v2/ui")).toMatchObject({ count: 1 });
+    expect(m.has("src/v2/ui/LandedSection.tsx")).toBe(false);
+  });
+  it("stays empty without paths and ignores a trailing slash", () => {
+    expect(rollUpLanded([]).size).toBe(0);
+    expect(rollUpLanded(["dir/"]).size).toBe(0);
   });
 });
 

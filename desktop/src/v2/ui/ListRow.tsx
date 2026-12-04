@@ -22,6 +22,8 @@ type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "chil
   "data-agent-file"?: string;
   "data-sha"?: string;
   "data-new"?: true;
+  /** #14697: the landed file whose diff this row opens */
+  "data-landed-file"?: string;
 };
 
 type RowShellProps = Omit<ComponentPropsWithoutRef<"div">, "className" | "children"> & {

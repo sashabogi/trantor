@@ -226,7 +226,7 @@ async fn stash_requires_a_message_a_change_and_a_real_stash_reference() {
 async fn sync_without_a_remote_reports_the_same_reason_as_the_snapshot() {
     let f = fixture("sync-no-remote");
     git(&f.repo, &["remote", "remove", "origin"]);
-    let panel = git_panel_at(&f.repo, 1).await.unwrap();
+    let panel = git_panel_at(&f.repo, 1, None).await.unwrap();
     assert_eq!(panel.remote, None);
     assert_eq!(serde_json::to_value(&panel).unwrap()["remote"], serde_json::Value::Null);
     assert_eq!(git_fetch_at(&f.repo).await.unwrap_err(), "This repository has no remote");
@@ -239,7 +239,7 @@ async fn sync_without_a_remote_reports_the_same_reason_as_the_snapshot() {
 async fn sync_uses_the_named_remote_for_snapshot_fetch_pull_and_push() {
     let f = fixture("sync-named-remote");
     git(&f.repo, &["remote", "rename", "origin", "upstream"]);
-    let panel = git_panel_at(&f.repo, 1).await.unwrap();
+    let panel = git_panel_at(&f.repo, 1, None).await.unwrap();
     assert_eq!(panel.remote.as_deref(), Some("upstream"));
     assert_eq!(serde_json::to_value(&panel).unwrap()["remote"], "upstream");
     let other = second_clone(&f, "other");
@@ -277,9 +277,9 @@ async fn a_worktree_snapshot_sees_the_shared_remote_configuration() {
     let f = fixture("sync-worktree");
     let worktree = f.tmp.join("seat");
     git(&f.repo, &["worktree", "add", "-qb", "seat", worktree.to_str().unwrap()]);
-    assert_eq!(git_panel_at(&worktree, 1).await.unwrap().remote.as_deref(), Some("origin"));
+    assert_eq!(git_panel_at(&worktree, 1, None).await.unwrap().remote.as_deref(), Some("origin"));
     git(&f.repo, &["remote", "remove", "origin"]);
-    assert_eq!(git_panel_at(&worktree, 1).await.unwrap().remote, None);
+    assert_eq!(git_panel_at(&worktree, 1, None).await.unwrap().remote, None);
     let _ = std::fs::remove_dir_all(&f.tmp);
 }
 
@@ -291,19 +291,51 @@ async fn a_fresh_repo_with_no_commits_reads_as_new_not_as_an_error() {
     std::fs::create_dir_all(&tmp).unwrap();
     git(&tmp, &["init", "-q", "-b", "main"]);
     assert!(!has_commits(&tmp).await);
-    let panel = git_panel_at(&tmp, 5).await.expect("an unborn branch is a state, not a failure");
+    let panel = git_panel_at(&tmp, 5, None).await.expect("an unborn branch is a state, not a failure");
     assert_eq!(panel.branch, "main");
     assert_eq!(panel.upstream, None);
     assert!(panel.log.is_empty());
     // a staged file shows up as a change with its line count
     std::fs::write(tmp.join("a.txt"), "one\ntwo\n").unwrap();
     git(&tmp, &["add", "a.txt"]);
-    let panel = git_panel_at(&tmp, 5).await.unwrap();
+    let panel = git_panel_at(&tmp, 5, None).await.unwrap();
     assert_eq!(panel.status.len(), 1);
     assert_eq!(panel.counts.len(), 1);
     // after the first commit the normal path takes over
     git(&tmp, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first"]);
     assert!(has_commits(&tmp).await);
-    assert_eq!(git_panel_at(&tmp, 5).await.unwrap().log.len(), 1);
+    assert_eq!(git_panel_at(&tmp, 5, None).await.unwrap().log.len(), 1);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn a_merge_that_lands_since_the_reference_shows_with_its_first_parent_files() {
+    // #14697 drill: the marker sits where the operator last looked, a seat branch merges, and the
+    // panel's Landed group shows the merge (not the seat's own commits) with what it brought.
+    let f = fixture("landed-merge");
+    let marker = head(&f.repo);
+    git(&f.repo, &["checkout", "-qb", "seat"]);
+    commit_file(&f.repo, "src/seat.ts", "seat work\n", "seat work");
+    git(&f.repo, &["checkout", "-q", "main"]);
+    git(&f.repo, &["merge", "-q", "--no-ff", "-m", "Merge seat", "seat"]);
+    let panel = git_panel_at(&f.repo, log_limit(None), Some(&marker)).await.unwrap();
+    assert_eq!(panel.landed.commits.len(), 1, "the mainline shows the merge alone");
+    let merge = &panel.landed.commits[0];
+    assert!(merge.merge);
+    assert_eq!(merge.subject, "Merge seat");
+    assert_eq!(merge.files.len(), 1, "the first-parent diff is what the merge landed");
+    assert_eq!(merge.files[0].path, "src/seat.ts");
+    assert_eq!(merge.files[0].status, "A");
+    assert_eq!((merge.files[0].plus, merge.files[0].minus), (Some(1), Some(0)));
+    assert!(!panel.landed.truncated);
+    assert!(!panel.landed.stale);
+    // nothing landed since HEAD: empty, and the panel still reads whole
+    let current = git(&f.repo, &["rev-parse", "--short", "HEAD"]).trim().to_string();
+    let panel = git_panel_at(&f.repo, log_limit(None), Some(&current)).await.unwrap();
+    assert!(panel.landed.commits.is_empty());
+    // a reference this checkout cannot resolve is a stale marker, never a failed panel
+    let panel = git_panel_at(&f.repo, log_limit(None), Some("deadbeef")).await.unwrap();
+    assert!(panel.landed.commits.is_empty());
+    assert!(panel.landed.stale);
+    let _ = std::fs::remove_dir_all(&f.tmp);
 }

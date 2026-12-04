@@ -105,7 +105,7 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
             onPick={path => bench.openConflict(path, tab.scope)} onResolved={git.refresh} />;
         }
         return <HistoryDocument project={p.project} snap={snap} seats={p.seats} cards={cards} acts={acts} picker={picker}
-          selectedKey={tab.sha ?? null} onSelectKey={sha => bench.openHistory(tab.scope, sha)} onNavigate={p.onNavigate}
+          selectedKey={tab.sha ?? null} selectedFile={tab.path ?? null} onSelectKey={sha => bench.openHistory(tab.scope, sha)} onNavigate={p.onNavigate}
           onMutated={git.refresh} onError={onError} onOpenFile={path => bench.openFile(path, tab.scope)}
           onOpenConflict={path => bench.openConflict(path, tab.scope)} />;
       }}
