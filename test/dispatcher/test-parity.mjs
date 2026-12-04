@@ -16,6 +16,7 @@ import { DEFAULT_POLICY, createPolicy } from "../../lib/dispatcher/policy.mjs";
 import { canonicalHash, createSnapshot } from "../../lib/dispatcher/snapshot.mjs";
 import { HDR } from "../../lib/identity.mjs";
 import { orchestratorBrief, sessionBrief } from "../../lib/dispatcher/preflight.mjs";
+import { CREW_ADAPTER_VERSION } from "../../lib/dispatcher/harness/contract.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let passed = 0;
@@ -44,7 +45,7 @@ function pinned() {
       invocation: obs({ model: "model", seatId: "seat-0", harness: "crew" }), liveUse: null, capabilities: ["code"], efforts: ["high"], breakerId: null }],
     accounts: [{ id: "account", provider: "provider", bindingRevision: "r1", status: "verified", orchestratorCount: 0, windows: [window] }],
     machines: [{ id: "host", health: obs({ cores: 8, cpuPct: 5, memUsed: 1e6, memTotal: 8e9, memPressurePct: 5, swapUsed: 0, swapTotal: 1e6, diskFree: 8e9, diskTotal: 16e9, seatsRunning: 0 }),
-      tools: ["node", "git"], credentialBindings: ["account"], maxSeats: 3, activeSeats: 0, adapterVersions: ["crew-v1"] }],
+      tools: ["node", "git"], credentialBindings: ["account"], maxSeats: 3, activeSeats: 0, adapterVersions: [CREW_ADAPTER_VERSION] }],
     seats: [0, 1, 2].map((i) => ({ id: `seat-${i}`, machine: "host", accountId: "account", harness: "crew", model: "model", busy: false, lastBeatMs: NOW, lastTurnMs: NOW })),
     breakers: [], claims: [], fitness: [],
     projectScheduling: [{ project: PROJ, sidebarIndex: 0, priorityRevision: 1, deadlineMs: null, readySinceMs: NOW - HOUR, fairnessWaitSinceMs: NOW - HOUR }],
@@ -190,6 +191,7 @@ try {
 
   // ---- dispatch: one request per assigned card, the same deterministic keys from CLI and MCP ----
   const assigned = a.decision.assignments.filter((x) => x.candidate).map((x) => x.card);
+  ok(assigned.length > 0, `the pinned plan assigns at least one card (${assigned.length}), so dispatch parity is never vacuous`);
   const run = await cli("dispatch.mjs", ["--decision", a.decision.id, "--json"], hub.base);
   const outcome = JSON.parse(run.out);
   ok(run.code === 0 && outcome.admitted === assigned.length && assigned.length > 0, `CLI dispatch admits every assigned card (${outcome.admitted}/${assigned.length})`);
