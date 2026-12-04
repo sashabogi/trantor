@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../../lib/balances.mjs";
 import { recordMachineBeat, machineHealthRows, CAPACITY_STALE_MS } from "../../lib/capacity-machines.mjs";
 import { budgetsView, burnView, seatsView, machineSeatCounts } from "../../lib/capacity.mjs";
+import { readScroogeLedger, scroogeReceipts } from "../../lib/dispatcher/spend.mjs";
 
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: config.json is user-editable external input; lowThresholds validates its optional number/object fields at that I/O boundary, the same guard GET /balances uses. */
 // The same low-balance thresholds GET /balances reads, so both views flag the same provider.
@@ -23,6 +24,19 @@ function lowThresholds() {
     const low = c.lowBalance && typeof c.lowBalance === "object" ? { ...DEFAULT_LOW, ...c.lowBalance } : DEFAULT_LOW;
     return { low, pct };
   } catch { return { low: DEFAULT_LOW, pct: DEFAULT_LOW_QUOTA_PCT }; }
+}
+
+// Crew USD receipts for the burn view (#14671): the scrooge one-shot ledger, mtime-cached the
+// same way /economics reads it. Dispatcher usage events join the same projection when B5/B6 wire
+// their store; no token-derived dollar estimates are ever fabricated here.
+let spendLedgerCache = { mtimeMs: -1, receipts: [] };
+function crewSpendReceipts() {
+  const ledger = readScroogeLedger();
+  if (ledger.mtimeMs == null) return [];
+  if (ledger.mtimeMs !== spendLedgerCache.mtimeMs) {
+    spendLedgerCache = { mtimeMs: ledger.mtimeMs, receipts: scroogeReceipts({ lines: ledger.rows.map((row) => row.line) }) };
+  }
+  return spendLedgerCache.receipts;
 }
 
 export async function routeCapacity({ req, res, P, auth, ctx }) {
@@ -43,7 +57,12 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
   const visibleSeats = filterReadable(auth, seats, (s) => s.project);
   const seatKey = (s) => `${s.persona}\u0000${s.project}`;
   const visibleKeys = new Set(visibleSeats.map(seatKey));
-  const canSee = (s) => visibleKeys.has(seatKey(s));
+  // One-shot receipts have no presence seat: their visibility is project-readability of the
+  // receipt itself, so a project-scoped reader still sees their dollars without seeing seats.
+  const receipts = crewSpendReceipts();
+  const visibleReceiptKeys = new Set(filterReadable(auth, receipts, (r) => r.project)
+    .map((r) => `${r.persona || ""}\u0000${r.project || ""}`));
+  const canSee = (s) => visibleKeys.has(seatKey(s)) || visibleReceiptKeys.has(seatKey(s));
 
   // Machine rows: the beat registry joined with seat counts; a machine that only presence knows
   // (no runner heartbeat, e.g. the operator's Mac) still lists, with nulls and its seat count.
@@ -69,7 +88,7 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
   return json(res, 200, {
     ts: nowMs,
     budgets: budgetsView({ state, nowMs, thresholds: low, quotaPct: pct }),
-    burn: burnView({ rows: burnRows, nowMs, canSee }),
+    burn: burnView({ rows: burnRows, nowMs, canSee, spendReceipts: receipts }),
     machines,
     staleAfterMs: CAPACITY_STALE_MS,
     seats: visibleSeats,
