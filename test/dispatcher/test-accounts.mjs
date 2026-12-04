@@ -504,20 +504,25 @@ test('seat account matching requires one verified subject and never guesses by p
     { accountId: null, reason: 'subject_unmatched:codex' });
 });
 
-test('presence ingestion preserves only opaque identity and clears a lost login', async () => {
-  const state = { peers: { 'codex:fixture': {} } };
-  const subject = providerSubject({ provider: 'codex', loginId: 'fixture-user' });
-  const register = async accountIdentity => routeAdmin({ req: { method: 'POST' }, P: '/register', auth: {},
-    ctx: { state, overseer: {}, body: async () => ({ session: 'codex:fixture', accountIdentity }),
+test('hook presence cannot clear runner-owned identity, but a runner lost login can', async () => {
+  const state = { peers: { 'claude-3:fixture': { machine: 'macbook-pro-m1', llm: 'claude' } } };
+  const subject = providerSubject({ provider: 'claude', loginId: 'fixture-user' });
+  const register = async body => routeAdmin({ req: { method: 'POST' }, P: '/register', auth: {},
+    ctx: { state, overseer: {}, body: async () => ({ session: 'claude-3:fixture', ...body }),
       crossProjectGuard: () => ({ ok: true }), touch: () => {}, markDirty: () => {},
       json: () => {}, now: () => 1, PEER_TTL_MS: 1000 } });
-  await register({ provider: 'codex', subject, loginId: 'private-user', token: 'private-token' });
-  assert.deepEqual(state.peers['codex:fixture'].accountIdentity, { provider: 'codex', subject, reason: null });
-  await register({ provider: 'codex', subject: [subject] });
-  assert.equal(state.peers['codex:fixture'].accountIdentity.subject, null);
-  await register({ provider: 'codex', subject: 'private-token' });
-  assert.deepEqual(state.peers['codex:fixture'].accountIdentity,
-    { provider: 'codex', subject: null, reason: 'subject_unavailable:codex' });
+  const runner = { persona: 'claude-3', agent: 'claude', llm: 'claude', machine: 'macbook-pro-m1' };
+  await register({ ...runner, accountIdentity: { provider: 'claude', subject, loginId: 'private-user', token: 'private-token' } });
+  assert.deepEqual(state.peers['claude-3:fixture'].accountIdentity, { provider: 'claude', subject, reason: null });
+  await register({ machine: '', llm: '', accountIdentity: null });
+  assert.equal(state.peers['claude-3:fixture'].machine, 'macbook-pro-m1');
+  assert.equal(state.peers['claude-3:fixture'].llm, 'claude');
+  assert.deepEqual(state.peers['claude-3:fixture'].accountIdentity, { provider: 'claude', subject, reason: null });
+  await register({ ...runner, accountIdentity: { provider: 'claude', subject: [subject] } });
+  assert.equal(state.peers['claude-3:fixture'].accountIdentity.subject, null);
+  await register({ ...runner, accountIdentity: { provider: 'claude', subject: 'private-token' } });
+  assert.deepEqual(state.peers['claude-3:fixture'].accountIdentity,
+    { provider: 'claude', subject: null, reason: 'subject_unavailable:claude' });
   assert.ok(!JSON.stringify(state).includes('private'));
 });
 
