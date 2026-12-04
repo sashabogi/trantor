@@ -55,8 +55,8 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const cpg = crossProjectGuard(auth, P, b);
       if (!cpg.ok) return json(res, cpg.code, { error: cpg.error });
       touch(b.session, b.status, b.project, b.hookVersion, auth, b.machine);
-      // WHO is this, really: the LLM brand + the exact model currently loaded. In-memory like the
-      // rest of presence — the next heartbeat re-supplies it after a restart.
+      // WHO is this, really: the LLM brand + the exact model currently loaded. These runner-owned
+      // fields persist with the peer so an idle seat survives a hub restart without another turn.
       const pr = state.peers[b.session];
       if (pr && b.gitRoot) {
         pr.gitRoot = String(b.gitRoot).slice(0, 2000);
