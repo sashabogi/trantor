@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadRegistry, parseRegistry } from "../../lib/canary/registry.mjs";
+import { loadRegistry, parseRegistry, validateRegistry, registryHash, attachProbes, acceptanceGate } from "../../lib/canary/registry.mjs";
 import { PROBES } from "../../lib/canary/probes.mjs";
-import { runCanary, advanceEpisodes, episodeMessage, canaryPlist, canaryDoctorRows, tally, CANARY_LABEL } from "../../lib/canary/canary.mjs";
+import { runCanary, advanceEpisodes, markDelivered, episodeMessage, canaryPlist, canaryDoctorRows, tally, CANARY_LABEL, probeReport, validateProbeReport, openRegressions, regressionBrief } from "../../lib/canary/canary.mjs";
 import { plistPinnedPaths, launcherPathFindings } from "../../lib/launch-node.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -289,12 +289,157 @@ console.log("\n# bin/canary.mjs end to end (fake hub, temp bus)");
   const refused = JSON.parse(readFileSync(join(refusedBus, "canary", "last-run.json"), "utf8"));
   const episodes = JSON.parse(readFileSync(join(refusedBus, "canary", "episodes.json"), "utf8"));
   ok("a refused post is recorded as postError", /refused/.test(refused.postError || ""), JSON.stringify(refused).slice(0, 200));
-  ok("a refused post leaves the episode closed so tomorrow retries", !episodes["ghost-probe"]);
+  // #14670 (TDD §7.1): a delivery failure stays open until delivered, instead of closing quietly.
+  ok("a refused post keeps the episode open, marked undelivered", episodes["ghost-probe"]?.delivered === false && /refused/.test(episodes["ghost-probe"].deliveryError || ""), JSON.stringify(episodes));
+  const undelivered = await runBin(refusedBus, ["brief"]);
+  ok("the brief shows the regression and that its alert never landed", /^REGRESSION A feature with no probe \[ghost-probe\].*alert not delivered/m.test(undelivered.stdout), undelivered.stdout);
   status = 200;
   const before = sends.length;
   await runBin(refusedBus, ["--daily"]);
   ok("the retry posts once the hub accepts", sends.length === before + 2, `${sends.length - before} new sends`);
+  const retried = JSON.parse(readFileSync(join(refusedBus, "canary", "episodes.json"), "utf8"))["ghost-probe"];
+  ok("the delivered retry is the same episode, now delivered, two runs long", retried?.delivered === true && retried.failures === 2 && !("deliveryError" in retried), JSON.stringify(retried));
+  await runBin(refusedBus, ["--daily"]);
+  ok("once delivered, the next failing run stays quiet", sends.length === before + 2);
   server.close();
+}
+
+// #14670 (TDD-dispatcher §7.1, D25 registry half): mapped rows, probe attachment by path and hash,
+// the acceptance gate, signed probe reports and the open-regressions-first brief.
+console.log("\n# registry mappings (B9b)");
+const MAPPED = `## Registry
+| id | feature | reads | origin | files | probe | host | required for acceptance |
+|---|---|---|---|---|---|---|---|
+| \`wake\` | Wake | w | #1 | \`bin/wake-nudge.mjs\` | \`wake-nudge\` | mac | yes |
+| \`pills\` | Pills | p | #2 | \`desktop/src-tauri/src/cc_suggestion.rs\`, \`desktop/src/v2/chat/\` | \`cc-suggestion-pills\` | mac | yes |
+| \`bus\` | Bus | b | #3 | \`hub/routes/messages.mjs\` | \`bus-delivery\` | any | yes |
+| \`soft\` | Soft | s | #4 | \`docs/soft.md\` | \`launchers\` | any | no |
+| \`old\` | Old four-column row | o | #5 |
+`;
+{
+  const real = loadRegistry();
+  const v = validateRegistry(real, PROBES);
+  ok("the shipped registry's mappings are valid", v.ok, v.errors.join("; "));
+  ok("every shipped feature is mapped to files and required", real.every((r) => r.mapped && r.files.length && r.required));
+  ok("every shipped mapped path exists in the repo", real.every((r) => r.files.every((f) => existsSync(join(ROOT, f)))), real.flatMap((r) => r.files).filter((f) => !existsSync(join(ROOT, f))).join(","));
+
+  const rows8 = parseRegistry(MAPPED);
+  const by = Object.fromEntries(rows8.map((r) => [r.id, r]));
+  ok("a mapped row parses files, probe, host and required", JSON.stringify(by.pills.files) === JSON.stringify(["desktop/src-tauri/src/cc_suggestion.rs", "desktop/src/v2/chat/"]) && by.pills.probeId === "cc-suggestion-pills" && by.pills.host === "mac" && by.pills.required === true);
+  ok("required no parses as false", by.soft.required === false && by.soft.mapped);
+  ok("an old four-column row stays unmapped and still names its own probe", by.old.mapped === false && by.old.files.length === 0 && by.old.probeId === "old" && by.old.required === false);
+  ok("the mapped fixture validates", validateRegistry(rows8.filter((r) => r.mapped), PROBES).ok, validateRegistry(rows8, PROBES).errors.join("; "));
+
+  const bad = (cells) => validateRegistry(parseRegistry(`## Registry\n| \`x\` | X | r | #1 | ${cells} |`), PROBES);
+  ok("a glob in Files is malformed", !bad("`lib/*.mjs` | `launchers` | any | yes").ok);
+  ok("a parent-directory path is malformed", !bad("`../etc/passwd` | `launchers` | any | yes").ok);
+  ok("an absolute path is malformed", !bad("`/etc/hosts` | `launchers` | any | yes").ok);
+  ok("prose in Files is never read as a path", !bad("the launcher files | `launchers` | any | yes").ok);
+  ok("an empty Files cell on a mapped row is malformed", !bad("- | `launchers` | any | yes").ok);
+  ok("a probe missing from PROBES is malformed", /not in lib\/canary\/probes\.mjs/.test(bad("`lib/a.mjs` | `no-such-probe` | any | yes").errors.join()));
+  ok("a required value other than yes or no is malformed", !bad("`lib/a.mjs` | `launchers` | any | maybe").ok);
+  ok("a duplicate id is malformed", !validateRegistry([...rows8, rows8[0]], PROBES).ok);
+  ok("the canary fails a row whose mapped probe id is missing", (await runCanary({ rows: [{ id: "x", probeId: "nope", feature: "X" }], probes: {}, ctx: { now: NOW } })).results[0].status === "fail");
+  ok("runCanary runs the mapped probe id, not the row id", (await runCanary({ rows: [{ id: "x", probeId: "p", feature: "X" }], probes: { p: () => ({ status: "pass" }) }, ctx: { now: NOW } })).results[0].status === "pass");
+
+  const h = registryHash(rows8);
+  ok("rewording a feature's prose keeps the registry hash", registryHash(parseRegistry(MAPPED.replace("| Wake | w |", "| Wake daemon | reads more |"))) === h);
+  ok("changing a mapped path changes the registry hash", registryHash(parseRegistry(MAPPED.replace("bin/wake-nudge.mjs", "bin/wake.mjs"))) !== h);
+  ok("flipping required changes the registry hash", registryHash(parseRegistry(MAPPED.replace("| any | no |", "| any | yes |"))) !== h);
+  ok("file order inside a row does not change the hash", registryHash(parseRegistry(MAPPED.replace("`desktop/src-tauri/src/cc_suggestion.rs`, `desktop/src/v2/chat/`", "`desktop/src/v2/chat/`, `desktop/src-tauri/src/cc_suggestion.rs`"))) === h);
+}
+
+console.log("\n# probes attach by path (B9b)");
+{
+  const rows8 = parseRegistry(MAPPED);
+  const a = attachProbes({ rows: rows8, claims: ["./desktop/src-tauri/src/cc_suggestion.rs"] });
+  ok("a feature-mapped file attaches its required probe, host and registry hash", a.ok && a.probeIds.join() === "cc-suggestion-pills" && a.hosts["cc-suggestion-pills"] === "mac" && a.registryHash === registryHash(rows8), JSON.stringify(a));
+  ok("a file under a mapped directory prefix attaches", attachProbes({ rows: rows8, claims: ["desktop/src/v2/chat/LatestPill.tsx"] }).features.join() === "pills");
+  ok("a claimed tree that contains a mapped file attaches", attachProbes({ rows: rows8, claims: ["hub/"] }).probeIds.join() === "bus-delivery");
+  ok("a sibling with a shared name prefix does not attach", attachProbes({ rows: rows8, claims: ["desktop/src/v2/chatter.ts"], noFeatureImpact: { approvedBy: "op", reason: "r" } }).features.length === 0);
+  const whole = attachProbes({ rows: rows8, claims: ["."] });
+  ok("a whole-repository claim attaches every required probe", whole.probeIds.join() === "bus-delivery,cc-suggestion-pills,wake-nudge" && whole.features.length === 4, JSON.stringify(whole.probeIds));
+  ok("a not-required feature is recorded but adds no probe", attachProbes({ rows: rows8, claims: ["docs/soft.md"] }).features.join() === "soft" && attachProbes({ rows: rows8, claims: ["docs/soft.md"] }).probeIds.length === 0);
+  const omitted = attachProbes({ rows: rows8, claims: ["hub/routes/messages.mjs"], declaredFeatures: [] });
+  ok("omitting the feature on the card still attaches it from the path", omitted.features.join() === "bus" && omitted.probeIds.join() === "bus-delivery");
+  ok("declared card.features union with path hits, sorted", attachProbes({ rows: rows8, claims: ["bin/wake-nudge.mjs"], declaredFeatures: ["bus"] }).probeIds.join() === "bus-delivery,wake-nudge");
+  ok("an unknown declared feature is a problem", !attachProbes({ rows: rows8, claims: ["bin/wake-nudge.mjs"], declaredFeatures: ["nope"] }).ok);
+  const unmapped = attachProbes({ rows: rows8, claims: ["README.md", "bin/wake-nudge.mjs"] });
+  ok("an unmapped path without a rationale is refused, never silently omitted", !unmapped.ok && unmapped.unmapped.join() === "README.md" && /no-feature-impact/.test(unmapped.problems.join()));
+  ok("a blank rationale does not count", !attachProbes({ rows: rows8, claims: ["README.md"], noFeatureImpact: { approvedBy: " ", reason: "docs" } }).ok);
+  const approved = attachProbes({ rows: rows8, claims: ["README.md"], noFeatureImpact: { approvedBy: "operator", reason: "prose only" } });
+  ok("an owner-approved no-feature-impact rationale is accepted and kept", approved.ok && approved.noFeatureImpact?.approvedBy === "operator");
+}
+
+console.log("\n# acceptance gate (B9b)");
+{
+  const rows8 = parseRegistry(MAPPED);
+  const claims = ["desktop/src-tauri/src/cc_suggestion.rs", "hub/routes/messages.mjs"];
+  const spec = attachProbes({ rows: rows8, claims });
+  const SHA = "a".repeat(40), OLD = "b".repeat(40);
+  const rep = (probeId, result, over = {}) => ({ probeId, host: "mac", artifactSha: SHA, registryHash: spec.registryHash, result, observedAtMs: NOW, evidenceRef: "", ...over });
+  const gate = (over = {}) => acceptanceGate({ spec, rows: rows8, claims, diffPaths: claims, artifactSha: SHA, reports: [], ...over });
+  ok("both required probes passing on this SHA accepts", gate({ reports: [rep("cc-suggestion-pills", "pass"), rep("bus-delivery", "pass")] }).accept);
+  const skipped = gate({ reports: [rep("cc-suggestion-pills", "skip"), rep("bus-delivery", "pass")] });
+  ok("a skipped required probe blocks acceptance as pending on its host", !skipped.accept && /cc-suggestion-pills skipped .*verifier job on mac/.test(skipped.pending.join()), JSON.stringify(skipped));
+  ok("a missing required probe keeps acceptance pending", !gate({ reports: [rep("bus-delivery", "pass")] }).accept);
+  ok("a failed required probe blocks", /failed/.test(gate({ reports: [rep("cc-suggestion-pills", "fail"), rep("bus-delivery", "pass")] }).blocked.join()));
+  ok("a pass on an older artifact SHA is not evidence for this one", !gate({ reports: [rep("cc-suggestion-pills", "pass", { artifactSha: OLD }), rep("bus-delivery", "pass")] }).accept);
+  ok("a pass under another registry hash is not evidence", !gate({ reports: [rep("cc-suggestion-pills", "pass", { registryHash: "f".repeat(64) }), rep("bus-delivery", "pass")] }).accept);
+  const passAll = [rep("cc-suggestion-pills", "pass"), rep("bus-delivery", "pass")];
+  const changed = parseRegistry(MAPPED.replace("hub/routes/messages.mjs", "hub/routes/messages.mjs`, `hub/routes/session.mjs"));
+  const replan = acceptanceGate({ spec, rows: changed, claims, diffPaths: claims, artifactSha: SHA, reports: passAll });
+  ok("a registry change since planning blocks: replan and reverify", !replan.accept && /replan and reverify/.test(replan.blocked.join()), JSON.stringify(replan.blocked));
+  const stray = gate({ reports: passAll, diffPaths: [...claims, "bin/wake-nudge.mjs"] });
+  ok("a diff path outside the claims blocks", !stray.accept && /unclaimed path bin\/wake-nudge\.mjs/.test(stray.blocked.join()));
+  ok("a diff inside a claimed tree is within the claims", acceptanceGate({ spec: attachProbes({ rows: rows8, claims: ["hub/"] }), rows: rows8, claims: ["hub/"], diffPaths: ["hub/routes/messages.mjs"], artifactSha: SHA, reports: [rep("bus-delivery", "pass", { registryHash: registryHash(rows8) })] }).accept);
+  ok("a card with no registry hash is blocked", !gate({ spec: { probeIds: [] } }).accept);
+}
+
+console.log("\n# probe reports, episodes and the brief (B9b)");
+{
+  const rows8 = parseRegistry(MAPPED);
+  const result = { id: "pills", probeId: "cc-suggestion-pills", host: "mac", feature: "Pills", status: "fail", detail: "no prompt line" };
+  const report = probeReport({ registryHash: registryHash(rows8), result, artifactSha: "c".repeat(40), now: NOW });
+  ok("a probe report carries exactly the §7.1 fields", JSON.stringify(Object.keys(report).sort()) === JSON.stringify(["artifactSha", "evidenceRef", "host", "observedAtMs", "probeId", "registryHash", "result"]) && report.result === "fail" && report.host === "mac");
+  ok("a well-formed report validates", validateProbeReport(report, rows8).ok, validateProbeReport(report, rows8).errors.join());
+  ok("an unknown result is refused", !validateProbeReport({ ...report, result: "maybe" }, rows8).ok);
+  ok("a probe the registry does not name is refused", !validateProbeReport({ ...report, probeId: "ghost" }, rows8).ok);
+  ok("a report without an artifact SHA is refused", !validateProbeReport({ ...report, artifactSha: "" }, rows8).ok);
+
+  const r = (id, status, detail = `${id} ${status}`) => ({ id, feature: id.toUpperCase(), status, detail });
+  const d1 = advanceEpisodes({}, { ts: NOW, results: [r("b", "fail")] });
+  const d2 = advanceEpisodes(d1.episodes, { ts: NOW + H, results: [r("a", "fail"), r("b", "fail", "b worse")] });
+  ok("a repeated failure updates the same episode", d2.episodes.b.since === NOW && d2.episodes.b.failures === 2 && d2.episodes.b.lastFailTs === NOW + H && d2.episodes.b.detail === "b worse" && !d2.announce.some((x) => x.id === "b"));
+  const undelivered = markDelivered(d2.episodes, ["a"], false, "HTTP 500");
+  const d3 = advanceEpisodes(undelivered, { ts: NOW + 2 * H, results: [r("a", "fail")] });
+  ok("an undelivered episode is announced again on the next failing run", d3.announce.map((x) => x.id).join() === "a" && d3.episodes.a.since === NOW + H);
+  ok("delivering clears the error", markDelivered(undelivered, ["a"], true).a.delivered === true && !("deliveryError" in markDelivered(undelivered, ["a"], true).a));
+  ok("open regressions sort by first failure, then id", openRegressions({ z: { since: 5 }, a: { since: 5 }, m: { since: 1 } }).map((e) => e.id).join() === "m,a,z");
+  const brief = regressionBrief({ episodes: undelivered, lastRun: { ts: NOW + H, results: [] }, now: NOW + 3 * H });
+  ok("the brief lists open regressions oldest first", brief.length === 2 && /^REGRESSION B \[b\] failing 3h, 2 runs: b worse$/.test(brief[0]) && /^REGRESSION A \[a\].*alert not delivered \(HTTP 500\)/.test(brief[1]), brief.join(" | "));
+  ok("a fresh daily run with nothing open renders nothing", regressionBrief({ episodes: {}, lastRun: { ts: NOW }, now: NOW + H }).length === 0);
+  ok("a daily run older than 36h is an incident", /INCIDENT .*last ran 2d ago/.test(regressionBrief({ episodes: {}, lastRun: { ts: NOW }, now: NOW + 37 * H }).join()));
+  ok("no recorded daily run is an incident", /INCIDENT .*no recorded daily run/.test(regressionBrief({ episodes: {}, lastRun: null, now: NOW }).join()));
+  ok("the brief carries no em or en dashes", !/[–—]/.test(brief.join("\n")));
+}
+
+console.log("\n# bin/canary.mjs check and attach (B9b)");
+{
+  const runCli = (argv, env = {}) => new Promise((resolve) => {
+    execFile(process.execPath, [join(ROOT, "bin", "canary.mjs"), ...argv], { env: { ...process.env, ...env }, encoding: "utf8" },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  });
+  const good = await runCli(["check", "--json"]);
+  ok("check passes on the shipped registry and prints its hash", good.code === 0 && JSON.parse(good.stdout).registryHash === registryHash(loadRegistry()), good.stdout.slice(0, 200));
+  const badFile = join(TMP, "BAD-FEATURES.md");
+  writeFileSync(badFile, "## Registry\n| id | feature | reads | origin | files | probe | host | required |\n|---|---|---|---|---|---|---|---|\n| `launchers` | L | r | #1 | `lib/*.mjs` | `launchers` | mac | yes |\n");
+  const badCheck = await runCli(["check"], { TRANTOR_FEATURES_PATH: badFile });
+  ok("check exits 1 on a malformed mapping and names it", badCheck.code === 1 && /lib\/\*\.mjs/.test(badCheck.stdout), badCheck.stdout);
+  const att = await runCli(["attach", "desktop/src-tauri/src/cc_suggestion.rs", "--json"]);
+  ok("attach prints the probe a mapped path requires", att.code === 0 && JSON.parse(att.stdout).probeIds.join() === "cc-suggestion-pills", att.stdout.slice(0, 200));
+  const un = await runCli(["attach", "README.md"]);
+  ok("attach exits 1 on an unmapped path with no rationale", un.code === 1 && /no-feature-impact/.test(un.stdout));
 }
 
 // #14661: install reloads through bootout-wait-bootstrap; a bootstrap launchd refuses is an

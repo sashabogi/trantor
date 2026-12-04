@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // trantor canary — run every docs/FEATURES.md probe (#14655).
-//   trantor canary [--json]      run the probes; read-only, writes nothing, posts nothing
-//   trantor canary --daily       what launchd runs: also records the run and posts new failures once per episode
-//   trantor canary install | uninstall | plist
+//   trantor canary [--json] [--daily]   probes only; --daily also records the run and posts new failures
+//   trantor canary install | uninstall | plist | check | attach <path…> | brief   (#14670: docs/FEATURES.md)
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { busDir, resolveHub, knownProjects, checkoutFor, readConfig } from "../lib/project.mjs";
-import { loadRegistry } from "../lib/canary/registry.mjs";
+import { loadRegistry, validateRegistry, registryHash, attachProbes } from "../lib/canary/registry.mjs";
+import { PROBES } from "../lib/canary/probes.mjs";
 import {
-  runCanary, tally, advanceEpisodes, episodeMessage, readEpisodes, recordRun,
-  defaultContext, canaryPlist, CANARY_LABEL,
+  runCanary, tally, advanceEpisodes, markDelivered, episodeMessage, readEpisodes, readLastRun, recordRun,
+  regressionBrief, defaultContext, canaryPlist, CANARY_LABEL,
 } from "../lib/canary/canary.mjs";
 import { reloadLaunchAgent } from "../lib/launchd.mjs";
 
@@ -50,8 +50,41 @@ if (cmd === "uninstall") {
   process.exit(0);
 }
 
+const rows = loadRegistry(process.env.TRANTOR_FEATURES_PATH || undefined);
+const valid = validateRegistry(rows, PROBES);
+
+if (cmd === "check") {
+  const hash = registryHash(rows);
+  if (JSON_MODE) console.log(JSON.stringify({ ...valid, registryHash: hash, rows: rows.length, mapped: rows.filter((r) => r.mapped).length }, null, 2));
+  else {
+    for (const e of valid.errors) console.log(`  ✗ ${e}`);
+    console.log(`${rows.length} features, ${rows.filter((r) => r.mapped).length} mapped, registry ${hash.slice(0, 12)}${valid.ok ? ", mappings valid" : `, ${valid.errors.length} malformed`}`);
+  }
+  process.exit(valid.ok ? 0 : 1);
+}
+
+if (cmd === "attach") {
+  const at = args.indexOf("--features");
+  const featureArg = at >= 0 ? args[at + 1] || "" : "";
+  const claims = args.slice(1).filter((a, i, all) => !a.startsWith("--") && all[i - 1] !== "--features");
+  const out = attachProbes({ rows, claims, declaredFeatures: featureArg.split(",").map((s) => s.trim()).filter(Boolean) });
+  if (JSON_MODE) console.log(JSON.stringify(out, null, 2));
+  else {
+    console.log(out.probeIds.length ? `required probes: ${out.probeIds.map((p) => `${p} (${out.hosts[p]})`).join(", ")}` : "required probes: none");
+    console.log(`features: ${out.features.join(", ") || "none"}   registry ${out.registryHash.slice(0, 12)}`);
+    for (const p of out.problems) console.log(`  ✗ ${p}`);
+  }
+  process.exit(out.ok && valid.ok ? 0 : 1);
+}
+
+if (cmd === "brief") {
+  const lines = regressionBrief({ episodes: readEpisodes(busDir()), lastRun: readLastRun(busDir()) });
+  console.log(lines.length ? lines.join("\n") : "no open regressions");
+  process.exit(0);
+}
+
 if (cmd !== "run") {
-  console.error("usage: trantor canary [--json] [--daily] | install | uninstall | plist");
+  console.error("usage: trantor canary [--json] [--daily] | check | attach <path…> | brief | install | uninstall | plist");
   process.exit(2);
 }
 
@@ -78,25 +111,30 @@ async function post(text) {
 }
 
 const bus = busDir();
-const rows = loadRegistry(process.env.TRANTOR_FEATURES_PATH || undefined);
 const ctx = defaultContext({ busDir: bus, hub: resolveHub(PROJECT), knownProjects, checkoutFor, appRead });
 const run = await runCanary({ rows, ctx });
+if (!valid.ok) {
+  run.results.push({ id: "registry", probeId: "registry", host: "any", feature: "docs/FEATURES.md mappings", status: "fail", detail: valid.errors.join("; ") });
+}
 const t = tally(run.results);
 
 if (DAILY) {
   const step = advanceEpisodes(readEpisodes(bus), run);
   const text = episodeMessage(step, run);
-  const record = { ...run, posted: [] };
+  const record = { ...run, posted: [], registryHash: registryHash(rows) };
+  const ids = step.announce.map((r) => r.id);
+  let episodes = step.episodes;
   if (text) {
-    try { await post(text); record.posted = step.announce.map((r) => r.id); }
+    try { await post(text); record.posted = ids; episodes = markDelivered(episodes, ids, true); }
     catch (error) {
-      // Unannounced episodes stay closed, so tomorrow's run tries again instead of going quiet.
-      for (const r of step.announce) delete step.episodes[r.id];
+      // #14670: the episode stays open marked undelivered, so the next run announces it again and the
+      // brief shows the alert never landed, instead of the failure going quiet.
+      episodes = markDelivered(episodes, ids, false, error.message);
       record.postError = error.message;
       console.error(`canary: could not post: ${error.message}`);
     }
   }
-  recordRun(bus, record, step.episodes);
+  recordRun(bus, record, episodes);
 }
 
 if (JSON_MODE) {
