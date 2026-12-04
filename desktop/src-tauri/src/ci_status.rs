@@ -10,11 +10,12 @@ fn gh_candidates(path: &std::ffi::OsStr) -> Vec<PathBuf> {
     paths
 }
 
-fn find_gh(path: &std::ffi::OsStr, executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+// #14731: the pull-request controls share this gh discovery with the CI read.
+pub(crate) fn find_gh(path: &std::ffi::OsStr, executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     gh_candidates(path).into_iter().find(|p| executable(p))
 }
 
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -58,7 +59,7 @@ fn latest_release(raw: &str) -> Option<Release> {
         .max_by(|a, b| a.published_at.cmp(&b.published_at))
 }
 
-fn github_repo(remotes: &str) -> Option<String> {
+pub(crate) fn github_repo(remotes: &str) -> Option<String> {
     remotes.lines().find_map(|line| {
         let url = line.split_whitespace().nth(1)?;
         let repo = url.strip_prefix("git@github.com:")

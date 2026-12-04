@@ -6,6 +6,7 @@ import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
 import { shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
 import { useLocalHub } from "./shell/useLocalHub";
+import { putGitPolicyMode, useGitPolicy } from "./gitPolicy";
 import "./theme.css";
 import { Palette, type PaletteScope } from "../features/search/Palette";
 import { openBoardCard } from "./shell/boardIntent";
@@ -159,6 +160,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     return () => { alive = false; };
   }, [restored, data.projects.length, data.active]);
   const mode = useShellMode();
+  const gitPolicy = useGitPolicy(data.active, data.client);
   const landing = MODE_CONFIG[mode].landing;
   const [palette, setPalette] = useState<PaletteScope | null>(null);
   const onNavigate: Navigate = useCallback((next, project) => {
@@ -169,9 +171,11 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   }, [setActive, data.active]);
   // #14619: a mode rearranges the Workspace and never navigates; on another page it is only recorded,
   // so a review elsewhere is not pulled away. Both modes land on the Workspace when a project opens.
+  // #14731: every switch also PUTs the mode to the hub's git-policy route for the CLI and runner.
   const onMode = (next: Mode) => {
     if (next === mode || MODE_CONFIG[next].unavailable) return;
     saveMode(next);
+    if (data.active) void putGitPolicyMode(data.client, data.active, next);
   };
   const togglePalette = useCallback(() => setPalette(cur => (cur ? null : { kind: "global" })), []);
   usePaletteKey(togglePalette);
@@ -190,7 +194,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   return (
     <div className="v2-root flex flex-col" {...start.rootProps}>
       <TopBar projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
-        mode={mode} onMode={onMode}
+        mode={mode} policy={gitPolicy} onMode={onMode}
         onSearch={() => setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" })}
         needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />} />

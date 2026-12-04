@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TopBar, filterProjects } from "./TopBar";
+import { POLICY_DEFAULTS, type GitPolicyState } from "../gitPolicy";
+import { takeSettingsSection } from "./settingsIntent";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -109,6 +111,20 @@ describe("the title row", () => {
     render(1280);
     act(() => { row().querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click(); });
     expect(onNavigate).toHaveBeenCalledWith("settings");
+  });
+
+  it("shows the effective policy beside the mode and opens Source control settings", () => {
+    const policy: GitPolicyState = { mode: "orchestrator", overrides: { orchestrator: { land: "click" } },
+      effective: { ...POLICY_DEFAULTS.orchestrator, land: "click" }, source: "hub", revision: 2 };
+    vi.stubGlobal("innerWidth", 1280);
+    act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" policy={policy} onMode={onMode}
+      onSearch={vi.fn()} needsYou={2} me="me" onNavigate={onNavigate} onStartProject={vi.fn()} />));
+    const line = row().querySelector<HTMLButtonElement>("[data-effective-policy]")!;
+    expect(line.textContent).toContain("land: Your click");
+    expect(line.textContent).toContain("push: Autonomy");
+    act(() => { line.click(); });
+    expect(onNavigate).toHaveBeenCalledWith("settings");
+    expect(takeSettingsSection()).toBe("source");
   });
 
   it("folds the mode segment into a labelled current-mode menu below 1100px", () => {

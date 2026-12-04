@@ -22,6 +22,7 @@ import { ChangesSection } from "./ChangesSection";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
 import { LandedSection } from "./LandedSection";
+import { PrSection } from "./PrSection";
 import { StashesSection } from "./StashesSection";
 import { GitBar } from "./GitBar";
 import { HealthLine } from "./HealthLine";
@@ -271,6 +272,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   return (
     <>
       {waiting.length > 0 && <ReviewFirst rows={waiting} scope={p.scope} onPickScope={p.onPickScope} />}
+      <PrSection project={p.project} scope={p.scope} snap={snap} onMutated={p.onMutated} />
       {snap && (snap.landed?.length ?? 0) > 0 && (
         <LandedSection commits={snap.landed ?? []} truncated={snap.landedMore ?? false} log={snap.log}
           onOpenCommit={p.onOpenCommit} onSeen={markSeen} />

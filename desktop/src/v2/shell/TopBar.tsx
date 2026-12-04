@@ -14,6 +14,8 @@ import { PanelToggles } from "./PanelToggles";
 import { useTypeAhead } from "../ui/useTypeAhead";
 import type { Navigate } from "../routes";
 import type { Mode } from "./shellMode";
+import { openSettingsAt } from "./settingsIntent";
+import { effectivePolicy, POLICY_ROWS, POLICY_VALUE_LABEL, type GitPolicyState } from "../gitPolicy";
 
 const MODES: readonly SegOption<Mode>[] = [
   { value: "orchestrator", label: "Orchestrator", icon: <Network size={13} aria-hidden />, title: "Run the crew: board, seats, decisions" },
@@ -26,6 +28,7 @@ export type TopBarProps = {
   project: string;
   onProject: (p: string) => void;
   mode: Mode;
+  policy?: GitPolicyState;
   onMode: (m: Mode) => void;
   onSearch: () => void;
   needsYou: number;
@@ -164,6 +167,20 @@ function AccountMenu({ me, onNavigate }: Pick<TopBarProps, "me" | "onNavigate">)
   );
 }
 
+function EffectivePolicyLine({ mode, policy, onNavigate, compact }: { mode: Mode; policy: GitPolicyState; onNavigate: Navigate; compact: boolean }) {
+  const effective = effectivePolicy(policy, mode);
+  const full = POLICY_ROWS.map(({ row }) => `${row}: ${POLICY_VALUE_LABEL[effective[row]]}`).join(" · ");
+  const short = POLICY_ROWS.map(({ row }) => `${row[0].toUpperCase()}:${POLICY_VALUE_LABEL[effective[row]]}`).join(" ");
+  const open = () => { openSettingsAt("source"); onNavigate("settings"); };
+  return (
+    <button type="button" data-effective-policy onClick={open}
+      aria-label={`Effective source control policy: ${full}`} title={`${full}${policy.source === "defaults" ? " · strict fallback; hub unavailable" : ""}. Open Source control settings`}
+      className="v2-hover h-7 min-w-0 max-w-[330px] shrink truncate rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-left text-v2-small text-[var(--v2-muted)]">
+      {compact ? short : full}
+    </button>
+  );
+}
+
 export function TopBar(p: TopBarProps) {
   const width = useWindowWidth();
   const fullscreen = useFullscreen();
@@ -177,6 +194,7 @@ export function TopBar(p: TopBarProps) {
       {width < MODE_MENU_BELOW
         ? <ModeMenu mode={p.mode} onMode={p.onMode} />
         : <div className="shrink-0"><Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} /></div>}
+      {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < MODE_MENU_BELOW} />}
       {width < SEARCH_ICON_BELOW ? (
         <IconButton label="Search" title={searchTitle} variant="outline" size={28} onClick={p.onSearch}>
           <Search size={14} aria-hidden />
