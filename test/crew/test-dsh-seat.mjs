@@ -36,7 +36,10 @@ const hub = http.createServer((req, res) => {
 await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 
-async function drill(script) {
+const readLog = (work, name) => { try { return readFileSync(join(work, name), "utf8"); } catch { return ""; } };
+
+// #14570: wait for the observed outcome, never a fixed sleep (a loaded CI runner needs > 2.5 s)
+async function drill(script, settled) {
   registers.length = 0; sends.length = 0;
   const work = mkdtempSync(join(tmpdir(), "tt-dsh-"));
   const bin = join(work, "bin"); mkdirSync(bin, { recursive: true });
@@ -48,10 +51,11 @@ async function drill(script) {
       RELAY_URL: HUB, RELAY_AGENT: "dsh", RELAY_PROJECT: "tt-dsh",
       CREW_KICKOFF: "kickoff: introduce yourself and end your turn" },
   });
-  await sleep(2500);
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline && !settled({ work, registers, sends })) await sleep(100);
+  await sleep(500);   // grace so a late failure broadcast still lands before the asserts
   runner.kill("SIGKILL"); await sleep(150);
-  return { work, argvLog: (() => { try { return readFileSync(join(work, "argv.log"), "utf8"); } catch { return ""; } })(),
-    envLog: (() => { try { return readFileSync(join(work, "env.log"), "utf8"); } catch { return ""; } })(),
+  return { work, argvLog: readLog(work, "argv.log"), envLog: readLog(work, "env.log"),
     registers: [...registers], sends: [...sends] };
 }
 
@@ -62,7 +66,7 @@ printf '%s\\n' "$@" > "$(dirname $0)/../argv.log"
 env | grep '^RELAY_' > "$(dirname $0)/../env.log"
 echo "dsh-drill answer"
 exit 0
-`);
+`, ({ work, registers }) => readLog(work, "env.log").includes("RELAY_URL=") && registers.length > 0);
   const argv = r.argvLog.trim().split("\n");
   ok("invokes `dsh --profile trantor <task>`", argv[0] === "--profile" && argv[1] === "trantor" && argv.length === 3, JSON.stringify(argv));
   ok("the task positional carries the kickoff prompt", /kickoff: introduce yourself/.test(argv[2] || ""), (argv[2] || "").slice(0, 60));
@@ -77,7 +81,7 @@ exit 0
   const r = await drill(`#!/bin/sh
 echo "Error: 402 Payment Required - insufficient balance on this API key" >&2
 exit 1
-`);
+`, ({ sends }) => sends.some(s => /FAILED|DOWN/.test(s.text || "")));
   const failMsg = r.sends.find(s => /FAILED|DOWN/.test(s.text || ""));
   ok("a failed dsh turn is reported to the bus", !!failMsg, JSON.stringify(r.sends.map(s => s.text)));
   ok("...classified exhausted (suggests trantor swap)", /exhausted/.test(failMsg?.text || ""), failMsg?.text);
