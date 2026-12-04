@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { evidenceString } from '../../lib/dispatcher/accounts.mjs';

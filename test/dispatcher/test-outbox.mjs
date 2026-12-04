@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { fixture, NOW } from './b5-fixture.mjs';
 import { createExecutor } from '../../lib/dispatcher/executor.mjs';

@@ -1,4 +1,5 @@
-import { test } from 'node:test';
+import { test as unitTest } from 'node:test';
+import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { breakerFailure, blockingBreakers, createBreakers } from '../../lib/dispatcher/breakers.mjs';
 import { fixture, NOW } from './b5-fixture.mjs';
@@ -9,7 +10,7 @@ async function fundedProbe(f) {
   await f.pool.query(`UPDATE dispatcher_attempts SET row=row || '{"probe":true}'::jsonb WHERE id=$1`, [admitted.attemptId]);
   return admitted.attemptId;
 }
-test('scopes, bounded backoff, Retry-After and redacted cause', () => {
+unitTest('scopes, bounded backoff, Retry-After and redacted cause', () => {
   let previous = null;
   for (let n = 1; n <= 8; n++) {
     previous = breakerFailure({ previous, scope, code: '429', cause: 'sk-secret-123456789', nowMs: NOW });

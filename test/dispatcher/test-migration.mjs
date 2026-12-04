@@ -1,48 +1,13 @@
-import { test } from 'node:test';
+import { pgTest as test, postgresConnection } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { freePort } from '../lib/test-hub.mjs';
 import pg from 'pg';
 import { DISPATCHER_MIGRATION_ID, DISPATCHER_SCHEMA_VERSION,
   DISPATCHER_MIGRATION_LOCK_SQL, DISPATCHER_SCHEMA_SQL, createDispatcherStore } from '../../lib/dispatcher/store.mjs';
 import { backfillAttempts, legacyAttemptProjection } from '../../lib/dispatcher/migrate-attempts.mjs';
 
-async function migrationDatabase(t) {
-  const configured = process.env.DISPATCHER_TEST_DATABASE_URL || process.env.RELAY_TEST_PG_URL;
-  if (configured) return configured;
-  for (const binary of ['postgres', 'initdb', 'pg_ctl']) {
-    const probe = spawnSync(binary, ['--version'], { encoding: 'utf8' });
-    if (probe.error?.code === 'ENOENT') {
-      t.skip(`Live PostgreSQL migration skipped: ${binary} missing from PATH; install PostgreSQL server binaries or set DISPATCHER_TEST_DATABASE_URL`);
-      return null;
-    }
-    assert.equal(probe.status, 0, `${binary} failed: ${probe.error?.message || probe.stderr}`);
-  }
-  const output = fileURLToPath(new URL('../../.agent-bus-out/', import.meta.url));
-  mkdirSync(output, { recursive: true });
-  const cluster = mkdtempSync(join(output, 'dispatcher-migration-'));
-  const data = join(cluster, 'pg-data');
-  t.after(() => {
-    if (existsSync(join(data, 'postmaster.pid'))) {
-      execFileSync('pg_ctl', ['-D', data, '-w', '-m', 'fast', 'stop'], { stdio: 'pipe' });
-    }
-    rmSync(cluster, { recursive: true, force: true });
-  });
-  execFileSync('initdb', ['-D', data, '-U', 'trantor', '-A', 'trust', '--no-locale', '-E', 'UTF8'], { stdio: 'pipe' });
-  const port = await freePort();
-  execFileSync('pg_ctl', ['-D', data, '-o', `-h 127.0.0.1 -p ${port} -k ''`,
-    '-l', join(cluster, 'pg.log'), '-w', 'start'], { stdio: 'pipe' });
-  return `postgres://trantor@127.0.0.1:${port}/postgres`;
-}
-
 test('dispatcher-v1 additive PostgreSQL migration', async t => {
-  const databaseUrl = await migrationDatabase(t);
-  if (!databaseUrl) return;
-  const client = new pg.Client({ connectionString: databaseUrl });
+  const client = new pg.Client(await postgresConnection());
   const schema = `dispatcher_test_${randomBytes(8).toString('hex')}`;
   await client.connect();
   try {

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { fixture } from './b5-fixture.mjs';

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { pgTest as test } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { fixture } from './b5-fixture.mjs';
 import { routeDispatcher } from '../../hub/routes/dispatcher.mjs';

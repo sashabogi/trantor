@@ -1,3 +1,4 @@
+import { postgresConnection } from './pg-fixture.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,12 +15,11 @@ const observation = value => ({ value, observedAtMs: NOW, receivedAtMs: NOW, sou
   status: value === null ? 'unknown' : 'ok', reason: null, sourceRevision: 'r1' });
 
 export async function database(t) {
-  const connectionString = process.env.DISPATCHER_TEST_DATABASE_URL || process.env.RELAY_TEST_PG_URL;
-  assert.ok(connectionString, 'B5 tests require an isolated PostgreSQL via DISPATCHER_TEST_DATABASE_URL');
+  const connection = await postgresConnection();
   const schema = `b5_${randomBytes(8).toString('hex')}`;
-  const admin = new pg.Pool({ connectionString });
+  const admin = new pg.Pool(connection);
   await admin.query(`CREATE SCHEMA ${schema}`);
-  const pool = new pg.Pool({ connectionString, max: 24, options: `-c search_path=${schema}` });
+  const pool = new pg.Pool({ ...connection, max: 24, options: `-c search_path=${schema}` });
   t.after(async () => {
     await pool.end();
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
