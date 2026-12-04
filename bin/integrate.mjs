@@ -3,10 +3,12 @@
 // The steps are the ones the orchestrator already performs by hand. The dials decide how far it is
 // allowed to go on its own, and every stop says which dial stopped it, so "why didn't it push"
 // always has an answer.
-import { resolveProject } from "../lib/project.mjs";
+import { resolveProject, resolveHub } from "../lib/project.mjs";
 import { resolveAutonomy } from "../lib/autonomy.mjs";
 import { seatWorktrees, commitSeatWork, seatAhead, mergeSeat, verify, git } from "../lib/integrate.mjs";
 import { recordHarvest } from "../lib/harvest.mjs";
+import { ownerIdentity } from "../lib/enroll.mjs";
+import { checkSeatReview } from "../lib/review-gate.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", G = "\x1b[32m", Y = "\x1b[33m", RED = "\x1b[31m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -41,11 +43,21 @@ for (const w of seats) {
 }
 
 // 2. Merge what each seat is ahead by. A conflict stops the pass: two seats on the same lines is
-//    the collision the overseer exists to surface, not something to resolve silently.
+//    the collision the overseer exists to surface, not something to resolve silently. A seat under
+//    per-hunk review merges only when every hunk is approved at its current tip
+//    (docs/CONTRACT-review.md rule 5); otherwise it is skipped with its pending count.
 const merged = [];
+const hub = resolveHub(project);
+const identity = ownerIdentity();
 for (const w of seats) {
   const { branch, ahead } = seatAhead(w, base);
   if (!ahead) continue;
+  const review = await checkSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip: branch, publish: !dry });
+  if (!review.merge) {
+    console.log(`  ${Y}${w.agent}: skipped, ${review.reason}${R}`);
+    continue;
+  }
+  if (review.reviewed) console.log(`  ${D}${w.agent}: ${review.reason}${R}`);
   if (dry) { console.log(`  ${D}[dry] would merge ${branch} (${ahead} commit(s))${R}`); merged.push(branch); continue; }
   const m = mergeSeat(repo, branch);
   if (m.conflict) {
