@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./hub/startup-config.mjs";
 import http from "node:http";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
