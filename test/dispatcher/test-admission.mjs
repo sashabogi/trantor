@@ -2,6 +2,56 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, NOW } from './b5-fixture.mjs';
 import { createSnapshot, canonicalHash } from '../../lib/dispatcher/snapshot.mjs';
+import { createPolicy } from '../../lib/dispatcher/policy.mjs';
+import { plan } from '../../lib/dispatcher/planner.mjs';
+
+async function escrowFixture(t, amount = 300) {
+  const f = await fixture(t, { count: 2, remaining: 100 });
+  const { hash: _policyHash, ...rawPolicy } = f.policy;
+  const override = { id: 'override1', accountId: 'account', windowId: 'daily', escrowPoolId: 'pool-window',
+    amount, unit: 'usdMicros', expiresAtMs: NOW + 60_000, approvalId: 'owner-approval', reason: 'bounded shared allowance' };
+  const policy = createPolicy({ ...rawPolicy, version: 'escrow-policy', accountOverrides: [override] });
+  const original = f.snapshot.accounts[0];
+  const poolWindow = { ...original.windows[0], id: 'pool-window', accountId: 'pool-account', capacity: 1000,
+    remaining: { ...original.windows[0].remaining, value: 1000 } };
+  const { id: _id, hash: _hash, ...rawSnapshot } = f.snapshot;
+  const snapshot = createSnapshot({ ...rawSnapshot, policyVersion: policy.version,
+    accounts: [original, { ...original, id: 'pool-account', windows: [poolWindow] }] });
+  const decision = plan({ snapshot, policy, cards: snapshot.readyQueue });
+  await f.pool.query('INSERT INTO dispatcher_policies VALUES($1,$2,$3,$4)', ['org', policy.version, policy.hash, policy]);
+  await f.pool.query('INSERT INTO dispatcher_snapshots VALUES($1,$2,$3,$4,$5,$6)', ['org', snapshot.id, snapshot.hash, policy.version, NOW, snapshot]);
+  await f.pool.query('INSERT INTO dispatcher_decisions VALUES($1,$2,$3,$4,$5,$6,$7)', ['org', decision.id, 'p', snapshot.id, policy.version, NOW, decision]);
+  for (const card of [1, 2]) await f.change(card, a => {
+    a.policy = policy; a.snapshot = snapshot;
+    a.windowLedgers.push({ accountId: 'pool-account', windowId: 'pool-window', unit: 'usdMicros',
+      availableBeforeReserve: 1000, externalHold: 0, reflection: [], evidenceId: 'pool-observation' });
+  });
+  const request = card => ({ ...f.request(card), decisionId: decision.id, expectedPolicyVersion: policy.version });
+  return { ...f, request };
+}
+
+test('approved escrow reserves one real window once across leases and replay', async t => {
+  const f = await escrowFixture(t);
+  await f.admission.dispatch('org', f.request(1), f.actor);
+  await f.admission.dispatch('org', f.request(2), f.actor);
+  assert.equal((await f.admission.dispatch('org', f.request(1), f.actor)).replayed, true);
+  const grants = (await f.pool.query('SELECT * FROM dispatcher_escrow_reservations')).rows;
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0].account_id, 'pool-account');
+  assert.equal(Number(grants[0].amount), 300);
+  const holds = (await f.pool.query('SELECT row FROM dispatcher_leases')).rows.map(r => r.row.holds[0].amount);
+  assert.deepEqual(holds, [200, 200]);
+});
+
+test('unfunded or unknown real escrow window rolls back both grant and attempt', async t => {
+  const f = await escrowFixture(t, 1100);
+  await assert.rejects(f.admission.dispatch('org', f.request(1), f.actor), { code: 'escrow_unavailable' });
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_escrow_reservations')).rows[0].n, 0);
+  const unknown = await escrowFixture(t);
+  await unknown.change(1, a => { a.windowLedgers[1].availableBeforeReserve = null; });
+  await assert.rejects(unknown.admission.dispatch('org', unknown.request(1), unknown.actor), { code: 'escrow_unavailable' });
+  assert.equal((await unknown.pool.query('SELECT count(*)::int n FROM dispatcher_attempts')).rows[0].n, 0);
+});
 
 test('dispatch atomically commits H, generation, exclusive claims, audit and one launch', async t => {
   const f = await fixture(t);

@@ -396,3 +396,45 @@ test('top-up checks every window before replacing any hold or generation', async
   assert.deepEqual(approved.body.unreflectedHolds.map(h => h.amount), [650_000, 650_000]);
   assert.equal(approved.body.generation, 2);
 });
+
+test('actual crew resume seeds cumulative spend and cannot renew the old token allowance', async t => {
+  const f = await executionFixture(t, { estimate: 200_000, bound: 50_000, maxCalls: 20 });
+  await f.executor.runOnce('org', 'launch');
+  const before = await f.store.attempt('org', f.admitted.attemptId);
+  for (let index = 0; index < 7; index++) {
+    const amount = index < 6 ? 50_000 : 10_000;
+    await f.adapter.forward({ launchToken: before.launchToken, generation: 1, requestId: `request-${index}`,
+      accountId: 'account', windowId: 'daily', estimateMicros: amount, maxLiabilityMicros: 50_000, payload: null });
+    await f.executor.usage('org', before.id, { id: `receipt-${index}`, attemptId: before.id, generation: 1,
+      accountId: 'account', requestId: `request-${index}`, segmentId: null, replacesEventId: null,
+      measurement: 'cumulative', requestSequence: 1, source: 'provider', occurredAtMs: NOW, receivedAtMs: NOW,
+      model: 'model', tokensByCategory: {}, priceVersion: 'price', rawCurrency: 'USD',
+      rawAmountDecimal: String(amount / 1_000_000), conversionQuoteId: null,
+      charges: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount, confidence: 'billed', eventIds: [`receipt-${index}`] }] }, f.actor);
+  }
+  await f.executor.runOnce('org', 'stop');
+  const ask = (await f.pool.query('SELECT row FROM dispatcher_budget_asks')).rows[0].row;
+  const finance = createFinancialOperations({ store: f.store, readAuthority: f.readAuthority, clock: f.clock });
+  const approved = await finance.topUp('org', before.id, ask.id, { schemaVersion: 1, idempotencyKey: 'resume-real',
+    action: 'approve', expectedLeaseRevision: ask.leaseRevision, expectedGeneration: 1, expectedAccountBindingRevision: 'r1',
+    expectedPolicyVersion: 'p1', spendEvidenceHash: ask.spendEvidenceHash, reason: 'finish verification',
+    newEstimates: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', totalEstimate: 400_000 }] }, { pubkey: 'owner' });
+  assert.equal(approved.status, 202);
+  await f.executor.runOnce('org', 'resume');
+  const after = await f.store.attempt('org', before.id);
+  assert.equal(after.state, 'running');
+  const observed = await f.adapter.observe({ launchToken: after.launchToken, generation: 2 });
+  assert.equal(observed.spentMicros, 310_000);
+  assert.equal(observed.calls, 7);
+  assert.equal(f.supervisor.launches(), 2);
+  await assert.rejects(f.adapter.forward({ launchToken: before.launchToken, generation: 1, requestId: 'old',
+    accountId: 'account', windowId: 'daily', estimateMicros: 1, maxLiabilityMicros: 1, payload: null }), { code: 'attempt_conflict' });
+  for (let index = 0; index < 6; index++) await f.adapter.forward({ launchToken: after.launchToken, generation: 2,
+    requestId: `resumed-${index}`, accountId: 'account', windowId: 'daily', estimateMicros: 50_000, maxLiabilityMicros: 50_000, payload: null });
+  const exhausted = await f.adapter.observe({ launchToken: after.launchToken, generation: 2 });
+  assert.equal(exhausted.spentMicros, 610_000);
+  assert.equal(exhausted.calls, 13);
+  assert.equal(exhausted.state, 'exited');
+  await assert.rejects(f.adapter.forward({ launchToken: after.launchToken, generation: 2, requestId: 'beyond-cumulative',
+    accountId: 'account', windowId: 'daily', estimateMicros: 50_000, maxLiabilityMicros: 50_000, payload: null }), { code: 'attempt_conflict' });
+});

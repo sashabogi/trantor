@@ -28,6 +28,7 @@ export async function database(t) {
   await pool.query(`CREATE TABLE turns(org_id text,id text,ts bigint,row jsonb,PRIMARY KEY(org_id,id));
     CREATE TABLE identities(pubkey text PRIMARY KEY,org_id text NOT NULL,kind text,scopes jsonb,revoked_at bigint)`);
   await pool.query(DISPATCHER_SCHEMA_SQL);
+  await pool.query("INSERT INTO dispatcher_migrations VALUES('dispatcher-v1',1,'{}',$1)", [NOW]);
   const transaction = async (operation, { isolation = 'serializable' } = {}) => {
     assert.equal(isolation, 'serializable');
     for (let attempt = 0; ; attempt++) {
@@ -47,7 +48,7 @@ export async function database(t) {
   return { pool, transaction, store: createDispatcherStore({ pool, transaction }) };
 }
 
-export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50, projects = ['p'], windowCount = 1 } = {}) {
+export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50, projects = ['p'], windowCount = 1, maxCalls = 1 } = {}) {
   const db = await database(t);
   let nowMs = NOW;
   const clock = () => nowMs;
@@ -103,7 +104,7 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
     adapter: { version: CREW_ADAPTER_VERSION, qualified: true, generationFencing: true, heartbeat: true, boundedSpend: true,
       writeBoundary: true, effectClasses: ['workspace'], inFlightBounds: windows.map(w => ({ accountId: 'account', windowId: w.id, unit: 'usdMicros', amount: bound })) },
     launch: { contract: { effectClass: 'workspace' }, baseSha: 'a'.repeat(40), manifest: card.resources.map(({ kind, key, mode }) => ({ kind, key, mode })),
-      accountBindingRef: 'r1', limits: { maxCalls: 1, maxSpendMicros: Math.ceil(1.5 * estimate) + bound, estimateMicros: estimate },
+      accountBindingRef: 'r1', limits: { maxCalls, maxSpendMicros: Math.ceil(1.5 * estimate) + bound, estimateMicros: estimate },
       project: card.project, repoId: 'repo', host: 'host' }, producerIdentityIds: ['writer'], orchestrator: false,
   }]);
   const readAuthority = async (client, { request }) => (await client.query('SELECT row FROM test_authority WHERE card=$1', [request.card])).rows[0].row;
