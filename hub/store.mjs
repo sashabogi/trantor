@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { createPersistHealth } from "../lib/persist-health.mjs";
 import { DEFAULT_ORG } from "../lib/store-contract.mjs";
+import { createDispatcherOperations } from "../lib/dispatcher/operations.mjs";
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
@@ -351,6 +352,7 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 if (runTaskBootMigrations()) dirty = true;
 let lastPersisted = durableStore ? snapshotState() : null;
 const recordPersistFailure = (kind, error) => {
+  dispatcher?.store.closeAdmission();
   dirty = true;
   const failure = persistHealth.failed(error);
   if (failure.shouldLog) {
@@ -432,7 +434,25 @@ setInterval(persist, persistTickMs).unref?.();
     }).catch(error => process.stderr.write(`[trantor] LISTEN ${error.message || error} — external writes will NOT surface until restart\n`));
   };
 
+  let dispatcher = null;
+  if (durableStore) {
+    const migrated = (await durableStore.pool.query("SELECT to_regclass('dispatcher_integration_migrations') AS name")).rows[0]?.name;
+    if (migrated) dispatcher = createDispatcherOperations({ durableStore, orgId: ORG_ID, source: HUB_SRC });
+  }
   return {
+    dispatcher,
+    async mutateDispatcherCard(input, auth) {
+      if (!dispatcher) return null;
+      const managed = (await durableStore.pool.query('SELECT card FROM dispatcher_cards WHERE org_id=$1 AND card=$2', [ORG_ID, input.id])).rows[0];
+      if (!managed) return null;
+      if (!auth?.pubkey || !auth.identity || auth.warning) throw Object.assign(new Error('permission_denied'), { status: 403, code: 'permission_denied' });
+      const task = await dispatcher.mutateCard(ORG_ID, input, { pubkey: auth.pubkey });
+      const at = state.tasks.findIndex(t => t.id === task.id);
+      if (at !== -1) state.tasks[at] = task;
+      const previous = lastPersisted.tasks.findIndex(t => t.id === task.id);
+      if (previous !== -1) lastPersisted.tasks[previous] = task;
+      return task;
+    },
     state, durableStore, persist, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanDrill, hasDrillLine, stripNulText,
   };

@@ -5,6 +5,7 @@ import { PgStore } from '../lib/store-pg.mjs';
 import { DISPATCHER_MIGRATION_ID, DISPATCHER_MIGRATION_LOCK_SQL,
   DISPATCHER_SCHEMA_SQL, DISPATCHER_SCHEMA_VERSION } from '../lib/dispatcher/store.mjs';
 import { backfillAttempts } from '../lib/dispatcher/migrate-attempts.mjs';
+import { DISPATCHER_INTEGRATION_SQL } from '../lib/store-contract.mjs';
 
 export async function migrateDispatcher({ store, batchSize = 1000, onCheckpoint = () => {} }) {
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1000) {
@@ -14,6 +15,7 @@ export async function migrateDispatcher({ store, batchSize = 1000, onCheckpoint 
   await transaction(async client => {
     await client.query(DISPATCHER_MIGRATION_LOCK_SQL);
     await client.query(DISPATCHER_SCHEMA_SQL);
+    await client.query(DISPATCHER_INTEGRATION_SQL);
     await client.query(`INSERT INTO dispatcher_migrations(id,schema_version,checkpoint,completed_at_ms)
       VALUES($1,$2,$3,NULL) ON CONFLICT(id) DO NOTHING`,
     [DISPATCHER_MIGRATION_ID, DISPATCHER_SCHEMA_VERSION, { lastKey: null, scanned: 0 }]);
