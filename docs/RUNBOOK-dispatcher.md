@@ -52,6 +52,21 @@ what you see, and what to do.
 | Admission refused `budget_deferred`, `usage_unknown`, `spend_unbounded` | A budget, binding or price is unknown. Unknown is never unlimited. | Repair the account binding or approve an explicit allowance. |
 | Admission refused `resource_conflict` | Another admitted writer holds the same seat, file, tree or port. | Wait for it, or narrow the card's claims. |
 
+## Board cards in shadow planning
+
+After deploying the board bridge, rerun `node bin/migrate-dispatcher.mjs` and extend the
+selected owner-approved bridge grant through `POST /dispatcher/bridge-grants`: add `card`
+to its `kinds` and `board` to its `sources`, preserving its existing permissions. A separate
+card-only grant also works when explicitly selected; multiple unselected grants disable ingestion.
+
+Each tick projects ready todo cards with a drill line for shadow/admit projects; off projects
+are untouched. Projections carry `depsBasis: "board"` and appear in the shadow ready queue.
+Board-done dependencies count only for shadow planning. These projections cannot be admitted,
+including cards with no dependencies; managed cards retain their verified-acceptance gates.
+Cards without a known dependency close time or valid difficulty are not projected. Missing
+kind/subsystem metadata is `unknown`; a missing canary registry is `unregistered` with no
+feature claims. Leaving todo removes a projection, while its revision history remains durable.
+
 ## Rollout and rollback
 
 A project moves `shadow` → `admit` only on recorded evidence (TDD §7, Stage C). All steps are org
