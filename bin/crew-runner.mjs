@@ -549,7 +549,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
 // queue kept, ladder stopped, room told once with the reset time. `trantor up` resumes.
 let parkAnnounced = false;
 // #7914: the park this seat is currently sitting in, or null. Read by the poll loop, which ends a
-// bounded one the moment somebody sends a direct message, and cleared by any turn that lands.
+// bounded one the moment somebody sends a waking direct message, and cleared by any turn that lands.
 let parkState = null;
 // #13949: unpark already told the room the episode ended, so the next reportHealthy must not echo
 // a second "recovered" for the same landing. Consumed on every reportHealthy call, used or not.
@@ -563,7 +563,7 @@ const sameParkEpisode = (reason) => !!(parkState && parkState.reason === reason)
 // names the resume clock (and the shortcut), a wall says it holds. Read after parkSeat sets it.
 function parkLifts() {
   return parkState?.bounded
-    ? ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a direct message ends it now)`
+    ? ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a waking direct message ends it now)`
     : " — not retrying";
 }
 // #13474: uncommitted work in the seat worktree is saved on the seat branch when a turn is cut or
@@ -598,7 +598,7 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
     // #7914: the notice carries its own evidence. A reader who has to open three logs to learn
     // which turns died and how is a reader who does not look, which is how 46 minutes passed.
     const why = evidence ? ` · ${evidence}` : "";
-    const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`trantor up ${AGENT}\``}${bounded ? " · a direct message ends the park now" : ""}${why}`);
+    const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`trantor up ${AGENT}\``}${bounded ? " · a waking direct message ends the park now" : ""}${why}`);
     await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
     const orch = `${hostId()}:${PROJ}`;
     if (orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
@@ -618,7 +618,7 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
   return until;
 }
 
-// #7914: the park is over — because a direct message asked for a turn now, or because one landed.
+// #7914: the park is over — because a waking direct message asked for a turn now, or because one landed.
 // The record goes with it, and the announce latch reopens so the NEXT park is heard too (a latch
 // that never reopens turns a repeating park into one message and then silence).
 // #13949: the END is an event too, once — one "recovered" each to the room and the orchestrator.
@@ -1968,10 +1968,10 @@ async function resolveWakeCard(messages, { session }) {
       savePending(pendingWake, pendingBcast);
     }
     if (awaitingAsk) { log(`holding for the answer to ask #${awaitingAsk.id} — ${wake.length} new message(s) queued behind it`); continue; }
-    // #7914: a fresh DIRECT message to a parked seat is somebody asking for a turn now, so it ends
-    // a bounded park instead of queueing behind the window; a mention does not, because the room
-    // talking is not a request. An exhausted or auth park is a wall and stands anyway (#6134).
-    const directWake = wake.filter(m => m.to === SESSION);
+    // #7914: a fresh waking DIRECT message to a parked seat is somebody asking for a turn now, so
+    // it ends a bounded park instead of queueing behind the window; a mention or wake:false note
+    // does not. An exhausted or auth park is a wall and stands anyway (#6134).
+    const directWake = wake.filter(m => m.to === SESSION && m.wake !== false);
     // #10197: no-delivery owes the old contract, but its retry delay must not batch away
     // fresh contracts. Only actual CLI failures impose backoff on a new wake.
     if (noDeliveryRetry) {
