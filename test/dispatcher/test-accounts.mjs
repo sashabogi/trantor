@@ -3,9 +3,11 @@
 // (docs/TDD-dispatcher.md §5; drills D3-D5, D17 in their pure core).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, createPrivateKey, sign as cryptoSign, createHash } from 'node:crypto';
 import { accountId, bindAccounts, observationFreshness, protectedReserve, activeOverride,
   escrowDebits, windowAdmission, admitCharges, epochUsage, epochAvailability, canReanchor,
-  dailyWindow, zoneChangeKeepsAllowance, applyRollover, boundaryHolds } from '../../lib/dispatcher/accounts.mjs';
+  dailyWindow, zoneChangeKeepsAllowance, applyRollover, boundaryHolds,
+  evidenceString, validateBindingRepairEvidence, EVIDENCE_FRESH_MS } from '../../lib/dispatcher/accounts.mjs';
 import { DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 
 const POLICY = DEFAULT_POLICY;
@@ -260,4 +262,155 @@ test('boundary holds: crossing work holds the next day too; unknown time holds b
   assert.equal(unknown.holds.length, 2);
   const within = boundaryHolds({ occurredAtMs: midnight + 2000, nowMs: midnight + 3000, unresolvedCharge: 250_000 });
   assert.deepEqual(within.holds.map((h) => h.windowId), ['daily:UTC:2026-12-03']);
+});
+
+// ---- binding-repair evidence (§5.6, D10) — real Ed25519 collector keys, identity.mjs format ----
+
+const b64u = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const collectorKey = () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pj = publicKey.export({ format: 'jwk' });
+  const sj = privateKey.export({ format: 'jwk' });
+  return { pubkey: Buffer.from(pj.x, 'base64url').toString('hex'), privkey: Buffer.from(sj.d, 'base64url').toString('hex') };
+};
+const privKeyObject = (key) => createPrivateKey({
+  key: { kty: 'OKP', crv: 'Ed25519', d: b64u(Buffer.from(key.privkey, 'hex')), x: b64u(Buffer.from(key.pubkey, 'hex')) },
+  format: 'jwk' });
+
+const bindingNowMs = nowMs + 60_000;
+const canonicalAccount = { id: 'account-canonical', provider: 'deepseek', subject: 'billing-subj-1',
+  bindingRevision: 'rb', status: 'verified' };
+const oldAccount = { id: 'acct-old', provider: 'deepseek', subject: 'subj-old',
+  bindingRevision: 'ra', status: 'verified' };
+const repairSeat = { seatId: 'seat-codex8', accountId: 'acct-old', bindingRevision: 'binding-7',
+  credentialFingerprint: 'fp-internal-1', credentialRevision: 'cr-7' };
+
+const signEvidence = (evidence, key) => ({ ...evidence,
+  signature: cryptoSign(null, Buffer.from(evidenceString(evidence), 'utf8'), privKeyObject(key)).toString('base64') });
+
+const repairFixture = ({ key = collectorKey(), evidenceOverrides = {}, requestOverrides = {}, seatOverrides = {},
+  accountRows = [canonicalAccount, oldAccount] } = {}) => {
+  const evidence = signEvidence({
+    id: 'identity-observation-18', collectorPubkey: key.pubkey, seatId: 'seat-codex8',
+    machine: 'netcup', provider: 'deepseek', billingSubject: 'billing-subj-1',
+    toAccountId: 'account-canonical', credentialFingerprint: 'fp-internal-1',
+    credentialRevision: 'cr-7', observedAtMs: bindingNowMs - 30_000, ...evidenceOverrides,
+  }, key);
+  const request = {
+    schemaVersion: 1, idempotencyKey: 'repair-codex8-binding7', expectedBindingRevision: 'binding-7',
+    expectedFromAccountId: 'acct-old', toAccountId: 'account-canonical', identityEvidenceId: 'identity-observation-18',
+    expectedAffectedLeaseSetHash: 'sha256:leases-18', expectedPolicyVersion: 'p-3',
+    outstandingLeaseAction: 'stop-settle-reacquire', reason: 'Seat login now resolves to the verified canonical billing subject',
+    ...requestOverrides,
+  };
+  return { request, evidence, seat: { ...repairSeat, ...seatOverrides }, accounts: accountRows,
+    policyVersion: 'p-3', activeLeaseSetHash: 'sha256:leases-18', nowMs: bindingNowMs };
+};
+
+test('valid signed collector evidence validates and returns the repair summary, never the fingerprint (§5.6)', () => {
+  const args = repairFixture();
+  const result = validateBindingRepairEvidence(args);
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.repair, {
+    idempotencyKey: 'repair-codex8-binding7', seatId: 'seat-codex8', fromAccountId: 'acct-old',
+    toAccountId: 'account-canonical', bindingRevision: 'binding-7',
+    identityEvidenceId: 'identity-observation-18',
+    evidenceHash: `sha256:${createHash('sha256').update(evidenceString(args.evidence)).digest('hex')}`,
+    policyVersion: 'p-3', leaseSetHash: 'sha256:leases-18',
+    outstandingLeaseAction: 'stop-settle-reacquire',
+    reason: 'Seat login now resolves to the verified canonical billing subject',
+  });
+  assert.equal(result.collectorPubkey, args.evidence.collectorPubkey);
+  const serialized = JSON.stringify(result);
+  assert.ok(!serialized.includes('fp-internal-1'));
+  assert.ok(!serialized.includes('credentialFingerprint'));
+});
+
+test('a wrong-key or tampered signature never validates (§5.6, D10)', () => {
+  const base = repairFixture();
+  const forged = { ...base, evidence: signEvidence(base.evidence, collectorKey()) }; // claims base's collector, signed by another key
+  assert.equal(validateBindingRepairEvidence(forged).reasons[0], 'evidence_unverified');
+  const tampered = { ...base, evidence: { ...base.evidence, provider: 'kimi' } }; // field changed after signing
+  assert.equal(validateBindingRepairEvidence(tampered).reasons[0], 'evidence_unverified');
+});
+
+test('a human assertion without collector evidence can never validate (§5.6)', () => {
+  const args = repairFixture();
+  const result = validateBindingRepairEvidence({ ...args, evidence: null });
+  assert.equal(result.ok, false);
+  assert.equal(result.reasons[0], 'evidence_malformed');
+  const noSignature = repairFixture();
+  delete noSignature.evidence.signature;
+  assert.equal(validateBindingRepairEvidence(noSignature).reasons[0], 'evidence_malformed');
+});
+
+test('evidence older than five minutes is stale; skew tolerance is minutes, not hours (§5.6)', () => {
+  const stale = repairFixture({ evidenceOverrides: { observedAtMs: bindingNowMs - EVIDENCE_FRESH_MS - 1000 } });
+  assert.equal(validateBindingRepairEvidence(stale).reasons[0], 'evidence_stale');
+  const edge = repairFixture({ evidenceOverrides: { observedAtMs: bindingNowMs - EVIDENCE_FRESH_MS + 1000 } });
+  assert.equal(validateBindingRepairEvidence(edge).ok, true);
+  const future = repairFixture({ evidenceOverrides: { observedAtMs: bindingNowMs + 180_000 } });
+  assert.equal(validateBindingRepairEvidence(future).reasons[0], 'evidence_stale');
+});
+
+test('evidence not bound to the seat\'s current credential fingerprint/revision is a conflict (§5.6)', () => {
+  const rotated = repairFixture({ evidenceOverrides: { credentialRevision: 'cr-6' } });
+  const result = validateBindingRepairEvidence(rotated);
+  assert.equal(result.status, 409);
+  assert.equal(result.code, 'credential_changed');
+  const otherSeat = repairFixture({ evidenceOverrides: { seatId: 'seat-claude3' } });
+  assert.equal(validateBindingRepairEvidence(otherSeat).reasons[0], 'evidence_seat_mismatch');
+  const otherEvidenceId = repairFixture({ requestOverrides: { identityEvidenceId: 'identity-observation-19' } });
+  assert.equal(validateBindingRepairEvidence(otherEvidenceId).reasons[0], 'evidence_id_mismatch');
+});
+
+test('the target must already be a registered canonical account resolving to the observed subject (§5.6)', () => {
+  const unregistered = repairFixture({ requestOverrides: { toAccountId: 'account-brand-new' } });
+  assert.equal(validateBindingRepairEvidence(unregistered).reasons[0], 'target_not_registered');
+  const unmapped = repairFixture({ accountRows: [{ ...canonicalAccount, status: 'unmapped' }, oldAccount] });
+  assert.equal(validateBindingRepairEvidence(unmapped).reasons[0], 'target_not_canonical');
+  const wrongSubject = repairFixture({ evidenceOverrides: { billingSubject: 'some-other-subject' } });
+  assert.equal(validateBindingRepairEvidence(wrongSubject).reasons[0], 'evidence_subject_mismatch');
+  const evidenceNamesAnotherTarget = repairFixture({ evidenceOverrides: { toAccountId: 'acct-old' } });
+  assert.equal(validateBindingRepairEvidence(evidenceNamesAnotherTarget).reasons[0], 'evidence_target_mismatch');
+  const unregisteredSource = repairFixture({ requestOverrides: { expectedFromAccountId: 'account-ghost' } });
+  assert.equal(validateBindingRepairEvidence(unregisteredSource).reasons[0], 'source_not_registered');
+});
+
+test('two account rows claiming one provider subject conflict and implicate both pools (§5.6)', () => {
+  const duplicate = repairFixture({ accountRows: [canonicalAccount, oldAccount,
+    { id: 'account-dup', provider: 'deepseek', subject: 'billing-subj-1', bindingRevision: 'rc', status: 'verified' }] });
+  const result = validateBindingRepairEvidence(duplicate);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.code, 'account_subject_conflict');
+  assert.deepEqual(result.implicatedAccountIds, ['account-canonical', 'account-dup']);
+  assert.equal(result.seatId, 'seat-codex8');
+});
+
+test('stale expectations — binding, from-account, policy, lease-set — each conflict, null meaning unmapped (§5.6)', () => {
+  const staleRevision = repairFixture({ requestOverrides: { expectedBindingRevision: 'binding-6' } });
+  assert.equal(validateBindingRepairEvidence(staleRevision).code, 'binding_stale');
+  const staleFrom = repairFixture({ requestOverrides: { expectedFromAccountId: 'account-canonical' } });
+  assert.equal(validateBindingRepairEvidence(staleFrom).code, 'binding_from_mismatch');
+  const wasUnmapped = repairFixture({ requestOverrides: { expectedFromAccountId: null },
+    seatOverrides: { accountId: null } });
+  const unmappedResult = validateBindingRepairEvidence(wasUnmapped);
+  assert.equal(unmappedResult.ok, true);
+  assert.equal(unmappedResult.repair.fromAccountId, null);
+  const unmappedSeatMismatch = repairFixture({ requestOverrides: { expectedFromAccountId: null } });
+  assert.equal(validateBindingRepairEvidence(unmappedSeatMismatch).code, 'binding_from_mismatch');
+  const stalePolicy = repairFixture({ requestOverrides: { expectedPolicyVersion: 'p-2' } });
+  assert.equal(validateBindingRepairEvidence(stalePolicy).code, 'policy_stale');
+  const changedLeases = repairFixture({ requestOverrides: { expectedAffectedLeaseSetHash: 'sha256:leases-19' } });
+  assert.equal(validateBindingRepairEvidence(changedLeases).code, 'lease_set_changed');
+});
+
+test('a malformed repair request or an unsupported lease disposition is rejected up front (§5.6)', () => {
+  const missing = repairFixture({ requestOverrides: { idempotencyKey: '' } });
+  assert.equal(validateBindingRepairEvidence(missing).reasons[0], 'request_malformed');
+  const transfer = repairFixture({ requestOverrides: { outstandingLeaseAction: 'transfer-leases' } });
+  assert.equal(validateBindingRepairEvidence(transfer).reasons[0], 'unsupported_lease_action');
+  assert.equal(validateBindingRepairEvidence({}).reasons[0], 'request_malformed');
 });
