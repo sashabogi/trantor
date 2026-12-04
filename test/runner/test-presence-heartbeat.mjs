@@ -73,6 +73,7 @@ echo 'the long turn is still working and its presence must remain online past th
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
     process: { env, execPath: process.execPath },
     homedir: () => work,
+    hostId: () => "MacBook-Pro-M1",
     gitOut: () => "unchanged-head",
     registerStatus: async (status, extra = {}) => {
       await fetch(`${hub.base}/register`, { method: "POST", headers: { "content-type": "application/json" },

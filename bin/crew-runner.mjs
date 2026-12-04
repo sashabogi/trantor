@@ -226,7 +226,7 @@ async function api(path, body) {
   let payload;
   if (body) {
     payload = { ...body };
-    if (path === "/register" && MACHINE_LABEL) payload.machine = MACHINE_LABEL;
+    if (path === "/register") payload.machine = MACHINE_LABEL || hostId().toLowerCase();
   }
   const opts = body
     ? { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: JSON.stringify(payload) }
@@ -687,7 +687,7 @@ async function registerStatus(status, extra = {}) {
   }
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
-  if (MACHINE_LABEL) payload.machine = MACHINE_LABEL;
+  payload.machine = MACHINE_LABEL || hostId().toLowerCase();
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -1051,7 +1051,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     } : undefined;
     const presencePayload = { session: SESSION, project: PROJ, status: `working · ${trigger}`, persona: PERSONA,
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
-    if (MACHINE_LABEL) presencePayload.machine = MACHINE_LABEL;
+    presencePayload.machine = MACHINE_LABEL || hostId().toLowerCase();
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload } }));
     const wd = spawn(process.execPath, [join(import.meta.dirname, "turn-watchdog.mjs"), STAMPF, ERRF, String(WD_MS), SESSION, PROJ, HUB, TRANSCRIPT_DIR, TURN_DIR,
