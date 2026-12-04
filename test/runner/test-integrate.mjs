@@ -1,17 +1,19 @@
 #!/usr/bin/env node
-// Integration drills, against REAL git repos in a temp dir.
-//
-// The stakes here are the highest in the product: this is the code path that can put an agent's
-// work on a remote without a human in the loop. Every refusal is drilled, because a refusal that
-// silently does not happen is indistinguishable from success until it is on main.
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+// Real git drills cover successful landings, conflict cleanup, and verification failures.
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gitPolicy } from "../../lib/git-guard.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "trantor-integrate-"));
+const output = fileURLToPath(new URL("../../.agent-bus-out/", import.meta.url));
+mkdirSync(output, { recursive: true });
+const root = mkdtempSync(join(output, "trantor-integrate-"));
+process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 process.env.AGENT_BUS_DIR = join(root, "bus");
 mkdirSync(process.env.AGENT_BUS_DIR, { recursive: true });
+const policy = gitPolicy({ mode: "orchestrator", overrides: {}, revision: 1,
+  updatedBy: "fixture-owner", updatedAtMs: Date.now() });
 
 const { seatWorktrees, commitSeatWork, seatAhead, mergeSeat, verify, git } =
   await import("../../lib/integrate.mjs");
@@ -66,7 +68,7 @@ console.log("\nMerging collects what a seat is ahead by:");
   const { branch, ahead } = seatAhead(glm, "main");
   ok("the seat reports its branch", branch === "seat/glm", branch);
   ok("…and how far ahead it is", ahead === 1, String(ahead));
-  const m = mergeSeat(repo, "seat/glm");
+  const m = mergeSeat(repo, "seat/glm", { policy });
   ok("the merge lands", m.merged === true && m.conflict === false);
   ok("the file arrives on main", sh(repo, "git", "show", "HEAD:b.txt").trim() === "from glm");
 }
@@ -81,7 +83,7 @@ console.log("\nTwo seats on the same lines is a COLLISION, not something to reso
   writeFileSync(join(repo, "a.txt"), "main version\n");
   sh(repo, "git", "commit", "-qam", "main edit");
 
-  const m = mergeSeat(repo, "seat/codex");
+  const m = mergeSeat(repo, "seat/codex", { policy });
   ok("the conflict is reported, not swallowed", m.conflict === true);
   ok("…and the tree is left clean rather than half-merged",
     sh(repo, "git", "status", "--porcelain").trim() === "", sh(repo, "git", "status", "--porcelain"));

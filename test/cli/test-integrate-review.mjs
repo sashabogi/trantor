@@ -35,8 +35,7 @@ const commit = root => {
 let hub;
 let lines;
 
-async function api(path, payload, expected = 200) {
-  const method = payload === undefined ? "GET" : "POST";
+async function api(path, payload, expected = 200, method = payload === undefined ? "GET" : "POST") {
   const body = payload === undefined ? undefined : JSON.stringify(payload);
   const headers = { "content-type": "application/json", ...signRequest(owner, { method, path, body }) };
   const response = await fetch(hub.base + path, { method, body, headers });
@@ -84,6 +83,7 @@ try {
     RELAY_BOOTSTRAP_TOKEN: "", RELAY_DATABASE_URL: "", POSTGRES_URL: "", AGENT_BUS_DIR: hubDir, RELAY_REAP_INTERVAL_MS: "3600000",
   } });
   await api("/enroll", { name: owner.name, kind: owner.kind });
+  await api(`/projects/${project}/git-policy`, { mode: "orchestrator", overrides: {}, revision: 0 }, 200, "PUT");
 
   await test("a seat with no review on the hub is not gated", () => {
     const r = integrate("--dry-run");
