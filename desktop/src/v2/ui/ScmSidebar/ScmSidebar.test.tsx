@@ -41,6 +41,11 @@ const LANDED = [
   },
   { sha: "bb9876a", author: "glm-5", when: "2 minutes ago", subject: "#14697 the landed read", merge: false, files: [{ path: "bin/a.mjs", status: "M", plus: 2, minus: 0 }] },
 ];
+// #14721: a burst of merges — the case the collapsed one-line rows and the five-row cap exist for.
+const SEVEN_LANDED = Array.from({ length: 7 }, (_, i) => ({
+  sha: `m00000${i}`, author: "orchestrator", when: `${i + 1} minutes ago`, subject: `Merge seat/${i} into wave7`, merge: true,
+  files: [{ path: `src/v2/f${i}.ts`, status: "M", plus: i + 1, minus: 0 }],
+}));
 const SEATS: SeatInfo[] = [
   { seat: "glm-5", presence: "working", branch: "seat/glm-5", ahead: 2, machine: null, hasWorktree: true },
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "netcup", hasWorktree: false },
@@ -729,7 +734,7 @@ describe("Controls a developer expects (#14268)", () => {
   });
 });
 
-describe("Landed (#14697)", () => {
+describe("Landed (#14697, #14721)", () => {
   it("renders nothing extra while nothing landed", async () => {
     state = { kind: "ok", snap: { ...SEAT_SNAP, landed: [] } };
     await render();
@@ -740,32 +745,61 @@ describe("Landed (#14697)", () => {
     expect(host.querySelector('[data-section="landed"]')).toBeNull();
   });
 
-  it("leads Changes with the landed commits, the merge first with its first-parent files", async () => {
+  it("leads Changes with one calm row per landed commit: sha, subject, file count and summed counts, files folded", async () => {
     state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
     await render();
     expect([...host.querySelectorAll("section")].map(s => s.getAttribute("data-section")))
       .toEqual(["landed", "staged", "changes", "commits", "stashes", "branches"]);
     const merge = host.querySelector('[data-landed="m1e2d3c4"]');
+    expect(merge?.getAttribute("data-expanded")).toBeNull();
     expect(merge?.querySelector('[data-sha="m1e2d3c4"]')?.textContent).toContain("Merge seat/glm-5 into wave7");
     expect(merge?.querySelector("[data-merge]")?.textContent).toBe("merge");
-    expect(merge?.querySelector('[data-landed-file="src/v2/ui/LandedSection.tsx"]')).not.toBeNull();
-    expect(merge?.querySelector('[data-landed-file="desktop/src-tauri/src/lib.rs"]')?.parentElement?.lastElementChild?.textContent).toBe("M");
-    expect(merge?.querySelector('[data-landed-file="src/v2/ui/LandedSection.tsx"]')?.textContent).toContain("+60");
-    expect(host.querySelector('[data-landed="bb9876a"] [data-merge]')).toBeNull();
+    expect(merge?.querySelector("[data-landed-count]")?.textContent).toBe("2 files");
+    expect(merge?.querySelector('[data-sha="m1e2d3c4"]')?.textContent).toContain("+64");
+    expect(merge?.querySelector('[data-sha="m1e2d3c4"]')?.textContent).toContain("−1");
+    expect(merge?.querySelector("[data-landed-file]")).toBeNull();
+    const plain = host.querySelector('[data-landed="bb9876a"]');
+    expect(plain?.querySelector("[data-merge]")).toBeNull();
+    expect(plain?.querySelector("[data-landed-count]")?.textContent).toBe("1 file");
     expect(host.querySelector('section[data-section="landed"] [data-count]')?.textContent).toBe("2");
   });
 
-  it("a landed file opens its diff, and the commit row opens the commit", async () => {
+  it("a click expands a commit to its files, a landed file opens its diff, the hover action opens the commit", async () => {
     state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
     await render();
+    await click(host.querySelector('[data-landed="m1e2d3c4"] [data-sha="m1e2d3c4"]'));
+    const merge = host.querySelector('[data-landed="m1e2d3c4"]');
+    expect(merge?.getAttribute("data-expanded")).toBe("true");
+    expect(merge?.querySelector('[data-landed-file="desktop/src-tauri/src/lib.rs"]')?.parentElement?.lastElementChild?.textContent).toBe("M");
+    expect(merge?.querySelector('[data-landed-file="src/v2/ui/LandedSection.tsx"]')?.textContent).toContain("+60");
+    await click(host.querySelector('[data-landed="bb9876a"] [data-sha="bb9876a"]'));
     await click(host.querySelector('button[data-landed-file="src/v2/ui/LandedSection.tsx"]'));
     await click(host.querySelector('button[data-landed-file="bin/a.mjs"]'));
+    await click(host.querySelector('[data-landed="m1e2d3c4"] [data-open-commit]'));
     await click(host.querySelector('[data-landed="m1e2d3c4"] [data-sha="m1e2d3c4"]'));
+    expect(host.querySelector('[data-landed="m1e2d3c4"] [data-landed-file]')).toBeNull();
+    expect(host.querySelector('[data-landed="bb9876a"] [data-landed-file]')).not.toBeNull();
     expect(opened.commit).toEqual([
       { sha: "m1e2d3c4", path: "src/v2/ui/LandedSection.tsx" },
       { sha: "bb9876a", path: "bin/a.mjs" },
       { sha: "m1e2d3c4" },
     ]);
+  });
+
+  it("caps the group at the newest five behind an N more row that reveals the rest (#14721)", async () => {
+    state = { kind: "ok", snap: { ...SEAT_SNAP, landed: SEVEN_LANDED } };
+    await render();
+    expect(host.querySelectorAll("[data-landed]").length).toBe(5);
+    expect(host.querySelector('[data-landed="m000000"]')).not.toBeNull();
+    expect(host.querySelector('[data-landed="m000004"]')).not.toBeNull();
+    expect(host.querySelector('[data-landed="m000005"]')).toBeNull();
+    expect(host.querySelector("[data-landed-file]")).toBeNull();
+    expect(host.querySelector("section[data-section=landed] [data-count]")?.textContent).toBe("7");
+    expect(host.querySelector("[data-landed-rest]")?.textContent).toBe("2 more");
+    await click(host.querySelector("button[data-landed-rest]"));
+    expect(host.querySelectorAll("[data-landed]").length).toBe(7);
+    expect(host.querySelector('[data-landed="m000005"]')?.textContent).toContain("Merge seat/5 into wave7");
+    expect(host.querySelector('[data-landed="m000006"] [data-landed-count]')?.textContent).toBe("1 file");
   });
 
   it("Mark seen records HEAD as the new reference and re-reads", async () => {
