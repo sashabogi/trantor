@@ -19,7 +19,7 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
     if (!orgId) reject('permission_denied', 403);
     const actor = { pubkey: auth.pubkey };
     const rolloutRoutes = { '/dispatcher/rollout/shadow': 'shadowTick', '/dispatcher/rollout/rating': 'rateShadow',
-      '/dispatcher/rollout/freeze': 'freezeRollout', '/dispatcher/rollout/drill': 'recordDrill',
+      '/dispatcher/rollout/freeze': 'freezeRollout', '/dispatcher/rollout/baseline': 'freezeBaseline', '/dispatcher/rollout/drill': 'recordDrill',
       '/dispatcher/policy/rollback': 'rollbackPolicy' };
     if (req.method === 'POST' && Object.hasOwn(rolloutRoutes, P)) {
       return ctx.json(res, 200, await service[rolloutRoutes[P]](orgId, await ctx.body(req), actor));

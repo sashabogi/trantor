@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DISPATCHER_INTEGRATION_SQL } from '../../lib/store-contract.mjs';
 import { test } from 'node:test';
-import { captureShadow, shadowSummary, FIRST_WAVE_DRILLS } from '../../lib/dispatcher/rollout.mjs';
+import { captureShadow, shadowSummary, FIRST_WAVE_DRILLS, rolloutPolicyHash, acceptedCohort, compareCohorts } from '../../lib/dispatcher/rollout.mjs';
 import { createDispatcherOperations } from '../../lib/dispatcher/operations.mjs';
 import { createPolicy, DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 import { createSnapshot } from '../../lib/dispatcher/snapshot.mjs';
@@ -63,8 +63,9 @@ async function runtime(t, options) {
   return { ...f, service };
 }
 async function approved(f, target) {
-  for (const tick of ticks()) await f.store.audit(f.pool, 'org', { action: 'rollout-shadow', project: 'p', ...tick });
+  for (const tick of ticks()) await f.store.audit(f.pool, 'org', { action: 'rollout-shadow', project: 'p', policyFingerprint: rolloutPolicyHash(target), ...tick });
   f.setNow(NOW + 7 * DAY);
+  const baseline = await f.service.freezeBaseline('org', { project: 'p', fromMs: NOW, throughMs: f.clock() }, owner);
   const cohort = await f.service.freezeRollout('org', { project: 'p' }, owner);
   const drills = [];
   for (const drill of FIRST_WAVE_DRILLS) {
@@ -72,7 +73,7 @@ async function approved(f, target) {
     drills.push({ id: drill, result: 'pass', evidenceRef: receipt.evidenceRef });
   }
   const record = { policyHash: target.hash, result: 'pass', approvalId: 'approval', drills,
-    rollout: { cohortId: cohort.id, testedSha: SHA, checks: { crewMatrix: 'live:matrix', healthyCanaries: 'live:canaries',
+    rollout: { cohortId: cohort.id, baselineId: baseline.id, testedSha: SHA, checks: { crewMatrix: 'live:matrix', healthyCanaries: 'live:canaries',
       accountMappings: 'live:accounts', spendReconciliation: 'live:spend' } } };
   const input = { kind: 'promotion', id: 'approval', expectedRevision: 0, source: 'owner', sourceRef: 'operator',
     observedAtMs: f.clock(), expiresAtMs: f.clock() + DAY, record };
@@ -120,13 +121,18 @@ pgTest('promotion requires approved cohort and integrated receipts; failure requ
   assert.equal((await f.pool.query("SELECT row FROM dispatcher_audit WHERE row->>'action'='policy-activated'")).rows[0].row.approvalId, 'approval');
   await f.service.recordDrill('org', { drill: 'D15', result: 'fail', testedSha: SHA, evidenceRef: 'failure', reason: 'unsafe' }, owner);
   const again = { ...activation, expectedVersion: target.version };
-  await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'drill_evidence_required' });
+  await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
   await f.service.recordDrill('org', { drill: 'D15', result: 'pass', testedSha: SHA, evidenceRef: 'live:D15', reason: 'repaired and rerun' }, owner);
+  await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
+  await assert.rejects(f.service.registerEvidence('org', { ...evidence, expectedRevision: 1 }, owner), { code: 'drill_new_artifact_required' });
+  const newSha = 'b'.repeat(40);
+  for (const drill of FIRST_WAVE_DRILLS) await f.service.recordDrill('org', { drill, result: 'pass', testedSha: newSha, evidenceRef: `live:${drill}`, reason: 'new artifact' }, owner);
+  evidence.record.rollout.testedSha = newSha;
   await assert.rejects(f.service.activatePolicy('org', again, owner), { code: 'promotion_reapproval_required' });
   await f.service.registerEvidence('org', { ...evidence, expectedRevision: 1 }, owner);
   await f.service.activatePolicy('org', again, owner);
   const restarted = createDispatcherOperations({ durableStore: { createDispatcherStore: () => f.store }, orgId: 'org', clock: f.clock });
-  assert.equal((await restarted.rolloutReport('org', { project: 'p' }, owner)).drills.length, 26);
+  assert.equal((await restarted.rolloutReport('org', { project: 'p' }, owner)).drills.length, 50);
   await assert.rejects(f.service.recordDrill('org', { drill: 'D12', result: 'pass', testedSha: SHA, evidenceRef: 'no', reason: 'deferred' }, owner), { status: 422 });
   await f.service.recordDrill('org', { drill: 'D12', result: 'deferred', testedSha: SHA, evidenceRef: 'B11', reason: 'follow-up wave' }, owner);
 });
@@ -162,4 +168,62 @@ test('rollout route dispatches only explicit operations behind authenticated ser
   assert.equal((await call('GET', '/dispatcher/rollout', { ok: true, identity: {}, pubkey: 'owner' })).status, 200);
   assert.equal((await call('GET', '/dispatcher/rollout', null)).status, 403);
   assert.equal(calls.length, 1);
+});
+
+function cohortRows(start, duration, count = 20) {
+  return Array.from({ length: count }, (_, index) => ({
+    card: { project: 'p', card: index + 1, kind: 'cli', difficulty: 'easy', size: 's', effectClass: 'workspace', readySinceMs: start },
+    policy: { placementByKind: { cli: 'host' } },
+    attempt: { id: `a-${start}-${index}`, project: 'p', card: index + 1, createdAtMs: start,
+      state: 'accepted', endedAtMs: start + duration, swapCount: 0,
+      acceptance: { result: 'pass', atMs: start + duration },
+      usage: [{ id: `e-${index}`, attemptId: `a-${start}-${index}`, accountId: 'account', requestId: `r-${index}`,
+        generation: 1, occurredAtMs: start, receivedAtMs: start, requestSequence: 1, measurement: 'delta',
+        charges: ['daily', 'prepaid'].map(windowId => ({ accountId: 'account', windowId, unit: 'usdMicros',
+          amount: 100, confidence: 'billed', eventIds: [`e-${index}`] })) }] },
+  }));
+}
+test('accepted cohorts include failed attempts and pending cards, stratify, and preserve unknown costs', () => {
+  const baselineRows = cohortRows(NOW, 1000);
+  const baseline = acceptedCohort(baselineRows, { fromMs: NOW, throughMs: NOW + DAY });
+  const trialRows = cohortRows(NOW + DAY, 500);
+  const period = { fromMs: NOW + DAY, throughMs: NOW + 2 * DAY };
+  const trial = acceptedCohort(trialRows, period);
+  assert.equal(trial.strata[0].costPerAcceptedMicros, 100);
+  assert.equal(trial.strata[0].batchWallMs, 500);
+  assert.equal(compareCohorts(baseline, trial)[0].cycleTargetMet, true);
+  const failed = structuredClone(trialRows[0]);
+  failed.attempt.id = 'failed';
+  failed.attempt.state = 'failed';
+  failed.attempt.acceptance = { result: 'fail' };
+  failed.attempt.usage = [];
+  trialRows.push(failed);
+  trialRows[1].attempt.state = 'running';
+  trialRows[1].attempt.acceptance = null;
+  const mixed = acceptedCohort(trialRows, period);
+  assert.equal(mixed.pendingCards, 1);
+  assert.equal(mixed.strata[0].attempts, 21);
+  assert.equal(mixed.strata[0].failures, 1);
+  assert.equal(mixed.strata[0].costPerAcceptedMicros, null);
+  assert.equal(mixed.strata[0].batchWallMs, null);
+  assert.equal(compareCohorts(baseline, mixed)[0].status, 'not-established');
+  trialRows[2].card.size = 'l';
+  assert.equal(acceptedCohort(trialRows, period).strata.length, 2);
+});
+
+pgTest('promotion refuses wrong policy rules, incomplete drills, stale approval and non-owner receipts', async t => {
+  const f = await runtime(t);
+  const target = policy('candidate', 'admit');
+  const evidence = await approved(f, target);
+  const activation = { expectedVersion: null, policy: target, approvalId: 'approval', reason: 'gate cases' };
+  const wrong = createPolicy({ ...(({ hash: _hash, ...raw }) => raw)(target), version: 'changed', balanceTtlMs: target.balanceTtlMs + 1 });
+  const changed = { ...evidence, expectedRevision: 1, record: { ...evidence.record, policyHash: wrong.hash } };
+  await f.service.registerEvidence('org', changed, owner);
+  await assert.rejects(f.service.activatePolicy('org', { ...activation, policy: wrong }, owner), { code: 'shadow_policy_mismatch' });
+  await assert.rejects(f.service.activatePolicy('org', activation, owner), { code: 'promotion_unapproved' });
+  await assert.rejects(f.service.recordDrill('org', { drill: 'D15', result: 'pass', testedSha: SHA, evidenceRef: 'x', reason: 'x' }, f.actor), { status: 403 });
+  await assert.rejects(f.service.registerEvidence('org', { ...changed, expectedRevision: 2,
+    record: { ...changed.record, drills: changed.record.drills.slice(1) } }, owner), { code: 'drill_evidence_required' });
+  f.setNow(evidence.expiresAtMs + 1);
+  await assert.rejects(f.service.activatePolicy('org', activation, owner), { code: 'promotion_unknown' });
 });
