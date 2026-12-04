@@ -21,6 +21,8 @@ export function createFakeSupervisor(faults = {}) {
       if (faults.timeoutBeforeSpawn) {
         const error = new Error("timeout before spawn");
         error.definitelyNotStarted = true;
+        error.code = "launch_timeout";
+        error.retryable = true;
         throw error;
       }
       launches++;
