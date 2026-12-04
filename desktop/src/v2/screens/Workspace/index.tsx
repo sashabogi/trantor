@@ -43,6 +43,8 @@ import { browserHasPage, readStoredTab, restoredTab, storeTab } from "./tabState
 import { cardOf, useMayDo, useWorkspaceData } from "./useWorkspaceData";
 import { StartOrchestrator } from "./StartOrchestrator";
 import { WorkArea, type WorkTab } from "./WorkArea";
+import { MixedReview } from "./MixedReview";
+import { useMixedReviews } from "./reviewState";
 import { useWorkbench } from "./workbench";
 
 const LAYOUT_KEY = "trantor.v2.workspace.layout";
@@ -311,13 +313,22 @@ function useWorkspaceModel(props: ScreenProps) {
 
 type WorkspaceModel = ReturnType<typeof useWorkspaceModel>;
 
+/** #14621: Mixed mode's centre. Its own component so the review hook runs only in Mixed. */
+function MixedCenter(s: WorkspaceModel & { selected: NonNullable<WorkspaceModel["selected"]> }) {
+  const state = useMixedReviews(s.client, s.project, s.seats);
+  return <MixedReview client={s.client} project={s.project} seats={s.seats} selected={s.selected} cards={s.data.cards}
+    onFocus={seat => s.focusSeat(seat.key)} state={state} />;
+}
+
 function WorkspaceBody(s: WorkspaceModel) {
   const { data, selected, tab, project, previews, browserMax, setBrowserMax, layout, client, selectedHolds, diff,
     messageRef, setBrowserLoading, messageDraft, seats, focusSeat, needs, dev } = s;
+  const mixed = useShellMode() === "mixed";
   if (data.error && data.seats === null) return <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>;
   if (data.seats === null) return <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div>;
   if (!selected && tab === "browser") return <BrowserTab project={project} previews={previews} maximized={browserMax} onMaximize={setBrowserMax} />;
   if (!selected) return <EmptyCrew />;
+  if (mixed) return <MixedCenter {...s} selected={selected} />;
   if (layout === "focus") {
     return <WorkArea client={client} project={project} seat={selected} holds={selectedHolds}
       diff={diff} tab={tab} messageRef={messageRef} onDecided={data.refresh} onBrowserLoading={setBrowserLoading}

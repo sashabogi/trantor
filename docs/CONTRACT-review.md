@@ -38,8 +38,8 @@ of its current diff is approved. Code that contradicts this file is the bug.
   decision. Writes are signed like every other hub write. A write for a hunk id that isn't in the
   current diff returns 409 with the current review.
 - Desktop: Mixed uses the Developer layout (artboard 30, D). Per hunk it shows Approve, Reject and
-  Ask, plus "Next pending" across seats. Mixed stays disabled until the hub endpoints and the
-  end-to-end test below exist.
+  Ask, plus "Next pending" across seats. It publishes each seat's diff by running
+  `trantor review publish` from the project checkout, the same snapshot code integrate uses.
 - CLI: `trantor integrate` prints why each seat merged or was skipped.
 
 ## Gate

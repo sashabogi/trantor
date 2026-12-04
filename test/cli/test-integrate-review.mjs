@@ -1,7 +1,7 @@
-// #14621 step 1: `trantor integrate` respects per-hunk review (docs/CONTRACT-review.md rule 5).
-// A real seat worktree, a real signed hub and the real bin/integrate.mjs: a seat with a pending
-// hunk is skipped with its count, the last approval lets it merge with a harvest receipt, and a
-// commit that changes an approved hunk makes it pending again.
+// #14621: `trantor integrate` respects per-hunk review (docs/CONTRACT-review.md rule 5) against a
+// real seat worktree and signed hub; `trantor review publish`, which Mixed mode runs, puts the seat
+// under review with the same hunk ids. A pending hunk skips the seat with its count, the last
+// approval merges it with a receipt, and a commit to an approved hunk makes it pending again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -47,8 +47,10 @@ async function api(path, payload, expected = 200) {
 const readReview = () => api(`/review?project=${project}&seat=${seat}`);
 const approve = (review, id) => api("/review/decision", { project, seat, tip: review.tip, id, decision: "approve" });
 
-function integrate(...args) {
-  const r = spawnSync(process.execPath, [join(ROOT, "bin/integrate.mjs"), ...args], {
+const integrate = (...args) => cli("integrate", ...args);
+
+function cli(command, ...args) {
+  const r = spawnSync(process.execPath, [join(ROOT, `bin/${command}.mjs`), ...args], {
     cwd: repo, encoding: "utf8", timeout: 120000,
     env: {
       ...drillEnv(), AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, RELAY_URL: hub.base, RELAY_PROJECT: project,
@@ -92,8 +94,11 @@ try {
 
   await test("two of three approved: integrate skips the seat with its pending count and merges nothing", async () => {
     const before = git(repo, ["rev-parse", "HEAD"]);
-    const { gitReviewSnapshot } = await import("../../lib/review-hunks.mjs");
-    let review = await api("/review/snapshot", gitReviewSnapshot(seatDir, { project, seat, base: "integration" }));
+    // Mixed mode puts the seat under review through the CLI the desktop runs.
+    const published = cli("review", "publish", "--json");
+    assert.equal(published.code, 0, published.text);
+    assert.deepEqual(JSON.parse(published.text).seats, [{ seat, tip: git(seatDir, ["rev-parse", "HEAD"]), hunks: 3, pending: 3 }]);
+    let review = await readReview();
     for (const h of review.hunks.slice(0, 2)) review = await approve(review, h.id);
     assert.equal(review.pendingCount, 1);
     const dry = integrate("--dry-run");

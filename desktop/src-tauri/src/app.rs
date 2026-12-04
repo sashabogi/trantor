@@ -377,6 +377,7 @@ pub fn run() {
             duty_stop,
             duty_log_path,
             policy_set_level,
+            review_publish,
             policy_link_projects,
             policy_unlink_projects,
             app_update_check,
