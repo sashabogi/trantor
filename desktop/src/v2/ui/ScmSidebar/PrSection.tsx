@@ -21,7 +21,12 @@ type PrSectionProps = {
   onMutated: () => void;
 };
 
-const STATE_LABEL = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" } satisfies Record<string, string>;
+function stateLabel(state: string): string {
+  if (state === "OPEN") return "Open";
+  if (state === "MERGED") return "Merged";
+  if (state === "CLOSED") return "Closed";
+  return state;
+}
 
 function CheckRow({ project, scope, check }: { project: string; scope: string | null; check: PrCheck }) {
   const [log, setLog] = useState<CheckLog | null>(null);
@@ -149,7 +154,7 @@ export function PrSection(p: PrSectionProps) {
         {pr
           ? <Button variant="quiet" className="min-w-0 !p-0" title={`Open pull request ${pr.number} on GitHub`} onClick={() => { void openUrl(pr.url); }}>
               <Chip tone={pr.state === "MERGED" ? "info" : pr.state === "CLOSED" ? "bad" : "neutral"}>
-                <span className="v2-mono">#{pr.number}</span>{pr.isDraft ? " Draft" : ` ${STATE_LABEL[pr.state] ?? pr.state}`}
+                <span className="v2-mono">#{pr.number}</span>{pr.isDraft ? " Draft" : ` ${stateLabel(pr.state)}`}
               </Chip>
             </Button>
           : <span className="text-v2-small font-medium text-[var(--v2-text-2)]">Pull request</span>}

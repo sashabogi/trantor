@@ -69,6 +69,8 @@ function discover() {
       env: { CARGO_HOME: join(REAL_HOME, ".cargo"), RUSTUP_HOME: join(REAL_HOME, ".rustup") } },
     // v0.18.145 release: 2200+ desktop tests outgrew the 240s default on the slower CI runner.
     { rel: "desktop-vitest", lane: "gate", cmd: ["npm", ["--prefix", "desktop", "run", "test", "--silent"]], timeoutMs: 600_000 },
+    // #14748: vitest does not typecheck and the build gate is cargo only, so a TS error reached wave7 green.
+    { rel: "desktop-tsc", lane: "gate", cmd: ["npx", ["--prefix", "desktop", "tsc", "--noEmit", "-p", "desktop"]], timeoutMs: 300_000 },
     { rel: "routing-py", lane: "gate", cmd: ["python3", ["engine/test-routing.py"]] },
   );
   suites.sort((a, b) => a.rel.localeCompare(b.rel));

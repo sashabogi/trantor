@@ -355,11 +355,7 @@ export class HubClient {
   policy() {
     return this.request<{ autonomy: Record<string, number>; links: { projects: string[]; reason: string }[] }>("GET", "/policy");
   }
-  /** #14731: the per-project git landing policy. The body's shape is docs/CONTRACT-git-control.md's. */
-  gitPolicy(project: string) {
-    return this.request<JsonValue>("GET", `/projects/${encodeURIComponent(project)}/git-policy`);
-  }
-  /** The complete revisioned write required by the hub's git-policy schema. */
+  /** #14731: the complete revisioned write required by the hub's git-policy schema; reads use gitPolicy() below. */
   gitPolicyPut(project: string, patch: { mode: "orchestrator" | "mixed" | "developer"; overrides: GitPolicyOverrides; revision: number }) {
     return this.request<JsonValue, typeof patch>("PUT", `/projects/${encodeURIComponent(project)}/git-policy`, patch);
   }

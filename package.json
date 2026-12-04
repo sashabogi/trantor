@@ -60,7 +60,7 @@
     "node": ">=18"
   },
   "devDependencies": {
-    "@oxlint/plugins": "^1.79.0",
-    "oxlint": "^1.79.0"
+    "@oxlint/plugins": "1.79.0",
+    "oxlint": "1.79.0"
   }
 }
