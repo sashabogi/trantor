@@ -8,6 +8,8 @@ if [ ! -d "$REPO_ROOT/hub" ]; then
   exit 1
 fi
 
+node "$REPO_ROOT/hub/startup-config.mjs"
+
 FORCE=0
 if [ "${1:-}" = "--force" ]; then
   FORCE=1
