@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+// #14733: the operator's 2.1.53 recording showed the chat column blank (header and composer, no turns) after
+// Developer, Mixed, then Orchestrator. The real chat is mounted here; fakes sit at the Tauri IPC and the hub only.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { HubClient, type Peer } from "../../../shared/api/client";
+import { MODE_KEY, saveMode, type Mode } from "../../shell/shellMode";
+import { WorkspaceScreen } from "./index";
+import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
+
+// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" />, FileEditor: () => <div data-testid="editor" /> };
+const now = Date.now();
+const PEERS: Peer[] = [{ session: "orchestrator:trantor", project: "trantor", online: true, lastSeen: now, kind: "agent", llm: "claude" }];
+const client = () => new HubClient("http://hub.test", async ({ path }) => {
+  if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+  if (path.startsWith("/review")) return { status: 404, body: JSON.stringify({ error: "no review" }) };
+  return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
+});
+const TURNS = [
+  { role: "user", blocks: [{ kind: "text", text: "Where is the release?" }], ts: now - 60_000 },
+  { role: "assistant", blocks: [{ kind: "text", text: "Tagged and published." }], ts: now - 50_000 },
+];
+const META = { model: "", version: "", branch: "main", context: { tokens: null, window: 0, frac: null } };
+
+let host: HTMLDivElement;
+let root: Root;
+let mem: Map<string, string>;
+let watches: number;
+beforeEach(() => {
+  watches = 0;
+  mem = new Map([[MODE_KEY, "orchestrator"]]);
+  vi.stubGlobal("innerWidth", 1440);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
+  });
+  mockIPC((command, args) => {
+    // SAFETY: mockIPC types args as unknown; orchestrator_chat is invoked with a named `after` cursor.
+    const named = (args ?? {}) as { after?: number };
+    if (command === "herdr_seats") return JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
+    if (command === "identity_name") return "sasha";
+    if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [TURNS, [], 2, META]);
+    if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches }; }
+    if (command === "orchestrator_status") return "idle";
+    if (command === "sessions_list") return "[]";
+    if (command === "handoff_states") return [];
+    if (command === "git_panel") return JSON.stringify({ branch: "main", upstream: null, ahead: 0, behind: 0, status: [], counts: [], log: [] });
+    if (command === "project_files") return "[]";
+    if (command === "problems_checks") return "[]";
+    if (command === "plugin:event|listen") return 1;
+    return null;
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  await act(async () => { await new Promise(r => setTimeout(r, 5)); });
+  host.remove(); clearMocks(); vi.unstubAllGlobals();
+});
+
+const flush = () => act(async () => { await new Promise(r => setTimeout(r, 30)); });
+const mount = async () => {
+  await act(async () => {
+    root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>);
+  });
+  await flush(); await flush();
+};
+const setMode = async (mode: Mode) => { await act(async () => { saveMode(mode); }); await flush(); };
+const panel = () => host.querySelector('section[aria-label="Project panel"]');
+const transcriptText = () => panel()?.querySelector('[data-testid="transcript"]')?.textContent ?? "";
+
+/** The chat shows its turns and nothing above it hides the column. */
+function expectChatShown() {
+  const section = panel();
+  expect(section).not.toBeNull();
+  for (let n: Element | null = section; n && n !== host; n = n.parentElement) {
+    expect(n.classList.contains("hidden")).toBe(false);
+    expect(n.hasAttribute("inert")).toBe(false);
+  }
+  expect(host.querySelector('aside[aria-label="Chat column"]')?.contains(section ?? null)).toBe(true);
+  expect(transcriptText()).toContain("Where is the release?");
+  expect(transcriptText()).toContain("Tagged and published.");
+}
+
+describe("the chat column across mode switches (#14733)", () => {
+  it("shows its turns after Orchestrator, Developer, Mixed, Orchestrator ten times over, on one mounted chat", async () => {
+    await mount();
+    expectChatShown();
+    const transcript = panel()?.querySelector('[data-testid="transcript"]');
+    for (let round = 0; round < 10; round++) {
+      for (const mode of ["developer", "mixed", "orchestrator"] as const) {
+        await setMode(mode);
+        expectChatShown();
+      }
+    }
+    expect(panel()?.querySelector('[data-testid="transcript"]')).toBe(transcript);
+    expect(watches).toBe(1);
+  });
+
+  it("fades only the centre while a switch settles, never the chat column", async () => {
+    await mount();
+    await act(async () => { saveMode("developer"); });
+    const center = host.querySelector('[data-region="center"]');
+    expect(center?.hasAttribute("data-settling")).toBe(true);
+    for (let n = panel(); n && n !== host; n = n.parentElement) expect(n.hasAttribute("data-settling")).toBe(false);
+    await act(async () => { await new Promise(r => setTimeout(r, 220)); });
+    expect(center?.hasAttribute("data-settling")).toBe(false);
+  });
+
+  it("keeps a pinned transcript on its foot once the switch settles and the column re-measures", async () => {
+    await mount();
+    const scroller = panel()?.querySelector<HTMLElement>('[data-testid="transcript"]')?.parentElement;
+    expect(scroller).toBeTruthy();
+    if (!scroller) return;
+    let top = 0;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1800 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 400 });
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    for (const mode of ["developer", "mixed", "orchestrator"] as const) {
+      top = 0;
+      await setMode(mode);
+      await act(async () => { await new Promise(r => setTimeout(r, 220)); });
+      if (mode !== "mixed") expect(top).toBe(1800);
+    }
+  });
+});
