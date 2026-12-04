@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, createConnection } from "node:net";
 import { createServer as createHttpServer } from "node:http";
@@ -183,7 +184,9 @@ test("manual probes remain SKIP even when the runner stops before reaching them"
 });
 
 test("short drill HOME connects through the native socket symlink; old staging is rejected", async () => {
-  const world = mkdtempSync(`${join(import.meta.dirname, "../..", ".agent-bus-out")}/`);
+  // A seat worktree path alone can push .agent-bus-out past the 104-byte sun_path limit,
+  // so the short-HOME case is proven from a short root.
+  const world = mkdtempSync(process.platform === "win32" ? join(tmpdir(), "td-") : "/tmp/td-");
   const server = createServer(socket => socket.end("connected"));
   try {
     const path = checkSocketHome(world);
