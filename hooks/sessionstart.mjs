@@ -2,7 +2,7 @@
 // trantor SessionStart hook — every session registers with the hub and gets a roster of OTHER live
 // sessions injected, so independent sessions discover each other. Config: env RELAY_URL →
 // ~/.agent-bus/config.json → http://127.0.0.1:4477. Identity: RELAY_SESSION → "<hostname>:<basename(cwd)>".
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
 import { execSync, spawn } from "node:child_process";
@@ -167,6 +167,11 @@ try {
   sessionTitle = project;   // baseline — enriched with the current work item after the catch-up fetch below
   const session = process.env.RELAY_SESSION
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
+  // #14750: hook subprocess env cannot reach Bash; Claude sources this file for later tools.
+  if (project && process.env.TRANTOR_ORCH === project && process.env.CLAUDE_ENV_FILE) {
+    const quotedSession = "'" + session.replaceAll("'", "'\\''") + "'";
+    appendFileSync(process.env.CLAUDE_ENV_FILE, `\nexport TRANTOR_AGENT_IDENTITY=${quotedSession}\n`);
+  }
   // relayUrl() with no project resolves from the hook process's cwd, which is not always the
   // project the session is about. Pass it, or every call below can address the wrong hub.
   // resolveHubInfo carries HOW the hub was chosen so an unpinned project can be flagged below
