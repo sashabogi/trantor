@@ -13,7 +13,14 @@ export const PACING_ROUTE = "GET /dispatcher/pacing";
 
 /** Reads the active project's pacing through the shell's signed hub client. */
 export function hubPacingSource(client: Pick<HubClient, "dispatcherPacing">, project: string): PacingSource {
-  return { read: () => client.dispatcherPacing(project) };
+  return {
+    read: async () => {
+      const r = await client.dispatcherPacing(project);
+      // A hub without the route (or any other body) is not a report; the poller skips a rejected read.
+      if (!r || !Array.isArray(r.accounts)) throw new Error("hub returned no pacing report");
+      return r;
+    },
+  };
 }
 
 export type EpisodeKind = "pace" | "low-balance" | "proposal" | "insufficient";

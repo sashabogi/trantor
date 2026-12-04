@@ -259,4 +259,9 @@ describe("hubPacingSource", () => {
     expect(await hubPacingSource(client, "trantor").read()).toEqual(body);
     expect(calls).toEqual([{ base: "http://hub.test", method: "GET", path: "/dispatcher/pacing?project=trantor", body: null }]);
   });
+
+  it("rejects a body with no accounts list instead of handing it to reconcile", async () => {
+    const client = new HubClient("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ ok: true }) }));
+    await expect(hubPacingSource(client, "trantor").read()).rejects.toThrow("no pacing report");
+  });
 });
