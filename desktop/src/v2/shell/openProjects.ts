@@ -31,6 +31,24 @@ export function appendOpen(open: string[], names: string[]): string[] {
   return fresh.length ? [...open, ...fresh] : open;
 }
 
+/**
+ * #14675: the open set reordered to follow the committed priority order. Only projects already
+ * open move; ones the priority list lacks keep their relative order after the prioritised ones.
+ */
+export function adoptOrder(open: string[], order: string[]): string[] {
+  const ranked = order.filter((n, i) => open.includes(n) && order.indexOf(n) === i);
+  const out = [...ranked, ...open.filter(n => !ranked.includes(n))];
+  return out.every((n, i) => n === open[i]) ? open : out;
+}
+
+/** Stores the priority order as the rail's open order; the rail reads it on its next mount. */
+export function persistOpenOrder(order: string[]) {
+  const cur = readOpen();
+  if (cur === null) return;
+  const next = adoptOrder(cur, order);
+  if (next !== cur) writeOpen(next);
+}
+
 /** Who takes over when `closing` leaves the set: the next row, else the one above, else nobody. */
 export function nextAfterClose(open: string[], closing: string): string | undefined {
   const i = open.indexOf(closing);
