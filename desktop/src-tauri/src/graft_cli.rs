@@ -756,17 +756,7 @@ mod tests {
         dir
     }
 
-    fn write_script(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let staging = path.with_extension("staging");
-        // #14611: an isolated writer keeps parallel forks from inheriting writable script fds.
-        let status = std::process::Command::new("/bin/sh")
-            .args(["-c", "printf '%s' \"$1\" > \"$2\"", "fixture-writer"])
-            .arg(body).arg(&staging).status().expect("write fixture script");
-        assert!(status.success(), "fixture writer failed: {status}");
-        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&staging, path).expect("publish closed fixture script");
-    }
+    use crate::test_support::write_script;
 
     fn file(path: &str, chars: u64) -> String {
         format!(r#"{{"id":"{path}","kind":"file","path":"{path}","chars":{chars}}}"#)
