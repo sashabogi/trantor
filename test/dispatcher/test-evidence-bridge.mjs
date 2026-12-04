@@ -6,6 +6,9 @@ import { PgStore } from '../../lib/store-pg.mjs';
 import { migrateDispatcher } from '../../bin/migrate-dispatcher.mjs';
 import { createDispatcherOperations } from '../../lib/dispatcher/operations.mjs';
 import { buildEvidence, createEvidenceBridge } from '../../lib/dispatcher/evidence-bridge.mjs';
+import { providerSubject } from '../../lib/dispatcher/accounts.mjs';
+import { projectSnapshot } from '../../lib/dispatcher/snapshot.mjs';
+import { SeatSchema } from '../../lib/dispatcher/schemas.mjs';
 import { DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 import { pgTest, postgresConnection } from './pg-fixture.mjs';
 
@@ -35,10 +38,11 @@ const bridgeGrant = { grantId: 'bridge', scope: 'org', revoked: false,
 function sourceData(nowMs) {
   return {
     balances: [{ machine: 'netcup', ts: nowMs - 1000, entries: [{ provider: 'openrouter',
-      subject: 'billing-subject-1', kind: 'prepaid', ok: true, remaining: 12.5, currency: 'USD' }] }],
+      subject: providerSubject({ provider: 'openrouter', loginId: 'fixture-user' }), kind: 'prepaid', ok: true, remaining: 12.5, currency: 'USD' }] }],
     machines: [{ machine: 'netcup', ts: nowMs - 1000, cores: 8, cpuPct: 25, memUsed: 1000,
       memTotal: 4000, memPressurePct: 20, diskFree: 2000, diskTotal: 5000 }],
     seats: [{ session: 'kimi-9:trantor', project: 'trantor', machine: 'netcup', llm: 'kimi',
+      accountIdentity: { provider: 'openrouter', subject: providerSubject({ provider: 'openrouter', loginId: 'fixture-user' }) },
       model: 'kimi-code/default', status: 'working', online: true, lastSeen: nowMs - 1000,
       lastTurn: { ts: nowMs - 2000, model: 'kimi-code/default' } }],
     discovery: [{ provider: 'kimi-code', models: [{ id: 'kimi-code/default', state: 'listed',
@@ -105,6 +109,8 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   assert.deepEqual(first, { observed: 5, written: 5, skipped: 0 });
   const envelope = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(envelope.degraded, []);
+  assert.equal(envelope.snapshot.seats.length, 1);
+  assert.equal(envelope.snapshot.seats[0].accountId, envelope.snapshot.accounts[0].id);
   assert.equal(envelope.snapshot.accounts.length, 1);
   assert.equal(envelope.snapshot.accounts[0].status, 'verified');
   assert.equal(envelope.snapshot.accounts[0].windows[0].remaining.value, 12_500_000);
@@ -185,4 +191,26 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   assert.deepEqual(expired.snapshot.machines, []);
   assert.deepEqual(expired.snapshot.models, []);
   assert.deepEqual([...expired.degraded].sort(), ['account_unknown', 'bridge_grant_missing', 'machine_unknown', 'model_unknown', 'seat_unknown']);
+});
+
+test('projected capacity lists only matching seats and explains unmapped subjects', () => {
+  const nowMs = 2_000_000_000_000;
+  const data = sourceData(nowMs);
+  const matched = data.seats[0];
+  data.seats.push({ ...matched, session: 'unknown:trantor',
+    accountIdentity: { provider: 'codex', subject: null, reason: 'subject_unavailable:codex' } },
+    { ...matched, session: 'private:other', project: 'other' });
+  const evidence = buildEvidence({ ...data, orgId: 'local', nowMs });
+  const records = kind => evidence.filter(row => row.kind === kind).map(row => row.record);
+  for (const seat of records('seat')) SeatSchema.parse(seat);
+  const snapshot = { id: 'fixture', asOfMs: nowMs, policyVersion: 'fixture', plannerVersion: 'fixture',
+    accounts: records('account'), seats: records('seat'), machines: records('machine'), models: records('model'),
+    readyQueue: [], projectScheduling: [], acceptedDependencies: [], degraded: [] };
+  const projected = projectSnapshot(snapshot, ['trantor']);
+  assert.deepEqual(projected.snapshot.seats.map(seat => seat.id), ['kimi-9:trantor']);
+  assert.equal(projected.snapshot.seats[0].accountId, snapshot.accounts[0].id);
+  assert.deepEqual(projected.degraded, ['subject_unavailable:codex']);
+  assert.ok(!JSON.stringify(projected).includes('private:other'));
+  const stale = buildEvidence({ ...data, balances: data.balances.map(row => ({ ...row, ts: nowMs - DEFAULT_POLICY.balanceTtlMs })), orgId: 'local', nowMs });
+  assert.equal(stale.find(row => row.kind === 'seat').record.accountBindingReason, 'subject_unmatched:openrouter');
 });

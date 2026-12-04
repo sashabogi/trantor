@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // trantor crew runner — keeps a crew agent alive without burning tokens: it long-polls the bus
 // (zero tokens) and resumes the CLI with each message. Usage: node crew-runner.mjs <agent> [dir]
+import { resolveKeys } from "../lib/provider-keys.mjs";
+import { runnerAccountIdentity } from "../lib/dispatcher/accounts.mjs";
 import { execSync, spawnSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, statSync, rmSync } from "node:fs";
@@ -688,6 +690,8 @@ async function registerStatus(status, extra = {}) {
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
   payload.machine = MACHINE_LABEL || hostId().toLowerCase();
+  payload.accountIdentity = runnerAccountIdentity({ harness: AGENT, model: MODEL,
+    env: resolveKeys(process.env, [cli.env, join(homedir(), ".agent-bus", ".env")].filter(Boolean), resolveSecrets(process.env)) });
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -1052,6 +1056,8 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     const presencePayload = { session: SESSION, project: PROJ, status: `working · ${trigger}`, persona: PERSONA,
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
     presencePayload.machine = MACHINE_LABEL || hostId().toLowerCase();
+    presencePayload.accountIdentity = runnerAccountIdentity({ harness: AGENT, model: MODEL,
+      env: resolveKeys(process.env, [cli.env, join(homedir(), ".agent-bus", ".env")].filter(Boolean), resolveSecrets(process.env)) });
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
       worktree: { cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: presencePayload.machine } }));
