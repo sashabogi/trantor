@@ -28,7 +28,7 @@ async function fixture(t, dispatcherBridgeGrant = null) {
   const evidenceSources = { balances: () => [], machines: () => [], discovery: () => [],
     seats: () => {
       reads++;
-      return [{ session: 'codex-8:trantor', machine: 'host', llm: 'codex', model: 'model',
+      return [{ session: 'codex-8:trantor', kind: 'agent', machine: 'host', llm: 'codex', model: 'model',
         lastSeen: nowMs, online: true, status: 'working' }];
     } };
   const create = () => createDispatcherOperations({ durableStore, orgId: 'local',
