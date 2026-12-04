@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -97,10 +97,11 @@ test("a slow worker is stopped at the budget and session start emits just the sk
   const f = fixture(t);
   f.note("broken.md", [{ file: "missing.mjs" }]);
   const slow = join(f.dir, "slow-worker.mjs");
-  writeFileSync(slow, 'import { isMainThread } from "node:worker_threads"; if (!isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);');
-  const start = performance.now();
+  const finished = join(f.dir, "worker-finished");
+  // The worker records finishing its five-second wait; a session that waited for it would leave that mark behind.
+  writeFileSync(slow, `import { writeFileSync } from "node:fs"; import { isMainThread } from "node:worker_threads"; if (!isMainThread) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000); writeFileSync(${JSON.stringify(finished)}, ""); }`);
   const context = f.run(slow, undefined, "500");
-  assert.ok(performance.now() - start < 3000, "session did not wait for the five-second worker");
+  assert.equal(existsSync(finished), false, "session waited for the five-second worker");
   assert.deepEqual(memoryLines(context), ["pin check skipped (slow), run trantor memory check"]);
 });
 
