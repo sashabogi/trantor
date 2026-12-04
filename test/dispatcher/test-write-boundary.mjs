@@ -138,6 +138,8 @@ test("macOS Seatbelt profile denies by default and grants no implicit atomic-sav
   assert.match(profile, /deny network\*/);
   assert.match(profile, /deny appleevent-send/);
   assert.doesNotMatch(profile, /mach-privileged-port/);
+  assert.match(profile, /subpath "\/private\/var\/db\/dyld"/);
+  assert.match(profile, /subpath "\/System\/Volumes\/Preboot\/Cryptexes"/);
   assert.match(profile, /org\.trantor\.attempt-proxy/);
 });
 
