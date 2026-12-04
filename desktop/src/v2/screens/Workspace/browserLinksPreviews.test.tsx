@@ -9,7 +9,7 @@ import { Markdown } from "../../chat/Markdown";
 import type { OpenLinkDeps } from "../../shell/openLink";
 import { openInBrowserTab } from "../../shell/openInBrowserTab";
 import { EMPTY_BROWSER_STATE } from "./browserModel";
-import { previewScanner, createPreviewStore, previewNote, previewStore } from "./previewStore";
+import { previewScanner, createPreviewStore, previewChipLabel, previewNote, previewStore } from "./previewStore";
 import { previewTerminalDeps } from "./PreviewTerminal";
 import { Tabs } from "../../ui/Tabs";
 import { usePreviews } from "./usePreviews";
@@ -83,6 +83,16 @@ describe("B4 terminal previews", () => {
     expect(found).toEqual(["vite:http://localhost:5173/", "vite:http://127.0.0.1:3000/"]);
   });
 
+  it("#14687: loopback URLs a seat merely mentions are not previews; one chip per server, named for it", () => {
+    const store = createPreviewStore();
+    const scan = previewScanner((url, tool) => store.detect("p", "glm-5", "glm-5", url, tool));
+    scan("$ curl -s http://100.79.242.104:4477/health\n$ curl -s http://localhost:4477/api/board?card=1\n");
+    scan("GET http://127.0.0.1:8889/v1/models 200\nfetch failed: http://localhost:54321/rest/v1/\n");
+    expect(store.read("p")).toEqual([]);
+    scan("VITE v6 ready\n  Local: http://localhost:5173/\nready on http://localhost:5173/app\n");
+    expect(store.read("p").map(previewChipLabel)).toEqual(["Open localhost:5173 in Browser"]);
+  });
+
   it("passes original bytes through, isolates projects and seats, and stops on surface disappearance rather than detach", async () => {
     const store = createPreviewStore();
     const terminal = makeTerminalDouble();
@@ -122,11 +132,11 @@ describe("B4 terminal previews", () => {
       }]} />;
     }
     await act(async () => root.render(<Offers />));
-    const chip = [...host.querySelectorAll("button")].find(b => b.textContent === "Open in Browser tab");
+    const chip = [...host.querySelectorAll("button")].find(b => b.textContent === "Open localhost:6789 in Browser");
     expect(chip).toBeDefined();
     expect(chip?.closest("[role=tab]")).toBeNull();
     await act(async () => chip?.click());
-    expect(host.textContent).not.toContain("Open in Browser tab");
+    expect(host.textContent).not.toContain("in Browser");
     expect(calls).toEqual([`${project}:${url}`]);
     previewStore.detect(project, "seat", "seat", url, "vite");
     expect(previewStore.read(project)).toHaveLength(1);
