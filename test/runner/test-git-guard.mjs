@@ -1,5 +1,9 @@
+import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Worker } from "node:worker_threads";
+import { once } from "node:events";
+import { loadOrCreate } from "../../lib/identity.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +12,7 @@ import { cacheGitPolicy, cachedGitPolicy, checkoutRole, GIT_POLICY_CACHE_MS, git
 
 const output = fileURLToPath(new URL("../../.agent-bus-out/", import.meta.url));
 const operatorEnv = { ...process.env, TRANTOR_AGENT_IDENTITY: "", RELAY_SESSION: "",
-  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  RELAY_URL: "http://127.0.0.1:1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const policy = mode => gitPolicy({ mode, overrides: {}, revision: 1, updatedBy: "operator", updatedAtMs: Date.now() });
 const git = (repo, args, env = operatorEnv) => execFileSync("git", args, {
   cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -33,8 +37,8 @@ function fixture(t, register = true) {
   writeFileSync(join(seat, "file"), "seat\n");
   git(seat, ["commit", "-qam", "seat"]);
   const before = git(repo, ["rev-parse", "HEAD"]);
-  return { repo, seat, before, run: (args, agent = "seat:test") => spawnSync("git", args, { cwd: repo,
-    encoding: "utf8", env: { ...operatorEnv, TRANTOR_AGENT_IDENTITY: agent } }) };
+  return { repo, seat, before, run: (args, agent = "seat:test", extraEnv = {}) => spawnSync("git", args, { cwd: repo,
+    encoding: "utf8", env: { ...operatorEnv, TRANTOR_AGENT_IDENTITY: agent, ...extraEnv } }) };
 }
 
 test("missing registration leaves the reference hook off even with a strict cached policy", t => {
@@ -59,10 +63,11 @@ test("reference hook refuses agent fast-forward in Developer and permits operato
   assert.equal(git(f.repo, ["rev-parse", "HEAD"]), git(f.seat, ["rev-parse", "HEAD"]));
 });
 
-test("Orchestrator cache permits agent merges; stale or missing cache is strict only for agents", t => {
+test("Orchestrator cache permits agent merges; cached reads stay strict when stale", t => {
   const f = fixture(t);
   installGitGuard(f.repo, "p");
-  assert.equal(referenceVerdict(f.repo, "prepared", { RELAY_SESSION: "agent:p" }).allowed, false);
+  const missing = f.run(["merge", "--ff-only", "seat/test"]);
+  assert.notEqual(missing.status, 0);
   assert.equal(referenceVerdict(f.repo, "prepared", {}).allowed, true);
   assert.equal(referenceVerdict(f.repo, "committed", { RELAY_SESSION: "agent:p" }).allowed, true);
   cacheGitPolicy(f.repo, "p", policy("orchestrator"), Date.now() - GIT_POLICY_CACHE_MS - 1);
@@ -108,4 +113,69 @@ test("agent branch checkout is refused before HEAD changes", t => {
     assert.notEqual(result.status, 0, result.stderr);
     assert.equal(git(f.repo, ["symbolic-ref", "HEAD"]), "refs/heads/main");
   }
+});
+
+async function policyHub(t, response, hang = false, ownerPubkey = null) {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    const server = require("node:http").createServer((req, res) => {
+      parentPort.postMessage(req.url);
+      if (workerData.hang) return;
+      if (workerData.ownerPubkey && req.headers["x-trantor-pubkey"] !== workerData.ownerPubkey) {
+        res.writeHead(403); res.end(); return;
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(workerData.response));
+    });
+    server.listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));
+  `, { eval: true, workerData: { response, hang, ownerPubkey } });
+  t.after(() => worker.terminate());
+  const [port] = await once(worker, "message");
+  return `http://127.0.0.1:${port}`;
+}
+
+test("stale cache refreshes from a reachable Orchestrator hub before landing", async t => {
+  const f = fixture(t);
+  const owner = loadOrCreate("guard-owner", "human");
+  const hub = await policyHub(t, policy("orchestrator"), false, owner.pubkey);
+  installGitGuard(f.repo, "p");
+  cacheGitPolicy(f.repo, "p", policy("developer"), Date.now() - GIT_POLICY_CACHE_MS - 1);
+  const result = f.run(["merge", "--ff-only", "seat/test"], "orchestrator:p", { RELAY_URL: hub, RELAY_OWNER_IDENTITY: owner.name });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.repo, ["rev-parse", "HEAD"]), git(f.seat, ["rev-parse", "HEAD"]));
+  assert.equal(cachedGitPolicy(f.repo).mode, "orchestrator");
+});
+
+test("stale permissive cache stays strict when the hub is down or stalls", async t => {
+  const f = fixture(t);
+  const hangingHub = await policyHub(t, null, true);
+  installGitGuard(f.repo, "p");
+  for (const hub of ["http://127.0.0.1:1", hangingHub]) {
+    cacheGitPolicy(f.repo, "p", policy("orchestrator"), Date.now() - GIT_POLICY_CACHE_MS - 1);
+    const started = Date.now();
+    const result = f.run(["merge", "--ff-only", "seat/test"], "orchestrator:p", { RELAY_URL: hub });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Developer mode: land from the sidebar/);
+    assert.ok(Date.now() - started < 4000, "refresh must be bounded");
+    assert.equal(git(f.repo, ["rev-parse", "HEAD"]), f.before);
+  }
+});
+
+test("fetch updating only remote-tracking refs passes strict policy and preserves hook input", t => {
+  const f = fixture(t);
+  const hook = join(f.repo, ".git", "hooks", "reference-transaction");
+  const input = join(f.repo, ".git", "original-input");
+  writeFileSync(hook, `#!/bin/sh\nif [ "$1" = prepared ]; then cat >> '${input}'; fi\n`, { mode: 0o755 });
+  installGitGuard(f.repo, "p");
+  cacheGitPolicy(f.repo, "p", policy("developer"));
+  const result = f.run(["fetch", "--no-tags", f.seat, "refs/heads/seat/test:refs/remotes/origin/test"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.repo, ["rev-parse", "refs/remotes/origin/test"]), git(f.seat, ["rev-parse", "HEAD"]));
+  assert.equal(git(f.repo, ["rev-parse", "HEAD"]), f.before);
+  assert.match(readFileSync(input, "utf8"), /refs\/remotes\/origin\/test/);
+  const tip = git(f.seat, ["rev-parse", "HEAD"]);
+  const mixed = spawnSync("git", ["update-ref", "--stdin"], { cwd: f.repo, encoding: "utf8",
+    env: { ...operatorEnv, TRANTOR_AGENT_IDENTITY: "orchestrator:p" },
+    input: `update refs/remotes/origin/mixed ${tip}\nupdate refs/heads/forbidden ${tip}\n` });
+  assert.notEqual(mixed.status, 0, "a transaction also changing local branches remains guarded");
 });
