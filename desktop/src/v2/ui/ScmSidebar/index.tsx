@@ -27,6 +27,11 @@ import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
 import { readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
 import { SearchPane } from "../../screens/Code/SearchPane";
+import { useShellMode } from "../../shell/shellMode";
+import { seatLabel } from "../identity";
+import { ListRow } from "../ListRow";
+import { pendingFirst, sidebarLayout, type SidebarLayout } from "./sidebarMode";
+import { usePendingHunks, type ReviewReader } from "./usePendingHunks";
 
 export type ScmSidebarProps = {
   onReviewMessage?: (message: ReviewMessage) => void;
@@ -62,6 +67,8 @@ export type ScmSidebarProps = {
   onView?: (view: ScmView) => void;
   /** bumped by the host after a folder reveal, so the tree reads the folders now left open */
   explorerKey?: number;
+  /** #14730: Mixed mode reads each seat's pending hunk count from the hub's reviews */
+  reviewReader?: ReviewReader;
 };
 
 /** What a git-dependent section shows while the panel has no snapshot. */
@@ -230,8 +237,26 @@ function ScmSidebarView(p: ViewProps) {
   );
 }
 
+/** #14730: Mixed mode's first group, the seats whose hunks wait on the operator, most first. */
+function ReviewFirst({ rows, scope, onPickScope }: { rows: { seat: string; pending: number }[]; scope: string | null; onPickScope: (seat: string) => void }) {
+  return (
+    <CollapsibleSection section="review" title="Waiting for your review" count={rows.length}>
+      {rows.map(row => (
+        <ListRow key={row.seat} selected={scope === row.seat} name={seatLabel(row.seat)}
+          leading={<Avatar name={row.seat} size={16} />}
+          trailing={<span data-pending={row.seat} className="v2-mono shrink-0 text-v2-small text-[var(--v2-warn)]">{plural(row.pending, "hunk", "hunks")}</span>}
+          main={{ "data-review-row": row.seat, onClick: () => onPickScope(row.seat), title: `Review ${seatLabel(row.seat)}'s pending hunks` }} />
+      ))}
+    </CollapsibleSection>
+  );
+}
+
 function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   const { snap } = p;
+  const layout: SidebarLayout = sidebarLayout(useShellMode());
+  const seatNames = p.seats.filter(s => s.hasWorktree).map(s => s.seat);
+  const pending = usePendingHunks(p.reviewReader, p.project, seatNames, layout.reviewFirst);
+  const waiting = layout.reviewFirst ? pendingFirst(seatNames, pending) : [];
   const files = snap?.status.length ?? p.worktrees.find(w => worktreeScope(w) === p.scope)?.changed;
   // #14697: Mark seen moves the reference to HEAD and re-reads, so the group clears and the next
   // landing starts a fresh one.
@@ -241,6 +266,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   };
   return (
     <>
+      {waiting.length > 0 && <ReviewFirst rows={waiting} scope={p.scope} onPickScope={p.onPickScope} />}
       {snap && (snap.landed?.length ?? 0) > 0 && (
         <LandedSection commits={snap.landed ?? []} truncated={snap.landedMore ?? false} log={snap.log}
           onOpenCommit={p.onOpenCommit} onSeen={markSeen} />
@@ -248,7 +274,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
       <NeedsYou snap={snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
       {snap
         ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
-          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} />
+          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} />
         : <Pending state={p.state} />}
       {p.scope !== null && <div className="flex flex-wrap gap-1.5 px-3 py-2">
         <Button disabledReason="Merging a worktree into main is not available in this sidebar">Merge into main</Button>
@@ -267,9 +293,9 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
           <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false}>
             <CommitsSection key={p.scope ?? "project"} log={snap.log} onOpen={p.onOpenCommit} />
           </CollapsibleSection>
-          <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false}>
+          {layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false}>
             <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
-          </CollapsibleSection>
+          </CollapsibleSection>}
           <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false}>
             <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope} />
           </CollapsibleSection>

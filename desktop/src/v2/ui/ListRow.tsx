@@ -24,6 +24,10 @@ type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "chil
   "data-new"?: true;
   /** #14697: the landed file whose diff this row opens */
   "data-landed-file"?: string;
+  /** #14730: a seat in Mixed mode's Waiting for your review group */
+  "data-review-row"?: string;
+  /** #14730: a seat row's Land button target in Developer mode */
+  "data-land-row"?: string;
 };
 
 type RowShellProps = Omit<ComponentPropsWithoutRef<"div">, "className" | "children"> & {

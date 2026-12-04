@@ -389,7 +389,7 @@ export function WorkspaceScreen(props: ScreenProps) {
         scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}
-        view={scmView} onView={setScmView} explorerKey={explorerKey} />}
+        view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} />}
       <div data-region="center" className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
