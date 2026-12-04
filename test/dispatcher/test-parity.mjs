@@ -59,7 +59,7 @@ const CARDS = [card(1), card(2), card(3), card(4, [{ project: PROJ, card: 1 }])]
 
 // ---- the fake hub: B5's route shapes (hub/routes/dispatcher.mjs), the real planner, counters ----
 function fakeHub() {
-  const seen = { advise: [], dispatch: [], unsigned: 0 };
+  const seen = { advise: [], dispatch: [], capacity: [], unsigned: 0 };
   const attempts = new Map();
   let mode = "pg";
   const server = createServer(async (req, res) => {
@@ -94,7 +94,12 @@ function fakeHub() {
         : send(404, { schemaVersion: 1, code: "attempt_missing", reasons: [], retryable: false });
     }
     if (req.method === "GET" && url.pathname === "/capacity" && url.searchParams.get("version") === "1") {
-      return send(200, { schemaVersion: 1, snapshotId: PINNED.snapshot.id, snapshotHash: PINNED.snapshot.hash, policyVersion: PINNED.policy.version, localOnly: false, degraded: [] });
+      // #14742: the projection (lib/dispatcher/snapshot.mjs projectSnapshot) carries the ready queue a card number resolves through.
+      seen.capacity.push(url.searchParams.get("snapshotId"));
+      const pinnedId = url.searchParams.get("snapshotId");
+      if (pinnedId && pinnedId !== PINNED.snapshot.id) return send(410, { schemaVersion: 1, code: "snapshot_gone", reasons: [], retryable: false });
+      return send(200, { schemaVersion: 1, snapshotId: PINNED.snapshot.id, snapshotHash: PINNED.snapshot.hash, policyVersion: PINNED.policy.version, localOnly: false,
+        snapshot: { readyQueue: PINNED.snapshot.readyQueue }, degraded: [] });
     }
     return send(200, {});
   });
@@ -239,6 +244,36 @@ try {
   const old = JSON.parse((await cli("advise.mjs", pin, hub.base, JSON.stringify({ cards: CARDS }))).out);
   ok(old.source === "cached" && old.unavailable.status === 404, "an older hub's 404 falls back to cached advice");
   hub.setMode("pg");
+
+  // ---- #14742 (after the cache checks: these replace the cached decision): card numbers resolve to the hub's own WorkCards, pinned to the snapshot they came from ----
+  const ready = PINNED.snapshot.readyQueue;
+  const byNumber = plan({ snapshot: PINNED.snapshot, policy: PINNED.policy, cards: ready });
+  const sentBefore = hub.seen.advise.length;
+  const flags = await cli("advise.mjs", ["--json", "--snapshot", PINNED.snapshot.id, "--card", "3", "--card", "1", "--card", "2"], hub.base);
+  const viaFlags = JSON.parse(flags.out);
+  const viaStdin = JSON.parse((await cli("advise.mjs", ["--json", "--snapshot", PINNED.snapshot.id], hub.base, JSON.stringify({ cards: [1, 2, 3] }))).out);
+  const viaMcpNumbers = await server.call("relay_advise", { cards: [2, 3, 1], snapshotId: PINNED.snapshot.id });
+  ok(flags.code === 0 && viaFlags.source === "hub" && viaFlags.decisionHash === canonicalHash(byNumber),
+    `--card N resolves through the hub and plans the stored cards (${flags.err.slice(0, 200)})`);
+  ok(viaStdin.decisionHash === viaFlags.decisionHash && viaMcpNumbers.decisionHash === viaFlags.decisionHash,
+    "--card, {cards:[N]} on stdin and relay_advise with numbers give the identical decision hash (D1)");
+  ok(hub.seen.advise.slice(sentBefore).every((r) => canonicalHash(r.cards) === canonicalHash(ready) && r.snapshotId === PINNED.snapshot.id),
+    "every surface sent the hub's own WorkCards, byte for byte, pinned to the given snapshot");
+  ok(hub.seen.capacity.slice(-3).every((id) => id === PINNED.snapshot.id), "the card lookup reads the pinned snapshot, not a fresh one");
+  const unpinned = JSON.parse((await cli("advise.mjs", ["--json", "--card", "1"], hub.base)).out);
+  ok(unpinned.source === "hub" && hub.seen.advise.at(-1).snapshotId === PINNED.snapshot.id,
+    "with no --snapshot the advice is pinned to the snapshot the cards were read from");
+  const sentNow = hub.seen.advise.length;
+  const notReady = await cli("advise.mjs", ["--json", "--card", "1", "--card", "4"], hub.base);
+  const nr = JSON.parse(notReady.out);
+  ok(notReady.code === 1 && nr.code === "card_not_ready" && nr.cards.join() === "4" && hub.seen.advise.length === sentNow,
+    "a card outside the ready queue is refused by number before anything is planned");
+  const nrMcp = await server.call("relay_advise", { cards: [4] });
+  ok(nrMcp.code === "card_not_ready" && hub.seen.advise.length === sentNow, "relay_advise refuses the same card the same way");
+  const nrText = await cli("advise.mjs", ["--card", "4"], hub.base);
+  ok(nrText.out.startsWith("ADVICE REFUSED: card_not_ready (HTTP 409) for #4"), "the human rendering names the card that is not ready");
+  const gone = JSON.parse((await cli("advise.mjs", ["--json", "--snapshot", "s-gone", "--card", "1"], hub.base)).out);
+  ok(gone.source === "refused" && gone.code === "snapshot_gone" && hub.seen.advise.length === sentNow, "a pinned snapshot the hub no longer has is refused as snapshot_gone");
 
   // ---- D13: one brief for every harness, no Claude-only step; connect writes it for Codex ----
   const brief = orchestratorBrief();

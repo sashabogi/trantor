@@ -241,16 +241,19 @@ export function advise(input, world = loadWorld()) {
   return recommendation;
 }
 
-// #14678: stdin carrying {cards|drafts}, or --snapshot/--policy, asks the hub's planner (POST /advise);
-// {task, packages} keeps the legacy advisor above, usable in shadow mode.
+// #14678: stdin carrying {cards|drafts}, or --card/--snapshot/--policy, asks the hub's planner (POST /advise);
+// {task, packages} keeps the legacy advisor above, usable in shadow mode. #14742: cards may be card
+// numbers (--card N, repeatable, or {cards:[N]}); the hub's own WorkCard for each is fetched first.
+export const cardFlags = (argv) => argv.flatMap((a, i) => (a === "--card" ? [Number(argv[i + 1])] : []));
 async function hubAdvice(input, argv) {
-  const { signedPost, sessionContext } = await import("../hooks/lib/api.mjs");
-  const { buildAdviceRequest, requestAdvice, renderAdvice } = await import("../lib/dispatcher/preflight.mjs");
+  const { signedGet, signedPost, sessionContext } = await import("../hooks/lib/api.mjs");
+  const { adviseCards, renderAdvice } = await import("../lib/dispatcher/preflight.mjs");
   const flag = (name) => { const i = argv.indexOf(name); return i > -1 ? argv[i + 1] : undefined; };
   const project = input.project || sessionContext().project;
-  const request = await buildAdviceRequest({ project, cards: input.cards || [], drafts: input.drafts || [],
-    snapshotId: flag("--snapshot") || input.snapshotId, policyVersion: flag("--policy") || input.policyVersion });
-  const result = await requestAdvice({ post: (path, body) => signedPost(path, body, { project, timeoutMs: 10000 }), busDir: busDir(), request });
+  const result = await adviseCards({ project, cards: [...(input.cards || []), ...cardFlags(argv)], drafts: input.drafts || [],
+    snapshotId: flag("--snapshot") || input.snapshotId, policyVersion: flag("--policy") || input.policyVersion,
+    get: (path) => signedGet(path, { project, timeoutMs: 5000 }),
+    post: (path, body) => signedPost(path, body, { project, timeoutMs: 10000 }), busDir: busDir() });
   console.log(argv.includes("--json") ? JSON.stringify(result, null, 2) : renderAdvice(result));
   return result.source === "refused" ? 1 : 0;
 }
@@ -263,7 +266,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!argv.includes("--demo")) {
     const stdin = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
     input = stdin ? JSON.parse(stdin) : { packages: [] };
-    if (input.cards || input.drafts || argv.includes("--snapshot") || argv.includes("--policy")) process.exit(await hubAdvice(input, argv));
+    if (input.cards || input.drafts || ["--card", "--snapshot", "--policy"].some((f) => argv.includes(f))) process.exit(await hubAdvice(input, argv));
   }
   if (argv.includes("--demo")) {
     input = { task: "neon asteroids game", packages: [
