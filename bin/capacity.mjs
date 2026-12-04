@@ -30,7 +30,8 @@ if (versionAt > -1 && args[versionAt + 1] === "1") {
   if (asJson) console.log(JSON.stringify(envelope, null, 2));
   else if (envelope.refused) console.log(`hub refused the planning view: ${envelope.code}`);
   else if (envelope.localOnly) console.log(`hub unreachable (${envelope.reason}) — LOCAL ONLY: ${envelope.envelope ? `cached planning view ${Math.round(envelope.sourceAgeMs / 1000)}s old` : "no cached planning view"}; no dispatch token.`);
-  else console.log(`planning snapshot ${envelope.snapshotId ?? "unversioned"} · policy ${envelope.policyVersion ?? "unknown"}${envelope.degraded?.length ? ` · degraded: ${envelope.degraded.join(", ")}` : ""}`);
+  else if (!envelope.versioned) console.log("this hub has no planning view yet (it answered with the display ledger); run trantor capacity for that view");
+  else console.log(`planning snapshot ${envelope.snapshotId} · policy ${envelope.policyVersion ?? "unknown"}${envelope.degraded?.length ? ` · degraded: ${envelope.degraded.join(", ")}` : ""}`);
   process.exit(envelope.refused ? 1 : 0);
 }
 
