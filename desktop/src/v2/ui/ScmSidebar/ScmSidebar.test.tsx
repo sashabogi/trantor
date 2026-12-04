@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReviewReader } from "./usePendingHunks";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ScmSidebar } from "./index";
 import { flatChanges, groupChanges } from "./ChangesSection";
@@ -83,7 +84,9 @@ beforeEach(() => {
   filesReply = null;
   panelReply = null;
   state = { kind: "ok", snap: SEAT_SNAP };
-  const mem = new Map<string, string>();
+  reviewReader = undefined;
+  // #14730: staging, commit and stash are Developer mode's sidebar; the per-mode tests set their own.
+  const mem = new Map<string, string>([["trantor.v2.mode", "developer"]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
@@ -120,12 +123,13 @@ afterEach(async () => {
 });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 20)); });
+let reviewReader: ReviewReader | undefined;
 const render = async (project = "trantor", scope: string | null = "glm-5", selectedPath: string | null = null) => {
   await act(async () => {
     root.render(<ScmSidebar project={project} scope={scope} scopeName={scope ?? "project checkout"} state={state} seats={SEATS}
       onPickScope={s => picked.push(s)} onMutated={() => { mutations += 1; }} selectedPath={selectedPath}
       onOpenFile={p => opened.file.push(p)} onOpenChange={p => opened.change.push(p)} onOpenCommit={(s, path) => opened.commit.push({ sha: s, path })}
-      onOpenConflict={p => conflicts.push(p)} />);
+      onOpenConflict={p => conflicts.push(p)} reviewReader={reviewReader} />);
   });
   await flush(); await flush();
 };
@@ -318,14 +322,14 @@ describe("the sidebar", () => {
     expect(calls.find(c => c.command === "git_commit")?.args).toEqual({ project: "trantor", agent: "glm-5", message: "#14044 land it" });
   });
 
-  it("on the main checkout the refusal travels with the discard and the commit button never names the branch", async () => {
+  it("on the main checkout Developer mode offers discard and the commit button never names the branch", async () => {
     state = { kind: "ok", snap: CHECKOUT_SNAP };
     await render("trantor", null);
     const commit = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Commit 1 file"));
     expect(commit).toBeDefined();
     expect(commit?.textContent).not.toContain("main");
     expect(host.querySelector("[data-main-checkout]")).toBeNull();
-    expect(byLabel("Discard bin/a.mjs")?.title).toContain("orchestrator");
+    expect(byLabel("Discard bin/a.mjs")?.disabled).toBe(false);
   });
 
   it("collapses one group, remembers it across a remount, and reopens", async () => {
@@ -837,5 +841,72 @@ describe("Landed (#14697, #14721)", () => {
     expect(second.querySelector('[role="treeitem"][data-path="src"] [data-folder-dot]')?.getAttribute("data-folder-dot")).toBe("bad");
     await act(async () => { root2.unmount(); });
     second.remove();
+  });
+});
+
+// #14730, docs/CONTRACT-git-control.md "Sidebar per mode".
+describe("the sidebar per mode (#14730)", () => {
+  const commitBox = () => host.querySelector("#v2-commit-msg");
+  const pendingReader = (counts: Record<string, number>): ReviewReader => ({
+    // SAFETY: the sidebar reads only pendingCount from a review; the rest of SeatReview is unused here.
+    review: async (_project, seat) => ({ pendingCount: counts[seat] ?? 0 }) as Awaited<ReturnType<ReviewReader["review"]>>,
+  });
+
+  it("Orchestrator is an activity view: changes open their diffs, but nothing stages, discards, commits or stashes", async () => {
+    localStorage.setItem("trantor.v2.mode", "orchestrator");
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    expect(host.querySelector('[data-change="bin/a.mjs"]')).not.toBeNull();
+    expect(commitBox()).toBeNull();
+    expect(byLabel("Discard bin/a.mjs")).toBeNull();
+    expect(byLabel("Stage bin/a.mjs")).toBeNull();
+    expect(host.querySelector("[data-stage]")).toBeNull();
+    expect(host.querySelector('[data-section="stashes"]')).toBeNull();
+    await click(host.querySelector('button[title="Show the diff for bin/a.mjs"]'));
+    expect(opened.change).toEqual(["bin/a.mjs"]);
+  });
+
+  it("Mixed puts the seats with pending hunks first, most pending first, and a row opens that seat", async () => {
+    localStorage.setItem("trantor.v2.mode", "mixed");
+    reviewReader = pendingReader(Object.fromEntries(SEATS.filter(s => s.hasWorktree).map((s, i) => [s.seat, i + 1])));
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    await flush();
+    const rows = [...host.querySelectorAll("[data-review-row]")].map(el => el.getAttribute("data-review-row"));
+    const expected = SEATS.filter(s => s.hasWorktree).map(s => s.seat).reverse();
+    expect(rows).toEqual(expected);
+    const firstSection = host.querySelector("[data-section]")?.getAttribute("data-section");
+    expect(firstSection).toBe("review");
+    expect(commitBox()).toBeNull();
+    await click(host.querySelector(`[data-review-row="${expected[0]}"]`));
+    expect(picked).toEqual([expected[0]]);
+  });
+
+  it("Mixed shows no review group when nothing is pending, and Developer never reads reviews", async () => {
+    localStorage.setItem("trantor.v2.mode", "mixed");
+    reviewReader = pendingReader({});
+    await render("trantor", null);
+    expect(host.querySelector('[data-section="review"]')).toBeNull();
+    localStorage.setItem("trantor.v2.mode", "developer");
+    let reads = 0;
+    reviewReader = { review: async () => { reads += 1; return null; } };
+    await render("trantor", null);
+    expect(reads).toBe(0);
+    expect(commitBox()).not.toBeNull();
+  });
+
+  it("the git bar (pull, push, branches) is Developer's alone, and only on the operator's checkout", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    expect(host.querySelector("[data-git-bar]")).not.toBeNull();
+    state = { kind: "ok", snap: SEAT_SNAP };
+    await render("trantor", "glm-5");
+    expect(host.querySelector("[data-git-bar]")).toBeNull();
+    for (const mode of ["orchestrator", "mixed"]) {
+      localStorage.setItem("trantor.v2.mode", mode);
+      state = { kind: "ok", snap: CHECKOUT_SNAP };
+      await render("trantor", null);
+      expect(host.querySelector("[data-git-bar]")).toBeNull();
+    }
   });
 });

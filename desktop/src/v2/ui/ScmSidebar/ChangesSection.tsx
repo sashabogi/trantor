@@ -58,17 +58,20 @@ type RowProps = {
   change: FlatChange; snap: ScopeSnapshot; selected: boolean; unstage: boolean;
   onOpen: (path: string) => void; onStage: (path: string, unstage: boolean) => void; onConflict: (path: string) => void;
   onDiscard: (path: string) => void; discardReason: string | null;
+  /** #14730: Orchestrator and Mixed list changes without stage or discard */
+  readOnly: boolean;
 };
 
-function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflict, onDiscard, discardReason }: RowProps) {
+function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflict, onDiscard, discardReason, readOnly }: RowProps) {
   const n = lineCountFor(snap.counts, change.path);
   const verb = unstage ? "Unstage" : "Stage";
   const cut = change.path.lastIndexOf("/");
   // #14633: an untracked row's stage action is a labeled, always-visible chip — a hover-only + is
   // not findable, and a person new to the app has no way to learn what staging is.
-  const untracked = !unstage && change.letter === "U";
+  const untracked = !readOnly && !unstage && change.letter === "U";
   // #14268: Enter opens the diff, Space stages or unstages, Delete discards, like an IDE's changes list.
   const keys = (e: { key: string; preventDefault: () => void }) => {
+    if (readOnly) return;
     if (e.key === " " && !change.conflict) { e.preventDefault(); onStage(change.path, unstage); }
     if (e.key === "Delete" && !discardReason) { e.preventDefault(); onDiscard(change.path); }
   };
@@ -77,7 +80,7 @@ function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflic
       main={{ onClick: () => onOpen(change.path), title: `Show the diff for ${change.path}`, onKeyDown: keys }}
       name={cut < 0 ? change.path : change.path.slice(cut + 1)} meta={cut > 0 ? change.path.slice(0, cut) : undefined}
       trailing={n ? <Counts plus={n.plus} minus={n.minus} /> : undefined}
-      actions={<>
+      actions={readOnly ? undefined : <>
         <IconButton label={`Discard ${change.path}`} title={discardReason ?? "Copy to Trash, then discard"} size={20} disabled={!!discardReason}
           onClick={() => onDiscard(change.path)}>
           <Undo2 size={12} aria-hidden />
@@ -112,9 +115,11 @@ export type ChangesSectionProps = {
   onOpen: (path: string) => void;
   onMutated: () => void;
   onOpenConflict?: (path: string) => void;
+  /** #14730: the mode offers no staging; the rows still open their diffs */
+  readOnly?: boolean;
 };
 
-export function ChangesSection({ project, snap, selected, onOpen, onMutated, onOpenConflict }: ChangesSectionProps) {
+export function ChangesSection({ project, snap, selected, onOpen, onMutated, onOpenConflict, readOnly = false }: ChangesSectionProps) {
   const [error, setError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const mode = useShellMode();
@@ -136,7 +141,7 @@ export function ChangesSection({ project, snap, selected, onOpen, onMutated, onO
     <div key={`${unstage ? "s" : "u"}-${r.path}`}>
       <ChangeRow change={r} snap={snap} selected={selected === r.path} unstage={unstage}
         onOpen={onOpen} onStage={(path, un) => stage([path], un)} onConflict={p => onOpenConflict?.(p)}
-        onDiscard={path => discard.setTarget({ path })} discardReason={refusal ?? (r.conflict ? "Resolve this conflict before discarding" : null)} />
+        onDiscard={path => discard.setTarget({ path })} discardReason={refusal ?? (r.conflict ? "Resolve this conflict before discarding" : null)} readOnly={readOnly} />
       {confirmation(r.path)}
     </div>
   ));
@@ -154,17 +159,17 @@ export function ChangesSection({ project, snap, selected, onOpen, onMutated, onO
   );
   return (
     <div className="flex flex-col">
-      <CommitBox project={project} snap={snap} staged={staged} onDone={onMutated} onError={setError} />
+      {!readOnly && <CommitBox project={project} snap={snap} staged={staged} onDone={onMutated} onError={setError} />}
       {(error ?? discard.error) && <div role="alert" className="px-3 py-1.5 text-v2-body text-[var(--v2-bad)]">{error ?? discard.error}</div>}
       {staged > 0 && (
         <CollapsibleSection section="staged" title="Staged" count={staged}
-          actions={[{ label: "Unstage all", title: "Unstage every staged file", onClick: () => stage(groups.staged.map(r => r.path), true) }]}>
+          actions={readOnly ? undefined : [{ label: "Unstage all", title: "Unstage every staged file", onClick: () => stage(groups.staged.map(r => r.path), true) }]}>
           {rowsOf(groups.staged, true)}
         </CollapsibleSection>
       )}
       {groups.changes.length > 0 && (
-        <CollapsibleSection section="changes" title="Changes" count={groups.changes.length} menu={discardMenu}
-          actions={[{ label: "Stage all", title: "Stage every non-conflicted change in one batch",
+        <CollapsibleSection section="changes" title="Changes" count={groups.changes.length} menu={readOnly ? undefined : discardMenu}
+          actions={readOnly ? undefined : [{ label: "Stage all", title: "Stage every non-conflicted change in one batch",
             disabledReason: stageAll.length === 0 ? "Nothing left to stage (conflicted files stay out)" : null, onClick: () => stage(stageAll, false) }]}>
           {confirmation(null)}
           {rowsOf(groups.changes, false)}

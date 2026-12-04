@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegistry, parseRegistry, validateRegistry, registryHash, attachProbes, acceptanceGate } from "../../lib/canary/registry.mjs";
-import { PROBES } from "../../lib/canary/probes.mjs";
+import { PROBES, runbookReferences } from "../../lib/canary/probes.mjs";
 import { runCanary, advanceEpisodes, markDelivered, episodeMessage, canaryPlist, canaryDoctorRows, tally, CANARY_LABEL, probeReport, validateProbeReport, openRegressions, regressionBrief } from "../../lib/canary/canary.mjs";
 import { plistPinnedPaths, launcherPathFindings } from "../../lib/launch-node.mjs";
 
@@ -43,7 +43,7 @@ const healthy = { ok: true, messages: 10, persist: { ok: true }, duty: { online:
 
 console.log("\n# registry and probes stay in step");
 const rows = loadRegistry();
-ok("docs/FEATURES.md lists the 9 starting features", rows.length === 9, `got ${rows.length}`);
+ok("docs/FEATURES.md lists the 9 starting features plus the 2 dispatcher rows", rows.length === 11, `got ${rows.length}`);
 ok("every registry row has a probe", rows.every((r) => PROBES[r.id]), rows.filter((r) => !PROBES[r.id]).map((r) => r.id).join(","));
 ok("every probe has a registry row", Object.keys(PROBES).every((id) => rows.some((r) => r.id === id)));
 ok("each row carries a feature name and what it reads", rows.every((r) => r.feature && r.reads));
@@ -471,6 +471,56 @@ process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0
   const bad = await runInstall();
   ok("a refused bootstrap exits 1 naming the job as NOT loaded", bad.code === 1 && /NOT loaded/.test(bad.stderr), `${bad.code} ${bad.stderr}`);
   ok("the refused bootstrap was retried before failing", readFileSync(log, "utf8").length - fresh > 0 && calls().filter((c) => c[0] === "bootstrap").length >= 3);
+}
+
+// #14682 (B13): the dispatcher runbook names only what the tree serves, and the planner's view fails closed.
+console.log("\n# dispatcher runbook and fail-closed probes (B13)");
+{
+  const RB = [
+    "Run `trantor capacity --version 1`, then `trantor dispatch preflight`.",
+    "Roll back with `POST /dispatcher/policy/rollback`; read `GET /dispatcher/rollout?project=<p>`.",
+    "Every `/dispatcher/rollout*` route is owner-only. Migrate with `node bin/migrate-dispatcher.mjs --help`.",
+    "Top-ups live at `/dispatch/<attemptId>/top-up`, which carries a placeholder and is not checked.",
+  ].join("\n");
+  const refs = runbookReferences(RB);
+  ok("the runbook parser finds trantor subcommands", refs.commands.sort().join() === "capacity,dispatch", refs.commands.join());
+  ok("the runbook parser finds dispatcher routes, wildcard stripped, placeholders skipped", refs.routes.sort().join() === "/dispatcher/policy/rollback,/dispatcher/rollout", refs.routes.join());
+  ok("the runbook parser finds bin scripts", refs.scripts.join() === "bin/migrate-dispatcher.mjs");
+  const tree = (over = {}) => ({
+    "/r/docs/RUNBOOK-dispatcher.md": RB,
+    "/r/bin/cli.mjs": 'case "capacity": run(); break;\ncase "dispatch": run(); break;',
+    "/r/hub/routes/dispatcher-operations.mjs": "const r = { '/dispatcher/policy/rollback': 1 };\nif (P === '/dispatcher/rollout') {}",
+    "/r/hub/routes/dispatcher.mjs": "",
+    "/r/bin/migrate-dispatcher.mjs": "",
+    ...over,
+  });
+  const rb = async (files) => PROBES["dispatcher-runbook"]({ ...fakeCtx({ files }), root: "/r" });
+  ok("a runbook whose commands, routes and scripts all exist passes", (await rb(tree())).status === "pass");
+  const noRoute = await rb(tree({ "/r/hub/routes/dispatcher-operations.mjs": "if (P === '/dispatcher/rollout') {}" }));
+  ok("a runbook naming a route the hub does not serve fails and names it", noRoute.status === "fail" && /route \/dispatcher\/policy\/rollback/.test(noRoute.detail), noRoute.detail);
+  const noCmd = await rb(tree({ "/r/bin/cli.mjs": 'case "capacity": run(); break;' }));
+  ok("a runbook naming a dropped subcommand fails and names it", noCmd.status === "fail" && /trantor dispatch/.test(noCmd.detail), noCmd.detail);
+  const files = tree(); delete files["/r/bin/migrate-dispatcher.mjs"];
+  ok("a runbook naming a missing bin script fails", (await rb(files)).status === "fail");
+  ok("no runbook on this machine (npm install) is a skip", (await PROBES["dispatcher-runbook"]({ ...fakeCtx(), root: "/r" })).status === "skip");
+
+  const cap = (answer) => PROBES["dispatcher-fail-closed"]({ ...fakeCtx({ exec: answer }), root: "/r", node: "node" });
+  const says = (json) => () => JSON.stringify(json);
+  let argv = null;
+  const planned = await cap((cmd, args) => { argv = [cmd, ...args]; return JSON.stringify({ localOnly: false, versioned: true, snapshotId: "s-abcdef0123456789", policyVersion: "v7" }); });
+  ok("a planning view with snapshot and policy passes", planned.status === "pass" && /v7/.test(planned.detail), planned.detail);
+  ok("the probe runs this tree's capacity CLI with --version 1 --json", argv?.join(" ") === "node /r/bin/capacity.mjs --version 1 --json", argv?.join(" "));
+  ok("a planning view with no policy version fails", (await cap(says({ localOnly: false, versioned: true, snapshotId: "s-1" }))).status === "fail");
+  const local = await cap(says({ localOnly: true, reason: "policy_missing", dispatchToken: null }));
+  ok("local-only with a named cause and no token passes as failing closed", local.status === "pass" && /policy_missing/.test(local.detail), local.detail);
+  ok("local-only with no cause fails", (await cap(says({ localOnly: true, dispatchToken: null }))).status === "fail");
+  ok("local-only that still carries a dispatch token fails", (await cap(says({ localOnly: true, reason: "unreachable", dispatchToken: "tok" }))).status === "fail");
+  ok("a reachable hub with no planning view passes as unversioned", (await cap(says({ versioned: false, localOnly: false, code: "dispatch_unavailable" }))).status === "pass");
+  const refusedExit = () => { const e = new Error("exit 1"); e.stdout = JSON.stringify({ refused: true, status: 403, code: "permission_denied", localOnly: true }); throw e; };
+  const refused = await cap(refusedExit);
+  ok("a refusal (exit 1, JSON on stdout) passes and names the code", refused.status === "pass" && /permission_denied/.test(refused.detail), refused.detail);
+  ok("a CLI that cannot run fails", (await cap(() => { throw new Error("ENOENT"); })).status === "fail");
+  ok("output that is not JSON fails", (await cap(() => "hub unreachable")).status === "fail");
 }
 
 rmSync(TMP, { recursive: true, force: true });
