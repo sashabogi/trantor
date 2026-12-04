@@ -1,13 +1,18 @@
 // @vitest-environment happy-dom
 // #14047 drill: Branches and seats lists the main checkout and every seat with branch and unlanded
 // count, marks the scope on screen, disables worktree-less seats with the reason in the title, and
-// a row click re-scopes the sidebar. Fakes: the Tauri IPC and a per-test localStorage.
+// a row click re-scopes the sidebar. Fakes: Tauri IPC, an injected hub client and per-test localStorage.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { BranchesSection } from "./BranchesSection";
 import type { SeatInfo } from "../../screens/Code/model";
+import type { WorktreeStatus } from "../../../shared/api/client";
+import type { WorktreeStatusClient } from "./useWorktreeStatuses";
+
+const stream = { listeners: new Set<(status: WorktreeStatus) => void>() };
+const hiddenProperty = Object.getOwnPropertyDescriptor(document, "hidden");
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,16 +24,38 @@ const SEATS: SeatInfo[] = [
   { seat: "glm-5", presence: "working", branch: "seat/glm-5", ahead: 2, machine: null, hasWorktree: true },
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "netcup", hasWorktree: false },
 ];
+const REMOTE: WorktreeStatus = {
+  seat: "kimi-9", project: "trantor", machine: "netcup", branch: "seat/kimi-9", head: "a".repeat(40), ahead: 1,
+  fileCount: 2, files: [
+    { path: "docs/live.md", status: "??", added: 12, removed: 0 },
+    { path: "desktop/src/live.ts", status: " M", added: 3, removed: 1 },
+  ], observedAt: 100, sequence: 1,
+};
 
 type IpcArgs = { scope?: string; agent?: string; limit?: number };
 let calls: IpcArgs[];
 let picked: (string | null)[];
 let scope: string | null;
+let statuses: WorktreeStatus[];
+let statusReads: number;
+let focused: boolean;
+let hidden: boolean;
+let client: WorktreeStatusClient;
 
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
-  calls = []; picked = []; scope = "glm-5";
+  calls = []; picked = []; scope = "glm-5"; statuses = []; statusReads = 0; focused = true; hidden = false;
+  stream.listeners.clear();
+  client = {
+    worktreeStatuses: async () => { statusReads += 1; return statuses; },
+    streamWorktreeStatuses: (_project, listener) => {
+      stream.listeners.add(listener);
+      return () => stream.listeners.delete(listener);
+    },
+  };
+  vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -47,18 +74,23 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => { root.unmount(); });
-  host.remove(); clearMocks(); vi.unstubAllGlobals();
+  if (hiddenProperty) Object.defineProperty(document, "hidden", hiddenProperty);
+  else Reflect.deleteProperty(document, "hidden");
+  host.remove(); clearMocks(); stream.listeners.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 20)); });
 const render = async () => {
   await act(async () => {
-    root.render(<BranchesSection project="trantor" scope={scope} seats={SEATS} onPickScope={s => picked.push(s)} />);
+    root.render(<BranchesSection project="trantor" scope={scope} seats={SEATS} onPickScope={s => picked.push(s)} client={client} />);
   });
   await flush();
 };
 const click = (el: Element | null) => act(async () => { if (el instanceof HTMLElement) el.click(); });
 const row = (name: string) => host.querySelector<HTMLButtonElement>(`button[data-scope-row="${name}"]`);
+const emitStatus = (status: WorktreeStatus) => act(async () => {
+  for (const listener of stream.listeners) listener(status);
+});
 
 describe("Branches and seats", () => {
   it("reads the main checkout's branch through the git bridge and labels the row", async () => {
@@ -99,9 +131,69 @@ describe("Branches and seats", () => {
     expect(picked).toEqual([]);
   });
 
+  it("a remote snapshot enables the row and opens its read-only changed files without changing scope", async () => {
+    statuses = [REMOTE];
+    await render();
+    const kimi = row("kimi-9");
+    expect(kimi?.disabled).toBe(false);
+    expect(kimi?.textContent).toContain("seat/kimi-9");
+    expect(kimi?.textContent).toContain("↑1");
+    expect(kimi?.textContent).toContain("2 files");
+    await click(kimi);
+    expect(kimi?.getAttribute("aria-expanded")).toBe("true");
+    const files = host.querySelector('[data-remote-files="kimi-9"]');
+    expect(files?.textContent).toContain("netcup · read only");
+    expect(files?.textContent).toContain("docs/live.md");
+    expect(files?.textContent).toContain("desktop/src/live.ts");
+    expect(files?.textContent).toContain("+12");
+    expect(files?.textContent).toContain("−1");
+    expect(files?.textContent).toContain(" M");
+    expect(picked).toEqual([]);
+  });
+
+  it("a stream event updates branch, ahead and changed-file count in place", async () => {
+    statuses = [{ ...REMOTE, branch: "seat/old", ahead: 0, fileCount: 0, files: [], observedAt: 99 }];
+    await render();
+    expect(row("kimi-9")?.textContent).toContain("seat/old");
+    expect(row("kimi-9")?.textContent).toContain("0 files");
+    await emitStatus(REMOTE);
+    expect(row("kimi-9")?.textContent).toContain("seat/kimi-9");
+    expect(row("kimi-9")?.textContent).toContain("↑1");
+    expect(row("kimi-9")?.textContent).toContain("2 files");
+  });
+
+  it("a local seat shows its live count and still opens the full worktree scope", async () => {
+    statuses = [{ ...REMOTE, seat: "glm-5", machine: "mac", branch: "seat/glm-live", ahead: 4, fileCount: 3, files: [] }];
+    await render();
+    expect(row("glm-5")?.textContent).toContain("seat/glm-live");
+    expect(row("glm-5")?.textContent).toContain("↑4");
+    expect(row("glm-5")?.textContent).toContain("3 files");
+    await click(row("glm-5"));
+    expect(picked).toEqual(["glm-5"]);
+  });
+
+  it("closes the stream while unfocused or hidden and catches up once on return", async () => {
+    await render();
+    expect(statusReads).toBe(1);
+    expect(stream.listeners.size).toBe(1);
+    await act(async () => { focused = false; window.dispatchEvent(new Event("blur")); });
+    expect(stream.listeners.size).toBe(0);
+    statuses = [REMOTE];
+    await flush();
+    expect(statusReads).toBe(1);
+    await act(async () => { focused = true; hidden = true; window.dispatchEvent(new Event("focus")); });
+    expect(stream.listeners.size).toBe(0);
+    expect(statusReads).toBe(1);
+    await act(async () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(statusReads).toBe(2);
+    expect(stream.listeners.size).toBe(1);
+    expect(row("kimi-9")?.textContent).toContain("2 files");
+  });
+
   it("no seats says so instead of stub rows", async () => {
     await act(async () => {
-      root.render(<BranchesSection project="trantor" scope={null} seats={[]} onPickScope={s => picked.push(s)} />);
+      root.render(<BranchesSection project="trantor" scope={null} seats={[]} onPickScope={s => picked.push(s)} client={client} />);
     });
     await flush();
     expect(host.textContent).toContain("No seat sessions for this project.");
