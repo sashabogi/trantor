@@ -21,7 +21,7 @@ type PrSectionProps = {
   onMutated: () => void;
 };
 
-const STATE_LABEL: Record<string, string> = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" };
+const STATE_LABEL = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" } satisfies Record<string, string>;
 
 function CheckRow({ project, scope, check }: { project: string; scope: string | null; check: PrCheck }) {
   const [log, setLog] = useState<CheckLog | null>(null);
@@ -47,7 +47,7 @@ function CheckRow({ project, scope, check }: { project: string; scope: string | 
       <span className="v2-mono min-w-0 flex-1 truncate text-v2-small text-[var(--v2-text-2)]" title={check.name}>{check.name}</span>
       {failed
         ? <Button variant="quiet" className="!px-1.5 !py-0.5" disabledReason={reason} onClick={open}>Log</Button>
-        : check.url && <Button variant="quiet" className="!px-1.5 !py-0.5" title="Open this check on GitHub" onClick={() => { void openUrl(check.url as string); }}>Open</Button>}
+        : check.url && <Button variant="quiet" className="!px-1.5 !py-0.5" title="Open this check on GitHub" onClick={() => { if (check.url) void openUrl(check.url); }}>Open</Button>}
       {busy && <span className="text-v2-small text-[var(--v2-muted)]">reading…</span>}
       {error && <span role="alert" className="text-v2-small text-[var(--v2-bad)]" title={error}>log failed</span>}
       {log && <CheckLogDialog check={check} log={log} onClose={() => setLog(null)} />}
@@ -66,7 +66,7 @@ function CheckLogDialog({ check, log, onClose }: { check: PrCheck; log: CheckLog
         </h2>
         <pre data-check-log className="v2-mono m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-3 text-v2-small text-[var(--v2-text-2)]">{log.log || "gh reported no log text for this run"}</pre>
         <div className="flex justify-end gap-2">
-          {check.url && <Button onClick={() => { void openUrl(check.url as string); }}>Open on GitHub</Button>}
+          {check.url && <Button onClick={() => { if (check.url) void openUrl(check.url); }}>Open on GitHub</Button>}
           <Button variant="primary" onClick={onClose}>Close</Button>
         </div>
       </div>
