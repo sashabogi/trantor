@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { openInBrowserTab } from "../../shell/openInBrowserTab";
-import { previewStore, type SeatPreview } from "./previewStore";
+import { previewChipLabel, previewStore, type SeatPreview } from "./previewStore";
 
 export function PreviewChip({ project, preview, open = openInBrowserTab }: { project: string; preview: SeatPreview; open?: typeof openInBrowserTab }) {
   const [error, setError] = useState(false);
@@ -11,5 +11,5 @@ export function PreviewChip({ project, preview, open = openInBrowserTab }: { pro
       setBusy(true);
       void open(project, preview.url).then(() => previewStore.opened(project, preview.seat, preview.url))
         .catch(() => setError(true)).finally(() => setBusy(false));
-    }}>{error ? "Retry opening preview" : "Open in Browser tab"}</button>;
+    }}>{error ? "Retry opening preview" : previewChipLabel(preview)}</button>;
 }
