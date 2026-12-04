@@ -15,6 +15,7 @@ import { persistOpenOrder, readOpen } from "../../shell/openProjects";
 import { formatPpm, localScheduleClient, usePrioritySchedule, weightTitle, type PriorityRow, type ScheduleClient } from "../../dispatcher/priority";
 import { CapacityPanel, type CapacitySnapshot } from "../../dispatcher/CapacityPanel";
 import { DecisionPanel, type Decision } from "../../dispatcher/DecisionPanel";
+import { alertRows, PACING_ROUTE, useAlertLedger } from "../../dispatcher/alerts";
 import { DispatchControls, type BudgetAsk, type ControlClient, type KillState } from "../../dispatcher/DispatchControls";
 
 const SHOW_ALL_KEY = "trantor.v2.dashboard.projects.show-all";
@@ -41,6 +42,19 @@ function useMinuteClock(): number {
     return () => clearInterval(id);
   }, []);
   return now;
+}
+
+/** #14680: pacing and limit episodes, each with how long it has held; the notifier fills the ledger. */
+function PacingAlerts({ nowMs }: { nowMs: number }) {
+  const rows = alertRows(useAlertLedger(), nowMs);
+  const tone = { bad: "text-[var(--v2-bad)]", warn: "text-[var(--v2-warn)]", muted: "text-[var(--v2-muted)]" };
+  return (
+    <section aria-label="Pacing alerts" className="flex flex-col gap-0.5 px-2 py-1.5 text-v2-small">
+      {rows.length === 0
+        ? <p className="m-0 text-[var(--v2-muted)]" title={`Fed by ${PACING_ROUTE}`}>No pacing or limit alerts.</p>
+        : rows.map(r => <div key={r.key} className={`truncate ${tone[r.tone]}`}>{r.text}</div>)}
+    </section>
+  );
 }
 
 /** datetime-local wants local wall time without a zone. */
@@ -205,6 +219,7 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
       <details className="mt-2">
         <summary className="cursor-pointer px-2 pb-1 pt-2 text-v2-micro font-semibold uppercase tracking-[0.12em] text-[var(--v2-muted)]">Dispatcher</summary>
         <DispatchControls project="" kill={dispatch.kill} asks={dispatch.asks} nowMs={nowMs} client={dispatch.control} />
+        <PacingAlerts nowMs={nowMs} />
         <CapacityPanel snapshot={dispatch.snapshot} nowMs={nowMs} />
         <DecisionPanel decision={dispatch.decision} />
       </details>

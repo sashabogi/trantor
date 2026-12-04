@@ -4,12 +4,20 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { HubClient } from "../../shared/api/client";
-import { notifyIfWorthIt } from "../../shared/notify";
+import { notifyIfWorthIt, notifyOnce } from "../../shared/notify";
+import { markDelivered, readLedger, reconcile, saveLedger, type Declared, type PacingSource } from "../dispatcher/alerts";
 
 const OFFLINE_AFTER_MS = 5 * 60 * 1000;
 const PEERS_EVERY_MS = 60_000;
+/** The hub's forecast advances one sample a minute; reading faster only re-reads the same state. */
+export const PACING_EVERY_MS = 60_000;
 
-export function useNotifications(client: Pick<HubClient, "peers" | "streamEvents">, me: string): void {
+const NOTHING_DECLARED = (): Declared => ({ fleetKilled: false });
+
+export function useNotifications(
+  client: Pick<HubClient, "peers" | "streamEvents">, me: string,
+  pacing?: PacingSource, declared: () => Declared = NOTHING_DECLARED,
+): void {
   // When each session was last seen: a message to one that has gone quiet becomes the human's notification.
   const lastSeen = useRef(new Map<string, number>());
   useEffect(() => {
@@ -31,4 +39,34 @@ export function useNotifications(client: Pick<HubClient, "peers" | "streamEvents
     const off = client.streamEvents(ev => { void notifyIfWorthIt(ev, me, isOffline); });
     return () => { alive = false; clearInterval(timer); off(); };
   }, [client, me]);
+  usePacingAlerts(pacing, declared);
+}
+
+/**
+ * #14680: reads the hub's pacing state each minute and offers one notification per episode
+ * that opened. No source (the route has not shipped) means no polling at all.
+ */
+function usePacingAlerts(source: PacingSource | undefined, declared: () => Declared): void {
+  const declaredRef = useRef(declared);
+  declaredRef.current = declared;
+  useEffect(() => {
+    if (!source) return;
+    let alive = true;
+    const pull = async () => {
+      let report;
+      try { report = await source.read(); } catch { return; }
+      if (!alive) return;
+      const { ledger, notices } = reconcile(readLedger(), report, declaredRef.current(), Date.now());
+      saveLedger(ledger);
+      for (const n of notices) {
+        // Marked before the send resolves so an overlapping read cannot offer it twice.
+        saveLedger(markDelivered(readLedger(), n.key, false));
+        const ok = await notifyOnce({ title: n.title, body: n.body });
+        saveLedger(markDelivered(readLedger(), n.key, ok));
+      }
+    };
+    void pull();
+    const timer = setInterval(() => void pull(), PACING_EVERY_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [source]);
 }
