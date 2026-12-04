@@ -16,6 +16,7 @@ import { canonicalHash, projectSnapshot } from '../../lib/dispatcher/snapshot.mj
 import { fixture } from './b5-fixture.mjs';
 import { generate, signRequest } from '../../lib/identity.mjs';
 import { routeDispatcher } from '../../hub/routes/dispatcher.mjs';
+import { FIRST_WAVE_DRILLS, rolloutPolicyHash } from '../../lib/dispatcher/rollout.mjs';
 
 async function integrationDatabase(t, clock = Date.now) {
   const connection = await postgresConnection();
@@ -269,15 +270,35 @@ pgTest('real signed PG hub serves scoped capacity and rejects unrelated mutation
 
 pgTest('registered PG authority composes a snapshot and admits exactly once with bounded holds', async t => {
   const upstream = await fixture(t);
+  const { hash: _policyHash, ...rawPolicy } = upstream.policy;
+  upstream.policy = createPolicy({ ...rawPolicy, modeByProject: { p: 'admit' } });
   const f = await integrationDatabase(t, upstream.clock);
   const service = createDispatcherOperations({ durableStore: f.durableStore, orgId: 'local', clock: upstream.clock,
     adapters: new Map([['host', {}]]) });
   const register = (kind, id, record, source) => service.registerEvidence('local', { kind, id, record, source,
     expectedRevision: 0, observedAtMs: upstream.clock(), expiresAtMs: upstream.clock() + 60000,
     sourceRef: `fixture:${kind}:${id}` }, { pubkey: 'owner' });
-  const drillIds = Array.from({ length: 25 }, (_, i) => `D${i + 1}`).filter(id => id !== 'D12');
-  await register('promotion', 'approval', { policyHash: upstream.policy.hash, result: 'pass', approvalId: 'approval',
-    drills: drillIds.map(id => ({ id, result: 'pass', evidenceRef: `fixture:${id}` })) }, 'owner');
+  const day = 86400_000;
+  const startedAtMs = upstream.clock() - 7 * day;
+  for (let tick = 0; tick < 5; tick++) {
+    await service.store.audit(f.pool, 'local', { action: 'rollout-shadow', id: `fixture-tick-${tick}`,
+      project: 'p', atMs: startedAtMs + tick * day, policyFingerprint: rolloutPolicyHash(upstream.policy),
+      comparisons: Array.from({ length: 4 }, (_, i) => ({ project: 'p', card: tick * 4 + i + 1, category: 'agreement' })) });
+  }
+  const owner = { pubkey: 'owner' };
+  const baseline = await service.freezeBaseline('local', { project: 'p', fromMs: startedAtMs, throughMs: upstream.clock() }, owner);
+  const cohort = await service.freezeRollout('local', { project: 'p' }, owner);
+  const testedSha = 'a'.repeat(40);
+  const drills = [];
+  for (const id of FIRST_WAVE_DRILLS) {
+    const receipt = await service.recordDrill('local', { drill: id, result: 'pass', testedSha,
+      evidenceRef: `fixture:${id}`, reason: 'route fixture' }, owner);
+    drills.push({ id, result: 'pass', evidenceRef: receipt.evidenceRef });
+  }
+  await register('promotion', 'approval', { policyHash: upstream.policy.hash, result: 'pass', approvalId: 'approval', drills,
+    rollout: { cohortId: cohort.id, baselineId: baseline.id, testedSha, checks: {
+      crewMatrix: 'fixture:matrix', healthyCanaries: 'fixture:canaries', accountMappings: 'fixture:accounts',
+      spendReconciliation: 'fixture:spend' } } }, 'owner');
   await service.activatePolicy('local', { expectedVersion: null, policy: upstream.policy, reason: 'fixture promotion', approvalId: 'approval' }, { pubkey: 'owner' });
   for (const account of upstream.snapshot.accounts) await register('account', account.id, account, 'balances');
   for (const machine of upstream.snapshot.machines) await register('machine', machine.id, machine, 'machine-beat');

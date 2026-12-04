@@ -8,7 +8,8 @@ import { resolveAutonomy } from "../lib/autonomy.mjs";
 import { seatWorktrees, commitSeatWork, seatAhead, mergeSeat, verify, git } from "../lib/integrate.mjs";
 import { recordHarvest } from "../lib/harvest.mjs";
 import { ownerIdentity } from "../lib/enroll.mjs";
-import { checkSeatReview } from "../lib/review-gate.mjs";
+import { readGitPolicy, cacheGitPolicy, checkoutRole, installGitGuard, landingVerdict } from "../lib/git-guard.mjs";
+import { checkSeatReview, publishSeatReview } from "../lib/review-gate.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", G = "\x1b[32m", Y = "\x1b[33m", RED = "\x1b[31m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -16,6 +17,18 @@ const dry = args.includes("--dry-run");
 const repo = process.cwd();
 const project = resolveProject(repo);
 const a = resolveAutonomy(project);
+const hub = resolveHub(project);
+const identity = ownerIdentity();
+const role = checkoutRole(repo);
+const policy = await readGitPolicy({ hub, identity, project });
+if (role === "operator") {
+  if (!dry) { installGitGuard(repo, project); cacheGitPolicy(repo, project, policy); }
+  for (const action of ["land", "integrate"]) {
+    if (policy.effective[action] !== "click") continue;
+    console.error(landingVerdict(policy, { action }).reason);
+    process.exit(1);
+  }
+}
 
 console.log(`${B}integrate${R} · ${project}   ${D}commit=${a.commit ? "on" : "off"} push=${a.push ? "on" : "off"} deploy=${a.deploy ? "on" : "off"}${R}`);
 
@@ -42,24 +55,34 @@ for (const w of seats) {
   console.log(`  ${G}${w.agent}: committed ${r.sha}${R}`);
 }
 
-// 2. Merge what each seat is ahead by. A conflict stops the pass: two seats on the same lines is
-//    the collision the overseer exists to surface, not something to resolve silently. A seat under
-//    per-hunk review merges only when every hunk is approved at its current tip
-//    (docs/CONTRACT-review.md rule 5); otherwise it is skipped with its pending count.
+// Review is tied to the seat tip; a changed tip must be reviewed again before landing.
 const merged = [];
-const hub = resolveHub(project);
-const identity = ownerIdentity();
 for (const w of seats) {
   const { branch, ahead } = seatAhead(w, base);
   if (!ahead) continue;
-  const review = await checkSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip: branch, publish: !dry });
+  const tip = git(w.dir, ["rev-parse", branch]);
+  let review = { reviewed: false, merge: true };
+  if (role === "operator") {
+    const required = policy.effective.land === "review" || policy.effective.integrate === "review";
+    if (required && !dry) await publishSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip });
+    review = await checkSeatReview({ hub, identity, project, seat: w.agent, dir: w.dir, base, tip, publish: !dry });
+    if (required && !review.reviewed) review = { merge: false, reason: "Mixed mode: review required at the current tip" };
+    review = { ...review, tip };
+  }
   if (!review.merge) {
     console.log(`  ${Y}${w.agent}: skipped, ${review.reason}${R}`);
     continue;
   }
   if (review.reviewed) console.log(`  ${D}${w.agent}: ${review.reason}${R}`);
   if (dry) { console.log(`  ${D}[dry] would merge ${branch} (${ahead} commit(s))${R}`); merged.push(branch); continue; }
-  const m = mergeSeat(repo, branch);
+  const current = await readGitPolicy({ hub, identity, project });
+  if (role === "operator") cacheGitPolicy(repo, project, current);
+  const m = mergeSeat(repo, tip, { policy: current, review, action: "integrate" });
+  if (m.refused) {
+    console.log(`  ${Y}${branch}: ${m.detail}${R}`);
+    blocked = true;
+    continue;
+  }
   if (m.conflict) {
     console.log(`  ${RED}${branch}: CONFLICT — left untouched${R}\n${D}${m.detail}${R}`);
     blocked = true;
@@ -99,6 +122,11 @@ console.log(`${G}verified (${v.cmd})${R}`);
 if (!a.push) {
   console.log(`${D}push is off — integrated and verified locally (trantor autonomy set push on)${R}`);
   process.exit(0);
+}
+const shippingPolicy = await readGitPolicy({ hub, identity, project });
+if (shippingPolicy.effective.push !== "autonomy") {
+  console.log(`${Y}${shippingPolicy.mode} mode: push from the sidebar${R}`);
+  process.exit(1);
 }
 git(repo, ["push"]);
 console.log(`${G}pushed ${base}${R}`);
