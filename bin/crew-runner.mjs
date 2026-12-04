@@ -59,6 +59,7 @@ import {
 } from "../lib/state/driver.mjs";
 import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn } from "../lib/state/flags.mjs";
+import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { codexRelayFlags } from "./crew/codex-relay.mjs";
@@ -1696,6 +1697,16 @@ async function resolveWakeCard(messages, { session }) {
   askReleased = releaseState?.askReleased || false;
   if (pendingWake.length) log(`\x1b[33m${pendingWake.length} message(s) survived from a previous run — redelivering\x1b[0m`);
 
+  const worktreeStatus = createWorktreeStatusReporter({
+    cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: MACHINE_LABEL || hostId(),
+    post: async status => {
+      const result = await api("/worktree-status", status);
+      if (!result?.ok) throw new Error(result?.error || "hub rejected snapshot");
+    },
+    log,
+  });
+  worktreeStatus.start();
+
   // #7060: the turn the boot line was read as a promise about. It is a transcript turn by
   // construction and now says so, in the same breath as the line that armed the mode.
   if (!releaseState) {
@@ -1841,6 +1852,7 @@ async function resolveWakeCard(messages, { session }) {
       log(expired ? `long-poll hold expired with no hub response — reconnecting` : `hub unreachable (${e.message}) — retrying in 5s`);
       await new Promise(s => setTimeout(s, expired ? 250 : 5000)); continue;
     }
+    await worktreeStatus.heartbeat();
     if (!msgs.length) continue;                       // heartbeat tick, nothing for us
     // never wake on your own broadcasts: a claude seat's report contains "claude:" and matched the
     // @mention filter, buying one echo turn per report (seen live on the first pulsed orchestrator)
