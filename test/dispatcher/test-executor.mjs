@@ -295,14 +295,15 @@ test('estimated spend triggers one fenced stop episode and pauses only after sto
   assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 350_000);
 });
 
-async function pausedFixture(t) {
-  const f = await executionFixture(t, { estimate: 200_000, bound: 50_000 });
+async function pausedFixture(t, options = {}) {
+  const f = await executionFixture(t, { estimate: 200_000, bound: 50_000, ...options });
   await f.executor.runOnce('org', 'worker');
   const event = { id: 'usage1', attemptId: f.admitted.attemptId, generation: 1, accountId: 'account', requestId: 'request1',
     segmentId: null, replacesEventId: null, measurement: 'cumulative', requestSequence: 1, source: 'fixture',
     occurredAtMs: NOW, receivedAtMs: NOW, model: 'model', tokensByCategory: {}, priceVersion: 'price', rawCurrency: 'USD',
     rawAmountDecimal: '0.31', conversionQuoteId: null,
     charges: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount: 310_000, confidence: 'estimated', eventIds: ['usage1'] }] };
+  event.charges = f.snapshot.accounts[0].windows.map(w => ({ ...event.charges[0], windowId: w.id }));
   await f.executor.usage('org', event.attemptId, event, f.actor);
   await f.executor.runOnce('org', 'stop-worker');
   const ask = (await f.pool.query('SELECT row FROM dispatcher_budget_asks')).rows[0].row;
@@ -310,7 +311,7 @@ async function pausedFixture(t) {
   const approval = { schemaVersion: 1, idempotencyKey: 'approval', action: 'approve', expectedLeaseRevision: ask.leaseRevision,
     expectedGeneration: ask.generation, expectedAccountBindingRevision: ask.accountBindingRevision,
     expectedPolicyVersion: ask.policyVersion, spendEvidenceHash: ask.spendEvidenceHash,
-    newEstimates: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', totalEstimate: 400_000 }], reason: 'finish verification' };
+    newEstimates: f.snapshot.accounts[0].windows.map(w => ({ accountId: 'account', windowId: w.id, unit: 'usdMicros', totalEstimate: 400_000 })), reason: 'finish verification' };
   const approve = (input = approval, actor = { pubkey: 'owner' }) => finance.topUp('org', f.admitted.attemptId, ask.id, input, actor);
   return { ...f, finance, ask, approval, approve, event };
 }
@@ -382,4 +383,16 @@ test('explicit stop and expiry never mint a resume or forget known spend', async
   await assert.rejects(expired.approve(), { code: 'ask_expired' });
   assert.equal((await expired.store.attempt('org', expired.admitted.attemptId)).state, 'cancelled');
   assert.equal((await expired.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 310_000);
+});
+
+test('top-up checks every window before replacing any hold or generation', async t => {
+  const f = await pausedFixture(t, { windowCount: 2 });
+  await assert.rejects(f.approve({ ...f.approval, newEstimates: f.approval.newEstimates.slice(0, 1) }), { status: 422 });
+  await f.change(1, a => { a.windowLedgers[1].availableBeforeReserve = 600_000; });
+  await assert.rejects(f.approve(), { code: 'budget_deferred' });
+  assert.deepEqual((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds.map(h => h.amount), [350_000, 350_000]);
+  await f.change(1, a => { a.windowLedgers[1].availableBeforeReserve = 1_000_000; });
+  const approved = await f.approve();
+  assert.deepEqual(approved.body.unreflectedHolds.map(h => h.amount), [650_000, 650_000]);
+  assert.equal(approved.body.generation, 2);
 });

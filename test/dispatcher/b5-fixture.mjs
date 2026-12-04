@@ -47,7 +47,7 @@ export async function database(t) {
   return { pool, transaction, store: createDispatcherStore({ pool, transaction }) };
 }
 
-export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50, projects = ['p'] } = {}) {
+export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 100, bound = 50, projects = ['p'], windowCount = 1 } = {}) {
   const db = await database(t);
   let nowMs = NOW;
   const clock = () => nowMs;
@@ -70,11 +70,12 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
   const window = { id: 'daily', accountId: 'account', kind: 'daily', unit: 'usdMicros', startsAtMs: NOW,
     resetsAtMs: NOW + 86400_000, capacity: remaining, remaining: observation(remaining), accountedThroughEvent: 'anchor',
     reserve: 0, heldLiability: 0, dailyTimeZone: 'UTC' };
+  const windows = Array.from({ length: windowCount }, (_, index) => ({ ...window, id: index ? `window-${index}` : 'daily' }));
   const snapshot = createSnapshot({ schemaVersion: 1, asOfMs: NOW, revision: 1, policyVersion: policy.version,
     plannerVersion: policy.plannerVersion, models: [{ provider: 'provider', model: 'model', accountId: 'account',
       catalog: observation(true), entitlement: observation(true), invocation: observation({ model: 'model', seatId: 'seat-0', harness: 'crew' }),
       liveUse: null, capabilities: ['code'], efforts: ['high'], breakerId: null }],
-    accounts: [{ id: 'account', provider: 'provider', bindingRevision: 'r1', status: 'verified', orchestratorCount: 0, windows: [window] }],
+    accounts: [{ id: 'account', provider: 'provider', bindingRevision: 'r1', status: 'verified', orchestratorCount: 0, windows }],
     machines: [{ id: 'host', health: observation({ cores: 8, cpuPct: 5, memUsed: 1_000_000, memTotal: 8_000_000_000,
       memPressurePct: 5, swapUsed: 0, swapTotal: 1_000_000, diskFree: 8_000_000_000, diskTotal: 16_000_000_000,
       seatsRunning: 0 }), tools: ['node', 'git'], credentialBindings: ['account'], maxSeats: count,
@@ -97,10 +98,10 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
   await db.pool.query('CREATE TABLE test_authority(card bigint PRIMARY KEY,row jsonb NOT NULL)');
   for (const card of cards) await db.pool.query('INSERT INTO test_authority VALUES($1,$2)', [card.card, {
     snapshot, policy, card, binding: { accountId: 'account', revision: 'r1', frozen: false },
-    windowLedgers: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', availableBeforeReserve: remaining,
-      externalHold: 0, reflection: [], evidenceId: 'anchor' }],
+    windowLedgers: windows.map(w => ({ accountId: 'account', windowId: w.id, unit: 'usdMicros', availableBeforeReserve: remaining,
+      externalHold: 0, reflection: [], evidenceId: 'anchor' })),
     adapter: { version: CREW_ADAPTER_VERSION, qualified: true, generationFencing: true, heartbeat: true, boundedSpend: true,
-      writeBoundary: true, effectClasses: ['workspace'], inFlightBounds: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount: bound }] },
+      writeBoundary: true, effectClasses: ['workspace'], inFlightBounds: windows.map(w => ({ accountId: 'account', windowId: w.id, unit: 'usdMicros', amount: bound })) },
     launch: { contract: { effectClass: 'workspace' }, baseSha: 'a'.repeat(40), manifest: card.resources.map(({ kind, key, mode }) => ({ kind, key, mode })),
       accountBindingRef: 'r1', limits: { maxCalls: 1, maxSpendMicros: Math.ceil(1.5 * estimate) + bound, estimateMicros: estimate },
       project: card.project, repoId: 'repo', host: 'host' }, producerIdentityIds: ['writer'], orchestrator: false,
