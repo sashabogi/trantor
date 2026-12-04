@@ -176,6 +176,12 @@ export type SeatReview = {
   project: string; seat: string; tip: string; base: string; hunks: ReviewHunk[];
   pendingCount: number; approvedTip: string | null; reapprove: boolean;
 };
+// #14730: GET /projects/:p/git-policy (lib/git-guard.mjs gitPolicy()): the mode, its overrides and the effective rules.
+export type GitLandingRule = "auto" | "review" | "click";
+export type GitPolicy = {
+  mode: "orchestrator" | "mixed" | "developer"; revision: number;
+  effective: { land: GitLandingRule; integrate: GitLandingRule; push: "autonomy" | "click" };
+};
 export type ReviewDecisionInput = {
   project: string; seat: string; tip: string; id: string; decision: ReviewAction;
   card?: number; note?: string; question?: string;
@@ -422,6 +428,10 @@ export class HubClient {
       if (e instanceof Error && / → 404/.test(e.message)) return null;
       throw e;
     }
+  }
+  /** #14730: the project's git policy; the sidebar's Land asks it before merging a seat. */
+  gitPolicy(project: string) {
+    return this.request<GitPolicy>("GET", `/projects/${encodeURIComponent(project)}/git-policy`);
   }
   /** One decision at the review's tip. Reject needs `note`, Ask needs `question`, both need `card`. */
   reviewDecision(input: ReviewDecisionInput) {

@@ -33,6 +33,7 @@ import { seatLabel } from "../identity";
 import { ListRow } from "../ListRow";
 import { pendingFirst, sidebarLayout, type SidebarLayout } from "./sidebarMode";
 import { usePendingHunks, type ReviewReader } from "./usePendingHunks";
+import type { LandClient } from "./landSeat";
 
 export type ScmSidebarProps = {
   onReviewMessage?: (message: ReviewMessage) => void;
@@ -70,6 +71,8 @@ export type ScmSidebarProps = {
   explorerKey?: number;
   /** #14730: Mixed mode reads each seat's pending hunk count from the hub's reviews */
   reviewReader?: ReviewReader;
+  /** #14730 Step 4: Developer mode's Land asks the hub's git policy through this */
+  landClient?: LandClient;
 };
 
 /** What a git-dependent section shows while the panel has no snapshot. */
@@ -299,7 +302,8 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
             <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
           </CollapsibleSection>}
           <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false}>
-            <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope} />
+            <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope}
+              land={layout.manualGit && p.landClient ? { client: p.landClient, onLanded: p.onMutated } : undefined} />
           </CollapsibleSection>
         </>
       )}

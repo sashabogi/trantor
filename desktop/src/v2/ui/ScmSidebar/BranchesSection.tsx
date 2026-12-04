@@ -9,11 +9,13 @@ import { Avatar } from "../Avatar";
 import { seatLabel } from "../identity";
 import { ListRow } from "../ListRow";
 import { useWorktreeStatuses, worktreeStatusFor, type WorktreeStatusClient } from "./useWorktreeStatuses";
+import { seenOf } from "./GitBar";
+import { landSeat, type LandClient } from "./landSeat";
 
-/** The main checkout's branch, from the shared scope read (#14344); null until the read answers. */
-function useMainBranch(project: string): string | null {
+/** The main checkout's read (#14344): its branch names the row, and #14730's Land checks it is still what was seen. */
+function useMainCheckout(project: string) {
   const { state } = useScopeGit(project, null);
-  return state.kind === "ok" ? state.snap.branch : null;
+  return state.kind === "ok" ? state.snap : null;
 }
 
 export type BranchesSectionProps = {
@@ -23,6 +25,8 @@ export type BranchesSectionProps = {
   seats: SeatInfo[];
   onPickScope: (seat: string | null) => void;
   client?: WorktreeStatusClient;
+  /** #14730 Step 4: Developer mode lands a seat from its row; absent, no Land button shows */
+  land?: { client: LandClient; onLanded: () => void };
 };
 
 const fileCount = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
@@ -45,9 +49,11 @@ function RemoteFiles({ id, status }: { id: string; status: WorktreeStatus }) {
   </div>;
 }
 
-function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemote }: {
+function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemote, onLand, landing }: {
   seat: SeatInfo; status?: WorktreeStatus; scope: string | null; open: boolean; filesId: string;
   onPickScope: (seat: string) => void; onToggleRemote: () => void;
+  /** present only in Developer mode, for a local seat with work to land */
+  onLand?: () => void; landing: boolean;
 }) {
   const remote = !seat.hasWorktree && !!status;
   const branch = status ? status.branch ?? "detached" : seat.branch ?? "no branch read";
@@ -63,15 +69,36 @@ function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemo
       main={{ "data-scope-row": seat.seat, disabled: !seat.hasWorktree && !status,
         "aria-pressed": seat.hasWorktree && scope === seat.seat, "aria-expanded": remote ? open : undefined,
         "aria-controls": remote ? filesId : undefined,
-        onClick: () => { if (seat.hasWorktree) onPickScope(seat.seat); else if (status) onToggleRemote(); }, title }} />
+        onClick: () => { if (seat.hasWorktree) onPickScope(seat.seat); else if (status) onToggleRemote(); }, title }}
+      end={onLand && <button type="button" data-land={seat.seat} disabled={landing} onClick={onLand}
+        title={`Merge ${seat.branch ?? `seat/${seat.seat}`} into the checkout, if the project's git policy allows it`}
+        className="mr-1.5 rounded-sm border-0 bg-[var(--v2-accent-soft)] px-1.5 text-v2-micro text-[var(--v2-accent)] disabled:opacity-45">{landing ? "Landing…" : "Land"}</button>} />
     {remote && open && status && <RemoteFiles id={filesId} status={status} />}
   </>;
 }
 
 export function BranchesSection(p: BranchesSectionProps) {
-  const mainBranch = useMainBranch(p.project);
+  const main = useMainCheckout(p.project);
+  const mainBranch = main?.branch ?? null;
   const statuses = useWorktreeStatuses(p.project, p.client);
   const [openRemote, setOpenRemote] = useState<string | null>(null);
+  const [landing, setLanding] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
+  const land = p.land;
+  const startLand = (seat: SeatInfo) => {
+    if (!land || !main) return;
+    const branch = seat.branch ?? `seat/${seat.seat}`;
+    setLanding(seat.seat);
+    setOutcome(null);
+    landSeat({ project: p.project, seat: seat.seat, branch, seen: seenOf(main), client: land.client })
+      .then(r => {
+        if (!r.landed) { setOutcome({ ok: false, text: r.reason }); return; }
+        setOutcome({ ok: r.result.status === "done", text: r.result.status === "done" ? `Landed ${branch}` : r.result.reason });
+        land.onLanded();
+      })
+      .catch(e => setOutcome({ ok: false, text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => setLanding(null));
+  };
   const filesId = useId();
   return (
     <div className="flex flex-col">
@@ -81,9 +108,12 @@ export function BranchesSection(p: BranchesSectionProps) {
           title: mainBranch ? `The project checkout on ${mainBranch}` : "The project checkout" }} />
       {p.seats.map(s => <Fragment key={s.seat}>
         <SeatRow seat={s} status={worktreeStatusFor(statuses, s)} scope={p.scope} open={openRemote === s.seat}
-          filesId={`${filesId}-${s.seat}`} onPickScope={p.onPickScope}
+          filesId={`${filesId}-${s.seat}`} onPickScope={p.onPickScope} landing={landing === s.seat}
+          onLand={land && main && s.hasWorktree && s.ahead !== 0 ? () => startLand(s) : undefined}
           onToggleRemote={() => setOpenRemote(open => open === s.seat ? null : s.seat)} />
       </Fragment>)}
+      {outcome && <div role={outcome.ok ? "status" : "alert"} data-land-outcome
+        className={`px-3 py-1 text-v2-body ${outcome.ok ? "text-[var(--v2-text-2)]" : "text-[var(--v2-bad)]"}`}>{outcome.text}</div>}
       {p.seats.length === 0 && <div className="px-3 py-1 text-v2-body text-[var(--v2-muted)]">No seat sessions for this project.</div>}
     </div>
   );
