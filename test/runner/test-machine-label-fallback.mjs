@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { machineLabel } from "../../lib/machine-label.mjs";
 
 const source = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
 const sourceSlice = (start, end) => {
@@ -18,7 +19,11 @@ const identitySource = sourceSlice("const ACCOUNT_IDENTITY_REFRESH_MS", "// ----
 const statusSource = sourceSlice("async function registerStatus(status, extra = {}) {", "\n// ---- telling the ASSIGNER");
 const presenceSource = sourceSlice("    const presencePayload = {", "\n    writeFileSync(STAMPF");
 
-function runnerContext(machineLabel) {
+const labelSource = sourceSlice("const MACHINE_LABEL =", "\n\nfunction gitOut");
+const stampSource = sourceSlice("    writeFileSync(STAMPF", "\n    const wd = spawn");
+const worktreeSource = sourceSlice("  const worktreeStatus = createWorktreeStatusReporter({", "\n  worktreeStatus.start()");
+
+function runnerContext(configuredLabel) {
   const calls = [];
   const identityReads = [];
   const secretsReads = [];
@@ -35,7 +40,11 @@ function runnerContext(machineLabel) {
       timers.push(timer);
       return { unref: () => { timer.unreferenced = true; } };
     },
-    MACHINE_LABEL: machineLabel,
+    machineLabel, machineConfig: { machineLabel: configuredLabel },
+    STAMPF: "stamp", TURN: 1, RUNNER_ID: "runner", boxPlan: {}, activity: undefined,
+    TURN_DIR: "/fixture", PRESENCE_MS: 100, log: () => {},
+    writeFileSync: (_path, value) => { context.stamp = JSON.parse(value); },
+    createWorktreeStatusReporter: options => { context.worktreePayload = options; return {}; },
     hostId: () => "MacBook-Pro-M1",
     HUB: "http://hub.test",
     identity: {},
@@ -56,10 +65,12 @@ function runnerContext(machineLabel) {
     trigger: "contract",
     sessionCard: 14702,
   });
+  runInContext(labelSource, context);
   runInContext(identitySource, context);
   runInContext(apiSource, context);
   runInContext(statusSource, context);
-  runInContext(`${presenceSource}\nglobalThis.watchdogPayload = presencePayload;`, context);
+  runInContext(`${presenceSource}\n${stampSource}\nglobalThis.watchdogPayload = presencePayload;`, context);
+  runInContext(worktreeSource, context);
   return { calls, context, identityReads, secretsReads, timers };
 }
 
@@ -70,18 +81,20 @@ async function payloads(machineLabel) {
   return {
     apiRegister: calls[0].payload,
     registerStatus: calls[1].payload,
-    watchdogPresence: JSON.parse(JSON.stringify(context.watchdogPayload)),
+    watchdogPresence: context.stamp.presence.payload,
+    watchdogWorktree: context.stamp.worktree,
+    bootWorktree: context.worktreePayload,
   };
 }
 
-test("an unset machine label reports the lowercased host id on all three register payloads", async () => {
+test("an unset machine label preserves the machine evidence id in every payload", async () => {
   const actual = await payloads("");
   for (const [name, payload] of Object.entries(actual)) {
-    assert.equal(payload.machine, "macbook-pro-m1", name);
+    assert.equal(payload.machine, "MacBook-Pro-M1", name);
   }
 });
 
-test("a configured machine label overrides the host id on all three register payloads", async () => {
+test("a configured machine label overrides the host id in every payload", async () => {
   const actual = await payloads("netcup");
   for (const [name, payload] of Object.entries(actual)) {
     assert.equal(payload.machine, "netcup", name);
