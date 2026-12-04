@@ -59,7 +59,7 @@ test('lost launch ACK and expired worker ACK cannot duplicate or overwrite a rec
 
 test('five uncertain deliveries poison with holds intact; owner repair appends same-token observe', async t => {
   const f = await outboxFixture(t);
-  f.faults.timeoutBeforeSpawn = true;
+  f.supervisor.start = async () => { throw new Error('launch existence unknown'); };
   let elapsed = 0;
   for (const delay of [0, 1000, 5000, 30_000, 120_000]) {
     elapsed += delay;

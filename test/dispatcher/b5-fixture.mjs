@@ -7,6 +7,7 @@ import { createAdmission } from '../../lib/dispatcher/admission.mjs';
 import { DEFAULT_POLICY, createPolicy } from '../../lib/dispatcher/policy.mjs';
 import { createSnapshot } from '../../lib/dispatcher/snapshot.mjs';
 import { plan } from '../../lib/dispatcher/planner.mjs';
+import { CREW_ADAPTER_VERSION } from '../../lib/dispatcher/harness/contract.mjs';
 
 export const NOW = 40 * 86400_000;
 const observation = value => ({ value, observedAtMs: NOW, receivedAtMs: NOW, source: 'fixture',
@@ -77,7 +78,7 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
     machines: [{ id: 'host', health: observation({ cores: 8, cpuPct: 5, memUsed: 1_000_000, memTotal: 8_000_000_000,
       memPressurePct: 5, swapUsed: 0, swapTotal: 1_000_000, diskFree: 8_000_000_000, diskTotal: 16_000_000_000,
       seatsRunning: 0 }), tools: ['node', 'git'], credentialBindings: ['account'], maxSeats: count,
-      activeSeats: 0, adapterVersions: ['crew-v1'] }],
+      activeSeats: 0, adapterVersions: ['crew-v1', CREW_ADAPTER_VERSION] }],
     seats: rawPolicy.roster.map(r => ({ id: r.seatId, machine: 'host', accountId: 'account', harness: 'crew',
       model: 'model', busy: false, lastBeatMs: NOW, lastTurnMs: NOW })), breakers: [], claims: [], fitness: [],
     projectScheduling: ['p', 'q'].map((project, sidebarIndex) => ({ project, sidebarIndex, priorityRevision: 1,
@@ -95,7 +96,7 @@ export async function fixture(t, { count = 1, remaining = 1_000_000, estimate = 
     snapshot, policy, card, binding: { accountId: 'account', revision: 'r1', frozen: false },
     windowLedgers: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', availableBeforeReserve: remaining,
       externalHold: 0, reflection: [], evidenceId: 'anchor' }],
-    adapter: { version: 'crew-v1', qualified: true, generationFencing: true, heartbeat: true, boundedSpend: true,
+    adapter: { version: CREW_ADAPTER_VERSION, qualified: true, generationFencing: true, heartbeat: true, boundedSpend: true,
       writeBoundary: true, effectClasses: ['workspace'], inFlightBounds: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount: bound }] },
     launch: { contract: { effectClass: 'workspace' }, baseSha: 'a'.repeat(40), manifest: card.resources.map(({ kind, key, mode }) => ({ kind, key, mode })),
       accountBindingRef: 'r1', limits: { maxCalls: 1, maxSpendMicros: Math.ceil(1.5 * estimate) + bound, estimateMicros: estimate },

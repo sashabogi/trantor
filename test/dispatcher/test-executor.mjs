@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { evidenceString } from '../../lib/dispatcher/accounts.mjs';
 import { fixture, NOW } from './b5-fixture.mjs';
 import { createExecutor } from '../../lib/dispatcher/executor.mjs';
+import { createFinancialOperations, affectedLeaseSetHash } from '../../lib/dispatcher/admission.mjs';
 import { createCrewAdapter } from '../../lib/dispatcher/harness/crew.mjs';
 import { createMemoryStore } from '../../lib/dispatcher/harness/contract.mjs';
 import { createFakeSupervisor, createFakeProvider, createFakeBoundary } from './fake-supervisor.mjs';
@@ -12,12 +15,131 @@ export async function executionFixture(t, options = {}) {
   const supervisor = createFakeSupervisor(faults);
   const provider = createFakeProvider();
   const adapter = createCrewAdapter({ store: createMemoryStore(), supervisor, provider,
-    boundary: createFakeBoundary(), clock: f.clock });
+    boundary: createFakeBoundary(), clock: f.clock, publication: { preserve: async launch => ({
+      baseSha: launch.baseSha, harvestRef: 'refs/heads/harvest/1', artifact: { contentHash: 'sha256:fixture-checkpoint' } }) } });
   const executor = createExecutor({ store: f.store, adapterFor: async () => adapter,
     readAuthority: f.readAuthority, clock: f.clock });
   const admitted = await f.admission.dispatch('org', f.request(), f.actor);
   return { ...f, faults, supervisor, provider, adapter, executor, admitted };
 }
+
+async function repairFixture(f, { idle = false } = {}) {
+  const keys = generateKeyPairSync('ed25519');
+  const collectorPubkey = Buffer.from(keys.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('hex');
+  await f.pool.query('INSERT INTO identities VALUES($1,$2,$3,$4,NULL)', [collectorPubkey, 'org', 'tool', {}]);
+  const authority = { seat: { seatId: 'seat-0', machine: 'host', accountId: idle ? null : 'account',
+    bindingRevision: 'r1', credentialFingerprint: 'secret-fingerprint', credentialRevision: 'cred1' },
+    evidence: { id: 'evidence1', collectorPubkey, seatId: 'seat-0', machine: 'host', provider: 'provider',
+      billingSubject: 'target-subject', toAccountId: 'target', credentialFingerprint: 'secret-fingerprint',
+      credentialRevision: 'cred1', observedAtMs: f.clock(), signature: '' },
+    accounts: [{ id: 'account', provider: 'provider', subject: 'old-subject', status: 'verified' },
+      { id: 'target', provider: 'provider', subject: 'target-subject', status: 'verified' }],
+    policyVersion: 'p1', collectorAuthorized: true, unaccountedUsage: false, uncertainCharges: [] };
+  authority.evidence.signature = sign(null, Buffer.from(evidenceString(authority.evidence)), keys.privateKey).toString('base64');
+  await f.pool.query('CREATE TABLE test_repair(row jsonb)');
+  await f.pool.query('INSERT INTO test_repair VALUES($1)', [authority]);
+  const readRepairAuthority = async client => (await client.query('SELECT row FROM test_repair')).rows[0].row;
+  const finance = createFinancialOperations({ store: f.store, readAuthority: f.readAuthority, readRepairAuthority, clock: f.clock,
+    readSettlement: async client => (await client.query('SELECT row FROM test_settlement')).rows[0].row });
+  const leases = (await f.pool.query("SELECT row FROM dispatcher_leases WHERE state IN ('held','quarantined')")).rows.map(r => r.row);
+  const request = { schemaVersion: 1, idempotencyKey: 'repair', expectedBindingRevision: 'r1',
+    expectedFromAccountId: idle ? null : 'account', toAccountId: 'target', identityEvidenceId: 'evidence1',
+    expectedAffectedLeaseSetHash: affectedLeaseSetHash(leases), expectedPolicyVersion: 'p1',
+    outstandingLeaseAction: 'stop-settle-reacquire', reason: 'collector confirmed rotated credential' };
+  const changeRepair = async change => {
+    const next = await readRepairAuthority(f.pool);
+    change(next);
+    await f.pool.query('UPDATE test_repair SET row=$1', [next]);
+  };
+  return { ...f, finance, repairRequest: request, changeRepair,
+    repair: (input = request, actor = { pubkey: 'owner' }) => finance.repairBinding('org', 'seat-0', input, actor) };
+}
+
+test('signed idle binding repair is owner-only, replayable, and creates no allowance', async t => {
+  const f = await repairFixture(await fixture(t), { idle: true });
+  await assert.rejects(f.repair(f.repairRequest, f.actor), { status: 403 });
+  await assert.rejects(f.repair({ ...f.repairRequest, expectedBindingRevision: 'stale' }), { code: 'binding_stale' });
+  await assert.rejects(f.repair({ ...f.repairRequest, expectedAffectedLeaseSetHash: 'stale' }), { code: 'lease_set_changed' });
+  const result = await f.repair();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.state, 'applied');
+  assert.notEqual(result.body.newBindingRevision, 'r1');
+  assert.equal((await f.repair()).body.replayed, true);
+  await assert.rejects(f.repair({ ...f.repairRequest, reason: 'different' }), { code: 'idempotency_conflict' });
+  const binding = (await f.pool.query('SELECT * FROM dispatcher_account_bindings')).rows[0];
+  assert.equal(binding.account_id, 'target');
+  assert.equal(Number(binding.revision), 2);
+  assert.equal(binding.row.history[0].accountId, null);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_leases')).rows[0].n, 0);
+  assert.equal(JSON.stringify((await f.pool.query('SELECT row FROM dispatcher_audit')).rows).includes('secret-fingerprint'), false);
+});
+
+test('forged binding evidence is rejected; duplicate canonical subjects freeze implicated accounts', async t => {
+  const f = await repairFixture(await fixture(t), { idle: true });
+  await f.changeRepair(a => { a.evidence.signature = '00'.repeat(64); });
+  await assert.rejects(f.repair(), { status: 422 });
+  const other = await repairFixture(await fixture(t), { idle: true });
+  await other.changeRepair(a => { a.accounts.push({ id: 'duplicate', provider: 'provider', subject: 'target-subject', status: 'verified' }); });
+  assert.equal((await other.repair()).body.code, 'account_subject_conflict');
+  assert.equal((await other.repair()).status, 409);
+  assert.equal((await other.pool.query('SELECT count(*)::int n FROM dispatcher_account_freezes')).rows[0].n, 2);
+  assert.equal((await other.pool.query('SELECT frozen FROM dispatcher_account_bindings')).rows[0].frozen, true);
+});
+
+test('live binding repair fences source, supersedes ask, preserves spend and waits for proof', async t => {
+  const f = await repairFixture(await pausedFixture(t));
+  const result = await f.repair();
+  assert.equal(result.status, 202);
+  assert.equal((await f.pool.query('SELECT state FROM dispatcher_budget_asks')).rows[0].state, 'superseded');
+  assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 350_000);
+  assert.equal((await f.finance.reconcileRepair('org', result.body.repairId)).state, 'reconciling');
+  await f.executor.runOnce('org', 'repair-stop');
+  assert.equal((await f.finance.reconcileRepair('org', result.body.repairId)).state, 'applied');
+  const lease = (await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row;
+  assert.equal(lease.holds[0].accountId, 'account');
+  assert.equal(lease.holds[0].amount, 310_000);
+  assert.equal(lease.claims.length, 0);
+  assert.equal((await f.store.attempt('org', f.admitted.attemptId)).state, 'cancelled');
+  await assert.rejects(f.approve(), { status: 409 });
+});
+
+test('repair expiry or policy drift never unfreezes a source writer', async t => {
+  const f = await repairFixture(await executionFixture(t));
+  await f.executor.runOnce('org', 'launch');
+  const result = await f.repair();
+  f.setNow(NOW + 1800_000);
+  assert.equal((await f.finance.reconcileRepair('org', result.body.repairId)).state, 'expired');
+  assert.equal((await f.pool.query('SELECT frozen FROM dispatcher_account_bindings')).rows[0].frozen, true);
+  assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 200);
+  const changed = await repairFixture(await executionFixture(t));
+  const waiting = await changed.repair();
+  await changed.changeRepair(a => { a.policyVersion = 'p2'; });
+  assert.equal((await changed.finance.reconcileRepair('org', waiting.body.repairId)).state, 'conflicted');
+  assert.equal((await changed.pool.query('SELECT account_id FROM dispatcher_account_bindings')).rows[0].account_id, 'account');
+});
+
+test('ambiguous attribution retains both accounts until linked billed correction settles once', async t => {
+  const f = await repairFixture(await pausedFixture(t));
+  await f.changeRepair(a => { a.uncertainCharges = [{ id: 'shadow', leaseId: f.admitted.leaseId,
+    accountId: 'target', windowId: 'daily', unit: 'usdMicros', amount: 350_000, evidenceRef: 'uncertain' }]; });
+  const result = await f.repair();
+  await f.executor.runOnce('org', 'stop');
+  assert.equal((await f.finance.reconcileRepair('org', result.body.repairId)).state, 'reconciling');
+  const charges = ['account', 'target'].map((accountId, i) => ({ accountId, windowId: 'daily', unit: 'usdMicros',
+    amount: i ? 310_000 : 0, confidence: 'billed', eventIds: [`correction-${i}`] }));
+  const events = charges.map((charge, i) => ({ ...f.event, id: `correction-${i}`, accountId: charge.accountId,
+    source: 'provider-statement', replacesEventId: i ? null : 'usage1', charges: [charge] }));
+  await f.pool.query('CREATE TABLE test_settlement(row jsonb)');
+  await f.pool.query('INSERT INTO test_settlement VALUES($1)', [{ verified: true, settlement: {
+    id: 'settlement', leaseId: f.admitted.leaseId, evidenceRef: 'provider-request-proof',
+    events, actualCharges: charges, settledHoldIds: ['shadow'] } }]);
+  assert.deepEqual(await f.finance.settleBinding('org', 'settlement', { pubkey: 'owner' }), { replayed: false });
+  assert.deepEqual(await f.finance.settleBinding('org', 'settlement', { pubkey: 'owner' }), { replayed: true });
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_usage')).rows[0].n, 3);
+  const holds = (await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds;
+  assert.deepEqual(holds.map(h => h.amount), [0, 310_000]);
+  assert.equal((await f.finance.reconcileRepair('org', result.body.repairId)).state, 'applied');
+});
 
 test('launch ACK, authenticated heartbeat and duplicate sequence keep one identity', async t => {
   const f = await executionFixture(t);
@@ -92,4 +214,93 @@ test('estimated spend triggers one fenced stop episode and pauses only after sto
   assert.equal(asks[0].row.charges[0].maxLiability, 350_000);
   assert.equal(asks[0].row.policyVersion, 'p1');
   assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 350_000);
+});
+
+async function pausedFixture(t) {
+  const f = await executionFixture(t, { estimate: 200_000, bound: 50_000 });
+  await f.executor.runOnce('org', 'worker');
+  const event = { id: 'usage1', attemptId: f.admitted.attemptId, generation: 1, accountId: 'account', requestId: 'request1',
+    segmentId: null, replacesEventId: null, measurement: 'cumulative', requestSequence: 1, source: 'fixture',
+    occurredAtMs: NOW, receivedAtMs: NOW, model: 'model', tokensByCategory: {}, priceVersion: 'price', rawCurrency: 'USD',
+    rawAmountDecimal: '0.31', conversionQuoteId: null,
+    charges: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', amount: 310_000, confidence: 'estimated', eventIds: ['usage1'] }] };
+  await f.executor.usage('org', event.attemptId, event, f.actor);
+  await f.executor.runOnce('org', 'stop-worker');
+  const ask = (await f.pool.query('SELECT row FROM dispatcher_budget_asks')).rows[0].row;
+  const finance = createFinancialOperations({ store: f.store, readAuthority: f.readAuthority, clock: f.clock });
+  const approval = { schemaVersion: 1, idempotencyKey: 'approval', action: 'approve', expectedLeaseRevision: ask.leaseRevision,
+    expectedGeneration: ask.generation, expectedAccountBindingRevision: ask.accountBindingRevision,
+    expectedPolicyVersion: ask.policyVersion, spendEvidenceHash: ask.spendEvidenceHash,
+    newEstimates: [{ accountId: 'account', windowId: 'daily', unit: 'usdMicros', totalEstimate: 400_000 }], reason: 'finish verification' };
+  const approve = (input = approval, actor = { pubkey: 'owner' }) => finance.topUp('org', f.admitted.attemptId, ask.id, input, actor);
+  return { ...f, finance, ask, approval, approve, event };
+}
+
+test('financial approval requires independent human organization owner and replaces E/H atomically', async t => {
+  const f = await pausedFixture(t);
+  for (const [id, kind, scopes] of [['project-owner', 'human', { p: 'owner' }], ['approver', 'human', { p: 'approver' }],
+    ['adapter', 'tool', { '*': 'owner' }], ['producer', 'agent', { '*': 'owner' }]]) {
+    await f.pool.query('INSERT INTO identities VALUES($1,$2,$3,$4,NULL)', [id, 'org', kind, scopes]);
+    await assert.rejects(f.approve(f.approval, { pubkey: id }), { code: 'permission_denied' });
+  }
+  await assert.rejects(f.approve(f.approval, f.actor), { code: 'permission_denied' });
+  const result = await f.approve();
+  assert.equal(result.status, 202);
+  assert.equal(result.body.generation, 2);
+  assert.equal(result.body.leaseRevision, f.ask.leaseRevision + 1);
+  assert.equal(result.body.charges[0].estimate, 400_000);
+  assert.equal(result.body.charges[0].maxLiability, 650_000);
+  assert.equal(result.body.unreflectedHolds[0].amount, 650_000);
+  const command = (await f.pool.query("SELECT row FROM dispatcher_outbox WHERE command='resume'")).rows[0].row;
+  assert.equal(command.resume.cumulative.spentMicros, 310_000);
+  assert.equal(command.limits.maxSpendMicros, 650_000);
+  assert.equal(command.resume.checkpointRef, 'sha256:fixture-checkpoint');
+  assert.equal((await f.pool.query('SELECT admissions::int FROM dispatcher_scheduling')).rows[0].admissions, 1);
+  const generations = (await f.pool.query('SELECT generation::int,fenced FROM dispatcher_attempt_generations ORDER BY generation')).rows;
+  assert.deepEqual(generations, [{ generation: 1, fenced: true }, { generation: 2, fenced: false }]);
+  assert.equal((await f.store.attempt('org', f.admitted.attemptId)).usage[0].charges[0].amount, 310_000);
+  const replay = await f.approve();
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.replayed, true);
+  await assert.rejects(f.approve({ ...f.approval, reason: 'changed' }), { code: 'idempotency_conflict' });
+});
+
+test('proved reflection adjusts replacement hold once; competing approvals yield one generation', async t => {
+  const f = await pausedFixture(t);
+  await f.change(1, a => { a.windowLedgers[0].reflection = [{ attemptId: f.admitted.attemptId, amount: 100_000 }]; });
+  const lease = (await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row;
+  lease.holds[0].amount = 250_000;
+  lease.reflected[JSON.stringify(['account', 'daily', 'usdMicros'])] = 100_000;
+  await f.pool.query('UPDATE dispatcher_leases SET row=$1', [lease]);
+  const results = await Promise.allSettled([f.approve(), f.approve({ ...f.approval, idempotencyKey: 'racer' })]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'rejected').reason.code, 'ask_stale');
+  assert.equal(results.find(r => r.status === 'fulfilled').value.body.unreflectedHolds[0].amount, 550_000);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_outbox WHERE command='resume'")).rows[0].n, 1);
+});
+
+test('late spend evidence, incomplete vectors and insufficient balance leave all E/H unchanged', async t => {
+  const f = await pausedFixture(t);
+  await assert.rejects(f.approve({ ...f.approval, newEstimates: [] }), { code: 'schema_invalid' });
+  await f.change(1, a => { a.windowLedgers[0].availableBeforeReserve = 500_000; });
+  await assert.rejects(f.approve(), { code: 'budget_deferred' });
+  assert.equal((await f.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.charges[0].maxLiability, 350_000);
+  const correction = { ...f.event, id: 'usage2', replacesEventId: 'usage1', requestSequence: 2,
+    charges: [{ ...f.event.charges[0], amount: 320_000, confidence: 'billed', eventIds: ['usage2'] }] };
+  await f.executor.usage('org', f.admitted.attemptId, correction, f.actor);
+  await assert.rejects(f.approve(), { code: 'ask_stale' });
+});
+
+test('explicit stop and expiry never mint a resume or forget known spend', async t => {
+  const f = await pausedFixture(t);
+  const stopped = await f.approve({ ...f.approval, action: 'stop', newEstimates: [] });
+  assert.equal(stopped.body.state, 'cancelled');
+  assert.equal(stopped.body.unreflectedHolds[0].amount, 310_000);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_outbox WHERE command='resume'")).rows[0].n, 0);
+  const expired = await pausedFixture(t);
+  expired.setNow(NOW + 1800_001);
+  assert.equal(await expired.finance.expireAsks('org'), 1);
+  await assert.rejects(expired.approve(), { code: 'ask_expired' });
+  assert.equal((await expired.store.attempt('org', expired.admitted.attemptId)).state, 'cancelled');
+  assert.equal((await expired.pool.query('SELECT row FROM dispatcher_leases')).rows[0].row.holds[0].amount, 310_000);
 });
