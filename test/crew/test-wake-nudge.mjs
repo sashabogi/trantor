@@ -188,12 +188,12 @@ test("event cursor reads only new alerts, retains failed polls and resets after 
   assert.deepEqual(cursor, { id: 0, ts: 0 });
 });
 
-test("duty CLI installs, reports and stops both services, propagating failures", { skip: process.platform !== "darwin" }, () => {
+test("duty CLI installs, reports and stops its services, propagating failures", { skip: process.platform !== "darwin" }, () => {
   const fixture = join(dir, "cli");
   const bin = join(fixture, "bin"); mkdirSync(bin, { recursive: true });
   const home = join(fixture, "home"); mkdirSync(home);
   const bus = join(home, ".agent-bus"); mkdirSync(join(bus, "keys"), { recursive: true });
-  for (const file of ["cli.mjs", "wake-nudge.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
+  for (const file of ["cli.mjs", "wake-nudge.mjs", "balances-agent.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
   for (const folder of ["lib", "hooks"]) symlinkSync(join(root, folder), join(fixture, folder));
   const log = join(fixture, "calls.jsonl");
   writeFileSync(join(bin, "duty.mjs"), `import {appendFileSync} from 'node:fs';
@@ -239,7 +239,7 @@ test("duty up reloads an already-registered wake-nudge through a failing first b
   const bin = join(fixture, "bin"); mkdirSync(bin, { recursive: true });
   const home = join(fixture, "home"); mkdirSync(home);
   const bus = join(home, ".agent-bus"); mkdirSync(join(bus, "keys"), { recursive: true });
-  for (const file of ["cli.mjs", "wake-nudge.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
+  for (const file of ["cli.mjs", "wake-nudge.mjs", "balances-agent.mjs"]) copyFileSync(join(root, "bin", file), join(bin, file));
   for (const folder of ["lib", "hooks"]) symlinkSync(join(root, folder), join(fixture, folder));
   const log = join(fixture, "calls.jsonl");
   const state = join(fixture, "launchctl-state.json");
@@ -273,7 +273,7 @@ process.exit(0);`, { mode: 0o700 });
   const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row[0] === "launchctl");
   const argv = row => row[1];
   assert.ok(calls.some(row => argv(row) === "bootout"), "the registered job is booted out first");
-  const boots = calls.filter(row => argv(row) === "bootstrap");
+  const boots = calls.filter(row => argv(row) === "bootstrap" && row[3].includes("com.trantor.wake-nudge"));
   assert.equal(boots.length, 2, "the failed first bootstrap is retried, not fatal");
   assert.ok(calls.some(row => argv(row) === "list"), "the label's teardown is watched before bootstrapping");
   const s = JSON.parse(readFileSync(state, "utf8"));

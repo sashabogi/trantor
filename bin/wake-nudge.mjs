@@ -249,11 +249,14 @@ export async function runDuty(args) {
   const wakeArgs = [cmd, "--hub", fleetHub(args)];
   const supported = ["up", "down", "status"].includes(cmd) && process.platform === "darwin";
   const wakeCode = supported && cmd === "down" ? await execute("wake-nudge.mjs", wakeArgs) : 0;
+  const balancesStopCode = supported && cmd === "down" ? await execute("balances-agent.mjs", [cmd]) : 0;
   const dutyCode = await execute("duty.mjs", args);
   if (supported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) {
-    return (await execute("wake-nudge.mjs", wakeArgs)) || dutyCode;
+    const wakeServiceCode = await execute("wake-nudge.mjs", wakeArgs);
+    const balancesServiceCode = await execute("balances-agent.mjs", [cmd]);
+    return wakeServiceCode || balancesServiceCode || dutyCode;
   }
-  return dutyCode || wakeCode;
+  return dutyCode || wakeCode || balancesStopCode;
 }
 
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
