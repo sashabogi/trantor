@@ -405,6 +405,54 @@ each resumed turn is a new leased attempt. Actual model resolution preserves sli
 model is not proof of the model that ran. Segment attribution and unknown splits follow §5.4; requested models and
 proportional token splits are never substituted for observation.
 
+### B0 exported implementation contract (#14668)
+
+`lib/dispatcher/schemas.mjs` exports the records above as PascalCase names ending
+in `Schema`; `ObservationSchema(valueSchema)` constructs a typed observation.
+Supporting exports include `AccountSchema`, `MachineSchema`, `SeatSchema`,
+`FailureSchema`, `AttemptStateSchema`, `AdviseRequestSchema`, `DispatcherErrorSchema`,
+`ERROR_CODES`, `SCHEMA_VERSION`, `MAX_ADVISE_CARDS`, and `MAX_ADVISE_BYTES`.
+Records reject unknown keys and coercion; nullable fields remain required. HTTP
+integration enforces the byte limit before parsing; these schemas enforce field
+and collection bounds. Wire schemas validate data, not verifier authorization,
+resource enforcement, DAG readiness, or transactional admission.
+
+`CandidateScore` extends `Candidate` with `expectedMs`, `qualityProbabilityPpm`,
+`sampleCount`, `poolLevel`, `normalizedCostPpm`, `rank`, and `constraints`.
+Pool levels are `exact`, `without-machine`, `without-kind`, `without-effort`, `prior`.
+Unknown estimates/probabilities/costs are null. `FitnessCell` names counts `judged`,
+`passes`, `failures`, `pending`, `infra`; its bounds are `windowStartMs`/`windowEndMs`,
+medians `medianDurationMs`/`medianTokens`, probability `probabilityPpm`, and provenance
+`sourceVersion`. Dropped dimensions are null. `Breaker` uses nullable timestamps,
+probe ID and last cause. These names freeze the previously prose-only fields.
+
+`lib/dispatcher/snapshot.mjs` exports `canonicalJson`, `canonicalHash`, `deepFreeze`,
+`createSnapshot`, `hashSnapshot`, `verifySnapshot`, `hashDecision`, and `hashCards`.
+Canonical JSON sorts keys and unordered collections bytewise (by ID when present),
+while retaining ready-card/project order and policy ranking/backoff order. Snapshot
+hashes omit their own ID/hash; policy hashes omit their own hash; decision hashes
+omit their own ID. Hashes use `sha256:<hex>`. Snapshot creation accepts all snapshot
+fields except ID/hash and returns a deeply frozen content-derived identity.
+
+`lib/dispatcher/policy.mjs` exports `createPolicy`, `hashPolicy`, `verifyPolicy`,
+`projectMode`, `DEFAULT_POLICY`, and `LEGACY_POLICY_INPUTS`. The checked-in immutable
+`configs/dispatcher-policy.json` is an off-by-default seed: timestamp zero denotes
+built-in configuration, not a measured observation or activation event. Daily-limit
+keys in this seed are provider templates; deployment must expand them to verified
+account IDs. Deployment supplies real registered host bindings and policy creation
+metadata. Empty roster/placement and quality priors cannot authorize placement.
+Legacy inputs preserve the advisor roster, preferences, token forecasts, and catalog
+with source provenance. Neither advisor nor catalog supplies bounded duration and
+success pseudo-counts, so no complete quality prior is fabricated from those inputs.
+
+`lib/dispatcher/store.mjs` exports `DISPATCHER_MIGRATION_ID`,
+`DISPATCHER_SCHEMA_VERSION`, `DISPATCHER_MIGRATION_LOCK_SQL`, and
+`DISPATCHER_SCHEMA_SQL`. The B6 runner owns the transaction, takes the advisory lock,
+runs additive DDL, and records checkpoints only after successful commit. B5 supplies
+the resumable historical projection; DDL itself does not claim backfill completion.
+The DDL preserves legacy raw rows/IDs and enforces organization-scoped links and
+admission identities. Claim overlap and release safety still require B5 transactions.
+
 ## 3. Hub interfaces and authorization
 
 Use existing signed-request verification, replay protection, project scopes and
