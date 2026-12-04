@@ -17,7 +17,7 @@ const OWNER_BODY_CAPS = new Map([
   ["/session/chat", BODY_CAP_OWNER_CHAT],
   ["/handoff", BODY_CAP_DEFAULT], ["/task", BODY_CAP_DEFAULT], ["/task/update", BODY_CAP_DEFAULT],
 ]);
-function bodyCap(P) { return P === "/session/prompt" ? BODY_CAP_PROMPT : BODY_CAP_DEFAULT; }
+function bodyCap(P) { return P === "/advise" ? 1024 * 1024 : P === "/session/prompt" ? BODY_CAP_PROMPT : BODY_CAP_DEFAULT; }
 function ownerBodyCap(req, P) {
   const cap = OWNER_BODY_CAPS.get(P) || bodyCap(P);
   if (cap <= bodyCap(P) || !Object.values(HDR).every(h => req.headers[h])) return bodyCap(P);
@@ -170,7 +170,7 @@ function projectFromRequest(P, q, b, method) {
   return canon(String(b?.project || q?.project || "").slice(0, 80));
 }
 // Cross-project actions require a declared link or the operator identity, even with wildcard scopes (#6228).
-const CROSS_PROJECT_ENDPOINTS = new Set(["/send", "/task", "/task/update", "/register", "/invite"]);
+const CROSS_PROJECT_ENDPOINTS = new Set(["/send", "/task", "/task/update", "/register", "/invite", "/dispatch"]);
 function projectsLinked(a, b) {
   if (!a || !b || a === b) return true;
   return overseerPolicy().links.some(l => {
@@ -204,7 +204,7 @@ function crossProjectTarget(P, b) {
     const to = String(b.to);
     return canon(state.peers[to]?.project || (to.includes(":") ? to.slice(to.lastIndexOf(":") + 1) : ""));
   }
-  if (P === "/task" || P === "/register") return canon(String(b?.project || "").slice(0, 80));
+  if (P === "/task" || P === "/register" || P === "/dispatch") return canon(String(b?.project || "").slice(0, 80));
   if (P === "/task/update") {
     const t = state.tasks.find(x => x.id === Number(b?.id));
     return t?.project || "";

@@ -206,7 +206,19 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       markDirty(); return json(res, 200, { ok: true, task: t });
     }
     if (req.method === "POST" && P === "/task/update") {    // move/edit a card
-      const b = await body(req); const found = state.tasks.find(x => x.id === Number(b.id));
+      const b = await body(req);
+      if (ctx.dispatcher) {
+        try {
+          const guarded = crossProjectGuard(auth, P, b);
+          if (!guarded.ok) return json(res, guarded.code, { error: guarded.error });
+          const task = await ctx.mutateDispatcherCard(b, auth);
+          if (task) return json(res, 200, { ok: true, task });
+        } catch (error) {
+          const status = error.name === 'ZodError' ? 422 : error.status || 503;
+          return json(res, status, { code: error.code || 'schema_invalid' });
+        }
+      }
+      const found = state.tasks.find(x => x.id === Number(b.id));
       const t = found && copyTask(found);
       if (!t) return json(res, 404, { error: "no such task" });
       const cpg = crossProjectGuard(auth, P, b);
