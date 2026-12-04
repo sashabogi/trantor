@@ -12,7 +12,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { routeAdmin } from '../../hub/routes/admin.mjs';
-import { fetchBalances } from '../../lib/balances.mjs';
+import { fetchBalances, snapshotPayload } from '../../lib/balances.mjs';
 import { DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 
 const POLICY = DEFAULT_POLICY;
@@ -455,6 +455,11 @@ test('runner and balance collector emit the same opaque subject from one Codex l
   assert.equal(balance.subject, runner.subject);
   assert.equal(balance.subject, providerSubject({ provider: 'codex', loginId: 'account-fixture' }));
   assert.equal(balance.subjectReason, null);
+  assert.ok(!JSON.stringify(balance).includes(balance.subject));
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(balance)), 'subject'), false);
+  const pushed = snapshotPayload([balance], { machine: 'fixture', profile: {} });
+  assert.equal(JSON.parse(JSON.stringify(pushed)).balances[0].subject, runner.subject);
+
   for (const secret of ['account-fixture', 'user-fixture', 'secret-access', 'private@example.test']) {
     assert.ok(!JSON.stringify({ balance, runner }).includes(secret));
   }
