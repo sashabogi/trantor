@@ -37,9 +37,13 @@ strictest), never auto.
 
 1. `lib/integrate.mjs` mergeSeat, and every CLI path that lands, checks the effective policy first.
    A refusal names the mode and the action that would land it.
-2. The operator's checkout gets a Trantor-managed `pre-merge-commit` and `post-checkout` guard that
-   refuses a landing by an agent identity when the policy says click-only. An operator's own git
-   commands are never blocked.
+2. The operator's checkout gets a Trantor-managed `reference-transaction` hook (git 2.28+). In the
+   prepared state it aborts any ref update (fast-forward or merge commit, commit, reset, HEAD moving to
+   another branch) when the policy is click-only and the actor carries an agent identity
+   (`TRANTOR_AGENT_IDENTITY` or `RELAY_SESSION`, set by runners and the orchestrator's shell). It reads
+   a local policy cache kept fresh from the hub; a missing or stale cache means strict, for agents
+   only. The operator's own shell carries no agent identity and is never blocked. Working-tree-only
+   changes are refused at the source (integrate, the orchestrator), not by the hook.
 3. The orchestrator integrates in its integration worktree and lands only through the gated path,
    never with a raw `git merge` in the operator's checkout.
 
