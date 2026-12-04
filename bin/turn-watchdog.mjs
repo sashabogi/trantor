@@ -10,6 +10,7 @@ import { hostId } from "../lib/project.mjs";
 import { signedPost } from "../hooks/lib/api.mjs";
 import { refreshTurnLiveness } from "../lib/turnstate.mjs";
 import { readHeavyGateWait } from "../lib/heavy-gate-wait.mjs";
+import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 const [stampFile, errFile, windowMsRaw, session, project, hub, transcriptDir = "", workDir = "", stallFile = "", turnStateFile = "", heavyWaitDir = ""] = process.argv.slice(2);
 // SAFETY: the 10-minute floor lives in crew-runner.mjs (the default when TRANTOR_TURN_WATCHDOG_MS
@@ -56,6 +57,15 @@ const runnerAlive = () => {
 // The runner is blocked in spawnSync for the whole turn, so presence beats from this helper.
 // The stamp check pins every beat to this runner and turn; killing the watchdog clears the timer.
 const presence = armed.presence;
+const worktree = armed.worktree;
+const worktreeStatus = worktree ? createWorktreeStatusReporter({
+  ...worktree,
+  post: async status => {
+    const result = await signedPost(`${hub}/worktree-status`, status, { session, timeoutMs: 5000 });
+    if (!result.ok || !result.json?.ok) throw new Error(result.json?.error || `hub ${result.status}`);
+  },
+}) : null;
+worktreeStatus?.start();
 let presenceBusy = false;
 async function beatPresence() {
   if (!presence || presenceBusy) return;
@@ -64,10 +74,14 @@ async function beatPresence() {
   presenceBusy = true;
   try {
     await signedPost(`${hub}/register`, presence.payload, { session, timeoutMs: 5000 });
+    await worktreeStatus?.heartbeat();
   } catch {} finally { presenceBusy = false; }
 }
 const presenceTimer = presence ? setInterval(beatPresence, Math.max(100, Number(presence.intervalMs) || 60000)) : null;
-process.on("exit", () => { if (presenceTimer) clearInterval(presenceTimer); });
+process.on("exit", () => {
+  if (presenceTimer) clearInterval(presenceTimer);
+  worktreeStatus?.stop();
+});
 
 // One observation of every liveness channel: stderr growth, transcript mtime, worktree mtime.
 const ago = (t) => (t > 0 ? `${Math.max(1, Math.round((Date.now() - t) / 60000))}m ago` : "never");

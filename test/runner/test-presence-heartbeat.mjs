@@ -32,9 +32,20 @@ test("a working turn stays online beyond the hub's online window", async t => {
   const work = fs.mkdtempSync(join(outputDir, "presence-heartbeat-"));
   const bus = join(work, ".agent-bus"), bin = join(work, "bin");
   const capture = join(work, "midturn-peer.json");
+  const statusCapture = join(work, "midturn-worktree.json");
+  const repo = join(work, "repo");
   const session = "kimi:presence-drill";
   fs.mkdirSync(bus);
   fs.mkdirSync(bin);
+  fs.mkdirSync(repo);
+  for (const args of [
+    ["init", "-b", "seat/kimi"], ["config", "user.email", "seat@example.test"],
+    ["config", "user.name", "Seat Test"], ["commit", "--allow-empty", "-m", "initial"],
+  ]) {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
   const hub = await startTestHub({ env: { RELAY_ONLINE_MS: "600", RELAY_PEER_TTL_MS: "10000" } });
   let watchdog;
   t.after(async () => {
@@ -50,6 +61,9 @@ await new Promise(resolve => setTimeout(resolve, 1200));
 const response = await fetch(process.env.TRANTOR_TEST_HUB + "/peers");
 const body = await response.json();
 writeFileSync(process.env.TRANTOR_TEST_CAPTURE, JSON.stringify(body.peers.find(peer => peer.session === process.env.TRANTOR_TEST_SESSION)));
+const statusResponse = await fetch(process.env.TRANTOR_TEST_HUB + "/worktree-status?project=presence-drill");
+const statuses = await statusResponse.json();
+writeFileSync(process.env.TRANTOR_TEST_STATUS_CAPTURE, JSON.stringify(statuses.statuses.find(status => status.seat === "kimi")));
 '
 echo 'the long turn is still working and its presence must remain online past the hub window'
 `, { mode: 0o755 });
@@ -63,6 +77,7 @@ echo 'the long turn is still working and its presence must remain online past th
     RELAY_PROJECT: "presence-drill",
     TRANTOR_TEST_HUB: hub.base,
     TRANTOR_TEST_CAPTURE: capture,
+    TRANTOR_TEST_STATUS_CAPTURE: statusCapture,
     TRANTOR_TEST_SESSION: session,
   });
   const logs = [];
@@ -97,7 +112,7 @@ echo 'the long turn is still working and its presence must remain online past th
     spawnSync,
     AGENT: "kimi", PERSONA: "kimi", PROJ: "presence-drill", SESSION: session, HUB: hub.base,
     EFFORT: null, EFFORT_FLAG: { flag: "", text: "" },
-    TURN_DIR: work, ERRF: join(work, "err.txt"), TRANSCRIPT_DIR: work, RUNNER_ID: "drill",
+    TURN_DIR: repo, ERRF: join(work, "err.txt"), TRANSCRIPT_DIR: work, RUNNER_ID: "drill",
     MODEL: "", STATE_SCHEMA_FILE: "", TURN_MAX_MS: 10000, TURN: 0, sid: "", inFollowUp: true,
     PRESENCE_MS: 150, MACHINE_LABEL: "", sessionCard: 13939,
     // #13923: runTurn exports the seat-instance stamp into the turn shell.
@@ -115,6 +130,10 @@ echo 'the long turn is still working and its presence must remain online past th
   assert.equal(peer.online, true, `mid-turn peer must remain online: ${JSON.stringify(peer)}`);
   assert.equal(peer.phase, "working");
   assert.match(peer.status, /^working/);
+  const status = JSON.parse(fs.readFileSync(statusCapture, "utf8"));
+  assert.equal(status.head, head, "the detached watchdog must report worktree state while spawnSync blocks the runner");
+  assert.equal(status.branch, "seat/kimi");
+  assert.equal(status.machine, "macbook-pro-m1");
   const ended = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
   assert.equal(ended.phase, "idle");
   await new Promise(resolve => setTimeout(resolve, 500));

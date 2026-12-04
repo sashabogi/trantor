@@ -46,6 +46,31 @@ function sourceData(nowMs) {
   };
 }
 
+test('presence translation keeps crew seats and lists machines without health beats', () => {
+  const nowMs = 2_000_000_000_000;
+  const evidence = buildEvidence({ orgId: 'local', nowMs,
+    machines: [{ machine: 'netcup', ts: nowMs - 1000, cores: 8 }],
+    seats: [
+      { session: 'kimi-9:trantor', machine: 'netcup', llm: 'kimi', kind: 'agent', online: true, lastSeen: nowMs - 1000 },
+      { session: 'claude-3:trantor', machine: 'macbook-pro-m1', llm: 'claude', kind: 'agent', online: true, lastSeen: nowMs - 1000 },
+      { session: 'MacBook-Pro-M1:trantor', machine: '', llm: 'claude', kind: 'orch', online: true, lastSeen: nowMs - 1000 },
+      { session: 'sasha@mac', machine: '', llm: '', kind: '', online: true, lastSeen: nowMs - 1000 },
+      { session: 'old-7:trantor', machine: 'netcup', llm: 'codex', kind: 'agent', online: false, lastSeen: nowMs - DEFAULT_POLICY.machineTtlMs },
+    ] });
+  const seats = evidence.filter(row => row.kind === 'seat');
+  assert.deepEqual(seats.map(row => row.id).sort(), ['MacBook-Pro-M1:trantor', 'claude-3:trantor', 'kimi-9:trantor']);
+  assert.equal(seats.find(row => row.id === 'MacBook-Pro-M1:trantor').record.machine, 'MacBook-Pro-M1');
+  assert.ok(seats.every(row => row.record.accountId === null));
+  const machines = evidence.filter(row => row.kind === 'machine');
+  assert.deepEqual(machines.map(row => row.id).sort(), ['MacBook-Pro-M1', 'netcup']);
+  const mac = machines.find(row => row.id === 'MacBook-Pro-M1');
+  assert.equal(mac.source, 'presence');
+  assert.equal(mac.record.activeSeats, 2);
+  assert.equal(mac.record.health.status, 'unknown');
+  assert.equal(mac.record.health.value, null);
+  assert.equal(machines.find(row => row.id === 'netcup').record.activeSeats, 1);
+});
+
 test('balance translation uses B1 account binding and never turns an unmapped login into a funded account', () => {
   const nowMs = 2_000_000_000_000;
   const [evidence] = buildEvidence({ orgId: 'local', nowMs,
