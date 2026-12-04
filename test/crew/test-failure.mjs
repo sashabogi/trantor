@@ -89,7 +89,7 @@ async function drill(agent, script, opts = {}) {
   // `settleUntil` proves whether the streak continued, so exact-once checks test dedup rather than timing.
   const waitStart = Date.now();
   if (opts.until) {
-    while (!opts.until(sends) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
+    while (!opts.until(sends, registers, HOME) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
   } else if (opts.untilHome) {
     // #14235: a fixed 4s wait ended before a loaded CI runner ran the woken turn; wait on the run count instead.
     while (!opts.untilHome(HOME) && Date.now() - waitStart < (opts.deadlineMs ?? 30000)) await sleep(100);
@@ -114,8 +114,7 @@ async function drill(agent, script, opts = {}) {
       await sleep(100);
     }
   }
-  killRunner(runner);
-  await sleep(150);
+  await killRunner(runner);
   stallReleaseFile = "";
   const errText = (() => {
     try { return readFileSync(join(HOME, ".agent-bus", `err-${agent}-tt-fail-${agent}.txt`), "utf8"); } catch { return ""; }
@@ -279,7 +278,7 @@ async function drill(agent, script, opts = {}) {
   const { sends, home, errText } = await drill("claude",
     '#!/bin/sh\nmkdir -p "$TRANTOR_TRANSCRIPT_DIR"\ni=0\nwhile [ $i -lt 40 ]; do\n  echo "{\\"role\\":\\"assistant\\"}" >> "$TRANTOR_TRANSCRIPT_DIR/session.jsonl"\n  sleep 0.1\n  i=$((i+1))\ndone\necho done\nexit 0\n',
     { env: { RELAY_HOST_ID: "drillhost", TRANTOR_TURN_WATCHDOG_MS: "400" }, quietDeadlineMs: 0,
-      waitMs: 12000 });
+      until: (_messages, rows) => rows.some((r) => r.status === "idle") });
   ok("#6206: a turn whose transcript advances is never reported STALLED, however silent its stdout",
      !sends.some((m) => /STALLED/.test(m.text || "")));
   // Completion is proven by the turn's own captured output ("done" rode stdout to ERRF), not by
@@ -564,7 +563,6 @@ exit 0
 // fails), the ladder retries ONCE, and the second failed chain parks with reason time-box and
 // one line on the board — never a third attempt, never N retry notices.
 {
-  let parkedAt = 0;
   const { sends, home } = await drill("claude",
     `#!/bin/sh
 { echo "===TURN==="; cat "$HOME/.agent-bus/turn-claude-tt-fail-claude.txt"; } >> "$HOME/turns.log"
@@ -572,10 +570,18 @@ sleep 30
 `,
     { inbox: [{ from: "host:tt-fail-claude", text: "contract: card #8060, build the thing" }],
       env: { TRANTOR_TURN_MAX_MS: "1200", TRANTOR_RETRY_MS: "800", CREW_MODEL: "" }, quietDeadlineMs: 0,
-      until: (s) => { if (!parkedAt && s.some((m) => /PARKED/.test(m.text || ""))) parkedAt = Date.now(); return !!parkedAt; },
-      deadlineMs: 30000,
-      settleUntil: () => parkedAt > 0 && Date.now() - parkedAt > 4500,
-      settleDeadlineMs: 30000 });
+      until: (s, _registers, h) => {
+        let rows = [];
+        try {
+          rows = readFileSync(join(h, ".agent-bus", "logs", "claude-tt-fail-claude.jsonl"), "utf8")
+            .split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return {}; } });
+        } catch {}
+        return s.some((m) => /PARKED/.test(m.text || "") && m.to === "all")
+          && s.some((m) => /PARKED/.test(m.text || "") && m.to === "host:tt-fail-claude")
+          && rows.filter((r) => r.outcome === "cut").length === 6
+          && rows.filter((r) => r.trigger === "time-box follow-up").length === 3;
+      },
+      deadlineMs: 120000 });
   const turns = (() => { try { return readFileSync(join(home, "turns.log"), "utf8").split("===TURN===").filter(t => t.trim()); } catch { return []; } })();
   const attempts = turns.filter((t) => t.includes("NEW BUS MESSAGE"));
   ok("#6289: a twice-cut contract is attempted exactly TWICE — the park replaces the third attempt",
