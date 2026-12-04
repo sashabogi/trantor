@@ -37,7 +37,10 @@ export function spawnRunner(args, options = {}) {
   return runner;
 }
 
-export function killRunner(runner) {
+export async function killRunner(runner) {
   runners.delete(runner);
+  if (!runner?.pid || runner.exitCode !== null || runner.signalCode !== null) return;
+  const closed = new Promise((resolve) => runner.once("close", resolve));
   killGroup(runner);
+  await closed;
 }
