@@ -210,6 +210,40 @@ async fn stash_save_list_apply_pop_and_drop_include_untracked_files() {
 }
 
 #[tokio::test]
+async fn stash_paths_moves_only_the_chosen_files_into_the_stash() {
+    let f = fixture("stash-paths");
+    std::fs::write(f.repo.join("a.txt"), "stash only this\n").unwrap();
+    std::fs::write(f.repo.join("new.txt"), "untracked keeps\n").unwrap();
+    std::fs::write(f.repo.join("other.txt"), "untracked goes\n").unwrap();
+    git_stash_paths_at(&f.repo, "Stashed a.txt", &["a.txt".into(), "other.txt".into()]).await.unwrap();
+    let status = git(&f.repo, &["status", "--porcelain"]);
+    assert!(!status.contains("a.txt"), "a.txt should be clean: {status}");
+    assert!(!status.contains("other.txt"), "other.txt should be stashed: {status}");
+    assert!(status.contains("new.txt"), "new.txt should stay: {status}");
+    let list = git_stash_list_at(&f.repo).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].message.contains("Stashed a.txt"));
+    git_stash_change_at(&f.repo, "stash@{0}", "pop").await.unwrap();
+    assert_eq!(std::fs::read_to_string(f.repo.join("a.txt")).unwrap(), "stash only this\n");
+    assert_eq!(std::fs::read_to_string(f.repo.join("other.txt")).unwrap(), "untracked goes\n");
+    let _ = std::fs::remove_dir_all(&f.tmp);
+}
+
+#[tokio::test]
+async fn stash_paths_refuses_clean_files_options_and_escapes() {
+    let f = fixture("stash-paths-guard");
+    assert!(git_stash_paths_at(&f.repo, "clean", &["a.txt".into()]).await.is_err());
+    std::fs::write(f.repo.join("a.txt"), "changed\n").unwrap();
+    assert!(git_stash_paths_at(&f.repo, "none", &[]).await.is_err());
+    assert!(git_stash_paths_at(&f.repo, " ", &["a.txt".into()]).await.is_err());
+    for bad in ["--all", "../x", "/etc/passwd", ""] {
+        assert!(git_stash_paths_at(&f.repo, "bad", &[bad.to_string()]).await.is_err(), "{bad} should be refused");
+    }
+    assert!(git_stash_list_at(&f.repo).await.unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&f.tmp);
+}
+
+#[tokio::test]
 async fn stash_requires_a_message_a_change_and_a_real_stash_reference() {
     let f = fixture("stash-guard");
     assert!(git_stash_save_at(&f.repo, "empty").await.is_err());

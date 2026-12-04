@@ -172,8 +172,11 @@ export async function scopeStashes(project: string, agent: GitScopeArg): Promise
   return rows;
 }
 
-export async function scopeStashSave(project: string, agent: GitScopeArg, message: string): Promise<void> {
-  await invoke("git_stash_save", { project, ...scopeArgs(agent), message });
+/** #14730: `paths` stashes only those files (discard-to-stash); omit it to stash every change. */
+export async function scopeStashSave(project: string, agent: GitScopeArg, message: string, paths?: string[]): Promise<void> {
+  const args: PanelArgs & { message: string; paths?: string[] } = { project, ...scopeArgs(agent), message };
+  if (paths) args.paths = paths;
+  await invoke("git_stash_save", args);
 }
 
 export async function scopeStashChange(project: string, agent: GitScopeArg, reference: string, action: GitStashAction): Promise<void> {

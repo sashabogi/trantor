@@ -281,11 +281,43 @@ pub(crate) async fn git_stash_save_at(dir: &Path, message: &str) -> Result<(), S
     git_run(dir, &["stash", "push", "--include-untracked", "-m", message]).await
 }
 
+/// #14730: discard-to-stash for chosen files. Only those paths go into the stash; every other change stays.
+pub(crate) async fn git_stash_paths_at(dir: &Path, message: &str, paths: &[String]) -> Result<(), String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("stash message is empty".into());
+    }
+    if paths.is_empty() {
+        return Err("no files to stash".into());
+    }
+    if let Some(bad) = paths.iter().find(|p| p.is_empty() || p.starts_with('-') || Path::new(p.as_str()).is_absolute() || p.split('/').any(|c| c == "..")) {
+        return Err(format!("refusing to stash path {bad}"));
+    }
+    refuse_nested_checkouts(dir, paths)?;
+    let mut status_args = vec!["status", "--porcelain=v1", "--"];
+    status_args.extend(paths.iter().map(String::as_str));
+    if run_git_text_io(dir, &status_args).await?.trim().is_empty() {
+        return Err("Those files have no changes to stash".into());
+    }
+    let mut args = vec!["stash", "push", "--include-untracked", "-m", message, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git_run(dir, &args).await
+}
+
 #[tauri::command]
-pub(crate) async fn git_stash_save(project: String, agent: Option<String>, scope: Option<String>, message: String) -> Result<(), String> {
+pub(crate) async fn git_stash_save(
+    project: String,
+    agent: Option<String>,
+    scope: Option<String>,
+    message: String,
+    paths: Option<Vec<String>>,
+) -> Result<(), String> {
     let scope = parse_scope(agent.as_deref(), scope.as_deref())?;
     let dir = scope_dir_for_mutation(&project, &scope).await?;
-    git_stash_save_at(&dir, &message).await
+    match paths {
+        Some(paths) => git_stash_paths_at(&dir, &message, &paths).await,
+        None => git_stash_save_at(&dir, &message).await,
+    }
 }
 
 fn stash_ref(reference: &str) -> Result<&str, String> {

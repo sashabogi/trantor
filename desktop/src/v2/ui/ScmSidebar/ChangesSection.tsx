@@ -3,7 +3,7 @@
 // shows on hover. Every mutation reuses the Code screen's scoped git bridge; discard confirms and copies
 // to the Trash before restoring or removing anything. #14344: groups instead of one flat list.
 import { useState } from "react";
-import { Minus, MoreHorizontal, Plus, Undo2 } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, Minus, MoreHorizontal, Plus, Undo2 } from "lucide-react";
 import { isUnmerged, lineCountFor, stageableChanges, type GitStatusEntry } from "../../../features/code/gitApi";
 import { IconButton } from "../IconButton";
 import { ListRow } from "../ListRow";
@@ -11,7 +11,9 @@ import { Popover } from "../../shell/Popover";
 import { CommitBox } from "./CommitBox";
 import { fileChipLabel, type Letter } from "../../screens/Code/model";
 import { Counts, StatusLetter } from "../../screens/Code/parts";
-import { checkoutMutationRefusal, scopeStage } from "../../screens/Code/scopeGitApi";
+import { checkoutMutationRefusal, scopeStage, scopeStashSave } from "../../screens/Code/scopeGitApi";
+import { HunkList } from "./HunkList";
+import { statusSignature } from "../../screens/Code/SourceDocuments";
 import { DiscardConfirmation, useDiscard } from "../../screens/Code/DiscardControls";
 import { useShellMode } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
@@ -60,15 +62,20 @@ type RowProps = {
   onDiscard: (path: string) => void; discardReason: string | null;
   /** #14730: Orchestrator and Mixed list changes without stage or discard */
   readOnly: boolean;
+  /** #14730 Step 3: the row's hunks are showing below it */
+  expanded: boolean; onToggleHunks: (path: string) => void;
+  /** #14730 Step 3: discard-to-stash, so the change can come back */
+  onStash: (path: string) => void;
 };
 
-function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflict, onDiscard, discardReason, readOnly }: RowProps) {
+function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflict, onDiscard, discardReason, readOnly, expanded, onToggleHunks, onStash }: RowProps) {
   const n = lineCountFor(snap.counts, change.path);
   const verb = unstage ? "Unstage" : "Stage";
   const cut = change.path.lastIndexOf("/");
   // #14633: an untracked row's stage action is a labeled, always-visible chip — a hover-only + is
   // not findable, and a person new to the app has no way to learn what staging is.
   const untracked = !readOnly && !unstage && change.letter === "U";
+  const hunks = !readOnly && !change.conflict && change.letter !== "U";
   // #14268: Enter opens the diff, Space stages or unstages, Delete discards, like an IDE's changes list.
   const keys = (e: { key: string; preventDefault: () => void }) => {
     if (readOnly) return;
@@ -81,6 +88,18 @@ function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflic
       name={cut < 0 ? change.path : change.path.slice(cut + 1)} meta={cut > 0 ? change.path.slice(0, cut) : undefined}
       trailing={n ? <Counts plus={n.plus} minus={n.minus} /> : undefined}
       actions={readOnly ? undefined : <>
+        {hunks && (
+          <IconButton label={`${expanded ? "Hide" : "Show"} hunks for ${change.path}`} title={expanded ? "Hide hunks" : "Stage or unstage by hunk"} size={20}
+            onClick={() => onToggleHunks(change.path)}>
+            {expanded ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+          </IconButton>
+        )}
+        {!unstage && (
+          <IconButton label={`Stash ${change.path}`} title={discardReason ?? "Move this change to a stash, to bring back later"} size={20}
+            disabled={!!discardReason} onClick={() => onStash(change.path)}>
+            <Archive size={12} aria-hidden />
+          </IconButton>
+        )}
         <IconButton label={`Discard ${change.path}`} title={discardReason ?? "Copy to Trash, then discard"} size={20} disabled={!!discardReason}
           onClick={() => onDiscard(change.path)}>
           <Undo2 size={12} aria-hidden />
@@ -122,6 +141,7 @@ export type ChangesSectionProps = {
 export function ChangesSection({ project, snap, selected, onOpen, onMutated, onOpenConflict, readOnly = false }: ChangesSectionProps) {
   const [error, setError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const mode = useShellMode();
   const discard = useDiscard(project, snap.scope, onMutated);
   const refusal = checkoutMutationRefusal(snap.scope, mode);
@@ -137,14 +157,31 @@ export function ChangesSection({ project, snap, selected, onOpen, onMutated, onO
       .then(() => { setError(null); onMutated(); })
       .catch(e => setError(e instanceof Error ? e.message : String(e)));
   };
-  const rowsOf = (list: FlatChange[], unstage: boolean) => list.map(r => (
-    <div key={`${unstage ? "s" : "u"}-${r.path}`}>
-      <ChangeRow change={r} snap={snap} selected={selected === r.path} unstage={unstage}
-        onOpen={onOpen} onStage={(path, un) => stage([path], un)} onConflict={p => onOpenConflict?.(p)}
-        onDiscard={path => discard.setTarget({ path })} discardReason={refusal ?? (r.conflict ? "Resolve this conflict before discarding" : null)} readOnly={readOnly} />
-      {confirmation(r.path)}
-    </div>
-  ));
+  const stash = (path: string) => {
+    scopeStashSave(project, snap.scope, `Stashed ${path}`, [path])
+      .then(() => { setError(null); onMutated(); })
+      .catch(e => setError(e instanceof Error ? e.message : String(e)));
+  };
+  const toggle = (key: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
+  const sig = statusSignature(snap);
+  const rowsOf = (list: FlatChange[], unstage: boolean) => list.map(r => {
+    const key = `${unstage ? "s" : "u"}-${r.path}`;
+    const expanded = !readOnly && open.has(key);
+    return (
+      <div key={key}>
+        <ChangeRow change={r} snap={snap} selected={selected === r.path} unstage={unstage}
+          onOpen={onOpen} onStage={(path, un) => stage([path], un)} onConflict={p => onOpenConflict?.(p)}
+          onDiscard={path => discard.setTarget({ path })} discardReason={refusal ?? (r.conflict ? "Resolve this conflict before discarding" : null)} readOnly={readOnly}
+          expanded={expanded} onToggleHunks={() => toggle(key)} onStash={stash} />
+        {expanded && <HunkList project={project} scope={snap.scope} path={r.path} side={unstage ? "staged" : "unstaged"} revision={sig} onMutated={onMutated} />}
+        {confirmation(r.path)}
+      </div>
+    );
+  });
   const discardMenu = (
     <span className="relative">
       <IconButton label="More actions for Changes" title="More actions" size={20} onClick={() => setMoreOpen(o => !o)}>

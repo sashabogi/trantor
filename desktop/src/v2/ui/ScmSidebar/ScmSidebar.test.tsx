@@ -52,7 +52,7 @@ const SEATS: SeatInfo[] = [
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "netcup", hasWorktree: false },
 ];
 
-type IpcArgs = { project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string };
+type IpcArgs = { project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string; side?: string };
 type Call = { command: string; args: IpcArgs };
 let calls: Call[];
 type OpenedCommit = { sha: string; path?: string };
@@ -110,6 +110,9 @@ beforeEach(() => {
     if (command === "git_stash_list") return stashReply;
     if (command === "git_worktrees") return JSON.stringify(worktreeReply);
     if (command === "git_stash_save" || command === "git_stash_change") return null;
+    if (command === "file_diff") return args.path === "bin/a.mjs" && args.side === "unstaged"
+      ? "diff --git a/bin/a.mjs b/bin/a.mjs\n--- a/bin/a.mjs\n+++ b/bin/a.mjs\n@@ -1 +1 @@\n-a\n+b\n" : "";
+    if (command === "git_apply_patch") return "applied";
     if (command === "plugin:event|listen") return 1;
     return null;
   });
@@ -908,5 +911,29 @@ describe("the sidebar per mode (#14730)", () => {
       await render("trantor", null);
       expect(host.querySelector("[data-git-bar]")).toBeNull();
     }
+  });
+  it("Developer opens a row's hunks inline and stages one; the other modes offer no hunk control (Step 3)", async () => {
+    await render();
+    await click(byLabel("Show hunks for bin/a.mjs"));
+    await flush();
+    const stageHunk = host.querySelector<HTMLButtonElement>('[data-hunks="bin/a.mjs"] [data-hunk] button');
+    expect(stageHunk?.textContent).toBe("Stage");
+    await click(stageHunk);
+    await flush();
+    expect(calls.find(c => c.command === "git_apply_patch")?.args).toMatchObject({ project: "trantor", agent: "glm-5", path: "bin/a.mjs", action: "stage" });
+    expect(mutations).toBeGreaterThan(0);
+    for (const mode of ["orchestrator", "mixed"]) {
+      localStorage.setItem("trantor.v2.mode", mode);
+      await render();
+      expect(byLabel("Show hunks for bin/a.mjs")).toBeNull();
+      expect(byLabel("Stash bin/a.mjs")).toBeNull();
+    }
+  });
+
+  it("Developer stashes one file instead of discarding it (Step 3)", async () => {
+    await render();
+    await click(byLabel("Stash bin/a.mjs"));
+    expect(calls.find(c => c.command === "git_stash_save")?.args).toEqual({ project: "trantor", agent: "glm-5", message: "Stashed bin/a.mjs", paths: ["bin/a.mjs"] });
+    expect(calls.some(c => c.command === "git_discard")).toBe(false);
   });
 });
