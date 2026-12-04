@@ -112,7 +112,7 @@ const DIR = RUNNER_ARGV[1] || process.cwd();
 const PROJ = process.env.RELAY_PROJECT || runnerOption("project") || resolveProject(DIR);
 let machineConfig = {};
 try { machineConfig = JSON.parse(readFileSync(join(process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus"), "config.json"), "utf8")); } catch {}
-const MACHINE_LABEL = machineLabel(machineConfig);
+const MACHINE_LABEL = machineLabel(machineConfig) || hostId();
 
 function gitOut(args, cwd = DIR) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 8000 });
@@ -228,7 +228,7 @@ async function api(path, body) {
   let payload;
   if (body) {
     payload = { ...body };
-    if (path === "/register") payload.machine = MACHINE_LABEL || hostId().toLowerCase();
+    if (path === "/register") payload.machine = MACHINE_LABEL;
   }
   const opts = body
     ? { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: JSON.stringify(payload) }
@@ -699,7 +699,7 @@ async function registerStatus(status, extra = {}) {
   }
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
-  payload.machine = MACHINE_LABEL || hostId().toLowerCase();
+  payload.machine = MACHINE_LABEL;
   payload.accountIdentity = cachedAccountIdentity;
   const body = JSON.stringify(payload);
   try {
@@ -1064,7 +1064,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     } : undefined;
     const presencePayload = { session: SESSION, project: PROJ, status: `working · ${trigger}`, persona: PERSONA,
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
-    presencePayload.machine = MACHINE_LABEL || hostId().toLowerCase();
+    presencePayload.machine = MACHINE_LABEL;
     presencePayload.accountIdentity = cachedAccountIdentity;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
@@ -1379,7 +1379,7 @@ exit $turn_exit`;
       provider: providerForModel(DRIVER, actualModel), model: actualModel,
       effort: effortName(turnEffort.effort), harness: DRIVER,
       taskKind: cardKind || "unknown", difficulty: cardDifficulty || "unknown",
-      machine: MACHINE_LABEL || "unknown", start: new Date(t0).toISOString(), end: new Date(endedAt).toISOString(),
+      machine: MACHINE_LABEL, start: new Date(t0).toISOString(), end: new Date(endedAt).toISOString(),
       commit: newCommit ? headAfter : "", outcome: finalOutcome,
       infraFailure: isInfraFailure(finalOutcome, failureReason), tokens: Number.isFinite(tokens) ? tokens : null,
     };
@@ -1717,7 +1717,7 @@ async function resolveWakeCard(messages, { session }) {
   if (pendingWake.length) log(`\x1b[33m${pendingWake.length} message(s) survived from a previous run — redelivering\x1b[0m`);
 
   const worktreeStatus = createWorktreeStatusReporter({
-    cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: MACHINE_LABEL || hostId(),
+    cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: MACHINE_LABEL,
     post: async status => {
       const result = await api("/worktree-status", status);
       if (!result?.ok) throw new Error(result?.error || "hub rejected snapshot");
@@ -1815,7 +1815,7 @@ async function resolveWakeCard(messages, { session }) {
   // machineLabel, read at boot). One small signed POST every HEALTH_BEAT_MS; failures stay silent
   // by the monitoring doctrine (state not event — a machine that stops beating reads stale on the
   // hub, which IS the honest "unreachable" signal, not an error to alert on).
-  if (machineConfig.healthHeartbeat === true && MACHINE_LABEL) {
+  if (machineConfig.healthHeartbeat === true && machineLabel(machineConfig)) {
     // A throw while building the payload must never reach the process: an unhandled rejection
     // here took a seat runner down on 0.18.131.
     const beat = () => {
