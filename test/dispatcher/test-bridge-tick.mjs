@@ -39,7 +39,7 @@ async function fixture(t, dispatcherBridgeGrant = null) {
   await service.activatePolicy('local', { expectedVersion: null, policy, reason: 'tick fixture', approvalId: 'shadow' }, owner);
   return { service, create, pool, durableStore, reads: () => reads, advance: (elapsed = 1) => { nowMs += elapsed; },
     register: (grantId, overrides = {}) => service.registerBridgeGrant('local', { ...grant, grantId, ...overrides }, owner),
-    evidence: async () => (await pool.query('SELECT grant_id,revision,registered_by,source FROM dispatcher_evidence ORDER BY revision')).rows,
+    evidence: async () => (await pool.query('SELECT grant_id,revision,registered_by,source FROM dispatcher_evidence ORDER BY revision,source')).rows,
     snapshot: async () => service.store.locked('local', async client => {
       const { snapshot } = await service.readAdvice(client, { orgId: 'local', request: {} });
       return verifySnapshot(snapshot);
@@ -55,7 +55,10 @@ test('configured grant is exact; missing, revoked and expired never fall back to
   await f.register('selected');
   await f.service.tick();
   assert.equal(f.reads(), 1);
-  assert.deepEqual(await f.evidence(), [{ grant_id: 'selected', revision: '1', registered_by: 'owner', source: 'presence' }]);
+  assert.deepEqual(await f.evidence(), [
+    { grant_id: 'selected', revision: '1', registered_by: 'owner', source: 'machine-beats' },
+    { grant_id: 'selected', revision: '1', registered_by: 'owner', source: 'presence' },
+  ]);
   assert.ok(!(await f.snapshot()).degraded.some(code => code.startsWith('bridge_grant_')));
   await f.register('selected', { revoked: true });
   f.advance();
@@ -67,7 +70,7 @@ test('configured grant is exact; missing, revoked and expired never fall back to
   await f.service.tick();
   assert.equal(f.reads(), 1);
   assert.ok((await f.snapshot()).degraded.includes('bridge_grant_missing'));
-  assert.equal((await f.evidence()).length, 1);
+  assert.equal((await f.evidence()).length, 2);
   assert.ok(!(await f.snapshot()).degraded.includes('seat_unknown'));
   f.advance(1000);
   assert.ok((await f.snapshot()).degraded.includes('seat_unknown'));
@@ -86,7 +89,10 @@ test('single active org grant ingests through operations tick and dedupes across
   await f.service.tick();
   await f.create().tick();
   assert.equal(f.reads(), 2);
-  assert.deepEqual(await f.evidence(), [{ grant_id: 'only', revision: '1', registered_by: 'owner', source: 'presence' }]);
+  assert.deepEqual(await f.evidence(), [
+    { grant_id: 'only', revision: '1', registered_by: 'owner', source: 'machine-beats' },
+    { grant_id: 'only', revision: '1', registered_by: 'owner', source: 'presence' },
+  ]);
   assert.ok(!(await f.snapshot()).degraded.includes('seat_unknown'));
   assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_collectors')).rows[0].n, 0);
 });

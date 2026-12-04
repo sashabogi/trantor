@@ -36,7 +36,7 @@ The runner treats collection and transport as best-effort: a Git or hub failure 
 
 ## Timing
 
-The runner scans for worktree changes every 3,000 ms using asynchronous Git and file I/O. A changed digest schedules one report after a 2,000 ms quiet period; further changes restart that timer, so an edit burst produces one debounced report. Numstat runs only when the porcelain digest changes; unchanged scans reuse the prior file list and diffstats. Each runner heartbeat also collects and sends the current snapshot, even when unchanged, so the latest state is refreshed after a quiet period or recovered transport failure. A clean worktree is reported with `fileCount: 0` and `files: []`.
+The runner scans for worktree changes every 3,000 ms using asynchronous Git and file I/O. A changed digest schedules one report after a 2,000 ms quiet period; further changes restart that timer, so an edit burst produces one debounced report. Numstat runs only when the porcelain digest changes; unchanged scans reuse the prior file list and diffstats. Each runner heartbeat also collects and sends the current snapshot, even when unchanged, so the latest state is refreshed after a quiet period, a hub restart or recovered transport failure. Because the runner blocks in `spawnSync` during a CLI turn, the detached turn watchdog sends the same heartbeat on the presence cadence while that turn is active. A clean worktree is reported with `fileCount: 0` and `files: []`.
 
 ## Hub API and live delivery
 

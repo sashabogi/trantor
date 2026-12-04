@@ -1053,7 +1053,8 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
     presencePayload.machine = MACHINE_LABEL || hostId().toLowerCase();
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
-      presence: { intervalMs: PRESENCE_MS, payload: presencePayload } }));
+      presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
+      worktree: { cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: presencePayload.machine } }));
     const wd = spawn(process.execPath, [join(import.meta.dirname, "turn-watchdog.mjs"), STAMPF, ERRF, String(WD_MS), SESSION, PROJ, HUB, TRANSCRIPT_DIR, TURN_DIR,
       // #7752: the stall marker only exists when a box does — with no box there is no sweep to
       // end the turn, so the watchdog stays report-only (reporting is the whole job, boxless).
