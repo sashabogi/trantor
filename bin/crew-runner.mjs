@@ -17,6 +17,7 @@ import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
 import { writeTurnState } from "../lib/turnstate.mjs";
+import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
 import { alignSeatWorktree, applyWorktreeDeclaration, ensureSeatWorktree, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
@@ -186,6 +187,9 @@ const log = (s) => console.log(`\x1b[38;5;43m[runner]\x1b[0m ${redactKeys(String
 const LOGDIR = join(homedir(), ".agent-bus", "logs");
 try { mkdirSync(LOGDIR, { recursive: true }); } catch {}
 let TURN = releaseState?.turn || 0;
+let lastTurnStartedAt = Number(releaseState?.lastTurnStartedAt) || 0;
+const TURNLESS_MS = Math.max(50, Number(process.env.RUNNER_TURNLESS_MS) || TURNLESS_AFTER_MS);
+let turnlessAlertKey = releaseState?.turnlessAlertKey || "";
 // #13923: when THIS seat instance started. A seat name is reused across instances and the board's
 // assignee only knows the name, so the my-cards surfaces (relay_board mine, the own-card reroute)
 // fence assignments against this stamp — cards assigned before it are a predecessor's (#12138).
@@ -673,6 +677,10 @@ async function balanceRows() {
 // The detached watchdog repeats the working payload once a minute: runTurn blocks this event loop.
 const PRESENCE_MS = Math.max(100, Number(process.env.RUNNER_PRESENCE_MS) || 60_000);
 async function registerStatus(status, extra = {}) {
+  if (extra.phase === "working") {
+    lastTurnStartedAt = Number(extra.phaseSince) || Date.now();
+    turnlessAlertKey = "";
+  }
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
   if (MACHINE_LABEL) payload.machine = MACHINE_LABEL;
@@ -925,7 +933,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   await registerStatus(`working · ${trigger}`, { phase: "working", phaseSince: t0 });
   // #7749: the same boundary on disk — the watchdog refreshes lastBytesAt/lastTranscriptAt while
   // the turn runs, so a live reader sees the turn advance without waiting for its end.
-  writeTurnState(PERSONA, PROJ, { turn: TURN, phase: "working", since: t0, card: sessionCard || 0, lastBytesAt: t0, lastTranscriptAt: 0 });
+  writeTurnState(PERSONA, PROJ, { turn: TURN, phase: "working", since: t0, card: sessionCard || 0, lastBytesAt: t0, lastTranscriptAt: 0, fault: "", turnless: null, alertDelivery: "" });
   const pf = join(homedir(), ".agent-bus", `turn-${PERSONA}-${PROJ}.txt`);
   appendFileSync(pf, "", { flag: "w" }); // truncate
   appendFileSync(pf, prompt);
@@ -1674,6 +1682,7 @@ async function resolveWakeCard(messages, { session }) {
   const shed = restored.wake.filter(isExpiredHubAlert).length +
                restored.bcast.filter(isExpiredHubAlert).length;
   let pendingWake = restored.wake.filter(shouldWake);
+  stampWakeDelivery(pendingWake);
   let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
   if (shed) {
     log(`\x1b[33mdropped ${shed} expired hub staleness alert(s) older than ${Math.round(HUB_ALERT_TTL_MS / 60000)}m — they describe conditions that have long since changed\x1b[0m`);
@@ -1704,6 +1713,49 @@ async function resolveWakeCard(messages, { session }) {
     await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
   }
   let lastTurnAt = releaseState?.lastTurnAt || Date.now();
+  async function checkTurnless() {
+    const cardStatuses = {};
+    for (;;) {
+      const candidate = turnlessContract({
+        messages: pendingWake, session: SESSION, nowMs: Date.now(), lastTurnStartedAt,
+        awaitingAsk: !!awaitingAsk, parked: !!parkState,
+        pausedCards: budgetStop ? [budgetStop.card] : [], cardStatuses, stuckAfterMs: TURNLESS_MS,
+      });
+      if (!candidate) return;
+      const key = `${candidate.wakeId}:${candidate.deliveredAt}`;
+      if (turnlessAlertKey === key) return;
+      if (candidate.card && cardStatuses[candidate.card] === undefined) {
+        const status = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${candidate.card}`)
+          .then(r => String(r?.task?.status || "")).catch(() => "");
+        cardStatuses[candidate.card] = status;
+        if (NON_RUNNABLE_CARD_STATUSES.has(status)) continue;
+      }
+      turnlessAlertKey = key;
+      const age = candidate.ageMs >= 60e3 ? `${Math.floor(candidate.ageMs / 60e3)}m` : `${Math.floor(candidate.ageMs / 1000)}s`;
+      const card = candidate.card ? ` card #${candidate.card}` : "";
+      const last = candidate.lastTurnStartedAt ? new Date(candidate.lastTurnStartedAt).toISOString() : "never";
+      const text = `⚠️ ${SESSION} alive-but-turnless — wake #${candidate.wakeId}${card} delivered ${age} ago, no turn started; runner pid ${process.pid}, phase idle, last turn start ${last}. Check wake delivery and the runner process.`;
+      const evidence = { wakeId: candidate.wakeId, card: candidate.card, deliveredAt: candidate.deliveredAt, ageMs: candidate.ageMs, pid: process.pid, lastTurnStartedAt: candidate.lastTurnStartedAt };
+      writeTurnState(PERSONA, PROJ, { phase: "idle", fault: "alive-but-turnless", turnless: evidence, alertDelivery: "sending" });
+      await registerStatus(`FAULT alive-but-turnless · wake #${candidate.wakeId}${card}`, { phase: "idle", fault: "alive-but-turnless" });
+      const orch = `${hostId()}:${PROJ}`;
+      const sender = String(candidate.message.from || "");
+      const to = sender && sender !== SESSION && !sender.startsWith("hub:") ? sender : orch;
+      let delivered = false;
+      try {
+        const response = await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" });
+        delivered = !!response && response.ok !== false;
+      } catch {}
+      writeTurnState(PERSONA, PROJ, { alertDelivery: delivered ? "delivered" : "failed" });
+      if (!delivered && candidate.card) {
+        await api("/task/update", { id: candidate.card, by: SESSION,
+          note: `alive-but-turnless: wake #${candidate.wakeId} has had no turn start for ${age}; runner pid ${process.pid}. Alert delivery FAILED; this note and the local turn-state file retain the incident.` }).catch(() => {});
+      }
+      cmuxStatus("turnless", "#ef6a6a", "alert", { alert: true, priority: 90 });
+      log(`${text} · alert delivery ${delivered ? "succeeded" : "FAILED"}`);
+      return;
+    }
+  }
   function restartForRelease() {
     const version = installedVersion();
     if (!newerVersion(version, bootVersion) || attemptedVersions.has(version)) return;
@@ -1719,7 +1771,7 @@ async function resolveWakeCard(messages, { session }) {
       writeFileSync(PENDF, JSON.stringify({ persona: PERSONA, agent: AGENT, project: PROJ, ts: Date.now(),
         wake: pendingWake, bcast: pendingBcast, seen: seenLedger, ask: awaitingAsk?.id || 0, askTo: awaitingAsk?.to || "" }));
       const state = { cursor, turn: TURN, sid, sessionCard, retryAt, deliveryFails,
-        noDeliveryRetry, askReleased, lastTurnAt, attempted: [...attemptedVersions], bootTs: BOOT_TS,
+        noDeliveryRetry, askReleased, lastTurnAt, lastTurnStartedAt, turnlessAlertKey, attempted: [...attemptedVersions], bootTs: BOOT_TS,
         cardTokens, cardCommits, cardStartedAt, budgetStop, budgetRetryAt,
         capHandoffs, capLogged, capArmed, capFreshTurn };
       process.execve(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)],
@@ -1764,6 +1816,7 @@ async function resolveWakeCard(messages, { session }) {
     // is owed but NEVER redelivered. #11559: a budget-paused card paces its own redeliveries on
     // budgetRetryAt - a clock that never delays a poll-delivered contract for a different card.
     if (pendingWake.length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); continue; }
+    await checkTurnless();
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
@@ -1856,6 +1909,7 @@ async function resolveWakeCard(messages, { session }) {
     if (!wake.length) { if (freshBatch.kept.length) { savePending(pendingWake, pendingBcast); log(`${freshBatch.kept.length} broadcast(s) batched (no wake) — ${pendingBcast.length} pending`); } continue; }
     // Queue BEFORE running the turn, and persist immediately. Everything between here and a clean
     // exit 0 — the CLI dying, the machine losing power — now leaves a record of what this seat owes.
+    stampWakeDelivery(wake);
     pendingWake.push(...wake);
     if (pendingWake.length > PENDING_MAX) {
       const dropped = pendingWake.splice(0, pendingWake.length - PENDING_MAX);
