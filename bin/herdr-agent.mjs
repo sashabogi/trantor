@@ -14,12 +14,14 @@ const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const LOG = "/tmp/trantor-herdr-server.log";
 const RESTORE_LOG = "/tmp/trantor-herdr-restore.log";
 const RESTORE_SCRIPT = join(homedir(), "Library", "LaunchAgents", "trantor-herdr-restore.sh");
+const LAUNCHCTL = process.env.TRANTOR_LAUNCHCTL_BIN || "/bin/launchctl";
 const D = "\x1b[2m", R = "\x1b[0m";
 
 const shellQuote = value => `'${String(value).replaceAll("'", `'\\''`)}'`;
 const xmlEscape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export function herdrBin() {
+  if (process.env.TRANTOR_HERDR_BIN) return process.env.TRANTOR_HERDR_BIN;
   // launchd runs with a minimal PATH, so the absolute path has to be baked in at install time.
   for (const p of [join(homedir(), ".local/bin/herdr"), "/opt/homebrew/bin/herdr", "/usr/local/bin/herdr"]) {
     if (existsSync(p)) return p;
@@ -131,25 +133,32 @@ if (cmd === "install") {
   writeFileSync(RESTORE_SCRIPT, restoreScriptBody({ herdr: bin }));
   chmodSync(RESTORE_SCRIPT, 0o755);
   writeFileSync(PLIST, plistBody(bin));
-  // bootout first so a re-install replaces rather than stacks
-  try { execFileSync("/bin/launchctl", ["bootout", `gui/${uid}/${LABEL}`], { stdio: "ignore" }); } catch { /* not loaded */ }
-  try {
-    execFileSync("/bin/launchctl", ["bootstrap", `gui/${uid}`, PLIST], { stdio: "ignore" });
-  } catch (e) {
-    console.error(`wrote ${PLIST} but launchctl bootstrap failed: ${e?.message || e}`);
-    process.exit(1);
+  let running = false;
+  try { running = /status:\s*running/.test(execFileSync(bin, ["status"], { encoding: "utf8" })); } catch { /* server down */ }
+  if (running) {
+    // #14774: this launchd job IS the running server; booting it out kills every restored pane.
+    console.log("herdr is already running; left the server and every pane alive — the updated plist takes effect at next login");
+  } else {
+    // bootout first so a re-install replaces rather than stacks
+    try { execFileSync(LAUNCHCTL, ["bootout", `gui/${uid}/${LABEL}`], { stdio: "ignore" }); } catch { /* not loaded */ }
+    try {
+      execFileSync(LAUNCHCTL, ["bootstrap", `gui/${uid}`, PLIST], { stdio: "ignore" });
+    } catch (e) {
+      console.error(`wrote ${PLIST} but launchctl bootstrap failed: ${e?.message || e}`);
+      process.exit(1);
+    }
   }
   console.log(`herdr's server now starts at login (${bin} server)`);
   console.log(`${D}plist: ${PLIST}   log: ${LOG}   restore log: ${RESTORE_LOG}${R}`);
 } else if (cmd === "remove") {
-  try { execFileSync("/bin/launchctl", ["bootout", `gui/${uid}/${LABEL}`], { stdio: "ignore" }); } catch { /* not loaded */ }
+  try { execFileSync(LAUNCHCTL, ["bootout", `gui/${uid}/${LABEL}`], { stdio: "ignore" }); } catch { /* not loaded */ }
   if (existsSync(PLIST)) { unlinkSync(PLIST); console.log("removed the herdr login agent"); }
   else console.log("no herdr login agent installed");
 } else if (cmd === "status") {
   const installed = existsSync(PLIST);
   let loaded = false;
   try {
-    loaded = execFileSync("/bin/launchctl", ["list"], { encoding: "utf8" }).split("\n").some(l => l.includes(LABEL));
+    loaded = execFileSync(LAUNCHCTL, ["list"], { encoding: "utf8" }).split("\n").some(l => l.includes(LABEL));
   } catch { /* launchctl unavailable */ }
   let running = false;
   try { running = /status:\s*running/.test(execFileSync(herdrBin() || "herdr", ["status"], { encoding: "utf8" })); } catch { /* server down */ }
