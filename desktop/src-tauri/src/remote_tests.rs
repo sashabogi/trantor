@@ -1016,3 +1016,14 @@ fn a_lasting_transcript_error_is_logged_once_per_episode() {
     assert!(m.note_read("p", &Ok(true)).is_none(), "healthy reads stay quiet");
     assert!(m.note_read("p", &missing).is_some(), "a failure after recovery is reported again");
 }
+
+// #14775: the mirror reads every seat from one herdr agent.list; a pane missing from it has no agent
+#[test]
+fn working_from_reads_one_status_map() {
+    let map: HashMap<String, String> =
+        [("w2R:p2N".to_string(), "working".to_string()), ("w9:p1".to_string(), "idle".to_string())].into();
+    assert_eq!(working_from(Some(&map), "w2R:p2N"), Some(true));
+    assert_eq!(working_from(Some(&map), "w9:p1"), Some(false));
+    assert_eq!(working_from(Some(&map), "w2Q:pE"), None, "a bare-shell pane is absent, not asked");
+    assert_eq!(working_from(None, "w2R:p2N"), None, "herdr unreachable is unknown");
+}

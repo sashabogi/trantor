@@ -311,7 +311,7 @@ struct Mirror {
 impl Mirror {
     /// The log line a transcript read deserves: one when an error starts or changes, one when it
     /// clears, nothing while the state holds. crebral-scrape-monitor's missing transcript printed
-    /// the same line every 1.5s for weeks (373,889 lines in app-stderr.log by 2026-11-28).
+    /// the same line every 1.5s for weeks (373,889 lines in app-stderr.log).
     fn note_read(&mut self, project: &str, result: &Result<bool, String>) -> Option<String> {
         match result {
             Err(error) if self.read_error.as_deref() != Some(error.as_str()) => {
@@ -905,6 +905,11 @@ async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>) {
     }
 }
 
+/// Whether a seat's pane is working, from one herdr status map. None: herdr unreachable or no agent.
+fn working_from(statuses: Option<&HashMap<String, String>>, pane: &str) -> Option<bool> {
+    statuses.and_then(|map| map.get(pane)).map(|status| status == "working")
+}
+
 pub(crate) fn start(app: tauri::AppHandle) {
     let (sender, receiver) = mpsc::unbounded_channel();
     if EVENTS.set(sender).is_err() {
@@ -926,6 +931,8 @@ pub(crate) fn start(app: tauri::AppHandle) {
                     .clone()
                     .unwrap_or_default();
                 let mut hosts = Vec::new();
+                // #14775: one agent.list per tick; an agent.get per seat failed every tick on bare-shell panes
+                let mut statuses = None;
                 for seat in seats {
                     let base = hub_base(&seat.project);
                     let key = (base.clone(), seat.project.clone());
@@ -948,8 +955,8 @@ pub(crate) fn start(app: tauri::AppHandle) {
                                 eprintln!("{line}");
                             }
                             if let Ok(true) = read {
-                                mirror.working = herdr::agent_status(&seat.surface)
-                                    .map(|status| status == "working");
+                                let map = statuses.get_or_insert_with(herdr::agent_statuses);
+                                mirror.working = working_from(map.as_ref(), &seat.surface);
                             }
                         }
                     }
