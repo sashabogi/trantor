@@ -33,13 +33,14 @@ function LandedCommit({ commit, fresh, onOpenCommit }: { commit: GitLandedCommit
   const files = commit.files.length;
   const plural = files === 1 ? "file" : "files";
   return (
-    <div data-landed={commit.sha} data-expanded={open || undefined}>
+    <div data-landed={commit.sha} data-expanded={open || undefined} className="@container">
       <ListRow name={commit.subject} mainClassName={fresh ? "v2-commit-new" : ""}
         leading={<span className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">{commit.sha.slice(0, 7)}</span>}
-        trailing={<span className="flex shrink-0 items-center gap-1.5 text-v2-small text-[var(--v2-faint)]">
+        trailing={<span data-landed-stats className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-v2-small text-[var(--v2-faint)]">
           {commit.merge && <span data-merge title="A merge: expanding lists what it landed, not the merged branch's history"
             className="rounded-sm border border-[var(--v2-edge-2)] px-1 text-v2-micro text-[var(--v2-muted)]">merge</span>}
-          <span data-landed-count>{files} {plural}</span>
+          {/* #14803: in a column too narrow for sha + stats the word goes before anything clips */}
+          <span data-landed-count>{files}<span data-landed-word className="@max-[13rem]:hidden"> {plural}</span></span>
           <Counts plus={sum(commit.files, "plus")} minus={sum(commit.files, "minus")} />
         </span>}
         actions={<IconButton data-open-commit label={`Open ${commit.subject} in History`} title={`Open ${commit.subject} in History`}
