@@ -1142,6 +1142,38 @@ The hub repeats the check on ingestion; either side may initiate the same idempo
 stop. Laggy token telemetry alone cannot advertise enforceable prepaid limits.
 D10 covers estimated, billed correction, unknown, multi-window and mixed-model data.
 
+### Measured subscription quota rates
+
+The policy draft calibrates each account/window from successive balance observations
+in versioned dispatcher account evidence. Tokens are structured non-cache `input +
+output` from turns recorded in `(previous observation, next observation]`, across
+all projects on the account; cache reads and writes are reported separately and are
+not added to this denominator. Historical seat bindings at the turn's end timestamp
+attribute usage to an account. Current bindings never backfill old turns. Failed
+turns still consume quota and therefore contribute when their usage is known.
+
+A qualifying interval has known balances, unchanged known reset time beyond the
+interval end, non-increasing remaining quota and positive known tokens. Conflicting
+same-time observations, unknown usage, resets and balance increases exclude the
+interval with a named reason. Repeated observations and turn IDs count once. Each
+window's rate is the median of consumed quota millionths per million tokens, rounded
+up to an integer. `quotaCalibrationMinimumIntervals` defaults to 5; below that count
+the rate remains null. These are estimates from completion-time telemetry, not
+per-request billing measurements or enforceable spend bounds.
+
+The planner currently applies one scalar `quotaMillionthsPerMTok` to every quota
+window. An account receives that scalar only when **every active quota window** has
+enough qualifying intervals; it is the **maximum of the per-window median rates**.
+This deliberately overestimates charges in cheaper windows so admission defers
+rather than understates their consumption. Any deficient window leaves the account
+rate null with a reason naming the window. The summary retains each window's rate,
+interval count, evidence period, exclusions and the selected maximum. Priors are
+seat-scoped for subscription accounts so different accounts cannot share a measured
+rate accidentally. `rateSource` is `measured:<n> intervals` for the selected window,
+and `rateAsOfMs` is its last qualifying observation. Prepaid USD rates retain their
+existing price-table source. Changing the planner to use a window-specific rate
+vector must preserve these provenance and minimum-evidence requirements.
+
 ### Stop-loss, daily reset and bounded liability
 
 Let E be the predicted charge. Reserve H = ceil(1.5 × E) plus the adapter's maximum
