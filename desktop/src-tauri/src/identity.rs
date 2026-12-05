@@ -6,7 +6,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 pub const SCHEME: &str = "trantor-v1";
 
@@ -274,18 +274,48 @@ pub fn sign(identity: &str, method: &str, path: &str, body: Option<&str>) -> Res
 /// resolveHub() uses — env, then the per-project pin, then the global default.
 pub fn hub_for_project(project: &str) -> String {
     if let Ok(u) = std::env::var("RELAY_URL") { if !u.is_empty() { return u; } }
-    let cfg_path = bus_dir().join("config.json");
-    if let Ok(raw) = fs::read_to_string(cfg_path) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(u) = v.get("hubs").and_then(|h| h.get(project)).and_then(|u| u.as_str()) {
-                return u.trim_end_matches('/').to_string();
+    static LAST_GOOD: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+    hub_from_config(&bus_dir().join("config.json"), project, &LAST_GOOD, Duration::from_millis(40), 5)
+}
+
+/// #14801: a config.json caught mid-write (empty or partial) used to send the app to the retired
+/// local hub. An unreadable file is retried briefly, then answered from the last config that
+/// parsed; loopback only when no config was ever read.
+fn hub_from_config(
+    path: &Path,
+    project: &str,
+    last_good: &std::sync::Mutex<Option<serde_json::Value>>,
+    pause: Duration,
+    attempts: u32,
+) -> String {
+    let mut parsed = None;
+    for attempt in 0..attempts {
+        match fs::read_to_string(path) {
+            Ok(raw) => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    parsed = Some(v);
+                    break;
+                }
             }
-            if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
-                return u.trim_end_matches('/').to_string();
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => {}
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(pause);
         }
     }
-    "http://127.0.0.1:4477".into()
+    let mut cache = last_good.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = parsed {
+        *cache = Some(v);
+    }
+    let pinned = cache.as_ref().and_then(|v| {
+        v.get("hubs")
+            .and_then(|h| h.get(project))
+            .and_then(|u| u.as_str())
+            .or_else(|| v.get("url").and_then(|u| u.as_str()))
+            .map(|u| u.trim_end_matches('/').to_string())
+    });
+    pinned.unwrap_or_else(|| "http://127.0.0.1:4477".into())
 }
 
 /// The shared machine preference, with the development/test environment override first.
@@ -815,5 +845,58 @@ mod cap_tests {
         let (status, bytes) = result.unwrap();
         assert_eq!(status, 200);
         assert_eq!(bytes, jpeg);
+    }
+}
+
+#[cfg(test)]
+mod hub_for_project_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("trantor-hub-cfg-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("config.json")
+    }
+
+    const NETCUP: &str = "http://100.79.242.104:4477";
+
+    #[test]
+    fn a_partial_file_returns_the_cached_hub_not_loopback() {
+        let path = scratch("partial");
+        let cache = Mutex::new(None);
+        fs::write(&path, format!(r#"{{"url":"http://elsewhere","hubs":{{"trantor":"{NETCUP}/"}}}}"#)).unwrap();
+        assert_eq!(hub_from_config(&path, "trantor", &cache, Duration::ZERO, 3), NETCUP);
+        for torn in ["", r#"{"url":"http://elsew"#] {
+            fs::write(&path, torn).unwrap();
+            assert_eq!(hub_from_config(&path, "trantor", &cache, Duration::ZERO, 3), NETCUP);
+        }
+        assert_eq!(hub_from_config(&path, "other", &cache, Duration::ZERO, 3), "http://elsewhere");
+    }
+
+    #[test]
+    fn a_file_that_parses_on_a_retry_wins() {
+        let path = scratch("retry");
+        fs::write(&path, "{").unwrap();
+        let writer = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                fs::write(&path, format!(r#"{{"url":"{NETCUP}"}}"#)).unwrap();
+            })
+        };
+        let cache = Mutex::new(None);
+        assert_eq!(hub_from_config(&path, "trantor", &cache, Duration::from_millis(20), 10), NETCUP);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn loopback_only_when_nothing_was_ever_read() {
+        let path = scratch("absent");
+        let cache = Mutex::new(None);
+        assert_eq!(hub_from_config(&path, "trantor", &cache, Duration::ZERO, 3), "http://127.0.0.1:4477");
+        fs::write(&path, "not json").unwrap();
+        assert_eq!(hub_from_config(&path, "trantor", &cache, Duration::ZERO, 3), "http://127.0.0.1:4477");
     }
 }

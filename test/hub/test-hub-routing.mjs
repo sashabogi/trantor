@@ -5,7 +5,8 @@
 // resolves the hub as: RELAY_URL env → config.json hubs[project] → legacy global `url` → the
 // built-in local default. These tests pin every step of that chain — plus fail-open on a
 // corrupt/missing config (hooks run inside the user's tool loop and must NEVER throw).
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,6 +72,36 @@ ok("explicit project arg wins", relayUrl("other") === "http://127.0.0.1:9999");
 delete process.env.RELAY_PROJECT;
 rmSync(join(dir, "config.json"), { force: true });
 ok("relayUrl fail-opens to the default with no config", relayUrl() === DEFAULT_HUB_URL);
+
+console.log("\nwriteConfig replaces config.json atomically (#14801):");
+{
+  const cfgPath = join(dir, "config.json");
+  writeFileSync(cfgPath, JSON.stringify({ url: "http://100.79.242.104:4477" }));
+  chmodSync(cfgPath, 0o600);
+  setProjectHub("trantor", "http://100.79.242.104:4477");
+  ok("the existing 0600 mode survives the rewrite", (statSync(cfgPath).mode & 0o777) === 0o600, (statSync(cfgPath).mode & 0o777).toString(8));
+  ok("no temp file is left beside config.json", readdirSync(dir).every(name => !name.endsWith(".tmp")), readdirSync(dir).join(","));
+  // A writer in another process rewrites a large config in a tight loop while this process reads it.
+  const projectModule = fileURLToPath(new URL("../../lib/project.mjs", import.meta.url));
+  const writer = spawn(process.execPath, ["--input-type=module", "-e", `
+    const { writeConfigPublic } = await import(${JSON.stringify(projectModule)});
+    const pad = "x".repeat(200000);
+    const end = Date.now() + 1500;
+    let n = 0;
+    while (Date.now() < end) writeConfigPublic({ url: "http://100.79.242.104:4477", pad, n: n++ });
+  `], { env: { ...process.env, AGENT_BUS_DIR: dir }, stdio: "ignore" });
+  const exited = new Promise(resolve => writer.on("exit", resolve));
+  let reads = 0, invalid = 0, done = false;
+  exited.then(() => { done = true; });
+  while (!done) {
+    for (let i = 0; i < 200; i++) {
+      try { JSON.parse(readFileSync(cfgPath, "utf8")); } catch { invalid++; }
+      reads++;
+    }
+    await sleep(0);
+  }
+  ok("a reader racing writeConfig never sees invalid JSON", reads > 0 && invalid === 0, `${invalid} of ${reads} reads were invalid`);
+}
 
 rmSync(dir, { recursive: true, force: true });
 
