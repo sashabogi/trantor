@@ -88,7 +88,7 @@ export function buildPatrolReport(rawInventory = {}, reaped = [], { bus = busDir
       orphans.push({ type: "live-runner-without-row", project: p, agent: runner.agent, pid: runner.pid, dir: runner.dir });
     }
     // #13474: the same rule the runner refuses a turn on.
-    const mm = providerMismatch(String(runner?.agent || ""), runner?.model);
+    const mm = providerMismatch(String(runner?.agent || ""), runner?.model, runner?.modelSource);
     if (mm) {
       warnings.push({
         type: "seat-model-provider-mismatch",

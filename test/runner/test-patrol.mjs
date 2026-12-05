@@ -50,8 +50,10 @@ const meter = buildPatrolReport({ runners: [
   { pid: 601, agent: "kimi-13", dir: "/work/alpha", model: "deepseek/deepseek-v4-flash" },
   { pid: 602, agent: "codex", dir: "/work/alpha", model: "deepseek/deepseek-v4-pro" },
   { pid: 603, agent: "codex", dir: "/work/alpha", model: "cli-default" },
+  { pid: 604, agent: "claude-4", dir: "/work/alpha", model: "deepseek/deepseek-v4-flash", modelSource: "cli-default" },
 ] });
 ok("a codex or kimi label on metered deepseek warns (#13474)", meter.warnings.filter(w => w.type === "seat-model-provider-mismatch").map(w => w.pid).join() === "601,602");
+ok("a CLI-default seat never warns even when a stale model string is present", !meter.warnings.some(w => w.pid === 604));
 ok("json shape is stable", report.projects.alpha.counts.rows === 2 && Array.isArray(report.orphans) && Array.isArray(report.ambiguous) && Array.isArray(report.reaped));
 
 const internalBus = join(tmpdir(), "trantor-patrol-bus", ".agent-bus");
