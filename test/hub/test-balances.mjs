@@ -1,11 +1,11 @@
 // trantor balance feature tests — pure helpers (isLow/fmtBalance/fetchBalances skip) + hub POST/GET
 // round-trip with low-flagging and profile→subscription merge. Hermetic: temp data dir, no network
 // for the hub tests (adapters are verified live separately).
-import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { isLow, fmtBalance, fetchBalances, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW } from "../../lib/balances.mjs";
+import { isLow, fmtBalance, fetchBalances, kimiOAuthRegion, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW } from "../../lib/balances.mjs";
 import { detectedCliBalanceRows } from "../../lib/providers.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -113,7 +113,7 @@ ok(isLow(codexWin) === false, "isLow: 61%/25% used → not low");
 ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) === true, "isLow: 91% used window (9% left < 15%) → low");
 
 // --- fetchBalances is scoped to the configured profile, NOT ambient env keys ---
-// Kimi Code OAuth is read-only: use its access token when no API key is configured.
+// Kimi Code OAuth uses its access token and rotates an expired login through the client's refresh grant.
 {
   const home = mkdtempSync(join(tmpdir(), "trantor-kimi-oauth-"));
   const credentials = join(home, ".kimi-code", "credentials");
@@ -123,10 +123,27 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
   const previousHome = process.env.HOME;
   process.env.HOME = home;
   const resetTime = Date.now() + 60 * 60e3;
-  let requests = 0;
-  const api = http.createServer((req, res) => {
-    requests++;
-    ok(req.headers.authorization === "Bearer kimi-oauth-token", "Kimi OAuth: usage request uses credentials access_token");
+  let usageRequests = 0;
+  let refreshRequests = 0;
+  let refreshMode = "accept";
+  let refreshBody = "";
+  let expectedToken = "kimi-oauth-token";
+  const api = http.createServer(async (req, res) => {
+    if (req.url === "/api/oauth/token") {
+      refreshRequests++;
+      for await (const chunk of req) refreshBody += chunk;
+      if (refreshMode === "reject") {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: "invalid_grant", error_description: "refresh token expired" }));
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({
+        access_token: "refreshed-oauth-token", refresh_token: "rotated-refresh-token",
+        expires_in: 900, scope: "kimi-code", token_type: "Bearer",
+      }));
+    }
+    usageRequests++;
+    ok(req.headers.authorization === `Bearer ${expectedToken}`, "Kimi OAuth: usage request uses the current credentials access_token");
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({
       totalQuota: { limit: 1000, remaining: 2 },
@@ -135,19 +152,56 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
     }));
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
-  const rows = await fetchBalances({ KIMI_CODE_BASE_URL: `http://127.0.0.1:${api.address().port}` }, { only: ["kimi"] });
+  const base = `http://127.0.0.1:${api.address().port}`;
+  const env = { KIMI_CODE_BASE_URL: base, KIMI_CODE_OAUTH_HOST: base };
+  const rows = await fetchBalances(env, { only: ["kimi"] });
   const kimi = rows.find((row) => row.provider === "kimi");
   ok(kimi?.ok && kimi.via === "oauth", "Kimi OAuth: credentials file enables a row without KIMI_API_KEY");
   ok(kimi?.kind === "quota" && kimi.remainingPct === 25, "Kimi OAuth: remainingPct comes from left/limit in the 5h window, not weekly quota");
   ok(kimi?.resetTime === resetTime, "Kimi OAuth: row uses the 5h window resetTime");
-  writeFileSync(credentialPath, JSON.stringify({ access_token: "expired-oauth-token", expires_at: Date.now() - 1000 }));
-  const expired = await fetchBalances({ KIMI_CODE_BASE_URL: `http://127.0.0.1:${api.address().port}` }, { only: ["kimi"] });
-  const expiredKimi = expired.find((row) => row.provider === "kimi");
-  ok(expiredKimi?.ok && expiredKimi.remainingPct === null
-    && expiredKimi.detail === "Kimi Code login token expired; open Kimi Code to refresh",
-  "Kimi OAuth: expired access token returns an explicit unknown quota detail");
-  ok(requests === 1 && JSON.parse(readFileSync(credentialPath, "utf8")).access_token === "expired-oauth-token",
-    "Kimi OAuth: expired token skips the request and leaves credentials untouched");
+
+  const expiredFixture = {
+    access_token: "expired-oauth-token", refresh_token: "original-refresh-token",
+    expires_at: Math.floor(Date.now() / 1000) - 900, expires_in: 900,
+    scope: "kimi-code", token_type: "Bearer",
+  };
+  writeFileSync(credentialPath, JSON.stringify(expiredFixture));
+  chmodSync(credentialPath, 0o640);
+  expectedToken = "refreshed-oauth-token";
+  const beforeRefresh = Date.now() / 1000;
+  const refreshed = await fetchBalances(env, { only: ["kimi"] });
+  const refreshedKimi = refreshed.find((row) => row.provider === "kimi");
+  ok(refreshedKimi?.ok && refreshedKimi.remainingPct === 25, "Kimi OAuth: expired access token refreshes, then reads the real quota");
+  ok(refreshRequests === 1 && usageRequests === 2, "Kimi OAuth: expired token makes one refresh call before its usage call");
+  const grant = new URLSearchParams(refreshBody);
+  ok(grant.get("client_id") === "17e5f671-d194-4dfb-9706-5516cb48c098"
+    && grant.get("grant_type") === "refresh_token" && grant.get("refresh_token") === "original-refresh-token",
+  "Kimi OAuth: refresh uses the official public-client form grant");
+  const saved = JSON.parse(readFileSync(credentialPath, "utf8"));
+  ok(saved.access_token === "refreshed-oauth-token" && saved.refresh_token === "rotated-refresh-token"
+    && saved.expires_at >= Math.floor(beforeRefresh) + 900 && saved.expires_in === 900,
+  "Kimi OAuth: rotated real-shaped credentials and absolute expiry are persisted");
+  ok((statSync(credentialPath).mode & 0o777) === 0o640
+    && readdirSync(credentials).filter(name => name.includes(".tmp")).length === 0,
+  "Kimi OAuth: atomic credential replacement preserves the file mode and leaves no temporary file");
+
+  refreshMode = "reject";
+  refreshBody = "";
+  expectedToken = "unused";
+  writeFileSync(credentialPath, JSON.stringify(expiredFixture));
+  const rejected = await fetchBalances(env, { only: ["kimi"] });
+  const rejectedKimi = rejected.find((row) => row.provider === "kimi");
+  ok(rejectedKimi?.ok === false && /refresh rejected/.test(rejectedKimi.error)
+    && /log in to Kimi Code again/.test(rejectedKimi.error) && !/usage unread/.test(rejectedKimi.error),
+  "Kimi OAuth: rejected refresh reports re-login, not usage unread");
+  ok(!rejectedKimi?.error.includes("original-refresh-token") && !rejectedKimi?.error.includes("expired-oauth-token")
+    && usageRequests === 2 && JSON.parse(readFileSync(credentialPath, "utf8")).access_token === "expired-oauth-token",
+  "Kimi OAuth: rejected refresh leaks no tokens, skips usage, and leaves credentials untouched");
+
+  const internationalToken = `x.${Buffer.from(JSON.stringify({ iss: "https://auth.kimi.ai" })).toString("base64url")}.y`;
+  writeFileSync(join(home, ".kimi-code", "region"), "mainland-cn\n");
+  ok(kimiOAuthRegion({ access_token: internationalToken }, {}, home) === "global",
+    "Kimi OAuth: an international token selects the international endpoint despite a stale mainland region marker");
   await new Promise((resolve) => api.close(resolve));
   if (previousHome === undefined) delete process.env.HOME;
   else process.env.HOME = previousHome;
