@@ -5,7 +5,7 @@
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { homedir, hostname } from "node:os";
-import { execSync, spawn } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveProject, hostId, resolveHubInfo, knownProjects, nonSeatReason, nestedProjects, readConfig as readBusConfig, handoffDir, readOrchSession, writeOrchSession, busDirFor } from "../lib/project.mjs";
 import { formatSubagentManifest } from "../lib/subagent-manifest.mjs";
@@ -21,6 +21,8 @@ import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } fr
 import { memoryStartLine } from "./lib/memory-start.mjs";
 import { staleResumeLine } from "./lib/cc-signals.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
+import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
+import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
 // The build doctrine (docs/BUILD-DOCTRINE.md) in short form, one line per rule, injected for every
 // project's ORCHESTRATOR at boot (#6452): orchestrators that never opened the doc missed the ruling.
@@ -47,6 +49,22 @@ function buildDoctrineShortForm() {
 }
 
 function nowSec() { try { return Number(execSync("date +%s", { encoding: "utf8" }).trim()) || 0; } catch { return 0; } }
+
+async function reportRestoredHerdrSession({ source, project, sessionId, transcriptPath, isOrchPane, isPrintRun }) {
+  const pane = process.env.HERDR_PANE_ID || "";
+  if (source !== "startup" || !isOrchPane || isPrintRun || !sessionId || !process.env.HERDR_ENV || !pane) return;
+  try {
+    const listed = spawnSync("herdr", ["agent", "list"], { encoding: "utf8", timeout: 1500 });
+    if (listed.status !== 0) return;
+    const agents = JSON.parse(listed.stdout || "{}")?.result?.agents;
+    const restored = Array.isArray(agents) && agents.find(a => a?.pane_id === pane)?.agent_session?.value;
+    if (!restored || restored === sessionId) return;
+    const root = dirname(dirname(fileURLToPath(import.meta.url)));
+    const resumeArgv = orchestratorResumeArgv({ root, project, env: process.env }, sessionId);
+    const reported = await reportHerdrSessionResume({ pane, sessionId, transcriptPath, resumeArgv });
+    if (reported) process.stderr.write(`[trantor] restored herdr pane ${pane} now follows session ${sessionId}\n`);
+  } catch {}
+}
 
 function readStdin() {
   return new Promise(res => { let d = ""; process.stdin.setEncoding("utf8");
@@ -448,6 +466,8 @@ try {
   const isPrintRun = String(process.env.CLAUDE_CODE_ENTRYPOINT || "cli").startsWith("sdk-");
   const orchEnv = process.env.TRANTOR_ORCH || "";
   const isOrchPane = !!orchEnv && (orchEnv === "1" || orchEnv === project);   // project-matched: a child claude in another dir must not inherit the badge
+  await reportRestoredHerdrSession({ source, project, sessionId: String(stdinObj.session_id || ""),
+    transcriptPath: String(stdinObj.transcript_path || ""), isOrchPane, isPrintRun });
   const orchSid = readOrchSession(project);
   const holdMs = Number(process.env.TRANTOR_ORCH_HOLD_MS || 30 * 60 * 1000);
   const peek = loadPendingHandoff(basename(projectDir), { claim: false });

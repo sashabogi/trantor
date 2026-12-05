@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { plistBody, restoreScriptBody, restoreWired } from "../../bin/herdr-agent.mjs";
 
@@ -49,4 +50,41 @@ try {
   assert.match(readFileSync(downLog, "utf8"), /restore skipped/);
 } finally {
   rmSync(root, { recursive: true, force: true });
+}
+
+const installRoot = mkdtempSync(join(tmpdir(), "herdr-install-running-"));
+try {
+  const fakebin = join(installRoot, "bin");
+  const fakeHerdr = join(fakebin, "herdr");
+  const fakeLaunchctl = join(fakebin, "launchctl");
+  const launchctlCalls = join(installRoot, "launchctl-calls.log");
+  mkdirSync(fakebin, { recursive: true });
+  writeFileSync(fakeHerdr, "#!/bin/sh\nif [ \"$HERDR_FAKE_RUNNING\" = 1 ]; then echo 'status: running'; exit 0; fi\necho 'status: stopped'; exit 1\n", { mode: 0o755 });
+  writeFileSync(fakeLaunchctl, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(launchctlCalls)}\n`, { mode: 0o755 });
+  writeFileSync(join(fakebin, "codesign"), "#!/bin/sh\necho 'Identifier=com.trantor.herdr' >&2\necho 'TeamIdentifier=TEAM' >&2\necho 'Authority=Developer ID Application: Test' >&2\n", { mode: 0o755 });
+  const cli = fileURLToPath(new URL("../../bin/herdr-agent.mjs", import.meta.url));
+  const installCli = running => {
+    writeFileSync(launchctlCalls, "");
+    return spawnSync(process.execPath, [cli, "install"], {
+      encoding: "utf8", timeout: 10000,
+      env: { ...process.env, HOME: installRoot, PATH: `${fakebin}:${process.env.PATH}`,
+        TRANTOR_HERDR_BIN: fakeHerdr, TRANTOR_LAUNCHCTL_BIN: fakeLaunchctl, HERDR_FAKE_RUNNING: running ? "1" : "0" },
+    });
+  };
+  const running = installCli(true);
+  assert.equal(running.status, 0, running.stderr);
+  assert.equal(readFileSync(launchctlCalls, "utf8"), "", "a running herdr is never booted out or bootstrapped");
+  assert.match(running.stdout, /left the server and every pane alive/);
+  assert.match(running.stdout, /next login/);
+  assert.ok(existsSync(join(installRoot, "Library", "LaunchAgents", "com.trantor.herdr.plist")));
+  assert.ok(existsSync(join(installRoot, "Library", "LaunchAgents", "trantor-herdr-restore.sh")));
+
+  const stopped = installCli(false);
+  assert.equal(stopped.status, 0, stopped.stderr);
+  const stoppedCalls = readFileSync(launchctlCalls, "utf8");
+  assert.match(stoppedCalls, /bootout .*com\.trantor\.herdr/);
+  assert.match(stoppedCalls, /bootstrap .*com\.trantor\.herdr\.plist/);
+  console.log("herdr install running/stopped: 2 passed");
+} finally {
+  rmSync(installRoot, { recursive: true, force: true });
 }

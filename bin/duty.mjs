@@ -15,7 +15,7 @@
 // same crew-runner as crew seats, with a triage doctrine instead of "work your card".
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, rmSync, unlinkSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../lib/identity.mjs";
@@ -32,6 +32,7 @@ const DUTY_LABEL = "com.trantor.duty";
 const DUTY_PLIST = join(homedir(), "Library", "LaunchAgents", `${DUTY_LABEL}.plist`);
 
 const argv = process.argv.slice(2);
+const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 const cmd = argv[0] || "status";
 const val = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? (argv[i + 1] || d) : d; };
 
@@ -170,10 +171,15 @@ function keepalivePlistBody() {
 // a command line. Single-quote every value so bash 3.2 treats them literally. #14646: the node is
 // resolved at EXEC time (command -v node against the PATH exported above) — a pinned execPath is
 // a versioned Homebrew Cellar path that `brew upgrade node` deletes out from under launchd.
-function writeLauncher(env) {
+export function launcherBody(env) {
   const shquote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const exports = Object.entries(env).map(([k, v]) => `export ${k}=${shquote(v)}`).join("\n");
-  writeFileSync(LAUNCHER, `#!/bin/bash\n# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${shquote(join(ROOT, "bin", "crew-runner.mjs"))} ${shquote(AGENT)} ${shquote(DIR)}\n`, { mode: 0o700 });
+  // #14774: launchd reruns this script; $$ remains the runner's pid across exec.
+  return `#!/bin/bash\n# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\n${nodeResolverSnippet()}\nprintf '%s\\n' "$$" > ${shquote(PIDF)}\nexec "$NODE_BIN" ${shquote(join(ROOT, "bin", "crew-runner.mjs"))} ${shquote(AGENT)} ${shquote(DIR)}\n`;
+}
+
+function writeLauncher(env) {
+  writeFileSync(LAUNCHER, launcherBody(env), { mode: 0o700 });
 }
 
 // The old headless start: a detached child of whoever ran `up`. No keepalive — it dies with a
@@ -218,7 +224,7 @@ function closeDutyWorkspace() {
   return closed;
 }
 
-if (cmd === "up") {
+if (IS_MAIN && cmd === "up") {
   const hub = fleetHub();
   mkdirSync(DIR, { recursive: true });
   const prior = alivePid();
@@ -309,7 +315,7 @@ if (cmd === "up") {
   process.exit(0);   // the seat IS up; a hub that won't feed it is a warning, not a failed start
 }
 
-if (cmd === "down") {
+if (IS_MAIN && cmd === "down") {
   const hadKeepalive = existsSync(DUTY_PLIST);
   // Unload the keepalive FIRST (bootout kills the job's process), then remove the plist so a
   // reboot cannot resurrect the seat behind a `down`. `up` rewrites both.
@@ -361,7 +367,7 @@ function dutyHealth() {
 }
 
 // status
-{
+if (IS_MAIN) {
   const pid = alivePid();
   // Lead with what it IS. Someone running this because an unexplained window appeared should not
   // have to read source to find out what started on their machine.
