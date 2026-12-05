@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,7 @@ const projectDir = join(work, "project");
 const bus = join(work, "bus");
 const fakebin = join(work, "bin");
 const calls = join(work, "herdr-calls.log");
+const socketPath = join(work, "herdr.sock");
 mkdirSync(projectDir, { recursive: true });
 mkdirSync(bus, { recursive: true });
 mkdirSync(fakebin, { recursive: true });
@@ -23,17 +25,32 @@ if [ "$1" = agent ] && [ "$2" = list ]; then
   printf '{"result":{"agents":[{"pane_id":"w1:p1","agent_session":{"value":"%s"}}]}}\\n' "$HERDR_STORED_SESSION"
 fi
 `, { mode: 0o755 });
+
+const reports = [];
+const sockets = new Set();
+const herdr = createServer(socket => {
+  sockets.add(socket);
+  socket.on("close", () => sockets.delete(socket));
+  let input = "";
+  socket.on("data", chunk => {
+    input += String(chunk);
+    if (!input.includes("\n")) return;
+    reports.push(JSON.parse(input.trim()));
+    socket.write('{"result":{"type":"ok"}}\n');
+  });
+});
+await new Promise(resolve => herdr.listen(socketPath, resolve));
 const hubDir = join(work, "hub");
 mkdirSync(hubDir, { recursive: true });
 const hub = await startTestHub({ dir: hubDir, env: { RELAY_HOST: "127.0.0.1" } });
 
-function runHook(source, storedSession, sessionId = "live-session") {
+async function runHook(source, storedSession, sessionId = "live-session") {
   writeFileSync(calls, "");
-  const result = spawnSync(process.execPath, ["hooks/sessionstart.mjs"], {
+  reports.length = 0;
+  const transcriptPath = join(work, `${sessionId}.jsonl`);
+  const child = spawn(process.execPath, [join(ROOT, "hooks/sessionstart.mjs")], {
     cwd: ROOT,
-    input: JSON.stringify({ source, session_id: sessionId, cwd: projectDir }),
-    encoding: "utf8",
-    timeout: 20000,
+    stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...drillEnv(),
       HOME: work,
@@ -45,6 +62,7 @@ function runHook(source, storedSession, sessionId = "live-session") {
       TRANTOR_ORCH: "trantor",
       HERDR_ENV: "1",
       HERDR_PANE_ID: "w1:p1",
+      HERDR_SOCKET_PATH: socketPath,
       HERDR_CALLS: calls,
       HERDR_STORED_SESSION: storedSession,
       PATH: `${fakebin}:${process.env.PATH}`,
@@ -52,22 +70,51 @@ function runHook(source, storedSession, sessionId = "live-session") {
       TRANTOR_NO_BALANCE_CHECK: "1",
     },
   });
-  assert.equal(result.status, 0, result.stderr);
-  return readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+  let stdout = "", stderr = "";
+  child.stdout.on("data", chunk => { stdout += chunk; });
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  const deadline = setTimeout(() => child.kill("SIGKILL"), 20000);
+  child.stdin.end(JSON.stringify({ source, session_id: sessionId, transcript_path: transcriptPath, cwd: projectDir }));
+  const status = await new Promise(resolve => child.on("close", resolve));
+  clearTimeout(deadline);
+  assert.equal(status, 0, stderr || stdout);
+  return { calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean), reports: reports.map(x => x) };
 }
 
+const strip = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID"];
 try {
-  const restored = runHook("startup", "stale-session");
-  assert.ok(restored.includes("pane report-agent w1:p1 --source crew --agent claude --state idle --agent-session-id live-session -- claude --resume live-session"), restored.join("\n"));
+  const restored = await runHook("startup", "stale-session");
+  assert.equal(restored.reports.length, 1);
+  assert.ok(restored.calls.every(line => !line.startsWith("pane report-agent")), restored.calls.join("\n"));
+  const request = restored.reports[0];
+  assert.equal(request.method, "pane.report_agent_session");
+  assert.deepEqual(request.params, {
+    pane_id: "w1:p1", source: "herdr:claude", agent: "claude", seq: request.params.seq,
+    agent_session_id: "live-session", session_start_source: "resume",
+    resume_argv: ["env", ...strip.flatMap(name => ["-u", name]), "TRANTOR_ORCH=trantor", "claude",
+      "--permission-mode", "default", "--resume", "live-session"],
+    agent_session_path: join(work, "live-session.jsonl"),
+  });
+  assert.ok(Number.isFinite(request.params.seq));
   assert.match(readFileSync(join(bus, "orch-sessions.txt"), "utf8"), /^trantor\tlive-session$/m);
 
-  const current = runHook("startup", "live-session");
-  assert.ok(current.every(line => !line.startsWith("pane report-agent")), current.join("\n"));
+  const current = await runHook("startup", "live-session");
+  assert.equal(current.reports.length, 0);
+  assert.ok(current.calls.every(line => !line.startsWith("pane report-agent")), current.calls.join("\n"));
 
-  const resumed = runHook("resume", "stale-session");
-  assert.ok(resumed.every(line => !line.startsWith("pane report-agent")), resumed.join("\n"));
-  console.log("sessionstart herdr restore: 3 passed");
+  const resumed = await runHook("resume", "stale-session");
+  assert.equal(resumed.reports.length, 0);
+
+  writeFileSync(join(bus, "autonomy.json"), JSON.stringify({ projects: { trantor: { harness: "bypass" } } }));
+  const bypass = await runHook("startup", "stale-session", "bypass-session");
+  assert.equal(bypass.reports.length, 1);
+  assert.deepEqual(bypass.reports[0].params.resume_argv, ["env", ...strip.flatMap(name => ["-u", name]),
+    "TRANTOR_ORCH=trantor", "claude", "--dangerously-skip-permissions", "--resume", "bypass-session"]);
+  console.log("sessionstart herdr restore: 4 passed");
 } finally {
   await hub.stop();
+  for (const socket of sockets) socket.destroy();
+  await new Promise(resolve => herdr.close(resolve));
   rmSync(work, { recursive: true, force: true });
 }

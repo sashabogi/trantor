@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The doctor's herdr claude-integration decision, against captured `herdr integration status` output.
-import { claudeIntegrationState, probeClaudeIntegration, HERDR_CLAUDE_INSTALL } from "../../lib/herdr-integration.mjs";
+import { claudeIntegrationState, probeClaudeIntegration, reportHerdrSessionResume, HERDR_CLAUDE_INSTALL } from "../../lib/herdr-integration.mjs";
 import { harness } from "../state/_helpers.mjs";
 
 const { ok, done } = harness();
@@ -25,5 +25,18 @@ ok("probe: ENOENT => absent", probeClaudeIntegration(() => ({ error: Object.assi
 ok("probe: timeout => unknown", probeClaudeIntegration(() => ({ error: new Error("ETIMEDOUT"), status: null })).state === "unknown");
 ok("probe: reads stdout", probeClaudeIntegration(() => ({ status: 0, stdout: "claude: current (v8) (/x)\n" })).state === "installed");
 ok("the install command is the documented one", HERDR_CLAUDE_INSTALL === "herdr integration install claude");
+
+let sent = null;
+const resumeArgv = ["env", "-u", "CLAUDECODE", "TRANTOR_ORCH=trantor", "claude", "--permission-mode", "default", "--resume", "live"];
+const delivered = await reportHerdrSessionResume({ pane: "w1:p1", sessionId: "live", transcriptPath: "/tmp/live.jsonl", resumeArgv }, async request => {
+  sent = request;
+  return true;
+});
+ok("the resume report uses the injected transport", delivered === true && sent?.method === "pane.report_agent_session");
+ok("the request mirrors herdr's Claude hook with resume source", sent?.params?.source === "herdr:claude"
+  && sent?.params?.agent === "claude" && sent?.params?.pane_id === "w1:p1"
+  && sent?.params?.agent_session_id === "live" && sent?.params?.agent_session_path === "/tmp/live.jsonl"
+  && sent?.params?.session_start_source === "resume" && Number.isFinite(sent?.params?.seq));
+ok("the request carries the exact resume argv", JSON.stringify(sent?.params?.resume_argv) === JSON.stringify(resumeArgv));
 
 done();

@@ -122,12 +122,16 @@ function orchestratorCommand(ctx, id) {
   return `${env} claude${harnessFlag(ctx)} ${action}`;
 }
 
-function reportOrchestrator(ctx, pane, id) {
+export function orchestratorResumeArgv(ctx, id) {
   const resumeArgv = ["env", ...STRIP.flatMap(name => ["-u", name]), `TRANTOR_ORCH=${ctx.project}`, "claude"];
   // #14563: the reported resume argv must be the SAME command the pane runs, dial included.
   resumeArgv.push(...harnessFlag(ctx).trim().split(" "));
   resumeArgv.push("--resume", id);
-  reportAgent(ctx, pane, "claude", { sessionId: id, resumeArgv });
+  return resumeArgv;
+}
+
+function reportOrchestrator(ctx, pane, id) {
+  reportAgent(ctx, pane, "claude", { sessionId: id, resumeArgv: orchestratorResumeArgv(ctx, id) });
 }
 
 export function paneHasAgent(ctx, pane) {
