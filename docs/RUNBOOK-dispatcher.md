@@ -186,6 +186,32 @@ preceding complete UTC days.
 A proposal never spends money and never activates itself. A policy or account change
 supersedes a pending proposal.
 
+## Shadow host capacity and placement
+
+Machine capacity comes from the active policy's `machineLimits.maxSeatsByMachine`,
+keyed by the exact machine IDs in the snapshot. An absent entry means zero seats
+and leaves work waiting on `machine_full`. Keep the other CPU, memory and disk
+limits when adding this map. The operator ruling for trantor on 2026-12-05 is:
+
+```json
+{
+  "maxSeatsByMachine": { "netcup": 6, "MacBook-Pro-M1": 2 },
+  "maxSeatsSource": "operator, 2026-12-05"
+}
+```
+
+Activate these fields in a new policy version before collecting the next bridge
+snapshot. Drafts copy the active limits and report their source under
+`summary.machineCapacity`; they do not supply fallback limits. Existing policy
+hashes remain valid when these optional fields are absent.
+
+When there is no default placement, a draft pins the host with the most qualified
+measured seats and reports seats on other hosts under `summary.placement.excludedSeats`.
+An existing default pin is preserved. Shadow board projections claim their whole
+project repository tree, so a batch can select only one workspace card per project.
+The rest wait on resource conflicts even when each card is individually assignable.
+Board projections still cannot be admitted.
+
 ## Incident runbook
 
 These are the §7 triggers. The immediate action is what the system does; the recovery is

@@ -60,8 +60,10 @@ test('tick projects ready cards under card/board grant, keeps off projects untou
   assert.equal(card.drillSpecId, `board:p#1:${createHash('sha256').update('Inspect result').digest('hex').slice(0, 16)}`);
   assert.match(card.featureRegistryHash, /^[a-f0-9]{64}$/);
   assert.deepEqual(card.features, []);
+  assert.deepEqual(card.resources, [{ repoId: 'p', kind: 'tree', key: '.', mode: 'write' }]);
   assert.equal(rows[1].row.size, 'l');
   assert.equal(rows[1].row.kind, 'code');
+  assert.deepEqual(rows[1].row.resources, []);
   assert.deepEqual((await f.snapshot()).readyQueue.map(card => card.card), [1]);
   await f.put(1, { status: 'done', history: [{ from: 'todo', to: 'done', ts: 200 }] });
   await f.service.tick();

@@ -132,7 +132,7 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   const initial = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual([...initial.degraded].sort(), ['account_unknown', 'machine_unknown', 'model_unknown', 'seat_unknown']);
   const first = await bridge.tick();
-  assert.deepEqual(first, { observed: 5, written: 5, skipped: 0, rejected: 0 });
+  assert.deepEqual(first, { observed: 6, written: 6, skipped: 0, rejected: 0 });
   const envelope = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   assert.deepEqual(envelope.degraded, []);
   assert.equal(envelope.snapshot.seats.length, 1);
@@ -153,15 +153,15 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.lastTurnMs, nowMs - 2000);
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.harness, 'crew');
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.agent, 'kimi');
-  assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.seatId, 'kimi-9:trantor');
-  assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.harness, 'crew');
+  assert.equal(rows.rows.find(row => row.kind === 'model' && row.row.invocation.value).row.invocation.value.seatId, 'kimi-9:trantor');
+  assert.equal(rows.rows.find(row => row.kind === 'model' && row.row.invocation.value).row.invocation.value.harness, 'crew');
 
-  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
-  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
+  assert.deepEqual(await bridge.tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
+  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 6);
 
   const restarted = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  assert.deepEqual(await restarted.tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
+  assert.deepEqual(await restarted.tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
   assert.equal((await f.pool.query(`SELECT max(revision)::int AS revision FROM dispatcher_evidence`)).rows[0].revision, 1);
 
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
@@ -204,11 +204,11 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
   const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  assert.equal((await bridge.tick()).written, 5);
+  assert.equal((await bridge.tick()).written, 6);
 
   await f.service.registerBridgeGrant('local', { ...bridgeGrant, revoked: true }, owner);
-  assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 0, rejected: 5 });
-  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
+  assert.deepEqual(await bridge.tick(), { observed: 6, written: 0, skipped: 0, rejected: 6 });
+  assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 6);
   const current = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   // #14735: a revoked grant turns the bridge off, which the snapshot names while the evidence is still fresh.
   assert.deepEqual(current.degraded, ['bridge_grant_missing']);
@@ -284,7 +284,7 @@ pgTest('changed presence fields at fixed source times conflict, then bridge obse
   const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
   const make = (service = f.service) => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs });
-  assert.equal((await make().tick()).written, 5);
+  assert.equal((await make().tick()).written, 6);
   const before = make().build(data);
   data.seats[0].online = false;
   nowMs += 1000;
@@ -303,9 +303,9 @@ pgTest('changed presence fields at fixed source times conflict, then bridge obse
     }
     await assert.rejects(f.service.registerEvidence('local', changed, { grant: 'bridge' }), { code: 'evidence_conflict' });
   }
-  assert.deepEqual(await make().tick(), { observed: 5, written: 2, skipped: 3, rejected: 0 });
+  assert.deepEqual(await make().tick(), { observed: 6, written: 2, skipped: 4, rejected: 0 });
   nowMs += 1000;
-  assert.deepEqual(await make().tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
+  assert.deepEqual(await make().tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
   const rows = (await f.pool.query(`SELECT kind,observed_at_ms,expires_at_ms,row FROM dispatcher_evidence
     WHERE kind IN ('machine','seat') AND revision=2 ORDER BY kind`)).rows;
   assert.equal(rows.length, 2);
@@ -314,9 +314,9 @@ pgTest('changed presence fields at fixed source times conflict, then bridge obse
     assert.equal(Number(row.expires_at_ms), after.find(e => e.kind === row.kind).expiresAtMs);
   }
   const restarted = createDispatcherOperations({ durableStore: new PgStore({ pool: f.pool }), orgId: 'local', clock: () => nowMs });
-  assert.deepEqual(await make(restarted).tick(), { observed: 5, written: 2, skipped: 3, rejected: 0 });
+  assert.deepEqual(await make(restarted).tick(), { observed: 6, written: 2, skipped: 4, rejected: 0 });
   nowMs += 1000;
-  assert.deepEqual(await make(restarted).tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
+  assert.deepEqual(await make(restarted).tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
   data.seats[0].lastTurn.ts += 1;
   data.seats[0].accountIdentity = null;
   assert.equal((await make(restarted).tick()).rejected, 0);
@@ -343,13 +343,13 @@ test('one rejected envelope leaves later writes running and logs once until reco
   const tick = () => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs, log: message => logs.push(message) }).tick();
   for (let i = 0; i < 3; i++) {
-    assert.deepEqual(await tick(), { observed: 5, written: 4, skipped: 0, rejected: 1 });
+    assert.deepEqual(await tick(), { observed: 6, written: 5, skipped: 0, rejected: 1 });
     nowMs++;
   }
   assert.equal(logs.length, 1);
   assert.match(logs[0], /machine:netcup: evidence_conflict/);
   assert.equal(writes.filter(kind => kind === 'seat').length, 3);
-  assert.equal(writes.filter(kind => kind === 'model').length, 3);
+  assert.equal(writes.filter(kind => kind === 'model').length, 6);
   rejectMachine = false;
   assert.equal((await tick()).rejected, 0);
   rejectMachine = true;
@@ -357,7 +357,7 @@ test('one rejected envelope leaves later writes running and logs once until reco
   assert.equal(logs.length, 2);
 });
 
-pgTest('48-envelope bridge measures lock holders, batches once, and survives capacity contention', async t => {
+pgTest('49-envelope bridge measures lock holders, batches once, and survives capacity contention', async t => {
   const nowMs = 2_000_000_000_000;
   const f = await integrationDatabase(t, () => nowMs);
   await f.service.registerBridgeGrant('local', bridgeGrant, owner);
@@ -365,7 +365,7 @@ pgTest('48-envelope bridge measures lock holders, batches once, and survives cap
   data.seats = Array.from({ length: 44 }, (_, i) => ({ ...data.seats[0], session: `seat-${i}:trantor` }));
   const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
   const envelopes = buildEvidence({ ...data, orgId: 'local', nowMs });
-  assert.equal(envelopes.length, 48);
+  assert.equal(envelopes.length, 49);
   const samples = [];
   let caller = 'single-envelope';
   const locked = f.service.store.locked;
@@ -379,12 +379,12 @@ pgTest('48-envelope bridge measures lock holders, batches once, and survives cap
     });
   };
   for (const envelope of envelopes) await f.service.registerEvidence('local', envelope, { grant: 'bridge' });
-  assert.equal(samples.length, 48);
+  assert.equal(samples.length, 49);
   const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources, clock: () => nowMs });
   await f.pool.query('DELETE FROM dispatcher_evidence');
   caller = 'bridge-batch';
   const before = samples.length;
-  assert.deepEqual(await bridge.tick(), { observed: 48, written: 48, skipped: 0, rejected: 0 });
+  assert.deepEqual(await bridge.tick(), { observed: 49, written: 49, skipped: 0, rejected: 0 });
   assert.equal(samples.length - before, 1);
   caller = 'capacity';
   await f.service.capacity('local', { project: 'trantor' }, owner);
@@ -402,8 +402,8 @@ pgTest('48-envelope bridge measures lock holders, batches once, and survives cap
   await holding;
   await assert.rejects(bridge.tick(), { code: 'admission_busy' });
   await holder;
-  assert.deepEqual(await bridge.tick(), { observed: 48, written: 0, skipped: 48, rejected: 0 });
-  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 48);
+  assert.deepEqual(await bridge.tick(), { observed: 49, written: 0, skipped: 49, rejected: 0 });
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 49);
 });
 
 pgTest('batch savepoints preserve valid evidence and audits while rollback leaves bridge retryable', async t => {
@@ -417,8 +417,8 @@ pgTest('batch savepoints preserve valid evidence and audits while rollback leave
   const outcomes = await f.service.registerEvidenceBatch('local', [{ envelope: invalid },
     ...envelopes.map(envelope => ({ envelope }))], { grant: 'bridge' });
   assert.ok(outcomes[0].error);
-  assert.equal(outcomes.slice(1).filter(outcome => outcome.result).length, 5);
-  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 5);
+  assert.equal(outcomes.slice(1).filter(outcome => outcome.result).length, 6);
+  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 6);
   assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_window_balances')).rows[0].n, 1);
   await f.pool.query('DELETE FROM dispatcher_evidence');
   const locked = f.service.store.locked;
@@ -438,10 +438,10 @@ pgTest('batch savepoints preserve valid evidence and audits while rollback leave
     if (++attempts === 1) throw Object.assign(new Error('serialization'), { code: '40001' });
     return result;
   });
-  assert.equal((await bridge.tick()).written, 5);
+  assert.equal((await bridge.tick()).written, 6);
   assert.equal(attempts, 2);
-  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 5);
-  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 10);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 6);
+  assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 12);
 });
 
 test('machine adapter versions come only from fresh online runner reports, with or without health beats', () => {
@@ -476,7 +476,8 @@ test('a fresh observed attempt supplies default-model evidence bound to its seat
   assert.deepEqual(model.efforts, ['default']);
   assert.deepEqual(model.liveUse, { seatId: 'kimi-9:trantor', harness: 'crew', attemptId: data.seats[0].lastTurn.attemptId });
   delete data.seats[0].lastTurn.attemptId;
-  assert.equal(buildEvidence({ ...data, orgId: 'local', nowMs }).some(row => row.kind === 'model' && row.record.model === null), false);
+  const legacy = buildEvidence({ ...data, orgId: 'local', nowMs }).find(row => row.kind === 'model' && row.record.model === null);
+  assert.deepEqual(legacy.record.liveUse, { seatId: 'kimi-9:trantor', harness: 'crew' });
 });
 
 pgTest('adapter version survives PG write and reload; additive migration leaves old peers unknown', async t => {
