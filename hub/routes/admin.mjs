@@ -70,6 +70,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (pr) { if (b.model) pr.model = String(b.model).slice(0, 80); if (b.llm) pr.llm = String(b.llm).slice(0, 40); if (b.kind) pr.kind = String(b.kind).slice(0, 40); }
       // Hooks and MCP beats share the runner's session name; only the runner may rotate or clear its account binding.
       const fromRunner = typeof b.persona === "string" && b.persona.length > 0 && typeof b.agent === "string" && b.agent.length > 0;
+      if (pr && fromRunner && typeof b.adapterVersion === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(b.adapterVersion)) {
+        pr.adapterVersion = b.adapterVersion;
+        markDirty();
+      }
       if (pr && fromRunner && Object.hasOwn(b, 'accountIdentity')) {
         const identity = b.accountIdentity;
         const provider = typeof identity?.provider === "string" && /^[a-z0-9-]{1,60}$/.test(identity.provider) ? identity.provider : 'unknown';
@@ -361,7 +365,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       return json(res, 200, { hubVersion: HUB_VERSION, authMode: AUTH_MODE, peers: peerRows.map(([s, v]) => ({ session: s, lastSeen: v.lastSeen, online: v.lastSeen > cutoff, status: v.status || "", health: healthOf(v.status), project: v.project || "", phase: v.phase || "", phaseSince: v.phaseSince || 0,
         pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "",
         kind: peerKindOf(v),   // #8723 bounce-3: same resolver declaredCrewFor reads — never a roster-only answer
-        llm: v.llm || "", model: v.model || "", machine: v.machine || undefined, hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) })) });
+        llm: v.llm || "", model: v.model || "", machine: v.machine || undefined, adapterVersion: v.adapterVersion || null, hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) })) });
     }
     // --- Provider balances (prepaid credit) ---
     // The hub runs under launchd with no provider keys, so it can't fetch balances itself. Env-having

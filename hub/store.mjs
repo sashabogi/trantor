@@ -154,7 +154,7 @@ function normalizeState(loaded = {}) {
     s.peers[session] = typeof v === "number"
       ? { lastSeen: v, status: "", project: "" }
       // #6170/#14760: this explicit projection must retain every durable peer field.
-      : { lastSeen: v.lastSeen || 0, status: v.status || "", project: v.project || "", pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "", hookVersion: v.hookVersion || "", kind: v.kind || "", machine: v.machine || "", llm: v.llm || "", model: v.model || "", accountIdentity: v.accountIdentity || null, gitRoot: v.gitRoot || loaded.overseerState?.roots?.[session] || "", deliveredUpTo: v.deliveredUpTo || v.delivered_up_to || 0, _on: v._on === true || v.online === true };
+      : { lastSeen: v.lastSeen || 0, status: v.status || "", project: v.project || "", pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "", hookVersion: v.hookVersion || "", kind: v.kind || "", machine: v.machine || "", llm: v.llm || "", model: v.model || "", accountIdentity: v.accountIdentity || null, adapterVersion: v.adapterVersion || null, gitRoot: v.gitRoot || loaded.overseerState?.roots?.[session] || "", deliveredUpTo: v.deliveredUpTo || v.delivered_up_to || 0, _on: v._on === true || v.online === true };
   }
   return s;
 }
@@ -450,10 +450,16 @@ setInterval(persist, persistTickMs).unref?.();
         machines: () => machineHealthRows(Date.now()),
         seats: () => {
           const nowMs = Date.now();
+          const lastRows = turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 });
           return seatsView({ peers: state.peers, messages: state.messages, nowMs,
-            onlineMs: Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000),
-            lastRows: turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 }) })
-            .map(seat => ({ ...seat, accountIdentity: state.peers[seat.session]?.accountIdentity }));
+            onlineMs: Number(process.env.RELAY_ONLINE_MS || 5 * 60 * 1000), lastRows })
+            .map(seat => {
+              const turn = lastRows.find(row => `${row.persona}:${row.project}` === seat.session && row.ts === seat.lastTurn?.ts);
+              return { ...seat, accountIdentity: state.peers[seat.session]?.accountIdentity,
+                adapterVersion: state.peers[seat.session]?.adapterVersion,
+                lastTurn: seat.lastTurn ? { ...seat.lastTurn, attemptId: turn?.executionAttemptId ?? turn?.attempt?.id ?? null,
+                  effort: turn?.attempt?.effort ?? 'default' } : null };
+            });
         },
         discovery: () => {
           if (!discovery || Date.now() - discoveryAt >= CACHE_TTL_MS) {

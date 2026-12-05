@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createStoreRuntime } from "../../hub/store.mjs";
 import { PgStore } from "../../lib/store-pg.mjs";
@@ -12,10 +13,10 @@ const session = "kimi-9:trantor";
 const accountIdentity = { provider: "kimi", subject: `s-${"a".repeat(32)}`, reason: null };
 const registration = {
   session, project: "trantor", status: "idle", persona: "kimi-9", agent: "kimi",
-  kind: "agent", machine: "netcup", llm: "kimi", model: "kimi-k2", accountIdentity,
+  kind: "agent", adapterVersion: "crew-v3", machine: "netcup", llm: "kimi", model: "kimi-k2", accountIdentity,
 };
 const peer = {
-  lastSeen: 7, project: "trantor", status: "idle", kind: "agent",
+  adapterVersion: "crew-v3", lastSeen: 7, project: "trantor", status: "idle", kind: "agent",
   machine: "netcup", llm: "kimi", model: "kimi-k2", accountIdentity,
 };
 const baseState = (peers = {}) => ({
@@ -37,13 +38,14 @@ const mockPool = rows => {
   return { log, pool: { query: client.query, connect: async () => client } };
 };
 const assertPeerProjection = (peerRow, withAccount = true) => {
+  assert.equal(peerRow?.adapterVersion, "crew-v3");
   assert.equal(peerRow?.machine, "netcup");
   assert.equal(peerRow?.llm, "kimi");
   assert.equal(peerRow?.model, "kimi-k2");
   if (withAccount) assert.deepEqual(peerRow?.accountIdentity, accountIdentity);
 };
 
-for (const column of ["machine", "llm", "model", "account_identity"]) {
+for (const column of ["machine", "llm", "model", "account_identity", "adapter_version"]) {
   assert.match(SCHEMA_SQL, new RegExp(`ALTER TABLE peers ADD COLUMN IF NOT EXISTS ${column}\\b`));
 }
 
@@ -55,6 +57,7 @@ for (const method of ["touchPeer", "saveSnapshot", "saveDelta"]) {
   else await store.saveDelta("local", baseState(), baseState({ [session]: { ...peer, session } }), { src: "test" });
   const insert = log.find(entry => entry.sql.includes("INSERT INTO peers"));
   assert.ok(insert, `${method} writes the peer`);
+  assert.equal(insert.vals[14], "crew-v3", `${method} writes adapterVersion`);
   assert.equal(insert.vals[10], "netcup", `${method} writes machine`);
   assert.equal(insert.vals[11], "kimi", `${method} writes llm`);
   assert.equal(insert.vals[12], "kimi-k2", `${method} writes model`);
@@ -66,14 +69,16 @@ for (const method of ["touchPeer", "saveSnapshot", "saveDelta"]) {
 {
   const rows = { peers: [{
     session, org_id: "local", project: "trantor", status: "idle", last_seen: 7,
-    machine: "netcup", llm: "kimi", model: "kimi-k2", account_identity: accountIdentity,
+    machine: "netcup", llm: "kimi", model: "kimi-k2", account_identity: accountIdentity, adapter_version: "crew-v3",
   }] };
   const { pool } = mockPool(rows);
   const loaded = await new PgStore({ pool }).loadSnapshot("local");
   assertPeerProjection(loaded.peers[session]);
 }
 
-const dir = mkdtempSync(join(tmpdir(), "trantor-peer-restart-"));
+const output = fileURLToPath(new URL("../../.agent-bus-out/", import.meta.url));
+mkdirSync(output, { recursive: true });
+const dir = mkdtempSync(join(output, "trantor-peer-restart-"));
 const port = await freePort();
 let hub;
 try {
@@ -82,6 +87,10 @@ try {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(registration),
   });
   assert.equal(response.status, 200);
+  await fetch(`${hub.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session, project: 'trantor', adapterVersion: 'spoofed', hookVersion: '99.0.0' }) });
+  await fetch(`${hub.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session: 'old:p', project: 'p', kind: 'agent', hookVersion: '0.18.159' }) });
   const data = join(dir, "bus.json");
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -100,6 +109,7 @@ try {
 
   const runtime = await createStoreRuntime({ STORE_KIND: "json", PG_URL: "", ORG_ID: "local", DATA: data });
   assertPeerProjection(runtime.state.peers[session]);
+  assert.equal(runtime.state.peers["old:p"].adapterVersion, null);
   console.log("PASS peer runner identity survives JSON and Postgres restart projections");
 } finally {
   await hub?.stop();

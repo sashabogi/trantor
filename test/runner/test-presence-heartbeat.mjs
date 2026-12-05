@@ -88,6 +88,7 @@ echo 'the long turn is still working and its presence must remain online past th
   const logs = [];
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
+    CREW_ADAPTER_VERSION: "crew-v3",
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
@@ -114,6 +115,7 @@ echo 'the long turn is still working and its presence must remain online past th
       if (args[0]?.endsWith("turn-watchdog.mjs")) {
         watchdog = child;
         const stamp = JSON.parse(fs.readFileSync(args[1], "utf8"));
+        assert.equal(stamp.presence.payload.adapterVersion, "crew-v3");
         assert.equal(stamp.presence.payload.accountIdentity.subject,
           providerSubject({ provider: "kimi", loginId: "fixture-user" }));
         assert.ok(!JSON.stringify(stamp).includes('fixture-secret'));
@@ -140,6 +142,7 @@ echo 'the long turn is still working and its presence must remain online past th
   await runInContext('runTurn("hold a long working turn", true)', context);
 
   const peer = JSON.parse(fs.readFileSync(capture, "utf8"));
+  assert.equal(peer.adapterVersion, "crew-v3");
   assert.equal(peer.online, true, `mid-turn peer must remain online: ${JSON.stringify(peer)}`);
   assert.equal(peer.phase, "working");
   assert.match(peer.status, /^working/);

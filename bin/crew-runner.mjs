@@ -2,6 +2,7 @@
 // trantor crew runner — keeps a crew agent alive without burning tokens: it long-polls the bus
 // (zero tokens) and resumes the CLI with each message. Usage: node crew-runner.mjs <agent> [dir]
 import { resolveKeys } from "../lib/provider-keys.mjs";
+import { CREW_ADAPTER_VERSION } from "../lib/dispatcher/harness/contract.mjs";
 import { runnerAccountIdentity } from "../lib/dispatcher/accounts.mjs";
 import { execSync, spawnSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -502,7 +503,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
   const reason = reasonOverride || classify(exit);
   const down = consecFails >= 2;
   const status = down ? `down: ${reason} · ${consecFails} fails` : `errored: ${reason}`;
-  await api("/register", { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent" }).catch(() => {});
+  await api("/register", { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
   const hint = reason === "exhausted" ? " — needs `trantor swap`"
     : reason === "stalled" ? " — CLI silent for the whole watchdog window: check the provider, or `trantor swap`"
     : reason === "auth" ? " — check credentials"
@@ -701,6 +702,7 @@ async function registerStatus(status, extra = {}) {
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
   payload.machine = MACHINE_LABEL;
   payload.accountIdentity = cachedAccountIdentity;
+  payload.adapterVersion = CREW_ADAPTER_VERSION;
   const body = JSON.stringify(payload);
   try {
     const opts = { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body };
@@ -762,7 +764,7 @@ async function reportHealthy() {
   // Recovery is a change too, so the next failure is news again — a park included.
   announced = "";
   parkAnnounced = false;
-  await api("/register", { session: SESSION, project: PROJ, status: `active in ${PROJ}`, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent" }).catch(() => {});
+  await api("/register", { session: SESSION, project: PROJ, status: `active in ${PROJ}`, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
   // #13949: a landing that ended a park already said "recovered" once, with the reason and the
   // duration — the ladder's echo would be the second recovery message for one event.
   if (!saidParkRecovered) await api("/send", { from: SESSION, to: "all", text: `✅ ${SESSION} recovered`, project: PROJ, kind: "status" }).catch(() => {});
@@ -1066,6 +1068,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
     presencePayload.machine = MACHINE_LABEL;
     presencePayload.accountIdentity = cachedAccountIdentity;
+    presencePayload.adapterVersion = CREW_ADAPTER_VERSION;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
       worktree: { cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: presencePayload.machine } }));
@@ -1664,7 +1667,7 @@ async function resolveWakeCard(messages, { session }) {
   // session is — the overseer's declared-crew exemption reads it, and on the remote hub there is
   // no crew-windows.txt to fall back to. /register preserves absent fields, so a seat running an
   // older runner never loses a kind an updated one stamped.
-  await api("/register", { session: SESSION, project: PROJ, status: "crew member booting", persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent" }).catch(() => {});
+  await api("/register", { session: SESSION, project: PROJ, status: "crew member booting", persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
   // Announce runner-side, signed as THIS seat: the runner process is per-seat by construction, so
   // its signature cannot be borrowed the way a shared opencode MCP daemon once borrowed identities.
   try {

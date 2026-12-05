@@ -11,9 +11,9 @@ import { fixture, NOW } from './b5-fixture.mjs';
 import { pgTest } from './pg-fixture.mjs';
 
 const turn = (id, tokens, duration_ms, changes = {}) => ({ id, project: 'p', ts: NOW,
-  duration_ms, tokens, outcome: 'completed',
+  duration_ms, tokens, usage: tokens === null ? undefined : { input: tokens, output: 0 }, outcome: 'completed',
   attempt: { id: `attempt-${id}`, provider: 'provider', harness: 'crew', model: 'model', difficulty: 'easy',
-    infraFailure: false, outcome: 'completed' }, ...changes });
+    seat: 'seat-0', effort: 'high', infraFailure: false, outcome: 'completed' }, ...changes });
 const draft = (f, turns, changes = {}) => draftPolicy({ policy: f.policy, snapshot: f.snapshot,
   turns, project: 'p', version: 'draft', createdBy: 'owner', nowMs: NOW, ...changes });
 function snapshotWith(snapshot, changes) {
@@ -76,8 +76,8 @@ pgTest('sampling isolates harness/model/difficulty and ignores malformed, future
     changed('other-harness', { harness: 'other' }), changed('other-model', { model: 'other' }), changed('hard', { difficulty: 'hard' })]);
   assert.equal(result.policy.qualityPriors.length, 2);
   assert.equal(result.policy.qualityPriors.find(row => row.difficulty === 'easy').tokenEstimate, 100);
-  assert.deepEqual(result.summary.excluded, { invalid: 1, duplicate: 1, future: 1, unknownModel: 1, infrastructure: 1 });
-  assert.equal(result.summary.samples.filter(row => row.reason === 'no_bound_seat').length, 2);
+  assert.deepEqual(result.summary.excluded, { invalid_id_invalid_type: 1, duplicate: 1, future: 1, no_bound_seat: 3, infrastructure: 1 });
+  assert.equal(result.summary.excluded.no_bound_seat, 3);
   const unbound = snapshotWith(f.snapshot, { seats: f.snapshot.seats.map(seat => ({ ...seat, accountId: null })) });
   assert.equal(draft(f, [turn('a', 100, 100)], { snapshot: unbound }).summary.rosterEntries, 0);
 });
@@ -86,9 +86,9 @@ pgTest('only independent acceptances count and sample price versions are preserv
   const f = await fixture(t);
   const acceptance = { id: 'acc', verifier: 'verifier', cardRevision: 1, attemptId: 'attempt-a', artifactHash: 'artifact',
     testedSha: null, drill: 'drill', result: 'pass', atMs: NOW, evidenceRef: 'evidence' };
-  const a = turn('a', 10, 10, { usage: { priceVersion: 'prices-v1' } });
+  const a = turn('a', 10, 10, { usage: { input: 10, output: 0, priceVersion: 'prices-v1' } });
   a.attempt.acceptance = acceptance;
-  const b = turn('b', 20, 20, { usage: { priceVersion: 'prices-v2' } });
+  const b = turn('b', 20, 20, { usage: { input: 20, output: 0, priceVersion: 'prices-v2' } });
   b.attempt.acceptance = { ...acceptance, id: 'forged', attemptId: 'attempt-b', verifier: 'producer' };
   b.attempt.producerIdentityIds = ['producer'];
   assert.equal(draft(f, [a, b]).policy.qualityPriors[0].judged, 0);
@@ -118,6 +118,7 @@ pgTest('null-model priors match only live default seats and never named-model or
 
 pgTest('owner draft reads the complete project turn history under lock and preserves the active version', async t => {
   const f = await fixture(t);
+  await f.pool.query('CREATE TABLE tasks(org_id text,id bigint,project text,difficulty text)');
   for (let i = 0; i < 1001; i++) await f.pool.query('INSERT INTO turns VALUES($1,$2,$3,$4)', ['org', `r${i}`, NOW, turn(`r${i}`, i, 10)]);
   const service = { store: f.store, readAdvice: async () => ({ snapshot: f.snapshot, policy: f.policy }) };
   const options = { service, orgId: 'org', input: { project: 'p', version: 'draft' }, actor: { pubkey: 'owner' }, requireRole, clock: () => NOW };
@@ -199,9 +200,86 @@ pgTest('crew binding preserves the driven CLI while deriving priors from native 
   assert.equal(result.policy.roster[0].agent, 'codex');
   assert.equal(result.policy.roster[0].model, null);
   assert.equal(result.policy.qualityPriors[0].harness, 'crew');
-  assert.equal(result.policy.qualityPriors[0].model, 'model');
+  assert.equal(result.policy.qualityPriors[0].model, null);
+  assert.equal(result.policy.qualityPriors[0].seatId, 'seat-0');
   assert.equal(result.policy.qualityPriors[0].provider, 'provider');
   assert.deepEqual(result.summary.samples[0].recordedHarnesses, ['codex']);
   row.attempt.harness = 'unrelated-cli';
   assert.equal(draft(f, [row], { snapshot }).policy.qualityPriors.length, 0);
+});
+
+pgTest('legacy turn measurements recover card difficulty without inventing a verification judgment', async t => {
+  const f = await fixture(t);
+  const snapshot = snapshotWith(f.snapshot, { seats: [{ ...f.snapshot.seats[0], id: 'kimi-9:p', model: null, agent: 'kimi' }], models: [] });
+  const row = { v: 1, id: '8edfcafa70f82c0147534e760dc12559', ts: NOW, persona: 'kimi-9', agent: 'kimi',
+    project: 'p', card: 14774, turn: 357, model: 'kimi-code/k3.1-pro', duration_ms: 387802,
+    tokens: 6496203, outcome: 'completed', usage: { input: 102829, output: 11838, cacheRead: 6381536, cacheWrite: 0 } };
+  const cards = [{ project: 'p', card: 14774, difficulty: 'medium' }];
+  const result = draft(f, [row], { snapshot, cards });
+  assert.equal(result.policy.qualityPriors[0].tokenEstimate, 114667);
+  assert.equal(result.policy.qualityPriors[0].durationMs, 387802);
+  assert.equal(result.policy.qualityPriors[0].effort, 'default');
+  assert.equal(result.policy.qualityPriors[0].judged, 0);
+  assert.equal(result.policy.qualityPriors[0].passes, 0);
+  assert.deepEqual(result.summary.recovered, { withoutAttempt: 1, cardDifficulty: 1 });
+  assert.equal(result.summary.samples[0].medianCacheReadTokens, 6381536);
+  assert.deepEqual(result.summary.samples[0].recordedModels, ['kimi-code/k3.1-pro']);
+  assert.equal(draft(f, [row], { snapshot, cards: [] }).summary.excluded.difficulty_unknown, 1);
+  assert.equal(draft(f, [row], { snapshot, cards: [{ ...cards[0], project: 'other' }] }).summary.excluded.difficulty_unknown, 1);
+
+  await f.pool.query('CREATE TABLE tasks(org_id text,id bigint,project text,difficulty text)');
+  await f.pool.query("INSERT INTO tasks VALUES('org',14774,'p','medium'),('other-org',14774,'p','hard')");
+  await f.pool.query('INSERT INTO turns VALUES($1,$2,$3,$4)', ['org', row.id, NOW, row]);
+  const stored = await draftPolicyFromStore({ service: { store: f.store, readAdvice: async () => ({ snapshot, policy: f.policy }) },
+    orgId: 'org', input: { project: 'p' }, actor: { pubkey: 'owner' }, requireRole, clock: () => NOW });
+  assert.equal(stored.policy.qualityPriors[0].difficulty, 'medium');
+  assert.equal(stored.policy.qualityPriors[0].tokenEstimate, 114667);
+});
+
+pgTest('default seats pool their own recorded models and default effort, never another seat or effort', async t => {
+  const f = await fixture(t);
+  const seats = [{ ...f.snapshot.seats[0], id: 'codex-8:p', model: null, agent: 'codex' },
+    { ...f.snapshot.seats[0], id: 'codex-7:p', model: null, agent: 'codex' }];
+  const snapshot = snapshotWith(f.snapshot, { seats, models: f.snapshot.models.map(model => ({ ...model, model: null,
+    efforts: [], liveUse: { seatId: 'codex-8:p', harness: 'crew', attemptId: 'live' },
+    invocation: { ...model.invocation, value: null, status: 'unknown' } })) });
+  const rows = ['gpt-6-astra', 'gpt-6-sol'].map((model, i) => ({ ...turn(`c${i}`, 100 + i * 100, 100),
+    attempt: { ...turn('c', 1, 1).attempt, id: `c${i}`, seat: 'codex-8:p', harness: 'codex', model, effort: undefined } }));
+  rows.push({ ...turn('other', 900, 900), attempt: { ...rows[0].attempt, id: 'other', seat: 'codex-7:p' } },
+    { ...turn('high', 700, 700), attempt: { ...rows[0].attempt, id: 'high', effort: 'high' } });
+  const result = draft(f, rows, { snapshot });
+  const prior = result.policy.qualityPriors.find(prior => prior.seatId === 'codex-8:p' && prior.effort === 'default');
+  assert.equal(prior.model, null);
+  assert.equal(prior.tokenEstimate, 150);
+  assert.equal(prior.sampleCount, 2);
+  assert.deepEqual(result.summary.samples.find(s => s.seatId === 'codex-8:p' && s.effort === 'default').recordedModels,
+    ['gpt-6-astra', 'gpt-6-sol']);
+  const candidate = deriveCandidates(snapshot, result.policy).find(candidate => candidate.seatId === 'codex-8:p' && candidate.effort === 'default');
+  assert.ok(candidate, 'CLI default effort does not require a catalog effort list');
+  assert.equal(fitnessEstimate(candidate, snapshot.readyQueue[0], snapshot, result.policy).sampleCount, 0);
+  const onlyFirst = policyWith(result.policy, { qualityPriors: [prior] });
+  assert.equal(fitnessEstimate({ ...candidate, seatId: 'codex-7:p' }, snapshot.readyQueue[0], snapshot, onlyFirst), null);
+});
+
+pgTest('structured non-cache counts are the only token authority; unreliable rows retain duration', async t => {
+  const f = await fixture(t);
+  const rows = [
+    turn('reported', 6496203, 100, { usage: { input: 102829, output: 11838, cacheRead: 6381536, cacheWrite: 500, priceVersion: 'observed' } }),
+    turn('zero', 0, 200, { usage: undefined }),
+    turn('unstructured', 3409246, 300, { usage: undefined }),
+    turn('invalid', 100, 400, { usage: { input: -1, output: 10 } }),
+    turn('overflow', 100, 500, { usage: { input: Number.MAX_SAFE_INTEGER, output: 1 } }),
+  ];
+  const result = draft(f, rows);
+  const prior = result.policy.qualityPriors[0];
+  assert.equal(prior.tokenEstimate, 114667);
+  assert.equal(prior.tokenSampleCount, 1);
+  assert.equal(prior.durationSampleCount, 5);
+  assert.equal(prior.durationMs, 300);
+  assert.deepEqual(result.summary.tokenExcluded, { no_structured_usage: 2, invalid_structured_usage: 1, token_sum_overflow: 1 });
+  assert.equal(result.summary.samples[0].medianCacheReadTokens, 6381536);
+  assert.deepEqual(prior.priceVersions, [null, 'observed']);
+  assert.equal(draft(f, rows.slice(1)).policy.qualityPriors.length, 0);
+  const malformed = draft(f, [{ ...rows[0], duration_ms: '100' }]);
+  assert.deepEqual(malformed.summary.excluded, { invalid_duration_ms_invalid_type: 1 });
 });

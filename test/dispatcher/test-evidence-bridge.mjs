@@ -443,3 +443,53 @@ pgTest('batch savepoints preserve valid evidence and audits while rollback leave
   assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 5);
   assert.equal((await f.pool.query("SELECT count(*)::int n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 10);
 });
+
+test('machine adapter versions come only from fresh online runner reports, with or without health beats', () => {
+  const nowMs = 2_000_000_000_000;
+  const runner = { session: 'codex-8:p', machine: 'netcup', kind: 'agent', online: true, llm: 'codex',
+    lastSeen: nowMs - 1000, adapterVersion: 'crew-v3' };
+  const seats = [runner, { ...runner, session: 'kimi-9:p' },
+    { ...runner, session: 'older:p', adapterVersion: 'crew-v2' },
+    { ...runner, session: 'stale:p', lastSeen: nowMs - DEFAULT_POLICY.machineTtlMs, adapterVersion: 'stale-v1' },
+    { ...runner, session: 'offline:p', online: false, adapterVersion: 'offline-v1' },
+    { ...runner, session: 'owner:p', kind: 'orch', adapterVersion: 'owner-v1' },
+    { ...runner, session: 'old-runner:p', adapterVersion: undefined, hookVersion: '0.18.159' }];
+  for (const machines of [[], [{ machine: 'netcup', ts: nowMs }]]) {
+    const records = buildEvidence({ orgId: 'org', nowMs, seats, machines });
+    assert.deepEqual(records.find(row => row.kind === 'machine').record.adapterVersions, ['crew-v2', 'crew-v3']);
+  }
+  const old = buildEvidence({ orgId: 'org', nowMs, seats: [seats.at(-1)] });
+  assert.deepEqual(old.find(row => row.kind === 'machine').record.adapterVersions, []);
+});
+
+test('a fresh observed attempt supplies default-model evidence bound to its seat and billing account', () => {
+  const nowMs = 2_000_000_000_000;
+  const data = sourceData(nowMs);
+  data.seats[0].model = '';
+  data.seats[0].lastTurn.attemptId = 'kimi-9:trantor:1796483834903:357';
+  data.seats[0].lastTurn.effort = 'default';
+  const evidence = buildEvidence({ ...data, orgId: 'local', nowMs });
+  const account = evidence.find(row => row.kind === 'account').record;
+  const model = evidence.find(row => row.kind === 'model' && row.record.model === null).record;
+  assert.equal(model.provider, account.provider);
+  assert.equal(model.accountId, account.id);
+  assert.deepEqual(model.efforts, ['default']);
+  assert.deepEqual(model.liveUse, { seatId: 'kimi-9:trantor', harness: 'crew', attemptId: data.seats[0].lastTurn.attemptId });
+  delete data.seats[0].lastTurn.attemptId;
+  assert.equal(buildEvidence({ ...data, orgId: 'local', nowMs }).some(row => row.kind === 'model' && row.record.model === null), false);
+});
+
+pgTest('adapter version survives PG write and reload; additive migration leaves old peers unknown', async t => {
+  const f = await integrationDatabase(t, () => 2_000_000_000_000);
+  const store = new PgStore({ pool: f.pool });
+  await store.init();
+  await store.touchPeer('local', 'codex-8:p', { project: 'p', adapterVersion: 'crew-v3', lastSeen: 10 });
+  await store.touchPeer('local', 'codex-8:p', { project: 'p', lastSeen: 11 });
+  await f.pool.query("INSERT INTO peers(org_id,session,project) VALUES('local','old:p','p')");
+  const restarted = new PgStore({ pool: f.pool });
+  const loaded = await restarted.loadSnapshot('local');
+  assert.equal(loaded.peers['codex-8:p'].adapterVersion, 'crew-v3');
+  assert.equal(loaded.peers['old:p'].adapterVersion, null);
+  assert.equal((await f.pool.query("SELECT is_nullable,column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='peers' AND column_name='adapter_version'")).rows[0].column_default, null);
+  assert.equal((await f.pool.query("SELECT session,model,account_identity FROM peers WHERE session='old:p'")).rowCount, 1);
+});
