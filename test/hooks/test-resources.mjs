@@ -34,6 +34,7 @@ if [ "\${1:-}" = "eww" ]; then
   case "\${3:-}" in
     101) echo 'CREW_MODEL=cli-default node /x/trantor/bin/crew-runner.mjs codex ${PROJ}' ;;
     102) echo 'node /x/trantor/bin/crew-runner.mjs glm ${PROJ2}' ;;
+    103) echo 'node /x/trantor/bin/crew-runner.mjs claude-4 ${OUTSIDE}' ;;
   esac
   exit 0
 fi
@@ -41,6 +42,7 @@ cat <<'PSOUT'
     1 launchd
   101 node /x/trantor/bin/crew-runner.mjs codex ${PROJ}
   102 node /x/trantor/bin/crew-runner.mjs glm ${PROJ2}
+  103 node /x/trantor/bin/crew-runner.mjs claude-4 ${OUTSIDE}
   110 node /x/app/node_modules/.bin/vite --port 5173
   111 npm run dev
   112 tail -f /var/log/app.log
@@ -149,11 +151,12 @@ await test("listCrewRows returns [] when the state file is missing", () => {
   finally { process.env.RELAY_DATA_DIR = keep; }
 });
 
-await test("liveRunners(null) reports pinned or effective global models and ignores decoys", () => {
+await test("liveRunners(null) applies opencode's global model only to opencode-backed seats", () => {
   const rs = R.liveRunners(null);
-  assert.equal(rs.length, 2);
+  assert.equal(rs.length, 3);
   assert.deepEqual(rs[0], { pid: 101, agent: "codex", dir: PROJ, model: "cli-default", modelSource: "crew" });
   assert.deepEqual(rs[1], { pid: 102, agent: "glm", dir: PROJ2, model: "deepseek/deepseek-v4-flash", modelSource: "opencode-global" });
+  assert.deepEqual(rs[2], { pid: 103, agent: "claude-4", dir: OUTSIDE, model: "", modelSource: "cli-default" });
 });
 
 await test("liveRunners(project) is anchored — projA never matches projA2", () => {
@@ -207,7 +210,7 @@ await test("inventory(project) composes rows/runners/workspaces/devServers", () 
 
 await test("inventory(null) is machine-wide and leaves devServers empty", () => {
   const inv = R.inventory(null);
-  assert.equal(inv.runners.length, 2);
+  assert.equal(inv.runners.length, 3);
   assert.deepEqual(inv.devServers, []);
   assert.equal(inv.workspaces.length, 2);
 });

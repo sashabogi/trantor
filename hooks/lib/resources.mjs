@@ -13,6 +13,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));            // <pkg>/hooks/
 const PKGROOT = join(HERE, "..", "..");
 const CMUX_APP_BIN = "/Applications/cmux.app/Contents/Resources/bin/cmux";
 const TIMEOUT = 2000;                                            // contract: every subprocess ≤2s
+const OPENCODE_BACKED = new Set(["glm", "deepseek", "qwen", "openrouter", "dsh", "opencode"]);
 
 const busDir = () => process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
 
@@ -97,8 +98,10 @@ export function liveRunners(project = null) {
       // never return the rest of `ps eww`, which can contain provider credentials.
       const envLine = run("ps", ["eww", "-p", String(pid), "-o", "command="]);
       const pinnedModel = (envLine.match(/(?:^|\s)CREW_MODEL=([^\s]*)/) || [])[1] || "";
-      const model = pinnedModel || globalModel;
-      const modelSource = pinnedModel ? "crew" : (globalModel ? "opencode-global" : "");
+      const base = agent.split(":").pop().replace(/-\d+$/, "");
+      const defaultModel = OPENCODE_BACKED.has(base) ? globalModel : "";
+      const model = pinnedModel || defaultModel;
+      const modelSource = pinnedModel ? "crew" : (defaultModel ? "opencode-global" : "cli-default");
       out.push({ pid, agent, dir, model, modelSource });
     }
     return out;
