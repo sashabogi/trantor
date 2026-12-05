@@ -5,41 +5,55 @@ use super::*;
 /// SYSTEM-CONTRACT §4 identity row: the pane's own herdr report, then `orch-sessions.txt`.
 /// Never "the newest transcript": guessing between conversations is the adopt picker's job.
 pub(crate) fn orch_session_id(project: &str) -> Option<String> {
-    let rows =
-        std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt")).unwrap_or_default();
+    static SESSIONS: SessionMapCache = std::sync::Mutex::new(None);
+    orch_session_id_in(
+        &desktop_bus_dir(),
+        project,
+        || cached_agent_sessions(&SESSIONS, herdr::agent_sessions),
+        |sid| {
+            orchestrator_transcript_path(project, sid)
+                .map(|p| p.exists())
+                .unwrap_or(false)
+        },
+    )
+}
+
+/// pane id -> reported session, as of one `agent.list`; None inside means herdr was unreachable.
+type SessionMap = Option<std::collections::HashMap<String, String>>;
+type SessionMapCache = std::sync::Mutex<Option<(Instant, SessionMap)>>;
+
+/// The herdr leg is cached (3s) as ONE map for every pane (#14775 part 3): the chat watcher calls
+/// this every 300ms and the phone mirror once per hosted seat per tick, so a one-pane slot evicted
+/// itself on every call and each tick sent one failing `agent.get` per bare-shell pane. Identity
+/// moves at handoff speed, so 3s of staleness is invisible.
+fn cached_agent_sessions(cache: &SessionMapCache, fetch: impl FnOnce() -> SessionMap) -> SessionMap {
+    if let Some((at, map)) = lock_or_recover(cache).as_ref() {
+        if at.elapsed() < Duration::from_secs(3) {
+            return map.clone();
+        }
+    }
+    let map = fetch();
+    *lock_or_recover(cache) = Some((Instant::now(), map.clone()));
+    map
+}
+
+fn orch_session_id_in(
+    bus_dir: &std::path::Path,
+    project: &str,
+    sessions: impl FnOnce() -> SessionMap,
+    transcript_exists: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let rows = std::fs::read_to_string(bus_dir.join("crew-windows.txt")).unwrap_or_default();
     if let Some(pane) = orch_pane_from_rows(&rows, project) {
-        // The herdr leg is cached (3s): the chat watcher calls this every 300ms and a per-tick
-        // socket round-trip let a load-slowed herdr stall the transcript tail. Identity moves at
-        // handoff speed, so 3s of staleness is invisible.
-        static HERDR_SID: std::sync::Mutex<Option<(String, Instant, Option<String>)>> =
-            std::sync::Mutex::new(None);
-        let cached: Option<Option<String>> = {
-            let g = lock_or_recover(&HERDR_SID);
-            g.as_ref()
-                .filter(|(p, at, _)| p == &pane && at.elapsed() < Duration::from_secs(3))
-                .map(|(_, _, sid)| sid.clone())
-        };
-        let reported = match cached {
-            Some(sid) => sid,
-            None => {
-                let sid = herdr::reported_session(&pane);
-                *lock_or_recover(&HERDR_SID) = Some((pane.clone(), Instant::now(), sid.clone()));
-                sid
-            }
-        };
-        if let Some(sid) = reported {
+        if let Some(sid) = sessions().and_then(|m| m.get(&pane).cloned()) {
             // A pane report can be poisoned by an ephemeral claude run in the same pane (a plugin
             // update registers a sid with no transcript), so it only wins when its transcript exists.
-            let plausible = orchestrator_transcript_path(project, &sid)
-                .map(|p| p.exists())
-                .unwrap_or(false);
-            if plausible {
+            if transcript_exists(&sid) {
                 return Some(sid);
             }
         }
     }
-    let p = desktop_bus_dir().join("orch-sessions.txt");
-    let raw = std::fs::read_to_string(p).ok()?;
+    let raw = std::fs::read_to_string(bus_dir.join("orch-sessions.txt")).ok()?;
     for line in raw.lines() {
         let mut it = line.split('\t');
         if it.next()? == project {
@@ -1287,5 +1301,83 @@ mod timeline_facts_tests {
         .to_string();
         let snap = decode_chat_lines_with_context_window([result], 1, 200_000);
         assert_eq!(snap.results[0].duration_ms, None);
+    }
+}
+
+#[cfg(test)]
+mod orch_session_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn bus_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("trantor-orch-sid-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("crew-windows.txt"),
+            "alpha\torch\tx\tw1:p1\nbeta\torch\tx\tw2:p1\ngamma\torch\tx\tw3:p1\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("orch-sessions.txt"), "gamma\tdurable-gamma\n").unwrap();
+        dir
+    }
+
+    fn live_map() -> SessionMap {
+        Some(
+            [("w1:p1", "sid-alpha"), ("w2:p1", "sid-beta")]
+                .into_iter()
+                .map(|(p, s)| (p.to_string(), s.to_string()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn two_projects_within_three_seconds_make_one_herdr_request() {
+        let dir = bus_dir("cache");
+        let cache: SessionMapCache = std::sync::Mutex::new(None);
+        let calls = Cell::new(0);
+        let fetch = || {
+            calls.set(calls.get() + 1);
+            live_map()
+        };
+        let alpha = orch_session_id_in(&dir, "alpha", || cached_agent_sessions(&cache, fetch), |_| true);
+        let beta = orch_session_id_in(&dir, "beta", || cached_agent_sessions(&cache, fetch), |_| true);
+        let alpha_again =
+            orch_session_id_in(&dir, "alpha", || cached_agent_sessions(&cache, fetch), |_| true);
+        assert_eq!(alpha.as_deref(), Some("sid-alpha"));
+        assert_eq!(beta.as_deref(), Some("sid-beta"));
+        assert_eq!(alpha_again.as_deref(), Some("sid-alpha"));
+        assert_eq!(calls.get(), 1, "one agent.list serves every pane for 3s");
+    }
+
+    #[test]
+    fn an_unreachable_herdr_is_cached_too() {
+        let cache: SessionMapCache = std::sync::Mutex::new(None);
+        let calls = Cell::new(0);
+        for _ in 0..3 {
+            let got = cached_agent_sessions(&cache, || {
+                calls.set(calls.get() + 1);
+                None
+            });
+            assert_eq!(got, None);
+        }
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn a_bare_shell_pane_falls_back_to_orch_sessions() {
+        let dir = bus_dir("bare");
+        let got = orch_session_id_in(&dir, "gamma", live_map, |_| true);
+        assert_eq!(got.as_deref(), Some("durable-gamma"));
+        let unreachable = orch_session_id_in(&dir, "gamma", || None, |_| true);
+        assert_eq!(unreachable.as_deref(), Some("durable-gamma"));
+    }
+
+    #[test]
+    fn a_reported_session_without_a_transcript_loses_to_the_durable_map() {
+        let dir = bus_dir("poison");
+        std::fs::write(dir.join("orch-sessions.txt"), "alpha\tdurable-alpha\n").unwrap();
+        let got = orch_session_id_in(&dir, "alpha", live_map, |_| false);
+        assert_eq!(got.as_deref(), Some("durable-alpha"));
     }
 }

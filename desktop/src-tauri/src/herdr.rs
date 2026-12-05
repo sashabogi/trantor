@@ -112,23 +112,18 @@ fn map_ok_response(raw: &str) -> Result<(), String> {
     Err(format!("herdr sent an unexpected response: {}", raw.trim()))
 }
 
-/// The session id the agent in `target` reported through its herdr integration (`agent_session`):
-/// the RUNTIME identity authority (SYSTEM-CONTRACT §4), correct the moment a successor boots.
-/// None when no agent, no report, or herdr unreachable; callers fall back to the durable map.
-pub fn reported_session(target: &str) -> Option<String> {
-    let req = serde_json::json!({
-        "id": "trantor:agent.get",
-        "method": "agent.get",
-        "params": { "target": target },
-    });
-    let raw = request_within(&req, Duration::from_millis(1500)).ok()?;
-    session_from_agent_get(&raw)
-}
-
 /// Pure extraction, unit-tested against a captured real `agent.get` response.
+/// The session id an agent reported through its herdr integration (`agent_session`): the
+/// RUNTIME identity authority (SYSTEM-CONTRACT §4). None when no agent, no report, or herdr
+/// unreachable; callers fall back to the durable map.
 fn session_from_agent_get(raw: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
-    let s = v.get("result")?.get("agent")?.get("agent_session")?;
+    reported_id(v.get("result")?.get("agent")?)
+}
+
+/// An agent record's `agent_session`, only when it is an id report (a path kind is not a session).
+fn reported_id(agent: &serde_json::Value) -> Option<String> {
+    let s = agent.get("agent_session")?;
     if s.get("kind").and_then(|k| k.as_str()) != Some("id") {
         return None;
     }
@@ -176,6 +171,34 @@ fn statuses_from_agent_list(raw: &str) -> Option<std::collections::HashMap<Strin
                 let pane = a.get("pane_id")?.as_str()?;
                 let status = a.get("agent_status")?.as_str()?;
                 Some((pane.to_string(), status.to_string()))
+            })
+            .collect(),
+    )
+}
+
+/// Every reported agent session herdr knows, as pane id -> `agent_session.value`, from ONE
+/// `agent.list` (#14775 part 3): `agent.get` per orchestrator pane failed once per bare-shell pane
+/// on every mirror tick. A pane with no agent or no id report is absent; None only when herdr is
+/// unreachable or the reply is not an agent list.
+pub(crate) fn agent_sessions() -> Option<std::collections::HashMap<String, String>> {
+    let req = serde_json::json!({
+        "id": "trantor:agent.list",
+        "method": "agent.list",
+        "params": {},
+    });
+    let raw = request_within(&req, Duration::from_millis(1500)).ok()?;
+    sessions_from_agent_list(&raw)
+}
+
+fn sessions_from_agent_list(raw: &str) -> Option<std::collections::HashMap<String, String>> {
+    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    let agents = v.get("result")?.get("agents")?.as_array()?;
+    Some(
+        agents
+            .iter()
+            .filter_map(|a| {
+                let pane = a.get("pane_id")?.as_str()?;
+                Some((pane.to_string(), reported_id(a)?))
             })
             .collect(),
     )
@@ -404,6 +427,25 @@ mod tests {
         assert_eq!(statuses_from_agent_list("not json"), None);
         let empty = statuses_from_agent_list(r#"{"id":"t","result":{"type":"agent_list","agents":[]}}"#);
         assert_eq!(empty.map(|m| m.len()), Some(0));
+    }
+
+    // #14775 part 3: agent.list rows carry the same agent_session object agent.get does.
+    const AGENT_LIST_SESSIONS: &str = r#"{"id":"trantor:agent.list","result":{"type":"agent_list","agents":[{"terminal_id":"term_661d18ad7b633e","agent":"claude","agent_status":"idle","workspace_id":"w1H","tab_id":"w1H:t1","pane_id":"w1H:p1","focused":false,"agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"152505be-9b47-45e7-9c5c-211adda4695e"}},{"agent":"claude","agent_status":"working","pane_id":"w2R:p2N","workspace_id":"w2R"},{"agent":"claude","agent_status":"idle","pane_id":"w3:p1","agent_session":{"agent":"claude","kind":"path","value":"/tmp/x"}}]}}"#;
+
+    #[test]
+    fn agent_list_maps_each_reporting_pane_to_its_session() {
+        let m = sessions_from_agent_list(AGENT_LIST_SESSIONS).expect("an agent list");
+        assert_eq!(m.len(), 1);
+        assert_eq!(
+            m.get("w1H:p1").map(String::as_str),
+            Some("152505be-9b47-45e7-9c5c-211adda4695e")
+        );
+        assert_eq!(m.get("w2R:p2N"), None, "an agent with no session report is absent");
+        assert_eq!(m.get("w3:p1"), None, "a non-id report kind is not a session id");
+        let none = sessions_from_agent_list(AGENT_LIST).expect("an agent list without sessions");
+        assert!(none.is_empty());
+        assert_eq!(sessions_from_agent_list(PANE_NO_AGENT), None);
+        assert_eq!(sessions_from_agent_list("not json"), None);
     }
 
     #[test]
