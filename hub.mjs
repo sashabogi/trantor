@@ -143,6 +143,7 @@ const context = {
 };
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
+  setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
 }
 const sessionChat = createSessionRuntime({
   state: store.state, markDirty: store.markDirty,

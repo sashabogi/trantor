@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { reject } from '../../lib/dispatcher/admission.mjs';
 import { requireRole } from '../../lib/dispatcher/operations.mjs';
+import { draftPolicyFromStore } from '../../lib/dispatcher/policy-draft.mjs';
 
 export function dispatcherEndpoint(method, path, query) {
   return path === '/dispatch' || path.startsWith('/dispatch/') || path.startsWith('/dispatcher/')
@@ -71,8 +72,14 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
     if (req.method === 'POST' && P === '/dispatcher/bridge-grants') {
       return ctx.json(res, 200, await service.registerBridgeGrant(orgId, await ctx.body(req), actor));
     }
+    if (req.method === 'POST' && P === '/dispatcher/shadow-grants') {
+      return ctx.json(res, 200, await service.registerShadowGrant(orgId, await ctx.body(req), actor));
+    }
     if (req.method === 'POST' && P === '/dispatcher/policy/activate') {
       return ctx.json(res, 200, await service.activatePolicy(orgId, await ctx.body(req), actor));
+    }
+    if (req.method === 'POST' && P === '/dispatcher/policy/draft') {
+      return ctx.json(res, 200, await draftPolicyFromStore({ service, orgId, input: await ctx.body(req), actor, requireRole }));
     }
     if (req.method === 'POST' && P === '/dispatcher/control') {
       return ctx.json(res, 200, await service.executor.kill(orgId, await ctx.body(req), actor));

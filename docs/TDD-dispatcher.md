@@ -225,7 +225,9 @@ type Policy = {
   schemaVersion: 1; version: string; parentVersion: string | null;
   hash: string; createdAtMs: number; createdBy: string;
   plannerVersion: string; modeByProject: Record<string, 'off'|'shadow'|'admit'>;
-  roster: { seatId: string; harness: string; enabled: boolean; host: string }[];
+  shadowIntervalMs?: number; // omitted means 30 minutes
+  roster: { seatId: string; harness: string; enabled: boolean; host: string;
+    model?: string | null; adapterVersions?: string[]; agent?: string }[];
   placementByKind: Record<string, string>;
   discoveryTtlMs: number; invocationTtlMs: number; balanceTtlMs: number;
   machineTtlMs: number; heartbeatMs: number; leaseSilenceMs: number;
@@ -250,6 +252,41 @@ difficulty, duration, token estimate, capability, success pseudo-counts, price a
 source date. Move the existing advisor/catalog values into the initial policy; do
 not represent the old snapshot as current measurements. New discovered models with
 no usable prior or estimate are advice/probe-only until a bounded estimate exists.
+
+Policy drafts (#14777) add optional `harness`, `sampleCount`, `tokenSampleCount`,
+`durationSampleCount`, `judged`, `passes`, and `priceVersions: (string|null)[]` to
+`QualityPrior`; its model may also be null. Omitted fields remain omitted in old
+policies, preserving their hashes. Measured quality requires both judged and passes,
+with passes <= judged; it uses beta(1,1), including judged=passes=0. A completed
+turn is not a verified acceptance. Judgments come from persisted acceptances joined
+to completed verification jobs, never from producer-embedded telemetry claims.
+Duration and token medians come from recorded
+non-infrastructure turns, pooled by provider/harness/model/difficulty across kind
+and effort; even medians round upward to the integer wire format. No duration or
+token samples means no derived prior. Unknown rates remain null. `priceVersions`
+records the measurements' versions (including null); `priceVersion` and
+`rateSource` identify the retained active-policy rate or the explicitly dated
+legacy seed. A null-model prior matches only a live CLI-default seat of its harness.
+Runner-registered presence emits `Seat.harness='crew'` and the optional
+`Seat.agent` records its driven CLI (`row.llm`); model invocation evidence also
+uses the crew harness. Historical native-harness telemetry is attributed to that
+crew harness only through the recorded seat ID and matching driven CLI. Provider
+aliases resolve through that same seat's verified account binding; the summary
+retains original provider and harness names. A named model observed on a live
+default seat remains a named-model prior, never a fabricated null-model sample.
+
+`trantor dispatch policy draft --project <project> [--version <new-version>]`
+calls the owner-only `POST /dispatcher/policy/draft`, prints a complete policy JSON,
+and reports derivation counts on stderr (`--json` emits `{policy,summary}`). It
+sets parentVersion to the active version without activating the draft. The owner
+may register `POST /dispatcher/shadow-grants` with `{grantId,projects,expiresAtMs?,
+revoked}`. The hub checks that separate grant and its approving owner's current
+role on each scheduled tick, records approvedBy/grantId, and skips revoked,
+expired or out-of-project authority. The interval defaults to 30 minutes; bounded
+contention backoff and one log per failure episode do not alter admission state.
+The companion's version-2 legacy mapping binds a unique matching CLI seat, or
+records all matching seats and `matchBy:'cli'` when several are live. Any of those
+seats agrees with that executor type; unmatched executors remain not comparable.
 
 Defaults: discovery 48h, invocation 24h, admission balance 5m, machine beat 90s,
 heartbeat 30s, silence expiry 10m, reserve 15%, prepaid reserve floor $0.25,
@@ -428,8 +465,9 @@ and computes H at admission. Legacy rate seeds use the larger input/output price
 from `engine/registry.template.json`, with timestamp zero and explicit provenance;
 quota rates stay null until calibrated or supplied by an operator. Missing duration
 and success priors are never fabricated to make those seeds launchable.
-Unknown CLI defaults retain `model:null` but defer with `no_estimate` in the first
-wave; the gate explicitly deferred nullable-model priors/fitness cells to follow-up.
+Unknown CLI defaults retain `model:null`. The #14777 follow-up permits measured
+null-model priors for live defaults; missing measurements or rates still defer
+with `no_estimate`. Nullable-model fitness cells remain deferred.
 
 `lib/dispatcher/planner.mjs` exports pure `plan({snapshot, policy, cards})` and
 candidate/evidence/fitness/priority helpers. It derives canonical candidate IDs,
