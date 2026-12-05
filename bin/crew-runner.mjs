@@ -39,7 +39,7 @@ import {
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
-import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
+import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, claudeTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
@@ -1286,14 +1286,13 @@ exit $turn_exit`;
     // 0 means "this CLI printed no usage", never "free" — so only overwrite when the envelope
     // actually carried counts.
     if (c) tokens = c.input + c.output + c.cache_read + c.cache_creation;
-  }  // #8234: the CLIs that print no usage on stdout keep the counts in their own session records —
-  // opencode's db, kimi's wire, the dsh session log, codex's rollout. Sum this turn's window there;
-  // null (unknown) leaves the stdout paths above standing — never 0 ("free"). #14663: the sqlite
-  // reads go through node's built-in SQLite (netcup has no sqlite3 binary), else glm/openrouter ~0.
+  }  // Provider session records carry usage missing from stdout; Claude's result envelope carries it.
+  // Null leaves the stdout total alone: unknown is never zero. #14663 uses node:sqlite for opencode.
   const usage = cli.pinned && sid ? ocTurnUsage(OC_DB, sid, t0, Date.now())
     : AGENT === "dsh" ? dshTurnUsage(join(homedir(), ".dsh", "sessions"), TURN_DIR, t0, Date.now())
     : DRIVER === "codex" && sid ? codexTurnUsage(join(homedir(), ".codex", "sessions"), sid, TURN_DIR, t0, Date.now())
     : DRIVER === "kimi" ? kimiTurnUsage(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now())
+    : DRIVER === "claude" ? claudeTurnUsage(lastEnvelope || ownOut)
     : null;
   if (usage) tokens = usageTotal(usage);
   // #11559: every token this turn spent rides the card it served. A card-0 turn (kickoff, pulse,

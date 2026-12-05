@@ -68,11 +68,14 @@ function startStubHub() {
 }
 
 test("a turn row gains id, v and machine, and its verdict is cut to 600", () => {
-  const row = completeTurnRow(turnRow(3, { verdict: "x".repeat(900) }), "netcup");
+  const usage = { input: 10, output: 20, cacheRead: 300, cacheWrite: 4 };
+  const row = completeTurnRow(turnRow(3, { verdict: "x".repeat(900), usage }), "netcup");
   assert.equal(row.id, turnRowId("glm-5", "trantor", row.ts, 3));
   assert.equal(row.v, 1);
   assert.equal(row.machine, "netcup");
   assert.equal(row.verdict.length, 600);
+  assert.deepEqual(row.usage, usage, "structured usage survives completion unchanged");
+  assert.ok(!Object.prototype.hasOwnProperty.call(completeTurnRow(turnRow(4), "netcup"), "usage"), "unknown usage stays absent, never zero-filled");
   assert.equal(completeTurnRow(turnRow(3), "").machine, "", "an empty machine label is sent as an empty string, never omitted: the hub rejects a missing key");
   assert.deepEqual(completeTurnRow({ ts: 1, text: "note", version: "1.2" }), { ts: 1, text: "note", version: "1.2" });
   assert.equal(isTurnRow({ turn: 0 }), false, "turn 0 is not a turn");
@@ -86,7 +89,8 @@ test("first ship with no cursor: turn rows only, oldest first, history rows get 
   const file = join(bus, "logs", "glm-5-trantor.jsonl");
   writeLog(file, [
     { ts: 1700000000000, persona: "glm-5", agent: "glm", project: "trantor", boot: true, hub: hub.base, pid: 1, version: "1" },
-    turnRow(1, { attempt: { id: "attempt-1", card: 14067, seat: "glm-5:trantor", model: "glm-5.4", outcome: "completed", infraFailure: false } }), turnRow(2),
+    turnRow(1, { attempt: { id: "attempt-1", card: 14067, seat: "glm-5:trantor", model: "glm-5.4", outcome: "completed", infraFailure: false } }),
+    turnRow(2, { usage: { input: 10, output: 20, cacheRead: 300, cacheWrite: 4 } }),
     { ts: 1700000000500, text: "a text note is never a turn", version: "1" },
     turnRow(3),
   ]);
@@ -96,6 +100,8 @@ test("first ship with no cursor: turn rows only, oldest first, history rows get 
   assert.deepEqual(hub.rows.map(row => row.turn), [1, 2, 3], "oldest first, boot and text rows never shipped");
   assert.equal(hub.rows[0].id, turnRowId("glm-5", "trantor", 1700000001000, 1));
   assert.equal(hub.rows[0].attempt.model, "glm-5.4", "the nested attempt survives the write-ahead log and shipper");
+  assert.deepEqual(hub.rows[1].usage, { input: 10, output: 20, cacheRead: 300, cacheWrite: 4 }, "the hub receives the complete structured usage object");
+  assert.ok(!Object.prototype.hasOwnProperty.call(hub.rows[0], "usage"), "a row without usage ships without the field");
   for (const row of hub.rows) assert.match(row.id, /^[0-9a-f]{32}$/);
   assert.equal(cursorValue(), fs.statSync(file).size, "the cursor lands at the end of the file");
   assert.equal(hub.rows[0].verdict, "turn 1 done", "a short verdict passes whole");
