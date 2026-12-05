@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// trantor — unit tests for PER-PROJECT hub routing (TDD §12.1, card #3932).
-//
-// A project lives on exactly ONE hub; codependent projects MUST share one. lib/project.mjs
-// resolves the hub as: RELAY_URL env → config.json hubs[project] → legacy global `url` → the
-// built-in local default. These tests pin every step of that chain — plus fail-open on a
-// corrupt/missing config (hooks run inside the user's tool loop and must NEVER throw).
+// Per-project hub routing (TDD §12.1, #3932): RELAY_URL → hubs[project] → global `url` → the
+// local default, fail-open on a corrupt or missing config, since hooks must never throw.
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
