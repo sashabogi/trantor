@@ -791,19 +791,37 @@ pub(crate) fn herdr_seats() -> Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("could not read herdr seat map: {e}")),
     };
-    // #14264: helpers have no hub peer, so their pane supplies liveness and completion.
-    let seats: Vec<_> = parse_herdr_seats(&raw).into_iter().filter_map(|seat| {
-        // #14264: a helper has no hub peer, so its pane is its liveness: no status, no row.
-        // #14365: the orchestrator never publishes a working status to the hub, so its pane's
-        // status is asked too (best effort: a pane that does not answer still shows its row).
-        let status = match seat.kind.as_str() {
-            "helper" => Some(herdr::agent_status(&seat.surface)?),
-            "orch" => herdr::agent_status(&seat.surface),
-            _ => None,
-        };
-        Some(HerdrSeatState { seat, status })
-    }).collect();
-    serde_json::to_string(&seats).map_err(|e| e.to_string())
+    let seats = parse_herdr_seats(&raw);
+    // #14775: one agent.list per refresh, never an agent.get per row. Rows whose pane is a bare
+    // shell now (every other project's orchestrator after a reboot) used to fail one call each.
+    let statuses = if seats.iter().any(|s| s.kind == "helper" || s.kind == "orch") {
+        herdr::agent_statuses()
+    } else {
+        None
+    };
+    serde_json::to_string(&herdr_seat_states(seats, statuses.as_ref())).map_err(|e| e.to_string())
+}
+
+/// Pure half of herdr_seats. `statuses` is herdr's pane -> state map, None when herdr is unreachable.
+fn herdr_seat_states(
+    seats: Vec<HerdrSeat>,
+    statuses: Option<&std::collections::HashMap<String, String>>,
+) -> Vec<HerdrSeatState> {
+    let status_of = |pane: &str| statuses.and_then(|m| m.get(pane).cloned());
+    seats
+        .into_iter()
+        .filter_map(|seat| {
+            // #14264: a helper has no hub peer, so its pane is its liveness: no status, no row.
+            // #14365: the orchestrator never publishes a working status to the hub, so its pane's
+            // status is read too (best effort: a pane with no agent still shows its row).
+            let status = match seat.kind.as_str() {
+                "helper" => Some(status_of(&seat.surface)?),
+                "orch" => status_of(&seat.surface),
+                _ => None,
+            };
+            Some(HerdrSeatState { seat, status })
+        })
+        .collect()
 }
 
 
@@ -868,6 +886,47 @@ pub(crate) fn restorables_from(rows: &str, live_panes: &std::collections::HashSe
 #[cfg(test)]
 mod session_tests {
     use super::*;
+
+    fn seat(project: &str, kind: &str, surface: &str) -> HerdrSeat {
+        HerdrSeat { project: project.into(), agent: "a".into(), surface: surface.into(), kind: kind.into() }
+    }
+
+    #[test]
+    fn herdr_seat_states_read_one_status_map_for_every_row() {
+        let map: std::collections::HashMap<String, String> =
+            [("w2R:p2N".to_string(), "working".to_string()), ("w9:pH".to_string(), "idle".to_string())].into();
+        let out = herdr_seat_states(
+            vec![
+                seat("trantor", "orch", "w2R:p2N"),
+                seat("builtbetter", "orch", "w2Q:pE"),
+                seat("trantor", "herdr", "w2R:p2D"),
+                seat("x", "helper", "w9:pH"),
+                seat("x", "helper", "w9:pGone"),
+            ],
+            Some(&map),
+        );
+        let got: Vec<_> = out.iter().map(|s| (s.seat.surface.as_str(), s.status.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("w2R:p2N", Some("working")),
+                ("w2Q:pE", None),
+                ("w2R:p2D", None),
+                ("w9:pH", Some("idle")),
+            ],
+            "a live orchestrator keeps its state, a bare-shell orch row keeps its row, a dead helper drops"
+        );
+    }
+
+    #[test]
+    fn herdr_seat_states_without_herdr_keep_crew_and_orch_rows() {
+        let out = herdr_seat_states(
+            vec![seat("trantor", "orch", "w2R:p2N"), seat("trantor", "herdr", "w2R:p2D"), seat("x", "helper", "w9:pH")],
+            None,
+        );
+        let got: Vec<_> = out.iter().map(|s| (s.seat.surface.as_str(), s.status.as_deref())).collect();
+        assert_eq!(got, vec![("w2R:p2N", None), ("w2R:p2D", None)]);
+    }
 
     // #14264: pane identity preserves helpers with duplicate labels and crew names.
     #[test]

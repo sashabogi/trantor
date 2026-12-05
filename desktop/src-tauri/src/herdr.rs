@@ -153,12 +153,37 @@ pub fn agent_status(target: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The terminal behind a pane whose agent is gone (#14531). herdr's `agent attach` refuses a
-/// pane with no live agent and prints `agent target … not found` into the view, which left the
-/// operator staring at an error over a pane that still holds a working shell (and the exited
-/// session's resume line). Some(terminal_id) only when herdr answered `agent_not_found` for this
-/// pane AND `pane.get` names its terminal; unreachable herdr or any other reply is None, so the
-/// caller keeps the agent attach it always ran.
+/// Every agent herdr knows, as pane id -> lifecycle state, from ONE `agent.list` (#14775): asking
+/// `agent.get` per row failed once per bare-shell pane on every refresh. A pane missing from the
+/// map has no agent; None only when herdr is unreachable or the reply is not an agent list.
+pub(crate) fn agent_statuses() -> Option<std::collections::HashMap<String, String>> {
+    let req = serde_json::json!({
+        "id": "trantor:agent.list",
+        "method": "agent.list",
+        "params": {},
+    });
+    let raw = request_within(&req, Duration::from_millis(1500)).ok()?;
+    statuses_from_agent_list(&raw)
+}
+
+fn statuses_from_agent_list(raw: &str) -> Option<std::collections::HashMap<String, String>> {
+    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    let agents = v.get("result")?.get("agents")?.as_array()?;
+    Some(
+        agents
+            .iter()
+            .filter_map(|a| {
+                let pane = a.get("pane_id")?.as_str()?;
+                let status = a.get("agent_status")?.as_str()?;
+                Some((pane.to_string(), status.to_string()))
+            })
+            .collect(),
+    )
+}
+
+/// The terminal behind a pane whose agent is gone (#14531): `agent attach` refuses such a pane,
+/// though its shell still works. Some(terminal_id) only when herdr answered `agent_not_found` AND
+/// `pane.get` names the terminal; any other reply is None, so the caller keeps its agent attach.
 pub(crate) fn orphaned_pane_terminal(pane: &str) -> Option<String> {
     let agent = serde_json::json!({
         "id": "trantor:agent.get",
@@ -357,9 +382,29 @@ fn map_prompt_response(raw: &str) -> Result<PromptOutcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // #14531: captured from herdr 0.9.5 on 2026-11-27 for a pane whose shell outlived its claude.
+    // #14531: captured from herdr 0.9.5 for a pane whose shell outlived its claude.
     const PANE_NO_AGENT: &str = r#"{"id":"t","error":{"code":"agent_not_found","message":"agent target w4:p1 not found"}}"#;
     const PANE_GET: &str = r#"{"id":"t","result":{"type":"pane_info","pane":{"pane_id":"w4:p1","terminal_id":"term_660f7d7c279fe1","workspace_id":"w4","tab_id":"w4:t1","focused":false}}}"#;
+
+    // #14775: captured from herdr's socket `agent.list` (trimmed to two agents).
+    const AGENT_LIST: &str = r#"{"id":"trantor:agent.list","result":{"type":"agent_list","agents":[{"terminal_id":"term_661d18ad7b633e","agent":"claude","agent_status":"done","workspace_id":"w1H","tab_id":"w1H:t1","pane_id":"w1H:p1","focused":false},{"agent":"claude","agent_status":"working","pane_id":"w2R:p2N","workspace_id":"w2R"}]}}"#;
+
+    #[test]
+    fn agent_list_maps_each_pane_to_its_status() {
+        let m = statuses_from_agent_list(AGENT_LIST).expect("an agent list");
+        assert_eq!(m.len(), 2);
+        assert_eq!(m.get("w1H:p1").map(String::as_str), Some("done"));
+        assert_eq!(m.get("w2R:p2N").map(String::as_str), Some("working"));
+        assert_eq!(m.get("w2Q:pE"), None, "a bare-shell pane is absent, not asked");
+    }
+
+    #[test]
+    fn agent_list_error_or_garbage_is_unknown_not_empty() {
+        assert_eq!(statuses_from_agent_list(PANE_NO_AGENT), None);
+        assert_eq!(statuses_from_agent_list("not json"), None);
+        let empty = statuses_from_agent_list(r#"{"id":"t","result":{"type":"agent_list","agents":[]}}"#);
+        assert_eq!(empty.map(|m| m.len()), Some(0));
+    }
 
     #[test]
     fn orphaned_pane_is_recognised_only_on_agent_not_found() {
