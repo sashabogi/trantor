@@ -91,7 +91,8 @@ pgTest('only independent acceptances count and sample price versions are preserv
   const b = turn('b', 20, 20, { usage: { priceVersion: 'prices-v2' } });
   b.attempt.acceptance = { ...acceptance, id: 'forged', attemptId: 'attempt-b', verifier: 'producer' };
   b.attempt.producerIdentityIds = ['producer'];
-  const result = draft(f, [a, b]);
+  assert.equal(draft(f, [a, b]).policy.qualityPriors[0].judged, 0);
+  const result = draft(f, [a, b], { acceptances: [acceptance, b.attempt.acceptance] });
   assert.equal(result.policy.qualityPriors[0].judged, 1);
   assert.equal(result.policy.qualityPriors[0].passes, 1);
   assert.equal(result.policy.qualityPriors[0].capabilityScorePpm, 666_666);

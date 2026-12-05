@@ -258,7 +258,9 @@ Policy drafts (#14777) add optional `harness`, `sampleCount`, `tokenSampleCount`
 `QualityPrior`; its model may also be null. Omitted fields remain omitted in old
 policies, preserving their hashes. Measured quality requires both judged and passes,
 with passes <= judged; it uses beta(1,1), including judged=passes=0. A completed
-turn is not a verified acceptance. Duration and token medians come from recorded
+turn is not a verified acceptance. Judgments come from persisted acceptances joined
+to completed verification jobs, never from producer-embedded telemetry claims.
+Duration and token medians come from recorded
 non-infrastructure turns, pooled by provider/harness/model/difficulty across kind
 and effort; even medians round upward to the integer wire format. No duration or
 token samples means no derived prior. Unknown rates remain null. `priceVersions`
