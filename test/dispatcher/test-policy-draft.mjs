@@ -127,6 +127,24 @@ pgTest('owner draft reads the complete project turn history under lock and prese
   assert.equal(result.policy.qualityPriors[0].sampleCount, 1001);
   assert.equal(result.policy.qualityPriors[0].tokenEstimate, 500);
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM dispatcher_policies')).rows[0].n, 1);
+  const receipt = await f.admission.dispatch('org', f.request(), f.actor);
+  const acceptance = { id: 'accepted', verifier: 'verifier', cardRevision: 1, attemptId: receipt.attemptId,
+    artifactHash: 'artifact', testedSha: null, drill: 'drill', result: 'pass', evidenceRef: 'verified', atMs: NOW };
+  await f.store.locked('org', async client => {
+    await client.query('INSERT INTO dispatcher_acceptances(org_id,id,attempt_id,row,job_id) VALUES($1,$2,$3,$4,$5)',
+      ['org', acceptance.id, receipt.attemptId, acceptance, 'verified-job']);
+    await client.query(`INSERT INTO dispatcher_verification_jobs
+      (org_id,id,project,attempt_id,artifact_hash,card_revision,drill_spec_id,registry_hash,probe_ids,
+      state,result_hash,acceptance_id,created_at_ms,updated_at_ms,row)
+      VALUES('org','verified-job','p',$1,'artifact',1,'drill','registry','[]','passed','result','accepted',$2,$2,'{}')`,
+    [receipt.attemptId, NOW]);
+  });
+  const verifiedTurn = turn('verified', 500, 10, { executionAttemptId: receipt.attemptId });
+  await f.pool.query('INSERT INTO turns VALUES($1,$2,$3,$4)', ['org', verifiedTurn.id, NOW, verifiedTurn]);
+  const withJudgment = await draftPolicyFromStore(options);
+  assert.equal(withJudgment.summary.verifiedAcceptancesRead, 1);
+  assert.equal(withJudgment.policy.qualityPriors[0].judged, 1);
+  assert.equal(withJudgment.policy.qualityPriors[0].passes, 1);
 });
 
 test('CLI emits a full policy and separate summary, routes --project, and never activates', async () => {
