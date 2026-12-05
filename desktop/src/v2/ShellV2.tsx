@@ -18,6 +18,7 @@ import { TopBar } from "./shell/TopBar";
 import { ShortcutLayer } from "./shell/ShortcutLayer";
 import { keepInputsPlain } from "./shell/plainInputs";
 import { AgentCliBanner } from "./shell/AgentCliBanner";
+import { AppUpdateBanner, updatePending } from "./shell/AppUpdateBanner";
 import { Rail } from "./shell/Rail";
 import { useDecisionsFor } from "./shell/decisionsAdapter";
 import { BottomBar } from "./shell/BottomBar";
@@ -197,7 +198,9 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         mode={mode} policy={gitPolicy} onMode={onMode}
         onSearch={() => setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" })}
         needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
-        notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />} />
+        notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
+        updateVersion={updatePending(data.update) ? data.update.latest : null} />
+      <AppUpdateBanner update={data.update} />
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">
