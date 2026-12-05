@@ -39,7 +39,7 @@ import {
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
-import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
+import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
@@ -1287,11 +1287,12 @@ exit $turn_exit`;
     // actually carried counts.
     if (c) tokens = c.input + c.output + c.cache_read + c.cache_creation;
   }  // #8234: the CLIs that print no usage on stdout keep the counts in their own session records —
-  // opencode's db, kimi's wire, the dsh session log. Sum this turn's window there; null (unknown)
-  // leaves the stdout paths above standing — never 0 ("free"). #14663: the sqlite reads go through
-  // node's built-in SQLite (netcup has no sqlite3 binary), else every glm/openrouter turn read ~0.
+  // opencode's db, kimi's wire, the dsh session log, codex's rollout. Sum this turn's window there;
+  // null (unknown) leaves the stdout paths above standing — never 0 ("free"). #14663: the sqlite
+  // reads go through node's built-in SQLite (netcup has no sqlite3 binary), else glm/openrouter ~0.
   const usage = cli.pinned && sid ? ocTurnUsage(OC_DB, sid, t0, Date.now())
     : AGENT === "dsh" ? dshTurnUsage(join(homedir(), ".dsh", "sessions"), TURN_DIR, t0, Date.now())
+    : DRIVER === "codex" && sid ? codexTurnUsage(join(homedir(), ".codex", "sessions"), sid, TURN_DIR, t0, Date.now())
     : DRIVER === "kimi" ? kimiTurnUsage(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now())
     : null;
   if (usage) tokens = usageTotal(usage);
