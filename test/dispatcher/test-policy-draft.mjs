@@ -225,6 +225,8 @@ pgTest('legacy turn measurements recover card difficulty without inventing a ver
   assert.equal(result.summary.samples[0].medianCacheReadTokens, 6381536);
   assert.deepEqual(result.summary.samples[0].recordedModels, ['kimi-code/k3.1-pro']);
   assert.equal(draft(f, [row], { snapshot, cards: [] }).summary.excluded.difficulty_unknown, 1);
+  assert.equal(draft(f, [{ ...row, outcome: 'cut' }], { snapshot, cards }).summary.excluded.infrastructure, 1);
+  assert.equal(draft(f, [{ ...row, attempt: null }], { snapshot, cards }).policy.qualityPriors[0].judged, 0);
   assert.equal(draft(f, [row], { snapshot, cards: [{ ...cards[0], project: 'other' }] }).summary.excluded.difficulty_unknown, 1);
 
   await f.pool.query('CREATE TABLE tasks(org_id text,id bigint,project text,difficulty text)');
