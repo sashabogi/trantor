@@ -36,6 +36,8 @@ export type TopBarProps = {
   onNavigate: Navigate;
   onStartProject: () => void;
   notice?: ReactNode;
+  /** #14797: the newer app release waiting to install, or null; marks the Settings button with a dot. */
+  updateVersion?: string | null;
 };
 
 /** Case-insensitive substring filter over project names (#14268). */
@@ -217,8 +219,11 @@ export function TopBar(p: TopBarProps) {
           size={30} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
           <Bell size={15} aria-hidden />
         </IconButton>
-        <IconButton label="Settings" title="Settings" size={30} onClick={() => p.onNavigate("settings")}>
+        <IconButton label={p.updateVersion ? `Settings, Trantor v${p.updateVersion} is available` : "Settings"}
+          title={p.updateVersion ? `Settings: Trantor v${p.updateVersion} is available` : "Settings"} size={30}
+          onClick={() => { if (p.updateVersion) openSettingsAt("general"); p.onNavigate("settings"); }}>
           <Settings size={15} aria-hidden />
+          {p.updateVersion && <span data-update-dot aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--v2-accent)]" />}
         </IconButton>
         <AccountMenu me={p.me} onNavigate={p.onNavigate} />
       </div>

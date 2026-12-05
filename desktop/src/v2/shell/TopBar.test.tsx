@@ -158,3 +158,23 @@ describe("the title row", () => {
     expect(row().querySelector('button[aria-label="Mode: Orchestrator"]')).not.toBeNull();
   });
 });
+
+describe("settings update dot (#14797)", () => {
+  const settings = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Settings"]')!;
+  const render = (updateVersion: string | null, onNavigate = vi.fn()) => act(() => root.render(
+    <TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" onMode={vi.fn()}
+      onSearch={vi.fn()} needsYou={0} me="me" onNavigate={onNavigate} onStartProject={vi.fn()} updateVersion={updateVersion} />));
+
+  it("marks Settings only while an update is pending and opens General on click", () => {
+    render(null);
+    expect(settings().querySelector("[data-update-dot]")).toBeNull();
+    expect(settings().getAttribute("aria-label")).toBe("Settings");
+    const onNavigate = vi.fn();
+    render("2.1.58", onNavigate);
+    expect(settings().querySelector("[data-update-dot]")).not.toBeNull();
+    expect(settings().getAttribute("aria-label")).toBe("Settings, Trantor v2.1.58 is available");
+    act(() => settings().click());
+    expect(takeSettingsSection()).toBe("general");
+    expect(onNavigate).toHaveBeenCalledWith("settings");
+  });
+});
