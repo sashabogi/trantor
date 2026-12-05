@@ -11,6 +11,10 @@ import {
 } from "../lib/dispatcher/preflight.mjs";
 
 const args = process.argv.slice(2);
+if (args[0] === 'policy' && args[1] === 'draft') {
+  const { runPolicyDraft } = await import('./policy-draft.mjs');
+  process.exit(await runPolicyDraft(args.slice(2)));
+}
 const asJson = args.includes("--json");
 const flag = (name) => { const i = args.indexOf(name); return i > -1 ? args[i + 1] : null; };
 const flags = (name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));

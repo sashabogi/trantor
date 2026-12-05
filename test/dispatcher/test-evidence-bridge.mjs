@@ -70,6 +70,8 @@ test('presence translation keeps crew seats and lists machines without health be
   const seats = evidence.filter(row => row.kind === 'seat');
   assert.deepEqual(seats.map(row => row.id).sort(), ['claude-3:trantor', 'kimi-9:trantor']);
   assert.ok(seats.every(row => row.record.accountId === null));
+  assert.ok(seats.every(row => row.record.harness === 'crew'));
+  assert.deepEqual(seats.map(row => row.record.agent).sort(), ['claude', 'kimi']);
   const machines = evidence.filter(row => row.kind === 'machine');
   assert.deepEqual(machines.map(row => row.id).sort(), ['MacBook-Pro-M1', 'netcup']);
   const mac = machines.find(row => row.id === 'MacBook-Pro-M1');
@@ -149,7 +151,10 @@ pgTest('PG evidence bridge clears unknowns with fresh grant evidence and expires
   });
   assert.equal(rows.rows.find(row => row.kind === 'ledger').row.availableBeforeReserve, null);
   assert.equal(rows.rows.find(row => row.kind === 'seat').row.lastTurnMs, nowMs - 2000);
+  assert.equal(rows.rows.find(row => row.kind === 'seat').row.harness, 'crew');
+  assert.equal(rows.rows.find(row => row.kind === 'seat').row.agent, 'kimi');
   assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.seatId, 'kimi-9:trantor');
+  assert.equal(rows.rows.find(row => row.kind === 'model').row.invocation.value.harness, 'crew');
 
   assert.deepEqual(await bridge.tick(), { observed: 5, written: 0, skipped: 5, rejected: 0 });
   assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 5);
