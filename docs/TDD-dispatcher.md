@@ -226,6 +226,7 @@ type Policy = {
   hash: string; createdAtMs: number; createdBy: string;
   plannerVersion: string; modeByProject: Record<string, 'off'|'shadow'|'admit'>;
   shadowIntervalMs?: number; // omitted means 30 minutes
+  priorMinimumSamples?: number; // positive integer; drafts default to 5
   roster: { seatId: string; harness: string; enabled: boolean; host: string;
     model?: string | null; adapterVersions?: string[]; agent?: string }[];
   placementByKind: Record<string, string>;
@@ -260,10 +261,18 @@ policies, preserving their hashes. Measured quality requires both judged and pas
 with passes <= judged; it uses beta(1,1), including judged=passes=0. A completed
 turn is not a verified acceptance. Judgments come from persisted acceptances joined
 to completed verification jobs, never from producer-embedded telemetry claims.
-Duration and token medians come from recorded
-non-infrastructure turns, pooled by provider/harness/model/difficulty across kind
-and effort; even medians round upward to the integer wire format. No duration or
-token samples means no derived prior. Unknown rates remain null. `priceVersions`
+Duration and token medians use completed work turns only: infrastructure failures,
+nonzero exits, failed/errored outcomes, empty output/turns and no-delivery turns are
+excluded with named reasons. Groups pool by provider/harness/model/difficulty/effort
+across kind; CLI-default models also retain seat identity. Even medians round upward
+to the integer wire format. `priorMinimumSamples` defaults to 5 and independently
+requires that many positive `duration_ms` samples and trustworthy structured token
+samples before emitting a prior. Tokens use non-cache input plus output; cache reads
+are summarized separately. Missing token usage does not discard duration evidence:
+per-seat summaries retain qualifying counts, duration medians, named exclusions and
+the resulting prior or sample shortfall. A shortfall leaves the candidate at
+`no_estimate`. Independent acceptance judgments remain separate from measurement
+qualification. Unknown rates remain null. `priceVersions`
 records the measurements' versions (including null); `priceVersion` and
 `rateSource` identify the retained active-policy rate or the explicitly dated
 legacy seed. A null-model prior matches only a live CLI-default seat of its harness.

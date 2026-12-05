@@ -15,7 +15,8 @@ const turn = (id, tokens, duration_ms, changes = {}) => ({ id, project: 'p', ts:
   attempt: { id: `attempt-${id}`, provider: 'provider', harness: 'crew', model: 'model', difficulty: 'easy',
     seat: 'seat-0', effort: 'high', infraFailure: false, outcome: 'completed' }, ...changes });
 const draft = (f, turns, changes = {}) => draftPolicy({ policy: f.policy, snapshot: f.snapshot,
-  turns, project: 'p', version: 'draft', createdBy: 'owner', nowMs: NOW, ...changes });
+  turns, project: 'p', version: 'draft', createdBy: 'owner', nowMs: NOW, ...changes,
+  policy: policyWith(changes.policy ?? f.policy, { priorMinimumSamples: (changes.policy ?? f.policy).priorMinimumSamples ?? 1 }) });
 function snapshotWith(snapshot, changes) {
   const { id: _id, hash: _hash, ...raw } = snapshot;
   return createSnapshot({ ...raw, ...changes });
@@ -58,7 +59,7 @@ pgTest('no measurements removes prior for that bound dimension; missing rates st
   assert.equal(draft(f, []).policy.qualityPriors.length, 0);
   const missingTokens = draft(f, [turn('a', null, 10)]);
   assert.equal(missingTokens.policy.qualityPriors.length, 0);
-  assert.equal(missingTokens.summary.samples[0].reason, 'no_measurements');
+  assert.equal(missingTokens.summary.samples[0].reason, 'insufficient_token_samples');
   assert.equal(draft(f, [turn('a', 1, 0)]).policy.qualityPriors.length, 0);
   const result = draft(f, [turn('a', 10, 10)], { policy: policyWith(f.policy, { qualityPriors: [] }) });
   assert.deepEqual(result.policy.qualityPriors[0].rates, { usdMicrosPerMTok: null, quotaMillionthsPerMTok: null });
@@ -232,7 +233,7 @@ pgTest('legacy turn measurements recover card difficulty without inventing a ver
   await f.pool.query('CREATE TABLE tasks(org_id text,id bigint,project text,difficulty text)');
   await f.pool.query("INSERT INTO tasks VALUES('org',14774,'p','medium'),('other-org',14774,'p','hard')");
   await f.pool.query('INSERT INTO turns VALUES($1,$2,$3,$4)', ['org', row.id, NOW, row]);
-  const stored = await draftPolicyFromStore({ service: { store: f.store, readAdvice: async () => ({ snapshot, policy: f.policy }) },
+  const stored = await draftPolicyFromStore({ service: { store: f.store, readAdvice: async () => ({ snapshot, policy: policyWith(f.policy, { priorMinimumSamples: 1 }) }) },
     orgId: 'org', input: { project: 'p' }, actor: { pubkey: 'owner' }, requireRole, clock: () => NOW });
   assert.equal(stored.policy.qualityPriors[0].difficulty, 'medium');
   assert.equal(stored.policy.qualityPriors[0].tokenEstimate, 114667);
@@ -284,4 +285,106 @@ pgTest('structured non-cache counts are the only token authority; unreliable row
   assert.equal(draft(f, rows.slice(1)).policy.qualityPriors.length, 0);
   const malformed = draft(f, [{ ...rows[0], duration_ms: '100' }]);
   assert.deepEqual(malformed.summary.excluded, { invalid_duration_ms_invalid_type: 1 });
+});
+
+pgTest('real runner durations remain visible without structured token usage, including per-seat reasons', async t => {
+  const f = await fixture(t);
+  const seats = ['glm', 'codex-8', 'claude-4', 'idle'].map((persona, i) => ({ ...f.snapshot.seats[0],
+    id: `${persona}:p`, model: null, agent: ['glm', 'codex', 'claude', 'codex'][i] }));
+  const snapshot = snapshotWith(f.snapshot, { seats });
+  const rows = seats.slice(0, 3).flatMap((seat, index) => Array.from({ length: 5 }, (_, i) => ({
+    v: 1, id: `${seat.id}:${i}`, ts: NOW, persona: seat.id.split(':')[0], agent: seat.agent, project: 'p',
+    card: 14777, turn: i + 3, model: index === 2 ? 'claude-opus-4-6' : 'unknown',
+    duration_ms: 258584 + i, exit: 0, effExit: 0, emptyOutput: false, emptyTurn: false,
+    outcome: 'completed', tokens: 0,
+  })));
+  const result = draftPolicy({ policy: f.policy, snapshot, turns: rows, cards: [{ project: 'p', card: 14777, difficulty: 'hard' }],
+    project: 'p', version: 'draft', createdBy: 'owner', nowMs: NOW });
+  assert.equal(result.policy.priorMinimumSamples, 5);
+  assert.equal(result.policy.qualityPriors.length, 0);
+  assert.equal(result.summary.excluded.no_measurements, undefined);
+  for (const seat of result.summary.seats.slice(0, 3)) {
+    assert.equal(seat.qualifyingTurns, 5);
+    assert.equal(seat.durationSampleCount, 5);
+    assert.equal(seat.tokenSampleCount, 0);
+    assert.deepEqual(seat.excluded, {});
+    assert.deepEqual(seat.tokenExcluded, { no_structured_usage: 5 });
+    assert.equal(seat.results[0].medianDurationMs, 258586);
+    assert.deepEqual(seat.results[0].reasons, ['insufficient_token_samples']);
+    assert.equal(seat.results[0].estimateStatus, 'no_estimate');
+    assert.equal(seat.results[0].prior, null);
+  }
+  assert.equal(result.summary.seats[3].reason, 'no_turns');
+});
+
+pgTest('failed, non-completed, empty and undelivered runner turns never enter measurement medians', async t => {
+  const f = await fixture(t);
+  const snapshot = snapshotWith(f.snapshot, { seats: [{ ...f.snapshot.seats[0], id: 'kimi-9:p', model: null, agent: 'kimi' }] });
+  const base = { v: 1, ts: NOW, persona: 'kimi-9', agent: 'kimi', project: 'p', card: 14777,
+    model: 'kimi-code/k3.1-pro', duration_ms: 5000, exit: 0, effExit: 0, emptyOutput: false,
+    emptyTurn: false, outcome: 'completed', tokens: 6496203, usage: { input: 102829, output: 11838, cacheRead: 6381536 } };
+  const bad = [
+    { outcome: 'api-error', exit: 1, effExit: 1 }, { outcome: 'failed' }, { outcome: 'errored' },
+    { outcome: 'no-delivery' }, { outcome: 'empty', emptyTurn: true }, { emptyOutput: true },
+    { emptyTurn: true }, { outcome: 'asked' }, { outcome: 'blocked' }, { outcome: undefined },
+    { exit: 1 }, { effExit: 1 }, { outcome: 'cut' }, { outcome: 'stalled' },
+  ].map((changes, i) => ({ ...base, ...changes, id: `bad-${i}` }));
+  const good = Array.from({ length: 5 }, (_, i) => ({ ...base, id: `good-${i}`, duration_ms: 387802 + i }));
+  const result = draft(f, [...bad, ...good], { snapshot, cards: [{ project: 'p', card: 14777, difficulty: 'medium' }],
+    policy: policyWith(f.policy, { priorMinimumSamples: 5 }) });
+  const prior = result.policy.qualityPriors[0];
+  assert.equal(prior.durationMs, 387804);
+  assert.equal(prior.tokenEstimate, 114667);
+  assert.equal(prior.sampleCount, 5);
+  assert.equal(prior.tokenSampleCount, 5);
+  assert.deepEqual(result.summary.excluded, { failed_or_errored: 3, no_delivery: 1, empty_turn: 2,
+    empty_output: 1, outcome_not_completed: 3, nonzero_exit: 2, infrastructure: 2 });
+  const seat = result.summary.seats[0];
+  assert.equal(seat.rowsRead, 19);
+  assert.equal(seat.qualifyingTurns, 5);
+  assert.deepEqual(seat.excluded, result.summary.excluded);
+  assert.deepEqual(seat.results[0].prior, prior);
+  const failedOnly = draft(f, bad, { snapshot, cards: [{ project: 'p', card: 14777, difficulty: 'medium' }] });
+  assert.equal(failedOnly.summary.seats[0].reason, 'no_qualifying_turns');
+  assert.equal(failedOnly.policy.qualityPriors.length, 0);
+});
+
+pgTest('minimum evidence gates duration and trustworthy tokens independently, default five and configurable', async t => {
+  const f = await fixture(t);
+  const rows = Array.from({ length: 5 }, (_, i) => turn(`r${i}`, 100 + i, 258584 + i,
+    { exit: 0, effExit: 0, emptyOutput: false, emptyTurn: false }));
+  const make = (turns, policy = f.policy) => draftPolicy({ policy, snapshot: f.snapshot, turns,
+    project: 'p', version: 'draft', createdBy: 'owner', nowMs: NOW });
+  const below = make(rows.slice(0, 4));
+  assert.equal(below.policy.qualityPriors.length, 0);
+  assert.deepEqual(below.summary.samples[0].reasons, ['insufficient_duration_samples', 'insufficient_token_samples']);
+  const noTokens = make([...rows.slice(0, 4), { ...rows[4], usage: undefined }]);
+  assert.equal(noTokens.policy.qualityPriors.length, 0);
+  assert.deepEqual(noTokens.summary.samples[0].reasons, ['insufficient_token_samples']);
+  const noDuration = make([...rows.slice(0, 4), { ...rows[4], duration_ms: 0 }]);
+  assert.equal(noDuration.policy.qualityPriors.length, 0);
+  assert.deepEqual(noDuration.summary.samples[0].reasons, ['insufficient_duration_samples']);
+  assert.deepEqual(noDuration.summary.seats[0].durationExcluded, { zero_duration: 1 });
+  const enough = make(rows);
+  assert.equal(enough.policy.qualityPriors[0].tokenEstimate, 102);
+  assert.equal(enough.policy.qualityPriors[0].durationMs, 258586);
+  assert.equal(make(rows.slice(0, 4), policyWith(f.policy, { priorMinimumSamples: 4 })).policy.qualityPriors.length, 1);
+  assert.throws(() => policyWith(f.policy, { priorMinimumSamples: 0 }));
+  assert.throws(() => policyWith(f.policy, { priorMinimumSamples: 1.5 }));
+  const snapshot = snapshotWith(f.snapshot, { policyVersion: noTokens.policy.version });
+  assert.ok(plan({ snapshot, policy: noTokens.policy, cards: snapshot.readyQueue }).assignments[0].excluded[0].reasons.includes('no_estimate'));
+});
+
+pgTest('measurement exclusions preserve independent negative quality judgments and seat attribution', async t => {
+  const f = await fixture(t);
+  const bad = turn('bad', 999, 5000, { outcome: 'failed', exit: 1, effExit: 1 });
+  const acceptance = { id: 'failed-acc', verifier: 'verifier', cardRevision: 1, attemptId: 'attempt-bad', artifactHash: 'artifact',
+    testedSha: null, drill: 'drill', result: 'fail', atMs: NOW, evidenceRef: 'evidence' };
+  const result = draft(f, [turn('good', 10, 100), bad, { ...turn('invalid', 1, 1), duration_ms: '100' }], { acceptances: [acceptance] });
+  assert.equal(result.policy.qualityPriors[0].sampleCount, 1);
+  assert.equal(result.policy.qualityPriors[0].judged, 1);
+  assert.equal(result.policy.qualityPriors[0].passes, 0);
+  assert.equal(result.policy.qualityPriors[0].durationMs, 100);
+  assert.equal(result.policy.qualityPriors[0].tokenEstimate, 10);
+  assert.deepEqual(result.summary.seats[0].excluded, { failed_or_errored: 1, invalid_duration_ms_invalid_type: 1 });
 });
