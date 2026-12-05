@@ -3,12 +3,13 @@
 // ~/.local/share/opencode db is never opened. Runs under `node test/run.mjs --only runner`.
 // #14663: fixtures carry the REAL shapes and the sqlite reads run through node's built-in SQLite —
 // netcup has no sqlite3 binary, so a CLI-only reader fails there silently.
-import { cpSync, mkdtempSync, writeFileSync, existsSync, mkdirSync, utimesSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
+import { createContext, runInContext } from "node:vm";
+import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, codexTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -175,6 +176,62 @@ console.log("\nkimi turn usage over the REAL wire excerpt fixture:");
   const cap = kimiStepInput(root, KIMI_SID, SINCE);
   ok("the cap still reads the LAST record", JSON.stringify(cap) === JSON.stringify({ input: 467, output: 261, cacheRead: 191938, cacheWrite: 0 }), JSON.stringify(cap));
   ok("the model reads the real provider id", kimiTurnModel(root, KIMI_SID, SINCE) === "kimi-code/k3.1-pro");
+}
+
+console.log("\ncodex turn usage over a real-shaped rollout fixture and the runner write:");
+{
+  const SID = "123e4567-e89b-42d3-a456-426614174000";
+  const home = mkdtempSync(join(tmpdir(), `tt-usage-codex-${n++}-`));
+  const root = join(home, ".codex", "sessions");
+  const dir = join(root, "2026", "12", "05");
+  const cwd = join(home, "seat");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  const fixture = readFileSync(new URL("../fixtures/turn-usage/codex-rollout.jsonl", import.meta.url), "utf8").replaceAll("__CWD__", cwd);
+  const rollout = join(dir, `rollout-2026-12-05T09-59-00-${SID}.jsonl`);
+  writeFileSync(rollout, fixture);
+  const SINCE = Date.parse("2026-12-05T10:00:00.000Z");
+  const UNTIL = Date.parse("2026-12-05T10:00:45.000Z");
+  const NOW = Date.parse("2026-12-05T10:02:00.000Z");
+  utimesSync(rollout, new Date(NOW - 1000), new Date(NOW - 1000));
+  const otherSid = "123e4567-e89b-42d3-a456-426614174001";
+  const other = join(dir, `rollout-2026-12-05T10-01-30-${otherSid}.jsonl`);
+  writeFileSync(other, [
+    JSON.stringify({ timestamp: "2026-12-05T10:01:30.000Z", type: "session_meta", payload: { id: otherSid, cwd } }),
+    JSON.stringify({ timestamp: "2026-12-05T10:01:40.000Z", type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 900, cached_input_tokens: 800, output_tokens: 7 } } } }),
+  ].join("\n") + "\n");
+  utimesSync(other, new Date(NOW), new Date(NOW));
+  const u = codexTurnUsage(root, SID, cwd, SINCE, UNTIL, { nowMs: NOW });
+  ok("sums this session's steps and splits non-cache input from cacheRead",
+    JSON.stringify(u) === JSON.stringify({ input: 20000, output: 90, cacheRead: 210000, cacheWrite: 0 }), JSON.stringify(u));
+  ok("a newer rollout for the same cwd cannot replace the pinned session", u.input === 20000);
+  ok("token_count with no usage is unknown, never zero", codexTurnUsage(root, SID, cwd, SINCE, SINCE + 2000, { nowMs: NOW }) === null);
+  ok("unknown session id = null", codexTurnUsage(root, otherSid.slice(0, -1) + "2", cwd, SINCE, UNTIL, { nowMs: NOW }) === null);
+  ok("wrong cwd = null", codexTurnUsage(root, SID, join(home, "other"), SINCE, UNTIL, { nowMs: NOW }) === null);
+  ok("after the rollout window = null", codexTurnUsage(root, SID, cwd, NOW + 1, NOW + 2000, { nowMs: NOW }) === null);
+  ok("non-finite and inverted windows = null", codexTurnUsage(root, SID, cwd, NaN, UNTIL, { nowMs: NOW }) === null
+    && codexTurnUsage(root, SID, cwd, UNTIL, SINCE, { nowMs: NOW }) === null);
+
+  const runner = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
+  const usageStart = runner.indexOf("  const usage = cli.pinned && sid ?");
+  const usageLineEnd = runner.indexOf("  if (usage) tokens = usageTotal(usage);", usageStart);
+  const usageEnd = runner.indexOf("\n", usageLineEnd);
+  const attachStart = runner.indexOf("  if (usage) telemetryRow.usage = usage;");
+  const attachEnd = runner.indexOf("\n", attachStart);
+  const usageSource = runner.slice(usageStart, usageEnd);
+  const attachSource = runner.slice(attachStart, attachEnd);
+  function runnerRow(sid, since, until) {
+    const context = createContext({ cli: {}, AGENT: "codex", DRIVER: "codex", sid, OC_DB: "", t0: since,
+      Date: { now: () => until }, homedir: () => home, TURN_DIR: cwd, join, tokens: 0,
+      ocTurnUsage, dshTurnUsage, codexTurnUsage, kimiTurnUsage, usageTotal });
+    runInContext(`${usageSource}\nconst telemetryRow = { tokens };\n${attachSource}\nglobalThis.result = { usage, tokens, row: telemetryRow };`, context);
+    return JSON.parse(JSON.stringify(context.result));
+  }
+  const row = runnerRow(SID, SINCE, UNTIL);
+  ok("the runner records the same structured usage and total on its turn row",
+    JSON.stringify(row.row) === JSON.stringify({ tokens: 230090, usage: { input: 20000, output: 90, cacheRead: 210000, cacheWrite: 0 } }), JSON.stringify(row));
+  const missing = runnerRow(SID, SINCE, SINCE + 2000);
+  ok("the runner omits usage entirely when the rollout has none", !Object.prototype.hasOwnProperty.call(missing.row, "usage"), JSON.stringify(missing));
 }
 
 console.log("\ndsh event parser and log sum:");
