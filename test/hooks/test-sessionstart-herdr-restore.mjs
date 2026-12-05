@@ -16,7 +16,9 @@ const bus = join(work, "bus");
 const fakebin = join(work, "bin");
 const calls = join(work, "herdr-calls.log");
 const sessionState = join(work, "herdr-session");
-const socketPath = join(work, "herdr.sock");
+// a unix socket path over 104 bytes is truncated on macOS (on CI it truncated to `work` itself)
+const socketDir = mkdtempSync("/tmp/tt-hsr-");
+const socketPath = join(socketDir, "herdr.sock");
 mkdirSync(projectDir, { recursive: true });
 mkdirSync(bus, { recursive: true });
 mkdirSync(fakebin, { recursive: true });
@@ -131,4 +133,5 @@ try {
   for (const socket of sockets) socket.destroy();
   await new Promise(resolve => herdr.close(resolve));
   rmSync(work, { recursive: true, force: true });
+  rmSync(socketDir, { recursive: true, force: true });
 }
