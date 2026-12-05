@@ -15,18 +15,24 @@ const projectDir = join(work, "project");
 const bus = join(work, "bus");
 const fakebin = join(work, "bin");
 const calls = join(work, "herdr-calls.log");
+const sessionState = join(work, "herdr-session");
 const socketPath = join(work, "herdr.sock");
 mkdirSync(projectDir, { recursive: true });
 mkdirSync(bus, { recursive: true });
 mkdirSync(fakebin, { recursive: true });
 writeFileSync(join(fakebin, "herdr"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$HERDR_CALLS"
+STORED=$(cat "$HERDR_STATE")
 if [ "$1" = agent ] && [ "$2" = list ]; then
-  printf '{"result":{"agents":[{"pane_id":"w1:p1","agent_session":{"value":"%s"}}]}}\\n' "$HERDR_STORED_SESSION"
+  printf '{"result":{"agents":[{"pane_id":"w1:p1","agent_session":{"value":"%s"}}]}}\\n' "$STORED"
+fi
+if [ "$1" = agent ] && [ "$2" = get ]; then
+  printf '{"result":{"agent":{"pane_id":"w1:p1","agent_session":{"value":"%s"}}}}\\n' "$STORED"
 fi
 `, { mode: 0o755 });
 
 const reports = [];
+const reportWires = [];
 const sockets = new Set();
 const herdr = createServer(socket => {
   sockets.add(socket);
@@ -35,7 +41,9 @@ const herdr = createServer(socket => {
   socket.on("data", chunk => {
     input += String(chunk);
     if (!input.includes("\n")) return;
+    reportWires.push(input.trim());
     reports.push(JSON.parse(input.trim()));
+    writeFileSync(sessionState, reports.at(-1).params.agent_session_id);
     socket.write('{"result":{"type":"ok"}}\n');
   });
 });
@@ -46,7 +54,9 @@ const hub = await startTestHub({ dir: hubDir, env: { RELAY_HOST: "127.0.0.1" } }
 
 async function runHook(source, storedSession, sessionId = "live-session") {
   writeFileSync(calls, "");
+  writeFileSync(sessionState, storedSession);
   reports.length = 0;
+  reportWires.length = 0;
   const transcriptPath = join(work, `${sessionId}.jsonl`);
   const child = spawn(process.execPath, [join(ROOT, "hooks/sessionstart.mjs")], {
     cwd: ROOT,
@@ -64,7 +74,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
       HERDR_PANE_ID: "w1:p1",
       HERDR_SOCKET_PATH: socketPath,
       HERDR_CALLS: calls,
-      HERDR_STORED_SESSION: storedSession,
+      HERDR_STATE: sessionState,
       PATH: `${fakebin}:${process.env.PATH}`,
       TRANTOR_NO_UPDATE_CHECK: "1",
       TRANTOR_NO_BALANCE_CHECK: "1",
@@ -78,7 +88,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
   const status = await new Promise(resolve => child.on("close", resolve));
   clearTimeout(deadline);
   assert.equal(status, 0, stderr || stdout);
-  return { calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean), reports: reports.map(x => x) };
+  return { calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean), reports: reports.map(x => x), wires: [...reportWires] };
 }
 
 const strip = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
@@ -89,6 +99,10 @@ try {
   assert.ok(restored.calls.every(line => !line.startsWith("pane report-agent")), restored.calls.join("\n"));
   const request = restored.reports[0];
   assert.equal(request.method, "pane.report_agent_session");
+  const wireSeq = /"seq":(\d+)/.exec(restored.wires[0])?.[1];
+  assert.ok(wireSeq && BigInt(wireSeq) > (BigInt(Date.now()) - 1000n) * 1_000_000n, restored.wires[0]);
+  assert.ok(!restored.wires[0].includes('"seq":"'), "the wire seq is a bare integer");
+  assert.ok(restored.calls.includes("agent get w1:p1"), "the hook verifies the binding after the report");
   assert.deepEqual(request.params, {
     pane_id: "w1:p1", source: "herdr:claude", agent: "claude", seq: request.params.seq,
     agent_session_id: "live-session", session_start_source: "resume",

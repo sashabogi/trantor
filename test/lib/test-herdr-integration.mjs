@@ -26,17 +26,27 @@ ok("probe: timeout => unknown", probeClaudeIntegration(() => ({ error: new Error
 ok("probe: reads stdout", probeClaudeIntegration(() => ({ status: 0, stdout: "claude: current (v8) (/x)\n" })).state === "installed");
 ok("the install command is the documented one", HERDR_CLAUDE_INSTALL === "herdr integration install claude");
 
-let sent = null;
+let sent = null, wire = "";
 const resumeArgv = ["env", "-u", "CLAUDECODE", "TRANTOR_ORCH=trantor", "claude", "--permission-mode", "default", "--resume", "live"];
-const delivered = await reportHerdrSessionResume({ pane: "w1:p1", sessionId: "live", transcriptPath: "/tmp/live.jsonl", resumeArgv }, async request => {
+const previousNs = (BigInt(Date.now()) - 1000n) * 1_000_000n;
+const delivered = await reportHerdrSessionResume({ pane: "w1:p1", sessionId: "live", transcriptPath: "/tmp/live.jsonl", resumeArgv }, async (request, bytes) => {
   sent = request;
+  wire = bytes;
   return true;
-});
-ok("the resume report uses the injected transport", delivered === true && sent?.method === "pane.report_agent_session");
+}, async () => "live");
+ok("the resume report uses the injected transport and verifies the new binding", delivered === true && sent?.method === "pane.report_agent_session");
 ok("the request mirrors herdr's Claude hook with resume source", sent?.params?.source === "herdr:claude"
   && sent?.params?.agent === "claude" && sent?.params?.pane_id === "w1:p1"
   && sent?.params?.agent_session_id === "live" && sent?.params?.agent_session_path === "/tmp/live.jsonl"
-  && sent?.params?.session_start_source === "resume" && Number.isFinite(sent?.params?.seq));
+  && sent?.params?.session_start_source === "resume");
+ok("seq is exact ns-scale and above a previous ns report", sent.params.seq === BigInt(sent.params.seq) && sent.params.seq > previousNs);
+ok("the wire carries seq as a bare, unrounded integer", wire.includes(`"seq":${sent.params.seq},`) && !wire.includes(`"seq":"${sent.params.seq}"`));
 ok("the request carries the exact resume argv", JSON.stringify(sent?.params?.resume_argv) === JSON.stringify(resumeArgv));
+
+let next = null;
+await reportHerdrSessionResume({ pane: "w1:p1", sessionId: "live", resumeArgv }, async request => { next = request; return true; }, async () => "live");
+ok("seq stays monotonic within the process", next.params.seq > sent.params.seq);
+const stale = await reportHerdrSessionResume({ pane: "w1:p1", sessionId: "live", resumeArgv }, async () => true, async () => "stale");
+ok("an ok response with a stale agent_session is not success", stale === false);
 
 done();
