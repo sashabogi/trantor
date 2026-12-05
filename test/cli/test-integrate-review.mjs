@@ -4,7 +4,7 @@
 // approval merges it with a receipt, and a commit to an approved hunk makes it pending again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,16 +49,29 @@ const approve = (review, id) => api("/review/decision", { project, seat, tip: re
 const integrate = (...args) => cli("integrate", ...args);
 
 function cli(command, ...args) {
-  const r = spawnSync(process.execPath, [join(ROOT, `bin/${command}.mjs`), ...args], {
-    cwd: repo, encoding: "utf8", timeout: 120000,
+  // Keep the event loop responsive: a synchronous integrate can outlive the hub's keep-alive
+  // timeout, leaving undici to reuse a socket whose close event is still queued behind spawnSync.
+  const child = spawn(process.execPath, [join(ROOT, `bin/${command}.mjs`), ...args], {
+    cwd: repo, timeout: 120000,
     env: {
       ...drillEnv(), AGENT_BUS_DIR: bus, RELAY_DATA_DIR: bus, RELAY_URL: hub.base, RELAY_PROJECT: project,
       RELAY_OWNER_IDENTITY: owner.name, TRANTOR_NO_KEYCHAIN: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "f@example.test", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "f@example.test",
     },
   });
-  // eslint-disable-next-line no-control-regex
-  return { code: r.status, text: (r.stdout + r.stderr).replace(/\x1b\[[0-9;]*m/g, "") };
+  let stdout = "", stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", chunk => { stdout += chunk; });
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", code => {
+      // eslint-disable-next-line no-control-regex
+      const text = (stdout + stderr).replace(/\x1b\[[0-9;]*m/g, "");
+      resolve({ code, text });
+    });
+  });
 }
 
 function setup() {
@@ -85,8 +98,8 @@ try {
   await api("/enroll", { name: owner.name, kind: owner.kind });
   await api(`/projects/${project}/git-policy`, { mode: "orchestrator", overrides: {}, revision: 0 }, 200, "PUT");
 
-  await test("a seat with no review on the hub is not gated", () => {
-    const r = integrate("--dry-run");
+  await test("a seat with no review on the hub is not gated", async () => {
+    const r = await integrate("--dry-run");
     assert.equal(r.code, 0, r.text);
     assert.match(r.text, /would merge seat\/reviewer/);
     assert.doesNotMatch(r.text, /skipped/);
@@ -95,15 +108,15 @@ try {
   await test("two of three approved: integrate skips the seat with its pending count and merges nothing", async () => {
     const before = git(repo, ["rev-parse", "HEAD"]);
     // Mixed mode puts the seat under review through the CLI the desktop runs.
-    const published = cli("review", "publish", "--json");
+    const published = await cli("review", "publish", "--json");
     assert.equal(published.code, 0, published.text);
     assert.deepEqual(JSON.parse(published.text).seats, [{ seat, tip: git(seatDir, ["rev-parse", "HEAD"]), hunks: 3, pending: 3 }]);
     let review = await readReview();
     for (const h of review.hunks.slice(0, 2)) review = await approve(review, h.id);
     assert.equal(review.pendingCount, 1);
-    const dry = integrate("--dry-run");
+    const dry = await integrate("--dry-run");
     assert.match(dry.text, /reviewer: skipped, 1 of 3 hunks pending/);
-    const r = integrate();
+    const r = await integrate();
     assert.equal(r.code, 0, r.text);
     assert.match(r.text, /reviewer: skipped, 1 of 3 hunks pending/);
     assert.match(r.text, /nothing new to integrate/);
@@ -117,7 +130,7 @@ try {
     lines[10] = "revised 10";
     writeFileSync(join(seatDir, "three hunks.txt"), lines.join("\n") + "\n");
     commit(seatDir);
-    const r = integrate();
+    const r = await integrate();
     assert.match(r.text, /reviewer: skipped, 1 of 3 hunks pending/);
     review = await readReview();
     assert.equal(review.tip, git(seatDir, ["rev-parse", "HEAD"]));
@@ -130,7 +143,7 @@ try {
     review = await approve(review, review.hunks.find(h => h.decision === null).id);
     assert.equal(review.pendingCount, 0);
     const tip = git(seatDir, ["rev-parse", "HEAD"]);
-    const r = integrate();
+    const r = await integrate();
     assert.equal(r.code, 0, r.text);
     assert.match(r.text, /reviewer: all 3 hunks approved/);
     assert.match(r.text, /merged seat\/reviewer/);
