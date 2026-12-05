@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
-import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, codexTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
+import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, codexTurnUsage, claudeTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -51,6 +51,23 @@ function makeDb(db, rows, sessions = []) {
 const realTokens = (i, o, cr, cw, re = 0) => JSON.stringify({ total: i + o + cr + cw + re, input: i, output: o, reasoning: re, cache: { write: cw, read: cr } });
 const realAssistant = (tokensJson) => JSON.stringify({ role: "assistant", mode: "build", agent: "build", variant: "high", tokens: JSON.parse(tokensJson), cost: 0, modelID: "glm-5.3", providerID: "zai-coding-plan" });
 const tokens = (i, o, cr, cw) => realAssistant(realTokens(i, o, cr, cw));
+
+// Execute the runner's actual provider selection and row attachment, not a copy of its ternary.
+const runner = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
+const usageStart = runner.indexOf("  const usage = cli.pinned && sid ?");
+const usageLineEnd = runner.indexOf("  if (usage) tokens = usageTotal(usage);", usageStart);
+const usageEnd = runner.indexOf("\n", usageLineEnd);
+const attachStart = runner.indexOf("  if (usage) telemetryRow.usage = usage;");
+const attachEnd = runner.indexOf("\n", attachStart);
+const usageSource = runner.slice(usageStart, usageEnd);
+const attachSource = runner.slice(attachStart, attachEnd);
+function runnerRow({ driver, agent = driver, pinned = false, sid = "", home = "", cwd = "", since = 0, until = 0, envelope = "", output = "", ocDb = "" }) {
+  const context = createContext({ cli: { pinned }, AGENT: agent, DRIVER: driver, sid, OC_DB: ocDb, t0: since,
+    Date: { now: () => until }, homedir: () => home, TURN_DIR: cwd, join, tokens: 0, lastEnvelope: envelope, ownOut: output,
+    ocTurnUsage, dshTurnUsage, codexTurnUsage, kimiTurnUsage, claudeTurnUsage, usageTotal });
+  runInContext(`${usageSource}\nconst telemetryRow = { tokens };\n${attachSource}\nglobalThis.result = { usage, tokens, row: telemetryRow };`, context);
+  return JSON.parse(JSON.stringify(context.result));
+}
 
 console.log("\nParser (sqlite rows -> usage):");
 {
@@ -130,6 +147,9 @@ console.log("\nReal-reader smoke (the ocSid mechanics, unmocked):");
       JSON.stringify(c) === JSON.stringify({ input: 5, output: 6, cacheRead: 7, cacheWrite: 8 }), JSON.stringify(c));
   }
   ok("fixture file was actually created", existsSync(db));
+  const row = runnerRow({ driver: "glm", pinned: true, sid: SID, ocDb: db, since: T, until: T + 1000 });
+  ok("the opencode runner row carries all four usage fields",
+    JSON.stringify(row.row) === JSON.stringify({ tokens: 26, usage: { input: 5, output: 6, cacheRead: 7, cacheWrite: 8 } }), JSON.stringify(row));
 }
 
 console.log("\nocSessionId (the resume pin, by worktree directory):");
@@ -158,7 +178,8 @@ console.log("\nkimi turn usage over the REAL wire excerpt fixture:");
   // Real excerpt of kimi-9's session_2c1af00c (one full trantor turn): 88 usage.record events,
   // kimi-code/k3.1-pro. Copied into the real sessions layout <root>/<wd>/<sid>/agents/main.
   const KIMI_SID = "session_2c1af00c-b9b4-4f5a-bd45-d56549a8044f";
-  const root = mkdtempSync(join(tmpdir(), `tt-usage-kimi-${n++}-`));
+  const home = mkdtempSync(join(tmpdir(), `tt-usage-kimi-${n++}-`));
+  const root = join(home, ".kimi-code", "sessions");
   const wireDir = join(root, "wd_kimi-9_7d665ed6105f", KIMI_SID, "agents", "main");
   mkdirSync(wireDir, { recursive: true });
   cpSync(new URL("../fixtures/turn-usage/kimi-wire.jsonl", import.meta.url), join(wireDir, "wire.jsonl"));
@@ -176,6 +197,9 @@ console.log("\nkimi turn usage over the REAL wire excerpt fixture:");
   const cap = kimiStepInput(root, KIMI_SID, SINCE);
   ok("the cap still reads the LAST record", JSON.stringify(cap) === JSON.stringify({ input: 467, output: 261, cacheRead: 191938, cacheWrite: 0 }), JSON.stringify(cap));
   ok("the model reads the real provider id", kimiTurnModel(root, KIMI_SID, SINCE) === "kimi-code/k3.1-pro");
+  const row = runnerRow({ driver: "kimi", sid: KIMI_SID, home, since: SINCE, until: UNTIL });
+  ok("the kimi runner row carries the structured turn sum",
+    JSON.stringify(row.row) === JSON.stringify({ tokens: usageTotal(u), usage: u }), JSON.stringify(row));
 }
 
 console.log("\ncodex turn usage over a real-shaped rollout fixture and the runner write:");
@@ -212,26 +236,33 @@ console.log("\ncodex turn usage over a real-shaped rollout fixture and the runne
   ok("non-finite and inverted windows = null", codexTurnUsage(root, SID, cwd, NaN, UNTIL, { nowMs: NOW }) === null
     && codexTurnUsage(root, SID, cwd, UNTIL, SINCE, { nowMs: NOW }) === null);
 
-  const runner = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
-  const usageStart = runner.indexOf("  const usage = cli.pinned && sid ?");
-  const usageLineEnd = runner.indexOf("  if (usage) tokens = usageTotal(usage);", usageStart);
-  const usageEnd = runner.indexOf("\n", usageLineEnd);
-  const attachStart = runner.indexOf("  if (usage) telemetryRow.usage = usage;");
-  const attachEnd = runner.indexOf("\n", attachStart);
-  const usageSource = runner.slice(usageStart, usageEnd);
-  const attachSource = runner.slice(attachStart, attachEnd);
-  function runnerRow(sid, since, until) {
-    const context = createContext({ cli: {}, AGENT: "codex", DRIVER: "codex", sid, OC_DB: "", t0: since,
-      Date: { now: () => until }, homedir: () => home, TURN_DIR: cwd, join, tokens: 0,
-      ocTurnUsage, dshTurnUsage, codexTurnUsage, kimiTurnUsage, usageTotal });
-    runInContext(`${usageSource}\nconst telemetryRow = { tokens };\n${attachSource}\nglobalThis.result = { usage, tokens, row: telemetryRow };`, context);
-    return JSON.parse(JSON.stringify(context.result));
-  }
-  const row = runnerRow(SID, SINCE, UNTIL);
+  const row = runnerRow({ driver: "codex", sid: SID, home, cwd, since: SINCE, until: UNTIL });
   ok("the runner records the same structured usage and total on its turn row",
     JSON.stringify(row.row) === JSON.stringify({ tokens: 230090, usage: { input: 20000, output: 90, cacheRead: 210000, cacheWrite: 0 } }), JSON.stringify(row));
-  const missing = runnerRow(SID, SINCE, SINCE + 2000);
+  const missing = runnerRow({ driver: "codex", sid: SID, home, cwd, since: SINCE, until: SINCE + 2000 });
   ok("the runner omits usage entirely when the rollout has none", !Object.prototype.hasOwnProperty.call(missing.row, "usage"), JSON.stringify(missing));
+}
+
+console.log("\nclaude stream-json result usage and the runner write:");
+{
+  const fixture = readFileSync(new URL("../fixtures/turn-usage/claude-stream.jsonl", import.meta.url), "utf8");
+  const expected = { input: 46, output: 1763, cacheRead: 212183, cacheWrite: 32220 };
+  ok("reads the final result usage, keeping non-cache input separate",
+    JSON.stringify(claudeTurnUsage(fixture)) === JSON.stringify(expected), JSON.stringify(claudeTurnUsage(fixture)));
+  const envelope = fixture.trim().split("\n").at(-1);
+  ok("the single JSON result envelope has the same mapping",
+    JSON.stringify(claudeTurnUsage(envelope)) === JSON.stringify(expected));
+  ok("assistant usage without a result is unknown, never zero",
+    claudeTurnUsage(fixture.trim().split("\n").slice(0, -1).join("\n")) === null);
+  ok("a result without usage is absent", claudeTurnUsage('{"type":"result","subtype":"success"}') === null);
+  ok("corrupt usage poisons the read", claudeTurnUsage('{"type":"result","usage":{"input_tokens":-1}}') === null);
+  const row = runnerRow({ driver: "claude", envelope: fixture });
+  ok("the claude runner row carries result usage and its total",
+    JSON.stringify(row.row) === JSON.stringify({ tokens: 246212, usage: expected }), JSON.stringify(row));
+  const streamed = runnerRow({ driver: "claude", output: fixture });
+  ok("the runner also reads a captured stream-json result", JSON.stringify(streamed.row.usage) === JSON.stringify(expected));
+  const missing = runnerRow({ driver: "claude", envelope: "" });
+  ok("the claude runner omits usage when no result carries it", !Object.prototype.hasOwnProperty.call(missing.row, "usage"), JSON.stringify(missing));
 }
 
 console.log("\ndsh event parser and log sum:");
@@ -260,7 +291,8 @@ console.log("\ndsh event parser and log sum:");
 
 console.log("\ndsh reader over a fixture zstd session log:");
 {
-  const root = mkdtempSync(join(tmpdir(), `tt-usage-dsh-${n++}-`));
+  const home = mkdtempSync(join(tmpdir(), `tt-usage-dsh-${n++}-`));
+  const root = join(home, ".dsh", "sessions");
   const cwd = "/tmp/tt-seat/dsh";
   const dir = join(root, dshSessionDirName(cwd));
   const T = 1_700_000_000_000;
@@ -295,6 +327,8 @@ console.log("\ndsh reader over a fixture zstd session log:");
   const u2 = dshTurnUsage(root, cwd, T, T + 10_000);
   ok("stale-mtime log skipped, live log still summed",
     JSON.stringify(u2) === JSON.stringify({ input: 11, output: 22, cacheRead: 303, cacheWrite: 4 }), JSON.stringify(u2));
+  const row = runnerRow({ driver: "dsh", home, cwd, since: T, until: T + 10_000 });
+  ok("the dsh runner row carries structured usage", JSON.stringify(row.row) === JSON.stringify({ tokens: 340, usage: u2 }), JSON.stringify(row));
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);
