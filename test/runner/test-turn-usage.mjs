@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import { sumOcRows, sqliteRows, ocTurnUsage, ocSessionId, kimiTurnUsage, codexTurnUsage, claudeTurnUsage, kimiStepInput, kimiTurnModel, dshUsageFromEvent, sumDshLog, dshSessionDirName, dshTurnUsage, usageTotal } from "../../lib/turn-usage.mjs";
+import { codexSessionId } from "../../lib/herdr-integration.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -204,7 +205,7 @@ console.log("\nkimi turn usage over the REAL wire excerpt fixture:");
 
 console.log("\ncodex turn usage over a real-shaped rollout fixture and the runner write:");
 {
-  const SID = "123e4567-e89b-42d3-a456-426614174000";
+  const SID = "01a247de-1edc-7d53-a381-45238985b104";
   const home = mkdtempSync(join(tmpdir(), `tt-usage-codex-${n++}-`));
   const root = join(home, ".codex", "sessions");
   const dir = join(root, "2026", "12", "05");
@@ -215,9 +216,11 @@ console.log("\ncodex turn usage over a real-shaped rollout fixture and the runne
   const rollout = join(dir, `rollout-2026-12-05T09-59-00-${SID}.jsonl`);
   writeFileSync(rollout, fixture);
   const SINCE = Date.parse("2026-12-05T10:00:00.000Z");
-  const UNTIL = Date.parse("2026-12-05T10:00:45.000Z");
+  const UNTIL = Date.parse("2026-12-05T10:01:01.000Z");
   const NOW = Date.parse("2026-12-05T10:02:00.000Z");
   utimesSync(rollout, new Date(NOW - 1000), new Date(NOW - 1000));
+  const discoveredSid = codexSessionId(root, cwd, SINCE, { nowMs: NOW });
+  ok("discovers the Codex exec v7 session id from the real rollout filename", discoveredSid === SID, discoveredSid);
   const otherSid = "123e4567-e89b-42d3-a456-426614174001";
   const other = join(dir, `rollout-2026-12-05T10-01-30-${otherSid}.jsonl`);
   writeFileSync(other, [
@@ -225,10 +228,10 @@ console.log("\ncodex turn usage over a real-shaped rollout fixture and the runne
     JSON.stringify({ timestamp: "2026-12-05T10:01:40.000Z", type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 900, cached_input_tokens: 800, output_tokens: 7 } } } }),
   ].join("\n") + "\n");
   utimesSync(other, new Date(NOW), new Date(NOW));
-  const u = codexTurnUsage(root, SID, cwd, SINCE, UNTIL, { nowMs: NOW });
-  ok("sums this session's steps and splits non-cache input from cacheRead",
-    JSON.stringify(u) === JSON.stringify({ input: 20000, output: 90, cacheRead: 210000, cacheWrite: 0 }), JSON.stringify(u));
-  ok("a newer rollout for the same cwd cannot replace the pinned session", u.input === 20000);
+  const u = codexTurnUsage(root, discoveredSid, cwd, SINCE, UNTIL, { nowMs: NOW });
+  ok("sums this session's three steps and splits non-cache input from cacheRead",
+    JSON.stringify(u) === JSON.stringify({ input: 30000, output: 95, cacheRead: 250000, cacheWrite: 0 }), JSON.stringify(u));
+  ok("a newer rollout for the same cwd cannot replace the pinned session", u.input === 30000);
   ok("token_count with no usage is unknown, never zero", codexTurnUsage(root, SID, cwd, SINCE, SINCE + 2000, { nowMs: NOW }) === null);
   ok("unknown session id = null", codexTurnUsage(root, otherSid.slice(0, -1) + "2", cwd, SINCE, UNTIL, { nowMs: NOW }) === null);
   ok("wrong cwd = null", codexTurnUsage(root, SID, join(home, "other"), SINCE, UNTIL, { nowMs: NOW }) === null);
@@ -236,9 +239,9 @@ console.log("\ncodex turn usage over a real-shaped rollout fixture and the runne
   ok("non-finite and inverted windows = null", codexTurnUsage(root, SID, cwd, NaN, UNTIL, { nowMs: NOW }) === null
     && codexTurnUsage(root, SID, cwd, UNTIL, SINCE, { nowMs: NOW }) === null);
 
-  const row = runnerRow({ driver: "codex", sid: SID, home, cwd, since: SINCE, until: UNTIL });
+  const row = runnerRow({ driver: "codex", sid: discoveredSid, home, cwd, since: SINCE, until: UNTIL });
   ok("the runner records the same structured usage and total on its turn row",
-    JSON.stringify(row.row) === JSON.stringify({ tokens: 230090, usage: { input: 20000, output: 90, cacheRead: 210000, cacheWrite: 0 } }), JSON.stringify(row));
+    JSON.stringify(row.row) === JSON.stringify({ tokens: 280095, usage: { input: 30000, output: 95, cacheRead: 250000, cacheWrite: 0 } }), JSON.stringify(row));
   const missing = runnerRow({ driver: "codex", sid: SID, home, cwd, since: SINCE, until: SINCE + 2000 });
   ok("the runner omits usage entirely when the rollout has none", !Object.prototype.hasOwnProperty.call(missing.row, "usage"), JSON.stringify(missing));
 }

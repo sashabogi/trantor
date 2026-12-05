@@ -44,7 +44,7 @@ try {
   const day = new Date(), pad = n => String(n).padStart(2, "0");
   const codexDir = join(fixture, "codex", String(day.getFullYear()), pad(day.getMonth() + 1), pad(day.getDate()));
   mkdirSync(codexDir, { recursive: true });
-  const own = "123e4567-e89b-42d3-a456-426614174000";
+  const own = "01a247de-1edc-7d53-a381-45238985b104";
   const other = "123e4567-e89b-42d3-a456-426614174001";
   const rollout = (id, directory) => `{"timestamp":"${day.toISOString()}","type":"session_meta","payload":{"id":"${id}","cwd":${JSON.stringify(directory)}}}\n`;
   writeFileSync(join(codexDir, `rollout-${day.toISOString()}-${own}.jsonl`), rollout(own, cwd));

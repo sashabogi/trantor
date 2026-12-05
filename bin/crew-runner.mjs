@@ -1220,6 +1220,7 @@ exit $turn_exit`;
   if (DRIVER === "codex") {
     const found = codexSessionId(join(homedir(), ".codex", "sessions"), TURN_DIR, t0);
     if (found) sid = found;
+    log(`codex usage lookup: sid=${sid || "none"} cwd=${TURN_DIR} t0=${new Date(t0).toISOString()}`);
   }
   if (DRIVER === "gemini") {
     const found = geminiSessionId(join(homedir(), ".gemini"), TURN_DIR, t0);
