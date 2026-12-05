@@ -1,0 +1,314 @@
+{
+  "provenance": "Read-only netcup hub projections for card #14792; capturedAtMs 1796496382640",
+  "nowMs": 1796496382640,
+  "attribution": {
+    "before_seat_history": {
+      "turn": {
+        "id": "088dc3dae86aa5c0508d8d11d21f7cda",
+        "ts": 1791684299968,
+        "project": "trantor-duty",
+        "persona": "claude",
+        "agent": "claude",
+        "duration_ms": 21849
+      },
+      "seat": {
+        "id": "claude:trantor-duty",
+        "busy": false,
+        "model": "sonnet",
+        "harness": "claude",
+        "machine": "MacBook-Pro-M1",
+        "accountId": null,
+        "lastBeatMs": 1796378821910,
+        "lastTurnMs": 1796376273008
+      }
+    },
+    "no_seat_history": {
+      "turn": {
+        "id": "71b3e372c256714e1f230da934b7ddbd",
+        "ts": 1795188063905,
+        "project": "trantor",
+        "persona": "codex-3",
+        "agent": "codex",
+        "duration_ms": 15767
+      },
+      "seat": null
+    },
+    "unbound_account": {
+      "turn": {
+        "id": "4506f88e58cfed29178f303f2f37a6b9",
+        "ts": 1796368495526,
+        "project": "trantor",
+        "persona": "claude-3",
+        "agent": "claude",
+        "duration_ms": 526879,
+        "attempt": {
+          "seat": "claude-3:trantor"
+        }
+      },
+      "seat": {
+        "id": "claude-3:trantor",
+        "busy": false,
+        "model": "claude-opus-5-5",
+        "harness": "claude",
+        "machine": "macbook-pro-m1",
+        "accountId": null,
+        "lastBeatMs": 1796368494494,
+        "lastTurnMs": 1796365485446
+      }
+    },
+    "mapped": {
+      "turn": {
+        "id": "6e901804f034b09f6efa81f2496e5c07",
+        "ts": 1796386262395,
+        "project": "trantor",
+        "persona": "kimi-9",
+        "agent": "kimi",
+        "duration_ms": 752123,
+        "usage": {
+          "input": 94369,
+          "output": 19621,
+          "cacheRead": 4923056,
+          "cacheWrite": 0
+        },
+        "attempt": {
+          "seat": "kimi-9:trantor"
+        }
+      },
+      "seat": {
+        "id": "kimi-9:trantor",
+        "busy": false,
+        "model": null,
+        "harness": "kimi",
+        "machine": "netcup",
+        "project": "trantor",
+        "accountId": "a-cc8ac388e1c6d006b444f4f6",
+        "lastBeatMs": 1796386172512,
+        "lastTurnMs": 1796383287859,
+        "accountBindingReason": null
+      }
+    }
+  },
+  "claudeHistory": [
+    {
+      "id": "a-b7dd9808e936c4541e42d0a5",
+      "status": "verified",
+      "windows": [
+        {
+          "id": "quota:7d",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "reserve": 0,
+          "capacity": 1000000,
+          "accountId": "a-b7dd9808e936c4541e42d0a5",
+          "remaining": {
+            "value": 910000,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796390708449,
+            "receivedAtMs": 1796390708554,
+            "sourceRevision": "1796390708449"
+          },
+          "resetsAtMs": null,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        },
+        {
+          "id": "quota:Fable",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "reserve": 0,
+          "capacity": 1000000,
+          "accountId": "a-b7dd9808e936c4541e42d0a5",
+          "remaining": {
+            "value": 980000,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796390708449,
+            "receivedAtMs": 1796390708554,
+            "sourceRevision": "1796390708449"
+          },
+          "resetsAtMs": null,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        }
+      ],
+      "provider": "claude",
+      "bindingRevision": "1796390708449",
+      "orchestratorCount": 0
+    },
+    {
+      "id": "a-b7dd9808e936c4541e42d0a5",
+      "status": "verified",
+      "windows": [
+        {
+          "id": "quota:7d",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "reserve": 0,
+          "capacity": 1000000,
+          "accountId": "a-b7dd9808e936c4541e42d0a5",
+          "remaining": {
+            "value": 920000,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796390708449,
+            "receivedAtMs": 1796390722056,
+            "sourceRevision": "1796390708449"
+          },
+          "resetsAtMs": 1796860800,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        },
+        {
+          "id": "quota:Fable",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "reserve": 0,
+          "capacity": 1000000,
+          "accountId": "a-b7dd9808e936c4541e42d0a5",
+          "remaining": {
+            "value": 980000,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796390708449,
+            "receivedAtMs": 1796390722056,
+            "sourceRevision": "1796390708449"
+          },
+          "resetsAtMs": null,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        }
+      ],
+      "provider": "claude",
+      "bindingRevision": "1796390708449",
+      "orchestratorCount": 0
+    }
+  ],
+  "qwen": {
+    "id": "a-20fd39dd5515efe1a5d892eb",
+    "status": "verified",
+    "windows": [
+      {
+        "id": "quota:default",
+        "kind": "quota",
+        "unit": "quotaMillionths",
+        "reserve": 0,
+        "capacity": null,
+        "accountId": "a-20fd39dd5515efe1a5d892eb",
+        "remaining": {
+          "value": null,
+          "reason": "plan active (remaining % is console-only)",
+          "source": "balances:MacBook-Pro-M1",
+          "status": "unknown",
+          "observedAtMs": 1796496102824,
+          "receivedAtMs": 1796496103279,
+          "sourceRevision": "1796496102824"
+        },
+        "resetsAtMs": null,
+        "startsAtMs": null,
+        "dailyTimeZone": null,
+        "heldLiability": 0,
+        "accountedThroughEvent": null
+      }
+    ],
+    "provider": "qwen",
+    "bindingRevision": "1796496102824",
+    "orchestratorCount": 0
+  },
+  "rawClaude": {
+    "provider": "claude",
+    "kind": "windows",
+    "ok": true,
+    "windows": [
+      {
+        "name": "7d",
+        "usedPct": 10,
+        "resetsAt": 1796860800,
+        "locked": null
+      },
+      {
+        "name": "Fable",
+        "usedPct": 2,
+        "resetsAt": "2026-12-09T23:59:59.670307+00:00",
+        "locked": null,
+        "scoped": true
+      }
+    ]
+  },
+  "prepaid": [
+    {
+      "id": "a-635b713ddc36ed389b50345c",
+      "status": "verified",
+      "windows": [
+        {
+          "id": "prepaid:USD",
+          "kind": "prepaid",
+          "unit": "usdMicros",
+          "reserve": 0,
+          "capacity": null,
+          "accountId": "a-635b713ddc36ed389b50345c",
+          "remaining": {
+            "value": 17247085,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796496102824,
+            "receivedAtMs": 1796496103279,
+            "sourceRevision": "1796496102824"
+          },
+          "resetsAtMs": null,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        }
+      ],
+      "provider": "openrouter",
+      "bindingRevision": "1796496102824",
+      "orchestratorCount": 0
+    },
+    {
+      "id": "a-8613e440c2a5c6034c095072",
+      "status": "verified",
+      "windows": [
+        {
+          "id": "prepaid:USD",
+          "kind": "prepaid",
+          "unit": "usdMicros",
+          "reserve": 0,
+          "capacity": null,
+          "accountId": "a-8613e440c2a5c6034c095072",
+          "remaining": {
+            "value": 13030000,
+            "reason": null,
+            "source": "balances:MacBook-Pro-M1",
+            "status": "ok",
+            "observedAtMs": 1796496102824,
+            "receivedAtMs": 1796496103279,
+            "sourceRevision": "1796496102824"
+          },
+          "resetsAtMs": null,
+          "startsAtMs": null,
+          "dailyTimeZone": null,
+          "heldLiability": 0,
+          "accountedThroughEvent": null
+        }
+      ],
+      "provider": "deepseek",
+      "bindingRevision": "1796496102824",
+      "orchestratorCount": 0
+    }
+  ]
+}

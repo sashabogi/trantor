@@ -1154,8 +1154,13 @@ turns still consume quota and therefore contribute when their usage is known.
 
 A qualifying interval has known balances, unchanged known reset time beyond the
 interval end, non-increasing remaining quota and positive known tokens. Conflicting
-same-time observations, unknown usage, resets and balance increases exclude the
-interval with a named reason. Repeated observations and turn IDs count once. Each
+latest receipts, unknown usage, resets and balance increases exclude the
+interval with a named reason. For each observation timestamp, select the row with
+the latest `remaining.receivedAtMs`, across reporters, including same-machine
+statusline corrections to a cached balance snapshot. A conflict at the same latest
+receipt timestamp still excludes its neighboring intervals. Report this rule as
+`latest_received_at_per_observed_at` and retain selected sources and latest receipt
+details. Repeated observations and turn IDs count once. Each
 window's rate is the median of consumed quota millionths per million tokens, rounded
 up to an integer. `quotaCalibrationMinimumIntervals` defaults to 5; below that count
 the rate remains null. These are estimates from completion-time telemetry, not
@@ -1173,6 +1178,17 @@ rate accidentally. `rateSource` is `measured:<n> intervals` for the selected win
 and `rateAsOfMs` is its last qualifying observation. Prepaid USD rates retain their
 existing price-table source. Changing the planner to use a window-specific rate
 vector must preserve these provenance and minimum-evidence requirements.
+
+The attribution summary reports both matched turns and distinct exclusions for
+`before_seat_history`, `no_seat_history` and `unbound_account`; historical unknowns
+must not imply that current joins fail or justify inventing an old binding. Each
+account reports its provider, type, attributed turns and turns with structured usage.
+An always-null provider quota is `balance_not_reported`, retaining the provider's
+detail (for example Qwen's console-only percentage or Kimi's expired OAuth login).
+Prepaid USD accounts are explicitly `not_applicable:prepaid_usd` for calibration.
+Normalize provider ISO reset strings and Unix seconds to milliseconds at the
+evidence bridge. Calibration also repairs seconds in older evidence; a reset
+already stored as null stays unknown and requires new observations.
 
 ### Stop-loss, daily reset and bounded liability
 

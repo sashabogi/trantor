@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { calibrateQuotaRates } from '../../lib/dispatcher/quota-calibration.mjs';
 import { buildEvidence } from '../../lib/dispatcher/evidence-bridge.mjs';
 import { draftPolicy, draftPolicyFromStore } from '../../lib/dispatcher/policy-draft.mjs';
@@ -7,6 +8,9 @@ import { createPolicy, DEFAULT_POLICY, verifyPolicy } from '../../lib/dispatcher
 import { createSnapshot } from '../../lib/dispatcher/snapshot.mjs';
 import { deriveCandidates, estimateCharges, plan } from '../../lib/dispatcher/planner.mjs';
 import { CREW_ADAPTER_VERSION } from '../../lib/dispatcher/harness/contract.mjs';
+import { balanceResetMs } from '../../lib/dispatcher/balance-time.mjs';
+
+const live = JSON.parse(readFileSync(new URL('./fixtures/quota-calibration-live.json', import.meta.url), 'utf8'));
 
 const START = 1_796_400_000_000;
 const STEP = 240_000;
@@ -161,7 +165,7 @@ test('accounts include shared usage from other projects without mixing provider 
 test('seat history controls attribution; a current binding cannot fill missing past identity', () => {
   const f = fixture();
   const result = calibrateQuotaRates({ ...f, seatHistory: [f.seatHistory.at(-1)] });
-  assert.equal(result.turnExcluded.unknown_account, 4);
+  assert.equal(result.turnExcluded.before_seat_history, 4);
   assert.equal(result.accounts[0].windows[0].intervalsUsed, 1);
   const other = evidence(0, { subject: `s-${'b'.repeat(32)}` }).find(row => row.kind === 'seat').record;
   f.seatHistory = [other, f.seatHistory[3]];
@@ -279,4 +283,74 @@ test('store draft reads organization-wide history but derives duration priors on
   assert.deepEqual(queries.find(row => row.sql.includes('FROM turns')).args, ['org']);
   assert.match(queries.find(row => row.sql.includes('FROM dispatcher_evidence')).sql, /WHERE org_id=\$1/);
   assert.equal(result.summary.quotaCalibration.accounts[0].windows[0].intervalsUsed, 5);
+});
+
+test('captured hub seat and turn rows attribute real usage and explain historical omissions', () => {
+  const pairs = Object.values(live.attribution);
+  const input = { accounts: [], seatHistory: pairs.map(pair => pair.seat).filter(Boolean),
+    turns: pairs.map(pair => pair.turn), nowMs: live.nowMs };
+  const result = calibrateQuotaRates(input);
+  assert.equal(result.turnsRead, 4);
+  assert.equal(result.turnsAttributed, 1);
+  assert.deepEqual(result.turnExcluded, { before_seat_history: 1, no_seat_history: 1, unbound_account: 1 });
+  const withoutAttempt = { ...live.attribution.mapped.turn };
+  delete withoutAttempt.attempt;
+  assert.equal(calibrateQuotaRates({ ...input, turns: [withoutAttempt] }).turnsAttributed, 1);
+});
+
+test('captured same-Mac corrections use the latest received observation and normalize old second epochs', () => {
+  const input = { accounts: [live.claudeHistory.at(-1)], balanceHistory: live.claudeHistory, nowMs: live.nowMs };
+  const result = accountResult(input);
+  const weekly = result.windows.find(window => window.windowId === 'quota:7d');
+  assert.equal(weekly.observationsRead, 1);
+  assert.equal(weekly.observationRule, 'latest_received_at_per_observed_at');
+  assert.equal(weekly.latestObservation.value, 920_000);
+  assert.equal(weekly.latestObservation.receivedAtMs, 1796390722056);
+  assert.equal(weekly.latestObservation.resetsAtMs, 1796860800000);
+  assert.deepEqual(accountResult({ ...input, balanceHistory: [...input.balanceHistory].reverse() }), result);
+});
+
+test('latest received rule also resolves two reporters; tied conflicting receipts still exclude intervals', () => {
+  const f = fixture();
+  const corrected = structuredClone(f.balanceHistory[2]);
+  corrected.windows[0].remaining = { ...corrected.windows[0].remaining,
+    value: corrected.windows[0].remaining.value - 1000, source: 'balances:MacBook-Pro-M1', receivedAtMs: NOW - 1 };
+  f.balanceHistory.push(corrected);
+  const result = accountResult(f);
+  assert.equal(result.windows[0].intervalsUsed, 5);
+  assert.equal(result.windows[0].excluded.conflicting_observation, undefined);
+  assert.deepEqual(accountResult({ ...f, balanceHistory: [...f.balanceHistory].reverse() }), result);
+  corrected.windows[0].remaining.receivedAtMs = corrected.windows[0].remaining.observedAtMs;
+  assert.equal(accountResult(f).windows[0].excluded.conflicting_observation, 2);
+  corrected.windows[0].remaining.receivedAtMs = NOW + 1;
+  assert.deepEqual(accountResult(f).windows[0].sources, ['balances:netcup']);
+});
+
+test('captured Qwen reports no balance; captured OpenRouter and DeepSeek are prepaid USD', () => {
+  const result = calibrateQuotaRates({ accounts: [live.qwen, ...live.prepaid], balanceHistory: [live.qwen], nowMs: live.nowMs });
+  const qwen = result.accounts.find(account => account.provider === 'qwen');
+  assert.equal(qwen.reason, 'balance_not_reported:quota:default');
+  assert.equal(qwen.quotaMillionthsPerMTok, null);
+  assert.deepEqual(qwen.windows[0].balanceDetails, ['plan active (remaining % is console-only)']);
+  for (const provider of ['openrouter', 'deepseek']) {
+    const prepaid = result.accounts.find(account => account.provider === provider);
+    assert.equal(prepaid.accountType, 'prepaid_usd');
+    assert.equal(prepaid.reason, 'not_applicable:prepaid_usd');
+  }
+});
+
+test('captured Claude raw windows retain both statusline seconds and OAuth ISO resets through the bridge', () => {
+  const records = buildEvidence({ orgId: 'fixture', nowMs: live.nowMs, balances: [{
+    ts: live.nowMs, machine: 'MacBook-Pro-M1', entries: [{ ...live.rawClaude, subject: SUBJECT }],
+  }] });
+  const account = records.find(row => row.kind === 'account').record;
+  assert.equal(account.windows.find(window => window.id === 'quota:7d').resetsAtMs, 1796860800000);
+  assert.equal(account.windows.find(window => window.id === 'quota:Fable').resetsAtMs, 1796860799670);
+  for (const value of [1796860800, '1796860800', 1796860800000, '2026-12-10T00:00:00Z']) {
+    assert.equal(balanceResetMs(value, live.nowMs), 1796860800000);
+  }
+  for (const value of [null, undefined, '', 'not-a-date', '2026-12-10T00:00:00', -1, NaN, {}, []]) {
+    assert.equal(balanceResetMs(value, live.nowMs), null);
+  }
+  assert.equal(balanceResetMs(20_000, 10_000), 20_000);
 });
