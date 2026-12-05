@@ -94,7 +94,7 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // ships a git commit; movetesting: moves card #10491 to testing mid-turn; shipall: both;
 // alreadytesting/alreadydone: the card STARTS at testing/done and the contract gets prose only.
 // `persona` spawns codex-2 running the codex CLI (the #11551 split); a commit moves HEAD.
-async function drill(mode, { waitMs = 12000, failCard = false, persona = "codex" } = {}) {
+async function drill(mode, { failCard = false, persona = "codex", until } = {}) {
   sends.length = 0; eventSeq = 0; handed = 0; cardFail = failCard;
   followup = mode === "followup";
   blockedFollowup = mode === "blocked";
@@ -154,21 +154,36 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: followup ? "60000" : "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
-  await sleep(waitMs);
-  killRunner(runner); await sleep(150);
-  const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
-  const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
-  return {
-    turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed,
-    sends: [...sends], pendingLeft: existsSync(PENDF),
-    card: cards.get(CARD),
+  const observe = () => {
+    const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
+    const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+    return {
+      turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), rows, handed,
+      sends: [...sends], pendingLeft: existsSync(PENDF),
+      card: cards.get(CARD),
+    };
   };
+  // #14794: each scenario names its terminal evidence; a loaded runner gets the full deadline.
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline && !until(observe())) await sleep(50);
+  await sleep(500);
+  await killRunner(runner); await sleep(150);
+  return observe();
 }
+
+const directRows = r => r.rows.filter(x => x.trigger === "direct message");
+const completed = r => r.wakeTurns.length === 1 && !r.pendingLeft
+  && r.sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""))
+  && directRows(r).length === 1 && directRows(r)[0].outcome === "completed";
+const parkedNoDelivery = r => r.wakeTurns.length === 2 && r.pendingLeft
+  && r.sends.some(s => s.to === "all" && /PARKED/.test(s.text || "") && /no-delivery/.test(s.text || ""))
+  && directRows(r).length === 2 && directRows(r).every(x => x.outcome === "no-delivery");
 
 // ---- drill 1: the ibkr shape — exit 0, output, no commit, card still todo -> NO-DELIVERY -------
 console.log("\n## the ibkr shape is no-delivery");
 {
-  const r = await drill("ibkr");
+  const r = await drill("ibkr", { until: r => parkedNoDelivery(r) && r.handed === 1
+    && r.sends.some(s => s.to === "owner@laptop" && /⚠ no commit, card #10491 still todo/.test(s.text || "")) });
   ok("#10197: the no-delivery contract is attempted exactly twice, then parked — no third attempt",
     r.wakeTurns.length === 2, `got ${r.wakeTurns.length} wake turn(s)`);
   ok("#10197: the hub handed the message out ONCE — the second attempt is the runner's own queue",
@@ -195,7 +210,12 @@ console.log("\n## the ibkr shape is no-delivery");
 
 console.log("\n## a second contract on the same card wakes before the no-delivery retry");
 {
-  const r = await drill("followup");
+  const r = await drill("followup", { until: r => {
+    const wakes = directRows(r);
+    return r.handed === 2 && r.wakeTurns.length === 2 && !r.pendingLeft && wakes.length === 2
+      && wakes[0].outcome === "no-delivery" && wakes[1].outcome === "completed"
+      && r.sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
+  } });
   const wakes = r.rows.filter(x => x.trigger === "direct message");
   ok("#10197: both same-card contracts get a turn before the 60s retry", r.handed === 2 && r.wakeTurns.length === 2);
   ok("#10197: first contract records no-delivery and second delivers",
@@ -210,7 +230,7 @@ console.log("\n## a second contract on the same card wakes before the no-deliver
 // ---- drill 2: a committed turn reads done ------------------------------------------------------
 console.log("\n## a new commit is delivery");
 {
-  const r = await drill("commit");
+  const r = await drill("commit", { until: completed });
   ok("#10197: a turn that ships a commit completes and consumes the wake",
     r.wakeTurns.length === 1, `got ${r.wakeTurns.length} wake turn(s)`);
   ok("#10197: the assigner hears done", r.sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || "")));
@@ -224,7 +244,7 @@ console.log("\n## a new commit is delivery");
 // ---- drill 3: a card moved to testing reads done -----------------------------------------------
 console.log("\n## a card move is delivery");
 {
-  const r = await drill("movetesting");
+  const r = await drill("movetesting", { until: r => completed(r) && r.card?.status === "testing" });
   ok("#10197: the fake moved the card to testing", r.card && r.card.status === "testing", r.card && r.card.status);
   ok("#10197: a turn that moves its card to testing completes and consumes the wake",
     r.wakeTurns.length === 1, `got ${r.wakeTurns.length} wake turn(s)`);
@@ -239,7 +259,7 @@ console.log("\n## a card move is delivery");
 // ---- drill 4: a failed hub read keeps today's label --------------------------------------------
 console.log("\n## a failed hub read stands down");
 {
-  const r = await drill("ibkr", { failCard: true });
+  const r = await drill("ibkr", { failCard: true, until: completed });
   ok("#10197: with /card failing the turn still reads done — never no-delivery on a dead read",
     r.wakeTurns.length === 1 && r.sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || "")),
     `wakeTurns ${r.wakeTurns.length}`);
@@ -253,7 +273,8 @@ console.log("\n## a failed hub read stands down");
 
 console.log("\n## blocked transitions and renewed notes deliver and allow dependency wakes");
 {
-  const r = await drill("blocked");
+  const r = await drill("blocked", { until: r => r.handed === 2 && r.wakeTurns.length === 2
+    && !r.pendingLeft && directRows(r).length === 2 && directRows(r).every(x => x.outcome === "blocked") });
   const rows = r.rows.filter(x => x.trigger === "direct message");
   ok("#11352: dependency message wakes the already-blocked seat", r.handed === 2 && r.wakeTurns.length === 2);
   ok("#11352: both blocked turns deliver with the note label", rows.length === 2
@@ -261,7 +282,7 @@ console.log("\n## blocked transitions and renewed notes deliver and allow depend
   ok("#11352: neither turn parks or leaves an owed queue", !r.pendingLeft && !r.sends.some(s => /PARKED|no commit, card/.test(s.text || "")));
 }
 {
-  const r = await drill("staleblocked");
+  const r = await drill("staleblocked", { until: parkedNoDelivery });
   ok("#11352: an unchanged old blocked card still parks for no delivery",
     r.rows.some(row => row.outcome === "no-delivery") && r.sends.some(s => /PARKED/.test(s.text || "")));
 }
@@ -271,7 +292,7 @@ console.log("\n## blocked transitions and renewed notes deliver and allow depend
 // contract then got two exit-0 "no code changes" turns and the seat was PARKED for delivered work.
 console.log("\n## #11551: a runner persona differing from the agent label delivers normally");
 {
-  const r = await drill("shipall", { persona: "codex-2" });
+  const r = await drill("shipall", { persona: "codex-2", until: completed });
   ok("#11551: codex-2 running codex commits and moves its card with a single wake turn",
     r.wakeTurns.length === 1, `got ${r.wakeTurns.length} wake turn(s)`);
   ok("#11551: the assigner hears done, never 'no commit, card'",
@@ -285,7 +306,7 @@ console.log("\n## #11551: a runner persona differing from the agent label delive
 
 console.log("\n## #11551: a redelivered contract on an already-delivered card is not no-delivery");
 {
-  const r = await drill("alreadytesting", { persona: "codex-2" });
+  const r = await drill("alreadytesting", { persona: "codex-2", until: completed });
   ok("#11551: the card was at testing BEFORE the turn and the turn shipped nothing new",
     r.wakeTurns.length === 1, `got ${r.wakeTurns.length} wake turn(s)`);
   ok("#11551: the turn reads completed, not no-delivery",
@@ -298,7 +319,7 @@ console.log("\n## #11551: a redelivered contract on an already-delivered card is
     JSON.stringify(row && { outcome: row.outcome, verdict: row.verdict }));
 }
 {
-  const r = await drill("alreadydone", { persona: "codex-2" });
+  const r = await drill("alreadydone", { persona: "codex-2", until: completed });
   const row = r.rows.find(x => x.trigger === "direct message");
   ok("#11551: the same holds for a card already at done (the specimen's last turn read 'still done')",
     r.wakeTurns.length === 1 && row && row.outcome === "completed"
