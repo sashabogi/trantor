@@ -1,6 +1,9 @@
 // #13984 drill: the needs-you queue drops stale inbox messages and rolls up week-old testing cards.
 import { describe, expect, it } from "vitest";
 import type { Card, Message, Peer } from "../../../shared/api/client";
+import { hasSeen, markAnswered, markSeen } from "../../../shared/seen";
+import { decisionsByProject } from "../../shell/decisions";
+import { makeInboxItems, waitsOnYou } from "../Inbox/model";
 import { actionableCount, activeProjects, buildQueue, dashboardGroups, liveSeats } from "./model";
 
 const NOW = 1_800_000_000_000;
@@ -21,7 +24,23 @@ describe("buildQueue", () => {
 
   it("sees a newer message that the unseen list no longer holds", () => {
     const q = buildQueue({ ...base, cards: [], messages: [msg(1, "kimi")], allMessages: [msg(1, "kimi"), msg(2, "kimi")] });
-    expect(q).toEqual([]);
+    expect(q.map(i => i.key)).toEqual(["message:2"]);
+  });
+
+  it("#14060: the Inbox header, the Dashboard and the rail badge count one set; answered and stale never count", () => {
+    const all = [
+      msg(101, "trantor-duty", { refs: [7] }),  // opened in the Inbox weeks ago, never answered: still waits
+      msg(102, "glm", { refs: [8] }),           // answered from the Inbox
+      msg(103, "kimi", { refs: [9] }),          // its card is done: stale
+    ];
+    const cards = [card(7, "doing", 26), card(8, "doing", 1), card(9, "done", 1)];
+    markSeen(101); markSeen(102); markAnswered(102);
+    const unseen = all.filter(m => !hasSeen(m.id));
+    const items = makeInboxItems({ messages: all, proposals: [], holds: [], peers: [], cards });
+    const inboxHeader = items.filter(item => waitsOnYou(item)).length;
+    const dashboard = actionableCount(buildQueue({ ...base, cards, messages: unseen, allMessages: all }));
+    const railBadge = Object.values(decisionsByProject(items)).reduce((a, b) => a + b, 0);
+    expect({ inboxHeader, dashboard, railBadge }).toEqual({ inboxHeader: 1, dashboard: 1, railBadge: 1 });
   });
 
   it("rolls old testing cards up per project, ranks them last, and keeps fresh drills", () => {

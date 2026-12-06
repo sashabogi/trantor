@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Check, Circle, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import { ProjectTile } from "../../index";
-import { isStale, itemMatches, type InboxFilter, type InboxItem } from "./model";
+import { itemMatches, waitsOnYou, type InboxFilter, type InboxItem } from "./model";
 
 const FILTERS: { id: InboxFilter; label: string; icon: ReactNode }[] = [
   { id: "needs", label: "Needs you", icon: <Circle size={13} aria-hidden /> },
@@ -34,7 +34,7 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
   onProject: (project: string) => void;
   onMessages: () => void;
 }) {
-  const waiting = items.filter(item => !settled.has(item.key) && !isStale(item));
+  const waiting = items.filter(item => waitsOnYou(item, settled));
   const projects = [...new Set(waiting.map(item => item.project).filter(Boolean))].sort();
   const needs = waiting.length;
   return (

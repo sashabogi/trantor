@@ -61,3 +61,27 @@ export function onSeenChange(fn: () => void): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 }
+
+// #14060: questions the operator has replied to. Seen is not answered (selecting a row marks it
+// seen), so the reply records its own fact; the Inbox, the Dashboard and the rail all read it.
+const ANSWERED_KEY = "trantor.answeredMessageIds";
+let answered: Set<number> = loadAnswered();
+
+function loadAnswered(): Set<number> {
+  try { return new Set(parseIds(localStorage.getItem(ANSWERED_KEY))); } catch { return new Set(); }
+}
+
+export function hasAnswered(id: number): boolean {
+  return answered.has(id);
+}
+
+/** Record that the operator replied to this question; it stops counting as waiting on them. */
+export function markAnswered(id: number): void {
+  if (!Number.isFinite(id) || answered.has(id)) return;
+  answered.add(id);
+  try {
+    answered = new Set([...answered].sort((a, b) => b - a).slice(0, CAP));
+    localStorage.setItem(ANSWERED_KEY, JSON.stringify([...answered]));
+  } catch { /* private mode, quota: the question shows as waiting again after a reload, never breaks */ }
+  for (const fn of listeners) fn();
+}

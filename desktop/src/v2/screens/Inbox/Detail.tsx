@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Avatar, Button, Chip, Composer2, IconButton, ProjectTile, seatLabel } from "../../index";
 import { useEscape } from "../../ui/useEscape";
-import { markSeen } from "../../../shared/seen";
+import { markAnswered, markSeen } from "../../../shared/seen";
 import { ago } from "../../../shared/time";
 import type { Card, HubClient, Peer } from "../../../shared/api/client";
 import type { HoldItem, InboxItem, MessageItem, ProposalItem } from "./model";
@@ -54,6 +54,7 @@ function MessageDetail({ client, item, cards, onSettled, onOpenCard }: Omit<Deta
       await client.send(item.message.from, trimmed, item.message.project);
       setText("");
       markSeen(item.message.id);
+      markAnswered(item.message.id);
       void client.delivered(item.message.id);
       onSettled(item);
     } catch (reason) {

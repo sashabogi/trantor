@@ -1,6 +1,7 @@
 import type { Card, FileHold, Message, Peer, Proposal } from "../../../shared/api/client";
 import { stateOf } from "../../../shared/presence";
 import { stalenessOf, type Staleness } from "../../../features/inbox/staleness";
+import { hasAnswered } from "../../../shared/seen";
 
 export type InboxFilter = "needs" | "questions" | "proposals" | "collisions" | "stale" | "answered";
 export type InboxSort = "ranked" | "newest" | "project";
@@ -102,12 +103,26 @@ export function isStale(item: InboxItem): boolean {
   return item.kind === "question" && item.stale.stale;
 }
 
+const isAnswered = (item: InboxItem) => item.kind === "question" && hasAnswered(item.message.id);
+
+/** #14060: the ONE rule for "needs you". The Inbox header, the Dashboard queue, the rail badge and
+ *  the bell all count with it: a stale question (its cards closed, or asked again) or one the
+ *  operator already answered never counts. */
+export function waitsOnYou(item: InboxItem, settled: ReadonlySet<string> = new Set()): boolean {
+  return !settled.has(item.key) && !isStale(item) && !isAnswered(item);
+}
+
+/** The same rule for a bare question, for screens that do not build Inbox items. */
+export function questionWaits(message: Message, all: Message[], cards: Card[]): boolean {
+  return !hasAnswered(message.id) && !stalenessOf(message, all, [], cards).stale;
+}
+
 export function itemMatches(item: InboxItem, filter: InboxFilter, settled: ReadonlySet<string>): boolean {
-  const done = settled.has(item.key);
+  const done = settled.has(item.key) || isAnswered(item);
   if (filter === "answered") return done;
   if (done) return false;
   if (filter === "stale") return isStale(item);
-  if (isStale(item)) return false;
+  if (!waitsOnYou(item, settled)) return false;
   if (filter === "needs") return true;
   return item.kind === filter.slice(0, -1);
 }

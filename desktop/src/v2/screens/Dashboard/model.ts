@@ -1,10 +1,10 @@
 // Pure derivations for the 2.0 Dashboard: the ranked needs-you queue, live seats, tabs (#13986).
 import type { ProjectActivity } from "../../../app/projectActivity";
 import type { Card, FileHold, Message, Peer, Proposal } from "../../../shared/api/client";
-import { stalenessOf } from "../../../features/inbox/staleness";
 import { hubActivity } from "../../../features/workspace/seatActivity";
 import { ONLINE_MS } from "../../../shared/presence";
 import { seatLabel, type Presence } from "../../ui/identity";
+import { questionWaits } from "../Inbox/model";
 
 export type QueueKind = "hold" | "proposal" | "message" | "testing";
 
@@ -71,9 +71,10 @@ export function buildQueue({ cards, holds, proposals, messages, decided, allMess
     items.push({ key: `proposal:${p.id}`, kind: "proposal", project: p.project, seat: p.session, ts: p.ts,
       card: cardOfSeat(cards, p.project, p.session), proposal: p, title: `${seatLabel(p.session)} proposes: ${p.scope}` });
   }
-  for (const m of messages) {
-    // #13984 drill: the Inbox's own staleness rule, so the two screens never disagree on what is live.
-    if (stalenessOf(m, everyone, [], cards).stale) continue;
+  // #14060: every question to the operator, seen or not, through the Inbox's one rule; counting only
+  // unseen ones made a question the Inbox still shows vanish from here the moment it was opened.
+  for (const m of everyone) {
+    if (!questionWaits(m, everyone, cards)) continue;
     items.push({ key: `message:${m.id}`, kind: "message", project: m.project ?? "", seat: m.from, ts: m.ts,
       card: cardOfSeat(cards, m.project ?? "", m.from), message: m, title: `${seatLabel(m.from)}: ${m.text.split("\n")[0].slice(0, 140)}` });
   }

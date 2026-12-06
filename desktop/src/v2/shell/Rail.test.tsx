@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 const mount = (overrides: Partial<RailProps> = {}) => act(() => root.render(<Rail
-  screen="dashboard" project="trantor" live={["trantor"]} unread={0} update={null} onNavigate={() => {}} {...overrides}
+  screen="dashboard" project="trantor" live={["trantor"]} needsYou={0} update={null} onNavigate={() => {}} {...overrides}
 />));
 const nav = () => host.querySelector<HTMLElement>('nav[aria-label="Primary"]');
 const toggle = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label$="the sidebar"]')?.click());
@@ -107,11 +107,11 @@ describe("Rail", () => {
   });
 
   it("keeps the Inbox count and a project's decisions badge visible in both states", () => {
-    mount({ unread: 7, decisionsFor: p => (p === "trantor" ? 2 : 0) });
-    expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
+    mount({ needsYou: 7, decisionsFor: p => (p === "trantor" ? 2 : 0) });
+    expect(host.querySelector('button[aria-label="Inbox, 7 need you"] [data-badge]')?.textContent).toBe("7");
     expect(host.querySelector('[data-open-project="trantor"] [data-mark="decisions"]')?.textContent).toBe("2");
     toggle();
-    expect(host.querySelector('button[aria-label="Inbox, 7 unread"] [data-badge]')?.textContent).toBe("7");
+    expect(host.querySelector('button[aria-label="Inbox, 7 need you"] [data-badge]')?.textContent).toBe("7");
     expect(host.querySelector('[data-open-project="trantor"] [data-mark="decisions"]')?.textContent).toBe("2");
   });
 
