@@ -1,6 +1,7 @@
 // Real brand marks for the fleet status bar (#5570 — the Orca standard: real icons, not
 // colored monogram circles). Vendored 24x24 path data; fill inherits currentColor so each
 // mark wears its brand hue.
+// Codex brand mark (#13062): OpenAI ships it only as raster app icons, so this is lobehub codex-color (MIT), white tile dropped; Codex is an OpenAI trademark.
 import codexSvg from "../../shared/codex.svg?raw";
 
 // The table's named owner contract: any provider key may be asked for a mark, and most simply
