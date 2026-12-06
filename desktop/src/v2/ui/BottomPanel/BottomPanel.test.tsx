@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 // Bottom panel frame: real storage, pointer and keyboard events; only tab bodies are fixtures (#14071).
-import { act, type ReactNode } from "react";
+import { act, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MODE_KEY } from "../../shell/shellMode";
+import { sizeKey, useWorkspaceColumns } from "../../screens/Workspace/layoutState";
+import { getCommands } from "../../shell/commands";
+import { MODE_KEY, saveMode } from "../../shell/shellMode";
 import { getPanelSlot, panelAvailable, togglePanel } from "../../shell/panelSlots";
 import { BottomPanel } from "./index";
-import { ACTIVE_TAB_KEY, HEIGHT_KEY, MAXIMISED_KEY, OPEN_KEY } from "./state";
+import { ACTIVE_TAB_KEY, MAXIMISED_KEY, OPEN_KEY } from "./state";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,7 +40,7 @@ afterEach(async () => {
 
 async function mountPanel(props?: { terminal?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
   await act(async () => {
-    root.render(<BottomPanel {...(props ?? { terminal: TERMINAL, output: OUTPUT, problems: PROBLEMS })} />);
+    root.render(<BottomPanel project="trantor" {...(props ?? { terminal: TERMINAL, output: OUTPUT, problems: PROBLEMS })} />);
   });
 }
 
@@ -79,7 +81,7 @@ describe("rendering", () => {
     expect(panel()).not.toBeNull();
     expect(tab("Terminal")?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('[data-testid="terminal-body"]')).not.toBeNull();
-    await act(async () => { root.render(<BottomPanel output={OUTPUT} />); });
+    await act(async () => { root.render(<BottomPanel project="trantor" output={OUTPUT} />); });
     expect(tab("Terminal")).toBeUndefined();
     expect(tab("Output")?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('[data-testid="output-body"]')).not.toBeNull();
@@ -189,7 +191,7 @@ describe("resizing and persistence", () => {
     await mountPanel();
     await arrow("ArrowUp");
     expect(handle()?.getAttribute("aria-valuenow")).toBe("236");
-    expect(localStorage.getItem(HEIGHT_KEY)).toBe("236");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "bottom"))).toBe("236");
     for (let i = 0; i < 40; i++) await arrow("ArrowUp");
     expect(handle()?.getAttribute("aria-valuenow")).toBe("754");
     for (let i = 0; i < 60; i++) await arrow("ArrowDown");
@@ -205,7 +207,7 @@ describe("resizing and persistence", () => {
     await pointer("pointermove", 400, window);
     await pointer("pointerup", 400, window);
     expect(handle()?.getAttribute("aria-valuenow")).toBe("320");
-    expect(localStorage.getItem(HEIGHT_KEY)).toBe("320");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "bottom"))).toBe("320");
     await click(tab("Output"));
     await click(byLabel("Close bottom panel"));
     await remountPanel();
@@ -214,5 +216,75 @@ describe("resizing and persistence", () => {
     await ctrlBacktick();
     expect(handle()?.getAttribute("aria-valuenow")).toBe("320");
     expect(tab("Output")?.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+function WorkspaceGeometry({ project }: { project: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useWorkspaceColumns(project, ref, { open: true, setOpen: () => {} }, { open: true, setOpen: () => {} });
+  return <div ref={ref}><BottomPanel project={project} terminal={TERMINAL} /></div>;
+}
+
+describe("scoped bottom geometry (#14618)", () => {
+  it("migrates once and restores different projects and layouts without remounting", async () => {
+    localStorage.setItem("trantor.v2.bottomPanel.height", "300");
+    await mountPanel();
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("300");
+    await arrow("ArrowUp");
+    localStorage.setItem("trantor.v2.bottomPanel.height", "400");
+    await act(async () => { root.render(<BottomPanel project="other" terminal={TERMINAL} />); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("400");
+    await mountPanel();
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("316");
+    await act(async () => { saveMode("orchestrator"); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("400");
+    await arrow("ArrowDown");
+    await act(async () => { saveMode("developer"); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("316");
+    expect(localStorage.getItem(sizeKey("orchestrator", "trantor", "bottom"))).toBe("384");
+  });
+
+  it("double-click resets only bottom and Reset layout resets all three in the current scope", async () => {
+    for (const dim of ["left", "chat", "bottom"] as const) {
+      localStorage.setItem(sizeKey("developer", "trantor", dim), "400");
+      localStorage.setItem(sizeKey("orchestrator", "trantor", dim), "450");
+      localStorage.setItem(sizeKey("developer", "other", dim), "500");
+    }
+    await act(async () => { root.render(<WorkspaceGeometry project="trantor" />); });
+    await act(async () => { handle()?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("220");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "left"))).toBe("400");
+    await arrow("ArrowUp");
+    const reset = getCommands().find(command => command.id === "view.resetLayout");
+    expect(reset).toBeDefined();
+    await act(async () => { reset?.run(); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("220");
+    for (const [dim, value] of [["left", 240], ["chat", 340], ["bottom", 220]] as const) {
+      expect(localStorage.getItem(sizeKey("developer", "trantor", dim))).toBe(String(value));
+      expect(localStorage.getItem(sizeKey("orchestrator", "trantor", dim))).toBe("450");
+      expect(localStorage.getItem(sizeKey("developer", "other", dim))).toBe("500");
+    }
+  });
+
+  it("reclamps on container resize and restores the desired height without saving the clamp", async () => {
+    let resize: (() => void) | undefined;
+    let columnHeight = 1000;
+    // SAFETY: the resize observer reads only the column rectangle’s height.
+    vi.spyOn(host, "getBoundingClientRect").mockImplementation(() => ({ height: columnHeight } as DOMRect));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    localStorage.setItem(sizeKey("developer", "trantor", "bottom"), "500");
+    await mountPanel();
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("500");
+    columnHeight = 600;
+    await act(async () => { resize?.(); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("354");
+    expect(localStorage.getItem(sizeKey("developer", "trantor", "bottom"))).toBe("500");
+    columnHeight = 1000;
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(handle()?.getAttribute("aria-valuenow")).toBe("500");
   });
 });

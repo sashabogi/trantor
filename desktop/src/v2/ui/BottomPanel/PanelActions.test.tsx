@@ -22,7 +22,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(<BottomPanel terminal={<div>Terminal body</div>} output={<div>Output body</div>} />));
+  act(() => root.render(<BottomPanel project="trantor" terminal={<div>Terminal body</div>} output={<div>Output body</div>} />));
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
@@ -39,7 +39,7 @@ describe("bottom panel actions", () => {
 
   it("show terminal opens the panel on the Terminal tab", () => {
     localStorage.setItem(ACTIVE_TAB_KEY, "output");
-    act(() => root.render(<BottomPanel key="again" terminal={<div>Terminal body</div>} output={<div>Output body</div>} />));
+    act(() => root.render(<BottomPanel project="trantor" key="again" terminal={<div>Terminal body</div>} output={<div>Output body</div>} />));
     act(() => sendBottomPanel("show-terminal"));
     expect(open()).toBe(true);
     expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Terminal");

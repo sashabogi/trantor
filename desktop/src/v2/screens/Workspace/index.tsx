@@ -394,7 +394,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       <div data-region="center" data-settling={settling || undefined} className="v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
-        {dev && <BottomPanel terminal={<Terminals key={project} project={project} />}
+        {dev && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
           agent={<SeatActivity client={client} project={project} seat={selected} holds={selectedHolds} onDecided={data.refresh}
             messageRef={messageRef} draft={messageDraft} />}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
