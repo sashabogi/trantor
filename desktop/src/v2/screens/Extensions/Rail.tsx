@@ -1,6 +1,8 @@
 // Left rail: categories, the installed list with health dots, and the who-installs note (#13993).
 import { useEffect, useState } from "react";
-import type { BalanceEntry, HubClient } from "../../../shared/api/client";
+import type { HubClient } from "../../../shared/api/client";
+import type { BalanceRow } from "../../../features/fleet/balanceChips";
+import { readBalances, visibleBalanceRows } from "../../shell/useBalances";
 import { monogram } from "../../ui/identity";
 
 export type Category = "all" | "editor" | "mcp" | "skills" | "plugins" | "providers";
@@ -18,17 +20,17 @@ type Health = "ok" | "warn" | "bad";
 const DOT = { ok: "var(--v2-ok)", warn: "var(--v2-warn)", bad: "var(--v2-bad)" } as const satisfies Record<Health, string>;
 const DOT_LABEL = { ok: "on", warn: "running low", bad: "failed to read" } as const satisfies Record<Health, string>;
 
-function providerHealth(e: BalanceEntry): Health {
+function providerHealth(e: BalanceRow): Health {
   if (!e.ok) return "bad";
   return e.low ? "warn" : "ok";
 }
 
-/** Model providers are the one installed set the hub can already read: balances (#13993). */
-export function useProviders(client: HubClient): BalanceEntry[] | null {
-  const [entries, setEntries] = useState<BalanceEntry[] | null>(null);
+/** Model providers: the bottom bar's own read and row filter, so the two lists always match (#14826). */
+export function useProviders(client: HubClient): BalanceRow[] | null {
+  const [entries, setEntries] = useState<BalanceRow[] | null>(null);
   useEffect(() => {
     let alive = true;
-    client.balances().then(r => { if (alive) setEntries(r.entries); }).catch(() => { if (alive) setEntries([]); });
+    readBalances(client).then(r => { if (alive) setEntries(visibleBalanceRows(r)); }).catch(() => { if (alive) setEntries([]); });
     return () => { alive = false; };
   }, [client]);
   return entries;
@@ -36,7 +38,7 @@ export function useProviders(client: HubClient): BalanceEntry[] | null {
 
 type RailProps = {
   category: Category; onCategory: (c: Category) => void;
-  openVsxTotal: number | null; providers: BalanceEntry[] | null;
+  openVsxTotal: number | null; providers: BalanceRow[] | null;
 };
 
 export function Rail({ category, onCategory, openVsxTotal, providers }: RailProps) {
@@ -71,7 +73,7 @@ export function Rail({ category, onCategory, openVsxTotal, providers }: RailProp
   );
 }
 
-function InstalledList({ providers }: { providers: BalanceEntry[] | null }) {
+function InstalledList({ providers }: { providers: BalanceRow[] | null }) {
   if (providers === null) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Reading what is installed...</div>;
   if (providers.length === 0) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Nothing readable as installed yet.</div>;
   return (

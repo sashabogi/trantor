@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubClient } from "../../../shared/api/client";
 import { ExtensionsScreen } from ".";
 import { mapSearch, type RawExt, type RawSearch } from "./openvsx";
+
+const invokeMock = vi.hoisted(() => vi.fn(async (cmd: string): Promise<unknown> => (cmd === "machine_id" ? "mac" : null)));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,11 +20,19 @@ const BODY = {
   ],
 };
 
+const row = (provider: string, kind = "quota") => ({ provider, label: provider.toUpperCase(), kind, ok: true, low: false, plan: "max" });
+// #14826: the hub's unkeyed /balances is whichever machine pushed last (2 rows); this machine's
+// keyed read is what the bottom bar shows (7 rows). Extensions must list the keyed set.
+const MINE = ["claude", "codex", "glm", "kimi", "deepseek", "openrouter", "qwen"].map(p => row(p, p === "codex" ? "subscription" : "quota"));
 const HUB = {
   "/peers": { peers: [{ session: "codex-8", machine: "netcup" }] },
-  "/balances": { ts: 0, entries: [{ provider: "glm", label: "GLM", kind: "quota", ok: true, low: false }], lowCount: 0, stale: false },
+  "/balances": { ts: 0, entries: [row("glm"), row("kimi")], lowCount: 0, stale: false },
+  "/balances?machine=mac": { ts: 0, entries: MINE, lowCount: 0, stale: false },
 };
-const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200, body: JSON.stringify(path.startsWith("/peers") ? HUB["/peers"] : HUB["/balances"]) }));
+const client = new HubClient("http://hub.test", async ({ path }) => ({
+  status: 200,
+  body: JSON.stringify(path.startsWith("/peers") ? HUB["/peers"] : path === "/balances?machine=mac" ? HUB["/balances?machine=mac"] : HUB["/balances"]),
+}));
 
 let host: HTMLDivElement;
 let root: Root;
@@ -98,5 +109,14 @@ describe("ExtensionsScreen", () => {
     expect(detailInstall?.title).toContain("#13985");
     expect(host.textContent).toContain("23 reviews");
     expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.disabled).toBe(true);
+  });
+
+  it("Model providers lists this machine's providers, the same set as the bottom bar (#14826)", async () => {
+    fetchMock.mockResolvedValue(ok(BODY));
+    mount();
+    await flush();
+    const providers = [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith("Model providers"));
+    expect(providers?.textContent).toBe("Model providers7");
+    for (const p of MINE) expect(host.textContent).toContain(p.label);
   });
 });
