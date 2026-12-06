@@ -151,6 +151,32 @@ describe("Branches and seats", () => {
     expect(picked).toEqual([]);
   });
 
+  // #13938: the remote file rows carry the click that opens the diff — the 2.1.62 drill's missing leg.
+  it("a remote file row is a button that opens that file's diff without changing scope", async () => {
+    statuses = [REMOTE];
+    const opened: { seat: string; machine: string; path: string }[] = [];
+    await act(async () => {
+      root.render(<BranchesSection project="trantor" scope={scope} seats={SEATS} onPickScope={s => picked.push(s)}
+        onOpenRemoteFile={(seat, machine, path) => { opened.push({ seat, machine, path }); }} client={client} />);
+    });
+    await flush();
+    await click(row("kimi-9"));
+    const fileRow = host.querySelector<HTMLButtonElement>('button[data-remote-file="docs/live.md"]');
+    expect(fileRow).not.toBeNull();
+    expect(fileRow?.title).toContain("diff vs base");
+    expect(fileRow?.title).toContain("netcup");
+    await click(fileRow);
+    expect(opened).toEqual([{ seat: "kimi-9", machine: "netcup", path: "docs/live.md" }]);
+    expect(picked).toEqual([]);
+  });
+
+  it("without an opener the remote file rows stay plain rows, nothing fires", async () => {
+    statuses = [REMOTE];
+    await render();
+    await click(row("kimi-9"));
+    expect(host.querySelector('button[data-remote-file]')).toBeNull();
+  });
+
   it("a stream event updates branch, ahead and changed-file count in place", async () => {
     statuses = [{ ...REMOTE, branch: "seat/old", ahead: 0, fileCount: 0, files: [], observedAt: 99 }];
     await render();

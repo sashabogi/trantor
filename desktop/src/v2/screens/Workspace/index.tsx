@@ -335,7 +335,8 @@ function WorkspaceBody(s: WorkspaceModel) {
   if (layout === "focus") {
     return <WorkArea client={client} project={project} seat={selected} holds={selectedHolds}
       diff={diff} tab={tab} messageRef={messageRef} onDecided={data.refresh} onBrowserLoading={setBrowserLoading}
-      previews={previews} browserMax={browserMax} onBrowserMax={setBrowserMax} messageDraft={messageDraft} showActions={!dev} />;
+      previews={previews} browserMax={browserMax} onBrowserMax={setBrowserMax} messageDraft={messageDraft} showActions={!dev}
+      onAddToChat={s.addToChat} />;
   }
   return <SeatGrid project={project} seats={visibleSeats(layout, tileSeats(seats), selected)} layout={layout}
     selectedKey={selected.key} onFocus={focusSeat} needs={needs} />;
@@ -387,6 +388,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}
         scopeName={scope ?? "project checkout"} seats={seatInfos} onPickScope={pickScope}
+        onOpenRemoteFile={(seat, machine, path) => bench.openRemote(seat, machine, path)}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}
         view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} />}

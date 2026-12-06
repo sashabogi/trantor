@@ -36,15 +36,26 @@ let navigated: string[];
 let herdrSeatsReply = "[]";
 let conflicted = false;
 let worktreesReply = "[]";
+// #13938: codex-8 as a netcup seat — no local worktree, so git_panel fails for it.
+let remoteSeat = false;
+let worktreeStatusReply: string | null = null;
 // #14633: an untracked file the panel reports, and what a git_stage call staged.
 let untrackedPath: string | null = null;
 let stagedPaths: string[] = [];
 let ipc: { command: string; args: unknown }[] = [];
+const REMOTE_SNAPSHOT = JSON.stringify({
+  machine: "netcup", branch: "seat/codex-8", upstream: null, ahead: 1, behind: null, base: "abc1234",
+  status: [{ path: "bin/cli.mjs", x: " ", y: "M" }],
+  counts: [{ path: "bin/cli.mjs", plus: 2, minus: 1 }],
+  committed: [{ path: "bin/cli.mjs", plus: 2, minus: 1 }], log: [],
+});
 beforeEach(() => {
   navigated = [];
   herdrSeatsReply = "[]";
   conflicted = false;
   worktreesReply = "[]";
+  remoteSeat = false;
+  worktreeStatusReply = null;
   untrackedPath = null;
   stagedPaths = [];
   ipc = [];
@@ -59,6 +70,22 @@ beforeEach(() => {
     if (command === "herdr_seats") return herdrSeatsReply;
     if (command === "identity_name") return "sasha";
     if (command === "project_files") return ROOTS;
+    // #13938: the remote reads ride the existing machines.<label>.ssh transport.
+    if (command === "hub_for_project") return "http://hub.test";
+    if (command === "machine_ssh") return "netcup";
+    if (command === "remote_seat_snapshot") return REMOTE_SNAPSHOT;
+    if (command === "remote_file_patch") {
+      // SAFETY: mockIPC types payload as unknown; remote_file_patch is invoked with named args.
+      const path = ((payload ?? {}) as { path?: string }).path ?? "bin/cli.mjs";
+      return JSON.stringify({ patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+remote change\n`, truncated: false });
+    }
+    if (command === "remote_file_body") return JSON.stringify({ text: "remote body\n", bytes: 12, truncated: false });
+    if (command === "hub_request") {
+      // SAFETY: mockIPC types payload as unknown; hub_request is invoked with { base, method, path, body }.
+      const args = (payload ?? {}) as { path?: string };
+      if (worktreeStatusReply && args.path?.startsWith("/worktree-status")) return { status: 200, body: worktreeStatusReply };
+      return { status: 200, body: JSON.stringify({ statuses: [] }) };
+    }
     if (command === "git_stage") {
       // SAFETY: mockIPC types payload as unknown; git_stage is invoked with { project, paths, unstage }.
       const args = (payload ?? {}) as { paths?: string[]; unstage?: boolean };
@@ -68,7 +95,10 @@ beforeEach(() => {
     if (command === "git_panel") {
       // SAFETY: mockIPC types payload as unknown; git_panel is invoked with an object of named args.
       const args = (payload ?? {}) as { agent?: string; scope?: string };
-      if (args.agent) return JSON.stringify({ ...PANEL, branch: `seat/${args.agent}`, upstream: null, ahead: 3, behind: null });
+      if (args.agent) {
+        if (remoteSeat) throw new Error("no worktree on this machine");
+        return JSON.stringify({ ...PANEL, branch: `seat/${args.agent}`, upstream: null, ahead: 3, behind: null });
+      }
       const untracked = untrackedPath
         ? [{ path: untrackedPath, x: stagedPaths.includes(untrackedPath) ? "A" : "?", y: stagedPaths.includes(untrackedPath) ? " " : "?" }]
         : [];
@@ -386,6 +416,13 @@ describe("Branches and seats (#14047)", () => {
     return { status: 200, body: JSON.stringify({ tasks: [], holds: [] }) };
   });
 
+  // #13938 drill: the seat's changed files list from the hub, the diff read over ssh as a document.
+  const netcupSeatClient = () => new HubClient("http://hub.test", async ({ path }) => {
+    const peers = [{ session: "codex-8:trantor", project: "trantor", online: true, kind: "agent", llm: "codex", machine: "netcup" }];
+    if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
+    return { status: 200, body: JSON.stringify({ tasks: [], holds: [] }) };
+  });
+
   it("lists the main checkout and each seat with its branch and unlanded count", async () => {
     await mountScreen(seatPeersClient());
     await click(column()?.querySelector('button[data-section-toggle="branches"]') ?? null);
@@ -409,6 +446,34 @@ describe("Branches and seats (#14047)", () => {
     await settle(); await settle();
     expect(column()?.querySelector("header")?.textContent).toContain("main");
     expect(column()?.querySelector('button[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // #13938 drill, the leg 2.1.62 failed: a remote seat's changed-file row opens its diff vs base,
+  // read over machines.netcup.ssh, rendered by the local diff view.
+  it("clicking a netcup seat's changed file opens its diff as a remote document in the centre", async () => {
+    remoteSeat = true;
+    worktreeStatusReply = JSON.stringify({
+      statuses: [{
+        seat: "codex-8", project: "trantor", machine: "netcup", branch: "seat/codex-8", head: "a".repeat(40), ahead: 1,
+        fileCount: 1, files: [{ path: "bin/cli.mjs", status: "M", added: 2, removed: 1 }], observedAt: 100, sequence: 1,
+      }],
+    });
+    await mountScreen(netcupSeatClient());
+    await settle(); await settle();
+    await click(column()?.querySelector('button[data-section-toggle="branches"]') ?? null);
+    await click(column()?.querySelector('button[data-scope-row="codex-8"]') ?? null);
+    const fileRow = column()?.querySelector<HTMLButtonElement>('button[data-remote-file="bin/cli.mjs"]');
+    expect(fileRow).not.toBeNull();
+    expect(column()?.querySelector('[data-remote-files="codex-8"]')?.textContent).toContain("netcup · read only");
+    await click(fileRow ?? null);
+    await settle(); await settle();
+    expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual(["remote:netcup:codex-8"]);
+    expect(docsShown()).toBe(true);
+    expect(host.querySelector('[data-testid="remote-code"]')).not.toBeNull();
+    expect(host.querySelector('[data-diff-scroll]')?.textContent).toContain("remote change");
+    expect(ipc.find(c => c.command === "remote_file_patch")?.args).toMatchObject({ project: "trantor", agent: "codex-8", machine: "netcup", path: "bin/cli.mjs" });
+    expect(host.querySelector('[data-doc-scope]')?.textContent).toContain("codex-8 on netcup, read only");
   });
 });
 

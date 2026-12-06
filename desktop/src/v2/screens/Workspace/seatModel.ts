@@ -26,7 +26,7 @@ export type SeatView = {
   words: string;
   /** Only set where the hub really has a timestamp: when an offline seat was last seen. */
   lastSeen?: number;
-  /** Set only for a seat on another machine; a remote seat's files are not readable from here. */
+  /** Set only for a seat on another machine; #13938: its changes view reads that worktree over ssh. */
   machine?: string;
   /** #13917: where the seat runs as a person reads it: "this Mac" or the other machine's label. */
   place?: string;
