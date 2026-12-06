@@ -23,7 +23,7 @@ const PEERS: Peer[] = [{ session: "codex-8:trantor", project: "trantor", online:
 const WORKTREE = "/repo/.claude/worktrees/agent-a3b04308faa";
 const META = { model: "", version: "", branch: "", context: { tokens: null, window: 0, frac: null } };
 
-const agent = (id: string, description: string, state: "running" | "done", ageMs = 1_000): SubagentInfo =>
+const agent = (id: string, description: string, state: SubagentInfo["state"], ageMs = 1_000): SubagentInfo =>
   ({ id, description, subagentType: "general-purpose", startedMs: Date.now() - 60_000, lastActivityMs: Date.now() - ageMs, rows: 2, state });
 
 type Say = { role: "user" | "assistant"; text: string };
@@ -82,10 +82,11 @@ describe("sub-agent tabs", () => {
   it("gives each running sub-agent a read-only tab after the crew seats, as a Claude astronaut at work", async () => {
     agents = [agent("a1", "Review the diff", "running"), agent("a2", "Write the tests", "running")];
     await mount();
-    // #14365: every tab is an astronaut; the name and kind ride on the aria-label.
-    expect(tabs().map(t => t.getAttribute("aria-label"))).toEqual([expect.stringContaining("codex-8"), "Review the diff (sub-agent), running", "Write the tests (sub-agent), running"]);
+    // #14365: every tab is an astronaut; the name, kind and elapsed time ride on the aria-label.
+    expect(tabs().map(t => t.getAttribute("aria-label"))).toEqual([expect.stringContaining("codex-8"), "Review the diff (sub-agent), running 1m", "Write the tests (sub-agent), running 1m"]);
     expect(tabFor("Review the diff")?.querySelector('[data-state="working"]')).not.toBeNull();
-    expect(tabFor("Review the diff")?.textContent).toBe("");
+    // Like a helper tab (#14264), a sub-agent tab names itself and says what it is and how long it has run.
+    expect(tabFor("Review the diff")?.textContent).toBe("Review the diffsub-agent · running 1m");
     await click(tabFor("Review the diff"));
     expect(host.querySelector('[data-testid="subagent-pane"]')?.getAttribute("data-agent-id")).toBe("a1");
     expect(host.querySelector('input#v2-seatmsg')).toBeNull();
@@ -122,12 +123,23 @@ describe("sub-agent tabs", () => {
     await click(tabFor("Review the diff"));
     await settle();
     const summary = host.querySelector('[data-testid="agent-summary"]');
-    expect(summary?.textContent).toBe("Finished: All clear, no issues.");
+    expect(summary?.textContent).toBe("Finished in 30s: All clear, no issues.");
     const before = tailCalls.length;
     await settle(10_000);
     expect(tailCalls.length).toBe(before);
     await settle(5_500);
     expect(tailCalls.length).toBe(before + 1);
+  });
+
+  it("says a failed agent failed, with how long it ran, on the tab and above its conversation", async () => {
+    agents = [agent("a1", "Review the diff", "failed", 30_000)];
+    said.a1 = [{ role: "user", text: "Review the diff please" }, { role: "assistant", text: "I could not read the repo." }];
+    await mount();
+    expect(tabFor("Review the diff")?.getAttribute("aria-label")).toBe("Review the diff (sub-agent), failed after 30s");
+    expect(tabFor("Review the diff")?.querySelector('[data-state="idle"]')).not.toBeNull();
+    await click(tabFor("Review the diff"));
+    await settle();
+    expect(host.querySelector('[data-testid="agent-summary"]')?.textContent).toBe("Failed after 30s: I could not read the repo.");
   });
 
   it("folds a finished agent into a +N finished menu after 10 minutes", async () => {
