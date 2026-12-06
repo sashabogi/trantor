@@ -3,11 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { useAppUpdate } from "./useAppUpdate";
+import { CHECK_INTERVAL, FOCUS_DEBOUNCE, useAppUpdate } from "./useAppUpdate";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const SIX_HOURS = 6 * 60 * 60 * 1000;
 const UPDATE = {
   current: "2.0.0", latest: "2.0.1", tag: "app-v2.0.1", assetName: "Trantor.dmg",
   url: "https://example.test/Trantor.dmg", size: 1, updateAvailable: true,
@@ -52,15 +51,58 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); await Promise.resolve(); });
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
 describe("useAppUpdate", () => {
-  it("checks at mount and again after six hours", async () => {
+  it("checks at mount and again every 30 minutes (#14806)", async () => {
+    expect(CHECK_INTERVAL).toBe(30 * 60 * 1000);
     await act(async () => { root.render(<Probe />); });
     expect(checks).toBe(1);
     expect(host.querySelector("output")?.textContent).toBe("2.0.1");
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(SIX_HOURS - 1); });
+    await advance(CHECK_INTERVAL - 1);
     expect(checks).toBe(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advance(1);
     expect(checks).toBe(2);
+    await advance(CHECK_INTERVAL);
+    expect(checks).toBe(3);
+  });
+
+  it("checks when the window regains focus, at most once per 10 minutes (#14806)", async () => {
+    expect(FOCUS_DEBOUNCE).toBe(10 * 60 * 1000);
+    await act(async () => { root.render(<Probe />); });
+    expect(checks).toBe(1);
+
+    await advance(FOCUS_DEBOUNCE - 1);
+    await focus();
+    expect(checks).toBe(1);
+
+    await advance(1);
+    await focus();
+    expect(checks).toBe(2);
+    await focus();
+    expect(checks).toBe(2);
+  });
+
+  it("checks when a hidden window becomes visible past the debounce, not while hidden (#14806)", async () => {
+    let state: DocumentVisibilityState = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    await act(async () => { root.render(<Probe />); });
+    await advance(FOCUS_DEBOUNCE);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(checks).toBe(1);
+    state = "visible";
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(checks).toBe(2);
+  });
+
+  it("stops listening once unmounted", async () => {
+    await act(async () => { root.render(<Probe />); });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await advance(CHECK_INTERVAL);
+    await focus();
+    expect(checks).toBe(1);
   });
 });
