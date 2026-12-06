@@ -6,6 +6,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 ## Trantor 2.1.62 (2026-12-05)
 
+- After an update the app tells you what changed, once, and you can read it again any time in Settings under About. The update banner has a What's new link, so you can read about a release before you install it.
 - The app checks for updates when you come back to its window and every 30 minutes, so a new release no longer goes unseen for hours while the app sits in the background.
 - The usage bar shows when your Claude limit actually resets. It used to say "13% used now" because it misread the reset time.
 - The usage bar follows whichever Claude window is closest to its limit, and a window that has already reset drops off instead of showing "now".
