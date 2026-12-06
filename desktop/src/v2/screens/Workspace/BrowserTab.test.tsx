@@ -176,13 +176,27 @@ describe("the address bar", () => {
   });
 
   it("keeps the chat actions inert until B3 wires them", async () => {
+    await sendState(state({ url: "http://localhost:5173" }));
     await mount();
     await click(button("More"));
+    expect(text("Screenshot to chat")).not.toBeNull();
     await click(text("Screenshot to chat"));
     await click(button("More"));
+    expect(text("Pick an element for chat")).not.toBeNull();
     await click(text("Pick an element for chat"));
-    expect(ipc.filter(c => c.command.startsWith("plugin:opener") || c.command.startsWith("browser_")).map(c => c.command))
-      .toEqual(["browser_state", "browser_set_visible", "browser_open", "browser_set_rect"]);
+    expect(ipc.filter(c => /^browser_(screenshot|pick)/.test(c.command))).toEqual([]);
+  });
+
+  it("hides the native page while More is open and restores it on close", async () => {
+    await sendState(state({ url: "http://localhost:5173" }));
+    await mount();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: true });
+    await click(button("More"));
+    expect(text("Screenshot to chat")).not.toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: false });
+    await click(button("More"));
+    expect(text("Screenshot to chat")).toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: true });
   });
 });
 
