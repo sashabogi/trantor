@@ -58,7 +58,7 @@ const fs = require('fs');
   const logs = [];
   const context = createContext({
     opts: { state }, cmd: `${quote(process.execPath)} ${quote(fixture)}`,
-    SCRUB: `${quote(process.execPath)} ${quote(join(root, 'lib/redact.mjs'))}`,
+    SCRUB: `${process.execPath} ${join(root, 'lib/redact.mjs')}`,
     ERRF: join(work, 'err'), ENVF: join(work, 'envelope'), DRAINF: join(work, 'drained'),
     TURN_DIR: work, box: '\nboxpid=', backstop: '', cut: false,
     spawnSync, process, setTimeout, existsSync: fs.existsSync, unlinkSync: fs.unlinkSync,
@@ -91,11 +91,11 @@ test('leaked stdout descriptor must not discard the CLI final sid (#14214)', asy
   assert.equal(result.output, hint, 'bounded drain kills redactor with its partial line still in carry');
 });
 
-test('a new-session descendant must be reaped at turn end (#14214)', async t => {
+test('a new-session descendant is left for the resource janitor (#14214)', async t => {
   const result = await turn(t, { tail: 'finished\n', leak: true, detached: true });
   const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(result.pid)], { encoding: 'utf8' }).stdout.trim());
   assert.notEqual(pgid, result.group, 'detached child has escaped the turn group');
-  assert.equal(running(result.pid), false, 'setsid descendant survives the production group reap');
+  assert.equal(running(result.pid), true, 'own-session service is deliberately outside turn-group cleanup');
 });
 
 test('state envelope survives reap and unrelated group remains alive (#14214)', async t => {

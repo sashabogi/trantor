@@ -1188,6 +1188,17 @@ exit $turn_exit`;
   if (!cut) {
     const drainStart = Date.now();
     while (!existsSync(DRAINF) && Date.now() - drainStart < 3000) await new Promise(s => setTimeout(s, 50));
+    if (!existsSync(DRAINF) && r.pid) {
+      // #14214: TERM only this turn's scrubbers so their redacted carry reaches ERRF before KILL.
+      const ps = spawnSync("ps", ["axo", "pid,pgid,command"], { encoding: "utf8", timeout: 500 });
+      for (const line of String(ps.stdout || "").split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+        if (!m || Number(m[2]) !== r.pid) continue;
+        if (![`${SCRUB} --tee ${ERRF}`, `${SCRUB} --tee2 ${ERRF}`].includes(m[3])) continue;
+        try { process.kill(Number(m[1]), "SIGTERM"); } catch {}
+      }
+      await new Promise(s => setTimeout(s, 500));
+    }
   }
   try { unlinkSync(DRAINF); } catch {}
   reapTurnGroup(r.pid);                  // #14214: the turn ended on the CLI's exit — no fd holder may keep the seat busy
