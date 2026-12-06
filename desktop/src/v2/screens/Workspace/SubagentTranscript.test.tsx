@@ -51,4 +51,14 @@ describe("SubagentPane", () => {
     expect(host.querySelector("textarea, input")).toBeNull();
     expect(host.textContent).not.toMatch(/\bprompt\b.*\bagent\b/);
   });
+
+  // #14265 follow-up: the 2.1.65 drill saw a running sub-agent with no elapsed time anywhere in its pane.
+  it("says how long a running agent has been at it, and keeps counting", async () => {
+    const started = Date.now() - 4 * 60_000;
+    const running = { ...seat, agentInfo: { ...seat.agentInfo!, startedMs: started, lastActivityMs: Date.now(), state: "running" } } as SeatView;
+    await act(async () => { root.render(<SubagentPane project="p" seat={running} />); });
+    await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+    const status = host.querySelector('[data-testid="agent-status"]');
+    expect(status?.textContent).toBe("Running 4m");
+  });
 });

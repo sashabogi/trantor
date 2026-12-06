@@ -7,6 +7,19 @@ import { Transcript } from "../../chat/Transcript";
 import { agentStatusLine, type SeatView } from "./seatModel";
 
 const RUNNING_POLL_MS = 2_000;
+const CLOCK_MS = 30_000;
+
+/** The wall clock, re-read every 30 s while the agent runs, so its elapsed time keeps counting. */
+function useClock(running: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const iv = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(iv);
+  }, [running]);
+  return now;
+}
 const IDLE_POLL_MS = 15_000;
 
 /** Tails the agent's transcript from the last line seen; the poll slows once the agent is done. */
@@ -50,6 +63,7 @@ export function SubagentPane({ project, seat }: { project: string; seat: SeatVie
   const id = info?.id ?? "";
   const running = info?.state === "running";
   const chat = useAgentChat(project, id, running);
+  const now = useClock(running);
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   useEffect(() => {
@@ -58,9 +72,14 @@ export function SubagentPane({ project, seat }: { project: string; seat: SeatVie
   }, [chat.turns]);
   if (!info) return null;
   const summary = running ? "" : finalLine(chat.turns);
-  const status = agentStatusLine(info, Date.now());
+  const status = agentStatusLine(info, running ? now : Date.now());
   return (
     <div data-testid="subagent-pane" data-agent-id={id} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {running && (
+        <div role="status" data-testid="agent-status" className="shrink-0 truncate border-b border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-4 py-2 text-v2-body font-semibold text-[var(--v2-text)]">
+          {status.charAt(0).toUpperCase() + status.slice(1)}
+        </div>
+      )}
       {!running && (
         <div role="status" data-testid="agent-summary" className="shrink-0 truncate border-b border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-4 py-2 text-v2-body text-[var(--v2-text-2)]" title={summary}>
           <span className="font-semibold" style={{ color: info.state === "failed" ? "var(--v2-bad)" : "var(--v2-text)" }}>{status.charAt(0).toUpperCase() + status.slice(1)}</span>{summary ? `: ${summary}` : ""}
