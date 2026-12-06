@@ -177,3 +177,23 @@ describe("Dashboard", () => {
     expect(input.value).toBe("");
   });
 });
+
+// #14823: the Fleet tile said 93 projects while All projects said 92 known. The tile added projects
+// that only appear on hub cards; All projects lists this machine's known projects.
+describe("Fleet tile", () => {
+  it("counts the known projects All projects lists, not projects seen only on cards", async () => {
+    const base = BODIES.get("/tasks");
+    const hubOnly = { id: 13, project: "hub-only", title: "A card on a project with no repo here", status: "todo", updated: now };
+    BODIES.set("/tasks", { tasks: [
+      { id: 11, project: "trantor", title: "Seat start errors", status: "doing", assignee: "kimi-9", updated: now - 5 * 60_000 },
+      hubOnly,
+    ] });
+    try {
+      await mount();
+      expect(host.textContent).toContain("4 projects");
+      expect(host.textContent).not.toContain("5 projects");
+    } finally {
+      BODIES.set("/tasks", base);
+    }
+  });
+});

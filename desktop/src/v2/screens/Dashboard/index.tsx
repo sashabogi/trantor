@@ -75,7 +75,8 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
           <Seg label="Dashboard layout" value={layout} onChange={chooseLayout} options={LAYOUTS} />
         </div>
         <div className="flex flex-col gap-4">
-          <StatTiles econ={data.econ} projects={projects.length} cards={data.cards.length} live={seats.length} />
+          {/* #14823: the same list All projects counts; a project known only from hub cards has no repo here. */}
+          <StatTiles econ={data.econ} projects={data.known.length} cards={data.cards.length} live={seats.length} />
           {layout === "overview" ? (
             <>
               <NeedsYou items={queue} d={d} onNavigate={onNavigate} />

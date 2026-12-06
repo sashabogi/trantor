@@ -3,10 +3,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HubClient, type Peer } from "../../../shared/api/client";
+import { HubClient, type MachinesHealthReport, type Peer } from "../../../shared/api/client";
 import { AutonomyLadder } from "./AutonomyLadder";
 import { isHostSession } from "../Workspace/seatModel";
-import { headerCounts, noticeSeat, presenceOf, rosterSort, toSeatViews, vendorOf } from "./model";
+import { headerCounts, noticeSeat, presenceOf, rosterSort, toSeatViews, vendorOf, type SeatView } from "./model";
+import { machineRows } from "./Machines";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,5 +94,30 @@ describe("autonomy ladder", () => {
     const edge = mount(1);
     await press("Lower one rung");
     expect(edge).not.toHaveBeenCalled();
+  });
+});
+
+// #14823: Agents > Machines listed only netcup while seats ran on the operator's Mac. The heartbeat
+// is opt-in per machine, so a list built from beats alone drops every machine that never opted in.
+describe("machine rows", () => {
+  const view = (session: string, extra: Partial<Peer> = {}): SeatView =>
+    ({ peer: peer(session, 5_000, extra), presence: "working", vendor: "claude", project: "trantor" });
+  const report: MachinesHealthReport = { machines: [{ machine: "netcup", cpuPct: 8, memUsed: 30, memTotal: 60, ts: NOW }], staleAfterMs: 90_000 };
+
+  it("lists this machine and machines named by live seats beside the ones beating health", () => {
+    const rows = machineRows(report, [
+      view("kimi-9:trantor", { machine: "netcup" }),
+      view("MacBook-Pro-M1:trantor"),
+      view("glm-5:trantor", { machine: "office-pc" }),
+    ], "MacBook-Pro-M1");
+    expect(rows.map(r => r.machine)).toEqual(["MacBook-Pro-M1", "netcup", "office-pc"]);
+    expect(rows.find(r => r.machine === "netcup")?.health).not.toBeNull();
+    expect(rows.find(r => r.machine === "MacBook-Pro-M1")?.health).toBeNull();
+    expect(rows.find(r => r.machine === "MacBook-Pro-M1")?.seats.map(v => v.peer.session)).toEqual(["MacBook-Pro-M1:trantor"]);
+  });
+
+  it("keeps an offline seat off its machine and lists this machine even with no seats", () => {
+    const off: SeatView = { ...view("x:trantor", { machine: "office-pc" }), presence: "offline" };
+    expect(machineRows(null, [off], "laptop").map(r => r.machine)).toEqual(["laptop"]);
   });
 });
