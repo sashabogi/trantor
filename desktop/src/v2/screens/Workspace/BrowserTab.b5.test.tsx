@@ -327,11 +327,11 @@ describe("the More menu (artboard F1)", () => {
     expect(last("plugin:opener|open_url")).toMatchObject({ url: "http://localhost:5173/tree/popovic" });
   });
 
-  it("hides Browser settings until Settings grows a Browser section, and closes on outside click and Esc", async () => {
+  it("offers Browser settings and closes the menu on outside click and Esc", async () => {
     await sendState(PAGED());
     await mount();
     await openMore();
-    expect(text("Browser settings")).toBeNull();
+    expect(text("Browser settings")).not.toBeNull();
     await act(async () => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
     expect(host.querySelector('[role="menu"]')).toBeNull();
     await openMore();
@@ -340,6 +340,51 @@ describe("the More menu (artboard F1)", () => {
     await openMore();
     await press(document, "Escape");
     expect(host.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("opens project settings with live preferences and applies changes through the browser", async () => {
+    cur = PAGED({ user_agent: "Firefox", zoom: 1.2, emulation: IPHONE });
+    await mount();
+    await openMore();
+    await click(text("Browser settings"));
+    expect(host.querySelector('[role="dialog"][aria-label="Browser settings"]')).not.toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: false });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Browser user agent"]');
+    expect(select?.value).toBe("Firefox");
+    expect(host.textContent).toContain("Zoom · 120%");
+    expect(host.textContent).toContain("iPhone 15 · 393×852");
+    await act(async () => { if (select) { select.value = "Chrome"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(last("browser_set_user_agent")).toEqual({ project: "trantor", preset: "Chrome" });
+    await click(button("Settings zoom in"));
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await click(text("Reset zoom"));
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: null });
+    await click(text("Fit the pane"));
+    expect(last("browser_emulate")).toEqual({ project: "trantor", device: null });
+    await press(document, "Escape");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: true });
+  });
+
+  it("reports native clear-storage and user-agent failures without claiming success", async () => {
+    cur = PAGED();
+    replies.set("browser_clear_storage", () => Promise.reject(new Error("store unavailable")));
+    replies.set("browser_set_user_agent", () => Promise.reject(new Error("page unavailable")));
+    await mount();
+    await openMore();
+    await click(text("Clear browsing data"));
+    await click(text("Clear"));
+    expect(host.textContent).toContain("Could not clear browsing data: store unavailable");
+    expect(host.textContent).not.toContain("Browsing data cleared");
+    await openMore();
+    await click(text("User agent"));
+    await click(text("Chrome"));
+    expect(host.textContent).toContain("Could not change the user agent: page unavailable");
+    replies.delete("browser_clear_storage");
+    await openMore();
+    await click(text("Clear browsing data"));
+    await click(text("Clear"));
+    expect(host.textContent).toContain("Browsing data cleared for this project");
   });
 });
 
