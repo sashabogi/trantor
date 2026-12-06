@@ -494,7 +494,9 @@ function hubCallSync(path, { project, session, method = "GET", body, timeoutMs =
   } catch { /* unsigned is still worth attempting — the hub decides, not us */ }
   const args = Object.entries(headers).map(([k, v]) => `-H ${JSON.stringify(`${k}: ${v}`)}`);
   if (method !== "GET") args.push("-X", method);
-  if (body !== undefined) args.push("-H 'content-type: application/json'", "-d", JSON.stringify(body));
+  // #14823: single-quoted for the shell. Bare, `{"project":...}` was brace-expanded and dequoted, so
+  // every POST /handoff reached the hub as garbage, got a 400, and the storm guard failed open.
+  if (body !== undefined) args.push("-H 'content-type: application/json'", "-d", `'${JSON.stringify(body).replace(/'/g, "'\\''")}'`);
   try {
     // maxBuffer is NOT decoration: /tasks on this project is 1.6MB across 941 cards, and execSync's
     // 1MB default turns that into ENOBUFS — which the old catch would have swallowed straight back
@@ -741,6 +743,16 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
   const file = join(HANDOFF_DIR, `${record.id}.json`);
   writeFileSync(file, JSON.stringify(record, null, 2));
   supersedeOlderHandoffs(projectName, record.id);
+  // #14823: the storm-guard POST above is the hub's only handoff log entry, and a forced handoff
+  // (manual skill, baton, at-wall) skipped it, so the Dashboard said "No handoffs yet" right after
+  // one. Log it now with force, which the hub records without the cooldown check.
+  if (force) {
+    const r = hubCallSync("/handoff", {
+      project: projectName, session: sessionId || seat || "", method: "POST",
+      body: { project: projectName, session: sessionId || seat || "handoff", trigger: trigger || "auto", id: record.id, force: true },
+    });
+    if (!r.ok) warnHubRead("handoff log", r);
+  }
   return { file, record };
 }
 

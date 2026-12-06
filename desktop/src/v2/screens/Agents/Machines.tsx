@@ -1,8 +1,9 @@
 // Machines (CPU and memory from the health heartbeat, seat avatars) and Elsewhere (#13992).
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
-import type { MachinesHealthReport } from "../../../shared/api/client";
+import type { MachineHealthRow, MachinesHealthReport } from "../../../shared/api/client";
 import { ago } from "../../../shared/presence";
 import { Avatar, seatLabel } from "../../index";
+import { useOwnMachineId } from "../../ui/useMachineId";
 import type { SeatView } from "./model";
 
 export const SECTION_LABEL = "text-v2-small font-semibold uppercase tracking-[0.06em] text-[var(--v2-muted)]";
@@ -20,25 +21,66 @@ function Gauge({ label, pct }: { label: string; pct: number }) {
   );
 }
 
+/** The machine a seat runs on: its presence label, else the host of a "host:project" session id
+ * when that host is this machine (the Mac's own label fails the hub's label grammar, so its
+ * presence carries none). */
+function machineOf(v: SeatView, own: string | undefined): string {
+  const label = v.peer.machine?.trim();
+  if (label) return label;
+  const host = v.peer.session.split(":")[0];
+  return own && host.toLowerCase() === own.toLowerCase() ? own : "";
+}
+
+export type MachineRow = { machine: string; health: MachineHealthRow | null; seats: SeatView[] };
+
+/** #14823: every machine the fleet runs on, not only the ones beating health. The heartbeat is
+ * opt-in per machine (config.json healthHeartbeat), so listing only beats dropped the operator's
+ * Mac while seats ran there. Rows: health beats, machines named by live seats, and this machine. */
+export function machineRows(report: MachinesHealthReport | null, views: SeatView[], own: string | undefined): MachineRow[] {
+  const rows = new Map<string, MachineRow>();
+  const row = (name: string) => {
+    const key = name.toLowerCase();
+    let r = rows.get(key);
+    if (!r) { r = { machine: name, health: null, seats: [] }; rows.set(key, r); }
+    return r;
+  };
+  for (const m of report?.machines ?? []) row(m.machine).health = m;
+  if (own) row(own);
+  for (const v of views) {
+    if (v.presence === "offline") continue;
+    const name = machineOf(v, own);
+    if (name) row(name).seats.push(v);
+  }
+  return [...rows.values()].sort((a, b) => a.machine.localeCompare(b.machine));
+}
+
 export function Machines({ report, views }: { report: MachinesHealthReport | null; views: SeatView[] }) {
-  const rows = report?.machines ?? [];
+  const own = useOwnMachineId();
+  const rows = machineRows(report, views, own);
   if (!rows.length) return <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine is reporting health yet.</p>;
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">
-      {rows.map(m => {
-        const stale = machineStale(m, report?.staleAfterMs);
-        const seats = views.filter(v => v.presence !== "offline" && v.peer.machine?.toLowerCase() === m.machine.toLowerCase());
+      {rows.map(({ machine, health: m, seats }) => {
+        const stale = m ? machineStale(m, report?.staleAfterMs) : false;
         return (
-          <div key={m.machine} data-machine={m.machine} className={`rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3 ${stale ? "opacity-55" : ""}`}>
+          <div key={machine} data-machine={machine} className={`rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3 ${stale ? "opacity-55" : ""}`}>
             <div className="flex items-center gap-2">
-              <span className="flex-1 text-v2-base font-semibold">{m.machine}{stale ? " · stale" : ""}</span>
+              <span className="flex-1 text-v2-base font-semibold">{machine}{stale ? " · stale" : ""}</span>
               <span className="flex -space-x-1">{seats.map(v => <Avatar key={v.peer.session} name={v.peer.session} size={18} surface="var(--v2-panel)" />)}</span>
             </div>
-            <div className="mt-2 flex flex-col gap-1.5">
-              <Gauge label="CPU" pct={m.cpuPct} />
-              <Gauge label="memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
-            </div>
-            <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>
+            {m ? (
+              <>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <Gauge label="CPU" pct={m.cpuPct} />
+                  <Gauge label="memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
+                </div>
+                <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>
+              </>
+            ) : (
+              <div className="mt-2 text-v2-small text-[var(--v2-muted)]">
+                No health report from this machine. {seats.length} live seat{seats.length === 1 ? "" : "s"}.
+              </div>
+            )}
           </div>
         );
       })}
