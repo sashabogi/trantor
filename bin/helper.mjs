@@ -2,17 +2,17 @@
 // #14264: helpers share the crew pane registry so the desktop can attach to their live output.
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { commandExists, formatCommand } from "./crew/core.mjs";
 import { closePane, createWorkspace, herdrCall, paneAlive, reportAgent, splitPane, workspaceList, workspacePane } from "./crew/herdr.mjs";
 import { dropState, readRows, recordState } from "./crew/state.mjs";
-import { herdrReportArgs } from "../lib/herdr-integration.mjs";
+import { resolveProject } from "../lib/project.mjs";
 
-const USAGE = "usage: trantor helper run --project <name> --label <label> [--cwd <dir>] -- <command...> | list --project <name> | stop <pane>";
+const USAGE = "usage: trantor helper run [--project <name>] [--label <label>] [--cwd <dir>] -- <command...> | list --project <name> | stop <pane>";
 
-function parse(args) {
+function parse(args, env) {
   const [action, ...rest] = args;
   const options = { action, project: "", label: "", cwd: process.cwd(), command: [], pane: "", json: false };
   for (let i = 0; i < rest.length; i += 1) {
@@ -24,6 +24,8 @@ function parse(args) {
     } else if (action === "stop" && !options.pane && !arg.startsWith("-")) options.pane = arg;
     else throw new Error(USAGE);
   }
+  options.project ||= resolveProject(options.cwd, env);
+  options.label ||= basename(options.command[0] || "helper");
   if (!["run", "list", "stop"].includes(action)
     || (action !== "stop" && !options.project.trim())
     || (action === "run" && (!options.label.trim() || !options.command.length))
@@ -35,11 +37,12 @@ function parse(args) {
 }
 
 export function helperCommand(pane, command, env) {
-  const done = formatCommand("herdr", herdrReportArgs({ pane, agent: "helper", state: "idle" }));
-  const script = `"$@"; helper_exit=$?; ${done} >/dev/null 2>&1; printf '\\nhelper finished, exit %s\\n' "$helper_exit"; while :; do sleep 86400; done`;
+  const runner = fileURLToPath(new URL("./helper-runner.mjs", import.meta.url));
   const vars = [`PATH=${env.PATH || ""}`];
-  if (env.HERDR_SOCKET_PATH) vars.push(`HERDR_SOCKET_PATH=${env.HERDR_SOCKET_PATH}`);
-  return formatCommand("env", [...vars, "/bin/sh", "-c", script, "helper", ...command]);
+  for (const name of ["HERDR_SOCKET_PATH", "AGENT_BUS_DIR", "HOME"]) {
+    if (env[name]) vars.push(`${name}=${env[name]}`);
+  }
+  return formatCommand("env", [...vars, process.execPath, runner, pane, ...command]);
 }
 
 function projectPane(ctx) {
@@ -69,7 +72,7 @@ function requireCall(ctx, args) {
 }
 
 export function main(args = process.argv.slice(2), env = process.env) {
-  const opts = parse(args);
+  const opts = parse(args, env);
   const ctx = {
     env, project: opts.project, dir: resolve(opts.cwd), dry: false,
     statePath: join(env.AGENT_BUS_DIR || join(env.HOME || homedir(), ".agent-bus"), "crew-windows.txt"),

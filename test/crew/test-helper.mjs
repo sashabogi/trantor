@@ -1,15 +1,17 @@
 // #14264: fake herdr proves project isolation and lifecycle without touching a live terminal.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assertHerdrIsolated } from "../lib/herdr-stub.mjs";
+import { runHelper } from "../../bin/helper-runner.mjs";
 import { helperCommand } from "../../bin/helper.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "trantor-helper-"));
+const output = join(root, ".agent-bus-out");
+mkdirSync(output, { recursive: true });
+const dir = mkdtempSync(join(output, "trantor-helper-"));
 const fakebin = join(dir, "bin");
 mkdirSync(fakebin);
 const log = join(dir, "calls.jsonl");
@@ -53,7 +55,7 @@ try {
     assert.match(readFileSync(state, "utf8"), /p\thelper\treview code\tw-project:helper\thelper\t/);
     assert.deepEqual(calls().find(a => a[1] === "split"), ["pane", "split", "w-project:orch", "--direction", "right", "--no-focus", "--cwd", dir]);
     assert.ok(!calls().some(a => a.includes("w-other:focused")));
-    assert.ok(calls().find(a => a[1] === "run")[3].includes("helper finished, exit"));
+    assert.ok(calls().find(a => a[1] === "run")[3].includes("helper-runner.mjs"));
   });
   ok("run reuses the project orchestrator even without a workspace row", () => {
     writeFileSync(state, "p\torch\t__orch__\tw-project:orch\nother\therdrws\t__ws__\tw-other\n");
@@ -108,6 +110,14 @@ try {
   ok("invalid metadata cannot inject state rows", () => {
     assert.notEqual(run(["run", "--project", "p", "--label", "bad\nrow", "--", "true"]).status, 0);
   });
+  ok("project and label default from context and executable", () => {
+    seed();
+    const r = run(["run", "--", "/bin/echo", "hello"], { RELAY_PROJECT: "p" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(state, "utf8"), /p\thelper\techo\t/);
+  });
+  seed();
+  writeFileSync(state, readFileSync(state, "utf8") + "p\thelper\tcheck\tlive\thelper\n");
   const command = helperCommand("live", ["/bin/sh", "-c", 'printf "%s\\n" "$1"; exit 9', "helper", "literal ' $(value)"], env);
   const child = spawn("/bin/sh", ["-c", command], { detached: true, env, stdio: ["ignore", "pipe", "pipe"] });
   try {
@@ -122,12 +132,18 @@ try {
     });
     assert.ok(output.includes("literal ' $(value)"));
     assert.equal(child.exitCode, null);
+    await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(calls().some(a => a[1] === "report-agent" && a.includes("idle")));
+    assert.match(readFileSync(state, "utf8"), /check · exit 9 · \d+s/);
     console.log(`ok ${++passed} - finished helper preserves output, exit code and its open pane`);
   } finally {
     const exited = new Promise(resolve => child.once("exit", resolve));
     process.kill(-child.pid, "SIGKILL");
     await exited;
   }
+  await runHelper("live", ["/bin/sh", "-c", "exit 3"], env, 20);
+  assert.ok(!readFileSync(state, "utf8").includes("\tlive\t"));
+  assert.ok(calls().some(a => a[1] === "close" && a[2] === "live"));
+  console.log(`ok ${++passed} - summary expires and closes only the helper pane`);
   console.log(`${passed} helper checks passed`);
 } finally { rmSync(dir, { recursive: true, force: true }); }
