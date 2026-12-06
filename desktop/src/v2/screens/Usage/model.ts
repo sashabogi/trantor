@@ -157,12 +157,21 @@ export function cardRows(tasks: Card[], w: RangeWindow, f: Filters): CardRow[] {
     .sort((a, b) => b.cost - a.cost);
 }
 
+/** The agent a seat runs: "kimi-9:trantor" and "claude:trantor-duty" give "kimi" and "claude". */
+export function seatAgent(session: string): string {
+  return (session.split(":")[0] ?? "").replace(/-\d+$/, "").toLowerCase();
+}
+
 export type AgentRow = AgentStat & { machines: string[]; cardsDone: number };
 export function agentRows(stats: AgentStat[], tasks: Card[], peers: Peer[], w: RangeWindow): AgentRow[] {
   return stats.map(a => {
     const machines = [...new Set(peers.filter(p => p.machine && vendorOf(`${p.llm ?? ""} ${p.session}`) === a.vendor).map(p => p.machine ?? ""))];
+    // #14821: join on the seat's own agent, not its vendor bucket. Every agent with no vendor rule
+    // (inception, openrouter) shares "Other", so a vendor join handed each of them every done card
+    // whose seat also fell to "Other" (the orchestrator's host-named session above all).
+    const agent = a.agent.toLowerCase();
     const cardsDone = tasks.filter(t => t.status === "done" && inWindow(dayKey(touched(t)), w)
-      && vendorOf(t.workedBy ?? t.assignee ?? "") === a.vendor).length;
+      && seatAgent(t.workedBy ?? t.assignee ?? "") === agent).length;
     return { ...a, machines, cardsDone };
   });
 }

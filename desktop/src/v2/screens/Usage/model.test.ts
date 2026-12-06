@@ -1,8 +1,8 @@
 // #13991: range filtering and per-agent/vendor aggregation read the hub's real series shapes.
 import { describe, expect, it } from "vitest";
-import type { Economics } from "../../../shared/api/client";
+import type { Card, Economics } from "../../../shared/api/client";
 import {
-  agentStats, barDays, dailyTurns, econFor, filterAgents, NO_FILTERS, rangeWindow, vendorOf, type SeriesAgent,
+  agentRows, agentStats, barDays, dailyTurns, econFor, filterAgents, NO_FILTERS, rangeWindow, vendorOf, type SeriesAgent,
 } from "./model";
 
 const NOW = Date.parse("2026-11-24T15:00:00Z");
@@ -75,5 +75,18 @@ describe("economics windows", () => {
     expect(econFor("month", econ).available).toBe(false);
     expect(econFor("all", econ).apiValue).toBeNull();
     expect(econFor("7d", null).available).toBe(false);
+  });
+});
+
+// #14821: Cards done showed every Other-bucket card (613) for inception and openrouter.
+describe("cards done per agent", () => {
+  const card = (id: number, workedBy: string): Card => ({ id, project: "p", title: "t", status: "done", workedBy, updated: NOW });
+  const stat = (agent: string) => ({ agent, vendor: vendorOf(agent), models: [], turns: 1, failures: 0, points: [] });
+
+  it("counts only the cards a seat of that agent closed, not its whole vendor bucket", () => {
+    const tasks = [card(1, "MacBook-Pro-M1:trantor"), card(2, "Explore:trantor"), card(3, "kimi-9:trantor"),
+      card(4, "claude-4:trantor"), card(5, "claude:trantor-duty"), card(6, "inception-2:trantor")];
+    const rows = agentRows(["inception", "openrouter", "kimi", "claude"].map(stat), tasks, [], rangeWindow("14d", NOW));
+    expect(Object.fromEntries(rows.map(r => [r.agent, r.cardsDone]))).toEqual({ inception: 1, openrouter: 0, kimi: 1, claude: 2 });
   });
 });
