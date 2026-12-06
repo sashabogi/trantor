@@ -10,6 +10,7 @@ import { Select } from "../../ui/Select";
 import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { keptRows } from "./sections";
+import { WhatsNewButton } from "../../shell/WhatsNew";
 
 function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
   return (
@@ -162,6 +163,9 @@ export function AboutPage() {
   return (
     <Section title="About" flush sub={`Trantor Desktop${version ? ` · v${version}` : ""}`}>
       <UpdateRow />
+      <Row title="What's new" body="What changed in this version, in plain words.">
+        <WhatsNewButton version={version} />
+      </Row>
     </Section>
   );
 }

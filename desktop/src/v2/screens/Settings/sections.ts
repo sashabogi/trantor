@@ -28,7 +28,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub and machines", desc: "Connections, machines and health", rows: ["hub", "pins", "reachable", "tailnet"] },
   { id: "identity", group: "System", label: "Identity and keys", desc: "signed requests, keychain", rows: ["signed", "key", "identity"] },
-  { id: "about", group: "System", label: "About", desc: "version, update, licenses", rows: ["version", "licenses", "update", "agent clis", "claude code"] },
+  { id: "about", group: "System", label: "About", desc: "version, update, licenses", rows: ["version", "licenses", "update", "agent clis", "claude code", "what's new", "release notes", "changelog"] },
 ];
 
 /** True when every word of the query appears in the joined texts (an empty query matches). */
