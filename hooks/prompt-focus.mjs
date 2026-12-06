@@ -33,7 +33,7 @@ function unwrapPasted(t) {
 // with <": a paste merely happens to start with a tag, and a human quoting JSON is still a human.
 // (The old ^\s*[<{[] heuristic silently dropped every pasted operator prompt, #11110.)
 const HARNESS_MARKERS = [
-  "<task-notification", "<system-reminder", "<teammate-message",
+  "<task-notification", "<system-reminder", "<teammate-message", "<cross-session-message",
   "<command-name", "<environment_context", "[SYSTEM NOTIFICATION",
 ];
 const isHarnessInjection = (t) => HARNESS_MARKERS.some(m => t.startsWith(m));

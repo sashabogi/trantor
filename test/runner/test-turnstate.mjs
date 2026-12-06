@@ -115,6 +115,18 @@ cat "$HOME/.agent-bus/${TS_FILE}" > "$HOME/midturn-capture.json"
   assert.equal(mid.lastBytesAt, mid.since, "lastBytesAt is armed at the turn's start");
 });
 
+test("runner spawn env suppresses prompt-focus for the seat", async t => {
+  const r = await drill(t, {
+    maxMs: 10000,
+    cliBody: `#!/bin/sh
+printf '%s' "\${TRANTOR_NO_FOCUS:-unset}" > "$HOME/spawn-focus-env.txt"
+echo 'To resume this session: kimi -r ts-drill-session'
+echo 'captured the focus suppression flag from the runner spawn environment'
+`,
+  });
+  assert.equal(fs.readFileSync(join(r.work, "spawn-focus-env.txt"), "utf8"), "1");
+});
+
 test("a stall-marker cut leaves the file reading stalled", async t => {
   // The CLI writes the watchdog's stall marker and goes silent; the box sweeps at the marker,
   // so the runner's post-turn boundary write is the STALLED phase, not a generic cut.
