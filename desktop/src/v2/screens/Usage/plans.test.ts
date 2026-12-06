@@ -44,7 +44,39 @@ describe("plan cards", () => {
     expect(by("kimi")).toMatchObject({ headline: "no meter", noMeter: true, pct: null, forecast: null, detail: "usage unread" });
   });
 
-  it("reads a capped prepaid provider as used of cap", () => {
-    expect(by("deepseek")).toMatchObject({ headline: "$14.0 of $50.0", pct: 28 });
+  it("headlines a prepaid provider's remaining credit, usage only as a labelled secondary", () => {
+    expect(by("deepseek")).toMatchObject({ headline: "$36.0 left", pct: null, detail: "prepaid balance · $14.0 used to date · $50.0 key limit" });
+  });
+});
+
+// #13919 drill on 2.1.61: "resets in now" on the Claude card and "$74.1 of $20.0" on OpenRouter.
+describe("plan cards from real-shaped rows (#13919)", () => {
+  const rows: BalanceRow[] = [
+    { ...base, provider: "claude", label: "Claude", kind: "windows", windows: [
+      { name: "5h", usedPct: 40, resetsAt: Math.floor((NOW - 2 * 3600e3) / 1000) },
+      { name: "7d", usedPct: 13, resetsAt: Math.floor((NOW + 4 * 86400e3) / 1000) },
+      { name: "Fable", usedPct: 2, resetsAt: NOW + 4 * 86400e3, scoped: true },
+    ] },
+    { ...base, provider: "openrouter", label: "OpenRouter", kind: "prepaid", remaining: 17.247085069000008, usage: 74.10904636, limit: 20, currency: "USD" },
+  ];
+  const cards = planCards(rows, NOW, NOW);
+  const by = (key: string) => cards.find(c => c.key === key);
+
+  it("headlines the live 7-day window with its real reset, never the expired 5-hour one", () => {
+    const c = by("claude")!;
+    expect(c.headline).toBe("13% of week");
+    expect(c.detail).toBe("resets in 4d · Fable 2%");
+    expect(c.detail).not.toMatch(/now/);
+  });
+
+  it("says no active window when every window has reset", () => {
+    const [c] = planCards([{ ...base, provider: "claude", label: "Claude", kind: "windows",
+      windows: [{ name: "5h", usedPct: 13, resetsAt: NOW - 60e3 }] }], NOW, NOW);
+    expect(c).toMatchObject({ headline: "no active window", pct: null, forecast: null });
+  });
+
+  it("shows OpenRouter's remaining credit as the headline, the same as the bar", () => {
+    expect(by("openrouter")).toMatchObject({ headline: "$17.2 left", pct: null,
+      detail: "prepaid balance · $74.1 used to date · $20.0 key limit" });
   });
 });

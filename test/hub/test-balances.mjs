@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { isLow, fmtBalance, fetchBalances, kimiOAuthRegion, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW } from "../../lib/balances.mjs";
+import { isLow, fmtBalance, fetchBalances, kimiOAuthRegion, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW, resetMs, fmtReset } from "../../lib/balances.mjs";
 import { detectedCliBalanceRows } from "../../lib/providers.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -320,6 +320,12 @@ ok(bogus.task && bogus.task.costUsd === null && bogus.task.tokens === null, "hub
 const fine = await post("/task", { project: "guardp", title: "general-purpose: build feature", status: "done",
   source: "cc-subagent", costKind: "subagent-notional", costUsd: 12.5, tokens: { cacheRead: 20e6, input: 1e6, output: 5e5, cacheWrite: 0 }, by: "x:guardp" });
 ok(fine.task && fine.task.costUsd === 12.5, "hub: plausible cc-subagent cost ($12.50/20M) kept");
+
+// #13919: Claude Code's statusline reports resets_at in epoch SECONDS; read as ms it is 1970.
+const secs = Math.floor((Date.now() + 4.4 * 86400e3) / 1000);
+ok(resetMs(secs) === secs * 1000, "resetMs: an epoch-seconds reset becomes ms");
+ok(resetMs("2026-12-09T23:59:59Z") === Date.parse("2026-12-09T23:59:59Z") && resetMs(null) === null, "resetMs: ISO parses, null stays null");
+ok(fmtReset(secs) === "4d", `fmtReset: an epoch-seconds reset reads as the real future reset (got ${fmtReset(secs)})`);
 
 await hub.stop();
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");

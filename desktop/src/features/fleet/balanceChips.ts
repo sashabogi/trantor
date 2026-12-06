@@ -93,14 +93,20 @@ export function money(v: number, currency?: string): string {
   return `${dictGet(SYMBOL, currency ?? "USD") ?? "$"}${v.toFixed(1)}`;
 }
 
-// Reset times arrive from the hub as epoch ms OR an ISO string (provider-dependent). The Date
-// constructor is the boundary decoder for exactly that union — a number rides through as epoch
-// ms, a string gets parsed — so resetShort and untilLong decode HERE, once, then branch on the
-// plain number. Null means the row carries no usable reset (0 and NaN included).
+// Reset times arrive as epoch ms, epoch SECONDS (Claude Code's statusline) or an ISO string; this
+// decodes once. Below 1e12 a number is seconds, else 1970 reads as a past reset ("used now", #13919).
+const SECONDS_CEILING = 1e12;
 export function epochMs(t: number | string | null | undefined): number | null {
   if (t == null || t === "") return null;
-  const ms = new Date(t).getTime();
+  const n = Number(t);
+  const ms = Number.isFinite(n) ? (n < SECONDS_CEILING ? n * 1000 : n) : new Date(t).getTime();
   return !ms || Number.isNaN(ms) ? null : ms;
+}
+
+/** A window whose reset is known and already behind us has rolled over: its percent is history. */
+export function isExpired(w: { resetsAt?: number | string | null; scoped?: boolean }, now = Date.now()): boolean {
+  const ms = epochMs(w.resetsAt);
+  return ms != null && ms <= now;
 }
 
 // Reset-time short form, mirrored from lib/balances.mjs fmtReset so chip and CLI agree: under
@@ -116,11 +122,12 @@ function resetShort(t: number | string | null | undefined): string | null {
 
 // The Orca-standard time-remaining: two units, largest first — "1h 45m", "5d 4h", "12m".
 // This is what sits beside "N% used" in the status bar, so it reads as a countdown, not a date.
+// A reset already past returns null, never "now": a countdown at zero is not a window (#13919).
 export function untilLong(t: number | string | null | undefined, now = Date.now()): string | null {
   const ms = epochMs(t);
   if (ms == null) return null;
   let mins = Math.floor((ms - now) / 60000);
-  if (mins <= 0) return "now";
+  if (mins <= 0) return null;
   const d = Math.floor(mins / 1440); mins -= d * 1440;
   const h = Math.floor(mins / 60); const m = mins - h * 60;
   if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
@@ -150,7 +157,10 @@ export function promptCacheLine(pc: PromptCacheStats | null | undefined): string
 // the time matches the weekly anyway). Tone from LOW (remaining < LOW_QUOTA_PCT) or locked.
 type WindowsInfo = { value: string; barPct: number | null; tone: ChipTone; tooltip: string };
 function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
-  const wins = (e.windows ?? []).filter(Boolean);
+  const all = (e.windows ?? []).filter(Boolean);
+  // An expired window (reset already past) has rolled over; its old percent says nothing about
+  // now, so it drops out of the chip. When every window has expired the chip says so plainly.
+  const wins = all.filter(w => !isExpired(w, now));
   const seg = (w: BalanceWindow) => {
     if (w.usedPct == null) return null;
     const used = `${Math.round(w.usedPct)}% used`;
@@ -159,13 +169,16 @@ function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
     return t ? `${used} ${t}` : used;
   };
   const segs = wins.map(seg).filter((s): s is string => s != null);
-  const value = segs.length ? segs.join(" · ") : "?";
-  const barPct = wins.length && wins[0].usedPct != null ? Math.round(wins[0].usedPct) : null;
+  const value = segs.length ? segs.join(" · ") : all.length && !wins.length ? "no active window" : "?";
+  // The bar shows the BINDING window: the highest use among the live ones, not whichever came first.
+  const binding = bindingWindow(wins);
+  const barPct = binding ? Math.round(binding.usedPct ?? 0) : null;
   const locked = wins.some(w => w.locked);
   const low = !locked && wins.some(w => w.usedPct != null && (100 - w.usedPct) < LOW_QUOTA_PCT);
   const tone: ChipTone = locked ? "fail" : low ? "warn" : "ok";
-  const parts = wins.map(w => {
+  const parts = all.map(w => {
     const label = dictGet(WINDOW_LABEL, w.name) ?? `${w.name} window`;
+    if (isExpired(w, now)) return `${label}: no active window`;
     const used = w.usedPct != null ? `${Math.round(w.usedPct)}% used` : "usage unknown";
     const rs = w.resetsAt ? resetShort(w.resetsAt) : null;
     const rl = rs ? (rs === "soon" ? "resets soon" : `resets in ${rs}`) : "";
@@ -173,6 +186,12 @@ function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
     return `${label} ${used}${rl ? `, ${rl}` : ""}${lk}`;
   });
   return { value, barPct, tone, tooltip: parts.join(" · ") || "windows unknown" };
+}
+
+/** The window that binds first: highest used percent among windows that report one. */
+export function bindingWindow<W extends { usedPct?: number | null }>(wins: W[]): W | null {
+  const metered = wins.filter(w => w.usedPct != null);
+  return metered.length ? metered.reduce((a, b) => ((b.usedPct ?? 0) > (a.usedPct ?? 0) ? b : a)) : null;
 }
 
 // A stale snapshot (ts older than 30 min) dims the strip AND earns a tooltip line; a gemini zombie

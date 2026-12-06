@@ -1,8 +1,8 @@
 // Fleet balance chip drills (#5555, v7 revision): every row kind → the one chip, all branches of
 // the pure helper. Pure inputs, pure assertions — no window. Reset short-forms are asserted
 // against Date.now()-relative timestamps so they cannot decay.
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { chipFrom, isStale, isZombie, promptCacheLine, sortRows, toneClass, untilLong, type BalanceRow } from "./balanceChips";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { chipFrom, isStale, isZombie, epochMs, promptCacheLine, sortRows, toneClass, untilLong, type BalanceRow } from "./balanceChips";
 
 // Rows are built from Date.now() and formatted a moment later: on a slow CI runner "2h" became
 // "1h 59m" and failed the v0.18.136 release. One frozen clock for the file.
@@ -147,7 +147,7 @@ describe("windows rows (Claude)", () => {
       windows: [win("5h", 10, Date.now() + 2 * 3600e3), win("7d", 24, Date.now() + 5 * 24 * 3600e3)],
     }))!;
     expect(c.value).toBe("10% used 2h · 24% used 5d");
-    expect(c.barPct).toBe(10);
+    expect(c.barPct).toBe(24); // #13919: the bar binds on the tightest window, not the first
     expect(c.icon).toBe("claude");
     expect(c.tooltip).toContain("5-hour window 10% used, resets in 2h");
     expect(c.tooltip).toContain("weekly 24% used, resets in 5d");
@@ -303,8 +303,52 @@ describe("untilLong — the Orca countdown", () => {
     expect(untilLong(now + 24 * 3600e3, now)).toBe("1d");
   });
   it("past or garbage is honest", () => {
-    expect(untilLong(now - 1000, now)).toBe("now");
+    expect(untilLong(now - 1000, now)).toBe(null); // #13919: a past reset is no countdown, never "now"
     expect(untilLong("not-a-time", now)).toBe(null);
     expect(untilLong(null, now)).toBe(null);
+  });
+});
+
+// #13919 drill on 2.1.61: the bar read "13% used now" while the CLI said 7d 13%, resets 4d. The
+// statusline cache carries resets_at in epoch SECONDS; these rows are shaped like the real ones.
+describe("Claude windows from real-shaped rows (#13919)", () => {
+  let now = 0;
+  beforeEach(() => { now = Date.now(); }); // read the frozen clock, not the collection-time one
+  const claude = (windows: NonNullable<BalanceRow["windows"]>): BalanceRow =>
+    row({ provider: "claude", label: "Claude", kind: "windows", windows });
+
+  it("reads an epoch-seconds reset as the real future reset", () => {
+    const sevenDaySecs = Math.floor((now + (4 * 24 + 12) * 3600e3) / 1000);
+    const c = chipFrom(claude([{ name: "7d", usedPct: 13, resetsAt: sevenDaySecs, locked: null }]))!;
+    expect(c.value).toBe("13% used 4d 12h");
+    expect(c.tooltip).toContain("weekly 13% used, resets in 5d");
+    expect(epochMs(sevenDaySecs)).toBe(sevenDaySecs * 1000);
+    expect(epochMs(String(sevenDaySecs))).toBe(sevenDaySecs * 1000);
+  });
+
+  it("drops a past 5-hour window and binds on the future 7-day one", () => {
+    const c = chipFrom(claude([
+      { name: "5h", usedPct: 40, resetsAt: Math.floor((now - 2 * 3600e3) / 1000), locked: null },
+      { name: "7d", usedPct: 13, resetsAt: "2026-12-01T23:59:59.669665+00:00", locked: null },
+      { name: "Fable", usedPct: 2, resetsAt: "2026-12-01T23:59:59.669848+00:00", locked: null, scoped: true },
+    ]))!;
+    expect(c.value).toBe("13% used 4d 11h · 2% used Fable");
+    expect(c.value).not.toMatch(/now/);
+    expect(c.barPct).toBe(13);
+    expect(c.tooltip).toContain("5-hour window: no active window");
+  });
+
+  it("says no active window when every window has reset", () => {
+    const c = chipFrom(claude([{ name: "5h", usedPct: 13, resetsAt: now - 60e3, locked: null }]))!;
+    expect(c.value).toBe("no active window");
+    expect(c.barPct).toBeNull();
+  });
+
+  it("binds the bar on the highest live window, not the first", () => {
+    const c = chipFrom(claude([
+      { name: "5h", usedPct: 8, resetsAt: now + 3600e3, locked: null },
+      { name: "7d", usedPct: 61, resetsAt: now + 3 * 86400e3, locked: null },
+    ]))!;
+    expect(c.barPct).toBe(61);
   });
 });

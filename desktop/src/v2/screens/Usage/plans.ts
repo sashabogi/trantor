@@ -1,5 +1,5 @@
 // One plan card per provider from the /balances rows: honest meter, reset and pace (#13991).
-import { chipFrom, isZombie, money, untilLong, epochMs, type BalanceRow } from "../../../features/fleet/balanceChips";
+import { bindingWindow, chipFrom, isExpired, isZombie, money, untilLong, epochMs, type BalanceRow } from "../../../features/fleet/balanceChips";
 import { dictGet } from "../../../shared/dict";
 
 export type PlanCard = {
@@ -49,9 +49,13 @@ function withPlan(row: BalanceRow): string {
 }
 
 function windowsCard(row: BalanceRow, now: number): Pick<PlanCard, "headline" | "pct" | "detail" | "forecast"> | null {
-  const metered = (row.windows ?? []).filter(w => w && w.usedPct != null);
-  if (!metered.length) return null;
-  const worst = metered.reduce((a, b) => ((b.usedPct ?? 0) > (a.usedPct ?? 0) ? b : a));
+  const reported = (row.windows ?? []).filter(w => w && w.usedPct != null);
+  if (!reported.length) return null;
+  // A window whose reset already passed has rolled over (#13919): it never headlines, and when
+  // every window has expired the card says there is no active window instead of a stale percent.
+  const metered = reported.filter(w => !isExpired(w, now));
+  const worst = bindingWindow(metered);
+  if (!worst) return { headline: "no active window", pct: null, detail: "every window has reset; it starts with the next request", forecast: null };
   const pct = Math.round(worst.usedPct ?? 0);
   const until = worst.scoped ? null : untilLong(worst.resetsAt, now);
   const others = metered.filter(w => w !== worst).map(w => `${dictGet(WINDOW_WORD, w.name) ?? w.name} ${Math.round(w.usedPct ?? 0)}%`);
@@ -64,10 +68,14 @@ function prepaidCard(row: BalanceRow): Pick<PlanCard, "headline" | "pct" | "deta
   if (row.unlimited) return { headline: "unlimited", pct: null, detail: "nothing to refill", forecast: null };
   if (row.remaining == null) return null;
   const cur = row.currency;
-  if (row.usage != null && row.limit) {
-    return { headline: `${money(row.usage, cur)} of ${money(row.limit, cur)}`, pct: Math.min(100, Math.round((row.usage / row.limit) * 100)), detail: "used against the cap set on the provider", forecast: null };
-  }
-  return { headline: money(row.remaining, cur), pct: null, detail: row.usage != null ? `prepaid balance · ${money(row.usage, cur)} used` : "prepaid balance", forecast: null };
+  // #13919: remaining credit is the headline, the same number the bottom bar and the CLI show.
+  // OpenRouter's usage is the account's lifetime spend and its limit is the key's cap, two
+  // unrelated figures, so "$74.1 of $20.0" was meaningless; both ride as labelled secondaries.
+  const extra = [
+    row.usage != null ? `${money(row.usage, cur)} used to date` : null,
+    row.limit ? `${money(row.limit, cur)} key limit` : null,
+  ].filter(Boolean);
+  return { headline: `${money(row.remaining, cur)} left`, pct: null, detail: ["prepaid balance", ...extra].join(" · "), forecast: null };
 }
 
 export function planCards(rows: BalanceRow[], snapshotTs: number, now: number): PlanCard[] {
