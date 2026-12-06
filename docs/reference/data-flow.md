@@ -1,0 +1,45 @@
+# Data flow
+
+This page follows the implementation at the revision named in [the index](index.md).
+
+## A seat turn: runner → hub → Postgres → app
+
+| Step | What happens | Source |
+| --- | --- | --- |
+| 1. Finish a turn | The runner creates a row containing timestamp, persona, agent, project, turn, trigger, card, actual model, duration, exit/effective exit, verdict, outcome and tokens. Usage and attempt evidence are attached when available. | [bin/crew-runner.mjs:1377](../../bin/crew-runner.mjs#L1377) |
+| 2. Append locally | `telemetry()` completes the row, appends it to `logs/<persona>-<project>.jsonl`, then schedules shipping. Boot also retries the existing tail. | [bin/crew-runner.mjs:207](../../bin/crew-runner.mjs#L207) |
+| 3. Identify and batch | A row ID is the first 32 hex characters of SHA-256 over persona, project, timestamp and turn separated by newlines. Rows carry schema version and machine; verdicts are capped at 600 characters. The shipper serializes work per seat, reads complete lines after a byte-offset cursor and sends batches of at most 100. | [lib/telemetry-ship.mjs:12](../../lib/telemetry-ship.mjs#L12), [lib/telemetry-ship.mjs:30](../../lib/telemetry-ship.mjs#L30), [lib/telemetry-ship.mjs:69](../../lib/telemetry-ship.mjs#L69), [lib/telemetry-ship.mjs:88](../../lib/telemetry-ship.mjs#L88) |
+| 4. Send signed HTTP | `signedPost` posts `{rows}` to `/telemetry/turns` as `<persona>:<project>`. Failed posts retain the cursor for retry; successful replies advance it. This provides at-least-once transport, with server deduplication. | [lib/telemetry-ship.mjs:140](../../lib/telemetry-ship.mjs#L140) |
+| 5. Validate at the hub | The route validates each candidate, counts dropped rows, rejects batches over 100 and checks that non-owner signers name their own seat. It awaits persistence before acknowledging stored/duplicates/dropped. Storage failure returns 500. | [hub/routes/insights.mjs:125](../../hub/routes/insights.mjs#L125) |
+| 6. Persist in Postgres | `appendTurns` calls the durable store. The `turns` table projects searchable fields and preserves the full row in JSONB. SQL inserts use `ON CONFLICT(org_id,id) DO NOTHING RETURNING id`; repeated delivery is counted as duplicates. | [hub/store.mjs:253](../../hub/store.mjs#L253), [lib/store-pg.mjs:8](../../lib/store-pg.mjs#L8), [lib/store-pg.mjs:368](../../lib/store-pg.mjs#L368) |
+| 7. Update read indexes | Newly stored rows update the hub's in-memory row map and daily totals. On startup, Postgres reloads rows after a 180-day cutoff. In JSON-store mode, the corresponding hub file is `turns.jsonl`, beside `bus.json`. | [hub/store.mjs:186](../../hub/store.mjs#L186), [hub/store.mjs:223](../../hub/store.mjs#L223), [hub/store.mjs:271](../../hub/store.mjs#L271) |
+| 8. Expose read projections | `GET /telemetry/turns` filters rows by project, agent and time, then applies read scopes and a limit capped at 1,000. `/learning` builds agent aggregates from `turnTelemetry.readTotals()`. | [hub/routes/insights.mjs:148](../../hub/routes/insights.mjs#L148), [hub/routes/insights.mjs:255](../../hub/routes/insights.mjs#L255) |
+| 9. Render in the app | `HubClient` sends requests through Tauri's signed Rust transport. It offers a raw `turns()` reader, but the Usage screen loads `/learning`, `/economics`, `/health`, tasks and peers. It derives daily charts and KPIs from the learning series and uses health's last-row timestamp for the empty state. | [desktop/src/shared/api/client.ts:234](../../desktop/src/shared/api/client.ts#L234), [desktop/src/shared/api/client.ts:324](../../desktop/src/shared/api/client.ts#L324), [useUsageData.ts:42](../../desktop/src/v2/screens/Usage/useUsageData.ts#L42), [Usage/index.tsx:70](../../desktop/src/v2/screens/Usage/index.tsx#L70) |
+
+Operational outcomes and verification are different measurements. Daily turn totals count `completed`, `asked` and `blocked` as non-failed outcomes. The attempt projection separately re-adjudicates verification; producer-embedded acceptance is not sufficient proof. Sources: [hub/store.mjs:192](../../hub/store.mjs#L192), [hub/routes/insights.mjs:102](../../hub/routes/insights.mjs#L102).
+
+For missing history, inspect the local seat log and `.shipped-<persona>-<project>` cursor, then the hub's telemetry health and read scopes. `trantor telemetry ship [--all]` deliberately resends from the beginning and prints stored/duplicate/dropped totals, so it is a replay operation rather than a read-only diagnostic. Sources: [lib/telemetry-ship.mjs:38](../../lib/telemetry-ship.mjs#L38), [bin/cli.mjs:165](../../bin/cli.mjs#L165), [hub/routes/messages.mjs:137](../../hub/routes/messages.mjs#L137).
+
+## Balances and quota windows
+
+`trantor balances` gathers configured provider balances plus detected CLI account usage, creates a machine-labelled snapshot and publishes it. Publication tries the resolved project hub and `http://127.0.0.1:4477`; `--require-push` requires acceptance by the project hub. Sources: [bin/balances.mjs:9](../../bin/balances.mjs#L9), [bin/balances.mjs:35](../../bin/balances.mjs#L35), [lib/balance-publish.mjs:3](../../lib/balance-publish.mjs#L3).
+
+`POST /balances` accepts newer snapshots into a latest view and a per-machine map. `GET /balances?machine=…` selects the machine snapshot when available, otherwise the latest; it applies profile filtering and low-balance thresholds. Claude statusline updates can patch usage windows between collector runs through `/usage/claude`. Sources: [hub/routes/admin.mjs:374](../../hub/routes/admin.mjs#L374), [hub/routes/admin.mjs:395](../../hub/routes/admin.mjs#L395), [hub/routes/admin.mjs:436](../../hub/routes/admin.mjs#L436).
+
+The desktop reads machine-specific balances, falls back to its local hub if a remote read fails, refreshes every five minutes and on focus, and invokes `balances_refresh` when the snapshot is over ten minutes old. Refresh errors remain visible separately from the cached report. Source: [desktop/src/v2/shell/useBalances.ts:8](../../desktop/src/v2/shell/useBalances.ts#L8).
+
+## Presence, messages and live updates
+
+Runner registration records session, project, model, agent and machine. The hub stores phase and account-binding evidence on the peer row. Long polling `/poll` both receives messages and refreshes presence; a waiting request touches the peer every 30 seconds by default. Sources: [bin/crew-runner.mjs:506](../../bin/crew-runner.mjs#L506), [hub/routes/admin.mjs:53](../../hub/routes/admin.mjs#L53), [hub/routes/messages.mjs:76](../../hub/routes/messages.mjs#L76).
+
+The hub's default online window is five minutes. Peer listing retention defaults to six hours and is floored at the online window; forgetting defaults to 30 days. Do not substitute the stale “90 s” comment in the poll module for these executable defaults. Source: [hub.mjs:49](../../hub.mjs#L49).
+
+`POST /send` delegates to the hub message service. `/inbox` reads a session's deliverable, readable messages after a cursor; `peek=1` does not claim delivery. `/poll` waits for messages and marks delivery when returning them. `/stream?events=1` adds named event frames to server-sent bus messages, filtered by the signer's permissions. Sources: [hub/routes/messages.mjs:11](../../hub/routes/messages.mjs#L11), [hub/routes/messages.mjs:61](../../hub/routes/messages.mjs#L61), [hub/routes/messages.mjs:107](../../hub/routes/messages.mjs#L107). The desktop receives the signed stream through Rust; the phone catches up through `/events?since=` after reconnecting. Sources: [desktop/src/shared/api/client.ts:474](../../desktop/src/shared/api/client.ts#L474), [EventStream.swift:46](../../ios/Packages/HubClient/Sources/HubClient/EventStream.swift#L46).
+
+## Evidence bridge and dispatcher shadow
+
+When the Postgres dispatcher integration tables exist, hub startup constructs evidence sources from machine balance snapshots, machine health, seat presence/last turns and model discovery. A configured bridge grant can come from `RELAY_DISPATCHER_BRIDGE_GRANT` or client configuration. Source: [hub/store.mjs:440](../../hub/store.mjs#L440).
+
+The evidence bridge converts those observations into account, machine, seat and model envelopes, excludes expired evidence and submits batches under the grant. The service checks grant kinds, sources, expiry/revocation and the approving owner's authority. Sources: [lib/dispatcher/evidence-bridge.mjs:311](../../lib/dispatcher/evidence-bridge.mjs#L311), [lib/dispatcher/evidence-bridge.mjs:339](../../lib/dispatcher/evidence-bridge.mjs#L339), [lib/dispatcher/operations.mjs:52](../../lib/dispatcher/operations.mjs#L52).
+
+Shadow scheduling selects projects whose runtime policy says `shadow`, requires a valid project grant, and records comparisons. Admission is a separate mode with rollout evidence checks. The repository's empty default project-mode map is not a deployment-status report. Sources: [lib/dispatcher/rollout.mjs:193](../../lib/dispatcher/rollout.mjs#L193), [lib/dispatcher/rollout.mjs:125](../../lib/dispatcher/rollout.mjs#L125), [configs/dispatcher-policy.json:8](../../configs/dispatcher-policy.json#L8).
