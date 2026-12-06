@@ -80,6 +80,16 @@ export function isHostSession(session: string, machineId?: string): boolean {
   return machineId ? head === machineId : head.toLowerCase().startsWith("macbook");
 }
 
+/** #13917: what a person reads for where a session runs. This machine's own label, or a host
+ *  session with no label, is "this Mac"; another machine reads as its label; unknown stays undefined. */
+export const THIS_MAC = "this Mac";
+export function placeOf(machine: string | undefined, session: string, own?: string): string | undefined {
+  const label = machine?.trim();
+  const mine = own?.toLowerCase();
+  if (mine && (label ? label.toLowerCase() === mine : session.split(":")[0].toLowerCase() === mine)) return THIS_MAC;
+  return label || undefined;
+}
+
 /** Legacy display names are recognized only until the machine identity arrives. */
 export function isHostIdentity(name: string, machineId?: string): boolean {
   return machineId ? isHostSession(name, machineId) : /^(macbook|imac|mac[-.]|.*\.local$)|@/i.test(name.split(":")[0]);

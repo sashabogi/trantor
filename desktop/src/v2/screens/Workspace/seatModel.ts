@@ -4,7 +4,7 @@ import type { FileHold, Peer } from "../../../shared/api/client";
 import { hubActivity } from "../../../features/workspace/seatActivity";
 import { isAgentPeer, type PaneTarget } from "../../../features/workspace/paneTargets";
 import { ago } from "../../../shared/time";
-import { isHostSession, type Presence } from "../../ui/identity";
+import { isHostSession, placeOf, THIS_MAC, type Presence } from "../../ui/identity";
 
 /** One row of `subagents_list`, as the native side serialises it. */
 export type SubagentInfo = {
@@ -26,7 +26,10 @@ export type SeatView = {
   words: string;
   /** Only set where the hub really has a timestamp: when an offline seat was last seen. */
   lastSeen?: number;
+  /** Set only for a seat on another machine; a remote seat's files are not readable from here. */
   machine?: string;
+  /** #13917: where the seat runs as a person reads it: "this Mac" or the other machine's label. */
+  place?: string;
   isOrchestrator: boolean;
   isHelper?: boolean;
   /** #14265: a Claude sub-agent of the orchestrator: read-only conversation, no terminal, no message box. */
@@ -80,7 +83,9 @@ export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: Her
     const benched = presence === "ready" ? benchedWords(t.status) : null;
     return {
       key: t.key, label: t.label, agent: t.agent, brand: t.brand, session: t.session, presence,
-      words: benched ?? WORDS[presence], lastSeen: t.lastSeen, machine: remoteMachine(t.machine, ownMachine), isOrchestrator: t.isOrchestrator, target: t,
+      words: benched ?? WORDS[presence], lastSeen: t.lastSeen, machine: remoteMachine(t.machine, ownMachine),
+      // The orchestrator is this Mac's own herdr pane, so it runs here whatever its peer row carries.
+      place: t.isOrchestrator ? THIS_MAC : placeOf(t.machine, t.session, ownMachine), isOrchestrator: t.isOrchestrator, target: t,
     };
   });
   // #14264: helpers stay after crew and use pane IDs so labels can repeat without attaching the wrong terminal.
@@ -96,6 +101,10 @@ export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: Her
     return { ...target, target, agentInfo: a, presence: running ? "working" as const : "ready" as const, words: running ? "running" : "finished" };
   })];
 }
+
+/** #13917: seat tabs name their machine only when the crew spans more than this Mac; one machine, no badge. */
+export const showsPlaces = (seats: SeatView[]): boolean =>
+  seats.some(s => !s.isHelper && !s.agentInfo && s.place !== undefined && s.place !== THIS_MAC);
 
 /** #14265: a finished sub-agent tab folds into the "+N finished" menu this long after its last row. */
 const FINISHED_COLLAPSE_MS = 10 * 60 * 1000;
