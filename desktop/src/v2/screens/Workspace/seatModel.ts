@@ -9,8 +9,25 @@ import { isHostSession, placeOf, THIS_MAC, type Presence } from "../../ui/identi
 /** One row of `subagents_list`, as the native side serialises it. */
 export type SubagentInfo = {
   id: string; description: string; subagentType: string | null; startedMs: number | null;
-  lastActivityMs: number; rows: number; state: "running" | "done";
+  lastActivityMs: number; rows: number; state: "running" | "done" | "failed";
 };
+
+/** "45s", "12m", "1h 5m": how long a sub-agent has run, or ran. */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** #14265: a sub-agent's status with its elapsed time: "running 3m", "finished in 4m", "failed after 2m". */
+export function agentStatusLine(a: SubagentInfo, now: number): string {
+  if (a.startedMs === null) return a.state === "running" ? "running" : a.state === "failed" ? "failed" : "finished";
+  if (a.state === "running") return `running ${duration(now - a.startedMs)}`;
+  const took = duration(a.lastActivityMs - a.startedMs);
+  return a.state === "failed" ? `failed after ${took}` : `finished in ${took}`;
+}
 
 export type SeatView = {
   key: string;
@@ -98,7 +115,7 @@ export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: Her
     const key = `agent:${a.id}`;
     const running = a.state === "running";
     const target: PaneTarget = { key, label: a.description, agent: key, brand: "agent", session: key, online: true, status: running ? "working" : "idle", isOrchestrator: false };
-    return { ...target, target, agentInfo: a, presence: running ? "working" as const : "ready" as const, words: running ? "running" : "finished" };
+    return { ...target, target, agentInfo: a, presence: running ? "working" as const : "ready" as const, words: running ? "running" : a.state === "failed" ? "failed" : "finished" };
   })];
 }
 
@@ -109,7 +126,7 @@ export const showsPlaces = (seats: SeatView[]): boolean =>
 /** #14265: a finished sub-agent tab folds into the "+N finished" menu this long after its last row. */
 const FINISHED_COLLAPSE_MS = 10 * 60 * 1000;
 
-const isFinishedAgent = (s: SeatView): boolean => s.agentInfo?.state === "done";
+const isFinishedAgent = (s: SeatView): boolean => s.agentInfo !== undefined && s.agentInfo.state !== "running";
 
 /** Finished long enough to fold away; the selected one stays a tab so opening it from the menu shows it. */
 export const isCollapsedAgent = (s: SeatView, now: number, selectedKey?: string): boolean =>

@@ -13,7 +13,7 @@ import type { SeatPreview } from "./previewStore";
 import { ActionMenu } from "./ActionMenu";
 import { PopMenu } from "./PopMenu";
 import { SeatHoverCard } from "./SeatHoverCard";
-import { isCollapsedAgent, liveSeats, offlineNote, offlineSeats, showsPlaces, type Layout, type SeatView } from "./seatModel";
+import { agentStatusLine, isCollapsedAgent, liveSeats, offlineNote, offlineSeats, showsPlaces, type Layout, type SeatView } from "./seatModel";
 import type { Crew } from "./useCrew";
 import { cardOf, type MayDo } from "./useWorkspaceData";
 
@@ -29,7 +29,7 @@ const CROWDED_TABS = 6;
 const TICK_MS = 30_000;
 const TAB_LABEL_CHARS = 28;
 
-/** #14265: a clock for the 10 minute fold of finished sub-agents; it ticks only while some agent has finished. */
+/** #14265: a clock for sub-agent elapsed times and the 10 minute fold of finished ones; it ticks only while there are sub-agents. */
 function useNow(active: boolean): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -62,8 +62,8 @@ function usePreview(): StatePreview {
   return { step, start: () => setStep(0), stop: () => setStep(null) };
 }
 
-/** A sub-agent has no presence of its own: running reads as working, finished as ready. */
-const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : "ready");
+/** A sub-agent has no presence of its own: running reads as working, finished as ready, failed as idle. */
+const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : s.agentInfo?.state === "failed" ? "idle" : "ready");
 
 export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, previews = [], compact = false }: {
   previews?: SeatPreview[];
@@ -76,7 +76,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   needs: Record<string, string>;
 }) {
   const offline = offlineSeats(seats);
-  const now = useNow(seats.some(s => s.agentInfo?.state === "done"));
+  const now = useNow(seats.some(s => s.agentInfo));
   const folded = liveSeats(seats).filter(s => isCollapsedAgent(s, now, selectedKey));
   const shown = liveSeats(seats).filter(s => !folded.includes(s));
   const preview = usePreview();
@@ -90,18 +90,18 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     const state = preview.step === null ? live : previewState(preview.step, i);
     const vendor = s.agentInfo ? "claude" : s.brand;
     const kind = s.agentInfo ? "sub-agent" : s.isHelper ? "helper" : null;
-    const line = s.isHelper ? s.words : s.agentInfo ? (live === "working" ? "running" : "finished") : activityLine(s, { needs: needs[s.key] });
+    const line = s.isHelper ? s.words : s.agentInfo ? agentStatusLine(s.agentInfo, now) : activityLine(s, { needs: needs[s.key] });
     const hover = s.agentInfo ? undefined : <SeatHoverCard project={project} seat={s} card={cardOf(cards, s)} mayDo={mayDo} />;
     const place = places && !kind ? s.place : undefined;
     const offers = previews.filter(p => p.seat === s.agent && p.running && p.offered);
     return {
-      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact && !s.isHelper,
+      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact && !s.isHelper && !s.agentInfo,
       ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}${place ? ` on ${place}` : ""}, ${line}`,
       badge: place,
       topColor: seatBrandColor(vendor) ?? undefined,
       close: s.isHelper && !crew.busy,
       closeLabel: s.isHelper ? `${s.words === "finished" ? "Dismiss" : "Stop"} ${s.label}` : undefined,
-      line2: s.isHelper ? `helper · ${s.words}` : undefined,
+      line2: s.isHelper ? `helper · ${s.words}` : s.agentInfo ? `sub-agent · ${line}` : undefined,
       leading: compact
         ? <SeatAstronaut vendor={vendor} name={s.label} state={state} size={18} surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />
         : <SeatAstronaut vendor={vendor} name={s.label} state={state} size={64} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />,
@@ -117,7 +117,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
       actions={<>
         {folded.length > 0 && (
           <PopMenu heading="Finished agents" empty="No finished agents"
-            items={folded.map(s => ({ id: s.key, label: s.label, sub: s.agentInfo ? `finished ${ago(s.agentInfo.lastActivityMs)}` : undefined, onPick: () => onSelect(s.key) }))}
+            items={folded.map(s => ({ id: s.key, label: s.label, sub: s.agentInfo ? `${s.agentInfo.state === "failed" ? "failed" : "finished"} ${ago(s.agentInfo.lastActivityMs)}` : undefined, onPick: () => onSelect(s.key) }))}
             trigger={(p, open) => (
               <button type="button" {...p} title={folded.map(s => s.label).join("\n")} className={quiet} data-open={open || undefined}>+{folded.length} finished</button>
             )} />

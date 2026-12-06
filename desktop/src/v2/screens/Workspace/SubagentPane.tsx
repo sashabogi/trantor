@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isPinned } from "../../../features/chat/scrollPin";
 import { applyBackfill, emptyChat, type Backfill, type ChatState, type Turn } from "../../../features/chat/streaming";
 import { Transcript } from "../../chat/Transcript";
-import type { SeatView } from "./seatModel";
+import { agentStatusLine, type SeatView } from "./seatModel";
 
 const RUNNING_POLL_MS = 2_000;
 const IDLE_POLL_MS = 15_000;
@@ -58,11 +58,12 @@ export function SubagentPane({ project, seat }: { project: string; seat: SeatVie
   }, [chat.turns]);
   if (!info) return null;
   const summary = running ? "" : finalLine(chat.turns);
+  const status = agentStatusLine(info, Date.now());
   return (
     <div data-testid="subagent-pane" data-agent-id={id} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {!running && (
         <div role="status" data-testid="agent-summary" className="shrink-0 truncate border-b border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-4 py-2 text-v2-body text-[var(--v2-text-2)]" title={summary}>
-          <span className="font-semibold text-[var(--v2-text)]">Finished</span>{summary ? `: ${summary}` : ""}
+          <span className="font-semibold" style={{ color: info.state === "failed" ? "var(--v2-bad)" : "var(--v2-text)" }}>{status.charAt(0).toUpperCase() + status.slice(1)}</span>{summary ? `: ${summary}` : ""}
         </div>
       )}
       <div ref={scroller} role="log" aria-label={`${seat.label} conversation`} className="min-h-0 flex-1 overflow-y-auto"
