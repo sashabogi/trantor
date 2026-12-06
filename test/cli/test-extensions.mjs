@@ -5,6 +5,7 @@ import { join, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { readExtensions, formatExtensions } from "../../lib/extensions.mjs";
+import { parseAction, runAction } from "../../lib/extensions/actions.mjs";
 import { checkHealth } from "../../lib/extensions/health.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -429,7 +430,7 @@ test("plugin actions delegate argv and print the re-read row; install requires a
   const install = cli(f, ["plugin", "install", "new@official", "--json"]);
   assert.equal(install.status, 0, install.stderr);
   assert.equal(JSON.parse(install.stdout).name, "new");
-  assert.deepEqual(calls().at(-1).args, ["plugin", "install", "new@official", "--scope", "user"]);
+  assert.deepEqual(calls().at(-1).args, ["plugin", "install", "new@official", "--scope", "user", "--json"]);
   assert.equal(cli(f, ["plugin", "install", "new@unknown", "--json"]).status, 1);
   assert.equal(calls().length, 3);
 });
@@ -493,4 +494,29 @@ test("native failure, missing binary and a successful no-op are reported as fail
   assert.ok(!failed.stderr.includes(SECRET));
   executable(join(f.bin, "claude"), "process.exit(0);");
   assert.match(cli(f, args).stderr, /does not yet show/);
+});
+
+
+test("command-source install asks the operator to review the native prompt, without accepting it", t => {
+  const f = fixture(t);
+  executable(join(f.bin, "claude"), `console.log(JSON.stringify({ shownCommand: { sha256: 'abc', command: '${SECRET}' } })); process.exit(1);`);
+  const result = cli(f, ["plugin", "install", "new@official", "--json"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /requires confirmation/);
+  assert.match(result.stderr, /claude plugin install new@official/);
+  assert.ok(!result.stderr.includes(SECRET));
+  assert.equal(result.stdout, "");
+});
+
+
+test("action timeout has a bounded kill and never claims a row was updated", t => {
+  const f = fixture(t);
+  const action = parseAction(["plugin", "enable", "disabled@official"]);
+  assert.throws(() => runAction(action, { home: f.home, project: f.project, cliPaths: { claude: "/stub/claude" },
+    run: (_command, _args, options) => {
+      assert.equal(options.timeout, 120_000);
+      assert.equal(options.killSignal, "SIGKILL");
+      return { status: null, signal: "SIGKILL", error: { code: "ETIMEDOUT" } };
+    },
+  }), /timed out/);
 });
