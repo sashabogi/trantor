@@ -66,11 +66,11 @@ On the right you'll see each machine the hub hears from with its CPU and memory,
 
 When a newer app release exists, a banner reads "Trantor v… is available. You have v…" with three buttons:
 
-- **What's new** opens that release's notes (shown when notes were published).
+- **What's new** opens the new release's notes before you install, in the same sheet the app uses after an update. It shows only when the release published notes.
 - **Update now** downloads and installs the release, then relaunches the app.
 - **Later** hides the banner for that version until the app restarts.
 
-After an update, a **What's new in Trantor …** sheet opens once by itself. From 2.1.62 you can open it again from **Settings > About**.
+After an update, a **What's new in Trantor …** sheet opens once by itself. It lists the notes of every app release since the last one whose notes you closed, with a heading per version when there is more than one. Closing it marks those notes read, so it doesn't come back for them, and a release with no notes never opens it. From 2.1.62 you can open the current release's notes again from **Settings > About > What's new**.
 
 ## Keyboard shortcuts
 
