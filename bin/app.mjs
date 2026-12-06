@@ -4,7 +4,8 @@
 // a GitHub Release asset, so `npm i -g trantor && trantor app install` is the whole story.
 
 // Release side (maintainer): build the DMG (cd desktop && npm run tauri build), then
-//   gh release create app-v<ver> desktop/src-tauri/target/release/bundle/dmg/Trantor_<ver>_aarch64.dmg
+//   gh release create app-v<ver> desktop/src-tauri/target/release/bundle/dmg/Trantor_<ver>_aarch64.dmg \
+//     --notes "$(node bin/changelog-section.mjs app-v<ver>)"   (write the CHANGELOG.md section first)
 // Any release whose assets include a Trantor_*.dmg is an app release; the newest one wins.
 import { execFileSync, spawn } from "node:child_process";
 import { createWriteStream, existsSync, rmSync } from "node:fs";
