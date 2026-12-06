@@ -1,7 +1,6 @@
 // #14264: fake herdr proves project isolation and lifecycle without touching a live terminal.
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,7 +9,9 @@ import { runHelper } from "../../bin/helper-runner.mjs";
 import { helperCommand } from "../../bin/helper.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "trantor-helper-"));
+const output = join(root, ".agent-bus-out");
+mkdirSync(output, { recursive: true });
+const dir = mkdtempSync(join(output, "trantor-helper-"));
 const fakebin = join(dir, "bin");
 mkdirSync(fakebin);
 const log = join(dir, "calls.jsonl");
