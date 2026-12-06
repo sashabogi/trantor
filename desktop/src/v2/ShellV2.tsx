@@ -19,6 +19,7 @@ import { ShortcutLayer } from "./shell/ShortcutLayer";
 import { keepInputsPlain } from "./shell/plainInputs";
 import { AgentCliBanner } from "./shell/AgentCliBanner";
 import { AppUpdateBanner, updatePending } from "./shell/AppUpdateBanner";
+import { WhatsNewOnUpdate } from "./shell/WhatsNew";
 import { Rail } from "./shell/Rail";
 import { useDecisionsFor } from "./shell/decisionsAdapter";
 import { BottomBar } from "./shell/BottomBar";
@@ -201,6 +202,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
         updateVersion={updatePending(data.update) ? data.update.latest : null} />
       <AppUpdateBanner update={data.update} />
+      <WhatsNewOnUpdate />
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">

@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { appUpdateInstall, type AppUpdate } from "../../shared/api/client";
 import { Button } from "../ui/Button";
+import { WhatsNewSheet } from "./WhatsNew";
 
 const LATER_KEY = "tr.appUpdate.later";
 
@@ -42,6 +43,7 @@ export function AppUpdateBanner({ update }: { update: AppUpdate | null }) {
   const [later, setLater] = useState<string | null>(laterVersion);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
+  const [notesOpen, setNotesOpen] = useState(false); // #14809: the release's GitHub notes, before installing
   if (!updatePending(update) || later === update.latest) return null;
   const install = () => {
     setInstalling(true);
@@ -54,6 +56,7 @@ export function AppUpdateBanner({ update }: { update: AppUpdate | null }) {
   };
   const dismiss = () => { rememberLater(update.latest); setLater(update.latest); };
   return (
+    <>
     <div role="status" data-app-update-banner={update.latest}
       className="flex shrink-0 items-center gap-3 border-b border-[var(--v2-accent-edge)] bg-[var(--v2-accent-soft)] px-4 py-2">
       <p className="m-0 min-w-0 flex-1 text-v2-base text-[var(--v2-text)]">
@@ -62,10 +65,13 @@ export function AppUpdateBanner({ update }: { update: AppUpdate | null }) {
           : `Trantor v${update.latest} is available. You have v${update.current}.`}
         {error && <span role="alert" className="text-[var(--v2-bad)]"> The update did not install: {error}</span>}
       </p>
+      {update.notes?.trim() && <Button variant="quiet" onClick={() => setNotesOpen(true)}>What's new</Button>}
       <Button variant="primary" onClick={install} disabledReason={installing ? "Installing" : null} aria-busy={installing || undefined}>
         {installing ? "Installing…" : "Update now"}
       </Button>
       <Button variant="ghost" onClick={dismiss} disabledReason={installing ? "Installing" : null}>Later</Button>
     </div>
+    {notesOpen && <WhatsNewSheet title={`What's new in Trantor ${update.latest}`} md={update.notes ?? ""} onClose={() => setNotesOpen(false)} />}
+    </>
   );
 }

@@ -734,6 +734,8 @@ export async function localSessions(): Promise<LocalSession[]> {
 export type AppUpdate = {
   current: string; latest: string; tag: string;
   assetName: string; url: string; size: number; updateAvailable: boolean;
+  /** The release's GitHub body (its CHANGELOG.md section); "" or absent when none was published. */
+  notes?: string;
 };
 
 /** Is a newer app release out? Runs in Rust (GitHub API — the webview's CSP can't go there).

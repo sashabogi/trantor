@@ -29,6 +29,7 @@
     "kimi.plugin.json",
     ".claude-plugin/",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "engine/",
     "docs/BUILD-DOCTRINE.md",
