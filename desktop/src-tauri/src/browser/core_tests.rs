@@ -1370,6 +1370,24 @@ fn only_http_pages_are_saved_and_restored() {
     assert_eq!(st.url, "https://crebral.health/");
 }
 
+/// #14598: wry asks the navigation hook about every frame, so an embedded frame (a reCAPTCHA
+/// anchor, an about:srcdoc canvas) reached the core as `Navigated` and replaced the page's own
+/// address. #14555 then refused to save the srcdoc page, the list went empty and pages.json lost
+/// the project: "nothing open" after a relaunch. The page's address comes from the main frame only.
+#[test]
+fn an_embedded_frames_navigation_never_replaces_the_page_address() {
+    let dir = tmp("frames");
+    let a = rig_on(&dir);
+    a.core.create_page("p", Some("https://www.cnbc.com/"), false, true).expect("page");
+    a.core.apply_page_event("p", "pg1", BackendEvent::Navigated("https://www.google.com/recaptcha/enterprise/anchor?k=x".into()));
+    a.core.apply_page_event("p", "pg1", BackendEvent::Navigated("about:srcdoc".into()));
+    assert_eq!(a.core.state("p").url, "https://www.cnbc.com/");
+    assert_eq!(saved(&dir, "p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["https://www.cnbc.com/"]);
+    drop(a);
+    let b = rig_on(&dir);
+    assert_eq!(b.core.state("p").url, "https://www.cnbc.com/", "the page comes back after a relaunch");
+}
+
 /// #14561: with a device preset on, a popped-out page is zoomed so the preset's width fits the
 /// window (the operator saw a 1920 layout cut off in an 1100-wide pop-out), follows each resize,
 /// and goes back to the pane's letterbox when put back.

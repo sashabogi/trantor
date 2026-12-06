@@ -149,6 +149,7 @@ pub type BrowserResult<T> = Result<T, BrowserError>;
 /// What the webview layer reports back to the core.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackendEvent {
+    /// A navigation in ANY frame (wry asks the hook about embedded frames too): not the page's url.
     Navigated(String),
     LoadStarted(String),
     LoadFinished(String),

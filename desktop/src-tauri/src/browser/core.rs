@@ -541,15 +541,9 @@ impl BrowserCore {
         }
         let (project_s, page_s) = (project.to_string(), page.to_string());
         match ev {
-            BackendEvent::Navigated(url) => {
-                if real_url(&url) {
-                    self.update(project, |p| {
-                        if let Some(r) = p.page_mut(page) {
-                            r.st.url = url;
-                        }
-                    });
-                }
-            }
+            // #14598: any frame's navigation, an embedded one included, so never the page's
+            // address: that comes from the main frame's load events and the poller's WKWebView.URL.
+            BackendEvent::Navigated(_) => {}
             BackendEvent::LoadStarted(url) => {
                 self.update(project, |p| {
                     if let Some(r) = p.page_mut(page) {
