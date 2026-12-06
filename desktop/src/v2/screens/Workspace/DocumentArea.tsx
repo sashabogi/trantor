@@ -89,7 +89,7 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
   const cards = useTasks(p.client, p.project);
   if (tab.kind === "file") return <FileBody tab={tab} bench={bench} p={p} />;
   if (tab.kind === "remote") {
-    return <RemoteSeatCode key={tab.id} project={p.project} seat={tab.scope ?? ""} machine={tab.machine ?? ""}
+    return <RemoteSeatCode key={tab.id} project={p.project} seat={tab.scope ?? ""} machine={tab.machine ?? ""} path={tab.path ?? null}
       onCheckout={() => { bench.docs.close(tab.id); bench.openHistory(null); }} onAddToChat={p.onAddToChat} />;
   }
   if (tab.kind === "browser") {

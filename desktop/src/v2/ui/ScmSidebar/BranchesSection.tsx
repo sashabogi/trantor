@@ -24,6 +24,8 @@ export type BranchesSectionProps = {
   scope: string | null;
   seats: SeatInfo[];
   onPickScope: (seat: string | null) => void;
+  /** #13938: a remote seat's changed-file row opens its diff vs base, read over ssh */
+  onOpenRemoteFile?: (seat: string, machine: string, path: string) => void;
   client?: WorktreeStatusClient;
   /** #14730 Step 4: Developer mode lands a seat from its row; absent, no Land button shows */
   land?: { client: LandClient; onLanded: () => void };
@@ -38,20 +40,25 @@ function FileCounts({ file }: { file: WorktreeFile }) {
   </span>;
 }
 
-function RemoteFiles({ id, status }: { id: string; status: WorktreeStatus }) {
+function RemoteFiles({ id, status, onOpen }: { id: string; status: WorktreeStatus; onOpen?: (path: string) => void }) {
   return <div id={id} data-remote-files={status.seat} aria-label={`Changed files for ${status.seat}, read only`} className="flex flex-col pb-1">
     <div className="px-5 py-0.5 text-v2-small text-[var(--v2-faint)]">{status.machine} · read only</div>
     {status.files.map(file => <ListRow key={file.path} indent={20} shell={{ title: `${file.path} · ${file.status}` }}
       name={<span className="v2-mono">{file.path}</span>} trailing={<FileCounts file={file} />}
-      end={<span className="v2-mono w-5 whitespace-pre text-center text-v2-small text-[var(--v2-muted)]">{file.status}</span>} />)}
+      end={<span className="v2-mono w-5 whitespace-pre text-center text-v2-small text-[var(--v2-muted)]">{file.status}</span>}
+      main={onOpen ? { "data-remote-file": file.path,
+        onClick: () => onOpen(file.path),
+        title: `Show ${file.path}'s diff vs base, read from ${status.machine} over SSH` } : undefined} />)}
     {status.files.length === 0 && <div className="px-5 py-1 text-v2-body text-[var(--v2-muted)]">No changed files.</div>}
     {status.fileCount > status.files.length && <div className="px-5 py-0.5 text-v2-small text-[var(--v2-faint)]">Showing {status.files.length} of {fileCount(status.fileCount)}</div>}
   </div>;
 }
 
-function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemote, onLand, landing }: {
+function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemote, onOpenRemoteFile, onLand, landing }: {
   seat: SeatInfo; status?: WorktreeStatus; scope: string | null; open: boolean; filesId: string;
   onPickScope: (seat: string) => void; onToggleRemote: () => void;
+  /** #13938: a remote file row click opens that file's diff read-only over ssh */
+  onOpenRemoteFile?: (seat: string, machine: string, path: string) => void;
   /** present only in Developer mode, for a local seat with work to land */
   onLand?: () => void; landing: boolean;
 }) {
@@ -73,7 +80,7 @@ function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemo
       end={onLand && <button type="button" data-land={seat.seat} disabled={landing} onClick={onLand}
         title={`Merge ${seat.branch ?? `seat/${seat.seat}`} into the checkout, if the project's git policy allows it`}
         className="mr-1.5 rounded-sm border-0 bg-[var(--v2-accent-soft)] px-1.5 text-v2-micro text-[var(--v2-accent)] disabled:opacity-45">{landing ? "Landing…" : "Land"}</button>} />
-    {remote && open && status && <RemoteFiles id={filesId} status={status} />}
+    {remote && open && status && <RemoteFiles id={filesId} status={status} onOpen={onOpenRemoteFile ? path => onOpenRemoteFile(status.seat, status.machine, path) : undefined} />}
   </>;
 }
 
@@ -109,6 +116,7 @@ export function BranchesSection(p: BranchesSectionProps) {
       {p.seats.map(s => <Fragment key={s.seat}>
         <SeatRow seat={s} status={worktreeStatusFor(statuses, s)} scope={p.scope} open={openRemote === s.seat}
           filesId={`${filesId}-${s.seat}`} onPickScope={p.onPickScope} landing={landing === s.seat}
+          onOpenRemoteFile={p.onOpenRemoteFile}
           onLand={land && main && s.hasWorktree && s.ahead !== 0 ? () => startLand(s) : undefined}
           onToggleRemote={() => setOpenRemote(open => open === s.seat ? null : s.seat)} />
       </Fragment>)}

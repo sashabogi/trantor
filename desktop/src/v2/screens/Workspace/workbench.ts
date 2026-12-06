@@ -48,8 +48,9 @@ export function useWorkbench(project: string, host: WorkbenchHost = {}) {
     open({ id: `history:${scope ?? ""}`, kind: "history", label: scope ? `History · ${scope}` : "History", scope, sha, path: file });
     onOpened?.();
   }, [open, onOpened]);
-  const openRemote = useCallback((seat: string, machine: string) => {
-    open({ id: `remote:${machine}:${seat}`, kind: "remote", label: `${seat} on ${machine}`, scope: seat, machine });
+  /** #13938: `path` is the remote file whose diff the click asked for; the tab keeps it as the focused row. */
+  const openRemote = useCallback((seat: string, machine: string, path?: string) => {
+    open({ id: `remote:${machine}:${seat}`, kind: "remote", label: `${seat} on ${machine}`, scope: seat, machine, path });
     onOpened?.();
   }, [open, onOpened]);
   /** The browser as a document; `focus` false only marks it, so arriving agent activity never steals the editor. */

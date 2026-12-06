@@ -20,6 +20,8 @@ type RowMainProps = Omit<ComponentPropsWithoutRef<"button">, "className" | "chil
   "data-scope-row"?: string;
   "data-agent-row"?: string;
   "data-agent-file"?: string;
+  /** #13938: a remote seat's changed file, whose diff opens read-only over ssh */
+  "data-remote-file"?: string;
   "data-sha"?: string;
   "data-new"?: true;
   /** #14697: the landed file whose diff this row opens */

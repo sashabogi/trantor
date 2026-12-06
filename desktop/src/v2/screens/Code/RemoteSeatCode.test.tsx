@@ -191,4 +191,32 @@ describe("remote seat review document", () => {
     await click("Open project checkout");
     expect(checkout).toHaveBeenCalledOnce();
   });
+
+  // #13938: a sidebar row click names the file; the view opens on its diff, not the first row's.
+  it("focuses the file the opening click named", async () => {
+    await act(async () => root.render(<RemoteSeatCode project="trantor" seat="codex-8" machine="netcup" path="new.txt" onCheckout={checkout} onAddToChat={added} />));
+    await flush();
+    expect(commands).toContainEqual({ command: "remote_file_patch", args: argsFor("new.txt") });
+    expect(commands.some(c => c.command === "remote_file_patch" && c.args.path === "src/a.ts")).toBe(false);
+    expect(host.querySelector('button[title="new.txt"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("moves the selection when the document's named file changes, and drops it when it goes away", async () => {
+    await act(async () => root.render(<RemoteSeatCode project="trantor" seat="codex-8" machine="netcup" path="src/a.ts" onCheckout={checkout} onAddToChat={added} />));
+    await flush();
+    await act(async () => root.render(<RemoteSeatCode project="trantor" seat="codex-8" machine="netcup" path="new.txt" onCheckout={checkout} onAddToChat={added} />));
+    await flush();
+    expect(commands.some(c => c.command === "remote_file_patch" && c.args.path === "new.txt")).toBe(true);
+    await act(async () => root.render(<RemoteSeatCode project="trantor" seat="codex-8" machine="netcup" onCheckout={checkout} onAddToChat={added} />));
+    await flush();
+    // No named file any more: the first row is the selection again, like a fresh open.
+    expect(host.querySelector('button[title="src/a.ts"]')?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("hides Open project checkout when no host provides one", async () => {
+    await act(async () => root.render(<RemoteSeatCode project="trantor" seat="codex-8" machine="netcup" />));
+    await flush();
+    expect(host.textContent).toContain("codex-8's worktree on netcup, read only");
+    expect(button("Open project checkout")).toBeUndefined();
+  });
 });

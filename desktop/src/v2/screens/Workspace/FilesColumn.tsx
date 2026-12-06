@@ -29,6 +29,8 @@ export type FilesColumnProps = {
   seats: SeatInfo[];
   /** a Branches and seats row click: null is the main checkout, which selects the orchestrator */
   onPickScope: (seat: string | null) => void;
+  /** #13938: a remote seat's changed-file row opens its diff vs base, read over ssh */
+  onOpenRemoteFile?: (seat: string, machine: string, path: string) => void;
   onOpenFile: (path: string, line?: number, column?: number) => void;
   onOpenChange: (path: string) => void;
   /** #14697: a landed file's diff opens its commit focused on that file */
@@ -52,6 +54,7 @@ function ScmColumn(p: FilesColumnProps) {
   const { state, refresh } = useScopeGit(p.project, p.scope);
   return (
     <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
+      onOpenRemoteFile={p.onOpenRemoteFile}
       onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
       onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
       selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}

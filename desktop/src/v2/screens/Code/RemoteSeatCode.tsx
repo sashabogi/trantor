@@ -13,13 +13,17 @@ import { Counts } from "./parts";
 type Read<T> = { kind: "loading" } | { kind: "ok"; value: T } | { kind: "error"; reason: string };
 const reason = (e: Error | string) => errorLine(e instanceof Error ? e.message : String(e));
 
-/** #14619: a document in the Workspace centre; "Add to chat" goes to the Workspace's one chat. */
-export function RemoteSeatCode({ project, seat, machine, onCheckout, onAddToChat }: {
-  project: string; seat: string; machine: string; onCheckout: () => void; onAddToChat: (text: string) => void;
+/** #14619: a document in the Workspace centre; "Add to chat" goes to the Workspace's one chat.
+ *  #13938: `path` is the file a sidebar row click named; a later change moves the selection. */
+export function RemoteSeatCode({ project, seat, machine, path, onCheckout, onAddToChat = () => {} }: {
+  project: string; seat: string; machine: string; path?: string | null;
+  onCheckout?: () => void; onAddToChat?: (text: string) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [snapshot, setSnapshot] = useState<Read<RemoteSeatSnapshot>>({ kind: "loading" });
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(path ?? null);
+  // The document's tab carries the last sidebar click; a re-open of the same tab updates it in place.
+  useEffect(() => { setPicked(path ?? null); }, [path]);
   const rows = snapshot.kind === "ok" ? remoteChangeRows(snapshot.value) : [];
   const selected = rows.find(row => row.path === picked)?.path ?? rows[0]?.path ?? null;
   useEffect(() => {
@@ -41,7 +45,7 @@ export function RemoteSeatCode({ project, seat, machine, onCheckout, onAddToChat
         <span className="min-w-0 flex-1 text-v2-body text-[var(--v2-text)]">{seat}'s worktree on {machine}, read only</span>
         {snapshot.kind === "ok" && <span className="v2-mono text-v2-small text-[var(--v2-muted)]">{snapshot.value.branch}</span>}
         <Button onClick={refresh}>Refresh</Button>
-        <Button onClick={onCheckout}>Open project checkout</Button>
+        {onCheckout && <Button onClick={onCheckout}>Open project checkout</Button>}
       </header>
       {snapshot.kind === "loading" && <p role="status" className="p-4 text-v2-body text-[var(--v2-muted)]">Reading {seat}'s worktree on {machine}…</p>}
       {snapshot.kind === "error" && <div role="alert" className="p-4 text-v2-body text-[var(--v2-muted)]">Could not read {seat}'s worktree on {machine}. {snapshot.reason}</div>}
