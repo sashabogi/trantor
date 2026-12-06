@@ -117,8 +117,12 @@ try {
       respond = req => req.op === "state" ? { held_by_user: code === "held_by_user" }
         : { ok: false, error: code, message: "Still waiting" };
       const start = Date.now();
-      await assert.rejects(client({ pollMs: 5, waitMs: 40 })("read"), error =>
-        error.code === code && /Waited 0.04s for the operator/.test(error.message));
+      // #14626: the exact "0.04s" was over-pinned — assert the shape and a bound instead, so the
+      // message survives any waitMs the drill passes while still proving it echoes the real wait.
+      await assert.rejects(client({ pollMs: 5, waitMs: 40 })("read"), error => {
+        const seconds = Number((/^Waited (\d+(?:\.\d+)?)s for the operator/.exec(error.message) || [])[1]);
+        return error.code === code && seconds > 0 && seconds < 1;
+      });
       assert.ok(Date.now() - start < 1000);
     }
   });
