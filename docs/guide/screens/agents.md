@@ -21,7 +21,7 @@ Each seat card shows:
 
 **Add a seat** under the cards lists each provider with how much room its plan has left (`Kimi 10% · room`, `DeepSeek metered`, `Claude your Claude plan`). Pick one and press **Start seat**.
 
-**Machines** shows each machine running seats, with CPU and memory. **Elsewhere** lists seats working on other projects.
+**Machines** shows each machine that reports its load to the hub, with CPU and memory, and the seats on it. **Elsewhere** lists seats working on other projects.
 
 ### The right column
 
