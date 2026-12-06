@@ -69,13 +69,18 @@ export function benchedWords(status: string | null | undefined): string | null {
   return /^(parked|stalled|cut at)/i.test(s) ? s : null;
 }
 
-export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: HerdrSeat[] = [], subagents: SubagentInfo[] = []): SeatView[] {
+/** #14047 drill: a crew runner registers its own machine label, so a seat on this Mac carries this Mac's
+ *  name. Only another machine's label makes a seat remote; unknown (machine id unread) stays remote. */
+export const remoteMachine = (machine: string | undefined, own: string | undefined): string | undefined =>
+  machine && machine !== own ? machine : undefined;
+
+export function seatViews(targets: PaneTarget[], holds: FileHold[], helpers: HerdrSeat[] = [], subagents: SubagentInfo[] = [], ownMachine?: string): SeatView[] {
   const crew = targets.map(t => {
     const presence = presenceOf(t, holds);
     const benched = presence === "ready" ? benchedWords(t.status) : null;
     return {
       key: t.key, label: t.label, agent: t.agent, brand: t.brand, session: t.session, presence,
-      words: benched ?? WORDS[presence], lastSeen: t.lastSeen, machine: t.machine, isOrchestrator: t.isOrchestrator, target: t,
+      words: benched ?? WORDS[presence], lastSeen: t.lastSeen, machine: remoteMachine(t.machine, ownMachine), isOrchestrator: t.isOrchestrator, target: t,
     };
   });
   // #14264: helpers stay after crew and use pane IDs so labels can repeat without attaching the wrong terminal.

@@ -16,3 +16,14 @@ describe("benched seats in the seat view", () => {
     expect(seatViews([target("idle")], [])[0].words).toBe("ready");
   });
 });
+
+describe("a seat on this Mac is local (#14047 drill)", () => {
+  const on = (machine: string): PaneTarget => ({ ...target("idle"), machine });
+  it("drops this Mac's own label, so the Workspace scopes the sidebar to the seat's worktree", () => {
+    expect(seatViews([on("MacBook-Pro-M1")], [], [], [], "MacBook-Pro-M1")[0].machine).toBeUndefined();
+  });
+  it("keeps another machine's label, and keeps any label while this Mac's id is unread", () => {
+    expect(seatViews([on("netcup")], [], [], [], "MacBook-Pro-M1")[0].machine).toBe("netcup");
+    expect(seatViews([on("MacBook-Pro-M1")], [])[0].machine).toBe("MacBook-Pro-M1");
+  });
+});
