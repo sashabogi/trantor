@@ -206,6 +206,19 @@ describe("the More menu (artboard F1)", () => {
     expect(text("Close page")?.hasAttribute("disabled")).toBe(true);
   });
 
+  it("Cmd+plus, Cmd+minus and Cmd+0 zoom like a normal browser (#14598)", async () => {
+    await sendState(PAGED({ zoom: 1.2 }));
+    await mount();
+    await chord("=");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await chord("+", true);
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await chord("-");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.1 });
+    await chord("0");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: null });
+  });
+
   it("zoom steps by a tenth, clamps at the contract's bounds, and Reset clears the level", async () => {
     await sendState(PAGED());
     await mount();

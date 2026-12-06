@@ -618,6 +618,12 @@ impl BrowserCore {
                     }
                 }
             }
+            // off the sink's thread like the other commands (it can be the main thread)
+            BackendEvent::ZoomKey(step) => spawn(Box::new(move |core| {
+                let now = core.peek(&project_s, |p| p.prefs.zoom).unwrap_or(1.0);
+                let next = if step == 0 { 1.0 } else { ((now + 0.1 * f64::from(step.signum())) * 10.0).round() / 10.0 };
+                let _ = core.zoom(&project_s, Some(next));
+            })),
             BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } => {}
         }
         self.apply_visibility(project);

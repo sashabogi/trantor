@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Code2, Lock, PictureInPicture2, RotateCw, Smartp
 import { IconButton } from "../../ui/IconButton";
 import { PanelToggle } from "../../ui/PanelToggle";
 import { useEscape } from "../../ui/useEscape";
-import { addressToUrl, hostOf } from "./browserModel";
+import { addressToUrl, hostOf, zoomStep } from "./browserModel";
 import { BrowserDeviceBar } from "./BrowserDeviceBar";
 import { BrowserFindBar } from "./BrowserFindBar";
 import { BrowserMoreMenu } from "./BrowserMoreMenu";
@@ -48,10 +48,14 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
       else if (key === "d") { e.preventDefault(); if (state.url) void commands.favoriteToggle(state.url, state.title); }
       else if (key === "f") { e.preventDefault(); setFindOpen(true); }
       else if (key === "m" && e.shiftKey) { e.preventDefault(); setDevicesOn(o => !o); }
+      // #14598: zoom like a normal browser (inside the page, the page's own key hook does this)
+      else if (key === "=" || key === "+") { e.preventDefault(); commands.zoom(zoomStep(state.zoom, 1)); }
+      else if (key === "-") { e.preventDefault(); commands.zoom(zoomStep(state.zoom, -1)); }
+      else if (key === "0") { e.preventDefault(); commands.zoom(null); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [commands, state.active_page, state.url, state.title]);
+  }, [commands, state.active_page, state.url, state.title, state.zoom]);
 
   const submitAddress = () => {
     const url = addressToUrl(shown);

@@ -147,7 +147,7 @@ that device's (iPhone and iPad: Mobile Safari; Pixel: Chrome Android) until emul
 WebKit cannot fake touch or device pixel ratio: the device bar says so.
 
 `BrowserState` gains `zoom: f64`, `user_agent: String` (preset name or `"Safari"`),
-`emulation: Option<Device>`. Zoom, user agent, history, favorites persist per project. Emulation lasts the session: a relaunch fits the pane again (#14598).
+`emulation: Option<Device>`. Zoom, user agent, history, favorites persist per project. Emulation lasts the session: a relaunch fits the pane again (#14598). Cmd+plus, Cmd+minus and Cmd+0 step and reset the zoom from the toolbar or from inside the page (a main-frame key hook reports them as a swallowed window.open to trantor-zoom.invalid), and trackpad pinch magnifies like Safari.
 
 ### Socket ops added
 

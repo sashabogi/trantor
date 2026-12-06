@@ -1411,6 +1411,39 @@ fn a_device_preset_saved_by_an_older_build_does_not_come_back() {
     assert!(!std::fs::read_to_string(dir.join("data").join("prefs.json")).expect("read").contains("emulation"), "never written back");
 }
 
+/// Sends one page zoom key and waits for the core to apply it (the core steps it off-thread).
+fn zoom_key(r: &Rig, step: i8) {
+    let n = r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count();
+    let before = r.core.state("p").zoom;
+    r.core.apply_page_event("p", "pg1", BackendEvent::ZoomKey(step));
+    let t = Instant::now();
+    while r.core.state("p").zoom == before && r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count() == n && t.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+/// #14598: Cmd+plus, Cmd+minus and Cmd+0 pressed while the page has focus reach WebKit, not the
+/// app's chords. The page's key hook reports them; they step the zoom like a normal browser.
+#[test]
+fn zoom_keys_from_inside_the_page_step_and_reset_the_zoom() {
+    let r = rig_at("http://localhost:3000/");
+    zoom_key(&r, 1);
+    zoom_key(&r, 1);
+    assert_eq!(r.core.state("p").zoom, 1.2);
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 1.200"));
+    for _ in 0..5 {
+        zoom_key(&r, -1);
+    }
+    assert_eq!(r.core.state("p").zoom, 0.7);
+    zoom_key(&r, 0);
+    assert_eq!(r.core.state("p").zoom, 1.0);
+    for _ in 0..21 {
+        zoom_key(&r, 1);
+    }
+    assert_eq!(r.core.state("p").zoom, 3.0, "clamped like the menu");
+}
+
 /// #14561: with a device preset on, a popped-out page is zoomed so the preset's width fits the
 /// window (the operator saw a 1920 layout cut off in an 1100-wide pop-out), follows each resize,
 /// and goes back to the pane's letterbox when put back.
