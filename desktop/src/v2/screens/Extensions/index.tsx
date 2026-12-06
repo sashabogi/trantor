@@ -53,7 +53,7 @@ function InstalledPage({ kind, inventory, picked, onPick }: { kind: InventoryKin
   return (
     <>
       <InstalledList kind={kind} inventory={inventory} selectedId={current?.item.id ?? null} onSelect={onPick} />
-      <InstalledDetail x={current} />
+      <InstalledDetail x={current} inventory={inventory} />
     </>
   );
 }
