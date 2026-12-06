@@ -25,6 +25,11 @@ export const DRILL_IDENTITY_VARS = [
   // CLAUDE_CODE_ENTRYPOINT=sdk-cli, and a drill inheriting it would see every sessionstart spawn
   // refuse to claim. Tests that exercise the print guard set it as a deliberate override.
   "CLAUDE_CODE_ENTRYPOINT",
+  // The seat signal guard is identity too (#14214): a drill run from inside a live seat inherits
+  // the seat's BASH_ENV/ZDOTDIR guard ("enable -n kill" + PATH shims), so the drill's own bash
+  // resolves kill to the GUARD instead of the builtin — the turn-box suite failed under any seat
+  // for this reason. A drill that wants a guard installs its own via seatSignalPrefix.
+  "BASH_ENV", "ZDOTDIR", "TRANTOR_SIGNAL_ROOT",
   // The secret store backend is the operator's choice, never a drill's inheritance (#6393).
   "TRANTOR_SECRETS_BACKEND", "TRANTOR_SECRETS_KEYCHAIN",
 ];

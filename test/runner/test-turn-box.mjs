@@ -65,7 +65,8 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
     // #7749: the real turn-state writer, aimed at the drill's bus dir — not the live ~/.agent-bus.
     writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
-    process: { env: drillEnv({ HOME: work, PATH: `${bin}:${process.env.PATH}` }), execPath: process.execPath },
+    // #14214: the group reaper runs for real in this drill — the real kill, from the test process.
+    process: { env: drillEnv({ HOME: work, PATH: `${bin}:${process.env.PATH}` }), execPath: process.execPath, kill: process.kill.bind(process) },
     homedir: () => work, hostId: () => "MacBook-Pro-M1", gitOut: () => "unchanged-head", registerStatus: record,
     // #7759 helpers, stubbed like gitOut: no hub in this sandbox, so bus activity reads as none.
     latestBusEventId: async () => 0, busActivitySince: async () => false, busMessagesSince: async () => [], turnDelivered: () => false,
@@ -75,7 +76,9 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
     banner: record, log: record, cmuxStatus: record, herdrAgent: record, killWatchdog: record,
     spawn: () => ({ unref: record }), telemetry: row => rows.push(row),
     spawnSync: (cmd, args, opts) => {
-      assert.deepEqual(Array.from(opts.stdio), ["ignore", "pipe", "inherit"]);
+      // #14214: only the turn shell itself is observed; the group listing passes through untouched.
+      if (cmd !== "/bin/bash") return spawnSync(cmd, args, opts);
+      assert.deepEqual(Array.from(opts.stdio), ["ignore", "inherit", "inherit"]);
       const observed = [...args];
       observed[1] = `trap 'type -t kill > "$HOME/supervisor-kill.txt"' EXIT\n${observed[1]}`;
       spawnResult = spawnSync(cmd, observed, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
