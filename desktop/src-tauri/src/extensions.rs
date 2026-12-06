@@ -93,9 +93,101 @@ pub(crate) async fn extensions_inventory(project: Option<String>, health: Option
     guarded(run(project, health.unwrap_or(false))).await
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct ActionArgs {
+    operation: String,
+    name: String,
+    project: Option<String>,
+    harness: Option<String>,
+    scope: Option<String>,
+    command: Option<Vec<String>>,
+    url: Option<String>,
+    transport: Option<String>,
+}
+
+fn action_args(kind: &str, args: &ActionArgs, project_dir: Option<&str>) -> Result<Vec<String>, ExtensionsError> {
+    let valid = match kind {
+        "plugin" => matches!(args.operation.as_str(), "enable" | "disable" | "install"),
+        "mcp" => matches!(args.operation.as_str(), "add" | "remove"),
+        _ => false,
+    };
+    if !valid {
+        return Err(ExtensionsError::Failed { message: "Unknown extension action".into() });
+    }
+    let mut argv = vec!["extensions".into(), kind.into(), args.operation.clone(), args.name.clone(), "--json".into()];
+    for (flag, value) in [("--project", project_dir), ("--harness", args.harness.as_deref()),
+        ("--scope", args.scope.as_deref()), ("--url", args.url.as_deref()), ("--transport", args.transport.as_deref())] {
+        if let Some(value) = value { argv.extend([flag.into(), value.into()]); }
+    }
+    if let Some(command) = &args.command {
+        argv.push("--".into());
+        argv.extend(command.iter().cloned());
+    }
+    Ok(argv)
+}
+
+async fn run_action(kind: String, args: ActionArgs) -> Result<serde_json::Value, ExtensionsError> {
+    let dir = args.project.as_deref().and_then(crate::hub::project_dir);
+    if args.project.is_some() && dir.is_none() {
+        return Err(ExtensionsError::Failed { message: "The selected project has no local directory".into() });
+    }
+    let dir_text = dir.as_ref().map(|d| d.to_string_lossy().into_owned());
+    let argv = action_args(&kind, &args, dir_text.as_deref())?;
+    let mut cmd = crate::trantor_cli::async_command();
+    if let Some(dir) = dir { cmd.current_dir(dir); }
+    cmd.args(argv).kill_on_drop(true);
+    // The CLI caps Claude at 120 seconds; allow it to return its own timeout error first.
+    let timeout = Duration::from_secs(130);
+    let out = match tokio::time::timeout(timeout, cmd.output()).await {
+        Err(_) => return Err(ExtensionsError::Timeout { seconds: timeout.as_secs() }),
+        Ok(Err(error)) => return Err(ExtensionsError::Failed { message: format!("Extension action could not start: {error}") }),
+        Ok(Ok(out)) => out,
+    };
+    if !out.status.success() {
+        return Err(ExtensionsError::Failed { message: String::from_utf8_lossy(&out.stderr).chars().take(600).collect() });
+    }
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| ExtensionsError::Failed { message: "Extension action did not return an inventory row. Update the Trantor CLI.".into() })?;
+    if value.get("id").and_then(serde_json::Value::as_str).is_none() {
+        return Err(ExtensionsError::Failed { message: "Extension action returned no inventory row".into() });
+    }
+    Ok(value)
+}
+
+#[tauri::command]
+pub(crate) async fn extensions_action(kind: String, args: ActionArgs) -> Result<serde_json::Value, ExtensionsError> {
+    guarded(run_action(kind, args)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_preserve_command_boundaries_and_project_scope() {
+        let args: ActionArgs = serde_json::from_value(serde_json::json!({
+            "operation": "add", "name": "example", "harness": "claude", "scope": "project",
+            "command": ["/path with spaces/server", "--json", "$(literal)"]
+        })).unwrap();
+        assert_eq!(action_args("mcp", &args, Some("/checkout with spaces")).unwrap(), [
+            "extensions", "mcp", "add", "example", "--json", "--project", "/checkout with spaces",
+            "--harness", "claude", "--scope", "project", "--", "/path with spaces/server", "--json", "$(literal)"
+        ]);
+        assert!(action_args("shell", &args, None).is_err());
+    }
+
+    #[test]
+    fn actions_build_plugin_remove_and_url_arguments() {
+        for operation in ["enable", "disable", "install"] {
+            let args: ActionArgs = serde_json::from_value(serde_json::json!({ "operation": operation, "name": "x@official" })).unwrap();
+            assert_eq!(action_args("plugin", &args, None).unwrap(), ["extensions", "plugin", operation, "x@official", "--json"]);
+            assert!(action_args("mcp", &args, None).is_err());
+        }
+        let args: ActionArgs = serde_json::from_value(serde_json::json!({ "operation": "add", "name": "x", "harness": "claude", "scope": "user", "url": "https://x.test/mcp", "transport": "sse" })).unwrap();
+        assert_eq!(action_args("mcp", &args, None).unwrap(), ["extensions", "mcp", "add", "x", "--json", "--harness", "claude", "--scope", "user", "--url", "https://x.test/mcp", "--transport", "sse"]);
+        let args: ActionArgs = serde_json::from_value(serde_json::json!({ "operation": "remove", "name": "x", "harness": "claude", "scope": "local" })).unwrap();
+        assert_eq!(action_args("mcp", &args, None).unwrap(), ["extensions", "mcp", "remove", "x", "--json", "--harness", "claude", "--scope", "local"]);
+    }
 
     #[test]
     fn args_carry_project_and_health_only_when_asked() {

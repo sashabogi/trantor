@@ -221,6 +221,7 @@ pub fn run() {
             remote::relay_chat_set,
             doctor,
             crate::extensions::extensions_inventory,
+            crate::extensions::extensions_action,
             card_code,
             open_code,
             project_icon,
