@@ -28,6 +28,13 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   const [panelTab, setPanelTab] = useState<BrowserPanelTab | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
 
+  // Native child views paint above DOM popovers; the pop-out already has its own overlay webview.
+  useEffect(() => {
+    if (!browser.read || state.popped_out) return;
+    commands.setVisible(state.url !== null && !moreOpen && panelTab === null);
+    return () => commands.setVisible(false);
+  }, [browser.read, commands, state.url, state.popped_out, moreOpen, panelTab]);
+
   // Esc serves whoever is on top: the find bar, then the popovers, then the maximize restore.
   useEscape(() => {
     if (findOpen) { setFindOpen(false); commands.findClear(); return; }
@@ -47,6 +54,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
       else if (key === "w") { e.preventDefault(); if (state.active_page) commands.closePage(state.active_page); }
       else if (key === "d") { e.preventDefault(); if (state.url) void commands.favoriteToggle(state.url, state.title); }
       else if (key === "f") { e.preventDefault(); setFindOpen(true); }
+      else if (key === "y") { e.preventDefault(); setMoreOpen(false); setPanelTab("history"); }
       else if (key === "m" && e.shiftKey) { e.preventDefault(); setDevicesOn(o => !o); }
       // #14598: zoom like a normal browser (inside the page, the page's own key hook does this)
       else if (key === "=" || key === "+") { e.preventDefault(); commands.zoom(zoomStep(state.zoom, 1)); }
@@ -118,7 +126,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             onClearStorage={commands.clearStorage}
             onScreenshot={() => onScreenshot?.()} onPickElement={() => onPickElement?.()} onOpenExternal={openExternal} />
           {panelTab !== null && (
-            <BrowserPanel tab={panelTab} onTab={setPanelTab} load={load}
+            <BrowserPanel key={`${state.project}:${panelTab}`} tab={panelTab} onTab={setPanelTab} load={load}
               onNavigate={navigateFromPanel} onRevoke={commands.permissionRevoke} onClose={() => setPanelTab(null)} />
           )}
         </span>
@@ -132,7 +140,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
         </div>
       )}
 
-      {findOpen && <BrowserFindBar onFind={commands.find} onClose={closeFind} />}
+      {findOpen && <BrowserFindBar key={`${state.project}:${state.active_page}:${state.url}`} onFind={commands.find} onClose={closeFind} />}
 
       {devicesOn && <BrowserDeviceBar device={state.emulation} onEmulate={commands.emulate} onFit={() => commands.emulate(null)} onDone={doneDevices} />}
 

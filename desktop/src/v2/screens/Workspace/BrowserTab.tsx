@@ -65,15 +65,6 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
     return () => { ro.disconnect(); cancelAnimationFrame(frame); };
   }, [commands, read, state.popped_out, maximized]);
 
-  // The native page is an OS view above this markup, so it shows only while a page is open in the
-  // tab; the unmount cleanup hides it whenever the tab or the Workspace stops showing the browser.
-  useEffect(() => {
-    const show = state.url !== null && !state.popped_out;
-    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} read=${read}`);
-    commands.setVisible(show);
-    return () => commands.setVisible(false);
-  }, [commands, state.url, state.popped_out]);  // eslint-disable-line react-hooks/exhaustive-deps
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <BrowserToolbar browser={browser} maximized={maximized} onMaximize={onMaximize}

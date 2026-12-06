@@ -32,7 +32,7 @@ type BrowserCommands = {
   setUserAgent: (preset: string | null) => void;
   emulate: (device: BrowserDevice | null) => void;
   findClear: () => void;
-  permissionRevoke: (host: string) => void;
+  permissionRevoke: (host: string) => Promise<boolean>;
   clearStorage: () => void;
   /** Runs the Inspector; resolves to its error's words, or null when it opened. */
   inspect: () => Promise<string | null>;
@@ -125,7 +125,7 @@ export function useBrowser(project: string): BrowserView {
     setUserAgent: preset => send("browser_set_user_agent", { preset }),
     emulate: device => send("browser_emulate", { device }),
     findClear: () => send("browser_find_clear", {}),
-    permissionRevoke: host => send("browser_permission_revoke", { host }),
+    permissionRevoke: host => invoke("browser_permission_revoke", { project, host }).then(() => true).catch(() => false),
     clearStorage: () => send("browser_clear_storage", {}),
     // The Inspector's failure is the one command error the operator must see in words.
     inspect: () => invoke<null>("browser_inspect", { project })
@@ -133,7 +133,7 @@ export function useBrowser(project: string): BrowserView {
       .catch((e): string => (e instanceof Error ? e.message : String(e))),
     find: (text, backwards) => call<{ found: boolean }>("browser_find", { text, backwards }).then(r => r?.found ?? null),
     favoriteToggle: (url, title) => call<boolean>("browser_favorite_toggle", { url, title }),
-  }), [send, call]);
+  }), [send, call, project]);
 
   const load = useMemo<BrowserLoad>(() => ({
     history: () => call<BrowserHistoryEntry[]>("browser_history", {}),
