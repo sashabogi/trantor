@@ -33,11 +33,11 @@ Those are the defaults. You can override any of them per mode in [Settings > Sou
 
 **Mixed** uses the Developer layout but opens on a **Review** tab: every crew seat's committed changes, split into hunks you approve, reject or ask about. Nothing lands until every hunk is approved. See [Review and land work](workflows.md#review-and-land-work).
 
-![Mixed mode](img/mode-mixed.png)
+![Mixed mode](img/mode-mixed.jpg)
 
 **Developer** turns the middle into an editor with document tabs and a bottom panel (**Agent**, **Terminal**, **Output**, **Problems**). The seat strip shrinks to small chips. The source control column gains the git controls: stage, commit, pull, push, branches, stashes, and a **Land** button for seats with unlanded commits.
 
-![Developer mode](img/mode-developer.png)
+![Developer mode](img/mode-developer.jpg)
 
 ## The left rail
 
