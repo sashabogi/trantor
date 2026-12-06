@@ -45,6 +45,8 @@ pub struct AppUpdate {
     pub url: String,
     pub size: u64,
     pub update_available: bool,
+    /// The release's GitHub body, which the release recipe fills from CHANGELOG.md (#14809).
+    pub notes: String,
 }
 
 /// "0.3.4" < "0.3.10" (numeric per part, not lexicographic — the whole reason this isn't a string
@@ -120,7 +122,18 @@ pub(crate) async fn app_update_check(app: tauri::AppHandle) -> Result<AppUpdate,
 
     let (tag, asset_name, url, size, latest) =
         newest_dmg_release(&releases).ok_or("no release with a Trantor DMG asset found")?;
-    Ok(AppUpdate { update_available: version_newer(&latest, &current), url, size, current, latest, tag, asset_name })
+    let notes = release_notes(&releases, &tag);
+    Ok(AppUpdate { update_available: version_newer(&latest, &current), url, size, current, latest, tag, asset_name, notes })
+}
+
+/// The body of the release tagged `tag`, or "" when it has none. The banner's What's new shows it.
+pub(crate) fn release_notes(releases: &serde_json::Value, tag: &str) -> String {
+    releases
+        .as_array()
+        .and_then(|list| list.iter().find(|r| r["tag_name"].as_str() == Some(tag)))
+        .and_then(|r| r["body"].as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The highest-versioned release carrying a Trantor DMG: (tag, asset name, url, size, version).
@@ -412,7 +425,7 @@ mod update_tests {
 
     #[test]
     fn newest_release_is_the_highest_version_not_the_first_listed() {
-        // GitHub's own order on 2026-11-26: 2.1.9 first, 2.1.10 after 2.1.2.
+        // GitHub's own order once: 2.1.9 first, 2.1.10 after 2.1.2.
         let rel = |v: &str| serde_json::json!({ "tag_name": format!("app-v{v}"), "draft": false,
             "assets": [{ "name": format!("Trantor_{v}_aarch64.dmg"), "browser_download_url": format!("https://github.com/x/{v}.dmg"), "size": 1 }] });
         let list = serde_json::json!([rel("2.1.9"), rel("2.1.8"), rel("2.1.2"), rel("2.1.10"), rel("2.1.1"), rel("2.0.9")]);
@@ -422,6 +435,17 @@ mod update_tests {
         assert!(version_newer(&version, "2.1.9"));
         let none = serde_json::json!([{ "tag_name": "v1", "assets": [{ "name": "notes.txt" }] }]);
         assert!(newest_dmg_release(&none).is_none());
+    }
+
+    #[test]
+    fn release_notes_come_from_the_matching_release_body() {
+        let list = serde_json::json!([
+            { "tag_name": "app-v2.1.63", "body": "- The new sheet" },
+            { "tag_name": "app-v2.1.62", "body": null },
+        ]);
+        assert_eq!(release_notes(&list, "app-v2.1.63"), "- The new sheet");
+        assert_eq!(release_notes(&list, "app-v2.1.62"), "");
+        assert_eq!(release_notes(&list, "app-v9.9.9"), "");
     }
 
     #[test]

@@ -85,6 +85,25 @@ describe("AppUpdateBanner", () => {
   });
 });
 
+describe("What's new before installing (#14809)", () => {
+  it("opens the next release's GitHub notes from the banner", () => {
+    render(release({ notes: "- Update checks every 30 minutes\n- Real Claude reset times" }));
+    expect(document.querySelector("[data-whats-new]")).toBeNull();
+    act(() => button("What's new")!.click());
+    const sheet = document.querySelector("[data-whats-new]");
+    expect(sheet?.getAttribute("aria-label")).toBe("What's new in Trantor 2.1.58");
+    expect([...(sheet?.querySelectorAll("li") ?? [])].map(li => li.textContent)).toEqual(["Update checks every 30 minutes", "Real Claude reset times"]);
+    expect(banner()?.textContent).not.toContain("Update checks");
+  });
+
+  it("has no What's new link when the release published no notes", () => {
+    render(release({ notes: "" }));
+    expect(button("What's new")).toBeNull();
+    render(release());
+    expect(button("What's new")).toBeNull();
+  });
+});
+
 describe("version comparison", () => {
   it("compares major, minor and patch numerically", () => {
     expect(isNewerVersion("2.1.10", "2.1.9")).toBe(true);
