@@ -70,7 +70,7 @@ When a newer app release exists, a banner reads "Trantor v… is available. You 
 - **Update now** downloads and installs the release, then relaunches the app.
 - **Later** hides the banner for that version until the app restarts.
 
-After an update, a **What's new in Trantor …** sheet opens once by itself. You can open it again from **Settings > About**.
+After an update, a **What's new in Trantor …** sheet opens once by itself. From 2.1.62 you can open it again from **Settings > About**.
 
 ## Keyboard shortcuts
 
