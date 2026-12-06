@@ -4,6 +4,26 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.63 (2026-12-06)
+
+- Extensions shows what's actually installed. Agent tools (MCP), Skills and Plugins list everything your agents can use, across Claude Code, Codex, Kimi Code and opencode, including the plugins and skills your Claude account syncs to this Mac.
+- Pick any MCP server, skill or plugin to see where it comes from, what it runs, and whether it's on. Check health tests every MCP server and tells you which ones need you to sign in.
+- You can turn a plugin on or off, add an MCP server, and remove one, right from Extensions.
+- Model providers lists every provider you have connected, the same ones as the bottom bar.
+- The Dashboard lists a handoff as soon as it happens, and Agents > Machines includes this Mac.
+- Usage > By agent counts each agent's own finished cards, instead of showing every card in the project.
+- The Inbox, the Dashboard, the bell and the sidebar badge agree on what needs you. An answered or stale question no longer counts.
+- Picking a seat on this Mac in Branches and seats shows that seat's worktree in the sidebar, says so plainly, and gives you one click back to your own checkout.
+- With a big file tree open, the Recent commits and Branches and seats headers stay visible at the bottom of the sidebar.
+- There's now a full user guide and an architecture reference in the repo, under docs/guide and docs/reference.
+
+## CLI 0.18.167 (2026-12-06)
+
+- New `trantor extensions` command lists the MCP servers, skills, plugins and marketplaces installed for every agent on the machine. It never prints a secret, only the names of the settings that hold one.
+- `trantor extensions plugin enable`, `disable` and `install`, and `trantor extensions mcp add` and `remove`, change them through Claude Code's own commands.
+- A handoff now always reaches the hub's log, and the handoff storm guard works again.
+- A Kimi seat that runs out of its weekly quota now waits for the reset instead of retrying every 15 minutes. Kimi hid the real quota error behind a generic failure, so those retries showed up as wasted turns.
+
 ## Trantor 2.1.62 (2026-12-05)
 
 - After an update the app tells you what changed, once, and you can read it again any time in Settings under About. The update banner has a What's new link, so you can read about a release before you install it.
