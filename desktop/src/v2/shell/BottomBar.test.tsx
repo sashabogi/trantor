@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport } from "../../shared/api/client";
 import { BottomBar, PlansBar } from "./BottomBar";
+import { balancesReadLine } from "./useBalances";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -125,6 +126,62 @@ describe("BottomBar wiring", () => {
     // 20 minutes old is past the refetch threshold but under the 30-minute dim: no fake "as of".
     expect(why?.textContent).not.toContain("as of");
     expect(host.querySelector("[data-chip]")?.textContent).toContain("DeepSeek");
+  });
+});
+
+// #14055 — since 2.1.62 app-trace.log had no "balances refresh" line: the Rust trace only runs on
+// the CLI refetch, which a fresh netcup snapshot never triggers. Every read now traces its result.
+describe("balances refresh trace (#14055)", () => {
+  const now = 1_800_000_000_000;
+  it("names a fresh read, a stale read and a failed read on one bounded line", () => {
+    expect(balancesReadLine({ report: { ...report(), ts: now - 3 * 60_000 } }, now)).toBe("balances refresh: read ok age=3m entries=1");
+    expect(balancesReadLine({ report: { ...report(), ts: now - 35 * 60_000 } }, now)).toBe("balances refresh: read stale age=35m entries=1");
+    expect(balancesReadLine({ error: "hub 502\nstack" }, now)).toBe("balances refresh: read error: hub 502");
+    const long = balancesReadLine({ error: "x".repeat(600) }, now);
+    expect(long.length).toBeLessThan(280);
+  });
+
+  async function tracedLines(hub: (path: string) => { status: number; body: string }, refresh?: () => null) {
+    const lines: string[] = [];
+    mockIPC((command, args) => {
+      if (command === "machine_id") return "MacBook-Test";
+      if (command === "app_log") {
+        // SAFETY: app_log args are { line } by the hook's own call.
+        lines.push((args as { line: string }).line);
+        return null;
+      }
+      if (command === "balances_refresh") return refresh?.() ?? null;
+      if (command !== "hub_request") return null;
+      // SAFETY: hub_request args are { base, method, path, body } by the client's own transport.
+      return hub((args as { path: string }).path);
+    });
+    await act(async () => { root.render(<BottomBar client={new HubClient("http://127.0.0.1:4477")} onOpenUsage={() => {}} />); });
+    return lines.filter(l => l.startsWith("balances refresh:"));
+  }
+
+  it("writes one line per read even when the snapshot is fresh and no CLI refetch runs", async () => {
+    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? machines() : report()) }));
+    expect(lines).toEqual(["balances refresh: read ok age=0m entries=1"]);
+  });
+
+  it("traces a stale read and shows how old the numbers are beside the chips and in the tooltip", async () => {
+    const old = { ...report(), ts: Date.now() - 45 * 60_000 };
+    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? machines() : old) }),
+      () => { throw new Error("trantor balances: Kimi 401 unauthorized"); });
+    expect(lines[0]).toBe("balances refresh: read stale age=45m entries=1");
+    const why = host.querySelector<HTMLElement>("[data-bar-why]");
+    expect(why?.textContent).toBe("refresh failed: trantor balances: Kimi 401 unauthorized");
+    expect(why?.getAttribute("title")).toContain("Kimi 401 unauthorized");
+    expect(why?.getAttribute("title")).toContain("as of 45m ago");
+  });
+
+  it("traces a failed read and the bar names the error", async () => {
+    const lines = await tracedLines(path => path === "/machines/health"
+      ? { status: 200, body: JSON.stringify(machines()) }
+      : { status: 503, body: JSON.stringify({ error: "snapshot unavailable" }) });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^balances refresh: read error: /);
+    expect(host.textContent).toContain("usage unavailable:");
   });
 });
 

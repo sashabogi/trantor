@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient, type BalancesReport } from "../../shared/api/client";
-import { chipFrom, isZombie, sortRows, type BalanceRow } from "../../features/fleet/balanceChips";
+import { chipFrom, isStale, isZombie, sortRows, type BalanceRow } from "../../features/fleet/balanceChips";
 import { LOCAL_HUB } from "./useShellData";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -32,6 +32,26 @@ export function visibleBalanceRows(report: BalancesReport | null): BalanceRow[] 
   return sortRows(rows.filter(e => !isZombie(e, ts))).filter(e => chipFrom(e, { snapshotTs: ts }) != null);
 }
 
+/** The app-trace.log line for one balances read (#14055). The Rust `balances refresh:` line only
+ * fires when the CLI refetch runs, and that waits for a snapshot over 10 minutes old, so with the
+ * netcup hub pushing fresh numbers the log said nothing at all. Every read now leaves one line:
+ * its result, the snapshot age, and whether the bar is dimming for staleness. */
+export function balancesReadLine(result: { report: BalancesReport } | { error: string }, now = Date.now()): string {
+  if ("error" in result) {
+    const first = result.error.trim().split("\n")[0] ?? "";
+    return `balances refresh: read error: ${first.length > 200 ? `${first.slice(0, 199)}…` : first}`;
+  }
+  const { ts, entries } = result.report;
+  if (!ts) return `balances refresh: read ok age=unknown entries=${entries?.length ?? 0}`;
+  const mins = Math.max(0, Math.round((now - ts) / 60_000));
+  return `balances refresh: read ${isStale(ts, now) ? "stale" : "ok"} age=${mins}m entries=${entries?.length ?? 0}`;
+}
+
+function trace(line: string) {
+  // Fire-and-forget: a trace that cannot be written must never break the read it describes.
+  invoke("app_log", { line }).catch(() => {});
+}
+
 export type BalancesState = { report: BalancesReport | null; failure: string | null; refreshError: string | null; spinning: boolean; refetch: () => void };
 
 export function useBalances(client: HubClient): BalancesState {
@@ -43,8 +63,8 @@ export function useBalances(client: HubClient): BalancesState {
   const [spinning, setSpinning] = useState(false);
   const pull = useCallback(async () => {
     return readBalances(client)
-      .then(r => { setReport(r); setFailure(null); return r; })
-      .catch((error: Error) => { setFailure(error.message); return null; });
+      .then(r => { trace(balancesReadLine({ report: r })); setReport(r); setFailure(null); return r; })
+      .catch((error: Error) => { trace(balancesReadLine({ error: error.message })); setFailure(error.message); return null; });
   }, [client]);
 
   const busy = useRef(false);
