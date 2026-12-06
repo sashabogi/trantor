@@ -53,7 +53,7 @@ export function ProviderDetail({ provider }: { provider: BalanceRow | null }) {
           ))}
         </dl>
       </Section>
-      <p className="m-0 text-v2-body text-[var(--v2-muted)]">Adding a provider happens in Settings, under Accounts.</p>
+      <p className="m-0 text-v2-body text-[var(--v2-muted)]">Connect a provider in Settings, under Accounts and providers.</p>
     </section>
   );
 }
