@@ -7,15 +7,18 @@ import { DEFAULT_SIZES, MINIMA, allocateColumns } from "../../ui/layoutAllocator
 import type { ColumnFrame } from "./SideColumn";
 
 export type Side = "left" | "chat";
-export type ColumnSizes = { left: number; chat: number };
+export type Dimension = Side | "bottom";
+export type ColumnSizes = { left: number; chat: number; bottom: number };
+const SIZE_EVENT = "v2-layout-size";
 
-export const sizeKey = (layout: LayoutName, project: string, dim: Side) => `trantor.v2.layout.v1.${layout}.${project}.${dim}`;
+export const sizeKey = (layout: LayoutName, project: string, dim: Dimension) => `trantor.v2.layout.v1.${layout}.${project}.${dim}`;
 /** The global keys the columns used before sizes were kept per project and layout. */
 export const LEGACY_KEYS = {
   left: "trantor.v2.workspace.filesWidth",
   chat: "trantor.v2.workspace.chatWidth",
+  bottom: "trantor.v2.bottomPanel.height",
 };
-const SIDES: Side[] = ["left", "chat"];
+const DIMENSIONS: Dimension[] = ["left", "chat", "bottom"];
 
 function readNumber(key: string, min: number): number | null {
   try {
@@ -31,8 +34,8 @@ function write(key: string, value: number) {
 
 /** The saved sizes; a dimension never saved here is seeded once from the old global key, never over a saved one. */
 export function readSizes(project: string, layout: LayoutName): ColumnSizes {
-  const out: ColumnSizes = { left: DEFAULT_SIZES.left, chat: DEFAULT_SIZES.chat };
-  for (const dim of SIDES) {
+  const out: ColumnSizes = { ...DEFAULT_SIZES };
+  for (const dim of DIMENSIONS) {
     const saved = readNumber(sizeKey(layout, project, dim), MINIMA[dim]);
     if (saved !== null) { out[dim] = saved; continue; }
     const legacy = readNumber(LEGACY_KEYS[dim], MINIMA[dim]);
@@ -52,15 +55,25 @@ export function useLayoutSizes(project: string, layout: LayoutName) {
     sizes = readSizes(project, layout);
     setHeld({ scope, sizes });
   }
-  const setLive = useCallback((dim: Side, value: number) => {
+  useEffect(() => {
+    const sync = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail.scope !== scope) return;
+      const { dim, value } = event.detail;
+      setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
+    };
+    window.addEventListener(SIZE_EVENT, sync);
+    return () => window.removeEventListener(SIZE_EVENT, sync);
+  }, [scope]);
+  const setLive = useCallback((dim: Dimension, value: number) => {
     setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
   }, []);
-  const commit = useCallback((dim: Side, value: number) => {
+  const commit = useCallback((dim: Dimension, value: number) => {
     setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
     write(sizeKey(layout, project, dim), value);
-  }, [layout, project]);
-  const reset = useCallback((dim: Side) => commit(dim, DEFAULT_SIZES[dim]), [commit]);
-  const resetAll = useCallback(() => { for (const dim of SIDES) commit(dim, DEFAULT_SIZES[dim]); }, [commit]);
+    window.dispatchEvent(new CustomEvent(SIZE_EVENT, { detail: { scope, dim, value } }));
+  }, [layout, project, scope]);
+  const reset = useCallback((dim: Dimension) => commit(dim, DEFAULT_SIZES[dim]), [commit]);
+  const resetAll = useCallback(() => { for (const dim of DIMENSIONS) commit(dim, DEFAULT_SIZES[dim]); }, [commit]);
   return { sizes, setLive, commit, reset, resetAll };
 }
 

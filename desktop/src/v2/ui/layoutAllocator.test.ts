@@ -61,6 +61,17 @@ describe("allocateColumns", () => {
 });
 
 describe("allocateBottom", () => {
+  it("keeps desired height independent from temporary container clamps", () => {
+    const desired = 500;
+    for (const column of [366, 600, 1000]) {
+      const allocation = allocateBottom(column, desired);
+      expect(allocation.height).toBeLessThanOrEqual(column - MINIMA.editor - 6);
+      expect(allocation.height).toBeGreaterThanOrEqual(MINIMA.bottom);
+    }
+    expect(allocateBottom(600, desired).height).toBe(354);
+    expect(allocateBottom(1000, desired).height).toBe(desired);
+  });
+
   it("defaults to 220, keeps at least 120 and always leaves the editor 240 plus the gutter", () => {
     expect(DEFAULT_SIZES.bottom).toBe(220);
     expect(allocateBottom(1000, 220)).toEqual({ height: 220, min: 120, max: 1000 - 240 - 6 });

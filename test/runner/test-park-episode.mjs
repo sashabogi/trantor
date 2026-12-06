@@ -7,7 +7,6 @@ import http from "node:http";
 import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 
 let pass = 0, fail = 0;
@@ -29,7 +28,7 @@ const hub = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x"), P = u.pathname;
     const reply = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (req.method === "POST" && P === "/send") {
-      try { sends.push(JSON.parse(buf)); } catch {}
+      try { sends.push({ ...JSON.parse(buf), attempts: Number(read(CNTF)) }); } catch {}
       return reply({ ok: true, id: sends.length });
     }
     if (req.method === "POST" && P === "/card-move") {
@@ -59,7 +58,9 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // (the no-delivery shape — the card is bound and never moves). Wake turn 5: ships the commit, so
 // the park's last window-lift retry finally delivers and the episode ends.
 const PROJ = "tt-park-ep";
-const root = mkdtempSync(join(tmpdir(), "tt-park-ep-"));
+const output = join(process.cwd(), ".agent-bus-out");
+mkdirSync(output, { recursive: true });
+const root = mkdtempSync(join(output, "tt-park-ep-"));
 const HOME = join(root, "home");
 const REPO = join(root, "repo");
 const BUS = join(HOME, ".agent-bus");
@@ -93,6 +94,8 @@ exit 0
 `);
 chmodSync(join(fakebin, "codex"), 0o755);
 const PENDF = join(BUS, `pending-codex-${PROJ}.json`);
+const PARKF = join(BUS, `park-codex-${PROJ}.json`);
+const PARK_WINDOW_MS = 3000;
 const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
   cwd: process.cwd(), stdio: "ignore",
   env: {
@@ -102,11 +105,27 @@ const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
     // a short ladder to the first park, and a park window short enough that several redelivery
     // cycles fit in the drill: attempt, attempt, park, then window-lift retries that re-park.
     TRANTOR_RETRY_MS: "600",
-    TRANTOR_PARK_WINDOW_MS: "3000",
+    TRANTOR_PARK_WINDOW_MS: String(PARK_WINDOW_MS),
   },
 });
-await sleep(26000);
-runner.kill("SIGKILL"); await sleep(200);
+const delivered = () => sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
+const settled = () => delivered() && !existsSync(PENDF) && !existsSync(PARKF)
+  && sends.filter(s => /recovered/.test(s.text || "")).length >= 2;
+const deadline = Date.now() + 90_000;
+let terminal = false, attemptsAtDelivery = 0;
+try {
+  while (!(terminal = settled()) && Date.now() < deadline && runner.exitCode === null) await sleep(100);
+  attemptsAtDelivery = Number(read(CNTF));
+  // Keep the runner alive past two park windows: a stale retry must remain observable.
+  if (terminal) await sleep(PARK_WINDOW_MS * 2 + 600);
+} finally {
+  const exited = new Promise(resolve => runner.once("exit", resolve));
+  if (runner.exitCode === null && runner.signalCode === null) {
+    runner.kill("SIGKILL");
+    await exited;
+  }
+}
+
 const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
 const wakeTurns = turns.filter(t => t.includes("NEW BUS MESSAGE"));
 
@@ -118,11 +137,20 @@ const toRoom = (list) => list.filter(s => s.to === "all");
 const toOrch = (list) => list.filter(s => s.to && s.to !== "all" && s.to !== "owner@laptop");
 
 console.log("\n## the seat parked and rode several redelivery cycles");
-ok("#13949: the contract was attempted twice, then re-attempted across park windows until it delivered — 5 wake turns",
-  wakeTurns.length === 5, `got ${wakeTurns.length} wake turn(s)`);
+const firstPark = sends.findIndex(s => /PARKED/.test(s.text || ""));
+const deliveryAt = sends.findIndex(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""));
+ok("#14829: delivery and cleared pending/park state reached before the deadline", terminal,
+  `attempts=${attemptsAtDelivery}, pending=${existsSync(PENDF)}, parked=${existsSync(PARKF)}, delivered=${delivered()}`);
+ok("#13949: at least two attempts, then a park, then a later attempt delivered",
+  wakeTurns.length >= 2 && firstPark >= 0 && sends[firstPark].attempts >= 2
+    && deliveryAt > firstPark && sends[deliveryAt].attempts > sends[firstPark].attempts,
+  `got ${wakeTurns.length} wake turn(s), park index=${firstPark}, delivery index=${deliveryAt}`);
+ok("#14829: no redelivery during two more park windows after delivery",
+  terminal && Number(read(CNTF)) === attemptsAtDelivery && settled(),
+  `attempts at delivery=${attemptsAtDelivery}, final=${read(CNTF).trim()}`);
 ok("#13949: the seat PARKED (the notices exist)", parked.length > 0,
   `${sends.length} send(s): ${sends.map(s => `${s.to}: ${String(s.text).slice(0, 60)}`).join(" | ")}`);
-ok("#13949: the fifth attempt delivered — the queue is cleared and the assigner heard done",
+ok("#13949: delivery cleared the queue and the assigner heard done",
   !existsSync(PENDF) && sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || "")));
 
 console.log("\n## one notice when the park starts, one when it ends, nothing between");

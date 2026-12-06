@@ -58,6 +58,8 @@ let inspectError: string | null;
 let history: BrowserHistoryEntry[];
 let favorites: BrowserFavorite[];
 let permissions: BrowserPermission[];
+type TestReply = { found: boolean } | BrowserHistoryEntry[] | null;
+let replies: Map<string, () => Promise<TestReply>>;
 const NOW = 1_000_000;
 beforeEach(() => {
   ipc = [];
@@ -67,16 +69,20 @@ beforeEach(() => {
   history = [];
   favorites = [];
   permissions = [];
+  replies = new Map();
   vi.useFakeTimers();
   vi.setSystemTime(new Date(NOW * 1000));
   mockIPC(async (command, args) => {
     // SAFETY: mockIPC hands its payload as unknown; every call this tab makes is flat browser args.
     ipc.push({ command, args: args as BrowserArgs | null });
+    const reply = replies.get(command);
+    if (reply) return reply();
     if (command === "browser_state" || command === "browser_open") return cur;
     if (command === "browser_find") return { found: findFound };
     if (command === "browser_history") return history;
     if (command === "browser_favorites") return favorites;
     if (command === "browser_permissions") return permissions;
+    if (command === "browser_permission_revoke") { permissions = []; return null; }
     if (command === "browser_inspect") { if (inspectError) throw new Error(inspectError); return null; }
     return null;
   }, { shouldMockEvents: true });
@@ -315,17 +321,17 @@ describe("the More menu (artboard F1)", () => {
     await click(text("Pick an element for chat"));
     // the mount's commands and nothing more: repeated set_visible runs come from the read settling
     const names = [...new Set(ipc.filter(c => c.command.startsWith("plugin:opener") || c.command.startsWith("browser_")).map(c => c.command))];
-    expect(names).toEqual(["browser_state", "browser_set_visible", "browser_open", "browser_set_rect"]);
+    expect(names.sort()).toEqual(["browser_state", "browser_set_visible", "browser_open", "browser_set_rect"].sort());
     await openMore();
     await click(text("Open in your default browser"));
     expect(last("plugin:opener|open_url")).toMatchObject({ url: "http://localhost:5173/tree/popovic" });
   });
 
-  it("hides Browser settings until Settings grows a Browser section, and closes on outside click and Esc", async () => {
+  it("offers Browser settings and closes the menu on outside click and Esc", async () => {
     await sendState(PAGED());
     await mount();
     await openMore();
-    expect(text("Browser settings")).toBeNull();
+    expect(text("Browser settings")).not.toBeNull();
     await act(async () => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
     expect(host.querySelector('[role="menu"]')).toBeNull();
     await openMore();
@@ -335,10 +341,88 @@ describe("the More menu (artboard F1)", () => {
     await press(document, "Escape");
     expect(host.querySelector('[role="menu"]')).toBeNull();
   });
+
+  it("opens project settings with live preferences and applies changes through the browser", async () => {
+    cur = PAGED({ user_agent: "Firefox", zoom: 1.2, emulation: IPHONE });
+    await mount();
+    await openMore();
+    await click(text("Browser settings"));
+    expect(host.querySelector('[role="dialog"][aria-label="Browser settings"]')).not.toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: false });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Browser user agent"]');
+    expect(select?.value).toBe("Firefox");
+    expect(host.textContent).toContain("Zoom · 120%");
+    expect(host.textContent).toContain("iPhone 15 · 393×852");
+    await act(async () => { if (select) { select.value = "Chrome"; select.dispatchEvent(new Event("change", { bubbles: true })); } });
+    expect(last("browser_set_user_agent")).toEqual({ project: "trantor", preset: "Chrome" });
+    await click(button("Settings zoom in"));
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await click(text("Reset zoom"));
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: null });
+    await click(text("Fit the pane"));
+    expect(last("browser_emulate")).toEqual({ project: "trantor", device: null });
+    await press(document, "Escape");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: true });
+  });
+
+  it("reports native clear-storage and user-agent failures without claiming success", async () => {
+    cur = PAGED();
+    replies.set("browser_clear_storage", () => Promise.reject(new Error("store unavailable")));
+    replies.set("browser_set_user_agent", () => Promise.reject(new Error("page unavailable")));
+    await mount();
+    await openMore();
+    await click(text("Clear browsing data"));
+    await click(text("Clear"));
+    expect(host.textContent).toContain("Could not clear browsing data: store unavailable");
+    expect(host.textContent).not.toContain("Browsing data cleared");
+    await openMore();
+    await click(text("User agent"));
+    await click(text("Chrome"));
+    expect(host.textContent).toContain("Could not change the user agent: page unavailable");
+    replies.delete("browser_clear_storage");
+    await openMore();
+    await click(text("Clear browsing data"));
+    await click(text("Clear"));
+    expect(host.textContent).toContain("Browsing data cleared for this project");
+  });
 });
 
 describe("the find bar (artboard F3)", () => {
   const findInput = () => host.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+
+  it("discards old results after editing, clears an empty query, and resets on page changes", async () => {
+    cur = PAGED();
+    await mount();
+    await chord("f");
+    await typeInto(findInput(), "old");
+    let finish: (value: TestReply) => void = () => {};
+    replies.set("browser_find", () => new Promise(resolve => { finish = resolve; }));
+    await press(findInput(), "Enter");
+    await typeInto(findInput(), "new");
+    await act(async () => { finish({ found: true }); });
+    expect(host.textContent).not.toContain("match found");
+    replies.delete("browser_find");
+    await press(findInput(), "Enter");
+    expect(host.textContent).toContain("match found");
+    await typeInto(findInput(), "");
+    expect(last("browser_find")).toEqual({ project: "trantor", text: "", backwards: false });
+    expect(host.textContent).not.toContain("match found");
+    await typeInto(findInput(), "another page");
+    await sendState(PAGED({ active_page: "p2" }));
+    expect(findInput()?.value).toBe("");
+  });
+
+  it("reports a failed find without claiming there are no matches", async () => {
+    cur = PAGED();
+    replies.set("browser_find", () => Promise.reject(new Error("find unavailable")));
+    await mount();
+    await chord("f");
+    await typeInto(findInput(), "word");
+    await press(findInput(), "Enter");
+    expect(host.textContent).toContain("Find unavailable");
+    expect(host.textContent).not.toContain("no match");
+  });
 
   it("opens on Cmd+F, steps through matches on Enter, and reports found or not", async () => {
     await sendState(PAGED());
@@ -460,6 +544,50 @@ describe("the device bar and the letterbox (artboard F2)", () => {
 
 describe("the history, favorites and permissions panel (artboard F4)", () => {
   const openPanel = async (item: string) => { await click(button("More")); await click(text(item)); };
+
+  it("opens history on Cmd+Y and keeps native content behind popovers", async () => {
+    cur = PAGED();
+    await mount();
+    await openMore();
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: false });
+    await chord("y");
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(panelTab("History")?.getAttribute("aria-selected")).toBe("true");
+    await sendState(PAGED({ url: "https://example.com/" }));
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: false });
+    await click(button("Close panel"));
+    expect(last("browser_set_visible")).toEqual({ project: "trantor", visible: true });
+  });
+
+  it("distinguishes history loading, failure and empty results, and retries", async () => {
+    cur = PAGED();
+    let finish: (value: TestReply) => void = () => {};
+    replies.set("browser_history", () => new Promise(resolve => { finish = resolve; }));
+    await mount();
+    await chord("y");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Loading…");
+    expect(host.textContent).not.toContain("No pages visited");
+    await act(async () => { finish(null); });
+    expect(host.textContent).toContain("Could not load this list");
+    replies.delete("browser_history");
+    history = [{ url: "https://example.com/", title: "Example", at: NOW }];
+    await click(text("Retry"));
+    expect(text("Example")).not.toBeNull();
+  });
+
+  it("keeps a permission visible when revocation fails", async () => {
+    cur = PAGED();
+    permissions = [{ host: "example.com", rule: "site" }];
+    replies.set("browser_permission_revoke", () => Promise.reject(new Error("not available")));
+    await mount();
+    await openPanel("Site permissions");
+    await click(text("Revoke"));
+    expect(host.textContent).toContain("Could not revoke access");
+    expect(host.textContent).toContain("example.com");
+    replies.delete("browser_permission_revoke");
+    await click(text("Revoke"));
+    expect(host.textContent).not.toContain("example.com");
+  });
 
   it("lists history newest-first with host and age, and a row navigates", async () => {
     history = [

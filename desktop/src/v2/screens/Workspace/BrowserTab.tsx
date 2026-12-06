@@ -32,6 +32,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
   const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
   useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
   const regionRef = useRef<HTMLDivElement | null>(null);
   const openedRef = useRef(false);
   const line = drivingLine(state);
@@ -65,19 +66,18 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
     return () => { ro.disconnect(); cancelAnimationFrame(frame); };
   }, [commands, read, state.popped_out, maximized]);
 
-  // The native page is an OS view above this markup, so it shows only while a page is open in the
-  // tab; the unmount cleanup hides it whenever the tab or the Workspace stops showing the browser.
+  // Native pages paint above HTML; hide this tab's page while its popovers need the space.
   useEffect(() => {
-    const show = state.url !== null && !state.popped_out;
-    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} read=${read}`);
+    const show = state.url !== null && !state.popped_out && !overlayOpen;
+    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen}`);
     commands.setVisible(show);
     return () => commands.setVisible(false);
-  }, [commands, state.url, state.popped_out]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [commands, state.url, state.popped_out, overlayOpen]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <BrowserToolbar browser={browser} maximized={maximized} onMaximize={onMaximize}
-        onScreenshot={onScreenshot} onPickElement={onPickElement} />
+        onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">

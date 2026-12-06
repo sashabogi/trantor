@@ -2,7 +2,7 @@ import { useActivePane } from "../useActivePane";
 // Developer mode's bottom panel frame; terminal, output and problems bodies arrive as props (#14071).
 // #14241: the top-edge handle is the shared Splitter, and the header tabs ride the shared Tabs bar.
 // #14512: closed renders nothing — the top bar's bottom toggle (and Ctrl+`) brings it back.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { useShellMode } from "../../shell/shellMode";
 import { usePanelSlot } from "../../shell/panelSlots";
@@ -13,10 +13,10 @@ import { Tabs } from "../Tabs";
 type PanelTab = { id: BottomPanelTab; label: string; body: ReactNode };
 
 /** #14619: Agent is the selected seat's own session view, a different target from an operator shell. */
-export function BottomPanel({ terminal, agent, output, problems }: { terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
+export function BottomPanel({ project, terminal, agent, output, problems }: { project: string; terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
   const pane = useActivePane();
   const mode = useShellMode();
-  const state = useBottomPanelState(mode);
+  const state = useBottomPanelState(mode, project);
   const panel = useRef<HTMLDivElement | null>(null);
   const tabs = ([
     { id: "agent", label: "Agent", body: agent },
@@ -31,8 +31,17 @@ export function BottomPanel({ terminal, agent, output, problems }: { terminal?: 
   useEffect(() => {
     if (selected) setVisited(tabs => tabs.has(selected.id) ? tabs : new Set([...tabs, selected.id]));
   }, [selected?.id]);
-  const columnHeight = () => panel.current?.parentElement?.getBoundingClientRect().height || window.innerHeight;
-  const height = clampHeight(state.height, columnHeight());
+  const [columnHeight, setColumnHeight] = useState(() => window.innerHeight);
+  useLayoutEffect(() => {
+    const column = panel.current?.parentElement;
+    const measure = () => setColumnHeight(column?.getBoundingClientRect().height || window.innerHeight);
+    measure();
+    const observer = column && "ResizeObserver" in window ? new ResizeObserver(measure) : null;
+    if (column) observer?.observe(column);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [state.open, state.maximised, tabs.length]);
+  const height = clampHeight(state.height, columnHeight);
 
   useEffect(() => {
     if (!tabs.length) return;
@@ -64,9 +73,9 @@ export function BottomPanel({ terminal, agent, output, problems }: { terminal?: 
     <div ref={panel} className={state.maximised ? "shrink-0" : "relative flex shrink-0 flex-col"}
       style={state.maximised ? undefined : { height }}>
       {!state.maximised && <Splitter orientation="rows" edge="top" label="Resize bottom panel"
-        title="Drag to resize, or use the up and down arrow keys"
-        value={height} min={MIN_HEIGHT} max={maxHeight(columnHeight())}
-        onChange={state.setHeight} onCommit={state.commitHeight} />}
+        title="Drag to resize, double-click to reset, or use the up and down arrow keys"
+        value={height} min={MIN_HEIGHT} max={maxHeight(columnHeight)}
+        onChange={state.setHeight} onCommit={state.commitHeight} onReset={state.resetHeight} />}
       <section {...pane} aria-label="Bottom panel" className={state.maximised
         ? "absolute inset-0 z-40 flex min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)]"
         : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)]"}>

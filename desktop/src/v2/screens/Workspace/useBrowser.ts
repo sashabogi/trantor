@@ -29,11 +29,11 @@ type BrowserCommands = {
   selectPage: (page: string) => void;
   // Wave 2, B5 controls.
   zoom: (level: number | null) => void;
-  setUserAgent: (preset: string | null) => void;
+  setUserAgent: (preset: string | null) => Promise<string | null>;
   emulate: (device: BrowserDevice | null) => void;
   findClear: () => void;
-  permissionRevoke: (host: string) => void;
-  clearStorage: () => void;
+  permissionRevoke: (host: string) => Promise<boolean>;
+  clearStorage: () => Promise<string | null>;
   /** Runs the Inspector; resolves to its error's words, or null when it opened. */
   inspect: () => Promise<string | null>;
   /** Steps through matches; resolves to whether one was found, or null when the backend is away. */
@@ -106,6 +106,10 @@ export function useBrowser(project: string): BrowserView {
   const call = useCallback(<T,>(command: string, args: BrowserArgs): Promise<T | null> =>
     invoke<T>(command, { project, ...args }).catch(() => null), [project]);
 
+  const perform = useCallback((command: string, args: BrowserArgs): Promise<string | null> =>
+    invoke(command, { project, ...args }).then(() => null)
+      .catch((e): string => (e instanceof Error ? e.message : String(e))), [project]);
+
   const commands = useMemo<BrowserCommands>(() => ({
     open: rect => send("browser_open", { url: null, rect }),
     setRect: rect => send("browser_set_rect", { rect }),
@@ -122,18 +126,15 @@ export function useBrowser(project: string): BrowserView {
     closePage: page => send("browser_close_page", { page }),
     selectPage: page => send("browser_select_page", { page }),
     zoom: level => send("browser_zoom", { level }),
-    setUserAgent: preset => send("browser_set_user_agent", { preset }),
+    setUserAgent: preset => perform("browser_set_user_agent", { preset }),
     emulate: device => send("browser_emulate", { device }),
     findClear: () => send("browser_find_clear", {}),
-    permissionRevoke: host => send("browser_permission_revoke", { host }),
-    clearStorage: () => send("browser_clear_storage", {}),
-    // The Inspector's failure is the one command error the operator must see in words.
-    inspect: () => invoke<null>("browser_inspect", { project })
-      .then((): string | null => null)
-      .catch((e): string => (e instanceof Error ? e.message : String(e))),
+    permissionRevoke: host => invoke("browser_permission_revoke", { project, host }).then(() => true).catch(() => false),
+    clearStorage: () => perform("browser_clear_storage", {}),
+    inspect: () => perform("browser_inspect", {}),
     find: (text, backwards) => call<{ found: boolean }>("browser_find", { text, backwards }).then(r => r?.found ?? null),
     favoriteToggle: (url, title) => call<boolean>("browser_favorite_toggle", { url, title }),
-  }), [send, call]);
+  }), [send, call, perform, project]);
 
   const load = useMemo<BrowserLoad>(() => ({
     history: () => call<BrowserHistoryEntry[]>("browser_history", {}),

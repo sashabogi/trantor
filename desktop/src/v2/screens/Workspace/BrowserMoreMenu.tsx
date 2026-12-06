@@ -1,6 +1,6 @@
 // The More menu (artboard F1, #14516): everything that is not a toolbar button — pages, zoom, the
 // user agent list, find, devices, history, favorites, permissions, clear data, the chat actions,
-// open external. "Browser settings" stays hidden until Settings gains a Browser section.
+// open external and the project's browser settings.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, ChevronRight, MousePointer2, MoreHorizontal, Minus, Plus } from "lucide-react";
 import { ChoiceRow } from "../../ui/ComposerMenu";
@@ -34,7 +34,7 @@ function ActionRow({ label, kbd, title, disabled, onPick, trailing }: {
 }
 
 export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClosePage, onZoom, onUserAgent,
-  maxHeight, onForward, onInspect, onFind, onDevices, onPanel, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
+  maxHeight, onForward, onInspect, onFind, onDevices, onPanel, onSettings, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
   maxHeight?: number;
   onForward?: () => void;
   onInspect?: () => void;
@@ -49,6 +49,7 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
   onFind: () => void;
   onDevices: () => void;
   onPanel: (tab: BrowserPanelTab) => void;
+  onSettings: () => void;
   onFavorite: () => void;
   onClearStorage: () => void;
   onScreenshot: () => void;
@@ -133,7 +134,7 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
               <ActionRow label="Pick an element for chat" title="Pick an element and add it to chat" onPick={() => { onPickElement(); onClose(); }} trailing={<MousePointer2 size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />} />
               <ActionRow label="Open in your default browser" title={hasPage ? "Open the current page in your default browser" : "Nothing open to open"}
                 disabled={!hasPage} onPick={() => { onOpenExternal(); onClose(); }} />
-              {/* "Browser settings" joins this menu when Settings grows a Browser section (#14516). */}
+              <ActionRow label="Browser settings" onPick={() => { onSettings(); onClose(); }} />
             </>
           )}
         </div>
