@@ -62,6 +62,8 @@ pgTest('no measurements removes prior for that bound dimension; missing rates st
   assert.equal(missingTokens.summary.samples[0].reason, 'insufficient_token_samples');
   assert.equal(draft(f, [turn('a', 1, 0)]).policy.qualityPriors.length, 0);
   const result = draft(f, [turn('a', 10, 10)], { policy: policyWith(f.policy, { qualityPriors: [] }) });
+  assert.equal(result.summary.planning.assignedCards, 0);
+  assert.ok(result.summary.planning.assignments[0].excluded[0].reasons.includes('no_estimate'));
   assert.deepEqual(result.policy.qualityPriors[0].rates, { usdMicrosPerMTok: null, quotaMillionthsPerMTok: null });
   assert.equal(result.policy.qualityPriors[0].priceVersion, null);
   const snapshot = snapshotWith(f.snapshot, { policyVersion: result.policy.version });

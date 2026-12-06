@@ -99,6 +99,11 @@ pgTest('empty policy derives from stored turns and live seats; granted timer rec
   assert.equal(derived.summary.priorsDerived, 1);
   assert.equal(derived.policy.qualityPriors[0].sampleCount, 5);
   assert.equal(derived.policy.qualityPriors[0].judged, 0);
+  assert.equal(derived.summary.planning.readyCards, 2);
+  assert.ok(derived.summary.planning.assignedCards > 0);
+  assert.ok(derived.summary.planning.assignments.some(row => row.candidate?.seatId === 'seat-0'));
+  const beforeActivation = await f.pool.query("SELECT policy_version FROM dispatcher_authority_state WHERE org_id='org'");
+  assert.equal(beforeActivation.rows[0].policy_version, empty.version);
   await activate(derived.policy, empty.version);
   const decisionsBefore = (await f.pool.query('SELECT count(*)::int n FROM dispatcher_decisions')).rows[0].n;
   const scheduled = async () => (await f.pool.query(`SELECT row FROM dispatcher_audit
