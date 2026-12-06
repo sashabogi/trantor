@@ -1,38 +1,59 @@
 // Extensions and tools screen (#13993): Open VSX browse is live; installs wait on the extension-host spike (#13985).
+// Agent tools, Skills and Plugins list what trantor extensions reads; Model providers is the bottom bar's set (#14826).
 import { useState } from "react";
-import { NotWired, type ScreenProps } from "../..";
+import type { ScreenProps } from "../..";
+import type { BalanceRow } from "../../../features/fleet/balanceChips";
 import { Detail } from "./Detail";
 import { useOpenVsxSearch } from "./hooks";
+import { InstalledDetail, InstalledList } from "./Installed";
+import { itemsOf, useInventory, type InstalledItem, type InventoryKind, type InventoryState } from "./inventory";
 import type { Ext, SortKey } from "./openvsx";
+import { ProviderDetail, ProvidersList } from "./Providers";
 import { Rail, useProviders, type Category } from "./Rail";
 import { Results } from "./Results";
 
-const NOT_WIRED = {
-  mcp: { title: "Agent tools (MCP)", line: "The installed MCP servers and the registry are not readable from the hub yet." },
-  skills: { title: "Skills", line: "The installed skills are not readable from the hub yet." },
-  plugins: { title: "Plugins", line: "The installed plugins are not readable from the hub yet." },
-  providers: { title: "Model providers", line: "Connected providers show in the Installed list; adding one is not wired yet." },
-} as const satisfies Record<"mcp" | "skills" | "plugins" | "providers", { title: string; line: string }>;
-
-export function ExtensionsScreen({ client }: ScreenProps) {
+export function ExtensionsScreen({ client, project }: ScreenProps) {
   const [category, setCategory] = useState<Category>("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("relevance");
   const [picked, setPicked] = useState<Ext | null>(null);
+  const [pickedItem, setPickedItem] = useState<InstalledItem | null>(null);
+  const [pickedProvider, setPickedProvider] = useState<string | null>(null);
   const editorLive = category === "all" || category === "editor";
   const search = useOpenVsxSearch(query, sort, editorLive);
   const providers = useProviders(client);
+  const inventory = useInventory(project);
   const total = search.status === "ready" && query.trim() === "" ? search.data.total : null;
   const selected = picked && search.status === "ready" && search.data.items.some(e => e.id === picked.id) ? picked : null;
   return (
     <div className="flex h-full min-h-0 bg-[var(--v2-bg)]">
-      <Rail category={category} onCategory={setCategory} openVsxTotal={total} providers={providers} />
-      {editorLive ? (
+      <Rail category={category} onCategory={setCategory} openVsxTotal={total} providers={providers} inventory={inventory.data} />
+      {editorLive && (
         <>
           <Results query={query} onQuery={setQuery} sort={sort} onSort={setSort} state={search} selectedId={selected?.id ?? null} onSelect={setPicked} />
           <Detail client={client} ext={selected} />
         </>
-      ) : <NotWired {...NOT_WIRED[category]} />}
+      )}
+      {(category === "mcp" || category === "skills" || category === "plugins") && (
+        <InstalledPage kind={category} inventory={inventory} picked={pickedItem} onPick={setPickedItem} />
+      )}
+      {category === "providers" && (
+        <>
+          <ProvidersList providers={providers} selected={pickedProvider} onSelect={(p: BalanceRow) => setPickedProvider(p.provider)} />
+          <ProviderDetail provider={providers?.find(p => p.provider === pickedProvider) ?? null} />
+        </>
+      )}
     </div>
+  );
+}
+
+function InstalledPage({ kind, inventory, picked, onPick }: { kind: InventoryKind; inventory: InventoryState; picked: InstalledItem | null; onPick: (x: InstalledItem) => void }) {
+  // A row picked on another page, or gone after a re-read, leaves the detail pane empty.
+  const current = itemsOf(inventory.data, kind).find(x => x.kind === picked?.kind && x.item.id === picked.item.id) ?? null;
+  return (
+    <>
+      <InstalledList kind={kind} inventory={inventory} selectedId={current?.item.id ?? null} onSelect={onPick} />
+      <InstalledDetail x={current} />
+    </>
   );
 }

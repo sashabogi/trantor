@@ -4,6 +4,7 @@ import type { HubClient } from "../../../shared/api/client";
 import type { BalanceRow } from "../../../features/fleet/balanceChips";
 import { readBalances, visibleBalanceRows } from "../../shell/useBalances";
 import { monogram } from "../../ui/identity";
+import { hasError, isEnabled, itemsOf, type Inventory, type InventoryKind } from "./inventory";
 
 export type Category = "all" | "editor" | "mcp" | "skills" | "plugins" | "providers";
 
@@ -38,14 +39,24 @@ export function useProviders(client: HubClient): BalanceRow[] | null {
 
 type RailProps = {
   category: Category; onCategory: (c: Category) => void;
-  openVsxTotal: number | null; providers: BalanceRow[] | null;
+  openVsxTotal: number | null; providers: BalanceRow[] | null; inventory: Inventory | null;
 };
 
-export function Rail({ category, onCategory, openVsxTotal, providers }: RailProps) {
-  const failing = providers?.filter(p => providerHealth(p) === "bad").length ?? 0;
+const INVENTORY_KINDS: InventoryKind[] = ["mcp", "skills", "plugins"];
+
+function failingCount(providers: BalanceRow[] | null, inventory: Inventory | null): number {
+  const bad = providers?.filter(p => providerHealth(p) === "bad").length ?? 0;
+  if (!inventory) return bad;
+  return bad + INVENTORY_KINDS.flatMap(k => itemsOf(inventory, k)).filter(x => hasError(x, inventory.errors)).length;
+}
+
+export function Rail({ category, onCategory, openVsxTotal, providers, inventory }: RailProps) {
+  const failing = failingCount(providers, inventory);
   const count = (c: Category): string => {
     if (c === "editor") return openVsxTotal === null ? "Open VSX" : `${openVsxTotal.toLocaleString("en-US")} on Open VSX`;
     if (c === "providers") return providers ? String(providers.length) : "";
+    if (c === "mcp" || c === "skills" || c === "plugins") return inventory ? String(itemsOf(inventory, c).length) : "";
+    if (c === "all") return providers && inventory ? String(providers.length + INVENTORY_KINDS.reduce((n, k) => n + itemsOf(inventory, k).length, 0)) : "";
     return "";
   };
   return (
@@ -65,7 +76,7 @@ export function Rail({ category, onCategory, openVsxTotal, providers }: RailProp
         <span>INSTALLED</span>
         <span>{failing > 0 ? `${failing} failing` : ""}</span>
       </div>
-      <InstalledList providers={providers} />
+      <InstalledList providers={providers} inventory={inventory} onCategory={onCategory} />
       <div className="mt-auto rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-2.5 text-v2-body leading-snug text-[var(--v2-muted)]">
         Only you install. Seats can ask for a tool; it lands in your Inbox.
       </div>
@@ -73,22 +84,43 @@ export function Rail({ category, onCategory, openVsxTotal, providers }: RailProp
   );
 }
 
-function InstalledList({ providers }: { providers: BalanceRow[] | null }) {
-  if (providers === null) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Reading what is installed...</div>;
-  if (providers.length === 0) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Nothing readable as installed yet.</div>;
+function Dot({ h }: { h: Health }) {
+  return <span role="img" aria-label={DOT_LABEL[h]} title={DOT_LABEL[h]} className="h-2 w-2 shrink-0 rounded-full" style={{ background: DOT[h] }} />;
+}
+
+function Item({ name, h, sub }: { name: string; h: Health | null; sub?: string }) {
+  return (
+    <li className="flex items-center gap-2 px-1.5 py-[5px] text-v2-base">
+      <span aria-hidden className="v2-mono flex h-[22px] w-[22px] items-center justify-center rounded-md bg-[var(--v2-panel-2)] text-v2-micro text-[var(--v2-text-2)]">{monogram(name)}</span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      {sub && <span className="text-v2-small text-[var(--v2-muted)]">{sub}</span>}
+      {h && <Dot h={h} />}
+    </li>
+  );
+}
+
+/** Providers, MCP servers and plugins by name; skills as one count row, there are too many to list here. */
+function InstalledList({ providers, inventory, onCategory }: { providers: BalanceRow[] | null; inventory: Inventory | null; onCategory: (c: Category) => void }) {
+  if (providers === null && inventory === null) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Reading what is installed...</div>;
+  const mcp = itemsOf(inventory, "mcp");
+  const plugins = itemsOf(inventory, "plugins");
+  const skills = inventory?.skills.length ?? 0;
+  if ((providers?.length ?? 0) + mcp.length + plugins.length + skills === 0) {
+    return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Nothing readable as installed yet.</div>;
+  }
+  const errors = inventory?.errors ?? [];
   return (
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-      {providers.map(p => {
-        const name = p.label ?? p.provider;
-        const h = providerHealth(p);
-        return (
-          <li key={p.provider} className="flex items-center gap-2 px-1.5 py-[5px] text-v2-base">
-            <span aria-hidden className="v2-mono flex h-[22px] w-[22px] items-center justify-center rounded-md bg-[var(--v2-panel-2)] text-v2-micro text-[var(--v2-text-2)]">{monogram(name)}</span>
-            <span className="min-w-0 flex-1 truncate">{name}</span>
-            <span role="img" aria-label={DOT_LABEL[h]} title={DOT_LABEL[h]} className="h-2 w-2 rounded-full" style={{ background: DOT[h] }} />
-          </li>
-        );
-      })}
+      {(providers ?? []).map(p => <Item key={p.provider} name={p.label ?? p.provider} h={providerHealth(p)} />)}
+      {mcp.map(x => <Item key={x.item.id} name={x.item.name} sub="MCP" h={hasError(x, errors) ? "bad" : isEnabled(x) ? "ok" : null} />)}
+      {plugins.map(x => <Item key={x.item.id} name={x.item.name} sub="plugin" h={hasError(x, errors) ? "bad" : isEnabled(x) ? "ok" : null} />)}
+      {skills > 0 && (
+        <li>
+          <button type="button" onClick={() => onCategory("skills")} className="flex w-full items-center gap-2 px-1.5 py-[5px] text-left text-v2-base text-[var(--v2-text-2)] hover:text-[var(--v2-text)]">
+            {skills} skills
+          </button>
+        </li>
+      )}
     </ul>
   );
 }
