@@ -783,7 +783,8 @@ fn zoom_clamps_resets_and_persists_per_project() {
     core.emulate("p", device::preset("Laptop")).expect("emulate");
     let again = mk();
     let st = again.state("p");
-    assert_eq!((st.zoom, st.user_agent.as_str(), st.emulation.map(|d| d.name)), (1.5, "Chrome", Some("Laptop".to_string())));
+    // #14598: a device preset lasts the session only; a relaunch fits the pane again
+    assert_eq!((st.zoom, st.user_agent.as_str(), st.emulation.map(|d| d.name)), (1.5, "Chrome", None));
     assert_eq!(again.state("other").zoom, 1.0);
     core.emulate("p", None).expect("end emulation");
     core.zoom("p", None).expect("reset");
@@ -1386,6 +1387,28 @@ fn an_embedded_frames_navigation_never_replaces_the_page_address() {
     drop(a);
     let b = rig_on(&dir);
     assert_eq!(b.core.state("p").url, "https://www.cnbc.com/", "the page comes back after a relaunch");
+}
+
+/// #14598: the operator's pane rendered a 1920x1080 frame scaled into the middle pane on every
+/// launch. The Desktop preset had been saved in prefs.json (by a click or an agent's
+/// browser_resize) and came back forever. A saved preset is ignored: the page fills the pane.
+#[test]
+fn a_device_preset_saved_by_an_older_build_does_not_come_back() {
+    let dir = tmp("preset");
+    std::fs::create_dir_all(dir.join("data")).expect("dir");
+    std::fs::write(
+        dir.join("data").join("prefs.json"),
+        r#"{"p":{"zoom":1.25,"user_agent":"Safari","emulation":{"name":"Desktop","w":1920.0,"h":1080.0,"mobile":false}}}"#,
+    )
+    .expect("prefs");
+    let r = rig_on(&dir);
+    r.core.open("p", Some("http://localhost:3000/".into()), R).expect("open");
+    let st = r.core.state("p");
+    assert_eq!((st.zoom, st.emulation), (1.25, None));
+    let open = r.fake.last("open p pg1").expect("opened");
+    assert!(open.contains(" 800 ") && open.ends_with("zoom=1.25"), "the pane's own width at the operator's zoom, no letterbox: {open}");
+    r.core.emulate("p", device::preset("Desktop")).expect("emulate");
+    assert!(!std::fs::read_to_string(dir.join("data").join("prefs.json")).expect("read").contains("emulation"), "never written back");
 }
 
 /// #14561: with a device preset on, a popped-out page is zoomed so the preset's width fits the

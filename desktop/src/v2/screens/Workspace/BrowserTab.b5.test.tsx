@@ -396,6 +396,18 @@ describe("the device bar and the letterbox (artboard F2)", () => {
     expect(last("browser_emulate")).toEqual({ project: "trantor", device: IPHONE });
   });
 
+  it("leads with Fit, pressed while no device is on, and Fit returns a preset to the pane's own size (#14598)", async () => {
+    await sendState(PAGED());
+    await mount();
+    await openDevices();
+    expect(button("Fit")?.getAttribute("aria-pressed")).toBe("true");
+    await sendState(PAGED({ emulation: IPHONE }));
+    expect(button("Fit")?.getAttribute("aria-pressed")).toBe("false");
+    await click(button("Fit"));
+    expect(last("browser_emulate")).toEqual({ project: "trantor", device: null });
+    expect(text("Done")).not.toBeNull();
+  });
+
   it("seeds the size fields from the live emulation and applies a custom size on Enter", async () => {
     await sendState(PAGED({ emulation: IPHONE }));
     await mount();

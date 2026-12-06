@@ -147,7 +147,7 @@ that device's (iPhone and iPad: Mobile Safari; Pixel: Chrome Android) until emul
 WebKit cannot fake touch or device pixel ratio: the device bar says so.
 
 `BrowserState` gains `zoom: f64`, `user_agent: String` (preset name or `"Safari"`),
-`emulation: Option<Device>`. Zoom, user agent, emulation, history, favorites persist per project.
+`emulation: Option<Device>`. Zoom, user agent, history, favorites persist per project. Emulation lasts the session: a relaunch fits the pane again (#14598).
 
 ### Socket ops added
 

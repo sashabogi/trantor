@@ -130,7 +130,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
 
       {findOpen && <BrowserFindBar onFind={commands.find} onClose={closeFind} />}
 
-      {devicesOn && <BrowserDeviceBar device={state.emulation} onEmulate={commands.emulate} onDone={doneDevices} />}
+      {devicesOn && <BrowserDeviceBar device={state.emulation} onEmulate={commands.emulate} onFit={() => commands.emulate(null)} onDone={doneDevices} />}
 
   </>;
 }

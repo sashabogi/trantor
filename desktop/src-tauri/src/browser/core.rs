@@ -83,12 +83,15 @@ pub trait Emitter: Send + Sync {
     fn reveal(&self, project: &str);
 }
 
-/// Settings that persist per project.
+/// Settings that persist per project (zoom and user agent; emulation is held for the session).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub zoom: f64,
     pub user_agent: String,
+    /// #14598: never saved or loaded. A saved Desktop preset letterboxed the pane at 1920x1080 on
+    /// every launch; a relaunch fits the pane, like a normal browser.
+    #[serde(skip)]
     pub emulation: Option<Device>,
 }
 
