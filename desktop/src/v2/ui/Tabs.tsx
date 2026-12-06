@@ -33,6 +33,8 @@ export type TabSpec<T extends string = string> = {
   /** The tab's top edge colour (a seat's brand colour): full on the active tab, at ~70% on the rest. */
   topColor?: string;
   ariaLabel?: string;
+  /** #13917: a short caption that stays visible on the tab, even an icon-only one: where a seat runs. */
+  badge?: string;
 };
 
 export type TabsProps<T extends string> = {
@@ -105,6 +107,7 @@ function StackedTab<T extends string>({ t, on, i, tabbable, p, buttons, onKeyNav
         </span>}
         {!t.iconOnly && t.sub}
       </button>
+      {t.badge && <span data-tab-badge className="pointer-events-none absolute bottom-0.5 left-1/2 max-w-full -translate-x-1/2 truncate rounded-sm bg-[var(--v2-panel-2)] px-1 text-v2-micro text-[var(--v2-muted)]">{t.badge}</span>}
       {t.beside}
       {t.close && p.onClose && (
         <IconButton label={t.closeLabel ?? `Close ${t.label}`} title={t.closeLabel ?? "Close tab"} size={18} onClick={() => p.onClose?.(t.id)}>
@@ -162,6 +165,7 @@ export function Tabs<T extends string>(p: TabsProps<T>) {
                 {t.leading}
                 <span className="max-w-[160px] truncate">{t.label}</span>
                 {t.sub}
+                {t.badge && <span data-tab-badge className="shrink-0 text-v2-small text-[var(--v2-muted)]">{t.badge}</span>}
                 {t.dirty && <span title="Unsaved changes" aria-label="Unsaved changes" role="img" className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--v2-accent)]" />}
               </button>
               {t.close && p.onClose && (

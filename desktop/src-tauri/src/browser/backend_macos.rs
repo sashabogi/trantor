@@ -26,6 +26,11 @@ use tauri::{AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager, Webv
 /// A popup page that calls window.close() navigates here; the navigation hook swallows it and
 /// reports `CloseRequested` (no page-to-Rust channel is exposed to remote sites).
 const CLOSE_HOST: &str = "trantor-close.invalid";
+/// #14598: Cmd+plus/minus/0 pressed inside a page go to WebKit, not to the app's chords. The hook
+/// reports them as a window.open to this host (a user gesture, so never blocked, and unlike a
+/// navigation it fires no beforeunload); `open_popup` swallows it and reports `ZoomKey`.
+const ZOOM_HOST: &str = "trantor-zoom.invalid";
+const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
 const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.href='https://trantor-close.invalid/'}catch(e){}};}catch(e){}})();";
 
 struct PageWv {
@@ -143,6 +148,10 @@ macro_rules! wire {
 /// makes WebKit link it to its opener: `window.opener`, `postMessage` and `window.close()` work.
 /// The webview starts in a hidden window; `open_page` moves it into the page strip.
 fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWindowFeatures) -> NewWindowResponse<Wry> {
+    if let Some(step) = zoom_step(&url) {
+        opener.send(BackendEvent::ZoomKey(step));
+        return NewWindowResponse::Deny;
+    }
     if !(matches!(url.scheme(), "http" | "https") || url.as_str() == "about:blank") {
         return NewWindowResponse::Deny;
     }
@@ -157,7 +166,8 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
         .visible(false)
         .focused(false)
         .user_agent(&ua)
-        .initialization_script(CLOSE_HOOK);
+        .initialization_script(CLOSE_HOOK)
+        .initialization_script(ZOOM_HOOK);
     let builder = wire!(builder, shared, route);
     let Ok(window) = builder.build() else { return NewWindowResponse::Deny };
     let mut q = lock(&shared.pending);
@@ -172,6 +182,19 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
     drop(q);
     opener.send(BackendEvent::NewWindow(url.to_string()));
     NewWindowResponse::Create { window }
+}
+
+/// The page key hook's report: in 1, out -1, reset 0; None for any other url.
+fn zoom_step(url: &tauri::Url) -> Option<i8> {
+    if url.host_str() != Some(ZOOM_HOST) {
+        return None;
+    }
+    match url.path() {
+        "/in" => Some(1),
+        "/out" => Some(-1),
+        "/reset" => Some(0),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -503,7 +526,8 @@ impl Backend for MacBackend {
             let route = Route::new(project, Some(page), self.sink.clone());
             let mut builder = WebviewBuilder::new(format!("bv-{}-{}", slug(project), page), WebviewUrl::External(parsed))
                 .user_agent(&spec.ua)
-                .data_store_identifier(store_id(project));
+                .data_store_identifier(store_id(project))
+                .initialization_script(ZOOM_HOOK);
             if spec.popup {
                 builder = builder.initialization_script(CLOSE_HOOK);
             }
@@ -522,6 +546,8 @@ impl Backend for MacBackend {
             // SAFETY: as in `sample`; these closures run on the main thread.
             let web: &WKWebView = unsafe { &*pw.inner().cast() };
             web.setClipsToBounds(true);
+            // #14598: trackpad pinch zooms the page, as in Safari
+            unsafe { web.setAllowsMagnification(true) };
             if let Some(parent) = unsafe { web.superview() } {
                 parent.setClipsToBounds(true);
             }
@@ -944,5 +970,23 @@ mod title_inset_tests {
     #[test]
     fn an_overlay_title_bar_has_no_inset_because_the_dom_starts_at_the_top() {
         assert_eq!(inset_of(Some(TitleGeometry { open: true, content_h: Some(820.0), layout_h: 792.0, transparent_title: true })), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod zoom_hook_tests {
+    use super::*;
+
+    fn step(u: &str) -> Option<i8> {
+        zoom_step(&tauri::Url::parse(u).expect("url"))
+    }
+
+    /// #14598: the key hook's three reports, and nothing else is mistaken for one.
+    #[test]
+    fn the_page_key_hook_reports_in_out_and_reset() {
+        assert_eq!((step("https://trantor-zoom.invalid/in"), step("https://trantor-zoom.invalid/out"), step("https://trantor-zoom.invalid/reset")), (Some(1), Some(-1), Some(0)));
+        assert_eq!(step("https://trantor-zoom.invalid/other"), None);
+        assert_eq!(step("https://example.com/in"), None);
+        assert!(ZOOM_HOOK.contains(ZOOM_HOST) && ZOOM_HOOK.contains("window.top!==window"));
     }
 }

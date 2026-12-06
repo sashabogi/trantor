@@ -16,7 +16,7 @@ function hoverRows(seat: SeatView, card: Card | undefined, branch: Branch, chang
     card ? { key: "Doing", value: <span className="text-[var(--v2-accent)]">#{card.id} {card.title}</span> } : null,
     branch ? { key: "Branch", mono: true, value: `${branch.name}${branch.ahead ? ` ↑${branch.ahead}` : ""}` } : null,
     changes && changes.files > 0 ? { key: "Changes", value: <><span className="text-[var(--v2-ok)]">+{changes.plus}</span> <span className="text-[var(--v2-bad)]">-{changes.minus}</span> · {changes.files} {changes.files === 1 ? "file" : "files"}</> } : null,
-    seat.machine ? { key: "Machine", value: seat.machine } : null,
+    seat.place ? { key: "Machine", value: seat.place } : null,
     mayDo ? { key: "May do", value: mayDo.label.replace(/^New sessions: /, "") } : null,
   ];
   return rows.filter((r): r is HoverRow => r !== null);

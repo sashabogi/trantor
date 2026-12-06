@@ -83,12 +83,15 @@ pub trait Emitter: Send + Sync {
     fn reveal(&self, project: &str);
 }
 
-/// Settings that persist per project.
+/// Settings that persist per project (zoom and user agent; emulation is held for the session).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub zoom: f64,
     pub user_agent: String,
+    /// #14598: never saved or loaded. A saved Desktop preset letterboxed the pane at 1920x1080 on
+    /// every launch; a relaunch fits the pane, like a normal browser.
+    #[serde(skip)]
     pub emulation: Option<Device>,
 }
 
@@ -541,15 +544,9 @@ impl BrowserCore {
         }
         let (project_s, page_s) = (project.to_string(), page.to_string());
         match ev {
-            BackendEvent::Navigated(url) => {
-                if real_url(&url) {
-                    self.update(project, |p| {
-                        if let Some(r) = p.page_mut(page) {
-                            r.st.url = url;
-                        }
-                    });
-                }
-            }
+            // #14598: any frame's navigation, an embedded one included, so never the page's
+            // address: that comes from the main frame's load events and the poller's WKWebView.URL.
+            BackendEvent::Navigated(_) => {}
             BackendEvent::LoadStarted(url) => {
                 self.update(project, |p| {
                     if let Some(r) = p.page_mut(page) {
@@ -621,6 +618,12 @@ impl BrowserCore {
                     }
                 }
             }
+            // off the sink's thread like the other commands (it can be the main thread)
+            BackendEvent::ZoomKey(step) => spawn(Box::new(move |core| {
+                let now = core.peek(&project_s, |p| p.prefs.zoom).unwrap_or(1.0);
+                let next = if step == 0 { 1.0 } else { ((now + 0.1 * f64::from(step.signum())) * 10.0).round() / 10.0 };
+                let _ = core.zoom(&project_s, Some(next));
+            })),
             BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } => {}
         }
         self.apply_visibility(project);

@@ -206,6 +206,19 @@ describe("the More menu (artboard F1)", () => {
     expect(text("Close page")?.hasAttribute("disabled")).toBe(true);
   });
 
+  it("Cmd+plus, Cmd+minus and Cmd+0 zoom like a normal browser (#14598)", async () => {
+    await sendState(PAGED({ zoom: 1.2 }));
+    await mount();
+    await chord("=");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await chord("+", true);
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.3 });
+    await chord("-");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: 1.1 });
+    await chord("0");
+    expect(last("browser_zoom")).toEqual({ project: "trantor", level: null });
+  });
+
   it("zoom steps by a tenth, clamps at the contract's bounds, and Reset clears the level", async () => {
     await sendState(PAGED());
     await mount();
@@ -394,6 +407,18 @@ describe("the device bar and the letterbox (artboard F2)", () => {
     for (const p of DEVICE_PRESETS) expect(text(p.name)).not.toBeNull();
     await click(text("iPhone 15"));
     expect(last("browser_emulate")).toEqual({ project: "trantor", device: IPHONE });
+  });
+
+  it("leads with Fit, pressed while no device is on, and Fit returns a preset to the pane's own size (#14598)", async () => {
+    await sendState(PAGED());
+    await mount();
+    await openDevices();
+    expect(button("Fit")?.getAttribute("aria-pressed")).toBe("true");
+    await sendState(PAGED({ emulation: IPHONE }));
+    expect(button("Fit")?.getAttribute("aria-pressed")).toBe("false");
+    await click(button("Fit"));
+    expect(last("browser_emulate")).toEqual({ project: "trantor", device: null });
+    expect(text("Done")).not.toBeNull();
   });
 
   it("seeds the size fields from the live emulation and applies a custom size on Enter", async () => {

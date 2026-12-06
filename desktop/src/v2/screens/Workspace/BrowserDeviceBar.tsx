@@ -1,6 +1,6 @@
-// The device bar (artboard F2, #14516): the contract's presets, a custom size, rotate and Done.
-// Emulation letterboxes the page at the device size — size and user agent only, because WebKit
-// cannot fake touch or pixel density. Preset -> browser_emulate(device), Done -> browser_emulate(null).
+// The device bar (artboard F2, #14516): Fit, the contract's presets, a custom size, rotate and Done.
+// Fit (the default, #14598) fills the pane. A preset letterboxes the page at the device size, size and
+// user agent only, since WebKit can't fake touch or pixel density. Fit and Done -> browser_emulate(null).
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { RefreshCw } from "lucide-react";
 import { IconButton } from "../../ui/IconButton";
@@ -15,10 +15,12 @@ const DONE = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md bor
 /** A custom size is its own device: no preset name, no mobile user agent. */
 const customDevice = (w: number, h: number): BrowserDevice => ({ name: "Custom", w, h, mobile: false });
 
-export function BrowserDeviceBar({ device, onEmulate, onDone }: {
-  /** The live emulation, from browser://state: a preset picked here, an agent's resize, a relaunch. */
+export function BrowserDeviceBar({ device, onEmulate, onFit, onDone }: {
+  /** The live emulation, from browser://state: a preset picked here or an agent's resize. */
   device: BrowserDevice | null;
   onEmulate: (device: BrowserDevice) => void;
+  /** #14598: back to the pane's own size, bar stays open. The default, and what a relaunch gives. */
+  onFit: () => void;
   onDone: () => void;
 }) {
   const [w, setW] = useState("");
@@ -46,6 +48,8 @@ export function BrowserDeviceBar({ device, onEmulate, onDone }: {
 
   return (
     <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--v2-edge)] px-2.5 py-1">
+      <button type="button" aria-label="Fit" aria-pressed={device === null} title="Fill the pane at its own size"
+        onClick={onFit} className={`${PILL} ${device === null ? PILL_ON : PILL_OFF}`}>Fit</button>
       {DEVICE_PRESETS.map(p => {
         const on = device?.name === p.name;
         return (

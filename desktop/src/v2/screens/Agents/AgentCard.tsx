@@ -9,6 +9,7 @@ import { dictGet } from "../../../shared/dict";
 import { ago } from "../../../shared/presence";
 import type { Card, HubClient } from "../../../shared/api/client";
 import { Avatar, Chip, IconButton, modelHue, PRESENCE_LABEL, seatAgent, seatLabel, type Navigate } from "../../index";
+import { placeOf } from "../../ui/identity";
 import { PopMenu } from "../Workspace/PopMenu";
 import { isHostSession } from "../Workspace/seatModel";
 import type { Crew } from "../Workspace/useCrew";
@@ -146,7 +147,7 @@ export function AgentCard(props: AgentCardProps) {
             </span>
           </div>
           <div className="text-v2-body text-[var(--v2-muted)]">
-            <span style={{ color: STATE_COLOR[view.presence] }}>{PRESENCE_LABEL[view.presence]}</span> · {stateLine(view)} · {p.machine || "machine unknown"}
+            <span style={{ color: STATE_COLOR[view.presence] }}>{PRESENCE_LABEL[view.presence]}</span> · {stateLine(view)} · {placeOf(p.machine, p.session, machineId) ?? "machine unknown"}
           </div>
         </div>
       </div>

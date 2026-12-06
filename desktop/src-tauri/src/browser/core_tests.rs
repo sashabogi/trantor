@@ -783,7 +783,8 @@ fn zoom_clamps_resets_and_persists_per_project() {
     core.emulate("p", device::preset("Laptop")).expect("emulate");
     let again = mk();
     let st = again.state("p");
-    assert_eq!((st.zoom, st.user_agent.as_str(), st.emulation.map(|d| d.name)), (1.5, "Chrome", Some("Laptop".to_string())));
+    // #14598: a device preset lasts the session only; a relaunch fits the pane again
+    assert_eq!((st.zoom, st.user_agent.as_str(), st.emulation.map(|d| d.name)), (1.5, "Chrome", None));
     assert_eq!(again.state("other").zoom, 1.0);
     core.emulate("p", None).expect("end emulation");
     core.zoom("p", None).expect("reset");
@@ -1368,6 +1369,79 @@ fn only_http_pages_are_saved_and_restored() {
     let st = b.core.state("q");
     assert_eq!(st.pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["https://crebral.health/"]);
     assert_eq!(st.url, "https://crebral.health/");
+}
+
+/// #14598: wry asks the navigation hook about every frame, so an embedded frame (a reCAPTCHA
+/// anchor, an about:srcdoc canvas) reached the core as `Navigated` and replaced the page's own
+/// address. #14555 then refused to save the srcdoc page, the list went empty and pages.json lost
+/// the project: "nothing open" after a relaunch. The page's address comes from the main frame only.
+#[test]
+fn an_embedded_frames_navigation_never_replaces_the_page_address() {
+    let dir = tmp("frames");
+    let a = rig_on(&dir);
+    a.core.create_page("p", Some("https://www.cnbc.com/"), false, true).expect("page");
+    a.core.apply_page_event("p", "pg1", BackendEvent::Navigated("https://www.google.com/recaptcha/enterprise/anchor?k=x".into()));
+    a.core.apply_page_event("p", "pg1", BackendEvent::Navigated("about:srcdoc".into()));
+    assert_eq!(a.core.state("p").url, "https://www.cnbc.com/");
+    assert_eq!(saved(&dir, "p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), vec!["https://www.cnbc.com/"]);
+    drop(a);
+    let b = rig_on(&dir);
+    assert_eq!(b.core.state("p").url, "https://www.cnbc.com/", "the page comes back after a relaunch");
+}
+
+/// #14598: the operator's pane rendered a 1920x1080 frame scaled into the middle pane on every
+/// launch. The Desktop preset had been saved in prefs.json (by a click or an agent's
+/// browser_resize) and came back forever. A saved preset is ignored: the page fills the pane.
+#[test]
+fn a_device_preset_saved_by_an_older_build_does_not_come_back() {
+    let dir = tmp("preset");
+    std::fs::create_dir_all(dir.join("data")).expect("dir");
+    std::fs::write(
+        dir.join("data").join("prefs.json"),
+        r#"{"p":{"zoom":1.25,"user_agent":"Safari","emulation":{"name":"Desktop","w":1920.0,"h":1080.0,"mobile":false}}}"#,
+    )
+    .expect("prefs");
+    let r = rig_on(&dir);
+    r.core.open("p", Some("http://localhost:3000/".into()), R).expect("open");
+    let st = r.core.state("p");
+    assert_eq!((st.zoom, st.emulation), (1.25, None));
+    let open = r.fake.last("open p pg1").expect("opened");
+    assert!(open.contains(" 800 ") && open.ends_with("zoom=1.25"), "the pane's own width at the operator's zoom, no letterbox: {open}");
+    r.core.emulate("p", device::preset("Desktop")).expect("emulate");
+    assert!(!std::fs::read_to_string(dir.join("data").join("prefs.json")).expect("read").contains("emulation"), "never written back");
+}
+
+/// Sends one page zoom key and waits for the core to apply it (the core steps it off-thread).
+fn zoom_key(r: &Rig, step: i8) {
+    let n = r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count();
+    let before = r.core.state("p").zoom;
+    r.core.apply_page_event("p", "pg1", BackendEvent::ZoomKey(step));
+    let t = Instant::now();
+    while r.core.state("p").zoom == before && r.fake.calls().iter().filter(|c| c.starts_with("zoom ")).count() == n && t.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+/// #14598: Cmd+plus, Cmd+minus and Cmd+0 pressed while the page has focus reach WebKit, not the
+/// app's chords. The page's key hook reports them; they step the zoom like a normal browser.
+#[test]
+fn zoom_keys_from_inside_the_page_step_and_reset_the_zoom() {
+    let r = rig_at("http://localhost:3000/");
+    zoom_key(&r, 1);
+    zoom_key(&r, 1);
+    assert_eq!(r.core.state("p").zoom, 1.2);
+    assert_eq!(r.fake.last("zoom p pg1").as_deref(), Some("zoom p pg1 1.200"));
+    for _ in 0..5 {
+        zoom_key(&r, -1);
+    }
+    assert_eq!(r.core.state("p").zoom, 0.7);
+    zoom_key(&r, 0);
+    assert_eq!(r.core.state("p").zoom, 1.0);
+    for _ in 0..21 {
+        zoom_key(&r, 1);
+    }
+    assert_eq!(r.core.state("p").zoom, 3.0, "clamped like the menu");
 }
 
 /// #14561: with a device preset on, a popped-out page is zoomed so the preset's width fits the

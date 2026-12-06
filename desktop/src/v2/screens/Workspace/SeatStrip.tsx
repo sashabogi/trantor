@@ -13,7 +13,7 @@ import type { SeatPreview } from "./previewStore";
 import { ActionMenu } from "./ActionMenu";
 import { PopMenu } from "./PopMenu";
 import { SeatHoverCard } from "./SeatHoverCard";
-import { isCollapsedAgent, liveSeats, offlineNote, offlineSeats, type Layout, type SeatView } from "./seatModel";
+import { isCollapsedAgent, liveSeats, offlineNote, offlineSeats, showsPlaces, type Layout, type SeatView } from "./seatModel";
 import type { Crew } from "./useCrew";
 import { cardOf, type MayDo } from "./useWorkspaceData";
 
@@ -83,6 +83,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   const quiet = "shrink-0 whitespace-nowrap rounded-md border-0 bg-transparent px-2 py-1 text-v2-small text-[var(--v2-muted)] hover:bg-[var(--v2-row-hover)] hover:text-[var(--v2-text)]";
   // #14365: every tab is an astronaut now, crew seats, helpers and Claude sub-agents alike (a sub-agent
   // wears Claude's mark). The name rides on the aria-label and the hover card.
+  const places = showsPlaces(seats);
   const ordered = [...shown.filter(s => !s.isHelper && !s.agentInfo), ...shown.filter(s => s.isHelper), ...shown.filter(s => s.agentInfo)];
   const tabs: TabSpec[] = ordered.map((s, i) => {
     const live: SeatState = s.agentInfo ? agentState(s) : seatState(s);
@@ -91,10 +92,12 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     const kind = s.agentInfo ? "sub-agent" : s.isHelper ? "helper" : null;
     const line = s.agentInfo ? (live === "working" ? "running" : "finished") : activityLine(s, { needs: needs[s.key] });
     const hover = s.agentInfo ? undefined : <SeatHoverCard project={project} seat={s} card={cardOf(cards, s)} mayDo={mayDo} />;
+    const place = places && !kind ? s.place : undefined;
     const offers = previews.filter(p => p.seat === s.agent && p.running && p.offered);
     return {
       id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact,
-      ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}, ${line}`,
+      ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}${place ? ` on ${place}` : ""}, ${line}`,
+      badge: place,
       topColor: seatBrandColor(vendor) ?? undefined,
       close: s.isHelper && !crew.busy,
       closeLabel: s.isHelper ? `Stop ${s.label}` : undefined,
