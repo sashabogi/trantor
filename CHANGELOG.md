@@ -4,6 +4,18 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.66 (2026-12-06)
+
+- Browser history shows when you actually visited each page. It used to say "now" for everything.
+- Sub-agent tabs show how long each one has been running, on the tab and in its pane.
+- The Dashboard's machine list includes this Mac, the same as Agents > Machines.
+- On a narrower window the bottom bar shrinks provider names to icons instead of cutting them off, and extra seat tabs fold into a "+N" menu.
+
+## CLI 0.18.170 (2026-12-06)
+
+- When a seat's turn ends with a leftover process still running, the runner keeps the last line the agent printed, including the line Kimi uses to resume its session. In 0.18.168 that line could be lost.
+- The dispatcher's trial run counts its first usable comparisons, keeps tick counters, and previews a draft policy before you turn it on. Turning it on is still your call; the steps are in docs/RUNBOOK-dispatcher.md.
+
 ## Trantor 2.1.65 (2026-12-06)
 
 - Diffs open for seats on netcup. Click a changed file in Branches and seats, or open a remote seat's Changes tab, and you see its diff against the base with the same colours as a local seat. If the machine can't be reached, it says so instead of calling the seat clean.
