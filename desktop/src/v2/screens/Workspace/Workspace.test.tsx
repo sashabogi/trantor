@@ -174,9 +174,10 @@ describe("helper panes", () => {
     await mountScreen(fakeClient([]));
     const tabs = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')];
     expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual([expect.stringContaining("codex-8, working on card 13970"), expect.stringContaining("glm-5, ready"), expect.stringMatching(/^review \(helper\), /), expect.stringMatching(/^review \(helper\), /)]);
-    // #14365: helpers are astronauts too, with no name text in the tab; with no known vendor the visor wears a prompt
-    expect(tabs[2].textContent).toBe("›_");
+    // #14264: helper tabs retain their terminal avatar beside the visible badge and status.
     expect(tabs[2].querySelector('[data-variant="full"]')).not.toBeNull();
+    expect(tabs[2].textContent).toContain("helper · running");
+    expect(tabs[3].textContent).toContain("helper · finished");
     await click(tabs[2]);
     expect(terminalAgents()).toEqual(["helper:w1:p2"]);
     expect(host.querySelector('input[placeholder*="Message"]')).toBeNull();
@@ -186,8 +187,20 @@ describe("helper panes", () => {
     expect(await surfaceFor("trantor", "helper:w1:p3")).toEqual({ surface: "w1:p3", machine: null });
     await click(host.querySelector('button[aria-label="Stop review"]'));
     expect(ipc).toContainEqual({ command: "workspace_cli", args: { project: "trantor", args: ["helper", "stop", "w1:p2", "--json"] } });
-    expect(host.querySelectorAll('button[aria-label="Stop review"]')).toHaveLength(1);
+    expect(host.querySelectorAll('button[aria-label="Stop review"]')).toHaveLength(0);
+    expect(host.querySelector('button[aria-label="Dismiss review"]')).not.toBeNull();
     expect(host.textContent).not.toContain("reviewrunninghelper");
+  });
+
+  it("shows a finished helper's exit summary and dismisses its pane", async () => {
+    localPanes = [{ project: "trantor", kind: "helper", agent: "review · exit 9 · 12s", surface: "w1:p4", status: "idle" }];
+    await mountScreen(fakeClient([]));
+    const tab = chipFor("review · exit 9 · 12s");
+    expect(tab?.textContent).toContain("exit 9 · 12s");
+    expect(tab?.textContent).toContain("helper · finished");
+    await click(host.querySelector('button[aria-label="Dismiss review · exit 9 · 12s"]'));
+    expect(ipc).toContainEqual({ command: "workspace_cli", args: { project: "trantor", args: ["helper", "stop", "w1:p4", "--json"] } });
+    expect(chipFor("review · exit 9 · 12s")).toBeNull();
   });
 
   it("includes helper terminals in Split and Grid", async () => {

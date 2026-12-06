@@ -89,15 +89,16 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     const state = preview.step === null ? live : previewState(preview.step, i);
     const vendor = s.agentInfo ? "claude" : s.brand;
     const kind = s.agentInfo ? "sub-agent" : s.isHelper ? "helper" : null;
-    const line = s.agentInfo ? (live === "working" ? "running" : "finished") : activityLine(s, { needs: needs[s.key] });
+    const line = s.isHelper ? s.words : s.agentInfo ? (live === "working" ? "running" : "finished") : activityLine(s, { needs: needs[s.key] });
     const hover = s.agentInfo ? undefined : <SeatHoverCard project={project} seat={s} card={cardOf(cards, s)} mayDo={mayDo} />;
     const offers = previews.filter(p => p.seat === s.agent && p.running && p.offered);
     return {
-      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact,
+      id: s.key, label: shortLabel(s), title: s.agentInfo ? s.label : s.session, iconOnly: !compact && !s.isHelper,
       ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}, ${line}`,
       topColor: seatBrandColor(vendor) ?? undefined,
       close: s.isHelper && !crew.busy,
-      closeLabel: s.isHelper ? `Stop ${s.label}` : undefined,
+      closeLabel: s.isHelper ? `${s.words === "finished" ? "Dismiss" : "Stop"} ${s.label}` : undefined,
+      line2: s.isHelper ? `helper · ${s.words}` : undefined,
       leading: compact
         ? <SeatAstronaut vendor={vendor} name={s.label} state={state} size={18} surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />
         : <SeatAstronaut vendor={vendor} name={s.label} state={state} size={64} variant="full" surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} />,
