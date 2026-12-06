@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient, type BalancesReport } from "../../shared/api/client";
+import { chipFrom, isZombie, sortRows, type BalanceRow } from "../../features/fleet/balanceChips";
 import { LOCAL_HUB } from "./useShellData";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -15,6 +16,22 @@ async function machineId(): Promise<string | undefined> {
   return machineIdCache;
 }
 
+/** The one balances read: keyed by this machine, local hub as fallback. Every surface that lists
+ * providers goes through it, so Extensions and the bottom bar can never show different sets (#14826). */
+export async function readBalances(client: HubClient): Promise<BalancesReport> {
+  const machine = await machineId();
+  const isLocal = client.baseUrl.includes("127.0.0.1") || client.baseUrl.includes("localhost");
+  return isLocal ? client.balances(machine) : client.balances(machine).catch(() => new HubClient(LOCAL_HUB).balances(machine));
+}
+
+/** The rows the bottom bar draws a chip for, in its order. */
+export function visibleBalanceRows(report: BalancesReport | null): BalanceRow[] {
+  // SAFETY: /balances entries carry provider fields the narrow BalanceEntry type omits; classic decodes the same way.
+  const rows = (report?.entries ?? []) as BalanceRow[];
+  const ts = report?.ts ?? 0;
+  return sortRows(rows.filter(e => !isZombie(e, ts))).filter(e => chipFrom(e, { snapshotTs: ts }) != null);
+}
+
 export type BalancesState = { report: BalancesReport | null; failure: string | null; refreshError: string | null; spinning: boolean; refetch: () => void };
 
 export function useBalances(client: HubClient): BalancesState {
@@ -25,10 +42,7 @@ export function useBalances(client: HubClient): BalancesState {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [spinning, setSpinning] = useState(false);
   const pull = useCallback(async () => {
-    const machine = await machineId();
-    const isLocal = client.baseUrl.includes("127.0.0.1") || client.baseUrl.includes("localhost");
-    const read = isLocal ? client.balances(machine) : client.balances(machine).catch(() => new HubClient(LOCAL_HUB).balances(machine));
-    return read
+    return readBalances(client)
       .then(r => { setReport(r); setFailure(null); return r; })
       .catch((error: Error) => { setFailure(error.message); return null; });
   }, [client]);

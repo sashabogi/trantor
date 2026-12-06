@@ -2,11 +2,11 @@
 // balanceChips so the two bars can never disagree (#v2-F).
 import { RefreshCw, Server } from "lucide-react";
 import type { BalancesReport, HubClient, MachinesHealthReport } from "../../shared/api/client";
-import { agoLabel, chipFrom, isStale, isZombie, sortRows, type BalanceChip, type BalanceRow } from "../../features/fleet/balanceChips";
+import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { BrandMark } from "../../features/fleet/BrandMark";
 import { machineHealthLine, machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
 import { IconButton } from "../ui/IconButton";
-import { useBalances } from "./useBalances";
+import { useBalances, visibleBalanceRows } from "./useBalances";
 import type { LocalHub } from "./useLocalHub";
 
 const CHIP_TONE = {
@@ -16,10 +16,8 @@ const CHIP_TONE = {
 } as const;
 
 function balanceChips(report: BalancesReport | null): BalanceChip[] {
-  // SAFETY: /balances entries carry provider fields the narrow BalanceEntry type omits; classic decodes the same way.
-  const rows = (report?.entries ?? []) as BalanceRow[];
   const ts = report?.ts ?? 0;
-  return sortRows(rows.filter(e => !isZombie(e, ts)))
+  return visibleBalanceRows(report)
     .map(e => chipFrom(e, { snapshotTs: ts }))
     .filter((c): c is BalanceChip => c != null);
 }

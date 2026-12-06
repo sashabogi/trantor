@@ -9,10 +9,10 @@ Extensions is the catalogue of add-ons for the app's editor and for your agents.
 The left column has the categories:
 
 - **Everything** and **Editor extensions**: the Open VSX registry, with its total count. Search with the box at the top and sort by **Relevant**, **Most installed**, **Recently updated** or **Verified publishers**. Each result shows the publisher (and whether it's verified), the version, installs, rating and a one line description. Click one to see its details on the right.
-- **Agent tools (MCP)**, **Skills** and **Plugins**: these say the installed items aren't readable from the hub yet, so they're empty today.
-- **Model providers**: the providers the hub can read balances for. Adding a provider from here isn't wired yet. Connect providers in [Settings > Accounts and providers](settings.md#accounts-and-providers) instead.
+- **Agent tools (MCP)**, **Skills** and **Plugins**: what is installed for your agents on this machine, read by `trantor extensions` from each agent's own config (Claude Code, Codex, Kimi Code and opencode). The list is grouped by agent. Each row shows the name, its scope (user, project, local or plugin), **off** when the agent has it disabled, and a red dot when it has an error. Click a row to see the file it was read from (with **Reveal in Finder**), the command or URL an MCP server runs, the names of its environment keys (never their values), a skill's or plugin's description, and what a plugin provides. **Check health** on the MCP page asks Claude Code to test each server. A config file that can't be read shows as one line naming the file. If the installed CLI is too old to have `trantor extensions`, the page says which version to update to.
+- **Model providers**: every provider in the bottom bar, with the same value. Click one to see its plan. Adding a provider from here isn't wired yet. Connect providers in [Settings > Accounts and providers](settings.md#accounts-and-providers) instead.
 
-**Installed** lists the model providers the hub reports, each with a health dot.
+Each category shows its count. **Installed** lists the model providers, MCP servers and plugins by name, each with a health dot, and the number of skills.
 
 ## Installing
 

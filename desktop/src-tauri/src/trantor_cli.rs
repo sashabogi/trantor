@@ -163,6 +163,7 @@ mod tests {
             ("herdr.rs", include_str!("herdr.rs")),
             ("genesis.rs", include_str!("genesis.rs")),
             ("terminal.rs", include_str!("terminal.rs")),
+            ("extensions.rs", include_str!("extensions.rs")),
         ];
         let forbidden = [
             "identity_env::command(\"trantor\")",
