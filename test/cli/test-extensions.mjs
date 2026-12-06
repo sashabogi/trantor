@@ -48,9 +48,9 @@ test("inventory uses contract schema, absolute sources, stable IDs and all four 
   assert.deepEqual(inventory.harnesses.map(row => [row.id, row.installed, row.version]), [
     ["claude", true, null], ["codex", true, null], ["kimi", true, null], ["opencode", true, null],
   ]);
-  assert.equal(inventory.mcp.length, 16);
-  assert.equal(inventory.skills.length, 6);
-  assert.equal(inventory.plugins.length, 3);
+  assert.equal(inventory.mcp.length, 19);
+  assert.equal(inventory.skills.length, 10);
+  assert.equal(inventory.plugins.length, 6);
   assert.equal(inventory.marketplaces.length, 2);
   assert.deepEqual(inventory.errors, []);
   for (const row of inventory.mcp) {
@@ -253,7 +253,7 @@ test("bad plugin metadata does not prevent its MCP file, skills or other plugins
   assert.deepEqual(inventory.errors, [{ source, message: "JSON parse error" }]);
   assert.ok(inventory.mcp.some(row => row.name === "disabled-server"));
   assert.ok(inventory.skills.some(row => row.name === "plugin-skill"));
-  assert.equal(inventory.plugins.length, 3);
+  assert.equal(inventory.plugins.length, 6);
   assert.ok(!formatExtensions(inventory).includes(SECRET));
 });
 
@@ -294,4 +294,83 @@ test("CLI help advertises the command and missing --project values are rejected"
   assert.match(result.stdout, /trantor extensions.*--health/);
   assert.equal(cli(f, ["--project"]).status, 1);
   assert.match(cli(f, ["--help"]).stdout, /--project <dir>/);
+});
+
+test("synced plugins use manifest names, versions and metadata marketplaces across buckets", t => {
+  const f = fixture(t);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0, result.stderr);
+  const inventory = JSON.parse(result.stdout);
+  const synced = inventory.plugins.filter(row => row.scope === "synced");
+  assert.deepEqual(synced.map(row => row.name), ["legal", "design", "marketing"]);
+  assert.deepEqual(synced.map(row => row.version), ["3.1.0", "2.0.0", "4.2.0"]);
+  for (const row of synced) {
+    assert.equal(row.marketplace, "knowledge-work-plugins");
+    assert.equal(row.id, `claude:plugin:${row.name}@knowledge-work-plugins`);
+    assert.equal(row.installedAt, null);
+    assert.equal(row.lastUpdated, null);
+  }
+  assert.equal(synced[0].description, "Account-synced legal plugin");
+  assert.equal(synced[0].installPath, join(f.home, ".claude/plugins/synced/account-a/6f873d7e-0c29-4d35-bfee-e04ae68e0131"));
+  assert.equal(synced[2].installPath, join(f.home, ".claude/plugins/synced/account-b/marketing~g2"));
+  assert.equal(synced[0].enabled, true);
+  assert.equal(synced[2].enabled, true);
+  assert.deepEqual(inventory.errors, []);
+  const table = cli(f);
+  assert.equal(table.status, 0);
+  assert.match(table.stdout, /Plugin\s+claude\s+synced\s+yes\s+legal@knowledge-work-plugins/);
+  assert.ok(!result.stdout.includes(SECRET));
+  assert.ok(!table.stdout.includes(SECRET));
+});
+
+test("synced plugin provides counts and child rows reuse plugin enabled state and secret handling", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home);
+  const legal = inventory.plugins.find(row => row.name === "legal");
+  assert.deepEqual(legal.provides, { skills: 1, commands: 1, agents: 1, hooks: false, mcp: 2 });
+  const legalMcp = inventory.mcp.filter(row => row.plugin === "legal@knowledge-work-plugins");
+  assert.equal(legalMcp.length, 2);
+  assert.ok(legalMcp.every(row => row.scope === "plugin" && row.enabled));
+  assert.equal(legalMcp.find(row => row.name === "legal-remote").url, "https://legal.example/mcp");
+  assert.equal(inventory.skills.find(row => row.name === "contract-review").plugin, "legal@knowledge-work-plugins");
+  const design = inventory.plugins.find(row => row.name === "design");
+  assert.equal(design.enabled, false);
+  assert.deepEqual(design.provides, { skills: 1, commands: 0, agents: 0, hooks: false, mcp: 1 });
+  const designMcp = inventory.mcp.find(row => row.plugin === "design@knowledge-work-plugins");
+  assert.equal(designMcp.enabled, false);
+  assert.deepEqual(designMcp.args, ["--token"]);
+  const designSkill = inventory.skills.find(row => row.plugin === "design@knowledge-work-plugins");
+  assert.equal(designSkill.enabled, false);
+  assert.equal(designSkill.scope, "plugin");
+});
+
+test("synced standalone skills span buckets and directories without SKILL.md are ignored", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home);
+  const synced = inventory.skills.filter(row => row.scope === "synced");
+  assert.deepEqual(synced.map(row => row.name), ["brief-writing", "research"]);
+  for (const row of synced) {
+    assert.equal(row.id, `claude:skill:synced:${row.name}`);
+    assert.equal(row.plugin, null);
+    assert.equal(row.enabled, true);
+    assert.ok(isAbsolute(row.path));
+  }
+  assert.equal(synced[0].path, join(f.home, ".claude/skills/synced/account-a/brief-writing/SKILL.md"));
+  assert.equal(synced[0].description, "Write a brief using an account-synced skill.");
+  assert.ok(inventory.skills.every(row => !["synced", "account-a", "account-b", "no-skill"].includes(row.name)));
+  assert.ok(inventory.plugins.every(row => !["incomplete", ".marketplaces.json", ".last-complete-round"].includes(row.name)));
+  assert.deepEqual(inventory.errors, []);
+});
+
+test("a corrupt synced manifest yields one safe error and does not hide other synced entries", t => {
+  const f = fixture(t);
+  const source = join(f.home, ".claude/plugins/synced/account-b/marketing~g2/.claude-plugin/plugin.json");
+  writeFileSync(source, SECRET);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0);
+  const inventory = JSON.parse(result.stdout);
+  assert.deepEqual(inventory.errors, [{ source, message: "JSON parse error" }]);
+  assert.deepEqual(inventory.plugins.filter(row => row.scope === "synced").map(row => row.name), ["legal", "design"]);
+  assert.equal(inventory.skills.filter(row => row.scope === "synced").length, 2);
+  assert.ok(!result.stdout.includes(SECRET));
 });
