@@ -867,16 +867,8 @@ impl Backend for MacBackend {
     }
 
     fn inspect(&self, project: &str, page: &str) -> BrowserResult<()> {
-        let _wv = self.webview(project, page)?;
-        // Tauri's open_devtools drives WebKit's private inspector, so it exists only in debug
-        // builds; release builds keep the page inspectable and point at the context menu.
-        #[cfg(debug_assertions)]
-        {
-            _wv.open_devtools();
-            Ok(())
-        }
-        #[cfg(not(debug_assertions))]
-        Err(BrowserError::new("unsupported", "Web Inspector is not built into this release: right-click the page and choose Inspect Element (or use Safari's Develop menu), the page is inspectable"))
+        self.webview(project, page)?.open_devtools();
+        Ok(())
     }
 
     fn set_user_agent(&self, project: &str, page: &str, ua: &str) -> BrowserResult<()> {

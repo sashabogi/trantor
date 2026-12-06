@@ -178,8 +178,8 @@ machine.
 - `evaluate` runs synchronously (promises are not awaited); a script error is `bad_request`.
 - Socket `resize` takes a preset name string or a `Device`, or top-level `w`, `h`, or nothing.
 - Zoom, user agent, emulation, rect and pop-out are per project (no `page`).
-- Release builds answer `browser_inspect` with `unsupported` and a message pointing at
-  right-click > Inspect Element; the page is inspectable either way.
+- Release builds enable Tauri's `devtools` feature so `browser_inspect` opens Web Inspector
+  for the active page, as in debug builds.
 - Load completion and in-page URL changes are tracked by sampling each webview every 300 ms.
 - Not yet: emulation inside a pop-out window, clearing find highlights.
 - Popups are real (#14517): `window.open` / `target=_blank` create the popup from the opener's
