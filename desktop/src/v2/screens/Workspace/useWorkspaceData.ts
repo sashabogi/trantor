@@ -86,7 +86,7 @@ export function useWorkspaceData(client: HubClient, project: string): WorkspaceD
     if (!peers && !rows.length) return null;
     const orch = rows.find(r => r.kind === "orch") ?? null;
     const targets = paneTargets(seatPeers(peers ?? [], project, machineId), orch, hostPeer(peers ?? [], project, machineId), project);
-    return seatViews(targets, holds, rows.filter(r => r.kind === "helper"), subagents);
+    return seatViews(targets, holds, rows.filter(r => r.kind === "helper"), subagents, machineId);
   }, [peers, rows, project, holds, subagents, machineId]);
   return { seats, error, cards, holds, refresh };
 }
