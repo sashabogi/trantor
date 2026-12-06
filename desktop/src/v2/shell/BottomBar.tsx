@@ -1,5 +1,6 @@
 // The plans-and-balances footer in 2.0 chrome. Chip text, tones and staleness come from classic
 // balanceChips so the two bars can never disagree (#v2-F).
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { RefreshCw, Server } from "lucide-react";
 import type { BalancesReport, HubClient, MachinesHealthReport } from "../../shared/api/client";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
@@ -22,15 +23,17 @@ function balanceChips(report: BalancesReport | null): BalanceChip[] {
     .filter((c): c is BalanceChip => c != null);
 }
 
-function PlanChip({ chip, onOpen }: { chip: BalanceChip; onOpen: () => void }) {
+/** #14516 follow-up: compact chips drop the provider name (kept in the label and tooltip) and the bar. */
+function PlanChip({ chip, onOpen, compact }: { chip: BalanceChip; onOpen: () => void; compact: boolean }) {
   const t = CHIP_TONE[chip.tone];
   return (
     <button type="button" onClick={onOpen} title={`${chip.tooltip}. Open Usage and costs`} data-chip={chip.key}
+      aria-label={compact ? `${chip.label} ${chip.value}` : undefined}
       className="inline-flex shrink-0 items-center gap-[7px] rounded-lg px-[9px] py-1 text-v2-body font-medium text-[var(--v2-text)]"
       style={{ background: t.bg, border: `1px solid ${t.border}`, opacity: chip.stale ? 0.6 : 1 }}>
       <BrandMark icon={chip.icon} mono={chip.mono} hue={chip.hue} fg={chip.fg} />
-      {chip.label}
-      {chip.barPct != null && (
+      {!compact && chip.label}
+      {!compact && chip.barPct != null && (
         <span className="inline-block h-1 w-10 rounded-sm bg-[var(--v2-edge-2)]">
           <span className="block h-1 rounded-sm" style={{ width: `${Math.min(100, chip.barPct)}%`, background: t.bar || chip.hue }} />
         </span>
@@ -93,9 +96,43 @@ function localHubLine(hub: LocalHub | undefined): { text: string; title?: string
   }
 }
 
+/** True when the chips at full size need more room than the footer leaves them. The full width is
+ *  remembered while compact, so a wider window brings the names back (#14516 follow-up: at 1200 wide
+ *  the bar clipped after DeepSeek). A footer with no layout never compacts. */
+function useCompactChips(footer: RefObject<HTMLElement | null>, lane: RefObject<HTMLElement | null>, chipsKey: string): boolean {
+  const [compact, setCompact] = useState(false);
+  const full = useRef<{ key: string; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const bar = footer.current;
+    const chips = lane.current;
+    if (!bar || !chips) return;
+    const measure = () => {
+      if (bar.clientWidth === 0) { setCompact(false); return; }
+      const css = getComputedStyle(bar);
+      const gap = parseFloat(css.columnGap) || 0;
+      const kids = [...bar.children] as HTMLElement[];
+      let room = bar.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0) - gap * Math.max(0, kids.length - 1);
+      for (const kid of kids) if (kid !== chips) room -= kid.offsetWidth;
+      setCompact(was => {
+        if (!was || full.current?.key !== chipsKey) full.current = { key: chipsKey, width: chips.scrollWidth };
+        return full.current.width > room;
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = "ResizeObserver" in window ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    return () => { window.removeEventListener("resize", measure); observer?.disconnect(); };
+  }, [footer, lane, chipsKey]);
+  return compact;
+}
+
 /** Pure: the tests feed reports straight in. */
 export function PlansBar({ report, failure, refreshError, machines, spinning, onRefresh, onOpenUsage, localHub, onSetup }: PlansBarProps) {
   const chips = balanceChips(report);
+  const footer = useRef<HTMLElement | null>(null);
+  const lane = useRef<HTMLDivElement | null>(null);
+  const compact = useCompactChips(footer, lane, chips.map(c => `${c.key}=${c.value}`).join("|"));
   const dim = failure !== null || (report != null && isStale(report.ts));
   // #14055 — dimming alone never said WHY: the snapshot age (or the refresh error) rides beside
   // the chips and in the tooltip, not only inside each chip's own staleness line.
@@ -112,14 +149,14 @@ export function PlansBar({ report, failure, refreshError, machines, spinning, on
   const hub = failure !== null ? { color: "var(--v2-bad)", text: "hub unreachable" }
     : report ? { color: "var(--v2-ok)", text: "hub connected" } : { color: "var(--v2-track)", text: "connecting" };
   return (
-    <footer aria-label="Plans and balances"
+    <footer ref={footer} aria-label="Plans and balances" data-compact={compact || undefined}
       className="flex h-10 shrink-0 items-center gap-2 overflow-hidden border-t border-[var(--v2-edge)] bg-[var(--v2-chrome)] px-3 text-v2-body text-[var(--v2-muted)]">
       {/* #13984 drill: at 1440px the chips ran under the machine readout; they scroll in their own lane instead. */}
-      <div data-bar-chips className="v2-no-scrollbar flex items-center gap-2 whitespace-nowrap"
+      <div ref={lane} data-bar-chips className="v2-no-scrollbar flex items-center gap-2 whitespace-nowrap"
         style={{ opacity: dim ? 0.55 : 1, minWidth: 0, flex: "0 1 auto", overflowX: "auto", flexWrap: "nowrap", scrollbarWidth: "none" }}>
         {failure !== null && <span role="status" className="v2-mono shrink-0 whitespace-nowrap">usage unavailable: {failure}</span>}
         {!chips.length && failure === null && <span className="shrink-0">{report ? "No plans reported yet" : "Reading plans"}</span>}
-        {chips.map(c => <PlanChip key={c.key} chip={c} onOpen={onOpenUsage} />)}
+        {chips.map(c => <PlanChip key={c.key} chip={c} onOpen={onOpenUsage} compact={compact} />)}
       </div>
       {why != null && (
         <span data-bar-why className="v2-mono shrink-0 whitespace-nowrap" style={{ color: "var(--v2-warn)" }} title={why.title}>
