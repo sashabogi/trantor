@@ -39,7 +39,7 @@ import {
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
 } from "../lib/turn-policy.mjs";
 import { snapshotBeforeCut } from "./cut-snapshot.mjs";
-import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, claudeTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel } from "../lib/turn-usage.mjs";
+import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, claudeTurnUsage, usageTotal, processedInput, codexStepInput, kimiStepInput, claudeStepInput, codexTurnModel, kimiTurnModel, claudeTurnModel, kimiTurnError } from "../lib/turn-usage.mjs";
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
@@ -1227,6 +1227,13 @@ exit $turn_exit`;
     if (found) sid = found;
   }
   const realExit = r.status;
+  if (DRIVER === "kimi" && realExit !== 0) {
+    const error = kimiTurnError(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now());
+    if (error) {
+      ownOut += `\n${redactKeys(error)}`;
+      lastErrText = ownOut.slice(-4000);
+    }
+  }
   // A zero exit is not proof the turn ran (#5405): an exit-0 auth turn is FAILED when the CLI's own
   // output is short enough to be just the error (#5868). Telemetry keeps the real exit.
   let effExit = realExit;

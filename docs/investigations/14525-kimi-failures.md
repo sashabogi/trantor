@@ -21,5 +21,22 @@ This is a real provider quota rejection plus missing classification evidence,
 not an empty-wake or token-budget-pause problem. A balance display of 100%
 does not override the provider response. The live seat was not modified.
 
-WIP: recover the structured error from the exact session's current turn before
-classification; verify old/future/sibling records cannot contaminate a turn.
+The fix reads the exact session's current `turn.ended` error after session-ID
+capture, only on nonzero Kimi exits. It appends scalar provider error fields to
+both classification inputs, with redaction. Old/future/sibling events, quoted
+tool output and a later successful terminal event cannot supply failure evidence.
+Missing evidence preserves the existing classification.
+
+All 241 failed ledger rows match failed wire events within their runner windows.
+Replay through the new reader changes 241/241 from crashed to exhausted:
+bounded api-error retry decisions fall from 241 to 0. This is a classification
+replay, not a claim that historical failures disappeared or that a live rollout
+has run. Historical waste remains 257/372; 239 failed redeliveries are the
+observed retry burden. Correct exhausted parking avoids the 15-minute retries,
+but the number of future saved turns requires a live deployment measurement.
+
+Validation: five targeted runner files pass (12 Node test entries, including
+78 turn-usage assertions, 9 quota-tail assertions and 4 resume assertions).
+The quota regression assertion fails against the base runner with actual
+`crashed`, expected `exhausted`. Slop-gate passes. No server or container was
+started, and kimi-9's live process and pane were not touched.
