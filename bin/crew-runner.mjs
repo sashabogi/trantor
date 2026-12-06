@@ -1013,12 +1013,11 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   // #11559: the one compaction line — only where the block actually rides the spawn.
   if (cli.pinned && OC_COMPACTION) log(ocCompactionLogLine(OC_COMPACTION_WINDOW));
   cmuxStatus("building", "#4a90d9", "hammer", { priority: 50 }); herdrAgent("working");
-  // inherit stdio so the window shows the agent working live; also capture for sid-parsing.
-  // Tee stderr to ERRF (still shown live in the window) so a failed turn can be classified.
+  // inherit stdio so the window shows the agent working live. Both streams land in ERRF via
+  // lib/redact.mjs (#5869, redacted bytes only) — sid/resume lines included, so the sid is parsed
+  // from the captured text, never from a stdout pipe.
   try { appendFileSync(ERRF, "", { flag: "w" }); } catch {}   // truncate
   lastEmptyOutput = false;
-  // pipefail so a failed CLI behind `| tee` still exits non-zero. Every stream lands in ERRF via
-  // lib/redact.mjs (#5869, redacted bytes only); the tee topology is load-bearing (#5481).
   const SCRUB = `node ${join(import.meta.dirname, "..", "lib", "redact.mjs")}`;
   // §4.6 names a real cost of `--output-format json`: the seat's window would print a JSON blob
   // instead of prose, and the operator watches that window. So on a state step stdout goes to a
@@ -1026,9 +1025,13 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   // the window through the process substitution below, unchanged.
   const ENVF = join(homedir(), ".agent-bus", `envelope-${PERSONA}-${PROJ}.json`);
   if (opts.state) { try { unlinkSync(ENVF); } catch {} }
+  // #14214: the CLI's streams go to process substitutions, NEVER a pipeline — a pipeline member
+  // lives until EOF, so a grandchild the CLI left behind keeps the turn open past the CLI's exit.
+  // A procsub is waited on by no one: the job exits with the CLI's script, and reapTurnGroup
+  // below reaps whatever still holds the scrubbers' fds.
   const inner = opts.state
     ? `${cmd} > ${ENVF}`
-    : (cli.sid ? `${cmd} | tee /dev/stderr` : `${cmd} | ${SCRUB} --tee ${ERRF}`);
+    : `${cmd} > >(${SCRUB} --tee ${ERRF})`;
   // #5684: runTurn is spawnSync, so a DETACHED watchdog (stamp-armed) watches the turn and sends
   // ONE stall report, never a kill. #6206: floor 10 min, never derived from TRANTOR_TURN_MAX_MS.
   const WD_MS = Number(process.env.TRANTOR_TURN_WATCHDOG_MS) || 10 * 60 * 1000;
@@ -1124,13 +1127,32 @@ trap backstop TERM` : "";
 job=$!${box}${backstop}
 wait $job; turn_exit=$?
 [ -n "$boxpid" ] && kill $boxpid 2>/dev/null
-wait
+[ -n "$boxpid" ] && wait $boxpid 2>/dev/null
 exit $turn_exit`;
+  // #14214: reaps the turn's group once the CLI's exit ended the turn. The group survives
+  // reparenting (pgid == bash pid, detached spawn), so the kill reaches scrubbers AND the
+  // grandchildren holding their fds; the ps listing names what is reaped in the turn's report.
+  // Soft-fails everywhere: a ps error or a kill with nothing left (ESRCH) is never a turn failure.
+  function reapTurnGroup(pgid) {
+    if (!pgid) return;
+    try {
+      const ps = spawnSync("ps", ["axo", "pid,pgid,command"], { encoding: "utf8", timeout: 5000 });
+      const left = [];
+      for (const line of String(ps.stdout || "").split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+        if (m && Number(m[2]) === pgid && Number(m[1]) !== pgid) left.push(`${m[1]} ${m[3]}`);
+      }
+      if (left.length) log(`\x1b[33mturn ended at the CLI's exit; reaping ${left.length} leftover process(es) from the turn group: ${left.slice(0, 5).join("; ")}${left.length > 5 ? " …" : ""}\x1b[0m`);
+      process.kill(-pgid, "SIGKILL");
+    } catch {}
+  }
   const spawnOpts = {
     // detached: bash leads its own process group so the box can kill the CLI and everything it
     // spawned. stdin is /dev/null: a background group that reads the terminal stops on SIGTTIN.
+    // #14214: stdout stays INHERITED — a piped stdout makes spawnSync wait for pipe EOF, which a
+    // grandchild can hold open past the CLI's exit; the sid is parsed from ERRF instead.
     detached: true,
-    cwd: TURN_DIR, encoding: "utf8", stdio: cli.sid ? ["ignore", "pipe", "inherit"] : ["ignore", "inherit", "inherit"],
+    cwd: TURN_DIR, encoding: "utf8", stdio: ["ignore", "inherit", "inherit"],
   };
   const spawnEnv = { ...seatBuildCacheEnv(process.env, PROJ), ...shadowEnv(secrets), RELAY_URL: HUB, RELAY_AGENT: AGENT, RELAY_SESSION: SESSION, RELAY_PROJECT: PROJ,
     // #6228: marks this env as belonging to PROJ, unlike a one-off RELAY_PROJECT override; crew.mjs's
@@ -1168,6 +1190,7 @@ exit $turn_exit`;
     while (!existsSync(DRAINF) && Date.now() - drainStart < 3000) await new Promise(s => setTimeout(s, 50));
   }
   try { unlinkSync(DRAINF); } catch {}
+  reapTurnGroup(r.pid);                  // #14214: the turn ended on the CLI's exit — no fd holder may keep the seat busy
   killWatchdog();                        // #6206: turn over — the watchdog dies NOW, it does not sleep on
   try { unlinkSync(STAMPF); } catch {}   // disarm any survivor: the stamp is gone
   // #14235: count extensions only after the watchdog is dead and disarmed, or it appends one more after this read and the assigner hears a notice the ledger lacks.
