@@ -110,7 +110,7 @@ function useCompactChips(footer: RefObject<HTMLElement | null>, lane: RefObject<
       if (bar.clientWidth === 0) { setCompact(false); return; }
       const css = getComputedStyle(bar);
       const gap = parseFloat(css.columnGap) || 0;
-      const kids = [...bar.children] as HTMLElement[];
+      const kids = [...bar.children].filter((k): k is HTMLElement => k instanceof HTMLElement);
       let room = bar.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0) - gap * Math.max(0, kids.length - 1);
       for (const kid of kids) if (kid !== chips) room -= kid.offsetWidth;
       setCompact(was => {

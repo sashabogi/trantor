@@ -71,6 +71,7 @@ describe("Dashboard", () => {
   // #14516 follow-up: the right-hand panel listed only netcup (the one health beat) while Agents > Machines
   // also listed this Mac, where a live seat runs. Both read machineRows now.
   it("lists the same machines Agents > Machines does, this Mac included", async () => {
+    // SAFETY: BODIES above seeds "/peers" with a { peers } body.
     const peers = BODIES.get("/peers") as { peers: object[] };
     BODIES.set("/peers", { peers: [...peers.peers,
       { session: "MacBook-Pro-M1:trantor", project: "trantor", status: "working", lastSeen: now, online: true, model: "claude-opus-5-5" }] });

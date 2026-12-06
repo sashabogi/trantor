@@ -93,7 +93,7 @@ function tabRoom(bar: HTMLElement, list: HTMLElement): number {
   const css = getComputedStyle(bar);
   const gap = parseFloat(css.columnGap) || 0;
   let room = bar.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0);
-  const kids = [...bar.children] as HTMLElement[];
+  const kids = [...bar.children].filter((k): k is HTMLElement => k instanceof HTMLElement);
   for (const kid of kids) {
     if (kid === list || kid.classList.contains("flex-1")) continue;
     room -= kid.offsetWidth;
@@ -108,14 +108,15 @@ function useFittedTabs(wrap: RefObject<HTMLDivElement | null>, ids: readonly str
   const shownKey = shown.join("\n");
   useLayoutEffect(() => {
     const el = wrap.current;
-    const bar = el?.firstElementChild as HTMLElement | null | undefined;
+    const first = el?.firstElementChild;
+    const bar = first instanceof HTMLElement ? first : null;
     const list = bar?.querySelector<HTMLElement>('[role="tablist"]');
     if (!el || !bar || !list) return;
     const measure = () => {
       // Not laid out (a hidden pane, or a DOM without layout): nothing to fold against.
       if (bar.clientWidth === 0) { setRoom(Number.POSITIVE_INFINITY); return; }
       [...list.children].forEach((child, i) => {
-        const width = (child as HTMLElement).offsetWidth;
+        const width = child instanceof HTMLElement ? child.offsetWidth : 0;
         if (width > 0 && shown[i]) widths.current.set(shown[i], width);
       });
       const more = el.querySelector<HTMLElement>("[data-tabs-more]");
