@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubClient } from "../../../shared/api/client";
 import { ExtensionsScreen } from ".";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { InventoryFailure } from "./inventory";
+import type { ActionArgs, Inventory, InventoryFailure } from "./inventory";
 import { mapSearch, type RawExt, type RawSearch } from "./openvsx";
 
 // A schema-1 inventory (docs/CONTRACT-EXTENSIONS.md) until trantor extensions lands (#14825).
-const INVENTORY = {
+const INVENTORY: Inventory & { marketplaces: unknown[] } = {
   schema: 1, machine: "MacBook-Pro-M1", readAt: 1796526000000, project: "/x/trantor",
   harnesses: [{ id: "claude", label: "Claude Code", installed: true, version: null }, { id: "codex", label: "Codex", installed: true, version: null }],
   mcp: [
@@ -22,8 +22,9 @@ const INVENTORY = {
   marketplaces: [],
   errors: [{ source: "/Users/x/.kimi/mcp.json", message: "Unexpected token at line 3" }],
 };
-type Call = { command: string; args: { project?: string | null; health?: boolean; target?: string; kind?: string } };
+type Call = { command: string; args: { project?: string | null; health?: boolean; target?: string; kind?: string; args?: ActionArgs & { project: string | null } } };
 let calls: Call[] = [];
+let actionFailure: InventoryFailure | null = null;
 let inventoryReply: { ok: typeof INVENTORY } | { fail: InventoryFailure } = { ok: INVENTORY };
 const called = (command: string, args: Call["args"]) => calls.some(c => c.command === command && JSON.stringify(c.args) === JSON.stringify(args));
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -59,7 +60,8 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   calls = [];
-  inventoryReply = { ok: INVENTORY };
+  inventoryReply = { ok: structuredClone(INVENTORY) };
+  actionFailure = null;
   mockIPC((command, payload) => {
     // SAFETY: mockIPC types payload as unknown; these commands are invoked with an object of named args.
     const args = (payload ?? {}) as Call["args"];
@@ -68,6 +70,26 @@ beforeEach(() => {
     if (command === "extensions_inventory") {
       if ("fail" in inventoryReply) throw inventoryReply.fail;
       return inventoryReply.ok;
+    }
+    if (command === "extensions_action") {
+      if (actionFailure) throw actionFailure;
+      if (!("ok" in inventoryReply) || !args.args) throw new Error("Missing test inventory or action args");
+      const a = args.args;
+      const inv = inventoryReply.ok;
+      if (args.kind === "plugin") {
+        const plugin = inv.plugins.find(p => `${p.name}@${p.marketplace}` === a.name);
+        if (!plugin) throw new Error("Plugin not found");
+        plugin.enabled = a.operation === "enable";
+        return plugin;
+      }
+      if (a.operation === "remove") {
+        const prior = inv.mcp.find(m => m.name === a.name && m.scope === a.scope);
+        inv.mcp = inv.mcp.filter(m => m !== prior);
+        return { ...prior, removed: true };
+      }
+      const row = { ...inv.mcp[0], id: `claude:mcp:${a.scope}:${a.name}`, name: a.name, scope: a.scope ?? "user", command: a.command?.[0] ?? null, args: a.command?.slice(1) ?? [], url: a.url ?? null, transport: a.url ? a.transport ?? "http" : "stdio" };
+      inv.mcp.push(row);
+      return row;
     }
     return null;
   });
@@ -209,5 +231,92 @@ describe("Installed extensions (#14826)", () => {
     expect(page?.querySelectorAll("li").length).toBe(7);
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Open GLM"]')?.click());
     expect(host.querySelector('section[aria-label="GLM detail"]')?.textContent).toContain("quota");
+  });
+});
+
+
+describe("Extension actions (#14828)", () => {
+  const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text);
+  const actions = () => calls.filter(c => c.command === "extensions_action");
+  const go = async (page: string) => {
+    fetchMock.mockResolvedValue(ok(BODY)); mount("trantor"); await flush();
+    act(() => [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith(page))?.click());
+    await flush();
+  };
+  const open = (name: string) => act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="Open ${name}"]`)?.click());
+  const fill = (label: string, value: string) => {
+    const wrapper = [...host.querySelectorAll("label")].find(l => l.textContent?.startsWith(label));
+    const control = wrapper?.querySelector("input, textarea, select");
+    if (!control) throw new Error(`No control for ${label}`);
+    act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), "value")?.set?.call(control, value);
+      control.dispatchEvent(new Event(control.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+  };
+
+  it("enables on click, refreshes the row, and requires confirmation before disabling", async () => {
+    await go("Plugins"); open("context7");
+    expect(actions()).toHaveLength(0);
+    act(() => button("Enable")?.click()); await flush();
+    expect(actions()[0].args).toEqual({ kind: "plugin", args: { operation: "enable", name: "context7@claude-plugins-official", project: "trantor" } });
+    expect(host.textContent).toContain("Enabled context7@claude-plugins-official.");
+    expect(button("Disable")).toBeDefined();
+    act(() => button("Disable")?.click());
+    expect(actions()).toHaveLength(1);
+    act(() => button("Cancel")?.click());
+    expect(actions()).toHaveLength(1);
+    act(() => button("Disable")?.click());
+    act(() => button("Confirm disable")?.click()); await flush();
+    expect(actions()[1].args.args?.operation).toBe("disable");
+    expect(button("Enable")).toBeDefined();
+    expect(calls.filter(c => c.command === "extensions_inventory")).toHaveLength(3);
+  });
+
+  it("confirms removal, cancels with Escape, and keeps the result after the row disappears", async () => {
+    await go("Agent tools (MCP)"); open("mobbin");
+    act(() => button("Remove")?.click());
+    expect(actions()).toHaveLength(0);
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(button("Confirm remove")).toBeUndefined();
+    act(() => button("Remove")?.click());
+    act(() => button("Confirm remove")?.click()); await flush();
+    expect(actions()[0].args).toEqual({ kind: "mcp", args: { operation: "remove", name: "mobbin", harness: "claude", scope: "user", project: "trantor" } });
+    expect(host.querySelector('button[aria-label="Open mobbin"]')).toBeNull();
+    expect(host.textContent).toContain("Removed mobbin.");
+    expect(host.querySelector('[aria-label="Installed detail"]')).not.toBeNull();
+  });
+
+  it("leaves non-Claude servers read-only with their source file", async () => {
+    await go("Agent tools (MCP)"); open("graft");
+    expect(button("Remove")).toBeUndefined();
+    expect(host.querySelector('[aria-label="graft detail"]')?.textContent).toContain("edit /Users/x/.codex/config.toml");
+    expect(button("Reveal in Finder")).toBeDefined();
+    expect(actions()).toHaveLength(0);
+  });
+
+  it("adds a command with argument boundaries and refreshes the list", async () => {
+    await go("Agent tools (MCP)");
+    act(() => button("Add MCP server")?.click());
+    expect(button("Add server")?.disabled).toBe(true);
+    fill("Name", "local-tools"); fill("Scope", "local"); fill("Command", "/path with spaces/server");
+    fill("Arguments", "--project\n/path with spaces\n--json");
+    act(() => button("Add server")?.click()); await flush();
+    expect(actions()[0].args).toEqual({ kind: "mcp", args: { operation: "add", name: "local-tools", harness: "claude", scope: "local", command: ["/path with spaces/server", "--project", "/path with spaces", "--json"], project: "trantor" } });
+    expect(host.querySelector('button[aria-label="Open local-tools"]')).not.toBeNull();
+    expect(host.textContent).toContain("Added local-tools.");
+  });
+
+  it("adds a URL with transport and displays native failures without claiming success", async () => {
+    await go("Agent tools (MCP)");
+    act(() => button("Add MCP server")?.click());
+    fill("Name", "remote-tools"); fill("Connection", "url"); fill("URL", "https://example.test/mcp"); fill("Transport", "sse");
+    actionFailure = { kind: "failed", message: "Claude could not add this server" };
+    act(() => button("Add server")?.click()); await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Claude could not add this server");
+    expect(host.querySelector('button[aria-label="Open remote-tools"]')).toBeNull();
+    actionFailure = null;
+    act(() => button("Add server")?.click()); await flush();
+    expect(actions()[1].args).toEqual({ kind: "mcp", args: { operation: "add", name: "remote-tools", harness: "claude", scope: "user", url: "https://example.test/mcp", transport: "sse", project: "trantor" } });
+    expect(host.querySelector('button[aria-label="Open remote-tools"]')).not.toBeNull();
   });
 });

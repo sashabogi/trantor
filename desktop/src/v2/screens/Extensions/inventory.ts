@@ -44,9 +44,16 @@ export type InstalledItem =
   | { kind: "skills"; item: Skill }
   | { kind: "plugins"; item: Plugin };
 
+export type ActionArgs = {
+  operation: "enable" | "disable" | "install" | "add" | "remove"; name: string;
+  harness?: string; scope?: string; command?: string[]; url?: string; transport?: string;
+};
+
 export type InventoryState = {
   data: Inventory | null; failure: InventoryFailure | null; loading: boolean; checking: boolean;
   checkHealth: () => void;
+  busy: boolean; result: { ok: boolean; message: string } | null;
+  action: (kind: "plugin" | "mcp", args: ActionArgs) => Promise<boolean>;
 };
 
 /** One sentence per failure, in the operator's words. */
@@ -64,6 +71,8 @@ export function useInventory(project: string): InventoryState {
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const alive = useRef(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<InventoryState["result"]>(null);
   const read = useCallback(async (health: boolean) => {
     try {
       const inv = await invoke<Inventory>("extensions_inventory", { project: project || null, health });
@@ -85,7 +94,23 @@ export function useInventory(project: string): InventoryState {
     setChecking(true);
     void read(true).finally(() => { if (alive.current) setChecking(false); });
   }, [read]);
-  return { data, failure, loading, checking, checkHealth };
+  const action = useCallback(async (kind: "plugin" | "mcp", args: ActionArgs) => {
+    setBusy(true); setResult(null);
+    try {
+      await invoke("extensions_action", { kind, args: { ...args, project: project || null } });
+      const verb = { enable: "Enabled", disable: "Disabled", install: "Installed", add: "Added", remove: "Removed" }[args.operation];
+      if (alive.current) setResult({ ok: true, message: `${verb} ${args.name}.` });
+      await read(false);
+      return true;
+    } catch (e) {
+      const message = e instanceof Object && "message" in e ? String(e.message)
+        : e instanceof Object && "kind" in e && e.kind === "timeout" ? "The action timed out. Refresh the inventory to check its state." : String(e);
+      if (alive.current) setResult({ ok: false, message });
+      await read(false);
+      return false;
+    } finally { if (alive.current) setBusy(false); }
+  }, [project, read]);
+  return { data, failure, loading, checking, checkHealth, busy, result, action };
 }
 
 export function itemsOf(inv: Inventory | null, kind: InventoryKind): InstalledItem[] {

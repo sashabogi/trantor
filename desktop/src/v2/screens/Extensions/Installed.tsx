@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { Button, Chip, Section } from "../..";
+import { AddMcp, ItemActions, ActionResult } from "./Actions";
 import { monogram } from "../../ui/identity";
 import { failureLine, hasError, isEnabled, itemsOf, type InstalledItem, type InventoryError, type InventoryKind, type InventoryState } from "./inventory";
 
@@ -32,6 +33,8 @@ export function InstalledList({ kind, inventory, selectedId, onSelect }: ListPro
           </Button>
         )}
       </header>
+      {kind === "mcp" && <AddMcp inventory={inventory} />}
+      {!selectedId && <ActionResult result={inventory.result} />}
       {failure && <p role="alert" className="m-3 rounded-lg border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] p-3 text-v2-base text-[var(--v2-warn)]">{failureLine(failure)}</p>}
       {data?.errors.map(e => (
         <p key={e.source} className="mx-3 mt-2 mb-0 text-v2-body text-[var(--v2-muted)]">
@@ -116,7 +119,7 @@ function factsOf(x: InstalledItem): [string, string][] {
   return rows;
 }
 
-export function InstalledDetail({ x }: { x: InstalledItem | null }) {
+export function InstalledDetail({ x, inventory }: { x: InstalledItem | null; inventory: InventoryState }) {
   if (!x) return <section aria-label="Installed detail" className="flex w-[380px] shrink-0 items-center justify-center p-6 text-v2-base text-[var(--v2-muted)]">Select a row to see where it comes from.</section>;
   const path = x.kind === "mcp" ? x.item.source : x.kind === "skills" ? x.item.path : x.item.installPath;
   const description = x.kind === "mcp" ? null : x.item.description;
@@ -126,6 +129,8 @@ export function InstalledDetail({ x }: { x: InstalledItem | null }) {
         <h2 className="m-0 text-v2-title font-[650]">{x.item.name}</h2>
         {description && <p className="mt-1.5 mb-0 text-v2-base text-[var(--v2-text-2)]">{description}</p>}
       </header>
+      <ItemActions key={x.item.id} x={x} inventory={inventory} />
+      <ActionResult result={inventory.result} />
       <Section title="Source"><Reveal path={path} /></Section>
       <Section title="Facts"><Facts rows={factsOf(x)} /></Section>
     </section>
