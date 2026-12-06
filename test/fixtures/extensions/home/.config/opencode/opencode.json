@@ -1,0 +1,1 @@
+{"mcp": {"opencode-local": {"type": "local", "command": ["npx", "--yes", "opencode-mcp", "--access-token=PLANTED_SECRET"], "environment": {"SERVICE_KEY": "PLANTED_SECRET"}}, "opencode-remote": {"type": "remote", "url": "https://opencode.example/mcp?key=PLANTED_SECRET", "enabled": false, "headers": {"Authorization": "PLANTED_SECRET"}, "oauth": {"clientSecret": "PLANTED_SECRET"}}}}

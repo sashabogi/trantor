@@ -1,0 +1,1 @@
+{"name": "enabled", "description": "Enabled plugin fixture", "mcpServers": {"inline-server": {"command": "inline-mcp", "args": ["--client-secret", "PLANTED_SECRET", "serve"]}}}

@@ -1,0 +1,1 @@
+{"mcpServers": {"kimi-server": {"command": "kimi-mcp", "args": ["serve"], "env": {"KIMI_KEY": "PLANTED_SECRET"}}, "kimi-remote": {"url": "https://kimi.example/mcp?key=PLANTED_SECRET", "oauth": {"secret": "PLANTED_SECRET"}}}}
