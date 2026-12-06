@@ -27,7 +27,23 @@ import { ledgerPaths } from "../hooks/lib/inbox-ledger.mjs";
 import { dutyEscalations, claimDutyNudges, auditDutyNudges, releaseDutyNudgeClaims } from "../lib/duty-nudges.mjs";
 import { reserveNudgeIds, releaseNudgeIds } from "../lib/nudge-ledger.mjs";
 import { recipientPanes } from "../lib/duty-recipient.mjs";
+import { wakeRetiredPane, retiredLedgerPath } from "../lib/retire-panes.mjs";
 import { reloadLaunchAgent } from "../lib/launchd.mjs";
+
+// The existing wake daemon owns the idle sweep; the existing retire CLI owns its checks.
+// Run the checkpoint worker separately so summarization cannot delay delivery nudges.
+export function retirementTicker({ launch = spawn, now = Date.now, log = console.error } = {}) {
+  let running = false, next = 0;
+  return () => {
+    if (running || now() < next) return;
+    next = now() + 60_000;
+    running = true;
+    const child = launch(process.execPath, [fileURLToPath(new URL("./retire.mjs", import.meta.url)), "--yes", "--quiet", "--auto"],
+      { stdio: ["ignore", "inherit", "inherit"] });
+    child.once("error", error => { running = false; log(`idle retirement: ${error.message}`); });
+    child.once("exit", () => { running = false; });
+  };
+}
 
 const SELF = fileURLToPath(import.meta.url);
 const LABEL = "com.trantor.wake-nudge";
@@ -89,14 +105,14 @@ export function resolveRecipientDetailed(recipient, { bus = busDir(), localHost 
   if (!recipient.startsWith(`${localHost}:`)) return skip("not a local recipient");
   const project = recipient.slice(localHost.length + 1);
   const mapped = read(join(bus, "orch-sessions.txt")).split("\n").find(line => line.split("\t")[0] === project)?.split("\t")[1]?.trim();
-  let agents = [];
-  try { agents = JSON.parse(command("herdr", ["agent", "list"])).result.agents; } catch { /* #7429: map remains available without herdr. */ }
+  let agents = [], discovered = false;
+  try { agents = JSON.parse(command("herdr", ["agent", "list"])).result.agents; discovered = Array.isArray(agents); } catch { /* #7429: map remains available without herdr. */ }
   const panes = recipientPanes(project, mapped, agents);
   if (panes.length > 1) return skip("more than one candidate pane");
   const pane = panes[0];
   if (["working", "busy"].includes(pane?.agent_status)) return skip("busy");
   const sid = pane?.agent_session?.value || mapped;
-  if (!sid || !/^[\w-]+$/.test(sid)) return skip("no session id");
+  if (!sid || !/^[\w-]+$/.test(sid)) return { ...skip("no session id"), absent: discovered && !mapped && panes.length === 0, project };
   const rows = processRows(command("ps", ["-axo", "pid=,ppid=,command="]));
   let matches = rows.filter(row => claudeProcess(row.command) && new RegExp(`(?:--session-id|--resume|-r)\\s+${sid}(?:\\s|$)`).test(row.command));
   if (!matches.length && pane) {
@@ -153,7 +169,7 @@ export async function postNudge(target, ids, timeoutMs) {
   return (await postNudgeDetailed(target, ids, timeoutMs)).ok;
 }
 
-export async function wakeOnce({ api, bus = busDir(), resolver = recipient => { const verdict = resolveRecipientDetailed(recipient, { bus }); return verdict.ok ? verdict.target : verdict.quiet ? null : { unreachable: verdict.reason }; }, verifyMs = 10000, now = Date.now(), attempted = new Set(), cursor = { id: 0, ts: 0 }, log = m => console.error(m) }) {
+export async function wakeOnce({ api, bus = busDir(), resolver = null, verifyMs = 10000, now = Date.now(), attempted = new Set(), cursor = { id: 0, ts: 0 }, log = m => console.error(m) }) {
   const feed = await api(`/events?type=message&by=hub%3Aduty&since=${cursor.id}${cursor.id ? "" : "&limit=2000"}`);
   if (Number.isFinite(feed.latest) && feed.latest < cursor.id) {
     cursor.id = 0; cursor.ts = 0;
@@ -164,10 +180,20 @@ export async function wakeOnce({ api, bus = busDir(), resolver = recipient => { 
   }
   const messages = feed.events.filter(event => event.by === "hub:duty" && now - event.ts < 24 * 3600 * 1000)
     .map(event => ({ from: event.by, text: event.text, ts: event.ts }));
+  if (!resolver) resolver = async recipient => {
+    const verdict = resolveRecipientDetailed(recipient, { bus });
+    if (verdict.absent) {
+      const { spawnFresh } = await import("../hooks/lib/handoff.mjs");
+      const peer = await api(`/peer?session=${encodeURIComponent(recipient)}`);
+      const pending = dutyEscalations(messages).some(item => item.recipient === recipient && item.id > Number(peer.deliveredUpTo || 0));
+      if (pending) await wakeRetiredPane(verdict.project, { ledger: retiredLedgerPath(bus), spawnFresh });
+    }
+    return verdict.ok ? verdict.target : verdict.quiet ? null : { unreachable: verdict.reason };
+  };
   const resolved = new Map();
   for (const { recipient } of dutyEscalations(messages)) {
     if (resolved.has(recipient)) continue;
-    const target = resolver(recipient);
+    const target = await resolver(recipient);
     // #12092: a local idle session with no usable socket is reported, never dropped silently; the
     // cursor has moved past this alert so it is not retried, and duty's own triage path stays open.
     if (target?.unreachable) log(`wake-nudge: ${recipient} unreachable: ${target.unreachable}; leaving it to the duty seat`);
@@ -336,7 +362,9 @@ async function main() {
       const saved = JSON.parse(read(cursorPath));
       if (saved.hub === hub && Number.isSafeInteger(saved.id) && saved.id >= 0) cursor = saved;
     } catch { /* #7429: first start reads the retained alert window once. */ }
+    const retireIdle = retirementTicker();
     do {
+      if (cmd === "run") retireIdle();
       // #7429: a held recipient's verification must not delay polling for other alerts.
       const tick = wakeOnce({ api, bus, attempted, cursor }).then(result => {
         const temporary = `${cursorPath}.${process.pid}.tmp`;
