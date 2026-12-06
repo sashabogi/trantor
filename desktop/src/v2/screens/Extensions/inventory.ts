@@ -120,6 +120,28 @@ export function itemsOf(inv: Inventory | null, kind: InventoryKind): InstalledIt
   return inv.plugins.map(item => ({ kind, item }));
 }
 
+/** A row's React key and selection identity: kind plus id, so an MCP server and a plugin that share an id stay apart (#14826). */
+export function itemKey(x: InstalledItem): string {
+  return `${x.kind}:${x.item.id}`;
+}
+
+/** Keys for one list, unique even when the CLI repeats an id (older CLIs did, #14825): repeats get a #n suffix. */
+export function rowKeys(items: InstalledItem[]): string[] {
+  const seen = new Map<string, number>();
+  return items.map(x => {
+    const k = itemKey(x);
+    const n = seen.get(k) ?? 0;
+    seen.set(k, n + 1);
+    return n === 0 ? k : `${k}#${n}`;
+  });
+}
+
+/** The plugin an MCP server or skill comes from, without its marketplace: "engineering@knowledge-work" reads "engineering". */
+export function sourcePlugin(x: InstalledItem): string | null {
+  if (x.kind === "plugins" || !x.item.plugin) return null;
+  return x.item.plugin.split("@")[0] || x.item.plugin;
+}
+
 export function isEnabled(x: InstalledItem): boolean {
   return x.kind === "skills" ? true : x.item.enabled;
 }

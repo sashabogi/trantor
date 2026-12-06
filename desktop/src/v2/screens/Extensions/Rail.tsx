@@ -4,7 +4,7 @@ import type { HubClient } from "../../../shared/api/client";
 import type { BalanceRow } from "../../../features/fleet/balanceChips";
 import { readBalances, visibleBalanceRows } from "../../shell/useBalances";
 import { monogram } from "../../ui/identity";
-import { hasError, isEnabled, itemsOf, type Inventory, type InventoryKind } from "./inventory";
+import { hasError, itemsOf, rowKeys, type InstalledItem, type Inventory, type InventoryKind } from "./inventory";
 
 export type Category = "all" | "editor" | "mcp" | "skills" | "plugins" | "providers";
 
@@ -99,28 +99,39 @@ function Item({ name, h, sub }: { name: string; h: Health | null; sub?: string }
   );
 }
 
-/** Providers, MCP servers and plugins by name; skills as one count row, there are too many to list here. */
+const KIND_LABEL = { mcp: "Agent tools (MCP)", skills: "Skills", plugins: "Plugins" } as const satisfies Record<InventoryKind, string>;
+
+/** Why a row needs attention, in a word or two. */
+function attentionOf(x: InstalledItem): string {
+  if (x.kind === "mcp" && x.item.health === "failed") return "failed";
+  if (x.kind === "mcp" && x.item.health === "needs-auth") return "needs sign-in";
+  return "unreadable";
+}
+
+/** Providers by name, a count per kind, then only what needs attention: a failing or signed-out MCP server, a file that did not parse (#14826). */
 function InstalledList({ providers, inventory, onCategory }: { providers: BalanceRow[] | null; inventory: Inventory | null; onCategory: (c: Category) => void }) {
   if (providers === null && inventory === null) return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Reading what is installed...</div>;
-  const mcp = itemsOf(inventory, "mcp");
-  const plugins = itemsOf(inventory, "plugins");
-  const skills = inventory?.skills.length ?? 0;
-  if ((providers?.length ?? 0) + mcp.length + plugins.length + skills === 0) {
+  const counts = INVENTORY_KINDS.map(k => ({ kind: k, n: itemsOf(inventory, k).length })).filter(c => c.n > 0);
+  if ((providers?.length ?? 0) + counts.length === 0) {
     return <div className="px-1.5 text-v2-body text-[var(--v2-muted)]">Nothing readable as installed yet.</div>;
   }
   const errors = inventory?.errors ?? [];
+  const attention = INVENTORY_KINDS.flatMap(k => itemsOf(inventory, k)).filter(x => hasError(x, errors));
+  const keys = rowKeys(attention);
+  const claimed = new Set(attention.map(x => x.kind === "mcp" ? x.item.source : x.kind === "skills" ? x.item.path : x.item.installPath));
+  const loose = errors.filter(e => !claimed.has(e.source));
   return (
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
       {(providers ?? []).map(p => <Item key={p.provider} name={p.label ?? p.provider} h={providerHealth(p)} />)}
-      {mcp.map(x => <Item key={x.item.id} name={x.item.name} sub="MCP" h={hasError(x, errors) ? "bad" : isEnabled(x) ? "ok" : null} />)}
-      {plugins.map(x => <Item key={x.item.id} name={x.item.name} sub="plugin" h={hasError(x, errors) ? "bad" : isEnabled(x) ? "ok" : null} />)}
-      {skills > 0 && (
-        <li>
-          <button type="button" onClick={() => onCategory("skills")} className="flex w-full items-center gap-2 px-1.5 py-[5px] text-left text-v2-base text-[var(--v2-text-2)] hover:text-[var(--v2-text)]">
-            {skills} skills
+      {counts.map(c => (
+        <li key={c.kind}>
+          <button type="button" onClick={() => onCategory(c.kind)} className="flex w-full items-center justify-between gap-2 px-1.5 py-[5px] text-left text-v2-base text-[var(--v2-text-2)] hover:text-[var(--v2-text)]">
+            <span>{KIND_LABEL[c.kind]}</span><span className="text-v2-small text-[var(--v2-muted)]">{c.n}</span>
           </button>
         </li>
-      )}
+      ))}
+      {attention.map((x, i) => <Item key={keys[i]} name={x.item.name} sub={attentionOf(x)} h="bad" />)}
+      {loose.map(e => <Item key={e.source} name={e.source.split("/").pop() || e.source} sub="unreadable" h="bad" />)}
     </ul>
   );
 }

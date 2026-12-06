@@ -6,7 +6,7 @@ import type { BalanceRow } from "../../../features/fleet/balanceChips";
 import { Detail } from "./Detail";
 import { useOpenVsxSearch } from "./hooks";
 import { InstalledDetail, InstalledList } from "./Installed";
-import { itemsOf, useInventory, type InstalledItem, type InventoryKind, type InventoryState } from "./inventory";
+import { itemKey, itemsOf, useInventory, type InstalledItem, type InventoryKind, type InventoryState } from "./inventory";
 import type { Ext, SortKey } from "./openvsx";
 import { ProviderDetail, ProvidersList } from "./Providers";
 import { Rail, useProviders, type Category } from "./Rail";
@@ -49,10 +49,10 @@ export function ExtensionsScreen({ client, project }: ScreenProps) {
 
 function InstalledPage({ kind, inventory, picked, onPick }: { kind: InventoryKind; inventory: InventoryState; picked: InstalledItem | null; onPick: (x: InstalledItem) => void }) {
   // A row picked on another page, or gone after a re-read, leaves the detail pane empty.
-  const current = itemsOf(inventory.data, kind).find(x => x.kind === picked?.kind && x.item.id === picked.item.id) ?? null;
+  const current = picked ? itemsOf(inventory.data, kind).find(x => itemKey(x) === itemKey(picked)) ?? null : null;
   return (
     <>
-      <InstalledList kind={kind} inventory={inventory} selectedId={current?.item.id ?? null} onSelect={onPick} />
+      <InstalledList key={kind} kind={kind} inventory={inventory} selectedKey={current ? itemKey(current) : null} onSelect={onPick} />
       <InstalledDetail x={current} inventory={inventory} />
     </>
   );
