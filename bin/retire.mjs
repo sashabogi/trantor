@@ -8,7 +8,7 @@ import { hostId, resolveHub } from "../lib/project.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import {
   retireHours, retireEnabled, collectPanes, retireDecision, retirePane,
-  isRetired, humanHours, retiredLedgerPath, retiredRows, recordRetirement,
+  isRetired, humanHours, retiredLedgerPath, retiredRows, recordRetirement, autoRetireOptedIn,
 } from "../lib/retire-panes.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", Y = "\x1b[33m", G = "\x1b[32m", R = "\x1b[0m";
@@ -18,6 +18,9 @@ const APPLY = args.includes("--yes");
 const AUTO = args.includes("--auto");
 const QUIET = args.includes("--quiet");
 const JSON_OUT = args.includes("--json");
+
+// #11163: the wake daemon's sweep is opt-in; a manual `trantor retire` keeps the 24h default.
+if (AUTO && !autoRetireOptedIn()) process.exit(0);
 
 const hours = flag("--hours") !== null ? Number(flag("--hours")) : retireHours();
 if (!retireEnabled(hours)) {

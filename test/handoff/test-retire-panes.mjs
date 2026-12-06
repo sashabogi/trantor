@@ -35,6 +35,10 @@ ok("default is 24h", L.retireHours({ env: {}, config: {} }) === L.DEFAULT_RETIRE
 ok("env overrides it", L.retireHours({ env: { TRANTOR_PANE_RETIRE_HOURS: "6" }, config: {} }) === 6);
 ok("config overrides the default", L.retireHours({ env: {}, config: { paneRetireHours: 48 } }) === 48);
 ok("0 disables retirement outright", !L.retireEnabled(L.retireHours({ env: { TRANTOR_PANE_RETIRE_HOURS: "0" }, config: {} })));
+ok("the unattended sweep is off until the operator sets a threshold", !L.autoRetireOptedIn({ env: {}, config: {} }));
+ok("an explicit env threshold opts the sweep in", L.autoRetireOptedIn({ env: { TRANTOR_PANE_RETIRE_HOURS: "24" }, config: {} }));
+ok("a config threshold opts the sweep in", L.autoRetireOptedIn({ env: {}, config: { paneRetireHours: 48 } }));
+ok("an explicit 0 keeps the sweep off", !L.autoRetireOptedIn({ env: { TRANTOR_PANE_RETIRE_HOURS: "0" }, config: {} }));
 
 console.log("\nIdle age alone never retires a pane — liveness decides:");
 ok("a mid-turn pane is held at 30h idle",
