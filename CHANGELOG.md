@@ -1,0 +1,89 @@
+# Changelog
+
+What changed in each release, written for the people using Trantor. "Trantor" is the desktop app (tags `app-v*`) and "CLI" is the `trantor` command and its hooks (tags `v*`). Newest first.
+
+The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
+
+## Trantor 2.1.62 (2026-12-05)
+
+- The app checks for updates when you come back to its window and every 30 minutes, so a new release no longer goes unseen for hours while the app sits in the background.
+- The usage bar shows when your Claude limit actually resets. It used to say "13% used now" because it misread the reset time.
+- The usage bar follows whichever Claude window is closest to its limit, and a window that has already reset drops off instead of showing "now".
+- The Usage card leads with how much OpenRouter credit you have left, with lifetime spend and your key limit underneath.
+
+## CLI 0.18.166 (2026-12-05)
+
+- Claude reset times read correctly in the CLI too, so a past reset no longer shows as "now".
+- Seats stop filling the board with cards named after the text of their prompts.
+
+## CLI 0.18.165 and Trantor 2.1.61 (2026-12-05)
+
+- Kimi usage stays readable on a Mac that isn't running Kimi Code. Trantor refreshes an expired Kimi login by itself, so the bottom bar no longer says "Kimi usage unread".
+- In the app, a long name in the sidebar now shortens with an ellipsis instead of pushing its stats off the right edge.
+
+## CLI 0.18.164 and Trantor 2.1.60 (2026-12-05)
+
+- Saving the Trantor config can no longer leave a half written file behind for someone else to read.
+- The app stops showing "hub unreachable" when it catches the config mid save. It tries again and keeps using the last hub it knew.
+
+## Trantor 2.1.59 (2026-12-05)
+
+- The app stops asking herdr about empty panes over and over. It used to send about fifteen failing calls every second and a half, and now it asks once and reuses the answer for a few seconds.
+
+## Trantor 2.1.58 (2026-12-05)
+
+- When a new version is out, a banner under the title row says so, with Update now and Later, and Settings gets a dot. Before, the only sign was a row inside Settings.
+- The phone mirror reads every seat's state in one call instead of asking pane by pane.
+
+## Trantor 2.1.57 (2026-12-05)
+
+- A browser preview chip goes away once its server stops answering.
+- The app reads seat states from herdr in one call per refresh. After a reboot it used to fail thousands of times on other projects' empty panes.
+
+## CLI 0.18.163 (2026-12-05)
+
+- Codex seats record their token usage again and pick up their own session when they resume. A newer Codex had changed how it names sessions and Trantor didn't recognize the new names.
+- Two flaky checks in the release run are fixed.
+
+## CLI 0.18.162 (2026-12-05)
+
+- Claude seats record their token usage in the same detail as the other CLIs, so every seat now reports what it used.
+- Trantor works out how fast each subscription's quota goes down from what its turns actually used, and only gives a rate once it has enough clean readings.
+- When two balance readings disagree, the newest one wins, and reset times are kept whichever format the provider sends.
+
+## CLI 0.18.161 (2026-12-05)
+
+- The dispatcher's estimates count only real work turns and wait for at least five before trusting a number. It also says why a seat has no estimate yet.
+- Codex seats record input, output and cached tokens separately.
+
+## CLI 0.18.160 (2026-12-05)
+
+- The dispatcher learns from turns recorded before it was switched on, and it lists every turn it leaves out and why.
+- Each runner reports which version of the crew adapter it's running, and the hub keeps that across restarts.
+
+## CLI 0.18.159 (2026-12-05)
+
+- The dispatcher, still in shadow mode, builds its plan from what your seats have actually done instead of made up numbers, and records how its plan compares with what really happened every 30 minutes.
+- After a reboot, the orchestrator comes back attached to the right session.
+- `trantor herdr install` leaves a running herdr and its panes alone.
+- The duty seat's launcher keeps its process record current on every start.
+- Version 0.18.158 had the same changes but never published because its release run failed.
+
+## CLI 0.18.157 (2026-12-04)
+
+- The hub no longer reports itself busy about twice a minute. It saves each round of dispatcher evidence in one go and only logs a slowdown once while it lasts.
+- The orchestrator no longer counts as a seat.
+- A Kimi seat signed in with both an API key and a login keeps one identity, so it stops dropping out of the dispatcher's view.
+- Version 0.18.156 had the same changes but never published because its release run failed.
+
+## Trantor 2.1.56 (2026-12-04)
+
+- Developer mode lets you stage single hunks.
+- You can land a seat's work with one click, within what your git policy allows.
+- Developer mode shows the branch's pull request and its checks.
+- The chat stays where it is when you switch modes.
+
+## CLI 0.18.155 (2026-12-04)
+
+- Idle seats stay visible to the dispatcher instead of blinking out between check ins.
+- The Mac's Claude seat reports the same machine name everywhere, so it matches its machine.
