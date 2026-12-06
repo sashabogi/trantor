@@ -87,7 +87,7 @@ describe("the title row", () => {
   it("is 44px, leaves room for the traffic lights and orders the controls like the artboard", () => {
     render(1280);
     expect(row().className).toContain("h-[44px]");
-    expect(row().style.paddingLeft).toBe("78px");
+    expect(row().style.paddingLeft).toBe("94px");
     expect(names()).toEqual(["ALalpha", "Orchestrator", "Mixed", "Developer", "Search",
       "No source control column on this screen", "No bottom panel on this screen", "No chat column on this screen",
       "Notifications, 2 need you", "Settings", "Account: me"]);
@@ -116,12 +116,20 @@ describe("the title row", () => {
   it("shows the effective policy beside the mode and opens Source control settings", () => {
     const policy: GitPolicyState = { mode: "orchestrator", overrides: { orchestrator: { land: "click" } },
       effective: { ...POLICY_DEFAULTS.orchestrator, land: "click" }, source: "hub", revision: 2 };
-    vi.stubGlobal("innerWidth", 1280);
-    act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" policy={policy} onMode={onMode}
-      onSearch={vi.fn()} needsYou={2} me="me" onNavigate={onNavigate} onStartProject={vi.fn()} />));
-    const line = row().querySelector<HTMLButtonElement>("[data-effective-policy]")!;
+    const at = (width: number) => {
+      vi.stubGlobal("innerWidth", width);
+      act(() => root.render(<TopBar projects={PROJECTS} project="alpha" onProject={onProject} mode="orchestrator" policy={policy} onMode={onMode}
+        onSearch={vi.fn()} needsYou={2} me="me" onNavigate={onNavigate} onStartProject={vi.fn()} />));
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      return row().querySelector<HTMLButtonElement>("[data-effective-policy]")!;
+    };
+    let line = at(1440);
     expect(line.textContent).toContain("land: Your click");
     expect(line.textContent).toContain("push: Autonomy");
+    // at the 1280px default the line takes its short form so search keeps its budget; the full text stays in the label
+    line = at(1280);
+    expect(line.textContent).toBe("L:Your click P:Autonomy I:Auto");
+    expect(line.getAttribute("aria-label")).toContain("land: Your click");
     act(() => { line.click(); });
     expect(onNavigate).toHaveBeenCalledWith("settings");
     expect(takeSettingsSection()).toBe("source");

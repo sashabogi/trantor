@@ -46,6 +46,9 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
   const projects = useMemo(
     () => [...new Set([...data.known, ...data.cards.map(c => c.project).filter(Boolean)])].sort(),
     [data.known, data.cards]);
+  // #13062: the sidebar's "Filter N projects" counts the list All projects and the Fleet tile count
+  // (#14823); a project seen only on hub cards has no repo on this machine.
+  const knownSorted = useMemo(() => [...new Set(data.known)].sort(), [data.known]);
   const moves: Move[] = [
     ...data.interrupted.rows.map(r => ({
       key: `resume:${r.project}`, project: r.project, title: `Resume ${r.project}`, sub: "session died with the machine", action: "Resume",
@@ -62,7 +65,7 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
   if (data.knownLoaded && projects.length === 0) return <StartCard onStart={onStartProject} />;
   return (
     <div className="flex h-full min-h-0">
-      <ProjectSidebar projects={projects} cards={data.cards} open={data.open} peers={data.peers} interrupted={data.interrupted} onNavigate={onNavigate} onStartProject={onStartProject} />
+      <ProjectSidebar projects={knownSorted} cards={data.cards} open={data.open} peers={data.peers} interrupted={data.interrupted} onNavigate={onNavigate} onStartProject={onStartProject} />
       <main className="min-w-0 flex-1 overflow-y-auto px-5 py-4">
         <DutyDarkNote client={client} />
         <div className="mb-4 flex items-end gap-3">
@@ -76,7 +79,7 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
         </div>
         <div className="flex flex-col gap-4">
           {/* #14823: the same list All projects counts; a project known only from hub cards has no repo here. */}
-          <StatTiles econ={data.econ} projects={data.known.length} cards={data.cards.length} live={seats.length} />
+          <StatTiles econ={data.econ} projects={knownSorted.length} cards={data.cards.length} live={seats.length} />
           {layout === "overview" ? (
             <>
               <NeedsYou items={queue} d={d} onNavigate={onNavigate} />

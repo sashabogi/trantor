@@ -97,8 +97,11 @@ function ProjectSwitcher({ projects, project, onProject, onStartProject, cap }: 
 export const MODE_MENU_BELOW = 1100;
 /** Below this width search compacts to its labelled icon button. */
 export const SEARCH_ICON_BELOW = 900;
-/** Room for the macOS traffic lights at the row's left edge. */
-export const TRAFFIC_LIGHTS_W = 78;
+/** Below this width the effective-policy line shows its short form, so search keeps its 1280px budget. */
+export const POLICY_COMPACT_BELOW = 1440;
+/** Room for the macOS traffic lights at the row's left edge: the native lights end at x=76 (measured on
+ *  the installed app, trafficLightPosition x 16), plus the artboard's 18px gap before the project menu. */
+export const TRAFFIC_LIGHTS_W = 94;
 
 function useWindowWidth() {
   const [width, setWidth] = useState(() => window.innerWidth);
@@ -196,7 +199,7 @@ export function TopBar(p: TopBarProps) {
       {width < MODE_MENU_BELOW
         ? <ModeMenu mode={p.mode} onMode={p.onMode} />
         : <div className="shrink-0"><Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} /></div>}
-      {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < MODE_MENU_BELOW} />}
+      {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < POLICY_COMPACT_BELOW} />}
       {width < SEARCH_ICON_BELOW ? (
         <IconButton label="Search" title={searchTitle} variant="outline" size={28} onClick={p.onSearch}>
           <Search size={14} aria-hidden />
