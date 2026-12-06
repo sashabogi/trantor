@@ -192,6 +192,8 @@ describe("Fleet tile", () => {
       await mount();
       expect(host.textContent).toContain("4 projects");
       expect(host.textContent).not.toContain("5 projects");
+      // #13062: the sidebar's filter box counts the same list.
+      expect(host.querySelector<HTMLInputElement>("#v2-dash-filter")?.placeholder).toBe("Filter 4 projects");
     } finally {
       BODIES.set("/tasks", base);
     }
