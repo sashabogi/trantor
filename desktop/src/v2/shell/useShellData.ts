@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient, hubForProject, knownProjects } from "../../shared/api/client";
-import { countUnseen, onSeenChange } from "../../shared/seen";
 import { useDecisionTotal } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { hubPacingSource } from "../dispatcher/alerts";
@@ -58,27 +57,6 @@ function useIdentity(hub: string) {
   return me;
 }
 
-/** Direct messages to the human that are not marked seen; peeking never moves the hub cursor. */
-function useUnread(client: HubClient, me: string) {
-  const [unread, setUnread] = useState(0);
-  const ids = useRef<number[]>([]);
-  useEffect(() => {
-    if (!me) return;
-    let alive = true;
-    const pull = () => client.inbox(me).then(r => {
-      if (!alive) return;
-      ids.current = (r.messages ?? []).filter(m => m.to === me).map(m => m.id);
-      setUnread(countUnseen(ids.current));
-    }).catch(() => {});
-    void pull();
-    const t = setInterval(pull, 30_000);
-    const off = client.streamEvents(ev => { if (ev.type === "message") void pull(); });
-    const offSeen = onSeenChange(() => { if (alive) setUnread(countUnseen(ids.current)); });
-    return () => { alive = false; clearInterval(t); off(); offSeen(); };
-  }, [client, me]);
-  return unread;
-}
-
 /** A live orchestrator's state from herdr (#14589): mid-turn, waiting on a picker, or up and quiet. */
 export type OrchestratorState = "working" | "blocked" | "idle";
 
@@ -114,12 +92,11 @@ export function useShellData() {
   const me = useIdentity(hub);
   // With no pinned hub yet the local hub still answers, so screens always get a client.
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
-  const unread = useUnread(client, me);
   const needsYou = useDecisionTotal(client);
   const { live, states: orchestratorStateMap } = useLiveProjects();
   const update = useAppUpdate();
   // #14680: pacing is read for the active project; none chosen yet means nothing polls.
   const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
   useNotifications(client, me, pacing);
-  return { projects, active, setActive, addProject, hub, me, client, unread, needsYou, live, states: orchestratorStateMap, update };
+  return { projects, active, setActive, addProject, hub, me, client, needsYou, live, states: orchestratorStateMap, update };
 }

@@ -52,7 +52,7 @@ function Harness({ live }: { live: string[] }) {
   return (
     <>
       <RightPanel project="alpha" seat={undefined} orchestrator={undefined} onPickBranch={() => {}} onNavigate={() => {}} onClose={() => {}} wake={wake} />
-      <Rail screen="workspace" project="alpha" live={live} unread={0} update={null} onNavigate={() => {}} onWake={wake.start} />
+      <Rail screen="workspace" project="alpha" live={live} needsYou={0} update={null} onNavigate={() => {}} onWake={wake.start} />
       <AllProjects projects={["alpha", "beta"]} live={live} onNavigate={() => {}} onWake={wake.start} />
     </>
   );

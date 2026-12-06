@@ -80,7 +80,8 @@ export type RailProps = {
   live: string[];
   /** #14589: herdr's state for each live orchestrator; absent = only "running" is known. */
   states?: Record<string, "working" | "blocked" | "idle">;
-  unread: number;
+  /** #14060: what waits on the operator, the bell's and the Inbox header's count. */
+  needsYou: number;
   /** Human decisions per project (#14590). Absent: no badges. */
   decisionsFor?: DecisionsFor;
   update: AppUpdate | null;
@@ -101,7 +102,7 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <Blocks size={18} aria-hidden /> },
 ];
 
-export function Rail({ screen, project, projects = [], live, states, unread, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ screen, project, projects = [], live, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
   const { railKey, landing } = MODE_CONFIG[useShellMode()];
@@ -139,8 +140,8 @@ export function Rail({ screen, project, projects = [], live, states, unread, dec
   const fleet = (f: FleetEntry) => {
     const isInbox = f.screen === "inbox";
     return (
-      <RailButton key={f.screen} label={isInbox && unread ? `Inbox, ${unread} unread` : f.label} title={f.label} expanded={expanded}
-        active={screen === f.screen} badge={isInbox ? unread : undefined} onClick={() => onNavigate(f.screen)}>
+      <RailButton key={f.screen} label={isInbox && needsYou ? `Inbox, ${needsYou} need you` : f.label} title={f.label} expanded={expanded}
+        active={screen === f.screen} badge={isInbox ? needsYou : undefined} onClick={() => onNavigate(f.screen)}>
         {f.icon}
       </RailButton>
     );
