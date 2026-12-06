@@ -2,7 +2,7 @@
 
 Trantor runs a crew of AI coding agents on your projects and gives you one window to watch and steer them. One agent, the orchestrator, plans the work and hands cards to the others, called seats. Each seat works in its own git worktree, reports on a shared message bus, and moves its card across a board. You read what they're doing, answer their questions, and decide what lands.
 
-This guide follows the desktop app as it ships today (Trantor 2.1.61, CLI 0.18.165). Every screenshot comes from that installed app. If you want to know how the parts are built and connected, read the [architecture and reference guide](../reference/index.md) instead.
+This guide follows the desktop app as it ships today (Trantor 2.1.61, CLI 0.18.165). Every screenshot comes from that installed app. The one exception is the What's new sheet, which arrives in 2.1.62. If you want to know how the parts are built and connected, read the [architecture and reference guide](../reference/index.md) instead.
 
 ![The Trantor window on a project's Workspace](img/workspace-orchestrator.jpg)
 
