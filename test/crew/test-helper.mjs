@@ -132,8 +132,10 @@ try {
     });
     assert.ok(output.includes("literal ' $(value)"));
     assert.equal(child.exitCode, null);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.ok(calls().some(a => a[1] === "report-agent" && a.includes("idle")));
+    // #14264: poll for the idle report with a deadline; a fixed 100ms sleep raced a loaded runner.
+    const reported = () => calls().some(a => a[1] === "report-agent" && a.includes("idle"));
+    for (const end = Date.now() + 5000; !reported() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(reported());
     assert.match(readFileSync(state, "utf8"), /check · exit 9 · \d+s/);
     console.log(`ok ${++passed} - finished helper preserves output, exit code and its open pane`);
   } finally {

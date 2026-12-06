@@ -4,6 +4,22 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.64 (2026-12-06)
+
+- Extensions is tidier. The Plugins page lists only plugins, the INSTALLED list on the left shows counts and only what needs your attention, and an MCP server that comes from a plugin says which one, like "slack · engineering".
+- The browser tab fills its pane at its real size instead of shrinking a 1920 by 1080 page into it, and it remembers the pages you had open in each project. Zoom works like a normal browser, with Cmd plus, Cmd minus, Cmd 0 and pinch. Device sizes are still there when you want one.
+- Seat tabs and the orchestrator card say which machine each one runs on, this Mac or netcup.
+- When the orchestrator runs a one-off helper, it shows up as a tab marked helper, with its live terminal, a Stop button, and a short summary when it finishes.
+- The bottom bar says how old the usage numbers are, or what went wrong, when it can't refresh them.
+
+## CLI 0.18.168 (2026-12-06)
+
+- A seat's turn ends when its agent CLI exits, even if the agent left a background process running. Before, a leftover process could keep a seat stuck on "working" for hours on a card it had already finished.
+- A contract sent to a seat that's busy with another turn waits quietly in its queue. You only hear about it if it's still waiting after an hour, or the seat goes quiet.
+- `trantor helper run -- <command>` runs a one-off job in its own pane, so you can watch it in the app.
+- `trantor retire` can now run on its own and close orchestrator panes nobody has used in a while, after saving a handoff. It's off until you set a threshold, for example `TRANTOR_PANE_RETIRE_HOURS=24`.
+- `trantor extensions` gives every row its own id, even when several plugins ship a server with the same name.
+
 ## Trantor 2.1.63 (2026-12-06)
 
 - Extensions shows what's actually installed. Agent tools (MCP), Skills and Plugins list everything your agents can use, across Claude Code, Codex, Kimi Code and opencode, including the plugins and skills your Claude account syncs to this Mac.
