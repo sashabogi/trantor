@@ -967,3 +967,28 @@ describe("history headers under the Files tree (#14058)", () => {
     expect(sectionBody("commits")?.className).not.toContain("overflow-y-auto");
   });
 });
+
+describe("a picked seat's scope sticks (#14047 drill, #14511)", () => {
+  it("the host follows the pick to the seat: the sidebar reads the seat with its band and a one-click way back", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    let scope: string | null = null;
+    const hostRender = () => act(async () => {
+      root.render(<ScmSidebar project="trantor" scope={scope} scopeName={scope ?? "project checkout"} state={state} seats={SEATS}
+        onPickScope={s => { picked.push(s); scope = s; state = { kind: "ok", snap: s ? SEAT_SNAP : CHECKOUT_SNAP }; }}
+        onMutated={() => {}} onOpenFile={() => {}} onOpenChange={() => {}} onOpenCommit={() => {}} />);
+    });
+    await hostRender(); await flush();
+    expect(host.querySelector("[data-review-band]")).toBeNull();
+    await openGroup("branches");
+    await click(host.querySelector('button[data-scope-row="glm-5"]'));
+    await hostRender(); await flush();
+    expect(picked).toEqual(["glm-5"]);
+    expect(host.querySelector("[data-review-band]")?.textContent).toContain("glm-5's work");
+    expect(host.querySelector("[data-review-band]")?.textContent).toContain("its own worktree");
+    expect(host.querySelector('button[data-scope-row="glm-5"]')?.getAttribute("aria-pressed")).toBe("true");
+    await click([...host.querySelectorAll("button")].find(b => b.textContent?.startsWith("Back to my checkout")) ?? null);
+    await hostRender(); await flush();
+    expect(picked).toEqual(["glm-5", null]);
+    expect(host.querySelector("[data-review-band]")).toBeNull();
+  });
+});
