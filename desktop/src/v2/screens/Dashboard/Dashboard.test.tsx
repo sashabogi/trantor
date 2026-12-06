@@ -45,6 +45,7 @@ beforeEach(() => {
   });
   mockIPC(command => {
     if (command === "identity_name") return "sasha";
+    if (command === "machine_id") return "MacBook-Pro-M1";
     if (command === "known_projects") return ["attic", "crebral-cortex", "ibkr", "trantor"];
     if (command === "local_sessions") return [];
     if (command === "orch_restorables") return [];
@@ -67,6 +68,21 @@ const click = (el: Element | null) => act(async () => { if (el instanceof HTMLEl
 const byText = (sel: string, text: string) => [...host.querySelectorAll(sel)].find(e => e.textContent?.includes(text)) ?? null;
 
 describe("Dashboard", () => {
+  // #14516 follow-up: the right-hand panel listed only netcup (the one health beat) while Agents > Machines
+  // also listed this Mac, where a live seat runs. Both read machineRows now.
+  it("lists the same machines Agents > Machines does, this Mac included", async () => {
+    // SAFETY: BODIES above seeds "/peers" with a { peers } body.
+    const peers = BODIES.get("/peers") as { peers: object[] };
+    BODIES.set("/peers", { peers: [...peers.peers,
+      { session: "MacBook-Pro-M1:trantor", project: "trantor", status: "working", lastSeen: now, online: true, model: "claude-opus-5-5" }] });
+    try { await mount(); } finally { BODIES.set("/peers", peers); }
+    const panel = host.querySelector('[aria-label="Machines and system"]');
+    const names = [...(panel?.querySelectorAll("[data-machine]") ?? [])].map(e => e.getAttribute("data-machine"));
+    expect(names).toEqual(["MacBook-Pro-M1", "netcup"]);
+    expect(panel?.querySelector('[data-machine="MacBook-Pro-M1"]')?.textContent).toContain("1 seat");
+    expect(panel?.querySelector('[data-machine="netcup"]')?.textContent).toContain("Load");
+  });
+
   it("ranks the queue (hold, proposal, question, drill) and names each item's project", async () => {
     await mount();
     const rows = [...host.querySelectorAll('[data-kind]')];

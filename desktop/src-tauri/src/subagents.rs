@@ -184,7 +184,9 @@ fn parse_file(jsonl: &Path, id: &str) -> Option<Parsed> {
         .and_then(|m| serde_json::from_str(&m).ok())
         .unwrap_or(Value::Null);
     let meta_text = |k: &str| meta.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let started_ms = lines.first().and_then(|l| serde_json::from_str::<Value>(l).ok()).and_then(|v| row_ts(&v));
+    // A forked agent's transcript opens with a `fork-context-ref` row that carries no timestamp, so the
+    // start is the first row that has one, not the first row (#14265: forks showed "running" with no time).
+    let started_ms = lines.iter().find_map(|l| serde_json::from_str::<Value>(l).ok().and_then(|v| row_ts(&v)));
     let last_is_final = lines
         .iter()
         .rev()
@@ -301,6 +303,18 @@ mod tests {
         let fin = rows.iter().find(|r| r.id == "fin").expect("fin row");
         assert_eq!(fin.state, "done");
         assert_eq!(fin.description, "Review the diff and report findings");
+    }
+
+    #[test]
+    fn a_forked_agent_starts_at_its_first_timestamped_row() {
+        let t = temp();
+        let mut rows = vec![r#"{"type":"fork-context-ref","agentId":"fork","parentSessionId":"s1","contextLength":8017}"#.to_string()];
+        rows.extend(working());
+        put(&t, "s1", "fork", &rows, None, 5_000);
+        let listed = list_in(&t, Some("s1"), NOW);
+        let fork = listed.iter().find(|r| r.id == "fork").expect("fork row");
+        assert_eq!(fork.started_ms, row_ts(&serde_json::json!({"timestamp": "2026-11-25T09:00:00.000Z"})));
+        assert!(fork.started_ms.is_some());
     }
 
     #[test]

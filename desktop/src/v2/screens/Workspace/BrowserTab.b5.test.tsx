@@ -61,6 +61,8 @@ let permissions: BrowserPermission[];
 type TestReply = { found: boolean } | BrowserHistoryEntry[] | null;
 let replies: Map<string, () => Promise<TestReply>>;
 const NOW = 1_000_000;
+// browser_history stamps visits in epoch MILLISECONDS (core.rs now_ms), as the Rust side writes them.
+const NOW_MS = NOW * 1000;
 beforeEach(() => {
   ipc = [];
   cur = state({});
@@ -570,7 +572,7 @@ describe("the history, favorites and permissions panel (artboard F4)", () => {
     await act(async () => { finish(null); });
     expect(host.textContent).toContain("Could not load this list");
     replies.delete("browser_history");
-    history = [{ url: "https://example.com/", title: "Example", at: NOW }];
+    history = [{ url: "https://example.com/", title: "Example", at: NOW_MS }];
     await click(text("Retry"));
     expect(text("Example")).not.toBeNull();
   });
@@ -591,8 +593,9 @@ describe("the history, favorites and permissions panel (artboard F4)", () => {
 
   it("lists history newest-first with host and age, and a row navigates", async () => {
     history = [
-      { url: "http://localhost:5173/tree/popovic", title: "Popović line", at: NOW - 120 },
-      { url: "https://github.com/tauri-apps/tauri", title: "tauri-apps/tauri", at: NOW - 7200 },
+      { url: "http://localhost:5173/tree/popovic", title: "Popović line", at: NOW_MS - 120_000 },
+      { url: "https://github.com/tauri-apps/tauri", title: "tauri-apps/tauri", at: NOW_MS - 7_200_000 },
+      { url: "https://docs.rs/", title: "Docs.rs", at: NOW_MS - 3 * 86_400_000 },
     ];
     await sendState(PAGED());
     await mount();
@@ -602,6 +605,8 @@ describe("the history, favorites and permissions panel (artboard F4)", () => {
     expect(host.textContent).toContain("2m");
     expect(host.textContent).toContain("tauri-apps/tauri");
     expect(host.textContent).toContain("2h");
+    expect(host.textContent).toContain("3d");
+    expect(host.textContent).not.toContain("now");
     await click(text("Popović line"));
     expect(last("browser_navigate")).toEqual({ project: "trantor", url: "http://localhost:5173/tree/popovic" });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -695,10 +700,10 @@ describe("the wave-2 model", () => {
   });
 
   it("reads history ages as words", () => {
-    expect(ago(NOW - 5, NOW)).toBe("now");
-    expect(ago(NOW - 120, NOW)).toBe("2m");
-    expect(ago(NOW - 7200, NOW)).toBe("2h");
-    expect(ago(NOW - 3 * 86400, NOW)).toBe("3d");
+    expect(ago(NOW_MS - 5_000, NOW_MS)).toBe("now");
+    expect(ago(NOW_MS - 120_000, NOW_MS)).toBe("2m");
+    expect(ago(NOW_MS - 7_200_000, NOW_MS)).toBe("2h");
+    expect(ago(NOW_MS - 3 * 86_400_000, NOW_MS)).toBe("3d");
   });
 
   it("keeps the contract's device presets and user agents", () => {

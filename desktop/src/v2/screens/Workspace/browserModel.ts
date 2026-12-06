@@ -37,7 +37,7 @@ export type BrowserAskChoice = "once" | "site" | "deny";
 export type BrowserStep = { session: string; label: string; action: string; at: number; ok: boolean };
 
 /** One row of browser_history: where this project's browser has been, newest first. */
-export type BrowserHistoryEntry = { url: string; title: string; at: number };
+export type BrowserHistoryEntry = { url: string; title: string; /** epoch ms */ at: number };
 
 export type BrowserFavorite = { url: string; title: string };
 
@@ -116,9 +116,10 @@ export function pageLabel(page: BrowserPage): string {
   return SCHEMED.test(page.url) ? page.url.slice(page.url.indexOf("//") + 2) || "blank" : page.url || "blank";
 }
 
-/** History rows say how long ago: "now", "2m", "1h", "3d". `at` is epoch seconds (browser_history). */
-export function ago(at: number, now: number = Date.now() / 1000): string {
-  const seconds = Math.max(0, Math.round(now - at));
+/** History rows say how long ago: "now", "2m", "1h", "3d". `at` is epoch milliseconds, as
+ *  browser_history writes it (core.rs now_ms); reading it as seconds made every row "now". */
+export function ago(at: number, now: number = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
   if (seconds < 60) return "now";
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;

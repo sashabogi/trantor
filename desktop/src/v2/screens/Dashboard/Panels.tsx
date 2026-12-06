@@ -1,6 +1,7 @@
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
 import { Flame, Server, Wallet } from "lucide-react";
-import type { Economics, FileHold, MachinesHealthReport } from "../../../shared/api/client";
+import { useMemo } from "react";
+import type { Economics, FileHold, MachinesHealthReport, Peer } from "../../../shared/api/client";
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
 import type { Navigate } from "../../routes";
 import { Avatar } from "../../ui/Avatar";
@@ -8,6 +9,9 @@ import { seatLabel } from "../../ui/identity";
 import { Button } from "../../ui/Button";
 import { ProjectTile } from "../../ui/ProjectTile";
 import { Section } from "../../ui/Section";
+import { useOwnMachineId } from "../../ui/useMachineId";
+import { machineRows } from "../Agents/Machines";
+import { toSeatViews } from "../Agents/model";
 import { span, type Seat } from "./model";
 import type { Decisions } from "./useDecisions";
 
@@ -108,21 +112,27 @@ function Bar({ label, pct, text }: { label: string; pct: number; text: string })
   );
 }
 
-export function Machines({ report }: { report: MachinesHealthReport | null }) {
-  const rows = report?.machines ?? [];
+/** #14516 follow-up: the same rows Agents > Machines lists (machineRows, #14823): health beats, machines
+ *  live seats run on, and this machine. Reading only the health report dropped the operator's Mac. */
+export function Machines({ report, peers }: { report: MachinesHealthReport | null; peers: Peer[] }) {
+  const own = useOwnMachineId();
+  const rows = useMemo(() => machineRows(report, toSeatViews(peers, new Set()), own), [report, peers, own]);
   return (
     <aside aria-label="Machines and system" className="flex w-[240px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--v2-edge)] bg-[var(--v2-chrome)] p-3">
       <h2 className="m-0 flex items-center gap-1.5 text-v2-base font-semibold"><Server size={14} aria-hidden />Machines</h2>
-      {rows.length === 0 && <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine has reported health to this hub.</p>}
-      {rows.map(m => {
-        const stale = machineStale(m, report?.staleAfterMs);
+      {rows.length === 0 && <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine is reporting to this hub.</p>}
+      {rows.map(({ machine, health: m, seats }) => {
+        const stale = m ? machineStale(m, report?.staleAfterMs) : false;
+        const seatsLine = `${seats.length} ${seats.length === 1 ? "seat" : "seats"}`;
         return (
-          <div key={m.machine} data-machine={m.machine} className="flex flex-col gap-2 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3" style={{ opacity: stale ? 0.55 : 1 }}>
+          <div key={machine} data-machine={machine} className="flex flex-col gap-2 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3" style={{ opacity: stale ? 0.55 : 1 }}>
             <div className="flex items-center justify-between text-v2-base font-medium">
-              <span>{m.machine}</span><span className="text-v2-small font-normal text-[var(--v2-muted)]">{stale ? "stale" : machineHealthLine(m)}</span>
+              <span>{machine}</span><span className="text-v2-small font-normal text-[var(--v2-muted)]">{!m ? seatsLine : stale ? "stale" : machineHealthLine(m)}</span>
             </div>
-            <Bar label="Load" pct={m.cpuPct} text={`${Math.round(m.cpuPct)}%`} />
-            <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
+            {m ? <>
+              <Bar label="Load" pct={m.cpuPct} text={`${Math.round(m.cpuPct)}%`} />
+              <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
+            </> : <p className="m-0 text-v2-small text-[var(--v2-muted)]">No health heartbeat from this machine.</p>}
           </div>
         );
       })}

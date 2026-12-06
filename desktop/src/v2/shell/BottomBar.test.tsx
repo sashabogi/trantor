@@ -23,6 +23,29 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
 
 describe("PlansBar", () => {
+  // #14516 follow-up (2.1.65 drill at 1200 wide): the bar clipped after DeepSeek. Chips compact to their
+  // mark and value before the lane clips, and a wider window brings the names back.
+  it("compacts chips to mark and value when they do not fit, and restores names when there is room", async () => {
+    let footerWidth = 800;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "FOOTER" ? footerWidth : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-bar-chips") ? 900 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    await act(async () => { root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines()} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />); });
+    const chip = () => host.querySelector<HTMLButtonElement>("[data-chip]");
+    expect(host.querySelector("footer")?.hasAttribute("data-compact")).toBe(true);
+    expect(chip()?.textContent).not.toContain("DeepSeek");
+    expect(chip()?.textContent).toContain("$14");
+    expect(chip()?.getAttribute("aria-label")).toMatch(/^DeepSeek \$14/);
+    footerWidth = 1400;
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(host.querySelector("footer")?.hasAttribute("data-compact")).toBe(false);
+    expect(chip()?.textContent).toContain("DeepSeek");
+  });
+
   it("renders a plan chip, the machine line and hub connected", () => {
     const onOpenUsage = vi.fn();
     act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines()} spinning={false} onRefresh={() => {}} onOpenUsage={onOpenUsage} />));

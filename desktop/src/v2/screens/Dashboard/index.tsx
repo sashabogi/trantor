@@ -99,7 +99,7 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
           </div>
         </div>
       </main>
-      <Machines report={data.machines} />
+      <Machines report={data.machines} peers={data.peers} />
     </div>
   );
 }
