@@ -374,3 +374,123 @@ test("a corrupt synced manifest yields one safe error and does not hide other sy
   assert.equal(inventory.skills.filter(row => row.scope === "synced").length, 2);
   assert.ok(!result.stdout.includes(SECRET));
 });
+
+function actionStub(f) {
+  const calls = join(f.dir, "action-calls.jsonl");
+  executable(join(f.bin, "claude"), `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
+    const home = process.env.HOME;
+    const read = file => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+    if (args[0] === 'plugin') {
+      const name = args[2];
+      if (args[1] === 'install') {
+        const file = path.join(home, '.claude/plugins/installed_plugins.json');
+        const config = read(file);
+        config.plugins[name] = [{ scope: 'user', installPath: path.join(home, '.claude/plugins/cache/new'), version: '1.0' }];
+        write(file, config);
+      } else {
+        const file = path.join(home, '.claude/settings.json');
+        const config = read(file);
+        config.enabledPlugins[name] = args[1] === 'enable';
+        write(file, config);
+      }
+    } else {
+      const scope = args[args.indexOf('--scope') + 1];
+      const file = scope === 'project' ? path.join(process.cwd(), '.mcp.json') : path.join(home, '.claude.json');
+      const config = read(file);
+      const container = scope === 'local' ? (config.projects ??= {})[process.cwd()] ??= {} : config;
+      const servers = container.mcpServers ??= {};
+      if (args[1] === 'remove') delete servers[args[4]];
+      else {
+        const transport = args[5];
+        const name = args[6];
+        servers[name] = transport === 'stdio' ? { command: args[8], args: args.slice(9) } : { type: transport, url: args[7] };
+      }
+      write(file, config);
+    }
+    console.log('native output must not pollute JSON');
+  `);
+  return () => readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line));
+}
+
+test("plugin actions delegate argv and print the re-read row; install requires a known marketplace", t => {
+  const f = fixture(t);
+  const calls = actionStub(f);
+  for (const operation of ["enable", "disable"]) {
+    const result = cli(f, ["plugin", operation, "disabled@official", "--json", "--project", f.project]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).enabled, operation === "enable");
+    assert.deepEqual(calls().at(-1), { args: ["plugin", operation, "disabled@official", "--scope", "user"], cwd: f.project });
+  }
+  const install = cli(f, ["plugin", "install", "new@official", "--json"]);
+  assert.equal(install.status, 0, install.stderr);
+  assert.equal(JSON.parse(install.stdout).name, "new");
+  assert.deepEqual(calls().at(-1).args, ["plugin", "install", "new@official", "--scope", "user"]);
+  assert.equal(cli(f, ["plugin", "install", "new@unknown", "--json"]).status, 1);
+  assert.equal(calls().length, 3);
+});
+
+test("MCP add/remove delegates each scope, stdio argv and remote transports without shell evaluation", t => {
+  const f = fixture(t);
+  const calls = actionStub(f);
+  for (const scope of ["user", "project", "local"]) {
+    const options = ["--harness", "claude", "--scope", scope, "--project", f.project, "--json"];
+    const command = ["/path with spaces/server", "--json", "--project", "literal", "$(touch nope); x"];
+    const added = cli(f, ["mcp", "add", "drill", ...options, "--", ...command]);
+    assert.equal(added.status, 0, added.stderr);
+    assert.equal(JSON.parse(added.stdout).scope, scope);
+    assert.deepEqual(JSON.parse(added.stdout).args, command.slice(1));
+    assert.deepEqual(calls().at(-1), { args: ["mcp", "add", "--scope", scope, "--transport", "stdio", "drill", "--", ...command], cwd: f.project });
+    const removed = cli(f, ["mcp", "remove", "drill", ...options]);
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.equal(JSON.parse(removed.stdout).removed, true);
+    assert.deepEqual(calls().at(-1).args, ["mcp", "remove", "--scope", scope, "drill"]);
+  }
+  for (const transport of ["http", "sse"]) {
+    const result = cli(f, ["mcp", "add", transport, "--harness", "claude", "--scope", "user", "--url", `https://example.test/mcp?token=${SECRET}`, "--transport", transport, "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).transport, transport);
+    assert.ok(!result.stdout.includes(SECRET));
+    assert.deepEqual(calls().at(-1).args, ["mcp", "add", "--scope", "user", "--transport", transport, transport, `https://example.test/mcp?token=${SECRET}`]);
+  }
+});
+
+test("invalid actions and non-Claude harnesses never invoke a CLI or modify config", t => {
+  const f = fixture(t);
+  actionStub(f);
+  const before = snapshot(f.home);
+  for (const args of [
+    ["plugin", "enable", "--all"], ["plugin", "install", "unqualified"],
+    ["mcp", "remove", "mobbin", "--harness", "claude"],
+    ["mcp", "add", "x", "--harness", "claude", "--scope", "user"],
+    ["mcp", "add", "x", "--harness", "claude", "--scope", "user", "--url", "file:///tmp/x"],
+    ["mcp", "add", "x", "--harness", "claude", "--scope", "user", "--url", "https://x.test", "--", "server"],
+    ["mcp", "remove", "x", "--harness", "claude", "--scope", "plugin"],
+    ["mcp", "remove", "x", "--harness", "claude", "--scope", "local"],
+  ]) assert.equal(cli(f, args).status, 1, args.join(" "));
+  for (const [harness, file] of [["codex", ".codex/config.toml"], ["kimi", ".kimi/mcp.json"], ["opencode", ".config/opencode/opencode.json"]]) {
+    const result = cli(f, ["mcp", "remove", "x", "--harness", harness, "--scope", "user"]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(join(f.home, file)));
+  }
+  assert.deepEqual(snapshot(f.home), before);
+  assert.throws(() => readFileSync(join(f.dir, "action-calls.jsonl")), { code: "ENOENT" });
+});
+
+test("native failure, missing binary and a successful no-op are reported as failed actions", t => {
+  const f = fixture(t);
+  const args = ["plugin", "enable", "disabled@official", "--json"];
+  assert.equal(cli(f, args).status, 1);
+  executable(join(f.bin, "claude"), `console.error('${SECRET}'); process.exit(7);`);
+  const failed = cli(f, args);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /exit 7/);
+  assert.equal(failed.stdout, "");
+  assert.ok(!failed.stderr.includes(SECRET));
+  executable(join(f.bin, "claude"), "process.exit(0);");
+  assert.match(cli(f, args).stderr, /does not yet show/);
+});
