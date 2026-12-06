@@ -230,11 +230,19 @@ function ScmSidebarView(p: ViewProps) {
       </div>
       {view === "files" && <div ref={setToolbarSlot} data-files-toolbar className="shrink-0" />}
       {/* #14344: one scroller for the whole column; groups open and close in it, none scrolls inside itself. */}
-      {view !== "search" && <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {view === "files"
-          ? toolbarSlot && <ExplorerTree key={p.explorerKey ?? 0} project={p.project} seat={p.scope} onOpen={p.onOpenFile} openPath={p.selectedPath ?? null} toolbarSlot={toolbarSlot} />
-          : <ChangesView {...p} snap={snap} />}
+      {view === "changes" && <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <ChangesView {...p} snap={snap} />
       </div>}
+      {/* #14058: a big tree scrolls on its own, so the history headers stay at the foot of the column;
+          an open one shares the space and scrolls inside itself. */}
+      {view === "files" && <>
+        <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {toolbarSlot && <ExplorerTree key={p.explorerKey ?? 0} project={p.project} seat={p.scope} onOpen={p.onOpenFile} openPath={p.selectedPath ?? null} toolbarSlot={toolbarSlot} />}
+        </div>
+        {snap && <div data-scm-history className="flex shrink-0 flex-col border-t border-[var(--v2-edge-soft)]">
+          <HistorySections {...p} snap={snap} contained />
+        </div>}
+      </>}
       {searched && <div data-scm-search className={view === "search" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         <SearchPane project={p.project} scope={p.scope} onOpen={p.onOpenFile} onMutated={p.onMutated} />
       </div>}
@@ -295,20 +303,27 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
           <AgentsSection project={p.project} worktrees={p.worktrees} scope={p.scope} onPickScope={p.onPickScope} />
         </CollapsibleSection>
       )}
-      {snap && (
-        <>
-          <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false}>
-            <CommitsSection key={p.scope ?? "project"} log={snap.log} onOpen={p.onOpenCommit} />
-          </CollapsibleSection>
-          {layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false}>
-            <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
-          </CollapsibleSection>}
-          <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false}>
-            <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope}
-              land={layout.manualGit && p.landClient ? { client: p.landClient, onLanded: p.onMutated } : undefined} />
-          </CollapsibleSection>
-        </>
-      )}
+      {snap && <HistorySections {...p} snap={snap} />}
+    </>
+  );
+}
+
+/** Recent commits, Stashes, and Branches and seats: under the changes, or pinned under the Files tree (contained). */
+function HistorySections(p: ViewProps & { snap: ScopeSnapshot; contained?: boolean }) {
+  const { snap, contained } = p;
+  const layout: SidebarLayout = sidebarLayout(useShellMode());
+  return (
+    <>
+      <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
+        <CommitsSection key={p.scope ?? "project"} log={snap.log} onOpen={p.onOpenCommit} />
+      </CollapsibleSection>
+      {layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false} contained={contained}>
+        <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
+      </CollapsibleSection>}
+      <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false} contained={contained}>
+        <BranchesSection project={p.project} scope={p.scope} seats={p.seats} onPickScope={p.onPickScope}
+          land={layout.manualGit && p.landClient ? { client: p.landClient, onLanded: p.onMutated } : undefined} />
+      </CollapsibleSection>
     </>
   );
 }

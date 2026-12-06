@@ -937,3 +937,33 @@ describe("the sidebar per mode (#14730)", () => {
     expect(calls.some(c => c.command === "git_discard")).toBe(false);
   });
 });
+
+describe("history headers under the Files tree (#14058)", () => {
+  it("keeps Recent commits and Branches and seats outside the tree's scroller, at the foot of the column", async () => {
+    filesReply = JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `f${i}.ts`, path: `f${i}.ts`, dir: false, status: "" })));
+    await render();
+    await showFiles();
+    await flush();
+    const scroller = host.querySelector("[data-scm-scroller]");
+    expect(scroller?.querySelector('[role="tree"]')).not.toBeNull();
+    const history = host.querySelector("[data-scm-history]");
+    expect(history?.className).toContain("shrink-0");
+    for (const s of ["commits", "branches"]) {
+      const section = host.querySelector(`section[data-section="${s}"]`);
+      expect(history?.contains(section)).toBe(true);
+      expect(scroller?.contains(section)).toBe(false);
+    }
+  });
+
+  it("an open history group shares the space and scrolls inside itself; the Changes view keeps one scroller", async () => {
+    await render();
+    await showFiles();
+    await flush();
+    await openGroup("commits");
+    expect(sectionBody("commits")?.className).toContain("overflow-y-auto");
+    expect(host.querySelector('button[data-section-toggle="branches"]')).not.toBeNull();
+    await click([...host.querySelectorAll("button")].find(b => b.textContent === "Changes") ?? null);
+    expect(host.querySelector("[data-scm-history]")).toBeNull();
+    expect(sectionBody("commits")?.className).not.toContain("overflow-y-auto");
+  });
+});
