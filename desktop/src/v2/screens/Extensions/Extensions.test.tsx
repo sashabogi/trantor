@@ -225,6 +225,37 @@ describe("Installed extensions (#14826)", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Update the Trantor CLI to read installed extensions. This needs 0.18.167 or newer; 0.18.166 is installed.");
   });
 
+  it("keys rows by kind plus id: repeated and cross-kind ids never bleed between pages (#14826)", async () => {
+    const inv = structuredClone(INVENTORY);
+    const slack = (plugin: string) => ({ ...inv.mcp[0], id: "claude:mcp:plugin:slack", name: "slack", scope: "plugin", plugin, source: `/Users/x/.claude/plugins/${plugin}/.mcp.json` });
+    // An older CLI gave every plugin's slack the same id, and one MCP row the same id as the plugin row.
+    inv.mcp.push(slack("engineering@knowledge-work"), slack("legal@knowledge-work"), { ...inv.mcp[0], id: inv.plugins[0].id, name: "context7-server" });
+    inventoryReply = { ok: inv };
+    await go("Agent tools (MCP)");
+    const mcp = host.querySelector('section[aria-label="Agent tools (MCP)"]');
+    expect(mcp?.querySelectorAll("li").length).toBe(5);
+    expect(mcp?.textContent).toContain("slack · engineering");
+    expect(mcp?.textContent).toContain("slack · legal");
+    act(() => button("Plugins")?.click());
+    await flush();
+    const plugins = host.querySelector('section[aria-label="Plugins"]');
+    expect(plugins?.querySelectorAll("li").length).toBe(1);
+    expect(plugins?.textContent).not.toContain("slack");
+    expect(plugins?.textContent).not.toContain("mobbin");
+  });
+
+  it("the INSTALLED rail shows a count per kind and only what needs attention (#14826)", async () => {
+    await go("Agent tools (MCP)");
+    const rail = host.querySelector('aside[aria-label="Extension categories"]');
+    const installed = [...(rail?.querySelectorAll("ul li") ?? [])].map(li => li.textContent);
+    expect(installed).toContain("Agent tools (MCP)2");
+    expect(installed).toContain("Skills1");
+    expect(installed).toContain("Plugins1");
+    expect(installed.some(t => t?.endsWith("graftfailed"))).toBe(true);
+    expect(installed.some(t => t?.includes("mcp.jsonunreadable"))).toBe(true);
+    expect(installed.some(t => t?.includes("mobbin") || t?.includes("context7"))).toBe(false);
+  });
+
   it("Model providers is a real list, not a placeholder", async () => {
     await go("Model providers");
     const page = host.querySelector('section[aria-label="Model providers"]');

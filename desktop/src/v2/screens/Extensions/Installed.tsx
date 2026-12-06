@@ -4,19 +4,21 @@ import { useState } from "react";
 import { Button, Chip, Section } from "../..";
 import { AddMcp, ItemActions, ActionResult } from "./Actions";
 import { monogram } from "../../ui/identity";
-import { failureLine, hasError, isEnabled, itemsOf, type InstalledItem, type InventoryError, type InventoryKind, type InventoryState } from "./inventory";
+import { failureLine, hasError, isEnabled, itemKey, itemsOf, rowKeys, sourcePlugin, type InstalledItem, type InventoryError, type InventoryKind, type InventoryState } from "./inventory";
 
 const TITLE = { mcp: "Agent tools (MCP)", skills: "Skills", plugins: "Plugins" } as const satisfies Record<InventoryKind, string>;
 const NOUN = { mcp: "MCP servers", skills: "skills", plugins: "plugins" } as const satisfies Record<InventoryKind, string>;
 
-type ListProps = { kind: InventoryKind; inventory: InventoryState; selectedId: string | null; onSelect: (x: InstalledItem) => void };
+type ListProps = { kind: InventoryKind; inventory: InventoryState; selectedKey: string | null; onSelect: (x: InstalledItem) => void };
 
-export function InstalledList({ kind, inventory, selectedId, onSelect }: ListProps) {
+export function InstalledList({ kind, inventory, selectedKey, onSelect }: ListProps) {
   const { data, failure, loading, checking, checkHealth } = inventory;
   const items = itemsOf(data, kind);
+  const keys = rowKeys(items);
+  const keyed = items.map((x, i) => ({ x, key: keys[i] }));
   const harnesses = data?.harnesses ?? [];
   const groups = [...new Set(items.map(x => x.item.harness))].map(h => ({
-    id: h, label: harnesses.find(x => x.id === h)?.label ?? h, rows: items.filter(x => x.item.harness === h),
+    id: h, label: harnesses.find(x => x.id === h)?.label ?? h, rows: keyed.filter(r => r.x.item.harness === h),
   }));
   return (
     <section aria-label={TITLE[kind]} className="flex min-w-0 flex-1 flex-col overflow-y-auto border-r border-[var(--v2-edge)]">
@@ -34,7 +36,7 @@ export function InstalledList({ kind, inventory, selectedId, onSelect }: ListPro
         )}
       </header>
       {kind === "mcp" && <AddMcp inventory={inventory} />}
-      {!selectedId && <ActionResult result={inventory.result} />}
+      {!selectedKey && <ActionResult result={inventory.result} />}
       {failure && <p role="alert" className="m-3 rounded-lg border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] p-3 text-v2-base text-[var(--v2-warn)]">{failureLine(failure)}</p>}
       {data?.errors.map(e => (
         <p key={e.source} className="mx-3 mt-2 mb-0 text-v2-body text-[var(--v2-muted)]">
@@ -48,7 +50,7 @@ export function InstalledList({ kind, inventory, selectedId, onSelect }: ListPro
             <span>{g.label.toUpperCase()}</span><span>{g.rows.length}</span>
           </div>
           <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-            {g.rows.map(x => <Row key={x.item.id} x={x} errors={data?.errors ?? []} selected={x.item.id === selectedId} onSelect={onSelect} />)}
+            {g.rows.map(r => <Row key={r.key} x={r.x} errors={data?.errors ?? []} selected={itemKey(r.x) === selectedKey} onSelect={onSelect} />)}
           </ul>
         </div>
       ))}
@@ -59,12 +61,15 @@ export function InstalledList({ kind, inventory, selectedId, onSelect }: ListPro
 function Row({ x, errors, selected, onSelect }: { x: InstalledItem; errors: InventoryError[]; selected: boolean; onSelect: (x: InstalledItem) => void }) {
   const on = isEnabled(x);
   const bad = hasError(x, errors);
+  const via = sourcePlugin(x);
   return (
     <li>
       <button type="button" aria-label={`Open ${x.item.name}`} onClick={() => onSelect(x)} aria-current={selected ? "true" : undefined}
         className={`flex w-full items-center gap-2.5 rounded-lg border px-2 py-[7px] text-left ${selected ? "border-[var(--v2-accent)] bg-[var(--v2-panel-2)]" : "border-transparent hover:bg-[var(--v2-panel)]"}`}>
         <span aria-hidden className="v2-mono flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-[var(--v2-panel-2)] text-v2-micro text-[var(--v2-text-2)]">{monogram(x.item.name)}</span>
-        <span className={`min-w-0 flex-1 truncate text-v2-base ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{x.item.name}</span>
+        <span className={`min-w-0 flex-1 truncate text-v2-base ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>
+          {x.item.name}{via && <span className="text-[var(--v2-muted)]"> · {via}</span>}
+        </span>
         <Chip>{x.item.scope}</Chip>
         {!on && <Chip>off</Chip>}
         {bad && <span role="img" aria-label="has an error" title="has an error" className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--v2-bad)" }} />}
@@ -129,7 +134,7 @@ export function InstalledDetail({ x, inventory }: { x: InstalledItem | null; inv
         <h2 className="m-0 text-v2-title font-[650]">{x.item.name}</h2>
         {description && <p className="mt-1.5 mb-0 text-v2-base text-[var(--v2-text-2)]">{description}</p>}
       </header>
-      <ItemActions key={x.item.id} x={x} inventory={inventory} />
+      <ItemActions key={itemKey(x)} x={x} inventory={inventory} />
       <ActionResult result={inventory.result} />
       <Section title="Source"><Reveal path={path} /></Section>
       <Section title="Facts"><Facts rows={factsOf(x)} /></Section>
