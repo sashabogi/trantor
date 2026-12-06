@@ -4,7 +4,7 @@
 // The morning this card was written, one pane was mid-deploy while five siblings sat idle at the
 // identical age. Age qualifies a pane; liveness decides. Every hold below is that rule.
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,9 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
 
-const bus = mkdtempSync(join(tmpdir(), "tt-retire-"));
+const outDir = join(ROOT, ".agent-bus-out");
+mkdirSync(outDir, { recursive: true });
+const bus = mkdtempSync(join(outDir, "tt-retire-"));
 process.env.AGENT_BUS_DIR = bus;
 
 const L = await import(join(ROOT, "lib", "retire-panes.mjs"));
@@ -104,9 +106,9 @@ console.log("\nRetirement writes the handoff FIRST, through the existing writer:
   const out = await L.retirePane(
     { project: "beta", sid: "sid-beta", transcript: "/tmp/t.jsonl", pane: "", idleMs: 30 * HOUR, reason: "idle 30h" },
     {
-      now, by: "drill", ledger: join(bus, "retired2.jsonl"),
+      now, by: "drill", projectDirectory: () => bus, ledger: join(bus, "retired2.jsonl"),
       buildSummary: () => { calls.push("buildSummary"); return "what happened"; },
-      writeHandoff: (a) => { calls.push(`writeHandoff:${a.trigger}:${a.summary}`); return { file: join(bus, "h.json") }; },
+      writeHandoff: (a) => { calls.push(`writeHandoff:${a.trigger}:${a.summary}`); return { file: join(bus, "h.json"), record: { currentStatePath: join(bus, "memory.md") } }; },
       clearMap: () => { calls.push("clearMap"); return true; },
       exec: () => { calls.push("herdr"); return "{}"; },
     });
@@ -133,6 +135,66 @@ console.log("\nThe CLI previews before it acts:");
   ok("an unreadable contract count fails CLOSED", /return 1;/.test(src) && /fail CLOSED/i.test(src));
   ok("`trantor retire` is wired into the CLI",
     /case "retire": run\("bin\/retire.mjs"\)/.test(readFileSync(join(ROOT, "bin", "cli.mjs"), "utf8")));
+}
+
+
+for (const over of [{ crewSeat: true }, { discoveryProven: false }]) {
+  ok("unproven panes and crew seats are held", !L.retireDecision(pane(over), { hours: 24 }).retire);
+}
+for (const hours of [0, -1, NaN]) ok("disabled threshold holds pane", !L.retireDecision(pane(), { hours }).retire);
+const missing = L.herdrAgentFor("sid", { exec: () => { throw new Error("offline"); } });
+ok("herdr failure never proves idleness", !missing.proven && !missing.pane);
+const duplicate = L.herdrAgentFor("sid", { exec: () => JSON.stringify({ result: { agents: [1, 2].map(i => ({ agent_session: { value: "sid" }, pane_id: String(i), agent_status: "idle" })) } }) });
+ok("duplicate session panes are held", !duplicate.proven);
+for (const written of [{}, { file: "handoff", record: {} }]) {
+  let closed = false, rejected = false;
+  try {
+    await L.retirePane(pane(), { projectDirectory: () => bus, buildSummary: () => "summary", writeHandoff: () => written,
+      clearMap: () => { closed = true; }, exec: () => { closed = true; } });
+  } catch { rejected = true; }
+  ok("checkpoint failure preserves mapping and pane", rejected && !closed);
+}
+{
+  let wrote = false;
+  const held = await L.retirePane(pane(), { projectDirectory: () => bus, buildSummary: () => "summary",
+    validate: async () => false, writeHandoff: () => { wrote = true; } });
+  ok("activity during summarization prevents retirement", !wrote && held.steps.includes("held:activity-changed"));
+  let unmapped = false, rejected = false;
+  try {
+    await L.retirePane(pane(), { projectDirectory: () => bus, ledger: bus, buildSummary: () => "summary",
+      writeHandoff: () => ({ file: "handoff", record: { currentStatePath: "memory" } }),
+      clearMap: () => { unmapped = true; } });
+  } catch { rejected = true; }
+  ok("failed ledger write preserves the live mapping", rejected && !unmapped);
+  writeFileSync(L.crewWindowsPath(), "p\therdr\tcodex\tcrew-pane\n");
+  const crew = L.herdrAgentFor("crew-sid", { exec: () => JSON.stringify({ result: { agents: [{
+    agent_session: { value: "crew-sid" }, pane_id: "crew-pane", agent_status: "idle", cwd: "/project"
+  }] } }) });
+  ok("tracked crew seats are held even outside a worktree", crew.crewSeat);
+}
+
+{
+  const calls = [];
+  const ledger = join(bus, "complete.jsonl");
+  const out = await L.retirePane(pane(), { projectDirectory: () => bus, ledger,
+    buildSummary: () => "summary", writeHandoff: () => ({ file: "handoff", record: { currentStatePath: "memory" } }),
+    clearMap: () => { calls.push("unmap"); return true; }, dropRow: () => { calls.push("drop"); return true; },
+    exec: (cmd, args) => { calls.push([cmd, ...args].join(" ")); return "{}"; } });
+  ok("stub herdr closes only the retired pane", calls.join(",") === "unmap,herdr pane close w1:p1,drop" && out.steps.includes("close-pane"));
+  let successors = 0;
+  const opts = { ledger, projectDirectory: () => bus, spawnFresh: dir => { successors++; return dir === bus; } };
+  ok("later wake starts a fresh successor", await L.wakeRetiredPane("p", opts));
+  ok("repeated wake never starts a second successor", !await L.wakeRetiredPane("p", opts) && successors === 1);
+  ok("crashed panes are not restarted as retirements", !await L.wakeRetiredPane("other", opts));
+}
+{
+  const { retirementTicker } = await import(join(ROOT, "bin/wake-nudge.mjs"));
+  let at = 0, launches = 0, child, argv;
+  const tick = retirementTicker({ now: () => at, launch: (_cmd, args) => { launches++; argv = args; child = new EventEmitter(); return child; } });
+  tick(); at = 120000; tick();
+  ok("automatic sweeps never overlap", launches === 1);
+  child.emit("exit", 0); tick(); tick();
+  ok("existing CLI runs once per interval", launches === 2 && argv.includes("--auto") && argv.includes("--yes"));
 }
 
 console.log(`\n${fail ? "FAIL" : "PASS"} — ${pass} passed, ${fail} failed`);

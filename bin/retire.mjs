@@ -8,18 +8,20 @@ import { hostId, resolveHub } from "../lib/project.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import {
   retireHours, retireEnabled, collectPanes, retireDecision, retirePane,
-  isRetired, humanHours, retiredLedgerPath,
+  isRetired, humanHours, retiredLedgerPath, retiredRows, recordRetirement,
 } from "../lib/retire-panes.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", Y = "\x1b[33m", G = "\x1b[32m", R = "\x1b[0m";
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const APPLY = args.includes("--yes");
+const AUTO = args.includes("--auto");
+const QUIET = args.includes("--quiet");
 const JSON_OUT = args.includes("--json");
 
 const hours = flag("--hours") !== null ? Number(flag("--hours")) : retireHours();
 if (!retireEnabled(hours)) {
-  console.log(`retirement disabled (threshold ${hours}h) — set TRANTOR_PANE_RETIRE_HOURS or config.paneRetireHours`);
+  if (!QUIET) console.log(`retirement disabled (threshold ${hours}h) — set TRANTOR_PANE_RETIRE_HOURS or config.paneRetireHours`);
   process.exit(0);
 }
 
@@ -31,11 +33,12 @@ async function contractsFor(session) {
     const res = await sfetchJson(`${resolveHub("")}/contracts?session=${encodeURIComponent(session)}`,
       { method: "GET", name: session });
     if (!res.ok) return 1;
-    return Number((await res.json())?.open) || 0;
+    const open = (await res.json())?.open;
+    return Number.isFinite(open) && open >= 0 ? open : 1;
   } catch { return 1; }
 }
 
-const panes = collectPanes({ turnInFlight, sessionProcessState, hostId: host }).filter(p => !isRetired(p.sid));
+const panes = collectPanes({ turnInFlight, sessionProcessState, hostId: host }).filter(p => !isRetired(p.sid) && !(AUTO && retiredRows().some(r => r.sid === p.sid && r.attempted)));
 for (const p of panes) p.openContracts = await contractsFor(`${host}:${p.project}`);
 // #8017: the operator names projects to keep open whatever their idle age.
 const keep = new Set(String(flag("--keep") || "").split(",").map(s => s.trim()).filter(Boolean));
@@ -48,7 +51,7 @@ if (JSON_OUT) {
   console.log(JSON.stringify({ hours, applied: APPLY, panes: decided }, null, 2));
 }
 
-if (!JSON_OUT) {
+if (!JSON_OUT && !QUIET) {
   console.log(`${B}retire${R} ${D}· threshold ${hours}h · ledger ${retiredLedgerPath()}${R}`);
   for (const d of decided) {
     const mark = d.retire ? `${Y}retire${R}` : `${G}hold  ${R}`;
@@ -65,7 +68,20 @@ if (!APPLY) {
 }
 
 for (const d of due) {
-  const out = await retirePane(d, { by: `retire@${host}`, exec: execFileSync, writeHandoff, buildSummary });
-  console.log(`  ${G}retired${R} ${d.project} ${D}${out.steps.join(" · ")}${R}`);
-  console.log(`    ${D}resume the thread with: claude --resume ${d.sid}${R}`);
+  try {
+    const out = await retirePane(d, { by: `retire@${host}`, exec: execFileSync, writeHandoff, buildSummary,
+      begin: () => !AUTO || recordRetirement({ sid: d.sid, project: d.project, attempted: true, ts: Date.now() }),
+      validate: async () => {
+        const current = collectPanes({ turnInFlight, sessionProcessState, hostId: host }).find(p => p.sid === d.sid && p.pane === d.pane);
+        if (!current) return false;
+        current.openContracts = await contractsFor(`${host}:${d.project}`);
+        return retireDecision(current, { hours }).retire;
+      },
+    });
+    console.log(`  ${d.project} ${out.steps.join(" · ")}`);
+    if (out.steps.includes("close-pane-failed")) process.exitCode = 1;
+  } catch (error) {
+    console.error(`retirement ${d.project}: ${error.message}`);
+    process.exitCode = 1;
+  }
 }
