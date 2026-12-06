@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "plugins": {
+    "disabled@official": [{"scope": "user", "installPath": "~/.claude/plugins/cache/official/disabled/1", "version": "1.0.0", "installedAt": "2025-12-25T20:22:38.807Z", "lastUpdated": "2026-12-01T00:00:00.000Z"}],
+    "enabled@official": [{"scope": "user", "installPath": "~/.claude/plugins/cache/official/enabled/1", "version": "1.2.0"}],
+    "default@official": [{"scope": "user", "installPath": "~/.claude/plugins/cache/official/default/1", "version": "2.0.0"}],
+    "other-project@official": [{"scope": "project", "projectPath": "/unrelated-project", "installPath": "~/must-not-read"}]
+  }
+}

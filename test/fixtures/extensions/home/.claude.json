@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mobbin": {"type": "http", "url": "https://person:PLANTED_SECRET@api.mobbin.com/mcp?key=PLANTED_SECRET#PLANTED_SECRET", "headers": {"Authorization": "PLANTED_SECRET"}, "oauth": {"clientSecret": "PLANTED_SECRET"}},
+    "hostinger-mcp": {"command": "npx", "args": ["--yes", "hostinger-mcp", "--token", "PLANTED_SECRET", "--api-key=PLANTED_SECRET", "--port", "8000"], "env": {"API_TOKEN": "PLANTED_SECRET"}},
+    "rea": {"type": "sse", "url": "https://rea.example/mcp?token=PLANTED_SECRET"}
+  },
+  "projects": {
+    "@PROJECT@": {"mcpServers": {"checkout-local": {"command": "local-mcp", "args": ["serve"]}}},
+    "/unrelated-project": {"mcpServers": {"unrelated": {"command": "do-not-list"}}}
+  }
+}

@@ -1,0 +1,1 @@
+{"name": "default", "description": "Missing setting defaults to enabled", "mcpServers": {"default-server": {"command": "default-mcp"}}}

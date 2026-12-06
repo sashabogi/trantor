@@ -1,0 +1,297 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, realpathSync, readdirSync, lstatSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { readExtensions, formatExtensions } from "../../lib/extensions.mjs";
+import { checkHealth } from "../../lib/extensions/health.mjs";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const FIXTURE = fileURLToPath(new URL("../fixtures/extensions", import.meta.url));
+const OUT = join(ROOT, ".agent-bus-out");
+mkdirSync(OUT, { recursive: true });
+const SECRET = "PLANTED_SECRET";
+
+function fixture(t) {
+  const dir = mkdtempSync(join(OUT, "extensions-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(FIXTURE, dir, { recursive: true, verbatimSymlinks: true });
+  const home = join(dir, "home");
+  const project = join(dir, "project");
+  const source = join(home, ".claude.json");
+  writeFileSync(source, readFileSync(source, "utf8").replaceAll("@PROJECT@", project));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  return { dir, home, project, bin };
+}
+
+function cli(f, args = [], cwd = f.dir) {
+  return spawnSync(process.execPath, [join(ROOT, "bin", "cli.mjs"), "extensions", ...args], {
+    encoding: "utf8", cwd, timeout: 10_000,
+    env: { HOME: f.home, PATH: f.bin, TRANTOR_NO_UPDATE_CHECK: "1" },
+  });
+}
+
+function executable(path, code) {
+  writeFileSync(path, `#!${process.execPath}\n${code}\n`);
+  chmodSync(path, 0o755);
+}
+
+test("inventory uses contract schema, absolute sources, stable IDs and all four real config shapes", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home, f.project, { machine: "fixture", readAt: 123 });
+  assert.equal(inventory.schema, 1);
+  assert.equal(inventory.machine, "fixture");
+  assert.equal(inventory.readAt, 123);
+  assert.equal(inventory.project, f.project);
+  assert.deepEqual(inventory.harnesses.map(row => [row.id, row.installed, row.version]), [
+    ["claude", true, null], ["codex", true, null], ["kimi", true, null], ["opencode", true, null],
+  ]);
+  assert.equal(inventory.mcp.length, 16);
+  assert.equal(inventory.skills.length, 6);
+  assert.equal(inventory.plugins.length, 3);
+  assert.equal(inventory.marketplaces.length, 2);
+  assert.deepEqual(inventory.errors, []);
+  for (const row of inventory.mcp) {
+    assert.equal(row.id, `${row.harness}:mcp:${row.scope}:${row.name}`);
+    assert.ok(isAbsolute(row.source));
+    assert.equal(row.health, "unknown");
+  }
+  for (const row of inventory.skills) assert.ok(isAbsolute(row.path));
+  for (const row of inventory.plugins) assert.ok(isAbsolute(row.installPath));
+});
+
+test("(a) no env/environment/headers/oauth/query secret reaches actual JSON or table output", t => {
+  const f = fixture(t);
+  for (const args of [["--json"], []]) {
+    const result = cli(f, [...args, "--project", f.project]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.ok(!result.stdout.includes(SECRET));
+    assert.match(result.stdout, /mobbin/);
+    assert.match(result.stdout, /opencode-remote/);
+  }
+  const inventory = JSON.parse(cli(f, ["--json", "--project", f.project]).stdout);
+  const mobbin = inventory.mcp.find(row => row.name === "mobbin");
+  assert.equal(mobbin.url, "https://api.mobbin.com/mcp");
+  assert.deepEqual(mobbin.envKeys, ["Authorization", "clientSecret"]);
+  const hostinger = inventory.mcp.find(row => row.name === "hostinger-mcp");
+  assert.deepEqual(hostinger.args, ["--yes", "hostinger-mcp", "--token", "--api-key", "--port", "8000"]);
+  assert.deepEqual(hostinger.envKeys, ["API_TOKEN"]);
+  assert.deepEqual(inventory.mcp.find(row => row.name === "opencode-local").envKeys, ["SERVICE_KEY"]);
+  assert.equal(inventory.marketplaces.find(row => row.name === "remote").source, "https://market.example/catalog");
+});
+
+test("(b) corrupt JSON produces one safe error while other harnesses print with exit zero", t => {
+  const f = fixture(t);
+  const source = join(f.home, ".kimi", "mcp.json");
+  writeFileSync(source, `{"env": "${SECRET}", broken`);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!result.stdout.includes(SECRET));
+  const inventory = JSON.parse(result.stdout);
+  assert.deepEqual(inventory.errors, [{ source, message: "JSON parse error" }]);
+  assert.ok(inventory.mcp.some(row => row.harness === "codex"));
+  assert.ok(inventory.mcp.some(row => row.harness === "opencode"));
+  const table = cli(f);
+  assert.equal(table.status, 0);
+  assert.ok(!table.stdout.includes(SECRET));
+  assert.match(table.stdout, /JSON parse error/);
+});
+
+test("corrupt TOML does not leak parser excerpts or hide the other harnesses", t => {
+  const f = fixture(t);
+  const source = join(f.home, ".codex", "config.toml");
+  writeFileSync(source, `token = "${SECRET}"\nbroken = [`);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0);
+  assert.ok(!result.stdout.includes(SECRET));
+  const inventory = JSON.parse(result.stdout);
+  assert.deepEqual(inventory.errors, [{ source, message: "TOML parse error" }]);
+  assert.ok(inventory.mcp.some(row => row.harness === "kimi"));
+});
+
+test("(c) absent harnesses are installed:false with no entries or errors", t => {
+  const f = fixture(t);
+  rmSync(f.home, { recursive: true });
+  mkdirSync(f.home);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0);
+  const inventory = JSON.parse(result.stdout);
+  assert.equal(inventory.project, null);
+  assert.ok(inventory.harnesses.every(row => !row.installed));
+  for (const name of ["mcp", "skills", "plugins", "marketplaces", "errors"]) assert.deepEqual(inventory[name], []);
+});
+
+test("(d) plugin settings disable its MCPs and skills; absent settings enable the plugin", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home, f.project);
+  const disabled = inventory.plugins.find(row => row.name === "disabled");
+  assert.equal(disabled.id, "claude:plugin:disabled@official");
+  assert.equal(disabled.enabled, false);
+  assert.deepEqual(disabled.provides, { skills: 1, commands: 1, agents: 1, hooks: true, mcp: 2 });
+  assert.equal(disabled.installedAt, "2025-12-25T20:22:38.807Z");
+  assert.equal(disabled.version, "1.0.0");
+  assert.ok(inventory.mcp.filter(row => row.plugin === "disabled@official").every(row => !row.enabled));
+  assert.equal(inventory.skills.find(row => row.plugin === "disabled@official").enabled, false);
+  assert.equal(inventory.plugins.find(row => row.name === "enabled").enabled, true);
+  assert.equal(inventory.plugins.find(row => row.name === "default").enabled, true);
+  assert.equal(inventory.mcp.find(row => row.name === "default-server").enabled, true);
+  assert.equal(inventory.plugins.find(row => row.name === "other-project"), undefined);
+});
+
+test("(e) a symlinked skill directory is followed and linkedFrom identifies its absolute target", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home, null);
+  const linked = inventory.skills.find(row => row.name === "linked");
+  assert.equal(linked.linkedFrom, realpathSync(join(f.dir, "shared", "linked-skill")));
+  assert.equal(linked.path, join(f.home, ".claude", "skills", "linked", "SKILL.md"));
+  assert.equal(linked.description, "A skill shared through a symlink.");
+  const grilling = inventory.skills.find(row => row.name === "grilling");
+  assert.equal(grilling.linkedFrom, null);
+  assert.equal(grilling.description, "Grill the user relentlessly about a plan. Check assumptions before implementation.");
+});
+
+test("project selection adds local MCPs and project MCPs/skills, never unrelated projects", t => {
+  const f = fixture(t);
+  const user = readExtensions(f.home);
+  assert.ok(user.mcp.every(row => !["project", "local"].includes(row.scope)));
+  assert.ok(user.skills.every(row => row.scope !== "project"));
+  const project = readExtensions(f.home, f.project);
+  assert.equal(project.mcp.find(row => row.name === "checkout-local").scope, "local");
+  assert.equal(project.mcp.find(row => row.name === "project-server").scope, "project");
+  assert.equal(project.skills.find(row => row.name === "project-skill").scope, "project");
+  assert.ok(!JSON.stringify(project).includes("do-not-list"));
+});
+
+test("Codex uses real TOML and opencode command arrays and enabled:false are preserved", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home);
+  const codex = inventory.mcp.find(row => row.name === "quoted.server");
+  assert.equal(codex.command, "codex-mcp");
+  assert.deepEqual(codex.args, ["serve", "--api_key"]);
+  assert.deepEqual(codex.envKeys, ["API_KEY"]);
+  assert.equal(inventory.mcp.find(row => row.name === "remote").enabled, false);
+  const local = inventory.mcp.find(row => row.name === "opencode-local");
+  assert.equal(local.transport, "stdio");
+  assert.equal(local.command, "npx");
+  assert.deepEqual(local.args, ["--yes", "opencode-mcp", "--access-token"]);
+  assert.equal(inventory.mcp.find(row => row.name === "opencode-remote").transport, "http");
+  assert.equal(inventory.mcp.find(row => row.name === "opencode-remote").enabled, false);
+});
+
+test("health is opt-in; native CLI output maps to safe versions and health statuses", t => {
+  const f = fixture(t);
+  const calls = join(f.dir, "calls");
+  const lines = ["mobbin: https://api.mobbin.com/mcp - ✓ Connected", "rea: https://rea.example/mcp - ✗ Failed to connect", "hostinger-mcp: npx - ⚠ Needs authentication", "plugin:enabled:inline-server: inline-mcp - ✓ Connected"];
+  for (const name of ["claude", "codex", "kimi", "opencode"]) {
+    executable(join(f.bin, name), `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(calls)}, ${JSON.stringify(name)} + ' ' + process.argv.slice(2).join(' ') + '\\n'); console.log(process.argv[2] === '--version' ? 'v2.1.301 ${SECRET}' : ${JSON.stringify(lines.join("\n") + "\n" + SECRET)});`);
+  }
+  const plain = JSON.parse(cli(f, ["--json"]).stdout);
+  assert.ok(plain.mcp.every(row => row.health === "unknown"));
+  assert.ok(plain.harnesses.every(row => row.version === null));
+  assert.throws(() => readFileSync(calls), { code: "ENOENT" });
+  const probe = spawnSync(join(f.bin, "claude"), ["--version"], { encoding: "utf8" });
+  assert.equal(probe.status, 0, probe.stderr);
+  rmSync(calls);
+  const result = cli(f, ["--json", "--health"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!result.stdout.includes(SECRET));
+  const health = JSON.parse(result.stdout);
+  assert.ok(health.harnesses.every(row => row.version === "2.1.301"));
+  assert.equal(health.mcp.find(row => row.name === "mobbin").health, "ok");
+  assert.equal(health.mcp.find(row => row.name === "rea").health, "failed");
+  assert.equal(health.mcp.find(row => row.name === "hostinger-mcp").health, "needs-auth");
+  assert.equal(health.mcp.find(row => row.name === "inline-server").health, "ok");
+  assert.equal(health.mcp.find(row => row.name === "disabled-server").health, "unknown");
+  assert.equal(readFileSync(calls, "utf8").trim().split("\n").length, 5);
+});
+
+test("native probes have a 20-second kill cap and failed probes remain unknown", t => {
+  const f = fixture(t);
+  const inventory = readExtensions(f.home);
+  const calls = [];
+  checkHealth(inventory, { claude: "/fixture/claude" }, (command, args, options) => {
+    calls.push([command, args]);
+    assert.equal(options.timeout, 20_000);
+    assert.equal(options.killSignal, "SIGKILL");
+    return { status: null, signal: "SIGKILL", error: new Error(SECRET), stdout: SECRET };
+  });
+  assert.equal(calls.length, 2);
+  assert.ok(inventory.mcp.every(row => row.health === "unknown"));
+  assert.ok(!JSON.stringify(inventory).includes(SECRET));
+});
+
+test("a CLI on PATH marks a harness installed without invoking it during a normal read", t => {
+  const f = fixture(t);
+  rmSync(f.home, { recursive: true });
+  mkdirSync(f.home);
+  executable(join(f.bin, "codex"), "process.exit(99);");
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0);
+  const inventory = JSON.parse(result.stdout);
+  assert.equal(inventory.harnesses.find(row => row.id === "codex").installed, true);
+  assert.equal(inventory.harnesses.find(row => row.id === "claude").installed, false);
+});
+
+test("default project comes from git root and --project takes precedence", t => {
+  const f = fixture(t);
+  executable(join(f.bin, "git"), `console.log(${JSON.stringify(f.project)});`);
+  const result = cli(f, ["--json"]);
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).project, f.project);
+  const explicit = cli(f, ["--json", "--project", f.dir]);
+  assert.equal(JSON.parse(explicit.stdout).project, f.dir);
+});
+
+test("bad plugin metadata does not prevent its MCP file, skills or other plugins from appearing", t => {
+  const f = fixture(t);
+  const source = join(f.home, ".claude/plugins/cache/official/disabled/1/.claude-plugin/plugin.json");
+  writeFileSync(source, SECRET);
+  const inventory = readExtensions(f.home, f.project);
+  assert.deepEqual(inventory.errors, [{ source, message: "JSON parse error" }]);
+  assert.ok(inventory.mcp.some(row => row.name === "disabled-server"));
+  assert.ok(inventory.skills.some(row => row.name === "plugin-skill"));
+  assert.equal(inventory.plugins.length, 3);
+  assert.ok(!formatExtensions(inventory).includes(SECRET));
+});
+
+test("malformed skill YAML is safe; descriptions stop at 300 characters", t => {
+  const f = fixture(t);
+  const source = join(f.home, ".claude/skills/grilling/SKILL.md");
+  writeFileSync(source, `---\ndescription: [${SECRET}\n---\n`);
+  let inventory = readExtensions(f.home);
+  assert.deepEqual(inventory.errors, [{ source, message: "YAML parse error" }]);
+  assert.equal(inventory.skills.find(row => row.name === "grilling").description, null);
+  assert.ok(!JSON.stringify(inventory).includes(SECRET));
+  writeFileSync(source, `---\ndescription: ${"a".repeat(400)}\n---\n`);
+  inventory = readExtensions(f.home);
+  assert.equal(inventory.skills.find(row => row.name === "grilling").description.length, 300);
+});
+
+function snapshot(directory) {
+  return readdirSync(directory).sort().flatMap(name => {
+    const path = join(directory, name);
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) return [[path, "link", stat.mtimeMs]];
+    if (stat.isDirectory()) return snapshot(path);
+    return [[path, readFileSync(path, "utf8"), stat.mtimeMs]];
+  });
+}
+
+test("inventory and table rendering leave the supplied files untouched", t => {
+  const f = fixture(t);
+  const before = snapshot(f.dir);
+  formatExtensions(readExtensions(f.home, f.project));
+  cli(f, ["--json", "--project", f.project]);
+  assert.deepEqual(snapshot(f.dir), before);
+});
+
+test("CLI help advertises the command and missing --project values are rejected", t => {
+  const f = fixture(t);
+  const result = spawnSync(process.execPath, [join(ROOT, "bin/cli.mjs"), "--help"], { encoding: "utf8", env: { HOME: f.home, PATH: f.bin } });
+  assert.match(result.stdout, /trantor extensions.*--health/);
+  assert.equal(cli(f, ["--project"]).status, 1);
+  assert.match(cli(f, ["--help"]).stdout, /--project <dir>/);
+});
