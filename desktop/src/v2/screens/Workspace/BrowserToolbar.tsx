@@ -13,13 +13,14 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, narrow = false }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false }: {
   browser: BrowserView;
   maximized?: boolean;
   onMaximize?: (maximized: boolean) => void;
   onScreenshot?: () => void;
   onPickElement?: () => void;
   onPutBack?: () => void;
+  onOverlayChange?: (open: boolean) => void;
   narrow?: boolean;
 }) {
   const { state, commands, load } = browser;
@@ -30,12 +31,12 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Native child views paint above DOM popovers; the pop-out already has its own overlay webview.
+  const overlayOpen = moreOpen || panelTab !== null || settingsOpen;
+  // The tab hides its native page for popovers; the pop-out has its own overlay webview.
   useEffect(() => {
-    if (!browser.read || state.popped_out) return;
-    commands.setVisible(state.url !== null && !moreOpen && panelTab === null && !settingsOpen);
-    return () => commands.setVisible(false);
-  }, [browser.read, commands, state.url, state.popped_out, moreOpen, panelTab, settingsOpen]);
+    onOverlayChange?.(overlayOpen);
+    return () => onOverlayChange?.(false);
+  }, [onOverlayChange, overlayOpen]);
 
   // Esc serves whoever is on top: the find bar, then the popovers, then the maximize restore.
   useEscape(() => {
