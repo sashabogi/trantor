@@ -23,6 +23,8 @@ with `dispatch_unavailable`.
 | Attempt status | `trantor dispatch status <attemptId>` | crew seat | prints the attempt state |
 | Pacing and limit state | `GET /dispatcher/pacing?project=<p>` | project reader | JSON report; see "Alert reference" |
 | Active policy | `GET /dispatcher/policy` | org owner | `{ schemaVersion: 1, policy }`; `policy: null` means none is active |
+| Derive a policy from live seats and measurements | `trantor dispatch policy draft --project <p> --json` or `POST /dispatcher/policy/draft` with `{ project }` | org owner | `{ policy, summary }`; `summary.planning` previews real assignments and exclusions without activating or persisting a decision |
+| Authorize scheduled shadow ticks | `POST /dispatcher/shadow-grants` with `{ grantId, projects, expiresAtMs, revoked }` | org owner | dedicated project grant; evidence bridge grants do not authorize shadow work |
 | Activate a policy version | `POST /dispatcher/policy/activate` | org owner | the activated version, or a promotion refusal code |
 | Roll back to an earlier version | `POST /dispatcher/policy/rollback` with `{ expectedVersion, version, reason }` | org owner | the audit record with `stopped` (attempts fenced) |
 | Fleet or project kill | `POST /dispatcher/control` with `{ project, enabled, reason }` (`project: null` is the fleet) | org owner (fleet) or project owner | `{ enabled, stopped }` |
@@ -73,7 +75,11 @@ A project moves `shadow` → `admit` only on recorded evidence (TDD §7, Stage C
 owner calls.
 
 1. Put the project in `shadow` in the policy and activate it (`POST /dispatcher/policy/activate`).
-2. Record shadow ticks while the crew works normally (`POST /dispatcher/rollout/shadow`). Each tick
+2. Register an owner shadow grant (`POST /dispatcher/shadow-grants`). The hub checks for work every
+   second and records a tick every `policy.shadowIntervalMs` (default 30 minutes). It rechecks the
+   grant, its expiry/revocation and the approving owner's authority on every due tick. The last
+   tick is durable across restart; contention retries back off to 30 seconds and log once per
+   episode. `POST /dispatcher/rollout/shadow` remains available for a manual diagnostic. Each tick
    compares the old Advisor's routing with the planner's, redacted, without creating any decision,
    attempt or outbox row.
 3. Rate every disagreement (`POST /dispatcher/rollout/rating`) as `at-least-as-good` or `worse`.
@@ -86,6 +92,109 @@ owner calls.
 7. Activate the `admit` policy with the approval. The hub refuses with `shadow_evidence_required`,
    `baseline_required`, `drill_evidence_required`, `drill_new_artifact_required` or
    `promotion_unapproved` when a piece is missing.
+
+### Start the trantor shadow week (#14777)
+
+The derivable inputs are the live, account-bound seats, their reported crew adapter versions,
+machine capacity/health and credential bindings, and recorded work measurements. Policy drafting
+uses completed nonempty turns grouped by provider/harness/model/effort/difficulty (and seat where
+required). Known board difficulty can recover legacy rows without attempts. Duration and structured
+non-cache input plus output each need at least `priorMinimumSamples` (default 5); missing tokens
+stay missing. Quality judgments come only from persisted independent verifier acceptances;
+legacy fitness or an unverified successful turn cannot become a pass. Quota rates require measured
+balance intervals and seat binding history; missing prices/calibration remain `no_estimate`.
+The draft preserves explicit machine limits and project scheduling authority; it does not invent
+seat capacity, deadlines, account bindings or grants.
+
+The operator's existing org-owner key is required to read/draft/activate the immutable policy,
+grant the scheduler, and later rate disagreements and promote to `admit`. The evidence bridge also
+needs its separately selected owner grant and fresh projectSchedule evidence. The owner must
+repair missing authority or let real measurements accumulate when the draft explains an unknown.
+Re-draft and explicitly activate when seats or measurements change; a timer never rewrites policy.
+
+Run this **from the trantor checkout root on the operator's machine**, after deploying the code to
+the hub and updating runner presence. It loads the existing configured owner identity and resolved
+trantor hub; it does not create a key. All generated files stay in `.agent-bus-out/14777`.
+The `activate` command issues an until-revoked, trantor-only shadow grant. Review the saved draft
+and its planning preview before running that command. Zero feasible assignments stop activation
+with the saved exclusions; do not lower sample thresholds or insert guessed rates to bypass them.
+
+```bash
+mkdir -p .agent-bus-out/14777
+cat > .agent-bus-out/14777/shadow-owner.mjs <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+import { ownerIdentity } from '../../lib/enroll.mjs';
+import { resolveHub } from '../../lib/project.mjs';
+import { sfetchJson } from '../../lib/signed-fetch.mjs';
+import { verifyPolicy } from '../../lib/dispatcher/policy.mjs';
+
+const identity = ownerIdentity();
+if (!identity?.privkey) throw new Error('Configure the existing org-owner identity first');
+const hub = resolveHub('trantor');
+const file = new URL('./draft.json', import.meta.url);
+const grant = { grantId: 'shadow-14777-trantor', projects: ['trantor'], expiresAtMs: null, revoked: false };
+const request = async (method, path, payload) => {
+  const response = await sfetchJson(`${hub}${path}`, { method, payload, identity, signal: AbortSignal.timeout(30000) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${JSON.stringify(result)}`);
+  return result;
+};
+const action = process.argv[2];
+if (action === 'draft') {
+  const result = await request('POST', '/dispatcher/policy/draft', { project: 'trantor' });
+  verifyPolicy(result.policy);
+  writeFileSync(file, JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result.summary, null, 2));
+} else if (action === 'activate') {
+  const { policy, summary } = JSON.parse(readFileSync(file, 'utf8'));
+  verifyPolicy(policy);
+  if (policy.modeByProject.trantor !== 'shadow' || Object.values(policy.modeByProject).includes('admit')) {
+    throw new Error('This command authorizes a shadow-only policy');
+  }
+  if (!(summary.planning?.assignedCards > 0)) throw new Error('No feasible assignments; inspect draft.json summary before activation');
+  const active = await request('GET', '/dispatcher/policy');
+  if (active.policy?.version !== policy.version) {
+    console.log(await request('POST', '/dispatcher/policy/activate', {
+      expectedVersion: policy.parentVersion, policy, approvalId: 'shadow-14777-owner',
+      reason: 'Owner reviewed live roster, measured priors and feasible shadow assignments for #14777',
+    }));
+  }
+  console.log(await request('POST', '/dispatcher/shadow-grants', grant));
+} else if (action === 'report') {
+  const { policy } = JSON.parse(readFileSync(file, 'utf8'));
+  const report = await request('GET', `/dispatcher/rollout?project=trantor&policyVersion=${encodeURIComponent(policy.version)}`);
+  writeFileSync(new URL('./report.json', import.meta.url), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+} else if (action === 'revoke') {
+  console.log(await request('POST', '/dispatcher/shadow-grants', { ...grant, revoked: true }));
+} else {
+  throw new Error('Usage: shadow-owner.mjs draft|activate|report|revoke');
+}
+JS
+node .agent-bus-out/14777/shadow-owner.mjs draft
+# Review draft.json: roster, priors, sample exclusions, calibration and summary.planning.
+node .agent-bus-out/14777/shadow-owner.mjs activate
+sleep 31
+node .agent-bus-out/14777/shadow-owner.mjs report
+sleep "$(node -e 'const d=require("./.agent-bus-out/14777/draft.json"); console.log(Math.ceil((d.policy.shadowIntervalMs ?? 1800000)/1000)+31)')"
+node .agent-bus-out/14777/shadow-owner.mjs report
+```
+
+On HTTP `admission_busy`, rerun the failed command; an activation that succeeded before a grant
+failure resumes at grant registration. `policy_stale` requires a new draft and review. Do not
+manually tick during this drill. `shadow.tickCount` and `shadow.latestTickAtMs` must advance by
+themselves, and the rows must show real `planner.candidate.seatId` values with mostly agreement or
+disagreement categories. A tick with no ready cards advances those counters but does not start
+the comparison week. The cohort retains each card's first comparable row, so an old unbound row
+does not mask recovery and a later agreement cannot erase a disagreement. Use `policyVersion`
+when reporting/freezing a cohort after a policy change; rate the tick IDs from that report.
+The unfiltered report also includes history.
+The seven-day clock starts at `shadow.startedAtMs`, never at deployment or grant creation.
+
+To revoke the grant created above: `node .agent-bus-out/14777/shadow-owner.mjs revoke`.
+Other separately issued shadow grants retain their own authority. Stage C promotion still needs
+the baseline, all required integrated drill receipts and owner approval; these commands only start
+Stage B and leave every project out of `admit`.
 
 **Rollback.** `POST /dispatcher/policy/rollback` with the version you expect to be active
 (`expectedVersion`), an earlier activated `version` and a `reason`. It sets the fleet kill, fences
