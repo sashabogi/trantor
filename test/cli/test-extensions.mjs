@@ -49,18 +49,39 @@ test("inventory uses contract schema, absolute sources, stable IDs and all four 
   assert.deepEqual(inventory.harnesses.map(row => [row.id, row.installed, row.version]), [
     ["claude", true, null], ["codex", true, null], ["kimi", true, null], ["opencode", true, null],
   ]);
-  assert.equal(inventory.mcp.length, 19);
-  assert.equal(inventory.skills.length, 10);
+  assert.equal(inventory.mcp.length, 21);
+  assert.equal(inventory.skills.length, 12);
   assert.equal(inventory.plugins.length, 6);
   assert.equal(inventory.marketplaces.length, 2);
   assert.deepEqual(inventory.errors, []);
   for (const row of inventory.mcp) {
-    assert.equal(row.id, `${row.harness}:mcp:${row.scope}:${row.name}`);
+    assert.equal(row.id, `${row.harness}:mcp:${row.scope}:${row.plugin ? `${row.plugin}/` : ""}${row.name}`);
     assert.ok(isAbsolute(row.source));
     assert.equal(row.health, "unknown");
   }
   for (const row of inventory.skills) assert.ok(isAbsolute(row.path));
   for (const row of inventory.plugins) assert.ok(isAbsolute(row.installPath));
+});
+
+test("whole CLI inventory has unique stable IDs when plugins share MCP and skill names", t => {
+  const f = fixture(t);
+  const result = cli(f, ["--json", "--project", f.project]);
+  assert.equal(result.status, 0, result.stderr);
+  const inventory = JSON.parse(result.stdout);
+  const ids = Object.values(inventory).filter(Array.isArray).flat().filter(row => row.id).map(row => row.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [collection, kind, name] of [["mcp", "mcp", "slack"], ["skills", "skill", "shared-skill"]]) {
+    const rows = inventory[collection].filter(row => row.name === name);
+    assert.deepEqual(rows.map(row => row.id).sort(), [
+      `claude:${kind}:plugin:default@official/${name}`,
+      `claude:${kind}:plugin:enabled@official/${name}`,
+    ]);
+    assert.notEqual(rows[0].source || rows[0].path, rows[1].source || rows[1].path);
+  }
+  const reread = readExtensions(f.home, f.project);
+  for (const collection of ["mcp", "skills", "plugins"]) {
+    assert.deepEqual(reread[collection].map(row => row.id), inventory[collection].map(row => row.id));
+  }
 });
 
 test("(a) no env/environment/headers/oauth/query secret reaches actual JSON or table output", t => {
@@ -433,6 +454,37 @@ test("plugin actions delegate argv and print the re-read row; install requires a
   assert.deepEqual(calls().at(-1).args, ["plugin", "install", "new@official", "--scope", "user", "--json"]);
   assert.equal(cli(f, ["plugin", "install", "new@unknown", "--json"]).status, 1);
   assert.equal(calls().length, 3);
+});
+
+test("actions target the selected plugin or user MCP when plugin child names collide", t => {
+  const f = fixture(t);
+  const calls = actionStub(f);
+  const before = readExtensions(f.home);
+  const disabled = cli(f, ["plugin", "disable", "enabled@official", "--json"]);
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.equal(JSON.parse(disabled.stdout).id, "claude:plugin:enabled@official");
+  assert.deepEqual(calls().at(-1).args, ["plugin", "disable", "enabled@official", "--scope", "user"]);
+  const after = readExtensions(f.home);
+  for (const collection of ["mcp", "skills"]) {
+    for (const row of before[collection].filter(row => row.plugin === "enabled@official" || row.plugin === "default@official")) {
+      assert.deepEqual(after[collection].find(updated => updated.id === row.id), {
+        ...row, enabled: row.plugin !== "enabled@official",
+      });
+    }
+  }
+  const options = ["--harness", "claude", "--scope", "user", "--json"];
+  const added = cli(f, ["mcp", "add", "slack", ...options, "--url", "https://user.example/slack"]);
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(JSON.parse(added.stdout).id, "claude:mcp:user:slack");
+  const removed = cli(f, ["mcp", "remove", "slack", ...options]);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(JSON.parse(removed.stdout).id, "claude:mcp:user:slack");
+  assert.deepEqual(readExtensions(f.home).mcp, after.mcp);
+  const rejected = cli(f, ["mcp", "remove", "slack", "--harness", "claude", "--scope", "plugin", "--json"]);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /--scope user\|project\|local/);
+  assert.equal(calls().length, 3);
+  assert.deepEqual(readExtensions(f.home).mcp, after.mcp);
 });
 
 test("MCP add/remove delegates each scope, stdio argv and remote transports without shell evaluation", t => {
