@@ -13,8 +13,11 @@ Producer: `trantor extensions` (lib/extensions.mjs). Consumers: the desktop Exte
    key NAMES only (`envKeys: ["API_KEY"]`). URLs keep scheme, host and path; query strings are
    dropped. A test asserts a planted secret value never appears in the output.
 3. **Paths are absolute.** `source` is the file the entry was read from, so the operator can open it.
-4. **Stable ids.** `id` is `<harness>:<kind>:<scope>:<name>` (plugins use `claude:plugin:<name>@<marketplace>`),
-   so the app can key rows and later target actions.
+4. **Stable, unique ids.** `id` is `<harness>:<kind>:<scope>:<name>` (plugins use `claude:plugin:<name>@<marketplace>`),
+   so the app can key rows and later target actions. A plugin-scoped MCP server or skill includes its
+   plugin, `claude:mcp:plugin:<name@marketplace>/<server>`, because several plugins can declare the
+   same server name (the synced legal, engineering and marketing plugins each ship `slack`). No two
+   rows in one output share an id; a test asserts it.
 5. **Health is opt-in.** `--health` runs the harness's own check (`claude mcp list`) with a 20 s cap
    and fills `health`; without it `health` is `"unknown"`. The default run touches no network.
 
