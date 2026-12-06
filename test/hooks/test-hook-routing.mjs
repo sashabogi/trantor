@@ -54,9 +54,9 @@ const stdinFor = (cwd, event, prompt) => JSON.stringify({
 // ASYNC on purpose. The recorder hubs live in THIS process, so a synchronous spawn would block
 // the event loop that has to answer them: every request would time out and the hook would fail
 // open, making a broken routing test look like a passing one.
-function runHook(hook, cwd, event, procCwd, prompt) {
+function runHook(hook, cwd, event, procCwd, prompt, extraEnv = {}) {
   hits.local.length = 0; hits.remote.length = 0;
-  const env = { ...drillEnv(), HOME: W, AGENT_BUS_DIR: join(W, "bus"), TRANTOR_NO_SCROOGE_TITLES: "1", CLAUDE_PROJECT_DIR: procCwd };
+  const env = { ...drillEnv(), HOME: W, AGENT_BUS_DIR: join(W, "bus"), TRANTOR_NO_SCROOGE_TITLES: "1", CLAUDE_PROJECT_DIR: procCwd, ...extraEnv };
   for (const k of ["RELAY_URL", "RELAY_SESSION", "RELAY_AGENT", "RELAY_PROJECT"]) delete env[k];
   return new Promise(resolve => {
     const p = spawn("node", [join(ROOT, hook)], { cwd: procCwd, env, stdio: ["pipe", "pipe", "pipe"] });
@@ -97,6 +97,29 @@ function runHook(hook, cwd, event, procCwd, prompt) {
   const r = await runHook("hooks/prompt-focus.mjs", repo, "UserPromptSubmit", repo, prompt);
   ok("a TRANTOR ASK DRILL prompt posts no focus card",
     r.remote.length === 0 && r.local.length === 0,
+    `remote=${JSON.stringify(r.remote.map(h => h.path))} local=${JSON.stringify(r.local.map(h => h.path))}`);
+}
+
+// ---- #14815: runner turns and cross-session deliveries are harness traffic --------------
+{
+  const r = await runHook("hooks/prompt-focus.mjs", repo, "UserPromptSubmit", repo,
+    "Rules: you are a runner-managed seat working an assigned card", { TRANTOR_NO_FOCUS: "1" });
+  ok("TRANTOR_NO_FOCUS=1 suppresses a runner prompt's focus card",
+    r.remote.length === 0 && r.local.length === 0,
+    `remote=${JSON.stringify(r.remote.map(h => h.path))} local=${JSON.stringify(r.local.map(h => h.path))}`);
+}
+{
+  const r = await runHook("hooks/prompt-focus.mjs", repo, "UserPromptSubmit", repo,
+    "<cross-session-message from=\"kimi-9:trantor\">Contract #14815 is ready for review</cross-session-message>");
+  ok("a cross-session message posts no focus card",
+    r.remote.length === 0 && r.local.length === 0,
+    `remote=${JSON.stringify(r.remote.map(h => h.path))} local=${JSON.stringify(r.local.map(h => h.path))}`);
+}
+{
+  const r = await runHook("hooks/prompt-focus.mjs", repo, "UserPromptSubmit", repo,
+    "Fix the ordinary human-requested login redirect");
+  ok("an ordinary human prompt still posts exactly one focus card",
+    r.remote.filter(h => h.path === "/focus").length === 1 && r.local.length === 0,
     `remote=${JSON.stringify(r.remote.map(h => h.path))} local=${JSON.stringify(r.local.map(h => h.path))}`);
 }
 

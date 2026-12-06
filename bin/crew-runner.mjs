@@ -1138,7 +1138,7 @@ exit $turn_exit`;
     TRANTOR_SEAT: PROJ,
     // A runner-managed seat must never hand itself a baton: the runner is its lifecycle manager,
     // so a handoff spawn would only leak an unmanaged interactive window.
-    TRANTOR_NO_HANDOFF_SPAWN: "1", TRANTOR_NO_BATON_SPAWN: "1",
+    TRANTOR_NO_HANDOFF_SPAWN: "1", TRANTOR_NO_BATON_SPAWN: "1", TRANTOR_NO_FOCUS: "1",
     TRANTOR_HEAVY_GATE_WAIT_DIR: HEAVY_WAIT_DIR,
     TRANTOR_DOCKER_SEAT: `${PERSONA}:${PROJ}`,
     // Spelled out here, not HEAVY_SHIM_DIR: the turn drills run this function alone, without the module's constants (#14048).
