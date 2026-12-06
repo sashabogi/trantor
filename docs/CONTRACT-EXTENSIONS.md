@@ -84,6 +84,16 @@ checkout (default: the current directory's git root, if any).
 | Kimi Code | `~/.kimi/mcp.json` `mcpServers` | `~/.kimi/skills/*/SKILL.md` if present | none |
 | opencode | `~/.config/opencode/opencode.json` `mcp.<name>` (type local/remote, command array, url, enabled, environment) | none | none |
 
+**Account-synced (Claude Code).** Plugins and skills the operator's claude.ai account delivers are
+installed too and must be listed, with `scope: "synced"`:
+- plugins: `~/.claude/plugins/synced/<bucket>/<id>/.claude-plugin/plugin.json` (name, version,
+  description), marketplace from the sibling `<id>.meta.json` `marketplace_name`; their skills,
+  commands, agents and MCP servers count in `provides` and appear as rows like any plugin's
+  (`plugin: "<name>@<marketplace>"`). id: `claude:plugin:<name>@<marketplace>`; enabled unless
+  settings.json `enabledPlugins` says false.
+- skills: `~/.claude/skills/synced/<bucket>/<skill>/SKILL.md`, scope `synced`. A directory without
+  SKILL.md (like `synced/` itself) is never a skill.
+
 `harnesses[].installed` is true when the CLI is on PATH or its config dir exists; `version` comes
 from `<cli> --version` only under `--health`.
 
