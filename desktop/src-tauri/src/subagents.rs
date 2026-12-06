@@ -23,7 +23,7 @@ pub(crate) struct SubagentRow {
     pub(crate) started_ms: Option<u64>,
     pub(crate) last_activity_ms: u64,
     pub(crate) rows: usize,
-    /// "running" or "done".
+    /// "running", "done", or "failed" (the parent was told it failed, was killed or was stopped).
     pub(crate) state: String,
 }
 
@@ -89,7 +89,48 @@ fn first_prompt(lines: &[&str]) -> Option<String> {
     None
 }
 
-fn row_for(jsonl: &Path, now_ms: u64) -> Option<SubagentRow> {
+/// How the parent session was told each background agent ended, by the agent's `toolUseId`: the
+/// `<task-notification>` CC writes into the parent transcript carries `<tool-use-id>` and `<status>`
+/// ("completed", "failed", "killed", "stopped"). The parent flushes per turn, so this lands late.
+fn notified_outcomes(raw: &str) -> std::collections::HashMap<String, String> {
+    let between = |s: &str, open: &str, close: &str| -> Option<String> {
+        let start = s.find(open)? + open.len();
+        let end = s[start..].find(close)? + start;
+        Some(s[start..end].to_string())
+    };
+    let mut out = std::collections::HashMap::new();
+    for chunk in raw.split("<task-notification>").skip(1) {
+        let body = chunk.split("</task-notification>").next().unwrap_or(chunk);
+        if let (Some(id), Some(status)) = (between(body, "<tool-use-id>", "</tool-use-id>"), between(body, "<status>", "</status>")) {
+            out.insert(id, status);
+        }
+    }
+    out
+}
+
+/// `notified_outcomes` of the parent transcript next to `subagents/`, cached by mtime and size.
+fn parent_outcomes(subagents: &Path) -> std::collections::HashMap<String, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Cache = Mutex<HashMap<PathBuf, (u64, u64, HashMap<String, String>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let Some(session) = subagents.parent() else { return HashMap::new() };
+    let parent = session.with_extension("jsonl");
+    let (Some(mtime), Ok(meta)) = (mtime_ms(&parent), std::fs::metadata(&parent)) else { return HashMap::new() };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((m, l, o)) = cache.lock().ok().and_then(|c| c.get(&parent).cloned()) {
+        if m == mtime && l == meta.len() {
+            return o;
+        }
+    }
+    let outcomes = std::fs::read_to_string(&parent).map(|raw| notified_outcomes(&raw)).unwrap_or_default();
+    if let Ok(mut c) = cache.lock() {
+        c.insert(parent, (mtime, meta.len(), outcomes.clone()));
+    }
+    outcomes
+}
+
+fn row_for(jsonl: &Path, now_ms: u64, outcomes: &std::collections::HashMap<String, String>) -> Option<SubagentRow> {
     let name = jsonl.file_name()?.to_str()?;
     let id = name.strip_prefix("agent-")?.strip_suffix(".jsonl")?.to_string();
     let last_activity_ms = mtime_ms(jsonl)?;
@@ -99,6 +140,8 @@ fn row_for(jsonl: &Path, now_ms: u64) -> Option<SubagentRow> {
     let len = std::fs::metadata(jsonl).ok()?.len();
     let parsed = parsed_cached(jsonl, last_activity_ms, len, || parse_file(jsonl, &id))?;
     let fresh = now_ms.saturating_sub(last_activity_ms) <= RUNNING_WINDOW_MS;
+    let failed = parsed.tool_use_id.as_ref().and_then(|t| outcomes.get(t)).is_some_and(|s| s != "completed");
+    let state = if failed { "failed" } else if fresh && !parsed.finished && !parsed.last_is_final { "running" } else { "done" };
     Some(SubagentRow {
         description: parsed.description,
         subagent_type: parsed.subagent_type,
@@ -106,14 +149,14 @@ fn row_for(jsonl: &Path, now_ms: u64) -> Option<SubagentRow> {
         started_ms: parsed.started_ms,
         last_activity_ms,
         rows: parsed.rows,
-        state: if fresh && !parsed.finished && !parsed.last_is_final { "running" } else { "done" }.into(),
+        state: state.into(),
     })
 }
 
 /// What a transcript says, independent of the clock; cached by mtime and size so the 12 s list poll
 /// re-reads a file only when it grew (#14265: whole-file reads of every active transcript each poll).
 #[derive(Clone)]
-struct Parsed { description: String, subagent_type: Option<String>, started_ms: Option<u64>, rows: usize, last_is_final: bool, finished: bool }
+struct Parsed { description: String, subagent_type: Option<String>, started_ms: Option<u64>, rows: usize, last_is_final: bool, finished: bool, tool_use_id: Option<String> }
 
 fn parsed_cached(path: &Path, mtime: u64, len: u64, parse: impl FnOnce() -> Option<Parsed>) -> Option<Parsed> {
     use std::collections::HashMap;
@@ -155,13 +198,15 @@ fn parse_file(jsonl: &Path, id: &str) -> Option<Parsed> {
         rows: lines.len(),
         last_is_final,
         finished,
+        tool_use_id: meta_text("toolUseId"),
     })
 }
 
 pub(crate) fn list_in(tdir: &Path, preferred: Option<&str>, now_ms: u64) -> Vec<SubagentRow> {
     let Some(dir) = subagents_dir(tdir, preferred) else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut rows: Vec<SubagentRow> = entries.flatten().filter_map(|e| row_for(&e.path(), now_ms)).collect();
+    let outcomes = parent_outcomes(&dir);
+    let mut rows: Vec<SubagentRow> = entries.flatten().filter_map(|e| row_for(&e.path(), now_ms, &outcomes)).collect();
     rows.sort_by(|a, b| a.started_ms.cmp(&b.started_ms).then_with(|| a.id.cmp(&b.id)));
     rows
 }
@@ -268,6 +313,28 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| r.state == "done"));
         assert!(rows.iter().all(|r| r.id != "old"));
+    }
+
+    // #14265: the parent's task notification is the only record that a background agent failed or was killed.
+    #[test]
+    fn a_failed_or_killed_notification_in_the_parent_marks_the_agent_failed() {
+        let t = temp();
+        put(&t, "s1", "bad", &working(), Some(r#"{"toolUseId":"toolu_bad","finished":true}"#), 1_000);
+        put(&t, "s1", "gone", &working(), Some(r#"{"toolUseId":"toolu_gone"}"#), 1_000);
+        put(&t, "s1", "good", &working(), Some(r#"{"toolUseId":"toolu_good","finished":true}"#), 1_000);
+        put(&t, "s1", "live", &working(), Some(r#"{"toolUseId":"toolu_live"}"#), 1_000);
+        let note = |id: &str, status: &str| user("2026-11-25T09:02:00.000Z", &format!("<task-notification>\n<task-id>x</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>{status}</status>\n<summary>Agent ended</summary>\n</task-notification>"));
+        let parent = [note("toolu_bad", "failed"), note("toolu_gone", "killed"), note("toolu_good", "completed")].join("\n");
+        fs::write(t.join("s1.jsonl"), parent + "\n").expect("parent");
+        let rows = list_in(&t, Some("s1"), NOW);
+        let state = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.state.clone()).expect("row");
+        assert_eq!((state("bad"), state("gone"), state("good"), state("live")), ("failed".into(), "failed".into(), "done".into(), "running".into()));
+    }
+
+    #[test]
+    fn notifications_without_a_tool_use_id_or_status_are_ignored() {
+        let o = notified_outcomes("<task-notification><task-id>b1</task-id><status>failed</status></task-notification><task-notification><tool-use-id>t9</tool-use-id></task-notification>");
+        assert!(o.is_empty());
     }
 
     #[test]
