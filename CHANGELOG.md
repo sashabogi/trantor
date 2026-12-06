@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.65 (2026-12-06)
+
+- Diffs open for seats on netcup. Click a changed file in Branches and seats, or open a remote seat's Changes tab, and you see its diff against the base with the same colours as a local seat. If the machine can't be reached, it says so instead of calling the seat clean.
+- The browser menu works: find in page, history, per-project settings, clearing site data, picking a user agent, and the Web Inspector, now in release builds too.
+- Claude sub-agents the orchestrator starts show as tabs beside the seats, with how long they've run, and they say so when one fails.
+- The Workspace dividers remember their sizes per project and per layout. Double-click a divider to reset it, or reset the whole layout from the menu. The middle never gets narrower than it can use.
+- The title row leaves room for the window buttons, and on a narrower screen the policy line shortens so search still fits.
+- The Dashboard's project filter counts the same projects as the Fleet tile.
+
 ## Trantor 2.1.64 (2026-12-06)
 
 - Extensions is tidier. The Plugins page lists only plugins, the INSTALLED list on the left shows counts and only what needs your attention, and an MCP server that comes from a plugin says which one, like "slack · engineering".
