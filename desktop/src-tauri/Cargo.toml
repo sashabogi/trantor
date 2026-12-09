@@ -1,0 +1,75 @@
+[workspace]
+# #6317: lets `cargo test -p tao` run the vendored crate's own regression tests
+# (vendor/tao-0.35.3/src/platform_impl/macos/view.rs::window_teardown_tests) directly —
+# a patched dependency's tests don't otherwise run as part of this crate's `cargo test`.
+members = [".", "vendor/tao-0.35.3"]
+
+[package]
+name = "desktop"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+serde_json = "1"
+# #[tokio::test] in the real-path drills (#6138): macros for the attribute, rt to drive it.
+tokio = { version = "1", features = ["rt", "macros", "net"] }
+
+[dependencies]
+# Child webviews need unstable; the browser Inspector must also open in release builds (#14516).
+tauri = { version = "2", features = ["unstable", "devtools"] }
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-window-state = "=2.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = "2"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "sync", "macros"] }
+futures-util = "0.3"
+portable-pty = "0.9"
+notify = "6"
+md5 = "0.7"
+libc = "0.2"
+# #14104: replace_text's $1 group references need a capture-capable engine; already in the lock
+# graph, so this line adds no new code to the build.
+regex = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# #6317: the vendored tao's Objective-C exception reporter (src/key_drill.rs routes it into
+# app-panics.log) and the AppKit types the key-injection drill needs to post a real NSEvent.
+tao = "0.35"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSWindow", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSThread", "NSData", "NSDictionary", "NSURL", "NSUUID", "NSDate", "NSSet", "NSArray"] }
+# #14504: the in-app browser reads WKWebView history flags and takes snapshots.
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKNavigationDelegate", "WKSnapshotConfiguration", "WKFindConfiguration", "WKFindResult", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
+# #14177: native notifications through UNUserNotificationCenter (the plugin's NSUserNotificationCenter shows nothing on current macOS).
+objc2 = { version = "=0.6.4", default-features = false, features = ["std", "exception"] }
+block2 = { version = "=0.6.2", default-features = false, features = ["std"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[patch.crates-io]
+# #6317: tao 0.35.3's macOS NSView key/IME handlers `.unwrap()` a weak `ns_window` ref that is
+# already gone once AppKit starts tearing the window down while the view still gets late events
+# (e.g. an IME/key event settling after a composer send) — panicking inside an `extern "C"`
+# callback with no unwind ABI, so the process aborts (SIGABRT, panic_cannot_unwind). No upstream
+# fix is released (tauri-apps/tao#1171 is open), so vendor/tao-0.35.3 carries a patched copy:
+# same version, so it still satisfies tauri-runtime-wry's `tao = "0.35.0"` requirement.
+tao = { path = "vendor/tao-0.35.3" }

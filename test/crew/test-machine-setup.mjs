@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { addMachine, removeMachine, tailnetDevices, knownMachines, probeMachine, freshHealth, remoteUpCommand } from "../../lib/machines.mjs";
+import { placementMachines } from "../../lib/machine-placement.mjs";
+import { takeMachine, upElsewhere, remoteOccupied } from "../../bin/crew/remote-up.mjs";
+import { startTestHub } from "../lib/test-hub.mjs";
+import { drillEnv } from "../drill-env.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const out = join(root, ".agent-bus-out");
+mkdirSync(out, { recursive: true });
+const dir = mkdtempSync(join(out, "machine-setup-"));
+const path = join(dir, "config.json");
+const snapshot = { machine: "Office-Mac-Studio", health: { machine: "Office-Mac-Studio", cpuPct: 2, memUsed: 100, memTotal: 1000 } };
+const output = `v22.1.0\n0.18.175\nherdr 1.0\n${JSON.stringify(snapshot)}`;
+const sshCalls = [];
+const run = (command, args) => { sshCalls.push([command, args]); return output; };
+let checks = 0;
+function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
+let hub;
+try {
+  writeFileSync(path, JSON.stringify({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true } }));
+  const entry = addMachine({ name: "Julian's Mac Studio", ssh: "julian@office-mac", device: "node-1" }, { path, run });
+  check("operator name is separate from stable routing identity", () => {
+    assert.equal(entry.label, snapshot.machine);
+    assert.equal(entry.name, "Julian's Mac Studio");
+    assert.equal(knownMachines(JSON.parse(readFileSync(path))).at(0).name, entry.name);
+    assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
+    assert.equal(sshCalls[0][0], "ssh");
+    assert(sshCalls[0][1].includes("BatchMode=yes"));
+    assert.match(sshCalls[1][1].at(-1), /trantor --version/);
+    assert.match(sshCalls[1][1].at(-1), /herdr --version/);
+  });
+  const before = readFileSync(path, "utf8");
+  check("failed SSH and malformed probes never change configuration", () => {
+    assert.throws(() => addMachine({ name: "Offline", ssh: "offline" }, { path, run: () => { throw new Error("unreachable"); } }), /unreachable/);
+    assert.throws(() => addMachine({ name: "Wrong", ssh: "device" }, { path, run: () => "not JSON" }));
+    assert.equal(readFileSync(path, "utf8"), before);
+  });
+  check("duplicate identity cannot silently rename running seats", () => {
+    assert.throws(() => addMachine({ name: "Different name", ssh: "office-mac" }, { path, run }), /already added/);
+    assert.equal(readFileSync(path, "utf8"), before);
+  });
+  check("SSH shell and option injection rejected before spawn", () => {
+    for (const ssh of ["-oProxyCommand=touch", "x;touch /tmp/no", "u@host extra", "$(touch x)"]) assert.throws(() => probeMachine(ssh, () => assert.fail("must not spawn")), /SSH destination/);
+  });
+  check("tailnet lists peer devices, preserves offline status and excludes self", () => {
+    const devices = tailnetDevices((command, args) => {
+      assert.equal(command, "tailscale"); assert.deepEqual(args, ["status", "--json"]);
+      return JSON.stringify({ BackendState: "Running", Self: { ID: "self" }, Peer: { a: { ID: "a", HostName: "office", DNSName: "office.tail.test.", TailscaleIPs: ["fd7a::1", "100.64.0.45"], Online: true, OS: "macOS" }, b: { ID: "b", HostName: "laptop", TailscaleIPs: ["100.64.1.2"], Online: false } } });
+    });
+    assert.equal(devices.length, 2); assert.equal(devices[0].ssh, "100.64.0.45"); assert.equal(devices[0].dns, "office.tail.test"); assert.equal(devices[1].online, false);
+    assert.throws(() => tailnetDevices(() => '{"BackendState":"Stopped"}'), /Connect Tailscale/);
+  });
+  check("SSH failures explain DNS, port 22 and authentication recovery", () => {
+    for (const [detail, advice] of [
+      ["ssh: Could not resolve hostname studio: nodename nor servname provided", /Use the device's Tailscale IP/],
+      ["connect to host 100.64.0.45 port 22: Connection refused", /System Settings > General > Sharing > Remote Login/],
+      ["connect to host 100.64.0.45 port 22: Operation timed out", /enable Tailscale SSH/],
+      ["Permission denied (publickey)", /set up an SSH key/],
+    ]) {
+      let attempts = 0;
+      assert.throws(() => addMachine({ name: "Broken", ssh: "studio" }, { path, run: () => { attempts++; throw new Error(detail); } }), advice);
+      assert.equal(attempts, 1);
+      assert.equal(readFileSync(path, "utf8"), before);
+    }
+  });
+  check("tool checks follow SSH access and explain each missing installation", () => {
+    for (const [tool, advice] of [["node", /Install Node.js/], ["trantor", /Install the Trantor CLI/], ["herdr", /Install herdr/]]) {
+      let attempts = 0;
+      assert.throws(() => probeMachine("studio", (_command, args) => {
+        attempts++;
+        if (attempts === 1) { assert.match(args.at(-1), /true/); return ""; }
+        assert.match(args.at(-1), new RegExp(`command -v ${tool}`));
+        throw new Error(`ssh: TRANTOR_MISSING_${tool}`);
+      }), advice);
+      assert.equal(attempts, 2);
+    }
+  });
+  const config = JSON.parse(before);
+  let beats = 0;
+  const signer = async () => ({ name: "operator" });
+  const placements = await placementMachines("trantor", { config, signer, hub: "https://hub.example", get: async () => ({ ok: true, json: { machines: [] } }), probe: () => snapshot, post: async (_url, body) => { beats++; assert.equal(body.machine, snapshot.machine); return { ok: true }; } });
+  check("first seat is enabled only after a real health sample reaches the hub", () => { assert.equal(placements[0].available, true); assert.equal(beats, 1); });
+  const rejected = await placementMachines("trantor", { config, signer, get: async () => ({ ok: true, json: { machines: [] } }), probe: () => snapshot, post: async () => ({ ok: false, reason: "not enrolled" }) });
+  check("rejected health and stale heartbeats cannot authorize placement", () => {
+    assert.equal(rejected[0].available, false); assert.match(rejected[0].reason, /not enrolled/);
+    assert.equal(freshHealth({ ts: Date.now() - 100_000 }), false);
+    assert.equal(freshHealth({ ts: Date.now() + 1000 }), false);
+  });
+  const wrong = await placementMachines("trantor", { config, signer, get: async () => ({ ok: true, json: { machines: [] } }), probe: () => ({ ...snapshot, machine: "different" }), post: async () => assert.fail("wrong machine must not heartbeat") });
+  check("a route to a different machine is unavailable", () => { assert.equal(wrong[0].available, false); assert.match(wrong[0].reason, /different machine/); });
+  const context = { project: "trantor", hub: "https://hub.example", env: { AGENT_BUS_DIR: dir }, home: dir };
+  const deps = { signer, placements: async () => placements, run: (_command, args) => {
+    assert.match(args.at(-1), /TRANTOR_EXPECT_MACHINE=Office-Mac-Studio/);
+    assert.match(args.at(-1), /CREW_MUX=herdr/);
+    assert.match(args.at(-1), /trantor up codex/);
+    return JSON.stringify({ ok: true, seat: "codex-12" });
+  }, get: async () => ({ ok: true, json: { peers: [{ session: "codex-12:trantor", online: true, machine: snapshot.machine }] } }) };
+  const started = await upElsewhere(context, snapshot.machine, ["codex"], deps);
+  check("remote start verifies the resulting seat's machine", () => assert.equal(started.ok, true));
+  const misplaced = await upElsewhere(context, snapshot.machine, ["codex"], { ...deps, get: async () => ({ ok: true, json: { peers: [] } }) });
+  check("SSH success without bus registration is a failure", () => assert.equal(misplaced.ok, false));
+  await assert.rejects(upElsewhere({ ...context, hub: "http://127.0.0.1:4477" }, snapshot.machine, ["codex"], deps), /reachable from both/);
+  check("placement flag is stripped before agent parsing and remote arguments quoted", () => {
+    assert.deepEqual(takeMachine(["codex", "--machine", "office", "--task", "code"]), { machine: "office", args: ["codex", "--task", "code"] });
+    assert.throws(() => takeMachine(["codex", "--machine"]));
+    assert.match(remoteUpCommand("trantor", ["x; touch bad"], "https://hub.example", "office"), /'x; touch bad'/);
+  });
+  const occupied = await remoteOccupied(context, async () => ({ ok: true, json: { peers: [{ session: "codex:trantor" }, { session: "kimi:another" }, { session: "codex-2:trantor", online: false }] } }), signer);
+  check("remote allocation excludes existing project seats, including offline names", () => assert.deepEqual(occupied, ["codex", "codex-2"]));
+  await assert.rejects(remoteOccupied(context, async () => ({ ok: false }), signer), /no remote seat started/);
+  const fixtureBin = join(dir, "bin"); mkdirSync(fixtureBin);
+  writeFileSync(join(fixtureBin, "ssh"), `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(output)});\n`, { mode: 0o755 });
+  const env = { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: dir, PATH: `${fixtureBin}:${process.env.PATH}` };
+  const cli = args => spawnSync(process.execPath, [join(root, "bin/cli.mjs"), "machine", ...args, "--json"], { env, encoding: "utf8", cwd: root });
+  check("public CLI lists and removes only the requested entry", () => {
+    assert.equal(JSON.parse(cli(["list"]).stdout).machines[0].name, entry.name);
+    assert.equal(cli(["remove", entry.label]).status, 0);
+    assert.deepEqual(JSON.parse(cli(["list"]).stdout).machines, []);
+    assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
+    assert.equal(cli(["remove", entry.label]).status, 1);
+  });
+  check("public CLI add performs its probe and saves the chosen name", () => {
+    const result = cli(["add", "--name", "Office computer", "--ssh", "julian@office-mac"]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(JSON.parse(result.stdout).name, "Office computer");
+  });
+  check("remove does not call SSH or stop seats", () => { removeMachine(snapshot.machine, path); assert.deepEqual(knownMachines(JSON.parse(readFileSync(path))), []); });
+  const hubDir = join(dir, "hub"); mkdirSync(hubDir);
+  hub = await startTestHub({ dir: hubDir });
+  const response = await fetch(`${hub.base}/machines/health`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snapshot.health) });
+  check("hub accepts default host IDs for heartbeat without machineLabel opt-in", () => assert.equal(response.status, 200));
+  const health = await (await fetch(`${hub.base}/machines/health`)).json();
+  check("default host ID remains visible on the hub health surface", () => assert.equal(health.machines[0].machine, snapshot.machine));
+} finally { if (hub) await hub.stop(); rmSync(dir, { recursive: true, force: true }); }
+console.log(`${checks} machine setup checks passed`);

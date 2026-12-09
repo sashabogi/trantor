@@ -1,0 +1,4 @@
+{
+  "official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}, "installLocation": "/unused", "lastUpdated": "2026-12-01T00:00:00.000Z"},
+  "remote": {"source": {"source": "url", "url": "https://market.example/catalog?token=PLANTED_SECRET"}}
+}

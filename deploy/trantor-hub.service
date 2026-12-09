@@ -1,0 +1,30 @@
+# Template rendered by install-linux-hub.sh; do not copy directly to systemd.
+[Unit]
+Description=trantor relay hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@NODE@ @INSTALL_DIR@/hub.mjs
+Restart=always
+RestartSec=10
+Environment=RELAY_EVENT_CAP=50000
+Environment=RELAY_ONLINE_MS=300000
+Environment=RELAY_PEER_TTL_MS=21600000
+Environment=RELAY_REAP_GRACE_MS=900000
+EnvironmentFile=@CONFIG_DIR@/hub.env
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trantor-hub
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=@DATA_DIR@
+ReadOnlyPaths=@INSTALL_DIR@
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

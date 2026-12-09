@@ -1,0 +1,286 @@
+# Changelog
+
+What changed in each release, written for the people using Trantor. "Trantor" is the desktop app (tags `app-v*`) and "CLI" is the `trantor` command and its hooks (tags `v*`). Newest first.
+
+The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
+
+## Trantor 2.1.79 (2026-12-09)
+
+- When a session is stopped at a permission dialog or an MCP question, the app shows the phone what it is asking and carries out the answer the phone sends. It presses one key, and only while the same dialog is still open.
+- Everything from 2.1.75 to 2.1.78 below, in one signed release.
+
+## CLI 0.18.180 (2026-12-09)
+
+- Orchestrators on different projects wake each other again. A message from another project used to be read by one of the receiving session's background helpers and never reached the orchestrator, and the wake service skipped any session with helpers running.
+- The planner answers again. Two slow database reads had made it refuse every request with "admission busy" for about two days, so orchestrators could not plan crew work.
+- Usage numbers stay fresh: sessions limited to one project can publish budgets and live Claude usage again, and the weekly Fable figure is kept with its age when Claude's usage service is busy.
+- A message sent from the phone to a session that is waiting on a prompt is held, not dropped, and can be cancelled. The hub keeps held messages across a restart.
+- Project-scoped keys can no longer act on other projects: the duty seat, other projects' queued prompts, cross-project messages and taking over another session are refused.
+- `trantor integrate --help` and the other commands that change things print their usage and change nothing.
+- The budget collector refuses to install under a folder that is not a project, and `trantor doctor` reports a collector that keeps failing.
+- A leak check runs before every commit and in CI, and the repository no longer carries internal notes, server addresses or personal paths.
+
+## Trantor 2.1.78 (2026-12-08)
+
+- In Standard, the moving parts of a working seat now change four times a second on one shared timer, and nothing animates between ticks. The timer stops when the window is hidden, behind another window, or nothing is working.
+- A working pane's edge is a steady accent colour, and the small status dots no longer pulse in Standard. Lively keeps the smooth versions of all of these.
+
+## Trantor 2.1.77 (2026-12-08)
+
+- Looping motion no longer redraws sixty times a second while a seat works. The working seat's animation and the other loops now tick a few times a second on one shared clock.
+- Vitality set to Lively keeps the smooth motion. Calm stays still.
+
+## Trantor 2.1.76 (2026-12-08)
+
+- Dragging an image onto the chat attaches it wherever it lands on the chat column, not only inside the message box. The chat shows a highlight while you drag over it.
+- A screenshot dragged straight out of a screenshot tool attaches too. Those drags carry the picture itself and no file, which used to do nothing.
+- The Workspace no longer redraws itself all the time while it sits open. Animations rest while the window is hidden or behind another one.
+- The orange "Claude Code is newer" notice above the message box is gone. Claude Code 2.1.331 is checked, and when the mode can't be read the mode chip says so in its tooltip.
+
+## Trantor 2.1.75 (2026-12-08)
+
+- The Workspace columns are boxes again. The tab row and tool bar line up with the terminal, and the resize grips are visible without hovering.
+- The footer stays on one line. When space is tight the usage chips give way first and the machine status stays on the right.
+- A project started from the phone now opens when this Mac is the relay, and the phone can reopen an existing project's session here.
+
+## CLI 0.18.179 (2026-12-07)
+
+- Phone notifications no longer put request text on the lock screen. They show the kind of request and the project, and the full request opens after you unlock. Settings has a private mode that hides the project too.
+- The phone can start a project and add a card. A project started from the phone always asks before it acts. Bypass stays a desktop choice.
+- The fleet Live Activity on the phone updates when a seat's state changes, with no timer polling in between.
+
+## Trantor 2.1.74 (2026-12-07)
+
+- The pinned orchestrator tab under the seats looks like the other tabs and lines up with them, instead of a solid purple block.
+
+## CLI 0.18.178 (2026-12-07)
+
+- A seat whose runner restarts onto a new release picks up the work it was given instead of announcing it's free. Before, installing a release could quietly drop a seat's job.
+- `trantor doctor` says what a reboot would bring back, and warns when the boot restore can't find herdr. Opening a project's orchestrator offers once to bring it back after a reboot.
+
+## Trantor 2.1.73 (2026-12-07)
+
+- Seat tabs are back to the compact astronauts with the machine name underneath and their earlier animation. The wider named tabs took too much room.
+
+## Trantor 2.1.72 (2026-12-07)
+
+- Bolder, closer to the approved design: a soft ambient gradient behind the panels, a clear project colour band in the header with a glowing ring on the project in the rail, and panels set apart by tint instead of borders.
+- Seat tabs carry their agent's colour with a status shape, and a working seat's cyan sweep is easier to see. A seat's context ring says plainly that seats don't report context yet.
+- The message box's focus outline follows its rounded corners.
+- Add a machine uses the device's Tailscale address by default, and when the check fails it says why and what to do, for example turning on Remote Login on that Mac.
+
+## CLI 0.18.177 (2026-12-07)
+
+- `trantor machine add` prefers a device's Tailscale IPv4 address and checks a new machine step by step, naming the step that failed and how to fix it.
+
+## Trantor 2.1.71 (2026-12-07)
+
+- A new look. Buttons, menus and selected rows use a bold ultraviolet, surfaces step by tint instead of borders, and every screen follows one set of controls, so the main action on each screen stands out and destructive actions read as destructive.
+- Each project has its own colour, on its rail item and as a band in the header, and each agent's astronaut wears its vendor's colour. A working seat shows a soft cyan sweep. Turn motion down or off in Settings, or with your system's reduced-motion setting.
+- One menu and dialog style everywhere, with clear empty, loading and error states. Errors say what went wrong and offer Retry.
+- Extensions and Settings are rebuilt: Add MCP server, Check health, Disable and Remove are easy to find and look like what they do.
+- Add a machine from your Tailscale network in Settings, under your own name for it, and choose which machine a new seat starts on.
+- Usage shows rings and sparklines, and the All time chart now reaches today.
+- Cmd+K and Cmd+Shift+P both open the command palette.
+
+## CLI 0.18.176 (2026-12-07)
+
+- An idle orchestrator is woken when a seat reports a card's outcome or asks it a question. Before, a seat's final report could be filed as a plain acknowledgement, so an unattended run stalled until someone typed.
+- The phone can start and stop a machine's seats with the Mac closed: `trantor relay` runs on that machine, picks up only the crew commands meant for it, and survives a reboot.
+- Seats stop loading your personal Claude, Codex and opencode setup, so each seat call starts much smaller and seats no longer get your orchestrator instructions.
+- A seat can no longer plant lessons in another project's prompts, and the phone never sends a crew command that any machine could pick up.
+- GLM seats start and swap again: a flat-rate plan's models route without a price.
+- A swap no longer hands the old seat's reassigned work to the new seat.
+- Build and test runs share a per-machine limit, a disk cleaner prunes stale seat worktrees and test leftovers, and the git guard names the real reason when it can't confirm the policy with the hub.
+- Lessons are scoped to their project and role, and finished cards are now credited to the attempt that did the work.
+- After a reboot, each seat comes back into its own session.
+
+## Trantor 2.1.70 (2026-12-06)
+
+- The Overseer shows open verification gates with who opened them, how long they've stood and how to verify them. Coordinate and Hold send the verdict to the seats involved, and an escalation ledger lists notices that never reached anyone.
+- If Settings makes landing click-only in Orchestrator or Mixed mode, the source control sidebar now offers Land there too, so there's always a way to land.
+- A crew command from the phone that's meant for another machine is left for that machine instead of being run on this Mac.
+
+## CLI 0.18.175 (2026-12-06)
+
+- Swapping a seat that runs on another machine works. The swap there now signs with that machine's enrolled key, so the hub no longer turns it away as an unknown identity.
+- A handoff talks to the project's own hub. Before, it went to the old local hub, so the Dashboard never listed it.
+- Crew commands can name the machine they're for, and only that machine can pick them up.
+
+## Trantor 2.1.69 (2026-12-06)
+
+- Right-click a seat tab and the hover card gets out of the way, so it no longer covers the menu. The card opens below the tabs now and drops the Machine row, since the tab already says where the seat runs.
+- A working seat's animation is easier to spot.
+- The Dashboard says how long the duty seat has been down, counted from when it was last seen, instead of "under a minute" every time.
+
+## CLI 0.18.174 (2026-12-06)
+
+- Swapping a seat starts the replacement on the same machine as the seat it replaces. Before, swapping a seat on another machine could start the new one on this Mac.
+- A seat whose model your account can't use ("Access to model denied") is reported as a model access problem, so it's clear what to change.
+- When a phone sends a new push token, the hub drops that phone key's older tokens instead of sending to all of them.
+
+## Trantor 2.1.68 (2026-12-06)
+
+- Right-click a seat tab to stop it or swap its agent, or hover the tab for a quick stop button. No more hunting for the menu below the tabs.
+- A seat that's working now shows it: its avatar animates, and the machine label no longer covers the animation.
+- Stopping a seat on remotehost really stops it, and the notice says so. Before, it could report done while the seat kept running.
+- Typing an address like example.com in the browser opens it over https, and text with spaces searches. A page that can't load shows why, with Retry, instead of a blank white page.
+
+## CLI 0.18.173 (2026-12-06)
+
+- `trantor down` stops a seat that runs on another machine over ssh and checks that it left, instead of quietly forgetting it while it kept running.
+- The hub notices when the duty seat dies without being stopped. The Dashboard can now warn that duty has been dark and for how long. Stopping duty on purpose still raises nothing.
+
+## Trantor 2.1.67 (2026-12-06)
+
+- An MCP server that needs you to sign in now has a Sign in button. It opens the sign-in page in your browser and checks the server again when you're done.
+- Health reads in plain words: OK, Needs sign-in, Failed, Not checked. The summary on the left says how many need sign-in and how many actually failed, instead of calling them all failing.
+- Adding an MCP server splits the command you type into the program and its arguments, so `/bin/echo hello` works. Quoted arguments stay together.
+- Sub-agent and helper tabs are the same size as seat tabs, with what they are and how long they've run shown underneath.
+
+## CLI 0.18.171 (2026-12-06)
+
+- `trantor extensions mcp login <name>` signs you in to an MCP server through Claude Code.
+- `trantor extensions mcp add` keeps each argument separate, so commands with arguments start properly.
+
+## Trantor 2.1.66 (2026-12-06)
+
+- Browser history shows when you actually visited each page. It used to say "now" for everything.
+- Sub-agent tabs show how long each one has been running, on the tab and in its pane.
+- The Dashboard's machine list includes this Mac, the same as Agents > Machines.
+- On a narrower window the bottom bar shrinks provider names to icons instead of cutting them off, and extra seat tabs fold into a "+N" menu.
+
+## CLI 0.18.170 (2026-12-06)
+
+- When a seat's turn ends with a leftover process still running, the runner keeps the last line the agent printed, including the line Kimi uses to resume its session. In 0.18.168 that line could be lost.
+- The dispatcher's trial run counts its first usable comparisons, keeps tick counters, and previews a draft policy before you turn it on. Turning it on is still your call; the steps are in docs/reference/dispatcher.md.
+
+## Trantor 2.1.65 (2026-12-06)
+
+- Diffs open for seats on remotehost. Click a changed file in Branches and seats, or open a remote seat's Changes tab, and you see its diff against the base with the same colours as a local seat. If the machine can't be reached, it says so instead of calling the seat clean.
+- The browser menu works: find in page, history, per-project settings, clearing site data, picking a user agent, and the Web Inspector, now in release builds too.
+- Claude sub-agents the orchestrator starts show as tabs beside the seats, with how long they've run, and they say so when one fails.
+- The Workspace dividers remember their sizes per project and per layout. Double-click a divider to reset it, or reset the whole layout from the menu. The middle never gets narrower than it can use.
+- The title row leaves room for the window buttons, and on a narrower screen the policy line shortens so search still fits.
+- The Dashboard's project filter counts the same projects as the Fleet tile.
+
+## Trantor 2.1.64 (2026-12-06)
+
+- Extensions is tidier. The Plugins page lists only plugins, the INSTALLED list on the left shows counts and only what needs your attention, and an MCP server that comes from a plugin says which one, like "slack · engineering".
+- The browser tab fills its pane at its real size instead of shrinking a 1920 by 1080 page into it, and it remembers the pages you had open in each project. Zoom works like a normal browser, with Cmd plus, Cmd minus, Cmd 0 and pinch. Device sizes are still there when you want one.
+- Seat tabs and the orchestrator card say which machine each one runs on, this Mac or remotehost.
+- When the orchestrator runs a one-off helper, it shows up as a tab marked helper, with its live terminal, a Stop button, and a short summary when it finishes.
+- The bottom bar says how old the usage numbers are, or what went wrong, when it can't refresh them.
+
+## CLI 0.18.168 (2026-12-06)
+
+- A seat's turn ends when its agent CLI exits, even if the agent left a background process running. Before, a leftover process could keep a seat stuck on "working" for hours on a card it had already finished.
+- A contract sent to a seat that's busy with another turn waits quietly in its queue. You only hear about it if it's still waiting after an hour, or the seat goes quiet.
+- `trantor helper run -- <command>` runs a one-off job in its own pane, so you can watch it in the app.
+- `trantor retire` can now run on its own and close orchestrator panes nobody has used in a while, after saving a handoff. It's off until you set a threshold, for example `TRANTOR_PANE_RETIRE_HOURS=24`.
+- `trantor extensions` gives every row its own id, even when several plugins ship a server with the same name.
+
+## Trantor 2.1.63 (2026-12-06)
+
+- Extensions shows what's actually installed. Agent tools (MCP), Skills and Plugins list everything your agents can use, across Claude Code, Codex, Kimi Code and opencode, including the plugins and skills your Claude account syncs to this Mac.
+- Pick any MCP server, skill or plugin to see where it comes from, what it runs, and whether it's on. Check health tests every MCP server and tells you which ones need you to sign in.
+- You can turn a plugin on or off, add an MCP server, and remove one, right from Extensions.
+- Model providers lists every provider you have connected, the same ones as the bottom bar.
+- The Dashboard lists a handoff as soon as it happens, and Agents > Machines includes this Mac.
+- Usage > By agent counts each agent's own finished cards, instead of showing every card in the project.
+- The Inbox, the Dashboard, the bell and the sidebar badge agree on what needs you. An answered or stale question no longer counts.
+- Picking a seat on this Mac in Branches and seats shows that seat's worktree in the sidebar, says so plainly, and gives you one click back to your own checkout.
+- With a big file tree open, the Recent commits and Branches and seats headers stay visible at the bottom of the sidebar.
+- There's now a full user guide and an architecture reference in the repo, under docs/guide and docs/reference.
+
+## CLI 0.18.167 (2026-12-06)
+
+- New `trantor extensions` command lists the MCP servers, skills, plugins and marketplaces installed for every agent on the machine. It never prints a secret, only the names of the settings that hold one.
+- `trantor extensions plugin enable`, `disable` and `install`, and `trantor extensions mcp add` and `remove`, change them through Claude Code's own commands.
+- A handoff now always reaches the hub's log, and the handoff storm guard works again.
+- A Kimi seat that runs out of its weekly quota now waits for the reset instead of retrying every 15 minutes. Kimi hid the real quota error behind a generic failure, so those retries showed up as wasted turns.
+
+## Trantor 2.1.62 (2026-12-05)
+
+- After an update the app tells you what changed, once, and you can read it again any time in Settings under About. The update banner has a What's new link, so you can read about a release before you install it.
+- The app checks for updates when you come back to its window and every 30 minutes, so a new release no longer goes unseen for hours while the app sits in the background.
+- The usage bar shows when your Claude limit actually resets. It used to say "13% used now" because it misread the reset time.
+- The usage bar follows whichever Claude window is closest to its limit, and a window that has already reset drops off instead of showing "now".
+- The Usage card leads with how much OpenRouter credit you have left, with lifetime spend and your key limit underneath.
+
+## CLI 0.18.166 (2026-12-05)
+
+- Claude reset times read correctly in the CLI too, so a past reset no longer shows as "now".
+- Seats stop filling the board with cards named after the text of their prompts.
+
+## CLI 0.18.165 and Trantor 2.1.61 (2026-12-05)
+
+- Kimi usage stays readable on a Mac that isn't running Kimi Code. Trantor refreshes an expired Kimi login by itself, so the bottom bar no longer says "Kimi usage unread".
+- In the app, a long name in the sidebar now shortens with an ellipsis instead of pushing its stats off the right edge.
+
+## CLI 0.18.164 and Trantor 2.1.60 (2026-12-05)
+
+- Saving the Trantor config can no longer leave a half written file behind for someone else to read.
+- The app stops showing "hub unreachable" when it catches the config mid save. It tries again and keeps using the last hub it knew.
+
+## Trantor 2.1.59 (2026-12-05)
+
+- The app stops asking herdr about empty panes over and over. It used to send about fifteen failing calls every second and a half, and now it asks once and reuses the answer for a few seconds.
+
+## Trantor 2.1.58 (2026-12-05)
+
+- When a new version is out, a banner under the title row says so, with Update now and Later, and Settings gets a dot. Before, the only sign was a row inside Settings.
+- The phone mirror reads every seat's state in one call instead of asking pane by pane.
+
+## Trantor 2.1.57 (2026-12-05)
+
+- A browser preview chip goes away once its server stops answering.
+- The app reads seat states from herdr in one call per refresh. After a reboot it used to fail thousands of times on other projects' empty panes.
+
+## CLI 0.18.163 (2026-12-05)
+
+- Codex seats record their token usage again and pick up their own session when they resume. A newer Codex had changed how it names sessions and Trantor didn't recognize the new names.
+- Two flaky checks in the release run are fixed.
+
+## CLI 0.18.162 (2026-12-05)
+
+- Claude seats record their token usage in the same detail as the other CLIs, so every seat now reports what it used.
+- Trantor works out how fast each subscription's quota goes down from what its turns actually used, and only gives a rate once it has enough clean readings.
+- When two balance readings disagree, the newest one wins, and reset times are kept whichever format the provider sends.
+
+## CLI 0.18.161 (2026-12-05)
+
+- The dispatcher's estimates count only real work turns and wait for at least five before trusting a number. It also says why a seat has no estimate yet.
+- Codex seats record input, output and cached tokens separately.
+
+## CLI 0.18.160 (2026-12-05)
+
+- The dispatcher learns from turns recorded before it was switched on, and it lists every turn it leaves out and why.
+- Each runner reports which version of the crew adapter it's running, and the hub keeps that across restarts.
+
+## CLI 0.18.159 (2026-12-05)
+
+- The dispatcher, still in shadow mode, builds its plan from what your seats have actually done instead of made up numbers, and records how its plan compares with what really happened every 30 minutes.
+- After a reboot, the orchestrator comes back attached to the right session.
+- `trantor herdr install` leaves a running herdr and its panes alone.
+- The duty seat's launcher keeps its process record current on every start.
+- Version 0.18.158 had the same changes but never published because its release run failed.
+
+## CLI 0.18.157 (2026-12-04)
+
+- The hub no longer reports itself busy about twice a minute. It saves each round of dispatcher evidence in one go and only logs a slowdown once while it lasts.
+- The orchestrator no longer counts as a seat.
+- A Kimi seat signed in with both an API key and a login keeps one identity, so it stops dropping out of the dispatcher's view.
+- Version 0.18.156 had the same changes but never published because its release run failed.
+
+## Trantor 2.1.56 (2026-12-04)
+
+- Developer mode lets you stage single hunks.
+- You can land a seat's work with one click, within what your git policy allows.
+- Developer mode shows the branch's pull request and its checks.
+- The chat stays where it is when you switch modes.
+
+## CLI 0.18.155 (2026-12-04)
+
+- Idle seats stay visible to the dispatcher instead of blinking out between check ins.
+- The Mac's Claude seat reports the same machine name everywhere, so it matches its machine.

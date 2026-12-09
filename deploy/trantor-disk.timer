@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Trantor disk cleanup
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=trantor-disk.service
+
+[Install]
+WantedBy=timers.target

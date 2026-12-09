@@ -1,0 +1,354 @@
+// Fleet balance chip drills (#5555, v7 revision): every row kind → the one chip, all branches of
+// the pure helper. Pure inputs, pure assertions — no window. Reset short-forms are asserted
+// against Date.now()-relative timestamps so they cannot decay.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { chipFrom, isStale, isZombie, epochMs, promptCacheLine, sortRows, toneClass, untilLong, type BalanceRow } from "./balanceChips";
+
+// Rows are built from Date.now() and formatted a moment later: on a slow CI runner "2h" became
+// "1h 59m" and failed the v0.18.136 release. One frozen clock for the file.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T12:00:00Z") }); });
+afterAll(() => { vi.useRealTimers(); });
+
+const row = (r: Partial<BalanceRow>): BalanceRow => ({
+  provider: "openrouter", label: "OpenRouter", kind: "prepaid", ok: true, low: false,
+  remaining: null, currency: "USD", remainingPct: null, ...r,
+});
+
+describe("prepaid rows", () => {
+  it("turns remaining into the one number — $ with one decimal", () => {
+    const c = chipFrom(row({ remaining: 9.7 }));
+    expect(c).not.toBeNull();
+    expect(c!.value).toBe("$9.7");
+    expect(c!.mono).toBe("OR");
+    expect(c!.tone).toBe("ok");
+  });
+
+  it("uses the row's own currency symbol", () => {
+    expect(chipFrom(row({ remaining: 40, currency: "CNY" }))!.value).toBe("¥40.0");
+    expect(chipFrom(row({ remaining: 8, currency: "EUR" }))!.value).toBe("€8.0");
+  });
+
+  it("reads the low flag from the report — the hub owns thresholds, not us", () => {
+    expect(chipFrom(row({ remaining: 2, low: true }))!.tone).toBe("warn");
+    expect(chipFrom(row({ remaining: 2, low: false }))!.tone).toBe("ok");
+  });
+
+  it("says unlimited instead of a number when the key has no limit", () => {
+    expect(chipFrom(row({ unlimited: true, remaining: null }))!.value).toBe("∞");
+  });
+
+  it("shows a question mark when a prepaid balance is unknown", () => {
+    expect(chipFrom(row({ remaining: null }))!.value).toBe("?");
+  });
+
+  it("names usage and limit in the tooltip when the row carries them", () => {
+    const c = chipFrom(row({ remaining: 9.7, usage: 2.25, limit: 12 }))!;
+    expect(c.tooltip).toContain("$9.7 left");
+    expect(c.tooltip).toContain("$2.3 used");
+    expect(c.tooltip).toContain("$12.0 limit");
+  });
+
+  it("names the key source in the tooltip", () => {
+    expect(chipFrom(row({ remaining: 5, via: "OPENROUTER_API_KEY" }))!.tooltip)
+      .toBe("OpenRouter · $5.0 left · via OPENROUTER_API_KEY");
+  });
+
+  it("surfaces a fetch error instead of a number, tinted fail", () => {
+    const c = chipFrom(row({ ok: false, error: "HTTP 401" }))!;
+    expect(c.value).toBe("?");
+    expect(c.tone).toBe("fail");
+    expect(c.tooltip).toContain("error: HTTP 401");
+  });
+});
+
+describe("quota rows", () => {
+  it("reads as USED counting up, Orca-style, with the time-left beside it (#5570)", () => {
+    // 75m30s, not a round hour: untilLong floors to minutes, so a fixture sitting exactly on the
+    // hour rendered "1h" only when fixture and render landed in the same millisecond — "59m"
+    // under CI load (red on the runner, run 33992833649). Mid-bucket keeps ±30s of drift green.
+    const c = chipFrom(row({ kind: "quota", remainingPct: 89, resetTime: Date.now() + 75 * 60000 + 30000 }))!;
+    expect(c.value).toBe("11% used 1h 15m");
+    expect(c.barPct).toBe(11);
+    expect(c.tooltip).toContain("89% left");
+    expect(c.tooltip).toContain("resets in 1h");
+  });
+
+  it("omits the reset suffix when the row has no reset", () => {
+    const c = chipFrom(row({ kind: "quota", remainingPct: 89 }))!;
+    expect(c.tooltip).not.toContain("resets in");
+  });
+
+  it("short-forms resets the same way the CLI does — days past 48h, soon when elapsed", () => {
+    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: Date.now() + 5 * 24 * 3600e3 }))!.tooltip).toContain("resets in 5d");
+    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: Date.now() - 1000 }))!.tooltip).toContain("resets in soon");
+  });
+
+  it("ignores a garbage reset time", () => {
+    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: "not-a-time" }))!.tooltip).not.toContain("resets in");
+  });
+
+  it("shows a question mark when the quota is unknown", () => {
+    const c = chipFrom(row({ kind: "quota" }))!;
+    expect(c.value).toBe("?");
+    expect(c.tooltip).toContain("quota unknown");
+  });
+
+  it("marks a numberless Kimi quota as usage unread in warn tone", () => {
+    const c = chipFrom(row({ provider: "kimi", label: "Kimi Code", kind: "quota" }))!;
+    expect(c.label).toBe("Kimi");
+    expect(c.value).toBe("usage unread");
+    expect(c.tone).toBe("warn");
+    expect(c.barPct).toBeNull();
+    expect(c.tooltip).toBe("Kimi Code · usage unread");
+  });
+
+  // #14055 — "usage unread" is an evidence line: the adapter's reason rides in the tooltip.
+  it("carries the adapter's reason in the tooltip when Kimi usage is unread", () => {
+    const noWindow = chipFrom(row({ provider: "kimi", label: "Kimi Code", kind: "quota", detail: "usage unread: no remaining figure in the usage window" }))!;
+    expect(noWindow.value).toBe("usage unread");
+    expect(noWindow.tone).toBe("warn");
+    expect(noWindow.tooltip).toContain("no remaining figure in the usage window");
+    const expired = chipFrom(row({ provider: "kimi", label: "Kimi Code", kind: "quota", detail: "Kimi Code login token expired; open Kimi Code to refresh" }))!;
+    expect(expired.value).toBe("usage unread");
+    expect(expired.tooltip).toContain("login token expired");
+  });
+
+  // #7413 — qwen reads only the wall: an active plan has no number, and that is not "unknown".
+  it("reads an active plan with a console-only gauge as active, never a question mark", () => {
+    const c = chipFrom(row({ provider: "qwen", label: "Qwen", kind: "quota", plan: "token plan", detail: "plan active (remaining % is console-only)" }))!;
+    expect(c.value).toBe("active");
+    expect(c.tooltip).toContain("plan active · remaining % is console-only");
+    expect(c.tooltip).not.toContain("quota unknown");
+    expect(c.tone).toBe("ok");
+    expect(c.barPct).toBeNull();
+  });
+
+  it("keeps the question mark when the detail does not say the plan is active", () => {
+    const c = chipFrom(row({ kind: "quota", detail: "gauge unreachable" }))!;
+    expect(c.value).toBe("?");
+    expect(c.tooltip).toContain("gauge unreachable");
+  });
+
+  it("still reads the exhausted wall as 100% used with the reset, detail or not", () => {
+    const c = chipFrom(row({ provider: "qwen", label: "Qwen", kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: Date.now() + 3 * 24 * 3600e3 }))!;
+    expect(c.value).toBe("100% used 3d");
+    expect(c.barPct).toBe(100);
+    expect(c.tooltip).toContain("0% left");
+    expect(c.tooltip).toContain("resets in 3d");
+  });
+});
+
+describe("windows rows (Claude)", () => {
+  const win = (name: string, usedPct: number, resetsAt?: number) => ({ name, usedPct, resetsAt: resetsAt ?? null, locked: null });
+
+  it("reads each window as 'N% used <time-left>' — the Orca standard (#5570)", () => {
+    const c = chipFrom(row({
+      provider: "claude", label: "Claude", kind: "windows",
+      windows: [win("5h", 10, Date.now() + 2 * 3600e3), win("7d", 24, Date.now() + 5 * 24 * 3600e3)],
+    }))!;
+    expect(c.value).toBe("10% used 2h · 24% used 5d");
+    expect(c.barPct).toBe(24); // #13919: the bar binds on the tightest window, not the first
+    expect(c.icon).toBe("claude");
+    expect(c.tooltip).toContain("5-hour window 10% used, resets in 2h");
+    expect(c.tooltip).toContain("weekly 24% used, resets in 5d");
+    expect(c.tone).toBe("ok");
+  });
+
+  it("a model-SCOPED window shows its name instead of a countdown — '37% used Fable'", () => {
+    const c = chipFrom(row({
+      provider: "claude", label: "Claude", kind: "windows",
+      windows: [win("5h", 8, Date.now() + 5 * 3600e3), win("7d", 30, Date.now() + 3 * 24 * 3600e3),
+                { name: "Fable", usedPct: 37, resetsAt: Date.now() + 3 * 24 * 3600e3, locked: null, scoped: true }],
+    }))!;
+    expect(c.value).toContain("37% used Fable");
+    expect(c.value).not.toContain("Fable ·");
+  });
+
+  it("codex windows ride the same shape with the openai mark", () => {
+    const c = chipFrom(row({
+      provider: "codex", label: "Codex", kind: "windows",
+      windows: [win("5h", 61, Date.now() + 12 * 60e3), win("7d", 25, Date.now() + 5 * 24 * 3600e3 + 20 * 3600e3)],
+    }))!;
+    expect(c.value).toBe("61% used 12m · 25% used 5d 20h");
+    expect(c.icon).toBe("codex");
+  });
+
+  it("tints tr-warn when a window is LOW — remaining under 15%", () => {
+    const c = chipFrom(row({
+      provider: "claude", kind: "windows",
+      windows: [win("5h", 92, Date.now() + 3600e3), win("7d", 24)],
+    }))!;
+    expect(c.tone).toBe("warn");
+  });
+
+  it("tints tr-fail and names the lock when a window is locked", () => {
+    const c = chipFrom(row({
+      provider: "claude", kind: "windows",
+      windows: [{ name: "5h", usedPct: 10, resetsAt: null, locked: "concurrent" }, win("7d", 24)],
+    }))!;
+    expect(c.tone).toBe("fail");
+    expect(c.tooltip).toContain("LOCKED");
+  });
+
+  it("shows a question mark when no window has a number", () => {
+    expect(chipFrom(row({ provider: "claude", kind: "windows", windows: [{ name: "5h", usedPct: null, resetsAt: null, locked: null }] }))!.value).toBe("?");
+  });
+});
+
+describe("subscription / plan-only rows", () => {
+  it("renders icon + 'plan' — small, honest, never a fake number", () => {
+    expect(chipFrom(row({ provider: "kimi", kind: "subscription", plan: "Kimi Code" }))!.value).toBe("plan");
+    expect(chipFrom(row({ provider: "codex", label: "codex", kind: "subscription" }))!.value).toBe("plan");
+  });
+
+  it("keeps the plan name in the tooltip", () => {
+    expect(chipFrom(row({ kind: "subscription", plan: "pro" }))!.tooltip).toBe("OpenRouter · subscription · pro");
+  });
+});
+
+describe("brand monograms", () => {
+  it("maps the known crew providers to their hue + monogram", () => {
+    const claude = chipFrom(row({ provider: "claude", label: "Claude", kind: "windows" }))!;
+    expect(claude.mono).toBe("Cl");
+    expect(claude.hue).toBe("#D97757");
+    expect(chipFrom(row({ provider: "deepseek" }))!.mono).toBe("DS");
+    expect(chipFrom(row({ provider: "zai" }))!.mono).toBe("GL");
+    expect(chipFrom(row({ provider: "glm" }))!.mono).toBe("GL");
+    expect(chipFrom(row({ provider: "codex", kind: "subscription" }))!.mono).toBe("Cx");
+    expect(chipFrom(row({ provider: "openrouter" }))!.mono).toBe("OR");
+  });
+
+  it("falls back to the label's first letters for an unknown provider", () => {
+    expect(chipFrom(row({ provider: "mystery-provider", label: "Mystery AI" }))!.mono).toBe("MY");
+  });
+});
+
+describe("staleness and zombies", () => {
+  it("isStale dims once the snapshot is older than 30 min", () => {
+    expect(isStale(Date.now())).toBe(false);
+    expect(isStale(Date.now() - 31 * 60 * 1000)).toBe(true);
+    expect(isStale(0)).toBe(false);
+  });
+
+  it("a stale snapshot earns an 'as of' line in the tooltip", () => {
+    const c = chipFrom(row({ remaining: 5 }), { snapshotTs: Date.now() - 2 * 3600e3 })!;
+    expect(c.stale).toBe(true);
+    expect(c.tooltip).toContain("as of 2h ago");
+  });
+
+  it("a fresh snapshot stays unstale with no as-of line", () => {
+    const c = chipFrom(row({ remaining: 5 }), { snapshotTs: Date.now() })!;
+    expect(c.stale).toBe(false);
+    expect(c.tooltip).not.toContain("as of");
+  });
+
+  it("a gemini zombie row hides once the snapshot is older than 24h", () => {
+    const z = row({ provider: "gemini", label: "Gemini", kind: "subscription", plan: "deprecated" });
+    expect(chipFrom(z, { snapshotTs: Date.now() - 25 * 3600e3 })).toBeNull();
+    expect(isZombie(z, Date.now() - 25 * 3600e3)).toBe(true);
+  });
+
+  it("a gemini row hides even on a FRESH snapshot — the CLI is retired, a row is always a ghost", () => {
+    const z = row({ provider: "gemini", label: "Gemini", kind: "subscription", plan: "deprecated" });
+    expect(isZombie(z, Date.now())).toBe(true);
+    expect(chipFrom(z, { snapshotTs: Date.now() })).toBeNull();
+    expect(isZombie(row({ provider: "codex", kind: "subscription", plan: "plus" }), Date.now() - 25 * 3600e3)).toBe(false);
+  });
+});
+
+describe("brightness classes", () => {
+  it("ok reads at full text brightness, warn and fail carry the status tint", () => {
+    expect(toneClass("ok")).toBe("text-[var(--color-tr-text)]");
+    expect(toneClass("warn")).toBe("text-[var(--color-tr-warn)]");
+    expect(toneClass("fail")).toBe("text-[var(--color-tr-fail)]");
+  });
+});
+
+describe("chip order", () => {
+  it("sorts Claude (windows) first, then prepaid $, then quota, then plan", () => {
+    const sub = row({ provider: "kimi", kind: "subscription", plan: "Kimi Code" });
+    const quota = row({ provider: "zai", kind: "quota", remainingPct: 50 });
+    const prepaid = row({ provider: "openrouter", remaining: 5 });
+    const claude = row({ provider: "claude", kind: "windows", windows: [] });
+    const sorted = sortRows([sub, quota, prepaid, claude]).map(e => e.provider);
+    expect(sorted).toEqual(["claude", "openrouter", "zai", "kimi"]);
+  });
+});
+
+describe("prompt cache line (#12094)", () => {
+  const claude = (promptCache: BalanceRow["promptCache"]) => row({
+    provider: "claude", label: "Claude", kind: "windows", windows: [{ name: "5h", usedPct: 30 }], promptCache,
+  });
+  it("adds a one-line prompt cache read to the Claude chip tooltip", () => {
+    const c = chipFrom(claude({ warm: true, hitRatio: 0.94 }))!;
+    expect(c.tooltip).toContain("prompt cache 94% hit (warm)");
+  });
+  it("says cold with the last miss cause when the cache went cold", () => {
+    expect(promptCacheLine({ warm: false, hitRatio: 0.5, lastMissCause: "tools_changed" }))
+      .toBe("prompt cache 50% hit (cold, last miss: tools changed)");
+  });
+  it("adds nothing without a ratio", () => {
+    expect(promptCacheLine({ warm: true, hitRatio: null })).toBe("");
+    expect(promptCacheLine(null)).toBe("");
+    expect(chipFrom(claude(undefined))!.tooltip).not.toContain("prompt cache");
+  });
+});
+
+describe("untilLong — the Orca countdown", () => {
+  const now = Date.now();
+  it("two units, largest first", () => {
+    expect(untilLong(now + (5 * 24 + 4) * 3600e3 + 30e3, now)).toBe("5d 4h");
+    expect(untilLong(now + 105 * 60e3, now)).toBe("1h 45m");
+    expect(untilLong(now + 12 * 60e3, now)).toBe("12m");
+    expect(untilLong(now + 24 * 3600e3, now)).toBe("1d");
+  });
+  it("past or garbage is honest", () => {
+    expect(untilLong(now - 1000, now)).toBe(null); // #13919: a past reset is no countdown, never "now"
+    expect(untilLong("not-a-time", now)).toBe(null);
+    expect(untilLong(null, now)).toBe(null);
+  });
+});
+
+// #13919 drill on 2.1.61: the bar read "13% used now" while the CLI said 7d 13%, resets 4d. The
+// statusline cache carries resets_at in epoch SECONDS; these rows are shaped like the real ones.
+describe("Claude windows from real-shaped rows (#13919)", () => {
+  let now = 0;
+  beforeEach(() => { now = Date.now(); }); // read the frozen clock, not the collection-time one
+  const claude = (windows: NonNullable<BalanceRow["windows"]>): BalanceRow =>
+    row({ provider: "claude", label: "Claude", kind: "windows", windows });
+
+  it("reads an epoch-seconds reset as the real future reset", () => {
+    const sevenDaySecs = Math.floor((now + (4 * 24 + 12) * 3600e3) / 1000);
+    const c = chipFrom(claude([{ name: "7d", usedPct: 13, resetsAt: sevenDaySecs, locked: null }]))!;
+    expect(c.value).toBe("13% used 4d 12h");
+    expect(c.tooltip).toContain("weekly 13% used, resets in 5d");
+    expect(epochMs(sevenDaySecs)).toBe(sevenDaySecs * 1000);
+    expect(epochMs(String(sevenDaySecs))).toBe(sevenDaySecs * 1000);
+  });
+
+  it("drops a past 5-hour window and binds on the future 7-day one", () => {
+    const c = chipFrom(claude([
+      { name: "5h", usedPct: 40, resetsAt: Math.floor((now - 2 * 3600e3) / 1000), locked: null },
+      { name: "7d", usedPct: 13, resetsAt: "2026-12-01T23:59:59.669665+00:00", locked: null },
+      { name: "Fable", usedPct: 2, resetsAt: "2026-12-01T23:59:59.669848+00:00", locked: null, scoped: true },
+    ]))!;
+    expect(c.value).toBe("13% used 4d 11h · 2% used Fable");
+    expect(c.value).not.toMatch(/now/);
+    expect(c.barPct).toBe(13);
+    expect(c.tooltip).toContain("5-hour window: no active window");
+  });
+
+  it("says no active window when every window has reset", () => {
+    const c = chipFrom(claude([{ name: "5h", usedPct: 13, resetsAt: now - 60e3, locked: null }]))!;
+    expect(c.value).toBe("no active window");
+    expect(c.barPct).toBeNull();
+  });
+
+  it("binds the bar on the highest live window, not the first", () => {
+    const c = chipFrom(claude([
+      { name: "5h", usedPct: 8, resetsAt: now + 3600e3, locked: null },
+      { name: "7d", usedPct: 61, resetsAt: now + 3 * 86400e3, locked: null },
+    ]))!;
+    expect(c.barPct).toBe(61);
+  });
+});

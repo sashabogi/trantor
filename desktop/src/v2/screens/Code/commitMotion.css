@@ -1,0 +1,34 @@
+.v2-commit-new.v2-commit-arrival {
+  animation: v2-commit-arrival 220ms var(--v2-ease-enter) both,
+    v2-commit-highlight 1200ms var(--v2-ease) both;
+}
+
+@keyframes v2-commit-arrival {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes v2-commit-highlight {
+  from { background: var(--v2-accent-soft); }
+  to { background: transparent; }
+}
+
+[data-motion="off"] .v2-commit-new.v2-commit-arrival {
+  animation: none;
+  background: transparent;
+  transform: none;
+}
+
+[data-appearance-hidden="true"] .v2-commit-new.v2-commit-arrival,
+[data-motion-visible="false"] .v2-commit-new.v2-commit-arrival,
+.v2-commit-new.v2-commit-arrival[data-motion-visible="false"] {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-commit-new.v2-commit-arrival {
+    animation: none;
+    background: transparent;
+    transform: none;
+  }
+}

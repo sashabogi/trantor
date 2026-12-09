@@ -1,0 +1,271 @@
+// @vitest-environment happy-dom
+// #13990/#14053: rank by what an answer unblocks, group stale questions, and answer without leaving the inbox.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { HubClient, type Card, type HubEvent, type Message, type Peer } from "../../../shared/api/client";
+import { hasSeen } from "../../../shared/seen";
+import { takeMessagesFocus } from "../../shell/messagesFocus";
+import { InboxScreen } from "./index";
+import { makeInboxItems, rankInboxItems, splitStaleItems } from "./model";
+
+// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const message = (id: number, from: string, refs: number[] = [], ts = id * 1000): Message => ({
+  id, from, to: "operator", project: "trantor", text: `Question ${id}`, refs, ts,
+});
+const card = (id: number, status: string): Card => ({ id, status, project: "trantor", title: `Card ${id}` });
+
+describe("Inbox model", () => {
+  it("ranks gates, then proposals, then live seats' questions, then other questions; oldest first in each group", () => {
+    const now = Date.now();
+    const online: Peer = { session: "codex-8", project: "trantor", lastSeen: now };
+    const offline: Peer = { session: "glm-5", project: "trantor", lastSeen: now - 600_000 };
+    const items = makeInboxItems({
+      messages: [message(1, "codex-8", [11], 100), message(2, "glm-5", [11, 12], 50)],
+      proposals: [{ id: 3, session: "kimi-9", project: "trantor", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: 300 }],
+      holds: [{ id: 4, project: "trantor", file: "src/a.ts", session: "codex-8", other: "glm-5", status: "pending", ts: 200 }],
+      peers: [], cards: [card(11, "doing"), card(12, "todo"), card(13, "done")],
+    });
+    // No presence: both questions come from gone seats, so age decides — message-2 (ts 50) is older.
+    expect(rankInboxItems(items).map(item => item.key)).toEqual([
+      "hold-trantor-4", "proposal-trantor-3", "message-2", "message-1",
+    ]);
+    // codex-8 online: its question outranks glm-5's even though it is the newer one.
+    expect(rankInboxItems(items, "ranked", [offline, online]).map(item => item.key)).toEqual([
+      "hold-trantor-4", "proposal-trantor-3", "message-1", "message-2",
+    ]);
+    expect(rankInboxItems(items, "newest")[0]?.key).toBe("proposal-trantor-3");
+  });
+
+  it("groups superseded and fully closed questions as stale with their reasons", () => {
+    const items = makeInboxItems({
+      messages: [message(10, "codex-8"), message(11, "codex-8"), message(12, "kimi-9", [20]), message(13, "glm-5", [21])],
+      proposals: [], holds: [], peers: [], cards: [card(20, "done"), card(21, "testing")],
+    });
+    const groups = splitStaleItems(items);
+    expect(groups.live.map(item => item.key)).toEqual(["message-11", "message-13"]);
+    expect(groups.stale.map(item => item.key)).toEqual(["message-10", "message-12"]);
+    expect(groups.stale[0]?.stale).toEqual({ stale: true, reason: "codex-8 asked again since" });
+    expect(groups.stale[1]?.stale).toEqual({ stale: true, reason: "#20 is done" });
+  });
+});
+
+describe("InboxScreen", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); }, clear: () => storage.clear(), key: () => null, length: 0,
+    });
+    mockIPC(command => command === "identity_name" ? "operator" : command === "plugin:event|listen" ? 1 : null);
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    clearMocks();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("sends a quick answer, acknowledges the message, and removes it from Needs you", async () => {
+    const client = new HubClient("http://test");
+    const mail = { ...message(7001, "codex-8:trantor", [42], Date.now()), text: "Ship the fix?" };
+    const inbox = vi.spyOn(client, "inbox").mockResolvedValue({ messages: [mail], cursor: 7001 });
+    vi.spyOn(client, "tasks").mockResolvedValue([card(42, "doing")]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    const send = vi.spyOn(client, "send").mockResolvedValue({ ok: true, id: 7002 });
+    const delivered = vi.spyOn(client, "delivered").mockResolvedValue();
+
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    expect(inbox).toHaveBeenCalledWith("operator");
+    const answer = [...host.querySelectorAll("button")].find(button => button.textContent === "Go ahead");
+    expect(answer).toBeDefined();
+    await act(async () => { answer?.click(); });
+
+    expect(send).toHaveBeenCalledWith("codex-8:trantor", "Go ahead", "trantor");
+    expect(delivered).toHaveBeenCalledWith(7001);
+    expect(hasSeen(7001)).toBe(true);
+    expect(host.querySelector('[data-inbox-key="message-7001"]')).toBeNull();
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+  const keyOn = (el: Element | null, k: string) => act(async () => { (el ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
+  const stub = (client: HubClient, over: { messages?: Message[]; proposals?: Parameters<typeof makeInboxItems>[0]["proposals"] }) => {
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: over.messages ?? [], cursor: 1 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: over.proposals ?? [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "delivered").mockResolvedValue();
+  };
+
+  it("Deny has a Cancel and Escape backs out of the note without deciding (#14268)", async () => {
+    const client = new HubClient("http://test");
+    stub(client, { proposals: [{ id: 3, session: "kimi-9", project: "trantor", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: 300 }] });
+    const decide = vi.spyOn(client, "decideProposal");
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    const byText = (t: string) => [...host.querySelectorAll("button")].find(b => b.textContent === t);
+    const actions = [...host.querySelectorAll('[data-decision-actions] button')];
+    expect(actions.map(b => [b.textContent, b.getAttribute("data-variant")])).toEqual([["Open", "quiet"], ["Deny", "secondary"], ["Approve", "primary"]]);
+    await act(async () => { byText("Deny")?.click(); });
+    expect(host.querySelector("#v2-deny-note")).not.toBeNull();
+    expect(byText("Cancel")).toBeDefined();
+    await keyOn(document.body, "Escape");
+    expect(host.querySelector("#v2-deny-note")).toBeNull();
+    expect(byText("Approve")).toBeDefined();
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  it("arrow keys move focus between rows and Escape clears the search (#14268)", async () => {
+    const client = new HubClient("http://test");
+    const now = Date.now();
+    stub(client, { messages: [{ ...message(1, "codex-8:trantor", [], now), text: "First?" }, { ...message(2, "glm-5:trantor", [], now - 5000), text: "Second?" }] });
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-inbox-key]")];
+    expect(rows.length).toBe(2);
+    rows[0]?.focus();
+    await keyOn(rows[0] ?? null, "ArrowDown");
+    expect(document.activeElement).toBe(rows[1]);
+    await keyOn(rows[1] ?? null, "ArrowUp");
+    expect(document.activeElement).toBe(rows[0]);
+    const box = host.querySelector<HTMLInputElement>("#v2-inbox-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(box, "zzz");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelectorAll("[data-inbox-key]").length).toBe(0);
+    await keyOn(box, "Escape");
+    expect(box.value).toBe("");
+    expect(host.querySelectorAll("[data-inbox-key]").length).toBe(2);
+  });
+
+  it("shows a connection failure without claiming the Inbox is empty, and retries", async () => {
+    const client = new HubClient("http://test");
+    stub(client, {});
+    const inbox = vi.mocked(client.inbox).mockRejectedValueOnce(new Error("Connection refused"));
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
+    expect(host.textContent).not.toContain("Nothing waiting on you.");
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Retry")?.click(); });
+    expect(inbox).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it.each(["peers", "proposals", "holds"] as const)("reports a failed %s request and retries instead of showing an empty Inbox", async endpoint => {
+    const client = new HubClient("http://test");
+    stub(client, {});
+    vi.mocked(client[endpoint]).mockRejectedValueOnce(new Error(`${endpoint} offline`));
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(`${endpoint} offline`);
+    expect(host.textContent).not.toContain("Nothing waiting on you.");
+    expect(host.textContent).not.toContain("Reading your inbox…");
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Retry")?.click(); });
+    expect(client[endpoint]).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("retries identity lookup through the same hook", async () => {
+    const identity = vi.fn().mockRejectedValueOnce(new Error("Identity offline")).mockResolvedValue("operator");
+    mockIPC(command => command === "identity_name" ? identity() : command === "plugin:event|listen" ? 1 : null);
+    const client = new HubClient("http://test");
+    stub(client, {});
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Identity offline");
+    expect(client.inbox).not.toHaveBeenCalled();
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Retry")?.click(); });
+    expect(identity).toHaveBeenCalledTimes(2);
+    expect(client.inbox).toHaveBeenCalledWith("operator");
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("retains a proposal and its denial draft across a failed refresh and Retry", async () => {
+    const client = new HubClient("http://test");
+    stub(client, { proposals: [{ id: 3, session: "kimi-9", project: "trantor", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: 300 }] });
+    let emit: (event: HubEvent) => void = () => {};
+    vi.mocked(client.streamEvents).mockImplementation(handler => { emit = handler; return () => {}; });
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Deny")?.click(); });
+    const field = host.querySelector<HTMLTextAreaElement>("#v2-deny-note")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "Keep it running");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.mocked(client.holds).mockRejectedValueOnce(new Error("Holds offline"));
+    await act(async () => emit({ type: "hold.created", ts: Date.now() }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Showing last known data.");
+    expect(host.querySelector<HTMLTextAreaElement>("#v2-deny-note")?.value).toBe("Keep it running");
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Retry")?.click(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>("#v2-deny-note")?.value).toBe("Keep it running");
+  });
+
+  it("publishes completed reads while sustained bus events keep newer reads pending", async () => {
+    const client = new HubClient("http://test");
+    stub(client, {});
+    let emit: (event: HubEvent) => void = () => {};
+    vi.mocked(client.streamEvents).mockImplementation(handler => { emit = handler; return () => {}; });
+    const finishes: Array<(value: { messages: Message[]; cursor: number }) => void> = [];
+    vi.mocked(client.inbox).mockImplementation(() => new Promise(resolve => { finishes.push(resolve); }));
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(host.textContent).toContain("Reading your inbox…");
+    for (let i = 0; i < 20; i++) {
+      await act(async () => emit({ type: "message", ts: Date.now() }));
+      expect(finishes).toHaveLength(i + 2);
+      await act(async () => finishes[i]({ messages: [message(i + 1, "busy-seat")], cursor: i + 1 }));
+      expect(host.querySelector(`[data-inbox-key="message-${i + 1}"]`)).not.toBeNull();
+      expect(host.textContent).not.toContain("Reading your inbox…");
+      if (i > 0) expect(host.querySelector(`[data-inbox-key="message-${i}"]`)).toBeNull();
+    }
+    await act(async () => finishes[20]({ messages: [message(21, "busy-seat")], cursor: 21 }));
+    expect(host.querySelector('[data-inbox-key="message-21"]')).not.toBeNull();
+  });
+
+  it.each(["success", "failure"])("ignores an older request's %s after the latest stream refresh", async outcome => {
+    const client = new HubClient("http://test");
+    stub(client, {});
+    let emit: (event: HubEvent) => void = () => {};
+    vi.mocked(client.streamEvents).mockImplementation(handler => { emit = handler; return () => {}; });
+    let finish: (value: { messages: Message[]; cursor: number }) => void = () => {};
+    let fail: (reason: Error) => void = () => {};
+    vi.mocked(client.inbox).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(host.textContent).toContain("Reading your inbox…");
+    expect(host.textContent).not.toContain("Nothing waiting on you.");
+    await act(async () => emit({ type: "message", ts: Date.now() }));
+    expect(host.textContent).toContain("Nothing waiting on you.");
+    await act(async () => {
+      if (outcome === "success") finish({ messages: [message(999, "old-seat")], cursor: 999 });
+      else fail(new Error("Older request failed"));
+    });
+    expect(host.querySelector('[data-inbox-key="message-999"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  // #14495: the conversation opens on the sender's thread, not an arbitrary one.
+  it("Open the conversation names the sender for Messages and navigates there", async () => {
+    const client = new HubClient("http://test");
+    stub(client, { messages: [{ ...message(7002, "codex-8:trantor", [], Date.now()), text: "Where is the ring?" }] });
+    const gone: string[] = [];
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={s => gone.push(s)} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Open the conversation"]')?.click(); });
+    expect(takeMessagesFocus()).toBe("codex-8:trantor");
+    expect(gone).toEqual(["messages"]);
+    takeMessagesFocus();
+  });
+});

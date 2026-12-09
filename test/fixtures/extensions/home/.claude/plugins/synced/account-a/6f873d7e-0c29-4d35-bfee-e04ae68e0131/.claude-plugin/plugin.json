@@ -1,0 +1,1 @@
+{"name":"legal","version":"3.1.0","description":"Account-synced legal plugin","mcpServers":{"legal-inline":{"command":"legal-mcp","env":{"API_KEY":"PLANTED_SECRET"}}}}

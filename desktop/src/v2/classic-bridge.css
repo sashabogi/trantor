@@ -1,0 +1,102 @@
+[data-v2-embed] {
+  --color-tr-main: var(--v2-panel);
+  --color-tr-bg: var(--v2-bg);
+  --color-tr-panel: var(--v2-panel-2);
+  --color-tr-card: var(--v2-panel-2);
+  --color-tr-edge: var(--v2-edge);
+  --color-tr-text: var(--v2-text);
+  --color-tr-muted: var(--v2-muted);
+  --color-tr-faint: var(--v2-faint);
+  --color-tr-accent: var(--v2-accent-text);
+  --color-tr-doing: var(--v2-working);
+  --color-tr-ok: var(--v2-ok);
+  --color-tr-warn: var(--v2-warn);
+  --color-tr-fail: var(--v2-bad);
+  background: var(--v2-panel);
+  color: var(--v2-text);
+  font-family: var(--v2-font);
+}
+
+[data-v2-embed] :is(.tr-pane, [data-testid="graph-lens"]) {
+  background: var(--v2-panel);
+  color: var(--v2-text);
+}
+
+[data-v2-embed] :is(.tr-card, .tr-card-ghost) {
+  border-color: var(--v2-control-edge);
+  background: var(--v2-panel-2);
+  color: var(--v2-text);
+}
+
+[data-v2-embed] .tr-card-ghost {
+  border-style: solid;
+  background: transparent;
+}
+
+[data-v2-embed] :is(.tr-input, select.tr-input) {
+  min-height: var(--v2-control-height);
+  border-color: var(--v2-control-edge);
+  border-radius: 8px;
+  background: var(--v2-panel-2);
+  color: var(--v2-text);
+  font: 13px/18px var(--v2-font);
+}
+
+[data-v2-embed] :is(.tr-input, select.tr-input):focus-visible {
+  outline: 2px solid var(--v2-accent-text);
+  outline-offset: 2px;
+}
+
+[data-v2-embed] :is(.tr-chip, .tr-mono) {
+  font-family: var(--v2-mono);
+}
+
+[data-v2-embed] .tr-chip {
+  border: 0;
+  border-radius: 6px;
+  background: var(--v2-panel-2);
+  color: var(--v2-text-2);
+}
+
+[data-v2-embed] .tr-seg {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--v2-control-edge);
+  border-radius: 8px;
+  background: var(--v2-panel-2);
+}
+
+[data-v2-embed] .tr-seg > button {
+  min-height: var(--v2-control-height);
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-2);
+  font: 500 12px/16px var(--v2-font);
+}
+
+[data-v2-embed] .tr-seg > button[data-on="true"] {
+  border-color: var(--v2-accent-text);
+  background: var(--v2-accent-solid);
+  color: var(--v2-on-accent);
+}
+
+[data-v2-embed] :is(button, [role="button"]):focus-visible,
+[data-v2-embed] :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--v2-accent-text);
+  outline-offset: 2px;
+}
+
+[data-v2-embed] :is(.tr-page-title, .tr-sec-title) {
+  color: var(--v2-text);
+  font-family: var(--v2-font);
+}
+
+[data-v2-embed] :is(.tr-page-sub, .tr-label) {
+  color: var(--v2-muted);
+}
+
+[data-v2-embed] ::selection {
+  background: var(--v2-accent-soft);
+}

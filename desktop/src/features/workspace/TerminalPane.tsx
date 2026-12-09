@@ -1,0 +1,476 @@
+// The seat's live terminal: a client pty attached to herdr, so xterm sees raw bytes and its
+// onData goes straight back to Rust.
+// HONESTY RULE: without a local herdr surface, an online hub peer gets a stated remote-live
+// fallback; an offline peer keeps the no-pane ghost, never an imitation of a live terminal.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal } from "@xterm/xterm";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import "@xterm/xterm/css/xterm.css";
+import { invoke } from "@tauri-apps/api/core";
+import type { Peer } from "../../shared/api/client";
+import { describeHit, dropPointToCss } from "../../shared/dropPoint";
+import { quotePaths } from "./quotePaths";
+import { SLOW_ECHO_MS, TERMINAL_FONT, TERMINAL_THEME } from "./terminalTheme";
+import {
+  orchestratorOpen,
+  surfaceFor,
+  termAttach,
+  termDetach,
+  terminalBytes,
+  termResize,
+  termWrite,
+  type TerminalBytes,
+  type SurfaceLocation,
+} from "./herdr";
+
+const SEATS_POLL_MS = 12_000;
+
+/// Every pty resize is a SIGWINCH that makes the attached TUI repaint its whole screen (#10028):
+/// a drag's per-tick resizes arrive as interleaved partial frames — the doubled columns. So the
+/// fit runs per tick (renderer-local reflow) while the pty resize is debounced to ONE settled
+/// send, letting the final SIGWINCH repaint the TUI exactly once, after the burst drains.
+const PANE_RESIZE_DEBOUNCE_MS = 150;
+
+/** The slice of Tauri's DragDropEvent the pane reacts to. HTML5 drop never fires under Tauri —
+ *  onDragDropEvent is the only channel (same receipt as the composer's drop, #5507). */
+export type PaneDragDropEvent =
+  | { type: "enter"; paths: string[]; position?: { x: number; y: number } }
+  | { type: "over"; position?: { x: number; y: number } }
+  | { type: "drop"; paths: string[]; position?: { x: number; y: number } }
+  | { type: "leave" };
+
+// Everything this pane reaches outside itself, behind one narrow surface, so a test can supply a
+// faithful stand-in instead of module-mocking (anti-slop: no-module-mocking).
+// The three xterm objects collapse into ONE session because they share a lifetime: terminal, fit
+// addon and webgl addon are used together and disposed as a unit.
+export type PaneSession = {
+  onData(cb: (data: string) => void): { dispose(): void };
+  write(bytes: Uint8Array): void;
+  writeln(text: string): void;
+  fit(): void;
+  readonly cols: number;
+  readonly rows: number;
+  dispose(): void;
+};
+
+export type TerminalDeps = {
+  createSession(host: HTMLElement): PaneSession;
+  surfaceFor(project: string, agent: string, machine?: string): Promise<SurfaceLocation>;
+  orchestratorOpen(project: string): Promise<string>;
+  termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, machine?: string | null): Promise<number>;
+  termWrite(sub: number, data: string): Promise<string>;
+  termResize(sub: number, cols: number, rows: number): Promise<void>;
+  termDetach(sub: number): Promise<void>;
+  /** Webview-level drag-drop subscription (#5949); returns the unsubscribe. Injectable so the
+   *  drop path is driven by a real object in tests, like every other dep here. */
+  subscribeDragDrop(handler: (event: PaneDragDropEvent) => void): () => void;
+};
+
+/** After a lost WebGL context: drop the addon (xterm swaps its DOM renderer back in) and repaint
+ *  every row, since the fallback renderer starts empty and would otherwise wait for new output. */
+export function recoverFromContextLoss(
+  term: { refresh(start: number, end: number): void; readonly rows: number },
+  addon: { dispose(): void },
+): void {
+  void invoke("app_log", { line: "terminal #14686 webgl context lost; falling back to the DOM renderer" }).catch(() => {});
+  try { addon.dispose(); } catch { /* already gone */ }
+  try { term.refresh(0, Math.max(0, term.rows - 1)); } catch { /* terminal disposed meanwhile */ }
+}
+
+// The real xterm wiring lives here and nowhere else, so its concrete types line up naturally
+// instead of being asserted into place at a call site.
+function createXtermSession(host: HTMLElement): PaneSession {
+  const term = new Terminal({
+    convertEol: true,
+    ...TERMINAL_FONT,
+    theme: { ...TERMINAL_THEME },
+    scrollback: 5000,
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+
+  // WebGL is an optimisation, not always available in a WKWebView, and mishandling its lifecycle
+  // can freeze the whole app, not just the renderer: only hold the addon if loadAddon actually
+  // accepted it (disposing one that never activated throws inside a React effect cleanup), and a
+  // lost context must dispose the addon or xterm keeps drawing into a dead surface.
+  let webgl: WebglAddon | null = null;
+  try {
+    const addon = new WebglAddon();
+    term.loadAddon(addon);
+    // #14686: the addon is pinned to xterm 5's line; a mismatched one threw in dispose, leaked its
+    // context and left the evicted orchestrator terminal blank (held by TerminalPane.test.tsx).
+    addon.onContextLoss(() => { webgl = null; recoverFromContextLoss(term, addon); });
+    webgl = addon;
+  } catch { webgl = null; }
+
+  term.open(host);
+  try { fit.fit(); } catch { /* host not laid out yet; the ResizeObserver fits again shortly. */ }
+  return {
+    onData: cb => term.onData(cb),
+    write: bytes => term.write(bytes),
+    writeln: text => term.writeln(text),
+    fit: () => fit.fit(),
+    get cols() { return term.cols; },
+    get rows() { return term.rows; },
+    // Teardown runs inside a React cleanup, where a throw is fatal to the whole tree. Each step
+    // is independent: one failing addon must not strand the terminal itself undisposed.
+    dispose() {
+      try { webgl?.dispose(); } catch { /* never activated, or context already lost */ }
+      try { fit.dispose(); } catch { /* addon may be detached already */ }
+      try { term.dispose(); } catch { /* nothing further we can do here */ }
+    },
+  };
+}
+
+export const DEFAULT_TERMINAL_DEPS: TerminalDeps = {
+  createSession: createXtermSession,
+  surfaceFor,
+  orchestratorOpen,
+  termAttach,
+  termWrite,
+  termResize,
+  termDetach,
+  subscribeDragDrop: handler => {
+    let off: (() => void) | undefined;
+    try {
+      getCurrentWebview()
+        .onDragDropEvent(ev => handler(ev.payload))
+        .then(un => { off = un; })
+        .catch(() => { /* no webview under this window (tests) — drops are a no-op there */ });
+    } catch {
+      // getCurrentWebview throws outside a Tauri window; the pane still works, just undroppable.
+    }
+    return () => { try { off?.(); } catch { /* already gone */ } };
+  },
+};
+
+// One line per drop into the app trace (#11513): the resolved point, the topmost element and
+// this pane's verdict, pairing with the composer's line so a misrouted drop names its claimant.
+const tracePaneDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
+
+export function TerminalPane({
+  project,
+  agent,
+  peer,
+  interactive = true,
+  deps = DEFAULT_TERMINAL_DEPS,
+}: { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const subRef = useRef<number | null>(null);
+  const lastInputAtRef = useRef<number | null>(null);
+  const [surface, setSurface] = useState<string | null | undefined>(undefined);
+  const [surfaceMachine, setSurfaceMachine] = useState<string | null>(null);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteMissing, setRemoteMissing] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  // A file is being dragged over THIS pane (#5949) — the composer's calm ring, borrowed.
+  const [dragOver, setDragOver] = useState(false);
+
+  // Resolve (and re-resolve) the seat's herdr surface. Surfaces change when the crew restarts,
+  // so this keeps polling at the hub-data cadence; terminal bytes stream over the pty once attached.
+  useEffect(() => {
+    let alive = true;
+    setSurface(undefined);
+    setSurfaceMachine(null);
+    setLatencyMs(null);
+    setOpenError(null);
+    setAttachError(null);
+    setRemoteError(null);
+    setRemoteMissing(false);
+    const lookup = () => deps.surfaceFor(project, agent, peer?.machine)
+      .then(location => {
+        if (!alive) return;
+        setSurface(location.surface);
+        setSurfaceMachine(location.machine);
+        setRemoteError(null);
+        setRemoteMissing(!!location.machine && !location.surface);
+      })
+      .catch(err => {
+        if (!alive) return;
+        setSurface(null);
+        setSurfaceMachine(peer?.machine ?? null);
+        setRemoteError(err instanceof Error ? err.message : String(err));
+        setRemoteMissing(false);
+      });
+    lookup();
+    const iv = setInterval(lookup, SEATS_POLL_MS);
+    return () => { alive = false; clearInterval(iv); };
+  }, [project, agent, peer?.machine, deps]);
+
+  const attachOpenSession = useCallback(async () => {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      setSurface(await deps.orchestratorOpen(project));
+    } catch (err) {
+      setOpenError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpening(false);
+    }
+  }, [project, deps]);
+
+  const writeSub = (sub: number, data: string) => {
+    const t0 = performance.now();
+    void deps.termWrite(sub, data).then(chunks => {
+      invoke("app_log", {
+        line: `term_write sub=${sub} bytes=${data.length} chunks=${chunks} ms=${Math.max(0, Math.round(performance.now() - t0))}`,
+      }).catch(() => {});
+    }).catch(() => {});
+  };
+
+  // Open xterm, attach to the Rust pty, and keep resize/input lifecycles tied to this component.
+  // Frequent terminal bytes stay inside refs and xterm; React only sees the low-rate latency chip.
+  useEffect(() => {
+    if (!surface || !hostRef.current) return;
+    subRef.current = null;
+    const session = deps.createSession(hostRef.current);
+
+    let alive = true;
+    // Dictation and paste arrive as a drip of small onData fragments, and each raw write became a
+    // separate input the TUI could split into two submissions. So a lone keystroke goes straight
+    // through (no added latency), but a multi-char fragment buffers for one beat and flushes as
+    // ONE bracketed paste, so the TUI treats the whole block as a single atomic paste.
+    let pasteBuf = "";
+    let pasteTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushPaste = () => {
+      if (pasteTimer !== null) { clearTimeout(pasteTimer); pasteTimer = null; }
+      const buf = pasteBuf; pasteBuf = "";
+      const sub = subRef.current;
+      if (sub !== null && buf) writeSub(sub, `\x1b[200~${buf}\x1b[201~`);
+    };
+    const onData = session.onData(data => {
+      lastInputAtRef.current = performance.now();
+      const sub = subRef.current;
+      if (sub === null || !interactiveRef.current) return;
+      // A single keystroke, or ANY escape sequence (arrows, function keys, control codes all
+      // start with ESC), goes straight through — never buffered, never bracket-wrapped.
+      if (data.length === 1 || data.charCodeAt(0) === 0x1b) {
+        if (pasteBuf) flushPaste();     // preserve order if a burst was pending
+        writeSub(sub, data);
+        return;
+      }
+      pasteBuf += data;                 // printable multi-char: a paste/dictation fragment
+      if (pasteTimer !== null) clearTimeout(pasteTimer);
+      pasteTimer = setTimeout(flushPaste, 30);
+    });
+    // The last size actually delivered to the pty: a settle send that would repeat it is a
+    // no-op and is skipped, so idle ResizeObserver ticks (layout jitter, sibling relayouts)
+    // never wake the TUI at all.
+    let sentCols: number | null = null;
+    let sentRows: number | null = null;
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const sendResize = () => {
+      resizeTimer = null;
+      const sub = subRef.current;
+      if (sub === null) return;
+      if (sentCols === session.cols && sentRows === session.rows) return;
+      sentCols = session.cols;
+      sentRows = session.rows;
+      void deps.termResize(sub, session.cols, session.rows);
+    };
+    const resize = () => {
+      if (!hostRef.current) return;
+      try { session.fit(); } catch { return; }
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(sendResize, PANE_RESIZE_DEBOUNCE_MS);
+    };
+    // The FIRST size goes out immediately, not debounced: the attach child spawns the pane at
+    // the Rust pty's 80x24 default, and waiting 150ms would show the TUI drawing at the wrong
+    // width before the real one lands.
+    const resizeNow = () => {
+      if (!hostRef.current) return;
+      try { session.fit(); } catch { return; }
+      sendResize();
+    };
+    const ro = new ResizeObserver(resize);
+    ro.observe(hostRef.current);
+
+    // herdr answers a failed attach on STDOUT and exits, so its error arrives as terminal bytes
+    // rather than a rejected promise — which is how a raw JSON envelope ended up rendered as the
+    // seat's "terminal". Catch that one shape and say what it means instead.
+    let sniffed = "";
+    const decoder = new TextDecoder();
+    const onBytes = (bytes: TerminalBytes) => {
+      const chunk = terminalBytes(bytes);
+      if (sniffed.length < 400) {
+        sniffed += decoder.decode(chunk, { stream: true });
+        if (sniffed.includes("agent_not_found")) setAttachError("notAnAgent");
+      }
+      session.write(chunk);
+      const inputAt = lastInputAtRef.current;
+      if (inputAt !== null) {
+        setLatencyMs(Math.max(0, Math.round(performance.now() - inputAt)));
+        lastInputAtRef.current = null;
+      }
+    };
+
+    deps.termAttach(surface, onBytes, surfaceMachine)
+      .then(sub => {
+        if (!alive) {
+          void deps.termDetach(sub);
+          return;
+        }
+        subRef.current = sub;
+        resizeNow();
+      })
+      .catch(err => {
+        if (alive) session.writeln(`\r\nterminal attach failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+
+    return () => {
+      alive = false;
+      ro.disconnect();
+      if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
+      onData.dispose();
+      flushPaste();
+      const sub = subRef.current;
+      subRef.current = null;
+      if (sub !== null) void deps.termDetach(sub);
+      session.dispose();
+    };
+  }, [surface, surfaceMachine, deps]);
+
+  // Dropped files (#5949, leak fixed #5949-bounce): paths are written into the seat's terminal
+  // shell-quoted and space-separated, through the same term_write path keystrokes use. "Over this
+  // pane" is decided by the TOPMOST element under the cursor, not a rectangle test, since a
+  // floating sheet can cover the pane's rect. No position means not ours, never a drop.
+  useEffect(() => {
+    if (!surface || !interactive) return;
+    const hitAt = (position: { x: number; y: number } | undefined): { at: { x: number; y: number }; top: Element | null } | null => {
+      if (!position) return null;
+      const at = dropPointToCss(position);
+      return { at, top: document.elementFromPoint(at.x, at.y) };
+    };
+    const overThisPane = (position: { x: number; y: number } | undefined): boolean => {
+      const el = hostRef.current;
+      // No position = not ours, never a drop. And the TOPMOST element under the cursor decides:
+      // a rectangle test passes whenever a floating sheet covers the pane's rect, which typed a
+      // dropped path into the orchestrator's terminal (the operator's bounce, 0.3.110).
+      if (!el) return false;
+      const hit = hitAt(position);
+      return !!hit?.top && el.contains(hit.top);
+    };
+    return deps.subscribeDragDrop(ev => {
+      if (ev.type === "leave") { setDragOver(false); return; }
+      const over = overThisPane(ev.position);
+      if (ev.type === "drop") {
+        const hit = hitAt(ev.position);
+        tracePaneDrop(`pane(${agent}) point=${hit ? `${hit.at.x},${hit.at.y}` : "none"} over=${over} hit=${describeHit(hit?.top ?? null)}`);
+      }
+      if (!over) { setDragOver(false); return; }
+      if (ev.type === "drop") {
+        setDragOver(false);
+        const sub = subRef.current;
+        if (sub === null || !ev.paths.length) return;
+        const text = quotePaths(ev.paths);
+        lastInputAtRef.current = performance.now();
+        writeSub(sub, `${text} `);
+        return;
+      }
+      setDragOver(true); // enter / over
+    });
+  }, [surface, deps, agent, interactive]);
+
+  if (attachError === "notAnAgent") {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <div className="max-w-[460px] rounded-lg border border-dashed border-[var(--v2-edge-2,#2A2E36)] px-6 py-5 text-center text-v2-body leading-relaxed text-[var(--v2-text-2,#C9CAD1)]">
+          <div>This pane exists, but herdr is not tracking anything running in it, so there is no terminal to show.</div>
+          <div className="mt-2 text-[var(--v2-muted,#A9AAB3)]">
+            That usually means the seat&rsquo;s process exited. It comes back on the seat&rsquo;s next turn.
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (remoteError) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <div className="max-w-[460px] rounded-lg border border-dashed border-[var(--v2-edge-2,#2A2E36)] px-6 py-5 text-center text-v2-body leading-relaxed text-[var(--v2-text-2,#C9CAD1)]">
+          <div>SSH to {peer?.machine || "the remote machine"} is unavailable.</div>
+          <div className="mt-2 break-words text-[var(--v2-muted,#A9AAB3)]">{remoteError}</div>
+        </div>
+      </div>
+    );
+  }
+  if (remoteMissing) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <div className="max-w-[460px] rounded-lg border border-dashed border-[var(--v2-edge-2,#2A2E36)] px-6 py-5 text-center text-v2-body leading-relaxed text-[var(--v2-text-2,#C9CAD1)]">
+          <div>No herdr pane for {agent} was found on {peer?.machine}.</div>
+          <div className="mt-2 text-[var(--v2-muted,#A9AAB3)]">The seat may have stopped or its pane record may be stale.</div>
+        </div>
+      </div>
+    );
+  }
+  if (surface === null && peer?.online && agent !== "orchestrator") {
+    const machine = peer.machine?.trim();
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <div className="max-w-[460px] rounded-lg border border-dashed border-[var(--v2-edge-2,#2A2E36)] px-6 py-5 text-center text-v2-body leading-relaxed text-[var(--v2-text-2,#C9CAD1)]">
+          <div>{agent} is running on {machine || "another machine"}.</div>
+          <div className="mt-2 text-[var(--v2-muted,#A9AAB3)]">Live state: {peer.status || "online"}.</div>
+        </div>
+      </div>
+    );
+  }
+  if (!surface) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <div className="max-w-[460px] rounded-lg border border-dashed border-[var(--v2-edge-2,#2A2E36)] px-6 py-5 text-center text-v2-body leading-relaxed text-[var(--v2-text-2,#C9CAD1)]">
+          {/* "Wake" starts the ORCHESTRATOR, which is only the right verb on the orchestrator's
+              own pane — the same verb the sidebar's hover button carries, so the two doors into
+              one action can never read as two actions. Offering it on a seat meant clicking it
+              under kimi opened your own session and rendered it under kimi's name. A seat is
+              started by the crew, not from here, so say that instead of offering the wrong
+              action. */}
+          {agent === "orchestrator" ? (
+            <>
+              <div>No session is hosted for this project yet.</div>
+              <button
+                type="button"
+                onClick={attachOpenSession}
+                disabled={opening}
+                className="mt-3 rounded-md border-0 bg-[var(--v2-ok,#7CC49A)] px-3 py-1.5 text-v2-body font-semibold text-[var(--v2-ink,#0E0F12)] disabled:opacity-60"
+              >
+                {opening ? "Waking…" : "Wake session"}
+              </button>
+              {openError && <div className="mt-2 text-v2-small text-[var(--v2-bad,#E58A8A)]">{openError}</div>}
+            </>
+          ) : (
+            <>
+              <div>{agent} has no terminal pane — it is not running under this crew.</div>
+              <div className="mt-2 text-[var(--v2-muted,#A9AAB3)]">
+                Start it with <span className="v2-mono">trantor up {agent}</span>. Its past work is
+                still in the record rail either way.
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`relative min-h-0 flex-1 bg-[var(--v2-terminal,#0F1015)] transition-shadow ${dragOver ? "ring-1 ring-inset ring-[var(--v2-accent,#9BA1FF)]" : ""}`}
+      data-pane={surface}
+      data-drag-over={dragOver}
+      data-interactive={interactive}
+      data-echo-ms={latencyMs ?? undefined}
+    >
+      <div ref={hostRef} className="h-full min-h-0 px-2 pt-1" />
+      {latencyMs !== null && latencyMs >= SLOW_ECHO_MS && (
+        <div className="v2-mono absolute right-2 top-1 text-v2-micro text-[var(--v2-faint,#90929A)]">
+          echo {latencyMs}ms
+        </div>
+      )}
+    </div>
+  );
+}

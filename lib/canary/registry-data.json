@@ -1,0 +1,148 @@
+[
+  {
+    "id": "reboot-restore",
+    "feature": "Reboot restore eligibility",
+    "files": [
+      "lib/restore-status.mjs",
+      "bin/crew/restore.mjs",
+      "bin/crew/open.mjs",
+      "bin/herdr-agent.mjs"
+    ],
+    "probeId": "reboot-restore",
+    "host": "mac",
+    "required": true,
+    "reads": "Restore configuration and installed restore script"
+  },
+  {
+    "id": "duty-turns",
+    "feature": "Duty process and recent turns",
+    "files": [
+      "bin/duty.mjs",
+      "lib/duty-nudges.mjs",
+      "lib/duty-recipient.mjs"
+    ],
+    "probeId": "duty-turns",
+    "host": "mac",
+    "required": true,
+    "reads": "Duty process, turn log and hub health"
+  },
+  {
+    "id": "wake-nudge",
+    "feature": "Wake daemon polling",
+    "files": [
+      "bin/wake-nudge.mjs"
+    ],
+    "probeId": "wake-nudge",
+    "host": "mac",
+    "required": true,
+    "reads": "Launcher configuration and polling cursor"
+  },
+  {
+    "id": "bus-delivery",
+    "feature": "Hub message delivery",
+    "files": [
+      "hub/routes/messages.mjs"
+    ],
+    "probeId": "bus-delivery",
+    "host": "any",
+    "required": true,
+    "reads": "Hub health and delivery queues"
+  },
+  {
+    "id": "chat-working-state",
+    "feature": "Chat and transcript state",
+    "files": [
+      "desktop/src-tauri/src/chat.rs",
+      "desktop/src-tauri/src/transcript_facts.rs",
+      "desktop/src-tauri/src/herdr.rs"
+    ],
+    "probeId": "chat-working-state",
+    "host": "mac",
+    "required": true,
+    "reads": "Agent status and transcript availability"
+  },
+  {
+    "id": "cc-suggestion-pills",
+    "feature": "Suggested prompt parsing",
+    "files": [
+      "desktop/src-tauri/src/cc_suggestion.rs"
+    ],
+    "probeId": "cc-suggestion-pills",
+    "host": "mac",
+    "required": true,
+    "reads": "Visible prompt text in idle panes"
+  },
+  {
+    "id": "release-install",
+    "feature": "Published release availability",
+    "files": [
+      ".github/workflows/release.yml"
+    ],
+    "probeId": "release-install",
+    "host": "any",
+    "required": true,
+    "reads": "Package metadata and application release assets"
+  },
+  {
+    "id": "workspace-layouts",
+    "feature": "Workspace rendering",
+    "files": [
+      "desktop/src/v2/shell/",
+      "desktop/src/v2/screens/Workspace/"
+    ],
+    "probeId": "workspace-layouts",
+    "host": "mac",
+    "required": true,
+    "reads": "Application window text"
+  },
+  {
+    "id": "file-actions-no-commit",
+    "feature": "File actions preserve checkout history",
+    "files": [
+      "desktop/src-tauri/src/file_ops.rs"
+    ],
+    "probeId": "file-actions-no-commit",
+    "host": "mac",
+    "required": true,
+    "reads": "Project checkout commit subjects"
+  },
+  {
+    "id": "launchers",
+    "feature": "Launcher executable paths",
+    "files": [
+      "lib/launchd.mjs",
+      "lib/launch-node.mjs"
+    ],
+    "probeId": "launchers",
+    "host": "mac",
+    "required": true,
+    "reads": "Installed launcher executable paths"
+  },
+  {
+    "id": "dispatcher-runbook",
+    "feature": "Dispatcher command and route reference",
+    "files": [
+      "docs/reference/dispatcher.md",
+      "bin/cli.mjs",
+      "hub/routes/dispatcher-operations.mjs",
+      "hub/routes/dispatcher.mjs"
+    ],
+    "probeId": "dispatcher-runbook",
+    "host": "any",
+    "required": true,
+    "reads": "Public dispatcher reference and installed commands and routes"
+  },
+  {
+    "id": "dispatcher-fail-closed",
+    "feature": "Planner fails closed",
+    "files": [
+      "bin/capacity.mjs",
+      "lib/dispatcher/preflight.mjs",
+      "lib/dispatcher/snapshot.mjs"
+    ],
+    "probeId": "dispatcher-fail-closed",
+    "host": "any",
+    "required": true,
+    "reads": "Capacity response snapshot, policy version and refusal reason"
+  }
+]

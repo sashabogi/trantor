@@ -1,0 +1,253 @@
+{
+  "_capture": {
+    "claude_code": "2.1.331",
+    "captured": "2026-12-08",
+    "how": "Live hook stdin from a scratch interactive session driven through a pty; every path, id and name below is synthetic, the field sets and value shapes are as captured.",
+    "unverified": []
+  },
+  "permission_request_bash": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch scratch-marker.txt",
+      "description": "Create empty scratch-marker.txt file"
+    },
+    "permission_suggestions": [
+      {
+        "type": "addDirectories",
+        "directories": [
+          "/home/example/scratch-project"
+        ],
+        "destination": "session"
+      },
+      {
+        "type": "setMode",
+        "mode": "acceptEdits",
+        "destination": "session"
+      }
+    ]
+  },
+  "permission_request_mcp": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "mcp__scratch__confirm",
+    "tool_input": {},
+    "permission_suggestions": [
+      {
+        "type": "addRules",
+        "rules": [
+          {
+            "toolName": "mcp__scratch__confirm"
+          }
+        ],
+        "behavior": "allow",
+        "destination": "localSettings"
+      }
+    ],
+    "mcp_server": {
+      "name": "scratch",
+      "source": "dynamic"
+    }
+  },
+  "post_tool_use_bash": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch scratch-marker.txt",
+      "description": "Create empty scratch-marker.txt file"
+    },
+    "tool_response": {
+      "stdout": "",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": true
+    },
+    "tool_use_id": "toolu_01SyntheticBashCall000000",
+    "duration_ms": 124
+  },
+  "post_tool_use_mcp": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "mcp__scratch__confirm",
+    "tool_input": {},
+    "tool_response": [
+      {
+        "type": "text",
+        "text": "{\"action\":\"accept\",\"content\":{}}"
+      }
+    ],
+    "tool_use_id": "toolu_01SyntheticMcpCall0000000",
+    "duration_ms": 14864,
+    "mcp_server": {
+      "name": "scratch",
+      "source": "dynamic"
+    }
+  },
+  "elicitation_confirm": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Elicitation",
+    "mcp_server_name": "scratch",
+    "message": "Scratch server is running anonymously. How would you like to continue?",
+    "mode": "form",
+    "requested_schema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  "elicitation_form": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Elicitation",
+    "mcp_server_name": "scratch",
+    "message": "Pick a nickname for this scratch session.",
+    "mode": "form",
+    "requested_schema": {
+      "type": "object",
+      "properties": {
+        "nickname": {
+          "type": "string",
+          "title": "Nickname",
+          "description": "Any short word"
+        },
+        "loud": {
+          "type": "boolean",
+          "title": "Loud",
+          "default": false
+        }
+      },
+      "required": [
+        "nickname"
+      ]
+    }
+  },
+  "elicitation_url": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Elicitation",
+    "mcp_server_name": "scratch",
+    "message": "Sign in to the scratch server.",
+    "mode": "url",
+    "url": "https://example.com/scratch-sign-in",
+    "elicitation_id": "elicit-scratch-1"
+  },
+  "elicitation_result_accept": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "ElicitationResult",
+    "mcp_server_name": "scratch",
+    "mode": "form",
+    "action": "accept",
+    "content": {}
+  },
+  "elicitation_result_cancel": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "ElicitationResult",
+    "mcp_server_name": "scratch",
+    "mode": "form",
+    "action": "cancel"
+  },
+  "elicitation_result_url_cancel": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "ElicitationResult",
+    "mcp_server_name": "scratch",
+    "elicitation_id": "elicit-scratch-1",
+    "mode": "url",
+    "action": "cancel"
+  },
+  "notification_permission_prompt": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Notification",
+    "message": "Claude needs your permission",
+    "notification_type": "permission_prompt"
+  },
+  "notification_elicitation_dialog": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Notification",
+    "message": "Claude Code needs your input",
+    "notification_type": "elicitation_dialog"
+  },
+  "notification_elicitation_url_dialog": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Notification",
+    "message": "Claude Code needs your input",
+    "notification_type": "elicitation_url_dialog"
+  },
+  "notification_elicitation_response": {
+    "session_id": "11111111-2222-4333-8444-555555555555",
+    "transcript_path": "/home/example/.claude/projects/-home-example-scratch-project/11111111-2222-4333-8444-555555555555.jsonl",
+    "cwd": "/home/example/scratch-project",
+    "scratchpad_dir": "/tmp/claude-1000/-home-example-scratch-project/11111111-2222-4333-8444-555555555555/scratchpad",
+    "prompt_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "hook_event_name": "Notification",
+    "message": "Elicitation response for server \"scratch\": accept",
+    "notification_type": "elicitation_response"
+  }
+}

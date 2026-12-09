@@ -1,0 +1,268 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AccountsPane } from "./AccountsPane";
+import { createProviderAccountsApi, providerStatus, providerVerify, PROVIDER_STATES, type ProviderAccountsApi, type ProviderState, type ProviderStatus } from "./providerStatus";
+import { stateLabel } from "./ProviderRow";
+
+// SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const row = (state: ProviderState, index = 0): ProviderStatus => ({
+  provider: state === "connected" ? "codex" : `provider-${index}`,
+  label: state === "connected" ? "Codex" : `Provider ${index}`,
+  kind: state === "connected" ? "windows" : "quota",
+  connect: state === "connected" ? "cli-login" : "api-key",
+  binary: { name: `cli-${index}`, installed: state !== "not_installed", path: state === "not_installed" ? null : `/usr/bin/cli-${index}` },
+  auth: { artifact: `/account/auth-${index}.json`, present: state === "connected", mode: state === "connected" ? "chatgpt" : null },
+  state,
+  reason: `${state} reason`,
+  usage: state === "connected" ? { provider: "codex", label: "Codex", kind: "subscription", ok: true, low: false, plan: "Pro" } : null,
+  actions: state === "connected" ? ["login", "recheck", "remove"] : ["paste-key", "recheck", "remove"],
+});
+
+const apiFor = (providers: ProviderStatus[]) => ({
+  status: vi.fn(async () => ({ available: true as const, providers })),
+  login: vi.fn(async () => {}),
+  verifyKey: vi.fn(async (provider: string) => providers.find(row => row.provider === provider) ?? providers[0]),
+  saveKey: vi.fn(async () => {}),
+  remove: vi.fn(async () => {}),
+}) satisfies ProviderAccountsApi;
+
+const compatibleCli = {
+  installed: "0.18.47",
+  minimum: "0.18.47",
+  compatible: true,
+  reason: null,
+};
+
+const statusCommands = (status: (command: "provider_status") => Promise<string>) => ({
+  compatibility: async () => compatibleCli,
+  status,
+});
+
+describe("Settings Accounts pane", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const mount = async (api: ProviderAccountsApi) => {
+    await act(async () => {
+      root.render(<AccountsPane project="drills" api={api} />);
+      await Promise.resolve();
+    });
+  };
+
+  const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label));
+  const click = async (el: Element | undefined | null) => {
+    if (!el) throw new Error("button not found");
+    await act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  };
+
+  // SAFETY: React tracks value writes through the prototype setter; this is the exact browser
+  // input boundary the component listens to, and `input` is selected from an <input> element.
+  const typeInto = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it("renders every provider state as a one-line row with its reason and honest usage", async () => {
+    const providers = PROVIDER_STATES.map(row);
+    await mount(apiFor(providers));
+
+    for (const status of providers) {
+      const rendered = host.querySelector(`[data-state="${status.state}"]`);
+      expect(rendered).toBeTruthy();
+      expect(rendered?.textContent).toContain(stateLabel(status.state));
+      expect(rendered?.textContent).toContain(status.reason);
+      expect(rendered?.querySelector(`[aria-label="Re-check ${status.label}"]`)).toBeTruthy();
+      expect(rendered?.querySelector(`[aria-label="Remove ${status.label}"]`)).toBeTruthy();
+    }
+    expect(host.querySelector('[data-state="connected"]')?.textContent).toContain("plan");
+  });
+
+  it("renders an unavailable state and recovers when the provider invoke rejects", async () => {
+    const status = row("connected");
+    let unavailable = true;
+    const run = vi.fn(async () => {
+      if (unavailable) throw new Error("installed CLI has no provider command");
+      return JSON.stringify([status]);
+    });
+    const api = { ...apiFor([]), status: () => providerStatus(statusCommands(run)) };
+    await mount(api);
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Status unavailable: installed CLI has no provider command");
+    unavailable = false;
+    await click(button("Re-check"));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-provider="codex"]')).toBeTruthy();
+  });
+
+  it("renders an unavailable state when provider status returns non-JSON output", async () => {
+    const run = vi.fn(async () => "unknown command: provider status");
+    const api = { ...apiFor([]), status: () => providerStatus(statusCommands(run)) };
+    await mount(api);
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Status unavailable: provider status returned invalid JSON");
+    expect(alert?.textContent).toContain("unknown command: provider status");
+    expect(button("Re-check")).toBeTruthy();
+  });
+
+  it("renders the Rust minimum-version reason before invoking unsupported provider status", async () => {
+    const run = vi.fn(async () => JSON.stringify([row("connected")]));
+    const api = {
+      ...apiFor([]),
+      status: () => providerStatus({
+        compatibility: async () => ({
+          installed: "0.18.40",
+          minimum: "0.18.47",
+          compatible: false,
+          reason: "trantor CLI 0.18.40 is older than this app needs (0.18.47); run: npm i -g trantor@0.18.47",
+        }),
+        status: run,
+      }),
+    };
+    await mount(api);
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("trantor CLI 0.18.40 is older than this app needs (0.18.47)");
+    expect(host.textContent).toContain("npm i -g trantor@0.18.47");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("checks the declared minimum again before every Accounts action", async () => {
+    const reason = "trantor CLI 0.18.46 is older than this app needs (0.18.47); run: npm i -g trantor@0.18.47";
+    const compatibility = vi.fn(async () => ({
+      installed: "0.18.46",
+      minimum: "0.18.47",
+      compatible: false,
+      reason,
+    }));
+    const invoked = vi.fn();
+    const run = <T,>(command: string): Promise<T> => {
+      invoked(command);
+      return Promise.reject(new Error("version gate allowed an invoke"));
+    };
+    const api = createProviderAccountsApi(compatibility, run);
+
+    await expect(api.login("codex", "drills")).rejects.toThrow(reason);
+    await expect(api.verifyKey("zai", "candidate-key")).rejects.toThrow(reason);
+    await expect(api.saveKey("zai", "candidate-key")).rejects.toThrow(reason);
+    await expect(api.remove("codex")).rejects.toThrow(reason);
+
+    expect(compatibility).toHaveBeenCalledTimes(4);
+    expect(invoked).not.toHaveBeenCalled();
+  });
+
+  it("renders an action-time compatibility rejection in the existing banner", async () => {
+    const api = apiFor([row("connected")]);
+    api.login.mockRejectedValue(new Error("trantor CLI 0.18.46 is older than this app needs (0.18.47)"));
+    await mount(api);
+
+    await click(button("Add Account"));
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
+  });
+
+  it("mirrors the Orca pane heading and provider section hierarchy", async () => {
+    const providers = [row("connected"), { ...row("not_logged_in", 1), provider: "zai", label: "Z.ai (GLM)" }];
+    await mount(apiFor(providers));
+
+    expect(host.textContent).toContain("AI Provider Accounts");
+    expect(host.textContent).toContain("Optional");
+    expect(host.querySelectorAll("section[data-provider]")).toHaveLength(2);
+    expect(host.querySelector('[data-provider="codex"]')?.textContent).toContain("System default");
+    expect(host.querySelector('[data-provider="zai"]')?.textContent).toContain("API key");
+  });
+
+  it("shows the next step and documentation inside every provider section", async () => {
+    const status = { ...row("not_installed", 1), provider: "codex", label: "Codex" };
+    await mount(apiFor([status]));
+    const section = host.querySelector(`[data-provider="${status.provider}"]`);
+    expect(section?.textContent).toContain(status.reason);
+    expect(section?.querySelector(`a[aria-label="${status.label} documentation"]`)).toBeTruthy();
+  });
+
+  it("re-probes only after the provider login pane exits", async () => {
+    const status = row("connected");
+    const api = apiFor([status]);
+    let finishLogin: (() => void) | undefined;
+    api.login.mockImplementation(() => new Promise(resolve => { finishLogin = resolve; }));
+    await mount(api);
+    await click(button("Add Account"));
+    expect(api.login).toHaveBeenCalledWith("codex", "drills");
+    expect(api.status).toHaveBeenCalledTimes(1);
+    await act(async () => { finishLogin?.(); await Promise.resolve(); });
+    expect(api.status).toHaveBeenCalledTimes(2);
+  });
+
+  it("inline key section shows provider steps and verifies before saving", async () => {
+    const status = { ...row("not_logged_in", 2), provider: "zai", label: "GLM" };
+    const api = apiFor([status]);
+    const order: string[] = [];
+    api.verifyKey.mockImplementation(async () => { order.push("verify"); return status; });
+    api.saveKey.mockImplementation(async () => { order.push("save"); });
+    await mount(api);
+    const section = host.querySelector('[data-provider="zai"]');
+    expect(section?.textContent).toContain("Get the key from Z.ai console");
+    expect(section?.querySelectorAll("ol li")).toHaveLength(3);
+    const input = section?.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!input) throw new Error("key input missing");
+    await typeInto(input, "candidate-key");
+    await click(button("Verify and save"));
+    expect(order).toEqual(["verify", "save"]);
+    expect(api.verifyKey).toHaveBeenCalledWith("zai", "candidate-key");
+    expect(api.saveKey).toHaveBeenCalledWith("zai", "candidate-key");
+    expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
+  });
+
+  it("uses the frozen pre-save provider_verify seam and decodes its status row", async () => {
+    const status = { ...row("connected"), provider: "zai", label: "GLM" };
+    const run = vi.fn(async () => JSON.stringify(status));
+
+    await expect(providerVerify("zai", "candidate-key", run)).resolves.toEqual(status);
+    expect(run).toHaveBeenCalledWith("provider_verify", { name: "zai", key: "candidate-key" });
+  });
+
+  it("Paste key refuses to save when the live verification fails", async () => {
+    const status = { ...row("not_logged_in", 2), provider: "zai", label: "GLM" };
+    const api = apiFor([status]);
+    api.verifyKey.mockRejectedValue(new Error("provider rejected the key"));
+    await mount(api);
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!input) throw new Error("key input missing");
+    await typeInto(input, "bad-key");
+    await click(button("Verify and save"));
+    expect(api.saveKey).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Nothing was saved");
+  });
+
+  it("Remove requires confirmation before changing the system provider", async () => {
+    const status = row("connected");
+    const api = apiFor([status]);
+    await mount(api);
+    await click(host.querySelector(`[aria-label="Remove ${status.label}"]`));
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("quota profile");
+    expect(dialog?.textContent).toContain("logs the CLI out");
+    expect(dialog?.textContent).toContain("Log in restores both");
+    expect(dialog?.textContent).toContain("The provider row stays here");
+    expect(api.remove).not.toHaveBeenCalled();
+    await click(button("Remove credential"));
+    expect(api.remove).toHaveBeenCalledWith("codex");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+});

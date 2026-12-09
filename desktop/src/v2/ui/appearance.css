@@ -1,0 +1,56 @@
+/* S2 owns control policy; ShellV2 mounts the preference subscription. */
+:root {
+  --v2-danger-text: #F0A0A0;
+  --v2-danger-solid: #C73A3A;
+  --v2-danger-hover: #D04545;
+  --v2-danger-pressed: #AE3030;
+  --v2-control-height: 28px;
+}
+.v2-control[data-variant="primary"] { --v2-accent-solid-pressed: #4C48D4; }
+[data-density="compact"] { --v2-control-height: 24px; }
+[data-density="comfortable"] { --v2-control-height: 32px; }
+.v2-control { min-height: var(--v2-control-height); line-height: 1.4; transition: background-color var(--v2-motion-instant) var(--v2-ease), transform var(--v2-motion-instant) var(--v2-ease); }
+.v2-control[data-size="sm"] { min-height: 24px; }
+.v2-control[data-size="lg"] { min-height: 32px; }
+.v2-control:disabled, .v2-control[aria-disabled="true"]:not([aria-busy="true"]) { opacity: .38; cursor: not-allowed; }
+.v2-control:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(.98); }
+.v2-control:focus-visible, .v2-root .v2-control:focus-visible, .v2-root :focus-visible {
+  outline-width: 2px; outline-style: solid; outline-color: var(--v2-accent-text); outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--v2-panel);
+}
+.v2-disabled-reason { opacity: 1; white-space: normal; }
+.v2-icon-control { min-width: 28px; min-height: 28px; }
+.v2-icon-control[data-size="sm"] { min-width: 24px; min-height: 24px; }
+.v2-tooltip { position: fixed; z-index: 1000; max-width: min(280px, calc(100vw - 16px)); pointer-events: none; padding: 4px 8px; border: 1px solid var(--v2-control-edge); border-radius: 6px; background: var(--v2-surface-overlay); color: var(--v2-text); font: 13px/1.4 var(--v2-font); box-shadow: var(--v2-shadow-menu); }
+.v2-switch { min-width: 40px; }
+.v2-reading-row { min-height: var(--v2-control-height); height: auto; }
+.v2-reading-row[data-actionable="true"]:hover { background: var(--v2-row-hover); }
+.v2-reading-row[data-selected="true"] { background: var(--v2-accent-soft); }
+.v2-reading-row[data-selected="true"]::before { width: 3px; }
+.v2-tabs [role="tab"] { min-height: 32px; }
+.v2-tabs[data-variant="seats"] [role="tab"] { min-height: 32px; height: auto; }
+.v2-tabs[data-variant="lenses"] [data-active="true"] { box-shadow: inset 0 -3px var(--v2-accent-text); }
+/* Pausing preserves arrival progress across hidden or unfocused windows and offscreen instances. */
+[data-appearance-hidden="true"] *, [data-appearance-hidden="true"] *::before, [data-appearance-hidden="true"] *::after,
+[data-appearance-blurred="true"] *, [data-appearance-blurred="true"] *::before, [data-appearance-blurred="true"] *::after,
+[data-motion-visible="false"], [data-motion-visible="false"] *, [data-motion-visible="false"]::before, [data-motion-visible="false"]::after,
+.v2-sa-box[data-paused], .v2-sa-box[data-paused] *, .v2-sa-box[data-paused] *::before, .v2-sa-box[data-paused] *::after { animation-play-state: paused !important; }
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+[data-motion="off"] .v2-control:active, [data-motion="off"] [data-seat-hover] { transform: none !important; }
+[data-vitality="standard"] .v2-sa:not(.working) * { animation: none !important; }
+[data-contrast="more"] { --v2-muted: var(--v2-text-2); --v2-faint: var(--v2-text-2); --v2-control-edge: var(--v2-text-2); }
+[data-contrast="more"] [data-ambient], [data-contrast="more"] .v2-composer::after { background-image: none !important; box-shadow: none !important; opacity: 0; }
+[data-contrast="more"] .v2-control { border-width: 2px; }
+[data-transparency="reduced"] .v2-tooltip { background: var(--v2-surface-overlay); }
+@media (prefers-reduced-motion: reduce) {
+  .v2-root *, .v2-root *::before, .v2-root *::after, [data-v2-embed] *, .v2-tooltip { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .v2-control:active, [data-seat-hover] { transform: none !important; }
+}
+@media (pointer: coarse) {
+  .v2-control, .v2-control[data-size], .v2-icon-control, .v2-icon-control[data-size], .v2-tabs [role="tab"] { min-width: 44px; min-height: 44px; }
+}
+.v2-interactive-chip { border-radius: 6px; }
+.v2-interactive-chip[data-selected="true"] { background: var(--v2-accent-soft); border-color: var(--v2-accent-text); }
+.v2-button-reserve::before { content: attr(data-busy-label); visibility: hidden; }
+/* Tabs live in a scrolling strip; draw the ring inside so overflow cannot clip it. */
+.v2-root .v2-tabs [role="tab"]:focus-visible { outline-offset: -4px; box-shadow: inset 0 0 0 2px var(--v2-panel); }

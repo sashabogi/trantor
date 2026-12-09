@@ -1,0 +1,273 @@
+{
+  "nowMs": 1700000100000,
+  "attribution": {
+    "before_seat_history": {
+      "turn": {
+        "id": "turn-1",
+        "ts": 1700000001000,
+        "project": "demo-app",
+        "persona": "seat-1",
+        "usage": {
+          "input": 100,
+          "output": 20
+        },
+        "attempt": {
+          "seat": "seat-1:demo-app"
+        }
+      },
+      "seat": {
+        "id": "seat-1:demo-app",
+        "machine": "host-a",
+        "accountId": null,
+        "harness": "kimi",
+        "model": null,
+        "busy": false,
+        "lastBeatMs": 1700000002000,
+        "lastTurnMs": null
+      }
+    },
+    "no_seat_history": {
+      "turn": {
+        "id": "turn-2",
+        "ts": 1700000001000,
+        "project": "demo-app",
+        "persona": "seat-2",
+        "usage": {
+          "input": 100,
+          "output": 20
+        },
+        "attempt": {
+          "seat": "seat-2:demo-app"
+        }
+      },
+      "seat": null
+    },
+    "unbound_account": {
+      "turn": {
+        "id": "turn-3",
+        "ts": 1700000001000,
+        "project": "demo-app",
+        "persona": "seat-3",
+        "usage": {
+          "input": 100,
+          "output": 20
+        },
+        "attempt": {
+          "seat": "seat-3:demo-app"
+        }
+      },
+      "seat": {
+        "id": "seat-3:demo-app",
+        "machine": "host-a",
+        "accountId": null,
+        "harness": "kimi",
+        "model": null,
+        "busy": false,
+        "lastBeatMs": 1700000000000,
+        "lastTurnMs": null
+      }
+    },
+    "mapped": {
+      "turn": {
+        "id": "turn-4",
+        "ts": 1700000001000,
+        "project": "demo-app",
+        "persona": "seat-4",
+        "usage": {
+          "input": 100,
+          "output": 20
+        },
+        "attempt": {
+          "seat": "seat-4:demo-app"
+        }
+      },
+      "seat": {
+        "id": "seat-4:demo-app",
+        "machine": "host-a",
+        "accountId": "account-demo",
+        "harness": "kimi",
+        "model": null,
+        "busy": false,
+        "lastBeatMs": 1700000000000,
+        "lastTurnMs": null
+      }
+    }
+  },
+  "claudeHistory": [
+    {
+      "id": "account-claude",
+      "provider": "claude",
+      "bindingRevision": "1",
+      "status": "verified",
+      "orchestratorCount": 0,
+      "windows": [
+        {
+          "id": "quota:7d",
+          "accountId": "account-claude",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "startsAtMs": null,
+          "resetsAtMs": null,
+          "capacity": 1000000,
+          "remaining": {
+            "value": 910000,
+            "observedAtMs": 1700000000000,
+            "receivedAtMs": 1700000001000,
+            "source": "balances:host-a",
+            "status": "ok",
+            "reason": null,
+            "sourceRevision": "1"
+          },
+          "accountedThroughEvent": null,
+          "reserve": 0,
+          "heldLiability": 0,
+          "dailyTimeZone": null
+        }
+      ]
+    },
+    {
+      "id": "account-claude",
+      "provider": "claude",
+      "bindingRevision": "1",
+      "status": "verified",
+      "orchestratorCount": 0,
+      "windows": [
+        {
+          "id": "quota:7d",
+          "accountId": "account-claude",
+          "kind": "quota",
+          "unit": "quotaMillionths",
+          "startsAtMs": null,
+          "resetsAtMs": 1700611200,
+          "capacity": 1000000,
+          "remaining": {
+            "value": 920000,
+            "observedAtMs": 1700000000000,
+            "receivedAtMs": 1700000002000,
+            "source": "balances:host-a",
+            "status": "ok",
+            "reason": null,
+            "sourceRevision": "1"
+          },
+          "accountedThroughEvent": null,
+          "reserve": 0,
+          "heldLiability": 0,
+          "dailyTimeZone": null
+        }
+      ]
+    }
+  ],
+  "qwen": {
+    "id": "account-qwen",
+    "provider": "qwen",
+    "bindingRevision": "1",
+    "status": "verified",
+    "orchestratorCount": 0,
+    "windows": [
+      {
+        "id": "quota:default",
+        "accountId": "account-qwen",
+        "kind": "quota",
+        "unit": "quotaMillionths",
+        "startsAtMs": null,
+        "resetsAtMs": null,
+        "capacity": 1000000,
+        "remaining": {
+          "value": null,
+          "observedAtMs": 1700000000000,
+          "receivedAtMs": 1700000001000,
+          "source": "balances:host-a",
+          "status": "unknown",
+          "reason": "plan active (remaining % is console-only)",
+          "sourceRevision": "1"
+        },
+        "accountedThroughEvent": null,
+        "reserve": 0,
+        "heldLiability": 0,
+        "dailyTimeZone": null
+      }
+    ]
+  },
+  "rawClaude": {
+    "provider": "claude",
+    "kind": "windows",
+    "ok": true,
+    "windows": [
+      {
+        "name": "7d",
+        "usedPct": 10,
+        "resetsAt": 1700611200
+      },
+      {
+        "name": "Fable",
+        "usedPct": 2,
+        "resetsAt": "2023-11-21T23:59:59.670307+00:00",
+        "scoped": true
+      }
+    ]
+  },
+  "prepaid": [
+    {
+      "id": "account-openrouter",
+      "provider": "openrouter",
+      "bindingRevision": "1",
+      "status": "verified",
+      "orchestratorCount": 0,
+      "windows": [
+        {
+          "id": "prepaid:USD",
+          "accountId": "account-openrouter",
+          "kind": "prepaid",
+          "unit": "usdMicros",
+          "startsAtMs": null,
+          "resetsAtMs": null,
+          "capacity": null,
+          "remaining": {
+            "value": 2000000,
+            "observedAtMs": 1700000000000,
+            "receivedAtMs": 1700000001000,
+            "source": "balances:host-a",
+            "status": "ok",
+            "reason": null,
+            "sourceRevision": "1"
+          },
+          "accountedThroughEvent": null,
+          "reserve": 0,
+          "heldLiability": 0,
+          "dailyTimeZone": null
+        }
+      ]
+    },
+    {
+      "id": "account-deepseek",
+      "provider": "deepseek",
+      "bindingRevision": "1",
+      "status": "verified",
+      "orchestratorCount": 0,
+      "windows": [
+        {
+          "id": "prepaid:USD",
+          "accountId": "account-deepseek",
+          "kind": "prepaid",
+          "unit": "usdMicros",
+          "startsAtMs": null,
+          "resetsAtMs": null,
+          "capacity": null,
+          "remaining": {
+            "value": 3000000,
+            "observedAtMs": 1700000000000,
+            "receivedAtMs": 1700000001000,
+            "source": "balances:host-a",
+            "status": "ok",
+            "reason": null,
+            "sourceRevision": "1"
+          },
+          "accountedThroughEvent": null,
+          "reserve": 0,
+          "heldLiability": 0,
+          "dailyTimeZone": null
+        }
+      ]
+    }
+  ]
+}

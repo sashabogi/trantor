@@ -1,0 +1,18 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Machine = { label: string; name: string; ssh: string; versions?: string; available?: boolean; reason?: string };
+export type TailnetDevice = { id: string; host: string; ssh: string; dns?: string; online: boolean; os: string };
+export async function machineCommand<T>(args: string[]): Promise<T> {
+  const raw = await invoke<string>("machine_cli", { args: ["machine", ...args, "--json"] });
+  // SAFETY: the installed machine CLI owns this JSON response contract; failed probes are errors.
+  const result = JSON.parse(raw) as T & { ok: boolean; reason?: string };
+  if (!result.ok) throw new Error(result.reason || "Machine command failed.");
+  return result;
+}
+export const machineApi = {
+  list: () => machineCommand<{ machines: Machine[]; local: string }>(["list"]),
+  tailnet: () => machineCommand<{ devices: TailnetDevice[] }>(["list", "--tailnet"]),
+  add: (name: string, ssh: string, device: string) => machineCommand<Machine>(["add", "--name", name, "--ssh", ssh, "--device", device]),
+  remove: (label: string) => machineCommand(["remove", label]),
+  placements: (project: string) => machineCommand<{ machines: Machine[]; local: string }>(["list", "--placement", "--project", project]),
+};

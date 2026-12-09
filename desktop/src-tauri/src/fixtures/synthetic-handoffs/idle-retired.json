@@ -1,0 +1,9 @@
+{
+  "consumed": false,
+  "trigger": "idle-retire",
+  "states": [
+    {
+      "state": "ended"
+    }
+  ]
+}

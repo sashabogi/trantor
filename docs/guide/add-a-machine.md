@@ -1,0 +1,54 @@
+# Add a machine
+
+A machine is a computer that runs seats: a laptop, a desktop in your office, or a server. Each computer needs its own agent CLIs and provider sign-ins. Trantor's hub holds the shared board and messages; the selected computer holds its checkout, worktrees and runner processes.
+
+## Prepare the computer
+
+1. Connect both computers to the same Tailscale network. Enable SSH on the computer that will run seats (Remote Login on macOS).
+2. Install Node, the current Trantor CLI, and herdr there. Verify `node --version`, `trantor --version`, and `herdr --version` in an SSH session. Install and sign in to the agent CLI you want to use there too. Both computers need the Trantor release that provides `trantor machine`.
+3. From the computer running the desktop app, connect once with `ssh your-login@device-name`. Verify the host key and configure your SSH key or Tailscale SSH access so future connections work without a password prompt. Put custom ports and keys in your SSH config.
+4. Clone the project into the remote computer's configured projects folder (normally `~/development`). Keep its project ID the same. A project can record its ID with `trantor project <project>`.
+5. Pin the project to the same hub with `trantor hub set <project> <hub-url>`. Use a URL reachable from both computers, rather than a loopback address. Run `trantor connect` from the remote checkout to wire its agent tools.
+6. For an invite-only hub, the remote computer needs an authorized human key that can enroll its seats. If it has none, run `trantor invite --name office-computer --scope <project>:owner` on your authorized computer. On the remote computer, set `url` in `~/.agent-bus/config.json` to that hub (enrollment reads the global URL), run `trantor enroll <token>`, then set `ownerIdentity` to `human` in that config. Preserve its other config fields. The invite grants ownership only for the named project; the runners enroll with their own project write keys.
+
+## Add and name it
+
+Open **Settings → Machines → Add a machine**. Select an online device from the tailnet list, then enter your own name, such as “Office Mac Studio.” Check the SSH destination; add your remote login name if needed. Choose **Check and add**.
+
+Trantor makes a real SSH connection and checks Node, Trantor, herdr and a health sample. A failed check displays the error and saves nothing. An offline device cannot be selected. Refresh the list after connecting it to Tailscale.
+
+The CLI provides the same setup:
+
+```sh
+trantor machine list --tailnet --json
+trantor machine add --name "Office Mac Studio" --ssh alex@office-mac --json
+trantor machine list --json
+```
+
+## Start a seat there
+
+Open **Add a seat → Machine**, choose the saved name, then choose an agent. The picker requires a configured SSH route and a fresh health report. When no runner has reported yet, Trantor samples health over SSH and sends that real sample to the hub; this makes the first seat possible. A failed probe leaves the machine unavailable with a reason.
+
+Trantor starts the seat in the remote project's checkout through herdr and verifies that it joined the hub on the selected machine. The seat's location caption uses your saved name. Its agent must be installed, enabled and signed in on that computer. Starting remotely does not copy a checkout or credentials.
+
+From the CLI, use the routing ID printed by `machine list`:
+
+```sh
+trantor up codex --machine <routing-id> --json
+```
+
+**Swap agent** shows the machine as fixed and keeps the replacement there. Moving a seat and its worktree to a different computer is not part of swapping.
+
+Running seats send health reports every 30 seconds by default. An explicit `healthHeartbeat: false` in that computer's config opts out of the periodic reports. Reports older than 90 seconds require another successful SSH health probe for placement.
+
+## Remove it
+
+In Settings → Machines, choose **Remove** beside its name and confirm. This deletes the saved route on the computer running the app; it neither stops remote seats nor deletes their work. Stop seats first if you no longer need them. Remote controls require the route, so add it again to regain access.
+
+```sh
+trantor machine remove <routing-id> --json
+```
+
+## Machine reference
+
+The local `config.json` stores `machines.<routing-id>` with `name` and `ssh`. The routing ID is read from the remote computer's configured `machineLabel`, or its existing host ID. The operator's name is separate so naming a computer does not change a running seat's identity or break existing SSH routes. Old entries containing only `ssh` remain usable and display their routing ID until replaced with a named entry. Names are local to this app's machine registry.

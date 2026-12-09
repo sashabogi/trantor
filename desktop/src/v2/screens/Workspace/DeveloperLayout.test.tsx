@@ -1,0 +1,492 @@
+// @vitest-environment happy-dom
+// #14619: Developer rearranges the Workspace into the IDE layout and the Code lens is gone. Every
+// intent that once opened Code lands here; a mode switch keeps documents and the chat in place.
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { TerminalPane, DEFAULT_TERMINAL_DEPS } from "../../../features/workspace/TerminalPane";
+import { makeTerminalDouble } from "../../../features/workspace/terminalDouble";
+import { sendBottomPanel } from "../../ui/BottomPanel/state";
+import { HubClient, type Peer } from "../../../shared/api/client";
+import { LENS_SCREENS, screenOf } from "../../routes";
+import { getCommands } from "../../shell/commands";
+import { clearGraphBack, currentGraphBack } from "../../shell/graphBack";
+import { setOpenIntent, takeOpenIntent } from "../../shell/openIntent";
+import { MODE_CONFIG, MODE_KEY, saveMode } from "../../shell/shellMode";
+import { expandedKey } from "../../ui/useExplorerData";
+import type { FileEditorProps } from "../Code/FileEditor";
+import { resetOpenTabs } from "../Code/useTabs";
+import { FilePreview } from "../Code/FilePreview";
+import { WorkspaceScreen } from "./index";
+import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
+
+// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A chat stand-in with a draft of its own: it keeps the words only while it stays mounted. */
+function DraftChat() {
+  const [text, setText] = useState("");
+  return <section aria-label="Project panel"><textarea aria-label="Chat draft" value={text} onChange={e => setText(e.target.value)} /></section>;
+}
+/** An editor stand-in: its text lives in the mounted component, like a live Monaco model and its undo. */
+function FakeEditor({ path, onDirty }: FileEditorProps) {
+  const [text, setText] = useState("hello");
+  return <textarea aria-label={`Editor ${path}`} value={text} onChange={e => { setText(e.target.value); onDirty?.(e.target.value !== "hello"); }} />;
+}
+const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: ({ agent, interactive }) => <div data-testid="terminal" data-agent={agent} data-interactive={interactive} />, RightPanel: DraftChat, FileEditor: FakeEditor };
+
+const now = Date.now();
+const PEERS: Peer[] = [
+  { session: "orchestrator:trantor", project: "trantor", online: true, lastSeen: now, kind: "agent", llm: "claude" },
+  { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now, status: "working", kind: "agent", llm: "codex" },
+];
+const client = () => new HubClient("http://hub.test", async ({ path }) => {
+  if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+  return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
+});
+const CHECKOUT = {
+  branch: "main", upstream: "origin/main", ahead: 0, behind: 0,
+  status: [{ path: "bin/a.mjs", x: " ", y: "M" }], counts: [{ path: "bin/a.mjs", plus: 4, minus: 1 }],
+  log: [{ sha: "fedcba9", author: "orchestrator", when: "5 minutes ago", subject: "#13988 Land the checkout panel" }],
+};
+const SHOW = {
+  sha: "fedcba9000000000000000000000000000000000", truncated: false,
+  files: [{ path: "src/landed.ts", status: "M", plus: 1, minus: 1 }],
+  patch: "diff --git a/src/landed.ts b/src/landed.ts\n--- a/src/landed.ts\n+++ b/src/landed.ts\n@@ -1,1 +1,1 @@\n-before\n+after landing\n",
+};
+const ROOTS = JSON.stringify([{ name: "README.md", path: "README.md", dir: false }]);
+
+let host: HTMLDivElement;
+let root: Root;
+let calls: string[];
+let mem: Map<string, string>;
+let attached: string[];
+let detached: number[];
+let written: { sub: number; data: string }[];
+beforeEach(() => {
+  calls = [];
+  attached = [];
+  detached = [];
+  written = [];
+  mem = new Map([[MODE_KEY, "developer"], ["trantor.v2.workspace.filesOpen", "true"]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
+  });
+  mockIPC((command, args) => {
+    calls.push(command);
+    // SAFETY: mockIPC types args as unknown; the git commands are invoked with an object of named args.
+    const named = (args ?? {}) as { path?: string; side?: string; target: string; sub: number; data: string };
+    if (command === "term_attach") { attached.push(named.target); return attached.length; }
+    if (command === "term_detach") { detached.push(named.sub); return null; }
+    if (command === "term_write") { written.push({ sub: named.sub, data: named.data }); return "1"; }
+    if (command === "problems_checks") return "[]";
+    if (command === "herdr_seats") return "[]";
+    if (command === "identity_name") return "operator";
+    if (command === "project_files") return ROOTS;
+    if (command === "read_file") return JSON.stringify({ text: "hello", truncated: false, bytes: 5 });
+    if (command === "git_panel") return JSON.stringify(CHECKOUT);
+    if (command === "git_show") return JSON.stringify(SHOW);
+    if (command === "file_diff" && named.side === "staged") return "";
+    if (command === "file_diff") return `diff --git a/${named.path} b/${named.path}\n--- a/${named.path}\n+++ b/${named.path}\n@@ -1,1 +1,1 @@\n-old\n+new\n`;
+    if (command === "text_search") return JSON.stringify({ files: [], truncated: false });
+    if (command === "plugin:event|listen") return 1;
+    return null;
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals();
+  takeOpenIntent("trantor"); resetOpenTabs(); clearGraphBack();
+});
+
+const flush = () => act(async () => { await new Promise(r => setTimeout(r, 30)); });
+const mount = async (onNavigate: (s: string) => void = () => undefined, panes = PANES) => {
+  await act(async () => {
+    root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={onNavigate} /></WorkspacePanesContext.Provider>);
+  });
+  await flush(); await flush();
+};
+const docTabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Open documents"] [role="tab"]')].map(t => t.id.replace(/^doc-tab-/, ""));
+const activeDoc = () => host.querySelector('[role="tablist"][aria-label="Open documents"] [role="tab"][aria-selected="true"]')?.id.replace(/^doc-tab-/, "") ?? null;
+const column = () => host.querySelector('aside[aria-label="Source control"]');
+const button = (text: string, scope: ParentNode = host) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === text) ?? null;
+const click = async (el: Element | null) => { expect(el).not.toBeNull(); await act(async () => { if (el instanceof HTMLElement) el.click(); }); await flush(); };
+const typeInto = async (field: HTMLTextAreaElement | null, text: string) => {
+  expect(field).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const setMode = async (mode: "developer" | "orchestrator") => { await act(async () => { saveMode(mode); }); await flush(); };
+
+describe("lenses without Code", () => {
+  it("has five lenses in one order in every mode, and Developer and Mixed land on the Workspace", () => {
+    expect(LENS_SCREENS).toEqual(["workspace", "graph", "board", "feed", "bus"]);
+    expect(MODE_CONFIG.developer.lenses).toEqual(MODE_CONFIG.orchestrator.lenses);
+    expect(MODE_CONFIG.developer.landing).toBe("workspace");
+    expect(MODE_CONFIG.mixed.landing).toBe("workspace");
+    expect(screenOf("code")).toBe("workspace");
+  });
+});
+
+describe("the Developer layout", () => {
+  it("renders the left column, the centre with a compact seat strip and documents, the bottom tools and the chat", async () => {
+    await mount();
+    const ws = host.querySelector('[data-layout="developer"]');
+    expect(ws).not.toBeNull();
+    expect(column()).not.toBeNull();
+    const centre = ws?.querySelector('[data-region="center"]');
+    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')?.parentElement?.className ?? "").toBeDefined();
+    expect(centre?.querySelector('[role="tablist"][aria-label="Open documents"]')).not.toBeNull();
+    expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
+    expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
+    expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
+      .toEqual(["Agent", "Terminal", "Output", "Problems"]);
+    expect(host.querySelector('aside[aria-label="Chat column"] section[aria-label="Project panel"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+  });
+
+  it("opens documents in the centre from the changes, the tree and a search match", async () => {
+    await mount();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
+    expect(host.querySelector('[data-testid="document-body"]')?.textContent).toContain("new");
+    await click(button("Files", column() ?? host));
+    await flush();
+    await click(column()?.querySelector('[role="treeitem"][data-path="README.md"]') ?? null);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs", "file::README.md"]);
+    expect(activeDoc()).toBe("file::README.md");
+    await click(button("Search", column() ?? host));
+    expect(column()?.querySelector("#v2-text-search")).not.toBeNull();
+  });
+
+  it("Agent shows one interactive terminal, follows the strip and leaves the center for documents", async () => {
+    await mount();
+    await click(host.querySelector('[role="tab"][id="bottom-panel-tab-agent"]'));
+    const activity = () => host.querySelector('[data-testid="seat-agent"]');
+
+    expect(activity()?.getAttribute("data-seat")).toBe("orchestrator:trantor");
+    const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
+    await click(codex ?? null);
+    expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
+    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+    expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
+    expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-interactive")).toBe("true");
+    expect(host.querySelector('[data-center-tabs] [aria-label$="agent tab"]')).toBeNull();
+    expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')?.textContent).toContain("Open a file from Files");
+    expect(host.querySelectorAll("input#v2-seatmsg")).toHaveLength(1);
+  });
+
+  it.each(["developer", "orchestrator"] as const)("from %s attaches each target once across tabs, modes and seats", async initialMode => {
+    mem.set(MODE_KEY, initialMode);
+    const doubles = new Map(["orchestrator", "codex-8"].map(agent => {
+      const d = makeTerminalDouble({ surface: `pane-${agent}` });
+      d.deps.termAttach = DEFAULT_TERMINAL_DEPS.termAttach;
+      d.deps.termWrite = DEFAULT_TERMINAL_DEPS.termWrite;
+      d.deps.termDetach = DEFAULT_TERMINAL_DEPS.termDetach;
+      return [agent, d] as const;
+    }));
+    const panes: WorkspacePanes = { ...PANES, TerminalPane: props => <TerminalPane {...props} deps={doubles.get(props.agent)?.deps} /> };
+    await mount(undefined, panes);
+    const terminal = host.querySelector('[data-interactive="true"]');
+    expect(terminal).not.toBeNull();
+    expect(attached).toEqual(["pane-orchestrator"]);
+    await setMode("developer");
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    for (const tab of ["terminal", "output", "agent", "problems", "agent"]) {
+      await click(host.querySelector(`#bottom-panel-tab-${tab}`));
+      expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+      expect(host.querySelector('#bottom-panel-agent')?.hasAttribute("hidden")).toBe(tab !== "agent");
+    }
+    await setMode("orchestrator");
+    expect(host.querySelector('[data-slot="seat"] [data-interactive="true"]')).toBe(terminal);
+    expect(host.querySelector('[aria-label="orchestrator agent tab"]')).not.toBeNull();
+    await click(host.querySelector('[title="Grid: every seat"]'));
+    expect(host.querySelectorAll('[data-slot="seat"] [data-interactive="false"]')).toHaveLength(2);
+    await act(async () => { doubles.get("orchestrator")?.emitData("q"); });
+    expect(written).toEqual([]);
+    await setMode("developer");
+    await click(host.querySelector('[aria-label="Close bottom panel"]'));
+    await act(async () => { sendBottomPanel("show-agent"); });
+    await flush();
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
+    await flush();
+    const editor = host.querySelector('textarea[aria-label="Editor README.md"]');
+    expect(editor).not.toBeNull();
+    const seat = (name: string) => [...host.querySelectorAll('[aria-label="Seats"] [role="tab"]')].find(t => t.getAttribute("aria-label")?.startsWith(name)) ?? null;
+    await click(seat("codex-8"));
+    await click(seat("orchestrator"));
+    expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
+    expect(host.querySelector('[data-slot="documents"]')?.hasAttribute("inert")).toBe(false);
+    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    await act(async () => { doubles.get("orchestrator")?.emitData("x"); });
+    expect(written).toEqual([{ sub: 1, data: "x" }]);
+    expect(attached).toEqual(["pane-orchestrator", "pane-codex-8"]);
+    expect(calls.filter(c => c === "term_attach")).toHaveLength(2);
+    expect(detached).toEqual([]);
+  });
+
+  it("registers Focus search in files, which shows the Search view", async () => {
+    await mount();
+    await click(button("Changes", column() ?? host));
+    await act(async () => { getCommands().find(c => c.id === "search.inFiles")?.run(); await new Promise(r => setTimeout(r, 10)); });
+    expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Search");
+  });
+
+  it("names a markdown document once — the context row, never the preview's own toolbar (#14631)", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    // SAFETY: Monaco cannot mount under happy-dom, so the editor seam swaps in the real FilePreview
+    // (the light component this card changes); only the markdown path is exercised.
+    const panes = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" />, RightPanel: DraftChat,
+      FileEditor: (p: FileEditorProps) => <FilePreview kind="markdown" project={p.project} scope={p.scope} path={p.path} source={<div data-source />} /> };
+    await act(async () => {
+      root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
+    });
+    await flush(); await flush();
+    expect(host.querySelector('[data-preview="markdown"]')).not.toBeNull();
+    // One title row: the context row names it once; the body below (preview toolbar included) never repeats it.
+    const context = host.querySelector("[data-context-row]")?.textContent ?? "";
+    expect(context.match(/README\.md/g)).toHaveLength(1);
+    expect(host.querySelector("[data-testid='document-body']")?.textContent ?? "").not.toContain("README.md");
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "Preview")).toBe(true);
+  });
+});
+
+describe("switching modes keeps work", () => {
+  it("keeps an open dirty document and the chat draft mounted across Developer and Orchestrator", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts" });
+    await mount();
+    const dot = () => host.querySelector('[role="tab"][id="doc-tab-file::src/a.ts"] [title="Unsaved changes"]');
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor src/a.ts"]');
+    await typeInto(editor, "unsaved words");
+    const doc = host.querySelector('[data-slot="documents"]');
+    expect(docTabs()).toEqual(["file::src/a.ts"]);
+    expect(dot()).not.toBeNull();
+    const chat = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]');
+    await typeInto(chat, "half a thought");
+    await setMode("orchestrator");
+    expect(host.querySelector('[data-layout="orchestrator"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')).toBe(doc);
+    expect(host.querySelector('textarea[aria-label="Editor src/a.ts"]')).toBe(editor);
+    expect(host.querySelector('textarea[aria-label="Chat draft"]')).toBe(chat);
+    expect(chat?.value).toBe("half a thought");
+    await setMode("developer");
+    expect(host.querySelector('[data-slot="documents"]')).toBe(doc);
+    expect(docTabs()).toEqual(["file::src/a.ts"]);
+    expect(dot()).not.toBeNull();
+    expect(host.querySelector('textarea[aria-label="Editor src/a.ts"]')).toBe(editor);
+    expect(editor?.value).toBe("unsaved words");
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat draft"]')?.value).toBe("half a thought");
+  });
+
+  it("in Orchestrator keeps a dirty document open through Terminal and back", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    await mount();
+    const docs = () => host.querySelector('[data-slot="documents"]');
+    const row = host.querySelector('[data-center-tabs]');
+    const terminal = row?.querySelector('[aria-label="orchestrator agent tab"]');
+    const doc = row?.querySelector('[id="doc-tab-file::README.md"]');
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor README.md"]');
+    await typeInto(editor, "keep this draft");
+    expect(row?.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(terminal?.getAttribute("aria-selected")).toBe("false");
+    expect(doc?.getAttribute("aria-selected")).toBe("true");
+    expect(button("Back to seat")).toBeNull();
+    expect(docs()?.classList.contains("hidden")).toBe(false);
+    await click(terminal ?? null);
+    expect(docs()?.classList.contains("hidden")).toBe(true);
+    expect(docs()?.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
+    expect(terminal?.getAttribute("aria-selected")).toBe("true");
+    expect(row?.querySelector("[data-seat-view-bar]")).not.toBeNull();
+    expect(doc?.getAttribute("aria-selected")).toBe("false");
+    expect(docTabs()).toEqual(["file::README.md"]);
+    await click(doc ?? null);
+    expect(docs()?.classList.contains("hidden")).toBe(false);
+    expect(terminal?.getAttribute("aria-selected")).toBe("false");
+    expect(doc?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
+    expect(editor?.value).toBe("keep this draft");
+    expect(doc?.querySelector('[title="Unsaved changes"]')).not.toBeNull();
+  });
+
+  it("lists every open file, activates a hidden file and closes from the menu", async () => {
+    await mount();
+    for (const path of ["one.ts", "two.ts", "three.ts", "four.ts"]) {
+      await act(async () => { setOpenIntent("trantor", { kind: "file", path }); });
+      await flush();
+    }
+    await click(button("4 open"));
+    const menu = () => host.querySelector('[role="menu"][aria-label="Open files"]');
+    expect([...menu()!.querySelectorAll('[role="menuitem"]')].map(t => t.textContent)).toEqual(["one.ts", "two.ts", "three.ts", "four.ts"]);
+    await click(button("one.ts", menu()!));
+    expect(activeDoc()).toBe("file::one.ts");
+    expect(menu()).toBeNull();
+    await click(button("4 open"));
+    await click(menu()!.querySelector('[aria-label="Close two.ts"]'));
+    expect(docTabs()).toEqual(["file::one.ts", "file::three.ts", "file::four.ts"]);
+  });
+
+  it("at 460px keeps the avatar and shows icon-only seat views with accessible names", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    const scrolled = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scrolled);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: (entries: ResizeObserverEntry[]) => void) {}
+      observe(target: Element) {
+        if (target.getAttribute("aria-label") === "Open documents") {
+          Object.defineProperty(target, "scrollWidth", { configurable: true, value: 700 });
+          Object.defineProperty(target, "clientWidth", { configurable: true, value: 180 });
+        }
+        // SAFETY: the fixture supplies the only ResizeObserverEntry fields read by these components.
+        this.callback([{ target, contentRect: { width: 460 } } as ResizeObserverEntry]);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    await mount();
+    const pinned = host.querySelector('[aria-label="orchestrator agent tab"]');
+    expect(pinned?.querySelector("span")).not.toBeNull();
+    const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
+    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser"]);
+    expect(views.every(t => !t.textContent)).toBe(true);
+    expect(host.querySelector('[aria-label="Scroll tabs right"]')).not.toBeNull();
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "four.ts" }); });
+    await flush();
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    vi.restoreAllMocks();
+  });
+
+  it.each(["orchestrator", "developer"] as const)("in %s an avatar selects its Terminal and retains documents", async mode => {
+    mem.set(MODE_KEY, mode);
+    setOpenIntent("trantor", { kind: "file", path: "README.md" });
+    await mount();
+    const avatars = [...host.querySelectorAll('[aria-label="Seats"] [role="tab"]')];
+    const selected = avatars.find(t => t.getAttribute("aria-selected") === "true");
+    expect(selected?.getAttribute("aria-label")).toContain("orchestrator");
+    await click(selected ?? null);
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(mode === "orchestrator");
+    await click(host.querySelector('[id="doc-tab-file::README.md"]'));
+    const codex = avatars.find(t => t.getAttribute("aria-label")?.startsWith("codex-8"));
+    await click(codex ?? null);
+    expect(codex?.getAttribute("aria-selected")).toBe("true");
+    const slot = mode === "developer" ? "#bottom-panel-agent" : '[data-slot="seat"]';
+    expect(host.querySelector(`${slot} [data-testid="terminal"]`)?.getAttribute("data-agent")).toBe("codex-8");
+    if (mode === "orchestrator") expect(host.querySelector('[aria-label="Seat views"] button[aria-pressed="true"]')?.textContent).toBe("Terminal");
+    else expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(docTabs()).toEqual(["file::README.md"]);
+    await click(host.querySelector('[id="doc-tab-file::README.md"]'));
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);
+    expect(codex?.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("intents that opened Code land in the Workspace", () => {
+  it("a file intent opens its editor tab at the line, in the seat's scope, and is consumed", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts", line: 4, col: 2, seat: "codex-8" });
+    await mount();
+    expect(docTabs()).toEqual(["file:codex-8:src/a.ts"]);
+    expect(takeOpenIntent("trantor")).toBeUndefined();
+  });
+
+  it("change, conflict and commit intents open the diff, the merge view and the history document", async () => {
+    await mount();
+    await act(async () => { setOpenIntent("trantor", { kind: "change", path: "bin/a.mjs" }); });
+    await flush();
+    await act(async () => { setOpenIntent("trantor", { kind: "conflict", path: "src/c.ts" }); });
+    await flush();
+    await act(async () => { setOpenIntent("trantor", { kind: "commit", sha: "fedcba9" }); });
+    await flush();
+    expect(docTabs()).toEqual(["diff::bin/a.mjs", "conflict:", "history:"]);
+    expect(host.querySelector('[data-testid="history-document"]')?.textContent).toContain("Land the checkout panel");
+  });
+
+  it("a change intent for a file with no uncommitted change opens the file itself", async () => {
+    setOpenIntent("trantor", { kind: "change", path: "src/clean.ts" });
+    await mount();
+    await flush();
+    expect(docTabs()).toEqual(["file::src/clean.ts"]);
+  });
+
+  it("a folder intent opens Files with that folder and the ones above it left open", async () => {
+    setOpenIntent("trantor", { kind: "folder", path: "src/lib" });
+    await mount();
+    expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Files");
+    expect(JSON.parse(mem.get(expandedKey("trantor", null)) ?? "[]")).toEqual(["src", "src/lib"]);
+  });
+
+  it("a remote source-control intent opens the read-only remote review document", async () => {
+    await mount();
+    await act(async () => { setOpenIntent("trantor", { kind: "source-control", seat: "kimi-9", machine: "other-host" }); });
+    await flush();
+    expect(docTabs()).toEqual(["remote:other-host:kimi-9"]);
+    expect(host.querySelector('[data-testid="remote-code"]')).not.toBeNull();
+  });
+
+  it("a graph file offers the way back, and Cmd+[ returns to the graph", async () => {
+    setOpenIntent("trantor", { kind: "file", path: "src/a.ts", fromGraph: true });
+    const gone: string[] = [];
+    await mount(s => gone.push(s));
+    expect(currentGraphBack()).toEqual({ project: "trantor", path: "src/a.ts" });
+    expect(host.querySelector('[data-testid="back-to-graph"]')).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "[", metaKey: true, cancelable: true })); });
+    expect(gone).toEqual(["graph"]);
+    expect(currentGraphBack()).toBeNull();
+  });
+});
+
+describe("Mixed mode (#14621)", () => {
+  // The centre the Mixed layout really renders, not MixedReview on its own: the drill found it never mounted.
+  const review = (seat: string) => ({
+    project: "trantor", seat, tip: "a".repeat(40), base: "b".repeat(40), approvedTip: null, pendingCount: 1, reapprove: false,
+    hunks: [{ id: "1".repeat(64), path: "bin/a.mjs", body: " ctx\n-old\n+new\n", decision: null }],
+  });
+  const mixedClient = () => new HubClient("http://hub.test", async ({ method, path }) => {
+    if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+    if (method === "GET" && path.startsWith("/review?")) {
+      const seat = new URLSearchParams(path.slice(8)).get("seat") ?? "";
+      return { status: 200, body: JSON.stringify(review(seat)) };
+    }
+    return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
+  });
+  const mountMixed = async () => {
+    mem.set(MODE_KEY, "mixed");
+    await act(async () => {
+      root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={mixedClient()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
+    });
+    await flush(); await flush();
+  };
+
+  it("shows the seat's per-hunk review with Approve in the Developer layout's centre", async () => {
+    await mountMixed();
+    expect(host.querySelector('[data-layout="developer"]')).not.toBeNull();
+    const centre = host.querySelector('[data-slot="review"]');
+    expect(centre).not.toBeNull();
+    expect(button("Approve", centre ?? host)).not.toBeNull();
+    expect(host.querySelector('[data-slot="documents"]')?.className).toContain("hidden");
+  });
+
+  it("a file opened from Files fronts the document, and the pinned Review tab brings the review back", async () => {
+    await mountMixed();
+    await click(button("Files", column() ?? host));
+    await click(column()?.querySelector('[role="treeitem"][data-path="README.md"]') ?? null);
+    expect(activeDoc()).toBe("file::README.md");
+    expect(host.querySelector('[data-slot="review"]')).toBeNull();
+    await click(button("Review"));
+    expect(button("Approve", host.querySelector('[data-slot="review"]') ?? host)).not.toBeNull();
+  });
+
+  it("Developer mode keeps the documents centre with no review", async () => {
+    await mount();
+    expect(host.querySelector('[data-slot="review"]')).toBeNull();
+    expect(button("Approve")).toBeNull();
+  });
+});

@@ -1,0 +1,1 @@
+{"mcpServers":{"legal-remote":{"type":"http","url":"https://legal.example/mcp?token=PLANTED_SECRET","headers":{"Authorization":"PLANTED_SECRET"}}}}

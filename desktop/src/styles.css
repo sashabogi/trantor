@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+/* ── Trantor design system v2 — the "Buzz calibration" ─────────────────────────────────────────
+   The reference (Example User, 2026-07-29): Buzz's Agents screen. What it does that v1 didn't:
+     • a floating inset content panel with real margins — not edge-to-edge density
+     • a big friendly page title + one muted subtitle on EVERY screen
+     • generous card grids, soft corners, dashed add-slots
+     • a calm NEUTRAL dark palette — color appears in CONTENT and status, never in chrome
+     • quiet typography — no mono dumps in chrome, no glow, no 11px data soup
+   The old --color-tr-* names keep working (every view references them); their VALUES moved to
+   the neutral system. Status hues are unchanged — they match the cmux sidebar and crew-runner. */
+@theme {
+  /* #14208: the 2.0 type scale. The 2.0 shell may use only these sizes (text-v2-micro … text-v2-display)
+     and the radii rounded-sm, -md, -lg, -xl and -full (4, 6, 8, 12 px); the lint gate refuses anything else. */
+  --text-v2-micro: 10px;
+  --text-v2-small: 11px;
+  --text-v2-body: 12px;
+  --text-v2-base: 13px;
+  --text-v2-title: 15px;
+  --text-v2-heading: 20px;
+  --text-v2-display: 26px;
+  --color-tr-bg:      #131316;   /* window backdrop the panel floats on */
+  --color-tr-panel:   #1e1e22;   /* cards / raised surfaces */
+  --color-tr-edge:    #2a2a30;   /* hairline borders */
+  --color-tr-text:    #ececf0;
+  --color-tr-muted:   #9a9aa3;
+  --color-tr-ok:      #14b8a6;   /* done / online   */
+  --color-tr-doing:   #4a90d9;   /* building        */
+  --color-tr-fail:    #ef6a6a;   /* error / blocked */
+  --color-tr-warn:    #d9a441;
+
+  --color-tr-main:    #19191d;   /* the floating main panel */
+
+  /* git decoration tokens (#5811) — the +N/−N chips on tree and SCM rows read THESE, never raw
+     hex, so one place retunes every row at once (Orca's diff-line-counts.tsx pattern). Values
+     are the status hues: additions = tr-ok, deletions = tr-fail. */
+  --git-decoration-added:   var(--color-tr-ok);
+  --git-decoration-deleted: var(--color-tr-fail);
+
+  --font-ui:   "Avenir Next", "Avenir", "Helvetica Neue", ui-sans-serif, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "Menlo", monospace;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: var(--color-tr-text);
+  background: var(--color-tr-bg);
+  letter-spacing: 0.005em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers the eye has to compare stay mono — INSIDE content only, never in chrome. */
+code, .tr-mono { font-family: var(--font-mono); font-size: 0.92em; letter-spacing: 0; }
+
+::selection { background: rgba(20, 184, 166, 0.25); }
+
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(154, 154, 163, 0.18); border-radius: 4px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(154, 154, 163, 0.32); }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* ── page scaffolding ── */
+
+
+/* Every screen opens the same way: a title a human would say out loud, then one quiet line. */
+.tr-page-title { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+.tr-page-sub   { margin-top: 2px; font-size: 14px; color: var(--color-tr-muted); }
+.tr-sec-title  { font-size: 16px; font-weight: 600; }
+.tr-sec-sub    { margin-top: 1px; font-size: 13px; color: var(--color-tr-muted); }
+
+/* ── surfaces ── */
+
+.tr-card {
+  background: var(--color-tr-panel);
+  border: 1px solid var(--color-tr-edge);
+  border-radius: 14px;
+  transition: border-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+/* the inviting empty slot — Buzz's dashed "+" cell */
+.tr-card-ghost {
+  border: 1px dashed #34343c;
+  border-radius: 14px;
+  color: var(--color-tr-muted);
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+.tr-card-ghost:hover { border-color: var(--color-tr-muted); color: var(--color-tr-text); }
+
+.tr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--color-tr-muted);
+}
+
+/* status dot — small, honest, no glow */
+.tr-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; }
+
+/* segmented control (project lenses) */
+.tr-seg { display: inline-flex; gap: 2px; background: rgba(255, 255, 255, 0.04); border-radius: 9px; padding: 3px; }
+.tr-seg > button {
+  border-radius: 7px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-tr-muted);
+}
+.tr-seg > button[data-on="true"] { background: var(--color-tr-panel); color: var(--color-tr-text); box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.tr-seg > button:not([data-on="true"]):hover { color: var(--color-tr-text); }
+
+/* inputs share one quiet voice */
+input, select, textarea, button { font-family: inherit; }
+.tr-input {
+  border: 1px solid var(--color-tr-edge);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--color-tr-text);
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+.tr-input::placeholder { color: var(--color-tr-muted); }
+.tr-input:focus { border-color: #44444e; }
+select.tr-input { padding: 5px 8px; color: var(--color-tr-muted); }
+
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
+  outline: 1px solid rgba(154, 154, 163, 0.5);
+  outline-offset: 1px;
+}
+button { transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
+
+/* one gentle arrival, no theatrics */
+@keyframes tr-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.tr-pane { animation: tr-rise 0.22s ease-out both; }
+
+/* drawer */
+@keyframes tr-slide-in { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+.tr-drawer { animation: tr-slide-in 0.2s ease-out both; }
+.tr-backdrop { background: rgba(10, 10, 12, 0.5); backdrop-filter: blur(2px); }
+
+/* legacy classes still referenced by views — quiet equivalents */
+.tr-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-tr-muted);
+}

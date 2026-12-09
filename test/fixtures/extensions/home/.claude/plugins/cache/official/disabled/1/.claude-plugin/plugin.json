@@ -1,0 +1,1 @@
+{"name": "disabled", "description": "Disabled plugin fixture", "mcpServers": {"disabled-manifest": {"command": "disabled-mcp", "env": {"KEY": "PLANTED_SECRET"}}}}

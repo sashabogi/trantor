@@ -1,0 +1,18 @@
+[Unit]
+Description=Trantor headless phone relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__CWD__
+Environment=HOME=__HOME__
+Environment=AGENT_BUS_DIR=__BUS__
+ExecStart=/bin/bash __LAUNCHER__
+Restart=always
+RestartSec=30
+StandardOutput=append:__LOG__
+StandardError=append:__LOG__
+
+[Install]
+WantedBy=__TARGET__

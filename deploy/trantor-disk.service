@@ -1,0 +1,10 @@
+[Unit]
+Description=Trantor safe disk janitor
+
+[Service]
+Type=oneshot
+ExecStart=@NODE@ @SCRIPT@ --daily
+WorkingDirectory=@WORKDIR@
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true

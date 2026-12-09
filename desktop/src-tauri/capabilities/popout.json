@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popout",
+  "description": "The browser's pop-out windows (#14561): the toolbar webview sets the window title and opens links",
+  "windows": [
+    "browser-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
+  ]
+}

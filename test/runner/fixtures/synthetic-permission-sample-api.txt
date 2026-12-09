@@ -1,0 +1,11 @@
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+Reviewed the sample module and ran its focused checks.
+! permission requested: external_directory (/tmp/sample-api/*); auto-rejecting
+Error: The user rejected permission to use this specific tool call.

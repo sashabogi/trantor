@@ -1,0 +1,46 @@
+# Failing tests block integration: the whole suite runs on every push and PR.
+# The failure suite sat red on main for three days (#6446) because nothing ran it on push.
+name: ci
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # Before anything is installed: a private detail in a tracked file fails the run in seconds.
+      - name: Leak guard (no private details in tracked files)
+        run: node bin/leak-guard.mjs --all
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Shared suite setup and gate
+        uses: ./.github/actions/suite-setup
+
+      # tsc + vite build: typecheck gate AND the dist/ that tauri's generate_context!
+      # embeds at compile time — cargo test cannot build without it.
+      - name: Desktop typecheck + build
+        run: pnpm -C desktop run build
+
+      - name: Desktop release build gate
+        run: node bin/desktop-build-gate.mjs
+
+      - name: Cargo test (desktop/src-tauri)
+        run: node bin/heavy-gate.mjs -- cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml

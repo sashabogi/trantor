@@ -1,0 +1,9 @@
+{
+  "consumed": true,
+  "trigger": "manual-baton",
+  "states": [
+    {
+      "state": "written"
+    }
+  ]
+}

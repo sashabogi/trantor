@@ -1,0 +1,15 @@
+# The quoted name, literal string, inline table and multiline array require a real TOML parser.
+[mcp_servers."quoted.server"]
+command = 'codex-mcp'
+args = [
+  "serve",
+  "--api_key", "PLANTED_SECRET",
+]
+env = { API_KEY = "PLANTED_SECRET" }
+
+[mcp_servers.remote]
+url = "https://codex.example/mcp?token=PLANTED_SECRET"
+enabled = false
+
+[mcp_servers.remote.headers]
+Authorization = "PLANTED_SECRET"

@@ -1,0 +1,70 @@
+//! Add the optional WebKit failure callbacks missing from pinned wry 0.55.1.
+//! Existing delegate methods (policy, downloads, commit and finish) are never replaced.
+use super::backend_macos::Route;
+use super::types::{lock, BackendEvent, NavigationFailure};
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2_foundation::{NSError, NSString};
+use objc2_web_kit::WKWebView;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+struct Watching {
+    route: Route,
+    navigation: usize,
+}
+static WATCHING: OnceLock<Mutex<HashMap<usize, Watching>>> = OnceLock::new();
+fn watching() -> &'static Mutex<HashMap<usize, Watching>> { WATCHING.get_or_init(Default::default) }
+
+// SAFETY: these signatures and encodings match WKNavigationDelegate's optional methods.
+// WebKit invokes them on the main thread with live Objective-C objects; navigation may be nil.
+unsafe extern "C-unwind" fn started(_: &AnyObject, _: Sel, web: &WKWebView, navigation: *mut AnyObject) {
+    let route = {
+        let mut entries = lock(watching());
+        let Some(entry) = entries.get_mut(&(web as *const WKWebView as usize)) else { return };
+        entry.navigation = navigation as usize;
+        entry.route.clone()
+    };
+    // At provisional start WKWebView.URL may still name the previous page.
+    route.send(BackendEvent::LoadStarted(String::new()));
+}
+
+unsafe extern "C-unwind" fn failed(_: &AnyObject, _: Sel, web: &WKWebView, navigation: *mut AnyObject, error: &NSError) {
+    if error.domain().to_string() == "NSURLErrorDomain" && error.code() == -999 { return; }
+    let route = {
+        let entries = lock(watching());
+        let Some(entry) = entries.get(&(web as *const WKWebView as usize)) else { return };
+        if entry.navigation != 0 && entry.navigation != navigation as usize { return; }
+        entry.route.clone()
+    };
+    let info = error.userInfo();
+    let url = info.objectForKey(&NSString::from_str("NSErrorFailingURLStringKey"))
+        .and_then(|value| value.downcast_ref::<NSString>().map(ToString::to_string));
+    // The failing URL is carried by NSError, not the last successful WKWebView.URL.
+    let url = url.unwrap_or_default();
+    route.send(BackendEvent::LoadFailed(NavigationFailure { url, reason: error.localizedDescription().to_string() }));
+}
+
+pub(super) fn install(web: &WKWebView, route: Route) {
+    // SAFETY: with_webview runs on the main thread. Adding optional methods preserves wry's
+    // existing delegate and its retained lifetime. class_addMethod never overwrites a method.
+    unsafe {
+        let Some(delegate) = web.navigationDelegate() else { return };
+        let object: &AnyObject = (*delegate).as_ref();
+        let class = object.class() as *const AnyClass as *mut AnyClass;
+        let start: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, *mut AnyObject) = started;
+        let failure: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, *mut AnyObject, &NSError) = failed;
+        let start_imp: Imp = std::mem::transmute(start);
+        let failure_imp: Imp = std::mem::transmute(failure);
+        objc2::ffi::class_addMethod(class, objc2::sel!(webView:didStartProvisionalNavigation:), start_imp, c"v@:@@".as_ptr());
+        objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailProvisionalNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
+        objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
+        lock(watching()).insert(web as *const WKWebView as usize, Watching { route, navigation: 0 });
+        // WebKit caches optional delegate capabilities when the delegate is assigned.
+        web.setNavigationDelegate(None);
+        web.setNavigationDelegate(Some(&delegate));
+    }
+}
+
+pub(super) fn remove(web: &WKWebView) {
+    lock(watching()).remove(&(web as *const WKWebView as usize));
+}

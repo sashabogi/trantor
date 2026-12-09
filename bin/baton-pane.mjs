@@ -1,0 +1,201 @@
+#!/usr/bin/env node
+// The --baton pane leg (#5643). When the dying session lives in a hosted pane, the Terminal
+// spawn is exactly wrong (the fresh window lands on the surface the operator is leaving), so
+// spawnFresh refuses — and until now the chain dead-ended at "open a new session manually".
+// A session cannot replace itself (SYSTEM-CONTRACT §5): this helper is the outside hand, run
+// DETACHED from the dying session so it survives it. The chain mirrors the app's proven
+// handoff_now (lib.rs): idle-gate → graceful end → reopen → kickoff prompt over the socket.
+//
+//   node bin/baton-pane.mjs --project <dir> --handoff <file> [--pane <id>]
+//
+// Env seams (the drill's off switches, same doctrine as TRANTOR_NO_HANDOFF_SPAWN):
+//   TRANTOR_BATON_IDLE_DEADLINE_S  give up waiting for idle after this many seconds (default 600)
+//   TRANTOR_BATON_AGENT_DROP_MS    give herdr this long to retire the ended agent (default 10000)
+//   TRANTOR_BATON_REOPEN           command to reopen the pane, instead of `trantor open`
+//                                  (the drill points this at its own herdr world)
+// Detached means nobody reads stdout: everything lands in <bus>/logs/baton-pane-<project>.log.
+import { readFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
+import { join, basename } from "node:path";
+import { homedir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createConnection } from "node:net";
+
+const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ""; };
+const projectDir = arg("--project") || process.cwd();
+const handoffFile = arg("--handoff");
+const projectName = basename(projectDir);
+const busDir = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
+
+const logDir = join(busDir, "logs");
+try { mkdirSync(logDir, { recursive: true }); } catch {}
+const logFile = join(logDir, `baton-pane-${projectName}.log`);
+const log = (s) => { try { appendFileSync(logFile, `${new Date().toISOString()} ${s}\n`); } catch {} };
+
+// Same text as the app's kickoff (lib.rs KICKOFF_PROMPT) — one boot prompt so the successor
+// recaps unprompted instead of sitting idle until a human types (the 15-minute silence, #5649).
+const KICKOFF_PROMPT = "You have just taken over via handoff. FIRST open every file it names as read-first — memory, PRD, TDD — before you answer or touch anything; the summary points at them, it does not replace them (#8162). THEN recap per your instructions.";
+
+// The pane, resolved exactly like the app does (orch_pane_from_rows): last orch row wins.
+export function orchPane(rows, project) {
+  let pane = null;
+  for (const l of String(rows).split("\n")) {
+    const f = l.split("\t");
+    if (f[0] === project && f[1] === "orch" && f[3] && f[3].trim()) pane = f[3].trim();
+  }
+  return pane;
+}
+
+function herdrJson(args) {
+  try { return JSON.parse(execFileSync("herdr", args, { encoding: "utf8", timeout: 15000 })); } catch { return null; }
+}
+
+/** One request over herdr's socket — byte-identical to the app's transport (herdr.rs). */
+function socketRequest(req, timeoutMs = 30_000) {
+  const sockPath = join(homedir(), ".config", "herdr", "herdr.sock");
+  return new Promise((resolve, reject) => {
+    const s = createConnection(sockPath);
+    const t = setTimeout(() => { s.destroy(); reject(new Error("socket timeout")); }, timeoutMs);
+    let buf = "";
+    s.on("connect", () => s.write(JSON.stringify(req) + "\n"));
+    s.on("data", (d) => {
+      buf += d.toString("utf8");
+      const nl = buf.indexOf("\n");
+      if (nl >= 0) { clearTimeout(t); s.destroy(); resolve(buf.slice(0, nl)); }
+    });
+    s.on("error", (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const agentStatus = (pane) => herdrJson(["agent", "get", pane])?.result?.agent?.agent_status || null;
+const hasAgent = (pane) => Boolean(herdrJson(["agent", "get", pane])?.result?.agent);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// The shells a pane idles in once its agent is gone. Their pid is never the process to end.
+const SHELL_NAMES = new Set(["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "login"]);
+function isShellProcess(p) {
+  const raw = String(p?.name || p?.argv0 || "").trim();
+  const name = basename(raw.replace(/^-/, ""));   // login shells spell themselves "-zsh"
+  return SHELL_NAMES.has(name);
+}
+
+/** The pid the graceful end targets, from herdr's `pane process-info` result.process_info —
+ *  parity with lib.rs foreground_pid_from_process_info. #6668: the 09-07 12:35 chain would have
+ *  TERMed 80368, the pane's bare zsh, because foreground_process_group_id was taken as-is. The
+ *  shell (process_info.shell_pid, or any entry named like one) is never a candidate: with only
+ *  the shell in the foreground there is nothing to end, and the answer is null. */
+export function foregroundPid(info) {
+  if (!info) return null;
+  const procs = Array.isArray(info.foreground_processes) ? info.foreground_processes : [];
+  const shellPid = Number(info.shell_pid) || 0;
+  const byPid = (pid) => procs.find(p => Number(p?.pid) === pid);
+  const usable = (pid) => pid > 0 && pid !== shellPid && !isShellProcess(byPid(pid));
+  const group = Number(info.foreground_process_group_id) || 0;
+  if (usable(group)) return group;
+  const claude = procs.find(p => /claude/i.test([p?.name, p?.argv0, p?.cmdline].map(s => String(s || "")).join(" ")) && !isShellProcess(p));
+  if (claude && Number(claude.pid) > 0 && Number(claude.pid) !== shellPid) return Number(claude.pid);
+  for (let i = procs.length - 1; i >= 0; i--) {
+    const pid = Number(procs[i]?.pid) || 0;
+    if (usable(pid)) return pid;
+  }
+  return null;
+}
+
+export function agentDropStep(present, elapsedMs, deadlineMs) {
+  if (!present) return "dropped";
+  return elapsedMs >= deadlineMs ? "deadline" : "wait";
+}
+
+function summary(value, limit = 240) {
+  const oneLine = String(value || "").trim().replace(/\s+/g, " ");
+  if (!oneLine) return "<empty>";
+  return oneLine.length > limit ? `${oneLine.slice(0, limit - 1)}…` : oneLine;
+}
+
+/** #13913: herdr's own answer is the delivery receipt — text plus Enter are sent before herdr
+ *  reports anything, so this only names what became of the kickoff. `timeout` is the busy
+ *  successor (words are in, not picked up yet), never a failure to resend. */
+export function kickoffVerdict(raw) {
+  let response;
+  try { response = JSON.parse(String(raw)); } catch { return "unreadable_response"; }
+  if (response?.result?.type === "agent_prompted") return "agent_prompted";
+  if (response?.error) {
+    const code = String(response.error.code || "herdr error");
+    return code === "timeout" ? "sent, not yet picked up" : `${code} (${summary(response.error.message)})`;
+  }
+  return "unexpected_response";
+}
+
+async function main() {
+  if (!handoffFile || !existsSync(handoffFile)) { log(`no handoff file (${handoffFile}) — abort`); process.exit(1); }
+  const pane = arg("--pane") || orchPane((() => { try { return readFileSync(join(busDir, "crew-windows.txt"), "utf8"); } catch { return ""; } })(), projectName);
+  if (!pane) { log(`no orch pane row for ${projectName} — abort (the window path should have run instead)`); process.exit(1); }
+  log(`armed: pane=${pane} handoff=${basename(handoffFile)}`);
+
+  // 1. Idle gate. The dying session invoked us MID-TURN (the skill's Bash call); ending it now
+  //    would kill in-flight work — the exact failure #5645 exists to prevent. Wait for the turn
+  //    boundary, with a deadline so a hung session doesn't pin this process forever.
+  const deadline = Date.now() + (Number(process.env.TRANTOR_BATON_IDLE_DEADLINE_S) || 600) * 1000;
+  let st;
+  while ((st = agentStatus(pane)) === "working") {
+    if (Date.now() > deadline) { log(`idle deadline passed (still ${st}) — giving up, handoff waits on disk`); process.exit(1); }
+    await sleep(3000);
+  }
+  log(`idle gate passed (status=${st ?? "no agent"})`);
+
+  // 2. Graceful end, mirroring end_process_gracefully: TERM, short wait, KILL.
+  const info = herdrJson(["pane", "process-info", "--pane", pane])?.result?.process_info;
+  const pid = foregroundPid(info) || 0;
+  if (pid > 0 && alive(pid)) {
+    try { process.kill(pid, "SIGTERM"); } catch {}
+    const killAt = Date.now() + 10_000;
+    while (alive(pid) && Date.now() < killAt) await sleep(200);
+    if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    log(`ended pid ${pid}`);
+  } else {
+    log("no foreground process to end (already gone, or only the pane's shell is in the foreground)");
+  }
+
+  const dropStarted = Date.now();
+  const dropDeadline = Number(process.env.TRANTOR_BATON_AGENT_DROP_MS) || 10_000;
+  let dropOutcome;
+  while ((dropOutcome = agentDropStep(hasAgent(pane), Date.now() - dropStarted, dropDeadline)) === "wait") {
+    await sleep(200);
+  }
+  log(`agent drop ${dropOutcome} after ${Date.now() - dropStarted}ms`);
+
+  // 3. Reopen. `trantor open` rebinds orch-sessions.txt and restarts the pane's session — the
+  //    bookkeeping the classic seam regression comes from skipping. The drill overrides this to
+  //    stay inside its own herdr world.
+  const reopen = process.env.TRANTOR_BATON_REOPEN || "trantor open";
+  log(`reopen starting via: ${reopen}`);
+  const reopened = spawnSync(reopen, { cwd: projectDir, encoding: "utf8", timeout: 120_000, stdio: "pipe", shell: true });
+  log(`reopen result: status=${reopened.status ?? "none"} stdout=${summary(reopened.stdout)} stderr=${summary(reopened.stderr)}`);
+  if (reopened.error || reopened.status !== 0) {
+    log(`reopen FAILED (${summary(reopened.error?.message || reopened.signal || `exit ${reopened.status}`)}) — handoff waits on disk`);
+    process.exit(1);
+  }
+
+  // 4. Kickoff — retry while the successor boots; a NotReady prompt would land on nobody.
+  for (let i = 0; i < 20; i++) {
+    if (agentStatus(pane) === "idle") break;
+    await sleep(3000);
+  }
+  try {
+    // #13913: the same bounded pickup wait the app uses — herdr sends the text and Enter, then
+    // holds the answer until the successor shows working/blocked activity (10s budget, well
+    // inside this socket's own 30s read timeout).
+    const raw = await socketRequest({
+      id: "trantor:agent.prompt", method: "agent.prompt",
+      params: { target: pane, text: KICKOFF_PROMPT, wait: { until: ["working", "blocked"], timeout_ms: 10_000 } },
+    });
+    log(`kickoff result: ${kickoffVerdict(raw)}`);
+  } catch (e) {
+    log(`kickoff FAILED (${String(e?.message).slice(0, 120)}) — successor may sit idle until spoken to`);
+  }
+}
+
+// Import-safe (the drill imports orchPane): only run as a script.
+if (process.argv[1] && basename(process.argv[1]) === "baton-pane.mjs") {
+  main().catch(e => { log(`crash: ${String(e?.stack || e).slice(0, 400)}`); process.exit(1); });
+}

@@ -1,0 +1,555 @@
+/* Trantor 2.0 Ultraviolet tokens, from the approved ColourIdentity and WorkspaceAlive boards (#14896). */
+/* The CSP blocks remote stylesheets, so Inter and JetBrains Mono apply when installed locally (#v2-F). */
+:root {
+  --v2-surface-backdrop: #0B0C11;
+  --v2-surface-panel: #14151C;
+  --v2-surface-card: #191A22;
+  --v2-surface-raised: #1F2030;
+  --v2-surface-overlay: #2A2C37;
+  --v2-bg: var(--v2-surface-backdrop);
+  --v2-chrome: var(--v2-surface-backdrop);
+  --v2-panel: var(--v2-surface-panel);
+  --v2-panel-2: var(--v2-surface-card);
+  --v2-raised: var(--v2-surface-raised);
+  --v2-hover: var(--v2-surface-overlay);
+  --v2-row-hover: rgba(230, 231, 237, 0.06);
+  --v2-edge: #22252B;
+  --v2-edge-2: #2A2E36;
+  --v2-track: #3A3F47;
+  --v2-control-edge: #757D8A;
+  --v2-knob: #FFFFFF;
+  --v2-text: #E6E7ED;
+  --v2-text-2: #C9CAD1;
+  --v2-muted: #A9AAB3;
+  --v2-accent-solid: #5C58E8;
+  --v2-accent-solid-hover: #6560EA;
+  --v2-accent-solid-pressed: #554FD8;
+  --v2-on-accent: #FFFFFF;
+  --v2-accent-text: #9BA1FF;
+  --v2-accent: var(--v2-accent-text);
+  --v2-accent-hi: #B8BCFF;
+  --v2-accent-soft: rgba(155, 161, 255, 0.16);
+  --v2-focus: var(--v2-accent-text);
+  --v2-working: #3FD0E0;
+  --v2-working-soft: rgba(63, 208, 224, 0.12);
+  --v2-ok: #7CC49A;
+  --v2-ok-soft: rgba(124, 196, 154, 0.12);
+  --v2-ok-ink: #0B1A10;
+  --v2-warn: #F2B544;
+  --v2-warn-soft: rgba(242, 181, 68, 0.10);
+  --v2-warn-edge: #3A3220;
+  --v2-warn-ink: #1A1406;
+  --v2-bad: #E58A8A;
+  --v2-bad-soft: rgba(229, 138, 138, 0.12);
+  --v2-bad-ink: #220B0B;
+  --v2-info: #C4C8CE;
+  --v2-ink: #0E0F12;
+  --v2-faint: #90929A;
+  --v2-card: var(--v2-surface-card);
+  --v2-card-selected: #26264A;
+  --v2-side: var(--v2-surface-backdrop);
+  --v2-sunken: #10111A;
+  --v2-terminal: #0F1015;
+  --v2-edge-soft: #1D2025;
+  --v2-warn-panel: #18160E;
+  --v2-medium: #E2B86B;
+  --v2-proposal: #CDB1FF;
+  --v2-ok-edge: #24402F;
+  --v2-bad-edge: #4A2A2A;
+  --v2-bad-hover: rgba(229, 138, 138, 0.2);
+  --v2-info-edge: #3E4A7A;
+  --v2-info-soft: #22263A;
+  --v2-accent-edge: var(--v2-accent-solid);
+  --v2-brand-claude: #D97757;
+  --v2-project-hue-0: #EF7D88;
+  --v2-project-hue-1: #EB8656;
+  --v2-project-hue-2: #D79628;
+  --v2-project-hue-3: #B2A92A;
+  --v2-project-hue-4: #7DB85A;
+  --v2-project-hue-5: #2DC08E;
+  --v2-project-hue-6: #00BFC0;
+  --v2-project-hue-7: #00B6E6;
+  --v2-project-hue-8: #65A7FA;
+  --v2-project-hue-9: #9C96F8;
+  --v2-project-hue-10: #C588E0;
+  --v2-project-hue-11: #E17EB9;
+  --v2-diff-add: rgba(124, 196, 154, 0.10);
+  --v2-diff-del: rgba(229, 138, 138, 0.10);
+  --v2-scrim: rgba(0, 0, 0, 0.45);
+  --v2-scrim-soft: rgba(0, 0, 0, 0.40);
+  --v2-shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --v2-shadow-menu-up: 0 -12px 32px rgba(0, 0, 0, 0.5);
+  --v2-shadow-dialog: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --v2-shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.55);
+  /* Soft ambient light; the composer pools its edge light at each side's centre. */
+  --v2-focus-ring: 0 0 28px rgba(155,161,255,.12);
+  --v2-focus-ring-sm: 0 0 10px rgba(155,161,255,.14);
+  --v2-focus-edge-sm: rgba(155,161,255,.60);
+  --v2-focus-edge-horizontal: linear-gradient(90deg, transparent 8%, rgba(155,161,255,.75) 50%, transparent 92%);
+  --v2-focus-edge-vertical: linear-gradient(180deg, transparent 12%, rgba(155,161,255,.55) 50%, transparent 88%);
+  --v2-focus-glow-horizontal: linear-gradient(90deg, transparent 8%, rgba(155,161,255,.35) 50%, transparent 92%);
+  --v2-focus-glow-vertical: linear-gradient(180deg, transparent 12%, rgba(155,161,255,.25) 50%, transparent 88%);
+  --v2-active-edge: var(--v2-accent-solid);
+  --v2-hairline-fade: linear-gradient(90deg, var(--v2-edge-2), transparent);
+  --v2-link: var(--v2-accent-text);
+  --v2-motion-instant: 100ms;
+  --v2-motion-fast: 150ms;
+  --v2-motion-base: 220ms;
+  --v2-motion-slow: 350ms;
+  --v2-motion-working: 1800ms linear;
+  --v2-dur-1: var(--v2-motion-instant);
+  --v2-dur-2: var(--v2-motion-fast);
+  --v2-dur-3: var(--v2-motion-base);
+  --v2-ease: cubic-bezier(.2,0,0,1);
+  --v2-ease-enter: cubic-bezier(.05,.7,.1,1);
+  --v2-ease-exit: cubic-bezier(.3,0,.8,.15);
+  --v2-composer-edge-top: rgba(230,231,237,.14);
+  --v2-composer-edge-bottom: rgba(230,231,237,.06);
+  --v2-composer-shadow: inset 0 1px rgba(255,255,255,.04), 0 10px 28px -16px rgba(0,0,0,.55);
+  --v2-font: Inter, system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --v2-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+}
+
+.v2-root {
+  height: 100%;
+  background: var(--v2-bg);
+  color: var(--v2-text);
+  font-family: var(--v2-font);
+  font-size: 13px;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.v2-root button { font-family: inherit; cursor: pointer; }
+.v2-root button:disabled { cursor: not-allowed; }
+.v2-root :focus-visible { outline: 1px solid var(--v2-accent); outline-offset: 1px; }
+.v2-root ::selection { background: rgba(155, 161, 255, 0.28); }
+.v2-mono { font-family: var(--v2-mono); }
+.v2-hover:hover:not(:disabled) { background: var(--v2-raised); color: var(--v2-text); }
+
+/* #14512: the PanelToggle primitive. Shaded means
+   open; hover previews the click by fading the fill — open to .35, closed in at .45 — over
+   160ms. The focus variant swaps geometry on hover: the maximised fill fades out while the
+   page region fades in, and vice versa. */
+.v2-panel-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text);
+  cursor: pointer;
+}
+.v2-panel-toggle:hover:not(:disabled) { background: var(--v2-row-hover); }
+.v2-panel-toggle[data-open="false"] { color: var(--v2-muted); }
+.v2-panel-toggle[data-open="false"]:hover:not(:disabled) { color: var(--v2-text-2); }
+.v2-panel-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+.v2-panel-toggle .v2-pt-shade { fill: currentColor; opacity: 1; transition: opacity 160ms var(--v2-ease); }
+.v2-panel-toggle[data-open="false"] .v2-pt-shade { opacity: 0; }
+.v2-panel-toggle[data-open="true"]:hover:not(:disabled) .v2-pt-shade { opacity: 0.35; }
+.v2-panel-toggle[data-open="false"]:hover:not(:disabled) .v2-pt-shade { opacity: 0.45; }
+.v2-panel-toggle .v2-pt-divider { opacity: 0; transition: opacity 160ms var(--v2-ease); }
+.v2-panel-toggle[data-open="false"] .v2-pt-divider { opacity: 1; }
+.v2-panel-toggle[data-open="false"]:hover:not(:disabled) .v2-pt-divider { opacity: 0; }
+.v2-panel-toggle .v2-pt-focus-full { fill: currentColor; opacity: 0; transition: opacity 160ms var(--v2-ease); }
+.v2-panel-toggle[data-open="true"] .v2-pt-focus-full { opacity: 1; }
+.v2-panel-toggle[data-open="true"]:hover:not(:disabled) .v2-pt-focus-full { opacity: 0; }
+.v2-panel-toggle .v2-pt-focus-in { fill: none; stroke: currentColor; stroke-width: 1.1; opacity: 1; transition: opacity 160ms var(--v2-ease); }
+.v2-panel-toggle[data-open="true"] .v2-pt-focus-in { opacity: 0; }
+.v2-panel-toggle[data-open="false"]:hover:not(:disabled) .v2-pt-focus-in { opacity: 0; }
+.v2-panel-toggle[data-open="true"]:hover:not(:disabled) .v2-pt-focus-in { fill: currentColor; fill-opacity: 0.5; stroke: none; opacity: 1; }
+.v2-panel-toggle .v2-pt-focus-preview { fill: currentColor; opacity: 0; transition: opacity 160ms var(--v2-ease); }
+.v2-panel-toggle[data-open="false"]:hover:not(:disabled) .v2-pt-focus-preview { opacity: 0.3; }
+
+/* #13984 drill: classic lenses embedded in 2.0 drop their own title + lens row; the 2.0 ProjectFrame owns both. */
+[data-v2-embed] :is(.tr-pane, [data-testid="graph-lens"]) > header:first-child { display: none; }
+
+/* #13987 drill: no second terminal view inside the 2.0 chat. */
+[data-v2-chat] div:has(> button[title^="The orchestrator's live terminal"]) { display: none; }
+
+/* #14250: the timeline's ticks widen with the pointer and its hover card fades in; both stop under reduced motion. */
+.v2-tick { transition: width 200ms var(--v2-ease), opacity 200ms var(--v2-ease), background-color 200ms var(--v2-ease); }
+.v2-fade-in { animation: v2-fade-in 120ms ease; }
+@keyframes v2-fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .v2-tick, .v2-fade-in { transition: none; animation: none; } }
+/* #14619: a mode switch rearranges the Workspace; the regions settle over one short fade, never a pixel animation. */
+.v2-layout-settle { transition: opacity var(--v2-dur-2) var(--v2-ease); }
+.v2-layout-settle[data-settling] { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-layout-settle { transition: none; } .v2-layout-settle[data-settling] { opacity: 1; } }
+
+/* #13984 drill: the shell root takes focus on click so a shortcut reaches it; it draws no ring. */
+.v2-root:focus { outline: none; }
+
+/* #13984 drill: the classic Start a project sheet wears Ultraviolet inside the 2.0 shell. */
+.v2-genesis .tr-card { background: var(--v2-panel-2); border: 1px solid var(--v2-edge-2); color: var(--v2-text); }
+.v2-genesis .tr-input { background: var(--v2-panel); border: 1px solid var(--v2-edge-2); color: var(--v2-text); }
+.v2-genesis .tr-seg > button[data-on="true"] { background: var(--v2-accent-soft); color: var(--v2-text); }
+
+/* Change markers beside editor lines: added, changed, removed against HEAD, in the git status colours. */
+.v2-cm-added, .v2-cm-changed { width: 3px !important; margin-left: 3px; }
+.v2-cm-added { background: var(--v2-ok); }
+.v2-cm-changed { background: var(--v2-warn); }
+.v2-cm-removed, .v2-cm-removed-below { width: 8px !important; margin-left: 3px; background-repeat: no-repeat; background-size: 8px 2px; background-image: linear-gradient(var(--v2-bad), var(--v2-bad)); }
+.v2-cm-removed { background-position: top left; }
+.v2-cm-removed-below { background-position: bottom left; }
+/* #14300: a working agent's dot pulses and a commit that just arrived fades its highlight out; both stop under reduced motion. */
+/* #14997: no CSS loop runs in Standard (a running animation keeps WebKit rendering); loops run only in Lively and the
+   few that matter are posed by the one ticker in motionTicker.ts through data-frame. */
+[data-vitality="lively"] .v2-agent-pulse { animation: v2-agent-pulse 1400ms ease-in-out infinite; }
+@keyframes v2-agent-pulse { 50% { opacity: 0.35; } }
+.v2-commit-new { background: var(--v2-accent-soft); animation: v2-commit-new 2500ms ease-out 1 forwards; }
+@keyframes v2-commit-new { to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .v2-agent-pulse, .v2-commit-new { animation: none; } }
+
+/* #14327: pane edges and field focus share the artboard's motion and glow. */
+[data-v2-pane] {
+  --v2-pane-edge: var(--v2-edge);
+  border: 1px solid var(--v2-edge);
+  transition: border-color var(--v2-dur-3) var(--v2-ease);
+}
+/* #14997: a border colour cannot run on the compositor, so the breathe moves in six steps each way
+   (five repaints a second, not sixty) between the same two colours over the same 2.4s. */
+:root [data-v2-pane][data-working]:not([data-active]) { border-color: var(--v2-accent-edge); }
+[data-vitality="lively"] [data-v2-pane][data-working] { animation: v2-breathe 2.4s steps(6, end) infinite; }
+[data-v2-pane][data-active] { --v2-pane-edge: var(--v2-active-edge); border-color: var(--v2-active-edge); }
+.v2-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea):not(.v2-composer-field):not(.xterm-helper-textarea):not(.inputarea) {
+  transition: box-shadow var(--v2-dur-2) var(--v2-ease), border-color var(--v2-dur-2) var(--v2-ease);
+}
+.v2-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea):not(.v2-composer-field):not(.xterm-helper-textarea):not(.inputarea):focus {
+  outline: none;
+  border: 1px solid var(--v2-focus-edge-sm);
+  box-shadow: var(--v2-focus-ring-sm);
+}
+.v2-composer {
+  position: relative;
+  border: 1px solid transparent;
+  background: linear-gradient(var(--v2-panel-2), var(--v2-panel-2)) padding-box,
+    linear-gradient(180deg, var(--v2-composer-edge-top), var(--v2-composer-edge-bottom)) border-box;
+  box-shadow: var(--v2-composer-shadow);
+  transition: box-shadow var(--v2-dur-2) var(--v2-ease);
+}
+.v2-composer::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background-color: var(--v2-edge-2);
+  background-image: var(--v2-focus-edge-horizontal), var(--v2-focus-edge-horizontal), var(--v2-focus-edge-vertical), var(--v2-focus-edge-vertical);
+  background-position: top, bottom, left, right;
+  background-size: 100% 1px, 100% 1px, 1px 100%, 1px 100%;
+  background-repeat: no-repeat;
+  mask: linear-gradient(var(--v2-knob) 0 0) content-box, linear-gradient(var(--v2-knob) 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--v2-dur-2) var(--v2-ease);
+}
+.v2-composer::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3px;
+  border-radius: inherit;
+  background-image: var(--v2-focus-glow-horizontal), var(--v2-focus-glow-horizontal), var(--v2-focus-glow-vertical), var(--v2-focus-glow-vertical);
+  background-position: top, bottom, left, right;
+  /* 6px strips behind the 1px edge: thick enough that light survives the blur and pools at the
+     middle of each side; the visible border stays 1px. */
+  background-size: 100% 6px, 100% 6px, 6px 100%, 6px 100%;
+  background-repeat: no-repeat;
+  filter: blur(12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--v2-dur-2) var(--v2-ease);
+}
+.v2-composer:focus-within { box-shadow: var(--v2-focus-ring); }
+.v2-composer:focus-within::before, .v2-composer:focus-within::after { opacity: 1; }
+.v2-composer .v2-composer-field {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  line-height: 1.65;
+}
+.v2-composer-gutter { container-type: inline-size; }
+.v2-composer-float { margin: 8px 16px 12px; }
+@container (max-width: 420px) { .v2-composer-float { margin-inline: 12px; } }
+.v2-composer-sweep { position: absolute; inset: -1px 0 auto; height: 1px; overflow: hidden; pointer-events: none; }
+.v2-sweep {
+  position: absolute;
+  left: 30%;
+  width: 30%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--v2-accent), transparent);
+  will-change: transform, opacity;
+}
+[data-vitality="lively"] .v2-sweep { animation: v2-sweep 1.6s linear infinite; }
+/* #14997: Standard poses the sweep from the ticker's data-frame, 8 frames of 250ms. */
+.v2-sweep[data-frame="0"] { transform: translateX(-200%); opacity: 0; }
+.v2-sweep[data-frame="1"] { transform: translateX(-145.83%); opacity: 0.83; }
+.v2-sweep[data-frame="2"] { transform: translateX(-91.67%); opacity: 1; }
+.v2-sweep[data-frame="3"] { transform: translateX(-37.5%); opacity: 1; }
+.v2-sweep[data-frame="4"] { transform: translateX(16.67%); opacity: 1; }
+.v2-sweep[data-frame="5"] { transform: translateX(70.83%); opacity: 1; }
+.v2-sweep[data-frame="6"] { transform: translateX(125%); opacity: 1; }
+.v2-sweep[data-frame="7"] { transform: translateX(179.17%); opacity: 0.83; }
+
+[data-vitality="lively"] .v2-pulse { animation: v2-pulse 1.2s var(--v2-ease) infinite; }
+.v2-breathe { border-color: var(--v2-accent-edge); }
+[data-vitality="lively"] .v2-breathe { animation: v2-breathe 2.4s steps(6, end) infinite; }
+.v2-pop { animation: v2-pop var(--v2-dur-1) var(--v2-ease); }
+/* #14351: the seat hover card fades in and rises 2px. */
+.v2-hovercard { animation: v2-hovercard var(--v2-dur-1) var(--v2-ease); }
+@keyframes v2-hovercard { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes v2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes v2-breathe { 0%, 100% { border-color: var(--v2-pane-edge, var(--v2-edge)); } 50% { border-color: var(--v2-accent-edge); } }
+/* #14997: the same travel as left -30% to 100%, as a transform, held in 12 steps (7.5 updates a second) that Lively smooths. */
+@keyframes v2-sweep { 0% { transform: translateX(-200%); opacity: 0; } 8.33% { transform: translateX(-163.89%); opacity: 0.56; } 16.67% { transform: translateX(-127.78%); opacity: 1; } 25% { transform: translateX(-91.67%); opacity: 1; } 33.33% { transform: translateX(-55.56%); opacity: 1; } 41.67% { transform: translateX(-19.44%); opacity: 1; } 50% { transform: translateX(16.67%); opacity: 1; } 58.33% { transform: translateX(52.78%); opacity: 1; } 66.67% { transform: translateX(88.89%); opacity: 1; } 75% { transform: translateX(125%); opacity: 1; } 83.33% { transform: translateX(161.11%); opacity: 1; } 91.67% { transform: translateX(197.22%); opacity: 0.56; } 100% { transform: translateX(233.333%); opacity: 0; } }
+@keyframes v2-pop { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  :root { --v2-motion-instant: 0ms; --v2-motion-fast: 0ms; --v2-motion-base: 0ms; --v2-motion-slow: 0ms; --v2-motion-working: 0ms linear; }
+  .v2-root *, .v2-root *::before, .v2-root *::after,
+  [data-v2-pane], .v2-pulse, .v2-breathe, .v2-sweep, .v2-pop,
+  .v2-hovercard,
+  .v2-composer, .v2-composer::before, .v2-composer::after { animation: none !important; transition: none !important; }
+  [data-v2-pane][data-working]:not([data-active]), .v2-breathe { border-color: var(--v2-accent-edge); }
+  .v2-panel-toggle .v2-pt-shade, .v2-panel-toggle .v2-pt-divider,
+  .v2-panel-toggle .v2-pt-focus-full, .v2-panel-toggle .v2-pt-focus-in, .v2-panel-toggle .v2-pt-focus-preview { transition: none; }
+}
+
+/* #14365: seat astronauts. Transform and opacity only. */
+/* ---- the character: one definition, every instance ---- */
+.v2-sa-box{position:relative;display:inline-block;width:var(--s);height:var(--s);flex:none}
+.v2-sa{position:absolute;inset:0;display:block}
+.v2-sa .sa-sv{display:block;width:100%;height:100%;overflow:visible}
+.v2-sa .ln{fill:var(--surf);stroke:var(--v2-text);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.v2-sa .st{fill:none;stroke:var(--v2-text);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.v2-sa .thin{stroke-width:2}
+.v2-sa .dot{fill:var(--st)}
+.v2-sa .vb{fill:var(--surf)}
+.v2-sa .vf{fill:var(--v);transition:opacity 180ms var(--v2-ease)}
+.v2-sa .vs{fill:none;stroke:var(--v2-text);stroke-width:2.5}
+.v2-sa .mk{color:var(--v2-knob);fill:var(--v2-knob);transition:opacity 180ms var(--v2-ease)}
+.v2-sa .mono-t{font:700 12px var(--v2-font);letter-spacing:.02em}
+.v2-sa .glint{fill:none;stroke:var(--v2-knob);stroke-width:2;stroke-linecap:round;opacity:.55}
+.v2-sa .ball{fill:var(--st);stroke:var(--v2-text);stroke-width:2;transition:fill 180ms var(--v2-ease)}
+.v2-sa .key{fill:var(--v2-hover)}
+.v2-sa .ky{fill:var(--st);opacity:0}
+.v2-sa .code path{stroke:var(--v2-knob);stroke-width:2;stroke-linecap:round;opacity:.38}
+.v2-sa .rip{stroke:var(--st);stroke-width:2.5;opacity:0}
+.v2-sa .spark{fill:var(--v2-text);opacity:0}
+.v2-sa .zz{fill:var(--v2-muted);font:700 11px var(--v2-mono);opacity:0}
+.v2-sa .zz.z2{font-size:9px}
+.v2-sa .head{transform-origin:48px 64px}
+.v2-sa .fig{transform-origin:48px 96px}
+.v2-sa .hl{transform-origin:37px 84px}.v2-sa .hr{transform-origin:59px 84px}
+.v2-sa .tap{transform-origin:68px 76px}
+.v2-sa .wave{transform-origin:64px 70px}
+.v2-sa .thumb{transform-origin:67px 76px}
+.v2-sa .rip,.v2-sa .spark{transform-box:fill-box;transform-origin:50% 100%}
+.v2-sa .spark{transform-origin:50% 50%}
+
+/* compact geometry: thinner units, its own origins */
+.v2-sa.c .ln,.v2-sa.c .st{stroke-width:2}
+.v2-sa.c .vs{stroke-width:1.6}
+.v2-sa.c .ball{stroke-width:1.5}
+.v2-sa.c .glint{display:none}
+.v2-sa.c .head{transform-origin:16px 28px}
+.v2-sa.c .rip{stroke-width:2.2}
+.v2-sa.c .key{fill:var(--v2-track)}
+.v2-sa.c .mono-t{font-size:6px}
+.v2-sa.c .zz{font-size:7px}
+
+/* WORKING: uneven typing, a small nod, code scrolling on the visor. #14997: ONE stepped clock on the box
+   (Lively) or data-frame (Standard) sets every moving part's custom property on the same tick, so the SVG repaints 4 times a second at most. */
+.v2-sa.working .head{transform:rotate(var(--sa-nod))}
+.v2-sa.working .ky.k0{opacity:var(--sa-k0)}
+.v2-sa.working .ky.k1{opacity:var(--sa-k1)}
+.v2-sa.working .ky.k2{opacity:var(--sa-k2)}
+.v2-sa.working .ky.k3{opacity:var(--sa-k3)}
+.v2-sa.working .ky.k4{opacity:var(--sa-k4)}
+.v2-sa.working .ky.k5{opacity:var(--sa-k5)}
+.v2-sa.working .ky.k6{opacity:var(--sa-k6)}
+.v2-sa.working .hl{transform:translateY(var(--sa-lh))}
+.v2-sa.working .hr{transform:translateY(var(--sa-rh))}
+.v2-sa.working .code{transform:translateY(var(--sa-code))}
+/* #14842: the hands and keyboard can sit behind a tab's caption, so the head carries a cue that reads at
+   64px: the antenna ball beats and the code in the visor scrolls brighter. */
+.v2-sa.working .ball{opacity:var(--sa-ball)}
+.v2-sa.working .code path{opacity:.75}
+[data-vitality="lively"] .v2-sa-box[data-state="working"]{animation:v2-sa-clock 2400ms linear infinite}
+/* #14997: Standard poses the same parts from the ticker's data-frame (8 frames of 250ms), no animation running. */
+.v2-sa-box[data-frame="0"]{--sa-nod:0deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:0px;--sa-ball:1;--sa-k0:1;--sa-k1:0;--sa-k2:.45;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:.45}
+.v2-sa-box[data-frame="1"]{--sa-nod:2.34deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-3.75px;--sa-ball:0.7;--sa-k0:.45;--sa-k1:0;--sa-k2:0;--sa-k3:1;--sa-k4:0;--sa-k5:0;--sa-k6:0}
+.v2-sa-box[data-frame="2"]{--sa-nod:1.33deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-7.5px;--sa-ball:0.35;--sa-k0:0;--sa-k1:1;--sa-k2:0;--sa-k3:.45;--sa-k4:0;--sa-k5:0;--sa-k6:1}
+.v2-sa-box[data-frame="3"]{--sa-nod:1.73deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-11.25px;--sa-ball:0.15;--sa-k0:0;--sa-k1:.45;--sa-k2:0;--sa-k3:0;--sa-k4:1;--sa-k5:0;--sa-k6:.45}
+.v2-sa-box[data-frame="4"]{--sa-nod:3.23deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:-15px;--sa-ball:0.15;--sa-k0:0;--sa-k1:0;--sa-k2:1;--sa-k3:0;--sa-k4:.45;--sa-k5:0;--sa-k6:0}
+.v2-sa-box[data-frame="5"]{--sa-nod:1.04deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-18.75px;--sa-ball:0.35;--sa-k0:1;--sa-k1:0;--sa-k2:.45;--sa-k3:0;--sa-k4:0;--sa-k5:1;--sa-k6:0}
+.v2-sa-box[data-frame="6"]{--sa-nod:2.08deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-22.5px;--sa-ball:0.7;--sa-k0:.45;--sa-k1:0;--sa-k2:0;--sa-k3:0;--sa-k4:1;--sa-k5:.45;--sa-k6:0}
+.v2-sa-box[data-frame="7"]{--sa-nod:1.56deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-26.25px;--sa-ball:1;--sa-k0:0;--sa-k1:0;--sa-k2:1;--sa-k3:0;--sa-k4:.45;--sa-k5:0;--sa-k6:1}
+/* Poses other than working keep their own smooth clocks in Lively only; Standard holds them still (#14997). */
+/* WAITING: three taps on the glass, ripples, a pause, a curious tilt */
+[data-vitality="lively"] .v2-sa.waiting .tap{animation:v2-sa-tap 3.6s ease-out infinite}
+[data-vitality="lively"] .v2-sa.waiting .rip.r1{animation:v2-sa-rip 3.6s ease-out infinite}
+[data-vitality="lively"] .v2-sa.waiting .rip.r2{animation:v2-sa-rip 3.6s ease-out .08s infinite}
+[data-vitality="lively"] .v2-sa.waiting .head{animation:v2-sa-tilt 3.6s var(--v2-ease) infinite}
+[data-vitality="lively"] .v2-sa.c.waiting .head{animation:v2-sa-tiltc 2s var(--v2-ease) infinite}
+[data-vitality="lively"] .v2-sa.c.waiting .rip.r1{animation:v2-sa-ripc 2s ease-out infinite}
+[data-vitality="lively"] .v2-sa.c.waiting .rip.r2{animation:v2-sa-ripc 2s ease-out .12s infinite}
+/* NEEDS YOU: a raised hand waving, amber blink, a gentle bounce (1.6s) */
+[data-vitality="lively"] .v2-sa.needs .wave{animation:v2-sa-wave .8s ease-in-out infinite}
+[data-vitality="lively"] .v2-sa.needs .fig{animation:v2-sa-bounce 1.6s var(--v2-ease) infinite}
+[data-vitality="lively"] .v2-sa.needs .ball{animation:v2-sa-blink 1.6s steps(1) infinite}
+[data-vitality="lively"] .v2-sa.c.needs .head{animation:v2-sa-bouncec 1.6s var(--v2-ease) infinite}
+/* READY: thumbs up, one sparkle on arrival, then a slow bob */
+[data-vitality="lively"] .v2-sa.ready .fig{animation:v2-sa-bob 3.2s ease-in-out infinite}
+.v2-sa.ready .thumb{animation:v2-sa-pop 420ms var(--v2-ease) 1 both}
+.v2-sa.ready .spark{animation:v2-sa-spark 1.1s ease-out .25s 1 both}
+/* SLEEPING: tilted, dimmed, a slow float, z z drifting up */
+.v2-sa.sleeping .head{transform:rotate(-13deg)}
+.v2-sa.sleeping .vf{opacity:.35}
+.v2-sa.sleeping .mk{opacity:.5}
+.v2-sa.sleeping .glint{opacity:.18}
+[data-vitality="lively"] .v2-sa.sleeping .fig{animation:v2-sa-float 5s ease-in-out infinite}
+[data-vitality="lively"] .v2-sa.sleeping .zz.z1{animation:v2-sa-z 4s ease-out infinite}
+[data-vitality="lively"] .v2-sa.sleeping .zz.z2{animation:v2-sa-z 4s ease-out 2s infinite}
+.v2-sa.c.sleeping .head{transform:rotate(-12deg)}
+[data-vitality="lively"] .v2-sa.c.sleeping .head{animation:v2-sa-floatc 5s ease-in-out infinite}
+
+/* Lively-only pose keyframes (transform and opacity) */
+@keyframes v2-sa-tap{0%,30%,100%{transform:none}3%{transform:translate(-1px,-2.5px) scale(1.1)}7%{transform:none}11%{transform:translate(-1px,-2.5px) scale(1.1)}15%{transform:none}19%{transform:translate(-1px,-2.5px) scale(1.1)}23%{transform:none}}
+@keyframes v2-sa-rip{0%,2%{opacity:0;transform:scale(.6)}4%{opacity:1;transform:scale(.9)}9%{opacity:0;transform:scale(1.2)}10%{opacity:0;transform:scale(.6)}12%{opacity:1;transform:scale(.9)}17%{opacity:0;transform:scale(1.2)}18%{opacity:0;transform:scale(.6)}20%{opacity:1;transform:scale(.9)}25%,100%{opacity:0;transform:scale(1.2)}}
+@keyframes v2-sa-ripc{0%{opacity:0;transform:scale(.8)}8%{opacity:1;transform:scale(.95)}50%{opacity:1;transform:scale(1)}70%,100%{opacity:0;transform:scale(1.08)}}
+@keyframes v2-sa-tilt{0%,34%,100%{transform:rotate(0)}46%,76%{transform:rotate(-10deg)}88%{transform:rotate(0)}}
+@keyframes v2-sa-tiltc{0%,28%,100%{transform:rotate(0)}42%,72%{transform:rotate(-8deg)}88%{transform:rotate(0)}}
+@keyframes v2-sa-wave{0%,100%{transform:rotate(-9deg)}50%{transform:rotate(13deg)}}
+@keyframes v2-sa-bounce{0%,60%,100%{transform:translateY(0)}25%{transform:translateY(-3px)}}
+@keyframes v2-sa-bouncec{0%,60%,100%{transform:translateY(0)}25%{transform:translateY(-1.6px)}}
+@keyframes v2-sa-blink{0%{opacity:1}50%{opacity:.22}}
+@keyframes v2-sa-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.4px)}}
+@keyframes v2-sa-pop{0%{transform:scale(.55)}70%{transform:scale(1.08)}100%{transform:scale(1)}}
+@keyframes v2-sa-pop2{0%{transform:scale(.55)}70%{transform:scale(1.08)}100%{transform:scale(1)}}
+@keyframes v2-sa-spark{0%{opacity:0;transform:scale(.2) rotate(0)}35%{opacity:1;transform:scale(1.1) rotate(20deg)}100%{opacity:0;transform:scale(.6) rotate(45deg)}}
+@keyframes v2-sa-spark2{0%{opacity:0;transform:scale(.2) rotate(0)}35%{opacity:1;transform:scale(1.1) rotate(20deg)}100%{opacity:0;transform:scale(.6) rotate(45deg)}}
+@keyframes v2-sa-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+@keyframes v2-sa-floatc{0%,100%{transform:rotate(-12deg) translateY(0)}50%{transform:rotate(-12deg) translateY(-1px)}}
+@keyframes v2-sa-z{0%{opacity:0;transform:translate(0,0)}20%{opacity:.95}100%{opacity:0;transform:translate(6px,-12px)}}
+
+
+/* #14997: registered so the one clock steps real numbers; initial values are the still frame (Calm, reduced motion). */
+@property --sa-nod{syntax:"<angle>";inherits:true;initial-value:0deg}
+@property --sa-lh{syntax:"<length>";inherits:true;initial-value:0px}
+@property --sa-rh{syntax:"<length>";inherits:true;initial-value:0px}
+@property --sa-code{syntax:"<length>";inherits:true;initial-value:0px}
+@property --sa-ball{syntax:"<number>";inherits:true;initial-value:1}
+@property --sa-k0{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k1{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k2{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k3{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k4{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k5{syntax:"<number>";inherits:true;initial-value:0}
+@property --sa-k6{syntax:"<number>";inherits:true;initial-value:0}
+/* 16 frames of 150ms, every part on every tick */
+@keyframes v2-sa-clock{
+0%{--sa-nod:0deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:0px;--sa-ball:1;--sa-k0:1;--sa-k1:0;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:0.45}
+6.25%{--sa-nod:2.34deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-1.88px;--sa-ball:0.7;--sa-k0:0.45;--sa-k1:0;--sa-k2:0;--sa-k3:1;--sa-k4:0;--sa-k5:0;--sa-k6:0}
+12.5%{--sa-nod:1.33deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-3.75px;--sa-ball:0.35;--sa-k0:0;--sa-k1:1;--sa-k2:0;--sa-k3:0.45;--sa-k4:0;--sa-k5:0;--sa-k6:0}
+18.75%{--sa-nod:1.73deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-5.63px;--sa-ball:0.15;--sa-k0:0;--sa-k1:0.45;--sa-k2:0;--sa-k3:0;--sa-k4:1;--sa-k5:0;--sa-k6:0}
+25%{--sa-nod:3.23deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:-7.5px;--sa-ball:0.15;--sa-k0:0;--sa-k1:0;--sa-k2:1;--sa-k3:0;--sa-k4:0.45;--sa-k5:0;--sa-k6:0}
+31.25%{--sa-nod:1.04deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-9.38px;--sa-ball:0.35;--sa-k0:0;--sa-k1:0;--sa-k2:0.45;--sa-k3:0;--sa-k4:0;--sa-k5:1;--sa-k6:0}
+37.5%{--sa-nod:2.08deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-11.25px;--sa-ball:0.7;--sa-k0:1;--sa-k1:0;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0.45;--sa-k6:0}
+43.75%{--sa-nod:1.56deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-13.13px;--sa-ball:1;--sa-k0:0.45;--sa-k1:0;--sa-k2:0;--sa-k3:1;--sa-k4:0;--sa-k5:0;--sa-k6:0}
+50%{--sa-nod:0deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:-15px;--sa-ball:1;--sa-k0:0;--sa-k1:0;--sa-k2:0;--sa-k3:0.45;--sa-k4:0;--sa-k5:0;--sa-k6:1}
+56.25%{--sa-nod:2.34deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-16.88px;--sa-ball:0.7;--sa-k0:0;--sa-k1:1;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:0.45}
+62.5%{--sa-nod:1.33deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-18.75px;--sa-ball:0.35;--sa-k0:0;--sa-k1:0.45;--sa-k2:0;--sa-k3:0;--sa-k4:1;--sa-k5:0;--sa-k6:0}
+68.75%{--sa-nod:1.73deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-20.63px;--sa-ball:0.15;--sa-k0:1;--sa-k1:0;--sa-k2:0;--sa-k3:0;--sa-k4:0.45;--sa-k5:0;--sa-k6:0}
+75%{--sa-nod:3.23deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:-22.5px;--sa-ball:0.15;--sa-k0:0.45;--sa-k1:0;--sa-k2:1;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:0}
+81.25%{--sa-nod:1.04deg;--sa-lh:1.8px;--sa-rh:0px;--sa-code:-24.38px;--sa-ball:0.35;--sa-k0:0;--sa-k1:0;--sa-k2:0.45;--sa-k3:0;--sa-k4:0;--sa-k5:1;--sa-k6:0}
+87.5%{--sa-nod:2.08deg;--sa-lh:0.6px;--sa-rh:0px;--sa-code:-26.25px;--sa-ball:0.7;--sa-k0:0;--sa-k1:1;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0.45;--sa-k6:0}
+93.75%{--sa-nod:1.56deg;--sa-lh:0px;--sa-rh:1.8px;--sa-code:-28.13px;--sa-ball:1;--sa-k0:0;--sa-k1:0.45;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:1}
+100%{--sa-nod:0deg;--sa-lh:0px;--sa-rh:0.6px;--sa-code:0px;--sa-ball:1;--sa-k0:1;--sa-k1:0;--sa-k2:0;--sa-k3:0;--sa-k4:0;--sa-k5:0;--sa-k6:0.45}
+}
+
+/* 180ms cross-fade when the pose changes; paused when the window is hidden */
+.v2-sa.fade-in{animation:v2-sa-fin var(--v2-dur-2) var(--v2-ease) both}
+.v2-sa.fade-out{animation:v2-sa-fout var(--v2-dur-2) var(--v2-ease) both}
+@keyframes v2-sa-fin{from{opacity:0}to{opacity:1}}
+@keyframes v2-sa-fout{from{opacity:1}to{opacity:0}}
+.v2-sa-box[data-paused],.v2-sa-box[data-paused] .v2-sa,.v2-sa-box[data-paused] .v2-sa *{animation-play-state:paused !important}
+/* reduced motion: every pose holds still on its most telling frame */
+@media (prefers-reduced-motion: reduce){
+.v2-sa-box[data-state="working"],.v2-sa,.v2-sa *{animation:none !important}
+.v2-sa.fade-out{display:none}
+.v2-sa.working .ky.k1,.v2-sa.working .ky.k4{opacity:1}
+.v2-sa.waiting:not(.c) .head{transform:rotate(-10deg)}
+.v2-sa.c.waiting .head{transform:rotate(-8deg)}
+.v2-sa.waiting .rip{opacity:.9}
+.v2-sa.ready .spark{opacity:1}
+.v2-sa.sleeping .zz{opacity:.85}
+.v2-sa.c.sleeping .head{transform:rotate(-12deg)}
+.v2-sa .vf,.v2-sa .mk,.v2-sa .ball{transition:none}
+}
+
+/* Board 35: the backdrop stays visible between opaque reading surfaces. */
+.v2-shell {
+  --v2-ambient-project: 20%;
+  --v2-ambient-accent: 20%;
+  --v2-ambient-top: 8%;
+  --v2-header-tint: 14%;
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--v2-project-color) var(--v2-header-tint), transparent), transparent 120px),
+    radial-gradient(820px 440px at 6% -4%, color-mix(in srgb, var(--v2-project-color) var(--v2-ambient-project), transparent), transparent 70%),
+    radial-gradient(760px 520px at 104% 108%, color-mix(in srgb, var(--v2-accent-solid) var(--v2-ambient-accent), transparent), transparent 72%),
+    radial-gradient(520px 300px at 62% 0%, color-mix(in srgb, var(--v2-accent-solid) var(--v2-ambient-top), transparent), transparent 70%);
+}
+.v2-shell [data-title-row] {
+  background: transparent;
+  border-top: 3px solid transparent;
+}
+.v2-shell [data-title-row]::before {
+  content: "";
+  position: absolute;
+  inset: -3px 0 auto;
+  height: 3px;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--v2-project-color) 24%, transparent 72%);
+}
+.v2-shell [data-title-row] > :not([data-drag-gap]) { background-color: var(--v2-raised); }
+.v2-shell main[data-screen="workspace"] { background: transparent; }
+.v2-shell [data-project-list] .v2-project-selected {
+  background-color: color-mix(in srgb, var(--v2-project-color) 26%, var(--v2-chrome));
+  box-shadow: none;
+}
+.v2-shell .v2-project-selected::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 10px;
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--v2-project-color);
+}
+.v2-shell [data-expanded="true"] .v2-project-selected::before { left: 0; }
+.v2-shell .v2-project-selected [data-project-tile] {
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--v2-project-color) 28%, transparent);
+}
+.v2-shell .v2-lens-bar { background: var(--v2-sunken); }
+[data-vitality="calm"] .v2-shell {
+  --v2-ambient-project: 10%;
+  --v2-ambient-accent: 10%;
+  --v2-ambient-top: 4%;
+  --v2-header-tint: 7%;
+}
+[data-vitality="lively"] .v2-shell {
+  --v2-ambient-project: 26%;
+  --v2-ambient-accent: 26%;
+  --v2-ambient-top: 12%;
+}
+[data-contrast="more"] .v2-shell, [data-transparency="reduced"] .v2-shell { background-image: none; }
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .v2-shell { background-image: none; }
+}

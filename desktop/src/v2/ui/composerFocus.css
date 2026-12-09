@@ -1,0 +1,11 @@
+/* The rounded composer owns field focus; global keyboard outlines belong on its buttons. */
+.v2-root [data-v2-composer] .v2-composer-field:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.v2-root [data-v2-composer]:focus-within {
+  border-radius: 12px;
+  box-shadow: var(--v2-focus-ring);
+}
+.v2-root [data-v2-composer]:focus-within::before,
+.v2-root [data-v2-composer]:focus-within::after { border-radius: inherit; }

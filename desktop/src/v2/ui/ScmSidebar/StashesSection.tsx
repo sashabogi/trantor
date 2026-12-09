@@ -1,0 +1,71 @@
+import { useCallback, useEffect, useState } from "react";
+import { Archive, CornerUpLeft, Trash2 } from "lucide-react";
+import { Button } from "../Button";
+import { IconButton } from "../IconButton";
+import { Input } from "../Input";
+import { ListRow } from "../ListRow";
+import { useEscape } from "../useEscape";
+import { scopeStashChange, scopeStashes, scopeStashSave, type GitStash, type GitStashAction } from "../../screens/Code/scopeGitApi";
+
+function StashRow({ stash, busy, onAction }: { stash: GitStash; busy: boolean; onAction: (action: GitStashAction) => void }) {
+  const [dropping, setDropping] = useState(false);
+  useEscape(() => setDropping(false), dropping);
+  return (
+    <div className="flex flex-col">
+      <ListRow shell={{ "data-stash": stash.name, title: new Date(stash.created_at * 1000).toLocaleString() }}
+        name={stash.message} meta={`${stash.name} · ${stash.sha.slice(0, 7)}`}
+        actions={<>
+          <IconButton label={`Apply ${stash.name}`} title="Apply this stash and keep it" size={20} disabled={busy} onClick={() => onAction("apply")}><CornerUpLeft size={12} aria-hidden /></IconButton>
+          <Button variant="quiet" size="sm" title="Apply this stash and remove it from the list" disabledReason={busy ? "A stash action is running" : null} onClick={() => onAction("pop")}>Pop</Button>
+          <IconButton label={`Drop ${stash.name}`} title="Drop this stash" size={20} disabled={busy} onClick={() => setDropping(true)}><Trash2 size={12} aria-hidden /></IconButton>
+        </>} />
+      {dropping && (
+        <div role="alert" data-stash-drop-confirm={stash.name} className="mx-3 mb-1 flex flex-col gap-2 rounded-lg border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-2.5 py-2 text-v2-body text-[var(--v2-text-2)]">
+          <span>Drop {stash.name}? The changes in it are lost.</span>
+          <div className="flex gap-2">
+            <Button data-dialog-cancel onClick={() => setDropping(false)}>Cancel</Button>
+            <Button variant="danger-confirm" disabledReason={busy ? "A stash action is running" : null} onClick={() => { setDropping(false); onAction("drop"); }}>Drop {stash.name}</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StashesSection({ project, scope, onMutated }: { project: string; scope: string | null; onMutated: () => void }) {
+  const [stashes, setStashes] = useState<GitStash[]>([]);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      setStashes(await scopeStashes(project, scope));
+      setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setLoaded(true); }
+  }, [project, scope]);
+  useEffect(() => { setLoaded(false); void reload(); }, [reload]);
+  const run = (work: () => Promise<void>) => {
+    setBusy(true);
+    work().then(async () => { setMessage(""); await reload(); onMutated(); })
+      .catch(e => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+  const saveReason = !message.trim() ? "Write a stash message first" : busy ? "Stashing changes" : null;
+  const save = () => run(() => scopeStashSave(project, scope, message));
+  return (
+    <div className="flex flex-col">
+      <div className="flex gap-1.5 px-2 py-1">
+        <div className="min-w-0 flex-1"><Input id="v2-stash-message" label="Stash message" value={message} onChange={e => setMessage(e.target.value)} placeholder="Stash message"
+          onKeyDown={e => { if (e.key === "Enter" && !saveReason) save(); }} /></div>
+        <Button variant="quiet" icon={<Archive size={12} aria-hidden />} title="Stash the uncommitted changes under this message" disabledReason={saveReason} onClick={save}>Stash</Button>
+      </div>
+      {error && <div role="alert" className="px-3 py-1.5 text-v2-body text-[var(--v2-bad)]">{error}</div>}
+      {!loaded && <div className="px-3 py-1.5 text-v2-body text-[var(--v2-muted)]">Reading stashes</div>}
+      {loaded && stashes.length === 0 && <div className="px-3 py-1.5 text-v2-body text-[var(--v2-muted)]">No stashes.</div>}
+      {stashes.map(stash => <StashRow key={stash.name} stash={stash} busy={busy}
+        onAction={action => run(() => scopeStashChange(project, scope, stash.name, action))} />)}
+    </div>
+  );
+}

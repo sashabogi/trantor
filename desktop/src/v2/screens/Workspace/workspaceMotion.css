@@ -1,0 +1,80 @@
+/* S8 (#14916): Workspace seat motion as drawn on board 35. Only live seats move.
+ * Working: cyan top-edge sweep (1800ms) plus a faint sheen (3600ms), fading in over 350ms.
+ * Hover: 2px lift, one tint lighter, soft shadow, 100ms in and out.
+ * Needs you: one expanding amber ring (700ms) on a new request, then a steady triangle.
+ * Calm vitality and Reduce Motion (data-motion="off" from appearance.ts, or the OS query) keep the
+ * static cyan edge, the glyph and the words; nothing sweeps, lifts or pulses. */
+
+.ws-seat-motion { position: absolute; inset: 0; overflow: hidden; pointer-events: none; border-radius: inherit; }
+.ws-seat-motion[data-working="true"] { animation: ws-enter var(--v2-motion-slow) var(--v2-ease-enter) both; }
+.ws-sweep {
+  position: absolute; left: 0; top: 0; width: 40%; height: 3px;
+  background-image: linear-gradient(90deg, rgba(63, 208, 224, 0), rgba(63, 208, 224, .95) 50%, rgba(63, 208, 224, 0));
+  transform: translateX(-67.5%); will-change: transform;
+}
+.ws-sheen {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 60%;
+  background-image: linear-gradient(100deg, rgba(63, 208, 224, 0) 35%, rgba(63, 208, 224, .09) 50%, rgba(63, 208, 224, 0) 65%);
+  transform: translateX(-46.667%); will-change: transform;
+}
+/* #14997: Lively keeps both bands smooth; Standard poses them from the ticker's data-frame, 8 frames of 250ms, with no loop running. */
+[data-vitality="lively"] .ws-sweep { animation: ws-sweep 1800ms linear infinite; }
+[data-vitality="lively"] .ws-sheen { animation: ws-sheen 3600ms linear infinite; }
+.ws-seat-motion[data-frame="0"] .ws-sweep { transform: translateX(-67.5%); }
+.ws-seat-motion[data-frame="0"] .ws-sheen { transform: translateX(-46.67%); }
+.ws-seat-motion[data-frame="1"] .ws-sweep { transform: translateX(-31.88%); }
+.ws-seat-motion[data-frame="1"] .ws-sheen { transform: translateX(-26.67%); }
+.ws-seat-motion[data-frame="2"] .ws-sweep { transform: translateX(3.75%); }
+.ws-seat-motion[data-frame="2"] .ws-sheen { transform: translateX(-6.67%); }
+.ws-seat-motion[data-frame="3"] .ws-sweep { transform: translateX(39.38%); }
+.ws-seat-motion[data-frame="3"] .ws-sheen { transform: translateX(13.33%); }
+.ws-seat-motion[data-frame="4"] .ws-sweep { transform: translateX(75%); }
+.ws-seat-motion[data-frame="4"] .ws-sheen { transform: translateX(33.33%); }
+.ws-seat-motion[data-frame="5"] .ws-sweep { transform: translateX(110.62%); }
+.ws-seat-motion[data-frame="5"] .ws-sheen { transform: translateX(53.33%); }
+.ws-seat-motion[data-frame="6"] .ws-sweep { transform: translateX(146.25%); }
+.ws-seat-motion[data-frame="6"] .ws-sheen { transform: translateX(73.33%); }
+.ws-seat-motion[data-frame="7"] .ws-sweep { transform: translateX(181.88%); }
+.ws-seat-motion[data-frame="7"] .ws-sheen { transform: translateX(93.33%); }
+
+@keyframes ws-enter { from { opacity: 0; } to { opacity: 1; } }
+/* #14997: the band is its own small layer and only its transform moves, so the compositor runs it
+   and the tab is never repainted. The offsets are the old background-position travel in band widths. */
+@keyframes ws-sweep { from { transform: translateX(-67.5%); } to { transform: translateX(217.5%); } }
+@keyframes ws-sheen { from { transform: translateX(-46.667%); } to { transform: translateX(113.333%); } }
+
+/* The status shape rides the tab's top-right corner so state reads in a still screenshot. */
+.ws-seat-status { position: absolute; top: 4px; right: 4px; display: inline-flex; pointer-events: none; }
+.ws-seat-status[data-pulse="true"]::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--v2-warn); opacity: 0;
+  animation: ws-pulse 700ms var(--v2-ease-enter) 1 forwards;
+}
+@keyframes ws-pulse { 0% { opacity: .8; transform: scale(.7); } 100% { opacity: 0; transform: scale(2.4); } }
+
+/* Hover lift on seat tabs: the tab div is the tablist's direct child. */
+[data-ws-seats] [role="tablist"] > div { transition: transform var(--v2-motion-instant) var(--v2-ease), background-color var(--v2-motion-instant) var(--v2-ease), box-shadow var(--v2-motion-instant) var(--v2-ease); }
+/* The selected tab stays joined to its pane, so only the others lift. */
+[data-ws-seats] [role="tablist"] > div:not([data-active]):hover { transform: translateY(-2px); background-color: var(--v2-raised); box-shadow: 0 10px 20px rgba(0, 0, 0, .4); }
+
+/* Static fallbacks: Calm, Reduce Motion, or a hidden window keep the final state without movement. */
+[data-motion="off"] .ws-seat-motion, [data-motion="off"] .ws-sweep { animation: none !important; }
+[data-motion="off"] .ws-sweep { background-image: none; background-color: var(--v2-working); }
+[data-motion="off"] .ws-sweep { width: 100%; transform: none; }
+[data-motion="off"] .ws-sheen, [data-motion="off"] .ws-seat-status::after { display: none; animation: none !important; }
+[data-motion="off"] [data-ws-seats] [role="tablist"] > div:hover { transform: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-seat-motion, .ws-sweep { animation: none !important; }
+  .ws-sweep { background-image: none; background-color: var(--v2-working); width: 100%; transform: none; }
+  .ws-sheen, .ws-seat-status::after { display: none; animation: none !important; }
+  [data-ws-seats] [role="tablist"] > div, [data-ws-seats] [role="tablist"] > div:hover { transform: none; box-shadow: none; transition: none; }
+}
+
+[data-center-tabs] > .v2-tabs { border-bottom: 0; background: var(--v2-sunken); }
+
+/* The three Workspace columns stay bounded containers (theme.css gives [data-v2-pane] its 1px edge and the active edge);
+   only the panes nested inside them are borderless. */
+[data-workspace] [data-v2-pane]:not([data-ws-column]) { border: 0; }
+/* #14997: with no border the working breathe drew nothing, yet it restyled the pane on every frame. */
+[data-workspace] [data-v2-pane][data-working]:not([data-ws-column]) { animation: none; }
+/* Columns use the stronger edge so the sidebar reads as a box like its neighbours; the active column keeps its accent edge. */
+[data-workspace] [data-ws-column]:not([data-active]) { border-color: var(--v2-edge-2); }

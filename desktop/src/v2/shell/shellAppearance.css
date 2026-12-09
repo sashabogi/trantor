@@ -1,0 +1,53 @@
+/* Ambient colour belongs to exposed chrome; each reading/control layer is opaque. */
+.v2-shell {
+  background-color: var(--v2-bg);
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--v2-project-color) 14%, transparent), transparent 120px),
+    radial-gradient(820px 440px at 6% -4%, color-mix(in srgb, var(--v2-project-color) 20%, transparent), transparent 70%),
+    radial-gradient(760px 520px at 104% 108%, color-mix(in srgb, var(--v2-accent) 20%, transparent), transparent 72%);
+}
+.v2-shell [data-title-row] {
+  position: relative;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--v2-project-color) 14%, transparent), transparent 120px);
+  border-top: 3px solid var(--v2-project-color);
+}
+.v2-shell [data-title-row] > :not([data-drag-gap]) {
+  background-color: var(--v2-chrome);
+  border-radius: 6px;
+}
+.v2-shell main[data-screen] {
+  margin: 6px;
+  background: var(--v2-panel);
+  border-radius: 8px;
+}
+.v2-shell [data-project-list] button, .v2-shell [data-fleet] button {
+  background-color: var(--v2-chrome);
+}
+.v2-shell [data-project-list] button:hover, .v2-shell [data-fleet] button:hover {
+  background-color: var(--v2-raised);
+}
+.v2-shell [data-fleet] button[aria-current="page"] {
+  background: var(--v2-accent-solid);
+  color: var(--v2-on-accent);
+}
+.v2-shell .v2-project-selected {
+  background-color: var(--v2-raised);
+  box-shadow: inset 3px 0 var(--v2-project-color);
+}
+.v2-project-selected [data-project-tile] {
+  outline: 2px solid var(--v2-project-color);
+  outline-offset: 2px;
+}
+.v2-lens-bar {
+  background: var(--v2-panel-2);
+  flex-shrink: 0;
+}
+.v2-reading-selected { position: relative; }
+[data-contrast="more"] .v2-shell, [data-transparency="reduced"] .v2-shell,
+[data-contrast="more"] .v2-shell [data-title-row], [data-transparency="reduced"] .v2-shell [data-title-row] {
+  background-image: none;
+  background-color: var(--v2-chrome);
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .v2-shell, .v2-shell [data-title-row] { background-image: none; background-color: var(--v2-chrome); }
+}
