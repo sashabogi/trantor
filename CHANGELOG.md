@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.181 (2026-12-09)
+
+- Every orchestrator is told how to build with the crew again: check `trantor capacity`, start seats here or on another machine with `trantor up`, contract and gate them over the bus, and use the hub's plan when it answers. Since the planner arrived, orchestrators were only told to ask it, so when it had no answer they built everything with helpers inside their own session.
+- The phone checks all its pending messages in one request, so the public address no longer answers "rate limit exceeded" while you chat.
+
 ## Trantor 2.1.79 (2026-12-09)
 
 - When a session is stopped at a permission dialog or an MCP question, the app shows the phone what it is asking and carries out the answer the phone sends. It presses one key, and only while the same dialog is still open.
