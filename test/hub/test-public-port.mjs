@@ -74,8 +74,8 @@ try {
   equal(admission("198.51.100.1"), false, "bucket capacity fails closed");
   clock = 60000;
   equal(admission("198.51.100.1"), true, "idle buckets pruned at capacity");
-  for (let i = 1; i < 120; i++) assert.ok(admission("198.51.100.1"));
-  equal(admission("198.51.100.1"), false, "120 per window");
+  for (let i = 1; i < 600; i++) assert.ok(admission("198.51.100.1"));
+  equal(admission("198.51.100.1"), false, "600 per window");
   clock = 120000;
   equal(admission("198.51.100.1"), true, "window resets");
 } finally { gate.close(); }
@@ -189,14 +189,14 @@ try {
   equal(res.status, 401, "nonce replay blocked across listeners"); await res.arrayBuffer();
   equal((await request(hub.base, null, "GET", "/tasks")).status, 401, "private enforce unchanged");
 
-  for (let i = 0; i < 120; i++) equal((await request(pub, null, "GET", "/health", undefined, "198.51.100.10")).status, 200, "general limit allowance");
+  for (let i = 0; i < 600; i++) equal((await request(pub, null, "GET", "/health", undefined, "198.51.100.10")).status, 200, "general limit allowance");
   // a caller that prepends a fake address still lands in its real bucket (the proxy appends the real one last)
   let limited = await request(pub, null, "GET", "/health", undefined, "203.0.113.2, 198.51.100.10");
-  equal(limited.status, 429, "121st request limited by the last XFF entry despite a spoofed first one");
+  equal(limited.status, 429, "601st request limited by the last XFF entry despite a spoofed first one");
   assert.ok(Number(limited.retry) > 0 && Number(limited.retry) <= 60); checks++;
   equal((await request(pub, null, "GET", "/health", undefined, "198.51.100.11")).status, 200, "different IP unaffected");
   equal((await request(hub.base, null, "GET", "/health", undefined, "198.51.100.10")).status, 200, "private port unthrottled");
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 300; i++) {
     const forged = i % 2 ? { ...signRequest(phone, { method: "GET", path: "/tasks" }), "x-trantor-sig": "invalid" } : {};
     equal((await request(pub, null, "GET", "/tasks", undefined, "198.51.100.12", forged)).status, 401, "unsigned and bad signatures refused");
   }

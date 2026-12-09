@@ -13,6 +13,8 @@ const ALLOWED = new Set([
     "/device/live-activity/register", "/device/live-activity/unregister"].map(path => `POST ${path}`),
 ]);
 const WINDOW_MS = 60000;
+// one phone polling a project's chat and a few pending messages passes 120 a minute (#15328)
+export const GENERAL_LIMIT = 600;
 const MAX_CLIENTS = 10000;
 
 function normalizedIP(address) {
@@ -80,7 +82,7 @@ export function createPublicGate({ now = Date.now, log = line => process.stderr.
       bucket.enrolls = 0;
     }
     const retry = Math.max(1, Math.ceil((bucket.start + WINDOW_MS - ts) / 1000));
-    if (bucket.requests >= 120) return refuse(res, 429, "general-limit", retry);
+    if (bucket.requests >= GENERAL_LIMIT) return refuse(res, 429, "general-limit", retry);
     bucket.requests++;
     if (!ALLOWED.has(`${req.method} ${path}`)) return refuse(res, 404, "route");
     if (path === "/enroll") {
