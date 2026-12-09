@@ -151,6 +151,9 @@ try {
   equal(publicPrompt.status, 200, "allowlisted signed write");
   equal((await request(pub, phone, "POST", "/session/prompt/cancel", { id: publicPrompt.json.id })).status, 200, "phone prompt cancel is allowlisted");
   equal((await request(pub, readOnly, "POST", "/session/prompt/cancel", { id: publicPrompt.json.id })).status, 403, "public cancel still requires project write");
+  const batchStatus = await request(pub, phone, "GET", `/session/prompts/status?project=demo&ids=${publicPrompt.json.id}`);
+  equal(batchStatus.status, 200, "batched prompt status is allowlisted (#15328)");
+  equal(batchStatus.json.prompts?.map(p => p.id), [publicPrompt.json.id], "batched status returns the phone's row");
   const started = await request(pub, phone, "POST", "/project/start", { project: "demo", machine: "mac", permissions: "ask", brief: "From the phone" });
   equal(started.status, 200, "phone project start is allowlisted");
   equal(started.json.status, "queued", "phone project start queues a command");

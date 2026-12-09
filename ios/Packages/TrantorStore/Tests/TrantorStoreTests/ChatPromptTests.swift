@@ -35,7 +35,7 @@ final class ChatPromptTests: XCTestCase {
         XCTAssertEqual(store.unmirroredOutgoing.count, 1)
         // A held row keeps being polled: the release is how the phone learns it moved on.
         await store.refreshReceipts()
-        XCTAssertEqual(hub.calls.filter { $0 == "promptStatus:\(id)" }.count, 2)
+        XCTAssertEqual(hub.calls.filter { $0 == "promptStatuses:trantor:\(id)" }.count, 2)
         hub.promptsData = [id: PromptStatus(id: id, status: "queued")]
         await store.refreshReceipts()
         XCTAssertEqual(store.outgoing.first?.delivery, .queued)

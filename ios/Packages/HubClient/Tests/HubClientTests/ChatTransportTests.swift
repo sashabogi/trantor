@@ -103,6 +103,45 @@ final class ChatTransportTests: XCTestCase {
         }
     }
 
+    /// #15328: every pending row in one signed GET, and a 429 carries the hub's Retry-After.
+    func testBatchedPromptStatusAndRateLimit() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = HubAPI(baseURL: URL(string: "https://hub.example")!, signer: Signer(privateKey: Curve25519.Signing.PrivateKey()), session: session)
+        ChatURLProtocol.reset()
+        let statuses = try await api.promptStatuses(project: "a & b", ids: ["77", "78"])
+        XCTAssertEqual(statuses.map(\.id), ["77", "78"])
+        XCTAssertEqual(statuses[0].status, "delivered")
+        XCTAssertTrue(statuses[1].held)
+        XCTAssertEqual(statuses[1].heldReason, "Allow Bash?")
+        let requests = ChatURLProtocol.requests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests[0].0.httpMethod, "GET")
+        XCTAssertEqual(requests[0].0.url?.path, "/session/prompts/status")
+        XCTAssertEqual(requests[0].0.url?.query, "ids=77%2C78&project=a%20%26%20b")
+        do {
+            _ = try await api.chat(project: "busy", after: -1)
+            XCTFail("a 429 must throw")
+        } catch let error as HubError {
+            XCTAssertEqual(error, .rateLimited(retryAfter: 17))
+            XCTAssertEqual(error.userMessage, "The hub is busy. Trying again in 17 s.")
+        }
+    }
+
+    func testRetryAfterReadsSecondsAndDatesAndDefaults() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(HubAPI.retryAfter("12", now: now), 12)
+        XCTAssertEqual(HubAPI.retryAfter("0", now: now), 1)
+        XCTAssertEqual(HubAPI.retryAfter(nil, now: now), 30)
+        XCTAssertEqual(HubAPI.retryAfter("soon", now: now), 30)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        XCTAssertEqual(HubAPI.retryAfter(f.string(from: now + 45), now: now), 45, accuracy: 1)
+    }
+
     func testPromptAttachmentsRideTheSignedJSONBody() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ChatURLProtocol.self]
@@ -171,7 +210,17 @@ private final class ChatURLProtocol: URLProtocol {
         }
         Self.lock.lock(); Self.captured.append((request, body)); Self.lock.unlock()
         let payload: String
+        if request.url?.path == "/session/chat", request.url?.query?.contains("project=busy") == true {
+            let limited = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Retry-After": "17"])!
+            client?.urlProtocol(self, didReceive: limited, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"error":"rate limit exceeded"}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         if request.url?.path == "/session/chat" { payload = #"{"session":"s1","total":0,"turns":[],"host":"mac"}"# }
+        else if request.url?.path == "/session/prompts/status" {
+            payload = #"{"prompts":[{"id":77,"status":"delivered"},{"id":78,"status":"queued","held":true,"heldReason":"Allow Bash?"}]}"#
+        }
         else if request.httpMethod == "POST" { payload = #"{"id":77,"status":"queued"}"# }
         else { payload = #"{"id":77,"status":"delivered"}"# }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!

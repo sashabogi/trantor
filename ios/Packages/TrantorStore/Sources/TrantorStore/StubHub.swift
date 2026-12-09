@@ -32,6 +32,7 @@ public final class StubHub: HubServing, @unchecked Sendable {
     private var _calls: [String] = []
     private var _writeError: HubError?
     private var _readError: HubError?
+    private var _batchUnsupported = false
     private var _outcome: OpOutcome?
     private var _gate: CheckedContinuation<Void, Never>?
     private var _holdWrites = false
@@ -67,6 +68,8 @@ public final class StubHub: HubServing, @unchecked Sendable {
     /// Thrown by every write until cleared.
     public var writeError: HubError? { get { locked { _writeError } } set { locked { _writeError = newValue } } }
     public var readError: HubError? { get { locked { _readError } } set { locked { _readError = newValue } } }
+    /// Answer the batched status read like a hub from before #15328: 404.
+    public var batchUnsupported: Bool { get { locked { _batchUnsupported } } set { locked { _batchUnsupported = newValue } } }
     /// What `reconcile(op:)` answers.
     public var outcome: OpOutcome? { get { locked { _outcome } } set { locked { _outcome = newValue } } }
 
@@ -196,6 +199,12 @@ public final class StubHub: HubServing, @unchecked Sendable {
     }
     public func promptStatus(id: String) async throws -> PromptStatus {
         try await read("promptStatus:\(id)", promptsData[id] ?? PromptStatus(id: id, status: "queued"))
+    }
+    public func promptStatuses(project: String, ids: [String]) async throws -> [PromptStatus] {
+        let known = promptsData
+        if batchUnsupported { record("promptStatuses:unsupported"); throw HubError.notFound("not found") }
+        return try await read("promptStatuses:\(project):\(ids.joined(separator: ","))",
+                              ids.map { known[$0] ?? PromptStatus(id: $0, status: "queued") })
     }
 
     public func health() async throws -> HealthInfo { try await read("health", healthData ?? HealthInfo(ok: true, authMode: "enforce", peers: 3, messages: 10)) }

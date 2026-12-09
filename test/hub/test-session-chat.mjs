@@ -225,6 +225,20 @@ try {
   r = await sFetch(base, owner, "GET", `/session/prompt?id=${foreignCancelId}`);
   ok("the refused cross-project cancel leaves the row queued", r.json.status === "queued", JSON.stringify(r.json));
 
+  // ---- #15328: one batched status read for every pending row, project-scoped ---------------
+  r = await sFetch(base, phone, "GET", `/session/prompts/status?project=projA&ids=${cancelledId},${sentId},${probeId},${foreignCancelId},999999,x`);
+  const batch = new Map((r.json.prompts || []).map(p => [p.id, p]));
+  ok("batch status reads every listed projA row in one request", r.status === 200
+    && batch.get(cancelledId)?.status === "cancelled" && batch.get(sentId)?.outcome === "sent" && batch.has(probeId), JSON.stringify(r.json));
+  const single = await sFetch(base, phone, "GET", `/session/prompt?id=${probeId}`);
+  ok("a batched row matches the single read, held view included", JSON.stringify(batch.get(probeId)) === JSON.stringify(single.json),
+    `${JSON.stringify(batch.get(probeId))} vs ${JSON.stringify(single.json)}`);
+  ok("batch leaves out another project's row and unknown ids", !batch.has(foreignCancelId) && !batch.has(999999) && batch.size === 3, JSON.stringify([...batch.keys()]));
+  r = await sFetch(base, phone, "GET", `/session/prompts/status?project=projB&ids=${foreignCancelId}`);
+  ok("a projA key cannot batch-read projB", r.status === 403, `status ${r.status}`);
+  r = await sFetch(base, phone, "GET", `/session/prompts/status?ids=${probeId}`);
+  ok("batch status without a project is refused", r.status === 400 || r.status === 403, `status ${r.status}`);
+
   // ---- /session/answer: the phone's pick joins the same queue as kind answer (#12137) ------
   r = await sFetch(base, phone, "POST", "/session/answer", { project: "projA", session: "s9", toolId: "toolu_ask1", picks: [1, 2], _op: "op-answer-1" });
   ok("answer queued by phone approver", r.status === 200 && r.json.status === "queued" && r.json.id > 0, JSON.stringify(r.json));

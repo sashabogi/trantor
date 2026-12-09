@@ -105,7 +105,7 @@ const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/updat
 const HUB_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics", "/crew/roster"]);
 // every enrolled session publishes and reads these fleet figures; a wildcard-only rule froze usage (#15114)
 const FLEET_SHARED_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics"]);
-const READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/peer", "/card", "/stream", "/history", "/projects", "/catchup", "/phases", "/recent", "/handoffs", "/verify-gates", "/claims", "/proposals", "/grants", "/overseer/context", "/overseer/status", "/session/chat", "/session/prompt", "/crew/roster", "/machines/health"]);
+const READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/peer", "/card", "/stream", "/history", "/projects", "/catchup", "/phases", "/recent", "/handoffs", "/verify-gates", "/claims", "/proposals", "/grants", "/overseer/context", "/overseer/status", "/session/chat", "/session/prompt", "/session/prompts/status", "/crew/roster", "/machines/health"]);
 const roleRank = { read: 1, write: 2, approver: 3, owner: 4 };
 const hasAuthHeaders = (req) => AUTH_HEADERS.some(h => !!req.headers[h]);
 const authPath = (u) => `${u.pathname}${u.search || ""}`;

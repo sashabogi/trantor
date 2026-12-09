@@ -13,6 +13,8 @@ public enum HubError: Error, Equatable, Sendable {
     case offline(op: String?)
     case timeout(op: String?)
     case server(code: Int, message: String)
+    /// 429: the hub's limit for this caller is used up; `retryAfter` is its Retry-After in seconds.
+    case rateLimited(retryAfter: TimeInterval)
     case decoding(String)
     case invalidURL
 
@@ -31,6 +33,7 @@ public enum HubError: Error, Equatable, Sendable {
         case .offline: return "Can't reach the hub."
         case .timeout: return "The hub did not answer."
         case .server(_, let m): return m.isEmpty ? "The hub had an error." : m
+        case .rateLimited(let wait): return "The hub is busy. Trying again in \(Int(wait.rounded(.up))) s."
         case .decoding(let m): return "Unexpected answer from the hub: \(m)"
         case .invalidURL: return "That hub address is not valid."
         }

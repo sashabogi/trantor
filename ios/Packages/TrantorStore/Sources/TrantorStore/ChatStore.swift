@@ -34,6 +34,7 @@ public struct OutgoingPrompt: Identifiable, Equatable, Sendable {
     public var seenIndex: Int?
     var session: String
     var firstEligibleIndex: Int
+    var sentAt = Date()
 }
 
 public enum AnswerDelivery: Equatable, Sendable {
@@ -86,6 +87,15 @@ public final class ChatStore {
     private var refreshAgain = false
     private var checkingReceipts = false
     private var generation = 0
+    /// The store's clock; tests move it to step through the receipt schedule.
+    @ObservationIgnored public var clock: @MainActor () -> Date = { Date() }
+    /// Set by a 429: no read of this store goes out before it (#15328).
+    public private(set) var backoffUntil: Date?
+    private var nextReceiptCheck = Date.distantPast
+    private var lastPromptID: String?
+    private var answerSentAt: [String: Date] = [:]
+    /// A hub from before #15328 has no batched status read; fall back to one read per row.
+    private var batchUnsupported = false
 
     public init(project: String, api: HubServing? = nil, cache: StoreCache = StoreCache(directory: nil),
                 authenticator: any Authenticator = DeviceAuthenticator()) {
@@ -139,6 +149,7 @@ public final class ChatStore {
 
     public func refresh() async {
         guard let api else { freshness.failed(HubError.offline(op: nil)); return }
+        if isBackingOff { return }
         if refreshing { refreshAgain = true; return }
         refreshing = true
         freshness.begin(step: "Waiting for conversation")
@@ -163,8 +174,9 @@ public final class ChatStore {
                     after = last
                     previousSession = incoming.session
                 }
-                await refreshReceipts()
+                await pollReceipts()
             } catch is CancellationError { freshness.cancel(); return }
+            catch HubError.rateLimited(let wait) { backOff(wait); return }
             catch { freshness.failed(error) }
         } while refreshAgain && !Task.isCancelled && generation == currentGeneration
     }
@@ -172,7 +184,8 @@ public final class ChatStore {
     public func follow() async {
         while !Task.isCancelled {
             await refresh()
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            let wait = max(3, backoffUntil.map { $0.timeIntervalSince(clock()) } ?? 0)
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
         }
     }
 
@@ -188,7 +201,8 @@ public final class ChatStore {
         sending = true; sendError = nil
         let currentGeneration = generation
         let localID = UUID()
-        outgoing.append(OutgoingPrompt(id: localID, text: text, delivery: .sending, session: snapshot.session, firstEligibleIndex: snapshot.total))
+        outgoing.append(OutgoingPrompt(id: localID, text: text, delivery: .sending, session: snapshot.session,
+                                       firstEligibleIndex: snapshot.total, sentAt: clock()))
         if outgoing.count > 200 { outgoing.removeFirst(outgoing.count - 200) }
         defer { sending = false }
         do {
@@ -320,6 +334,7 @@ public final class ChatStore {
     private func acceptAnswer(_ receipt: PromptStatus, toolId: String) throws {
         guard !receipt.id.isEmpty, !receipt.status.isEmpty else { throw HubError.decoding("Missing answer receipt") }
         answerReceipts[toolId] = receipt.id
+        answerSentAt[toolId] = clock()
         applyAnswer(receipt, toolId: toolId)
     }
 
@@ -364,37 +379,93 @@ public final class ChatStore {
         }
     }
 
+    private var isBackingOff: Bool {
+        guard let until = backoffUntil else { return false }
+        if clock() < until { return true }
+        backoffUntil = nil
+        return false
+    }
+
+    /// One store-wide pause on a 429 instead of an error per message; the hub's Retry-After
+    /// says how long, capped at five minutes.
+    private func backOff(_ wait: TimeInterval) {
+        let seconds = min(max(wait, 1), 300)
+        backoffUntil = clock().addingTimeInterval(seconds)
+        freshness.failed(HubError.rateLimited(retryAfter: seconds))
+    }
+
+    /// How long a row waits between status reads: a fresh one is read often, an old one rarely,
+    /// because the transcript echo, not the receipt, is what usually moves it on.
+    static func receiptInterval(age: TimeInterval) -> TimeInterval {
+        age < 120 ? 10 : age < 600 ? 30 : 60
+    }
+
+    /// The poll's receipt read: due on the schedule above, or at once when the session's
+    /// terminal prompt changes, since that is what releases a held message.
+    private func pollReceipts() async {
+        let promptID = snapshot.prompt?.id
+        let promptChanged = promptID != lastPromptID
+        lastPromptID = promptID
+        guard promptChanged || clock() >= nextReceiptCheck else { markSeen(); return }
+        await refreshReceipts()
+    }
+
+    /// Reads every pending receipt now, in one request. Rows that are finished (delivered,
+    /// failed, cancelled) or already shown in the transcript are not read again.
     public func refreshReceipts() async {
-        guard let api, !checkingReceipts else { return }
+        guard let api, !checkingReceipts, !isBackingOff else { return }
         checkingReceipts = true
         let currentGeneration = generation
         defer { checkingReceipts = false }
-        let ids = outgoing.filter { $0.delivery == .queued || $0.delivery == .delivered || $0.delivery.isHeld }.compactMap(\.promptID)
-        for id in ids {
-            do {
-                let status = try await api.promptStatus(id: id)
-                guard generation == currentGeneration, !Task.isCancelled else { return }
-                apply(status)
-            } catch is CancellationError { return }
-            catch HubError.notFound {
-                apply(PromptStatus(id: id, status: "failed", error: "This prompt receipt is no longer available. Check the conversation on your Mac."))
-            } catch { freshness.failed(DecisionsStore.describe(error)) }
+        let matches = transcriptMatches
+        let rows = outgoing.filter { ($0.delivery == .queued || $0.delivery.isHeld) && $0.promptID != nil && matches[$0.id] == nil }
+        let pendingAnswers = answerReceipts.filter { answers[$0.key] == .sending }
+        var ids: [String] = []
+        for id in rows.compactMap(\.promptID) + pendingAnswers.values where !ids.contains(id) { ids.append(id) }
+        guard !ids.isEmpty else { markSeen(); return }
+        let now = clock()
+        let ages = rows.map { now.timeIntervalSince($0.sentAt) } + pendingAnswers.keys.map { now.timeIntervalSince(answerSentAt[$0] ?? now) }
+        nextReceiptCheck = now.addingTimeInterval(Self.receiptInterval(age: ages.min() ?? 0))
+        let statuses: [String: PromptStatus]
+        do {
+            statuses = try await readStatuses(api, ids: ids)
+        } catch is CancellationError { return }
+        catch HubError.rateLimited(let wait) {
+            if generation == currentGeneration { backOff(wait) }
+            return
+        } catch {
+            if generation == currentGeneration { freshness.failed(DecisionsStore.describe(error)) }
+            return
         }
-        for (toolId, id) in answerReceipts {
-            do {
-                let receipt = try await api.promptStatus(id: id)
-                guard generation == currentGeneration, !Task.isCancelled else { return }
-                applyAnswer(receipt, toolId: toolId)
-            } catch is CancellationError { return }
-            catch HubError.notFound {
-                guard generation == currentGeneration else { return }
-                if answers[toolId] == .sending || answers[toolId] == .delivered {
-                    answers[toolId] = .stale("This answer receipt is no longer available. Check the question on your Mac.")
-                    answerReceipts[toolId] = nil
-                }
-            } catch { freshness.failed(DecisionsStore.describe(error)) }
+        guard generation == currentGeneration, !Task.isCancelled else { return }
+        for id in rows.compactMap(\.promptID) {
+            apply(statuses[id] ?? PromptStatus(id: id, status: "failed", error: "This prompt receipt is no longer available. Check the conversation on your Mac."))
+        }
+        for (toolId, id) in pendingAnswers {
+            if let receipt = statuses[id] { applyAnswer(receipt, toolId: toolId); continue }
+            if answers[toolId] == .sending || answers[toolId] == .delivered {
+                answers[toolId] = .stale("This answer receipt is no longer available. Check the question on your Mac.")
+                answerReceipts[toolId] = nil
+            }
         }
         markSeen()
+    }
+
+    /// Statuses by id; an id the hub no longer knows is absent.
+    private func readStatuses(_ api: HubServing, ids: [String]) async throws -> [String: PromptStatus] {
+        if !batchUnsupported {
+            do {
+                let list = try await api.promptStatuses(project: project, ids: ids)
+                return Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            } catch HubError.notFound {
+                batchUnsupported = true
+            }
+        }
+        var found: [String: PromptStatus] = [:]
+        for id in ids {
+            do { found[id] = try await api.promptStatus(id: id) } catch HubError.notFound { continue }
+        }
+        return found
     }
 
     private var transcriptMatches: [UUID: Int] {
@@ -470,6 +541,7 @@ public final class ChatStore {
         freshness = Freshness()
         api = nil; hasLiveSnapshot = false
         snapshot = ChatSnapshot(); outgoing = []; answers = [:]; answerReceipts = [:]; focusedToolID = nil
+        backoffUntil = nil; nextReceiptCheck = .distantPast; lastPromptID = nil; answerSentAt = [:]; batchUnsupported = false
         cancelling = []
         draft = ""
         draftAttachments = []

@@ -37,6 +37,10 @@ public struct NotificationTarget: Decodable, Equatable, Sendable {
     }
 }
 
+struct PromptStatusList: Decodable {
+    var prompts: [PromptStatus]
+}
+
 public protocol HubServing: Sendable {
     func crewRoster() async throws -> [CrewRosterMachine]
     func crewCommand(project: String, action: CrewAction, seats: [String], from: String?, to: String?, machine: String?) async throws -> CrewCommandStatus
@@ -49,6 +53,8 @@ public protocol HubServing: Sendable {
     func answer(project: String, session: String, promptId: String, choice: String) async throws -> PromptStatus
     func cancelPrompt(id: String) async throws -> PromptStatus
     func promptStatus(id: String) async throws -> PromptStatus
+    /// Every listed row of one project in one read (#15328); ids the hub does not know are absent.
+    func promptStatuses(project: String, ids: [String]) async throws -> [PromptStatus]
     func health() async throws -> HealthInfo
     func enroll(token: String, name: String) async throws -> EnrollResult
     func projects() async throws -> [Project]
@@ -198,6 +204,10 @@ public final class HubAPI: HubServing, @unchecked Sendable {
 
     public func promptStatus(id: String) async throws -> PromptStatus {
         try await get(PromptStatus.self, "/session/prompt", ["id": id])
+    }
+
+    public func promptStatuses(project: String, ids: [String]) async throws -> [PromptStatus] {
+        try await get(PromptStatusList.self, "/session/prompts/status", ["project": project, "ids": ids.joined(separator: ",")]).prompts
     }
 
     // MARK: Reads
@@ -427,8 +437,17 @@ public final class HubAPI: HubServing, @unchecked Sendable {
         case 403: throw HubError.forbidden(message)
         case 404: throw HubError.notFound(message)
         case 409: throw HubError.conflict(message)
+        case 429: throw HubError.rateLimited(retryAfter: Self.retryAfter(http.value(forHTTPHeaderField: "retry-after")))
         default: throw HubError.server(code: http.statusCode, message: message)
         }
+    }
+
+    /// Retry-After as seconds, from either form the header allows; 30 s when it is absent or unreadable.
+    static func retryAfter(_ header: String?, now: Date = Date()) -> TimeInterval {
+        guard let raw = header?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return 30 }
+        if let seconds = TimeInterval(raw), seconds.isFinite { return max(1, seconds) }
+        if let date = parseHTTPDate(raw) { return max(1, date.timeIntervalSince(now)) }
+        return 30
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

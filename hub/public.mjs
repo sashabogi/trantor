@@ -4,7 +4,7 @@ import { HDR } from "../lib/identity.mjs";
 const ALLOWED = new Set([
   ...["/health", "/projects", "/catchup", "/tasks", "/card", "/events", "/stream",
     "/inbox", "/poll", "/recent", "/peers", "/holds", "/verify-gates", "/proposals",
-    "/balances", "/economics", "/capacity", "/session/chat", "/session/prompt", "/crew/roster",
+    "/balances", "/economics", "/capacity", "/session/chat", "/session/prompt", "/session/prompts/status", "/crew/roster",
     "/machines/health", "/_op", "/notification/resolve"]
     .map(path => `GET ${path}`),
   ...["/enroll", "/task", "/task/update", "/task/checklist-toggle", "/send", "/delivered",

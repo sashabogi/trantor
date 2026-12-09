@@ -51,6 +51,14 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
   state.sessionPromptSeq = Number(state.sessionPromptSeq || 0);
 
   const findPrompt = (id) => state.sessionPrompts.find(p => p.id === Number(id));
+  // what a phone may see of a row: a held row reads as queued with held set (#15142)
+  function phonePromptView(p) {
+    const held = p.status === "held";
+    const view = { id: p.id, status: held ? "queued" : p.status,
+      outcome: held ? "" : p.outcome || "", output: p.output || "", error: held ? "" : p.error || "" };
+    if (held) { view.held = true; view.heldReason = p.heldReason || ""; }
+    return view;
+  }
   const isLivePrompt = (p) => p.status === "queued" || p.status === "claimed" || p.status === "held";
 
   // ---- attachments (#12161): bytes live on disk as <id>-<n>.jpg; the row keeps metadata ----
@@ -316,12 +324,13 @@ function pruneMachinesHealth() {
     const isPrompts = P === "/session/prompts";
     const isPrompt = P === "/session/prompt" || P === "/session/prompt/claim" || P === "/session/prompt/ack" || P === "/session/prompt/cancel";
     const isAttachment = P === "/session/attachment";
+    const isPromptStatus = P === "/session/prompts/status";
     const isAnswer = P === "/session/answer";
     const isCrewCommand = P === "/crew/command";
     const isProjectStart = P === "/project/start";
     const isCrewRoster = P === "/crew/roster";
     const isMachinesHealth = P === "/machines/health";
-    if (!isChat && !isPrompts && !isPrompt && !isAttachment && !isAnswer && !isCrewCommand && !isProjectStart && !isCrewRoster && !isMachinesHealth) return false;
+    if (!isChat && !isPrompts && !isPrompt && !isPromptStatus && !isAttachment && !isAnswer && !isCrewCommand && !isProjectStart && !isCrewRoster && !isMachinesHealth) return false;
     const { body, json, canon, scopeAllows, canRead } = ctx;
 
     // #12137: the phone's answer to an AskUserQuestion joins the SAME queue as a plain prompt,
@@ -743,11 +752,23 @@ function pruneMachinesHealth() {
       expireQueued();
       const p = findPrompt(q.id);
       if (!p) return json(res, 404, { error: "prompt not found" });
-      const held = p.status === "held";
-      const view = { id: p.id, status: held ? "queued" : p.status,
-        outcome: held ? "" : p.outcome || "", output: p.output || "", error: held ? "" : p.error || "" };
-      if (held) { view.held = true; view.heldReason = p.heldReason || ""; }
-      return json(res, 200, view);
+      return json(res, 200, phonePromptView(p));
+    }
+
+    // #15328: one read for every pending row the phone tracks, instead of one GET per row per
+    // poll. Scoped to the project in the query (auth.mjs checks read on it); ids that are unknown
+    // or belong to another project are left out, which the phone reads as "not found".
+    if (req.method === "GET" && isPromptStatus) {
+      const project = canon(String(q.project || "").slice(0, 80));
+      if (!project) return json(res, 400, { error: "project required" });
+      const ids = [...new Set(String(q.ids || "").split(",").map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 200);
+      expireQueued();
+      const prompts = [];
+      for (const id of ids) {
+        const p = findPrompt(id);
+        if (p && p.project === project) prompts.push(phonePromptView(p));
+      }
+      return json(res, 200, { prompts });
     }
 
     // The claiming desktop fetches one attachment's bytes. Owner-gated in auth.mjs, absent from
