@@ -160,3 +160,61 @@ fn code_mode_snapshot_delta_uses_dispatch_context_without_repeating_turns() {
     assert_eq!(snap.results.len(), 1);
     assert!(snap.results[0].preview.contains("card #15697"));
 }
+
+#[test]
+fn code_mode_tail_prunes_completed_dispatches() {
+    let initial = FIXTURE.to_string() + "\n";
+    for seed in [false, true] {
+        let mut tail = TranscriptTail::default();
+        if seed {
+            tail.seed_from_raw(&initial);
+        } else {
+            let (_, batch, total) = tail.push_chunk(&initial);
+            assert_eq!(decode_chat_lines_with_context_window(batch, total, 0).results.len(), 1);
+        }
+        let (_, batch, _) = tail.push_chunk("{}\n");
+        assert_eq!(batch, vec!["{}"], "completed dispatch must not be replayed");
+    }
+}
+
+#[test]
+fn code_mode_reused_eval_is_scoped_to_session() {
+    let mut old = rows();
+    for row in &mut old { row["sessionId"] = serde_json::json!("before-resume"); }
+    let mut resumed = rows();
+    for row in &mut resumed { row["sessionId"] = serde_json::json!("after-resume"); }
+    resumed[1]["message"]["content"][0]["tool_use_id"] = serde_json::json!("resumed-repl");
+    let raw = |rows: &[serde_json::Value]| rows.iter().map(|r| r.to_string() + "\n").collect::<String>();
+    let mut tail = TranscriptTail::default();
+    tail.seed_from_raw(&raw(&old[..2]));
+    let (_, batch, total) = tail.push_chunk(&raw(&resumed[2..]));
+    assert!(decode_chat_lines_with_context_window(batch, total, 0).results.is_empty());
+    // Both sessions may have the same eval outstanding; completing one must keep the other.
+    tail.push_chunk(&raw(&resumed[..2]));
+    let (_, batch, total) = tail.push_chunk(&raw(&old[2..]));
+    let snap = decode_chat_lines_with_context_window(batch, total, 0);
+    assert_eq!(snap.results.len(), 1);
+    assert_eq!(snap.results[0].tool_id, old[1]["message"]["content"][0]["tool_use_id"].as_str().unwrap());
+    let (_, batch, total) = tail.push_chunk(&raw(&resumed[2..]));
+    let snap = decode_chat_lines_with_context_window(batch, total, 0);
+    assert_eq!(snap.results.len(), 1);
+    assert_eq!(snap.results[0].tool_id, "resumed-repl");
+    let (_, batch, _) = tail.push_chunk("{}\n");
+    assert_eq!(batch, vec!["{}"]);
+    let combined = [old[..2].to_vec(), resumed[2..].to_vec()].concat();
+    assert!(decode(&combined).results.is_empty());
+}
+
+#[test]
+fn code_mode_quoted_event_does_not_prune_pending_dispatch() {
+    let lines: Vec<_> = FIXTURE.lines().collect();
+    let mut tail = TranscriptTail::default();
+    tail.seed_from_raw(&(lines[..2].join("\n") + "\n"));
+    let quoted = serde_json::json!({"type":"user","message":{"content":[{
+        "type":"tool_result", "tool_use_id":"read-file",
+        "content":"<event kind=\"repl-eval\" eval=\"14\"><result>quoted</result></event>"
+    }]}});
+    tail.push_chunk(&(quoted.to_string() + "\n"));
+    let (_, batch, total) = tail.push_chunk(&(lines[2..].join("\n") + "\n"));
+    assert_eq!(decode_chat_lines_with_context_window(batch, total, 0).results.len(), 1);
+}
