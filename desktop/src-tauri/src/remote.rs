@@ -305,6 +305,8 @@ struct Mirror {
     blocked: bool,
     /// The pending prompt the phone is shown while blocked; None while the session takes input.
     prompt: Option<Value>,
+    /// The sidecar's question card while the pane is blocked on an AskUserQuestion (#15696).
+    question: Option<Value>,
     /// When the current blocked spell with no sidecar began: its id and `since` hold while it lasts.
     unknown_since: Option<u64>,
     have: usize,
@@ -409,26 +411,52 @@ impl Mirror {
         if !matches!(sidecar, Some(asks::OpenPrompt::Unknown)) {
             self.unknown_since = None;
         }
-        let prompt = match sidecar {
-            None | Some(asks::OpenPrompt::Question) => None,
-            Some(asks::OpenPrompt::Dialog(prompt)) => Some(prompt),
+        let (prompt, question) = match sidecar {
+            None => (None, None),
+            Some(asks::OpenPrompt::Question(block)) => (None, block),
+            Some(asks::OpenPrompt::Dialog(prompt)) => (Some(prompt), None),
             Some(asks::OpenPrompt::Unknown) => {
                 let since = *self.unknown_since.get_or_insert(now_ms);
-                Some(json!({"id": format!("unknown_{session}_{since}"), "kind": "unknown",
+                (Some(json!({"id": format!("unknown_{session}_{since}"), "kind": "unknown",
                     "title": UNKNOWN_PROMPT_TITLE, "text": panes::screen_lines(&screen()),
-                    "options": [], "answerable": false, "since": since}))
+                    "options": [], "answerable": false, "since": since})), None)
             }
         };
-        if blocked != self.blocked || prompt != self.prompt {
+        if blocked != self.blocked || prompt != self.prompt || question != self.question {
             self.dirty = true;
         }
         self.blocked = blocked;
         self.prompt = prompt;
+        self.question = question;
+    }
+
+    /// The turns the hub is sent: the transcript's, plus the sidecar's question card on the last
+    /// turn when no transcript block carries that tool_id. Code Mode writes no AskUserQuestion row
+    /// while a REPL script waits on one (#15696); an ordinary ask's own block always wins, so it
+    /// is never shown twice.
+    fn outgoing(&self) -> Vec<Value> {
+        let mut turns = self.turns.clone();
+        let Some(block) = &self.question else {
+            return turns;
+        };
+        let carried = turns.iter().any(|turn| {
+            turn["blocks"].as_array().is_some_and(|blocks| {
+                blocks.iter().any(|old| {
+                    old["tool"] == "AskUserQuestion" && old["tool_id"] == block["tool_id"]
+                })
+            })
+        });
+        if !carried {
+            if let Some(blocks) = turns.last_mut().and_then(|turn| turn["blocks"].as_array_mut()) {
+                blocks.push(block.clone());
+            }
+        }
+        turns
     }
 
     fn payload(&self, project: &str, whole: bool) -> Value {
-        let changed = self
-            .turns
+        let outgoing = self.outgoing();
+        let changed = outgoing
             .iter()
             .find_map(|turn| {
                 let idx = turn["idx"].as_u64()? as usize;
@@ -437,8 +465,7 @@ impl Mirror {
             })
             .unwrap_or(self.total);
         let after = if whole { 0 } else { self.have.min(changed) };
-        let turns: Vec<&Value> = self
-            .turns
+        let turns: Vec<&Value> = outgoing
             .iter()
             .filter(|turn| {
                 turn["idx"]
@@ -478,7 +505,7 @@ impl Mirror {
                 }
                 continue;
             }
-            self.published = self.turns.clone();
+            self.published = self.outgoing();
             self.dirty = false;
             return Ok(());
         }
