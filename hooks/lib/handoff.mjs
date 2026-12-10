@@ -927,7 +927,7 @@ export function readFirstPaths(summary, { max = 12, projectDir = process.cwd() }
 /** Which of `paths` this session actually OPENED, read off its own transcript (#8162) — ground
  *  truth, not testimony: a Read/Grep/Glob tool call naming the path is evidence, "I have read the
  *  handoff" is not. Matches basename as well as full path. @returns {{read: string[], missed: string[]}} */
-export function pathsReadIn(transcriptPath, paths) {
+export function pathsReadIn(transcriptPath, paths, { projectDir = process.cwd() } = {}) {
   const want = (paths || []).filter(Boolean);
   if (!want.length) return { read: [], missed: [] };
   let body = "";
@@ -959,7 +959,12 @@ export function pathsReadIn(transcriptPath, paths) {
       }
     }
   }
+  // Claude Code loads the project's memory index into the successor's context at startup.
+  // Only that exact index is implicit; similarly named files still require a tool read.
+  const index = memoryIndexPath(projectDir);
   const hit = (p) => {
+    const full = p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(projectDir, p);
+    if (index && full === index) return true;
     const base = p.split("/").pop();
     for (const o of opened) if (o === p || o.endsWith("/" + p) || (base && o.endsWith("/" + base)) || o === base) return true;
     return false;
