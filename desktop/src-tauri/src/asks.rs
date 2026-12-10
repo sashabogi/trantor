@@ -236,10 +236,22 @@ fn dialog_options(ask: &AskSidecar) -> Vec<(&'static str, String)> {
 pub(crate) enum OpenPrompt {
     /// No sidecar describes the block: only the screen can say what is asked.
     Unknown,
-    /// An AskUserQuestion: the transcript already carries it to the phone.
-    Question,
+    /// An AskUserQuestion, with the question card built from the sidecar (None when the sidecar
+    /// names no tool_use_id). An ordinary ask's transcript carries the same card; a Code Mode REPL
+    /// script writes no AskUserQuestion row, so the mirror shows this one instead (#15696).
+    Question(Option<serde_json::Value>),
     /// A permission or elicitation dialog, as the hub's `prompt` object.
     Dialog(serde_json::Value),
+}
+
+/// The transcript-shaped AskUserQuestion block for a sidecar's questions, parsed by the same code
+/// that reads a transcript tool_use, so the phone renders and answers it as the usual question card.
+fn question_block(id: &str, questions: &[AskQuestion]) -> Option<serde_json::Value> {
+    let input = serde_json::json!({"questions": questions});
+    let ask = crate::chat::parse_ask_questions(&input)?;
+    let text = ask.first().map(|question| question.question.clone()).unwrap_or_default();
+    Some(serde_json::json!({"kind": "tool", "text": text, "tool": "AskUserQuestion",
+        "tool_id": id, "ask": ask}))
 }
 
 pub(crate) fn open_prompt(dir: &Path, session: &str) -> OpenPrompt {
@@ -247,8 +259,11 @@ pub(crate) fn open_prompt(dir: &Path, session: &str) -> OpenPrompt {
         return OpenPrompt::Unknown;
     };
     if !DIALOG_KINDS.contains(&ask.kind.as_str()) {
-        let question = ask.kind != "relay_ask" && !ask.questions.is_empty();
-        return if question { OpenPrompt::Question } else { OpenPrompt::Unknown };
+        if ask.kind == "relay_ask" || ask.questions.is_empty() {
+            return OpenPrompt::Unknown;
+        }
+        let id = ask.tool_use_id.as_deref().filter(|id| !id.is_empty());
+        return OpenPrompt::Question(id.and_then(|id| question_block(id, &ask.questions)));
     }
     let options = dialog_options(&ask);
     let Some(id) = ask.tool_use_id.as_deref().filter(|id| !id.is_empty() && !options.is_empty())
@@ -1179,7 +1194,12 @@ mod tests {
         assert_eq!(open_prompt(&dir, "sid-none"), OpenPrompt::Unknown);
         assert_eq!(open_prompt(&dir, "../sid-none"), OpenPrompt::Unknown);
         write_ask(&dir, "sid-ask", Some("tool-1"), "/tmp/trantor");
-        assert_eq!(open_prompt(&dir, "sid-ask"), OpenPrompt::Question);
+        assert_eq!(open_prompt(&dir, "sid-ask"), OpenPrompt::Question(Some(serde_json::json!({
+            "kind": "tool", "text": "Ship it?", "tool": "AskUserQuestion", "tool_id": "tool-1",
+            "ask": [{"header": "Ship", "question": "Ship it?", "multiSelect": false,
+                "options": [{"label": "Yes", "description": "Proceed"}]}]}))));
+        write_ask(&dir, "sid-anon", None, "/tmp/trantor");
+        assert_eq!(open_prompt(&dir, "sid-anon"), OpenPrompt::Question(None), "no tool_use_id, no answerable card");
         write_dialog(&dir, "sid-odd", "permission", &["Always allow"], serde_json::json!({}));
         assert_eq!(open_prompt(&dir, "sid-odd"), OpenPrompt::Unknown, "no known option, no buttons");
         write_dialog(&dir, "sid-relay", "relay_ask", &[], serde_json::json!({}));

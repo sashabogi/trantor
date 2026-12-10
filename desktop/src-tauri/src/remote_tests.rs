@@ -1119,17 +1119,108 @@ fn a_blocked_pane_with_no_sidecar_publishes_the_redacted_screen_and_no_buttons()
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn a_blocked_question_card_stays_with_the_transcript() {
-    let dir = scratch("prompt-question");
+const REPL_ASK: &str = "repl_ba4d99cf-b5d6-4b02-b914-ae223e06e16c";
+
+/// The sidecar a Code Mode REPL script's AskUserQuestion wrote in the #15474 drill (#15696).
+fn repl_ask_sidecar(dir: &Path) {
     std::fs::write(dir.join("sid.json"), json!({"session_id": "sid", "project": "trantor",
-        "cwd": "/tmp", "tool_use_id": "ask-1", "kind": "AskUserQuestion", "ts": 0,
-        "questions": [{"question": "Ship?", "options": [{"label": "Yes"}]}]}).to_string()).unwrap();
-    let mut m = mirror();
+        "cwd": "/tmp", "tool_use_id": REPL_ASK, "kind": "AskUserQuestion", "event": "PreToolUse",
+        "ts": 0, "questions": [{"question": "Code Mode trial drill: does this question show on your phone?",
+            "header": "CM drill", "multiSelect": false, "options": [
+                {"label": "App and phone", "description": "Both"},
+                {"label": "App only", "description": "Not on the phone"}]}]}).to_string()).unwrap();
+}
+
+/// The only rows Code Mode writes while the script waits: the REPL call and its dispatch result.
+fn repl_mirror() -> Mirror {
+    Mirror {
+        session: "sid".into(),
+        total: 2,
+        turns: vec![turn(0, "asking from a script"),
+            json!({"idx": 1, "role": "assistant", "blocks": [{"kind": "tool", "text": "const ans = await tools.AskUserQuestion(...)",
+                "tool": "REPL", "tool_id": "toolu_01H81N2x6BdpbwX5wXw1Nr4e"}]})],
+        dirty: true,
+        ..Mirror::default()
+    }
+}
+
+fn card_ids(body: &Value) -> Vec<String> {
+    body["turns"].as_array().unwrap().iter()
+        .flat_map(|turn| turn["blocks"].as_array().unwrap().iter())
+        .filter(|block| block["tool"] == "AskUserQuestion")
+        .map(|block| block["tool_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// #15696 (0): Code Mode's ask has no transcript block, so the sidecar's card rides the last turn
+#[tokio::test]
+async fn a_repl_ask_with_no_transcript_block_posts_its_question_card() {
+    let dir = scratch("prompt-repl-ask");
+    repl_ask_sidecar(&dir);
+    let open = || asks::open_prompt(&dir, "sid");
+    let hub = FakeHub::new(vec![(200, json!({"have": 2})), (200, json!({"have": 2})), (200, json!({"have": 2}))]);
+    let on = AtomicBool::new(true);
+    let mut m = repl_mirror();
+    m.publish("trantor", &hub, &on).await.unwrap();
+
+    m.observe("sid", Some(&statuses("blocked")), "w1:p1", 5, open, unseen);
+    assert!(m.dirty, "a new question card is a change");
+    m.publish("trantor", &hub, &on).await.unwrap();
+    m.observe("sid", Some(&statuses("working")), "w1:p1", 6, open, unseen);
+    m.publish("trantor", &hub, &on).await.unwrap();
+
+    let requests = hub.requests.lock().unwrap();
+    let sent: Vec<&Value> = requests.iter().map(|(_, _, body)| body.as_ref().unwrap()).collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(card_ids(sent[0]), Vec::<String>::new());
+    assert_eq!(sent[1]["prompt"], Value::Null, "a question is a card, never a dialog prompt");
+    assert_eq!(sent[1]["meta"]["blocked"], true);
+    let turns = sent[1]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1, "only the turn that gained the card is resent");
+    assert_eq!(turns[0]["idx"], 1);
+    let card = &turns[0]["blocks"][1];
+    assert_eq!(card["kind"], "tool");
+    assert_eq!(card["tool_id"], REPL_ASK);
+    assert_eq!(card["text"], "Code Mode trial drill: does this question show on your phone?");
+    assert_eq!(card["ask"], json!([{"header": "CM drill", "question": "Code Mode trial drill: does this question show on your phone?",
+        "multiSelect": false, "options": [{"label": "App and phone", "description": "Both"},
+            {"label": "App only", "description": "Not on the phone"}]}]));
+    assert_eq!(card_ids(sent[2]), Vec::<String>::new(), "the card leaves when the pane stops waiting");
+    assert_eq!(sent[2]["turns"].as_array().unwrap().len(), 1);
+    drop(requests);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// #15696 (1): an ordinary ask's own transcript block wins; the sidecar never adds a second card
+#[test]
+fn a_transcript_question_block_is_never_doubled_by_its_sidecar() {
+    let dir = scratch("prompt-question");
+    repl_ask_sidecar(&dir);
+    let mut m = repl_mirror();
+    m.turns.push(json!({"idx": 2, "role": "assistant", "blocks": [{"kind": "tool", "text": "Code Mode trial drill",
+        "tool": "AskUserQuestion", "tool_id": REPL_ASK, "ask": []}]}));
+    m.total = 3;
     m.observe("sid", Some(&statuses("blocked")), "w1:p1", 5, || asks::open_prompt(&dir, "sid"), unseen);
     let body = m.payload("trantor", true);
     assert_eq!(body["meta"]["blocked"], true);
     assert_eq!(body["prompt"], Value::Null);
+    assert_eq!(card_ids(&body), vec![REPL_ASK.to_string()]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// #15696 (2): the phone's answer to the synthesized card types through the usual answer path
+#[tokio::test]
+async fn a_phone_answer_to_a_repl_ask_reaches_the_picker() {
+    let dir = scratch("answer-repl-ask");
+    repl_ask_sidecar(&dir);
+    let prompt = json!({"session": "sid", "toolId": REPL_ASK, "answers": [{"picks": [1]}]});
+    let result = deliver_answer(&prompt, &dir, |session, keys| async move {
+        assert_eq!(session, "sid");
+        assert_eq!(keys, "\x1b[B\r");
+        Ok(())
+    })
+    .await;
+    assert_eq!(result.outcome, "delivered");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
