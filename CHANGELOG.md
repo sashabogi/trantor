@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.80 (2026-12-10)
+
+- Every drag onto the app is now logged once, with the screen it landed on, so the lost drops on an iPad used as a second display can be traced. Nothing else changes.
+
 ## CLI 0.18.181 (2026-12-09)
 
 - Every orchestrator is told how to build with the crew again: check `trantor capacity`, start seats here or on another machine with `trantor up`, contract and gate them over the bus, and use the hub's plan when it answers. Since the planner arrived, orchestrators were only told to ask it, so when it had no answer they built everything with helpers inside their own session.
