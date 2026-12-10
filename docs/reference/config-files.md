@@ -55,3 +55,30 @@ For Linux deployment, the installer writes bind address, enrollment settings, bo
 `configs/dispatcher-policy.json` and `configs/model-catalog.json` must accompany the hub package: startup checks they exist before importing dispatcher code. These are shipped inputs, while active dispatcher policies and evidence are managed by the durable service. Source: [hub/startup-config.mjs:4](../../hub/startup-config.mjs#L4), [lib/dispatcher/policy.mjs:22](../../lib/dispatcher/policy.mjs#L22), [lib/dispatcher/operations.mjs:119](../../lib/dispatcher/operations.mjs#L119).
 
 Legacy lesson migration supplements discovered project names with the comma-separated `TRANTOR_LEGACY_PROJECTS` environment setting. No deployment-specific project names are built in. Source: [lib/lessons.mjs:10](../../lib/lessons.mjs#L10). See [release and deploy](release-and-deploy.md) for service lifecycle.
+
+### Crew seat retirement
+
+Machine `config.json` accepts a `seatRetirement` setting, read when a runner starts:
+
+```json
+{
+  "seatRetirement": {
+    "idleHours": 2,
+    "keep": { "trantor": ["codex-16"] }
+  }
+}
+```
+
+Idle seats retire after two hours by default; `idleHours: 0` disables idle retirement.
+Exhausted seats retire after their known reset, or when no reset is known. Owed
+messages, held questions, open cards (including testing gates), and pulse missions
+hold retirement. An unreadable board or inbox also holds it. Every named keep seat
+is retained, including the last seat in the list, without warning about its idle age.
+Checks run at poll boundaries, so retirement can lag by one poll (up to 280 seconds).
+
+Retirement writes `retired-<persona>-<project>.json` with the reason, session and
+restart command, sends one status line, unregisters presence and exits the runner.
+`trantor up <persona>` starts it again; its worktree and persona are retained.
+`trantor doctor` shows the policy. Runners prune dead seat rows in their own project's
+local `crew-windows.txt` every five minutes, after a five-minute startup grace,
+using a successful process snapshot. Workspace and orchestrator rows remain intact.

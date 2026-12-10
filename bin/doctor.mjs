@@ -26,6 +26,8 @@ import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
 
 import { collectorDoctorRow } from "../lib/collector-health.mjs";
 import { guardianStatus } from "../lib/guardian/service.mjs";
+import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-retirement.mjs";
+import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 
 const H = homedir();
@@ -551,6 +553,7 @@ section("iOS simulator driver");
 }
 
 section("the fleet (is it actually running?)");
+note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject())));
 {
   const busDir = join(H, ".agent-bus");
   // 1. Undelivered queues. crew-runner persists pending-<agent>-<project>.json on every failed

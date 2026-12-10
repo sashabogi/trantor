@@ -64,6 +64,7 @@ import {
 } from "../lib/state/driver.mjs";
 import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn, defaultFlagsFile } from "../lib/state/flags.mjs";
+import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireIdleSeat } from "../lib/seat-retirement.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
@@ -1876,6 +1877,42 @@ async function resolveWakeCard(messages, { session }) {
     await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
   }
   let lastTurnAt = releaseState?.lastTurnAt || Date.now();
+  async function checkRetirement() {
+    const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
+    const policy = seatRetirementPolicy(machineConfig, PROJ);
+    const state = { persona: PERSONA, now: Date.now(), lastTurnAt, park: parkState,
+      owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: false, policy };
+    if (!seatRetirementReason({ ...state, cards: [] })) return;
+    try {
+      const result = await api(`/tasks?project=${encodeURIComponent(PROJ)}`);
+      const cards = Array.isArray(result.tasks) ? result.tasks.filter(card => card.assignee === SESSION) : null;
+      if (cards && sessionCard > 0 && !cards.some(card => card.id === sessionCard)) {
+        const bound = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${sessionCard}`);
+        if (!bound.task) return;
+        cards.push(bound.task);
+      }
+      const reason = seatRetirementReason({ ...state, cards });
+      if (!reason) return;
+      const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`);
+      if (!Array.isArray(inbox.messages) || inbox.messages.some(shouldWake)) return;
+      savePending(pendingWake, pendingBcast);
+      await retireIdleSeat({ bus, project: PROJ, persona: PERSONA, session: SESSION,
+        reason, sid, now: Date.now(), attemptId: BOOT_TS, post: api, stopContainers: () => janitorStop("seat retired") });
+      writeTurnState(PERSONA, PROJ, { phase: "retired", since: Date.now(), reason });
+      process.exit(0);
+    } catch (error) { log(`retirement held: ${error.message}`); }
+  }
+  let lastRowSweep = 0;
+  function sweepDeadRows() {
+    if (Date.now() - lastRowSweep < 300000) return;
+    lastRowSweep = Date.now();
+    const snapshot = spawnSync("ps", ["-axo", "command="], { encoding: "utf8", timeout: 5000 });
+    if (snapshot.status !== 0) return;
+    try {
+      const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
+      pruneDeadSeatRows({ path: join(bus, "crew-windows.txt"), project: PROJ, commands: snapshot.stdout.split("\n") });
+    } catch (error) { log(`stale seat rows retained: ${error.message}`); }
+  }
   async function checkTurnless() {
     const cardStatuses = {};
     for (;;) {
@@ -1960,6 +1997,7 @@ async function resolveWakeCard(messages, { session }) {
   let hubUnreachableSince = 0;
   while (true) {
     restartForRelease();
+    sweepDeadRows();
     // pulse first: a due mission beat runs even on a silent bus. Measured from the END of the
     // last turn, so a long turn doesn't stack an immediate pulse on top of itself.
     if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
@@ -2023,7 +2061,7 @@ async function resolveWakeCard(messages, { session }) {
     }
     hubUnreachableSince = 0;
     await worktreeStatus.heartbeat();
-    if (!msgs.length) continue;                       // heartbeat tick, nothing for us
+    if (!msgs.length) { await checkRetirement(); continue; } // retirement requires a quiet inbox
     // never wake on your own broadcasts: a claude seat's report contains "claude:" and matched the
     // @mention filter, buying one echo turn per report (seen live on the first pulsed orchestrator)
     msgs = msgs.filter(m => m.from !== SESSION);
@@ -2088,7 +2126,7 @@ async function resolveWakeCard(messages, { session }) {
         text: `⛔ cross-project: ${SESSION} is ${PROJ}'s seat, not ${sp}'s — dropped without acting. Link them first: trantor policy link ${PROJ} ${sp} --reason "<why>"` }).catch(() => {});
     }
     const wake = wakeCandidates.filter(m => !crossProject.includes(m));
-    if (!wake.length) { if (freshBatch.kept.length) { savePending(pendingWake, pendingBcast); log(`${freshBatch.kept.length} broadcast(s) batched (no wake) — ${pendingBcast.length} pending`); } continue; }
+    if (!wake.length) { if (freshBatch.kept.length) { savePending(pendingWake, pendingBcast); log(`${freshBatch.kept.length} broadcast(s) batched (no wake) — ${pendingBcast.length} pending`); } await checkRetirement(); continue; }
     // Queue BEFORE running the turn, and persist immediately. Everything between here and a clean
     // exit 0 — the CLI dying, the machine losing power — now leaves a record of what this seat owes.
     stampWakeDelivery(wake);
