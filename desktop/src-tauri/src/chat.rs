@@ -471,7 +471,7 @@ pub(crate) struct TranscriptTail {
     pub(crate) byte_offset: u64,
     pub(crate) line_offset: usize,
     pub(crate) pending: String,
-    repl_dispatches: std::collections::HashMap<String, String>,
+    repl_dispatches: std::collections::HashMap<(String, String), String>,
 }
 
 impl TranscriptTail {
@@ -519,7 +519,7 @@ impl TranscriptTail {
             .collect::<Vec<_>>();
         self.line_offset += lines.len();
         let mut decoded_lines: Vec<String> = self.repl_dispatches.values().cloned().collect();
-        self.repl_dispatches.extend(repl_dispatch_rows(lines.iter().map(String::as_str)));
+        update_repl_dispatch_rows(&mut self.repl_dispatches, lines.iter().map(String::as_str));
         decoded_lines.extend(lines);
         (after, decoded_lines, self.line_offset)
     }
@@ -656,19 +656,46 @@ pub(crate) fn preview_of(v: &serde_json::Value) -> String {
     }
 }
 
-// Keep only dispatch acknowledgements as invisible context for later tail batches.
-fn repl_dispatch_rows<'a>(lines: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<String, String> {
-    lines.into_iter().filter(|line| line.contains("asyncDispatched"))
-        .filter_map(|line| {
-            let row: serde_json::Value = serde_json::from_str(line).ok()?;
-            if row["toolUseResult"]["asyncDispatched"] != true { return None; }
-            let block = row["message"]["content"].as_array()?.iter()
-                .find(|b| b["type"] == "tool_result")?;
-            let eval = dispatched_eval(block["content"].as_str()?)?;
-            let context = serde_json::json!({"type": "user", "message": {"content": [block]},
-                "toolUseResult": {"asyncDispatched": true}});
-            Some((eval.to_string(), context.to_string()))
-        }).collect()
+// Keep only dispatch acknowledgements still waiting for an event, scoped to their session.
+fn repl_dispatch_rows<'a>(lines: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<(String, String), String> {
+    let mut pending = std::collections::HashMap::new();
+    update_repl_dispatch_rows(&mut pending, lines);
+    pending
+}
+
+fn repl_eval_key(row: &serde_json::Value, eval: &str) -> (String, String) {
+    (row["sessionId"].as_str().unwrap_or_default().to_string(), eval.to_string())
+}
+
+fn update_repl_dispatch_rows<'a>(
+    pending: &mut std::collections::HashMap<(String, String), String>,
+    lines: impl IntoIterator<Item = &'a str>,
+) {
+    let mut poll_calls = std::collections::HashSet::new();
+    for line in lines {
+        if skippable_big_row(line) { continue; }
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue; };
+        let Some(blocks) = row["message"]["content"].as_array() else { continue; };
+        for block in blocks {
+            if block["type"] == "tool_use" && block["name"] == "Poll" {
+                if let Some(id) = block["id"].as_str() { poll_calls.insert(id.to_string()); }
+            }
+            if block["type"] != "tool_result" { continue; }
+            let raw = text_content(&block["content"]);
+            if row["toolUseResult"]["asyncDispatched"] == true {
+                if let Some(eval) = dispatched_eval(&raw) {
+                    let context = serde_json::json!({"type": "user", "sessionId": row["sessionId"],
+                        "message": {"content": [block]}, "toolUseResult": {"asyncDispatched": true}});
+                    pending.insert(repl_eval_key(&row, eval), context.to_string());
+                }
+            } else if row["toolUseResult"].get("eventCount").is_some()
+                || block["tool_use_id"].as_str().is_some_and(|id| poll_calls.contains(id)) {
+                for (eval, _, _) in repl_events(&raw) {
+                    pending.remove(&repl_eval_key(&row, &eval));
+                }
+            }
+        }
+    }
 }
 
 fn dispatched_eval(text: &str) -> Option<&str> {
@@ -752,7 +779,7 @@ where
     let mut results: Vec<ChatToolResult> = Vec::new();
     // tool_use id -> (tool name, row time), so a later result can state its duration and exit code.
     let mut pending_calls: std::collections::HashMap<String, (String, Option<u64>)> = std::collections::HashMap::new();
-    let mut repl_calls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut repl_calls: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
     let mut receipt_texts: Vec<String> = Vec::new();
     let mut turn_ended = false;
     let mut meta = ChatMeta {
@@ -1010,7 +1037,7 @@ where
                                     || v["toolUseResult"].get("code").is_some();
                                 if is_repl {
                                     if let Some(eval) = dispatched_eval(&preview) {
-                                        repl_calls.insert(eval.to_string(), id.to_string());
+                                        repl_calls.insert(repl_eval_key(&v, eval), id.to_string());
                                         continue;
                                     }
                                 }
@@ -1019,8 +1046,8 @@ where
                                 if is_poll {
                                     let raw = text_content(b.get("content").unwrap_or(&empty));
                                     for (eval, ok, output) in repl_events(&raw) {
-                                        if let Some(repl_id) = repl_calls.get(&eval) {
-                                            results.push(ChatToolResult { tool_id: repl_id.clone(), ok,
+                                        if let Some(repl_id) = repl_calls.remove(&repl_eval_key(&v, &eval)) {
+                                            results.push(ChatToolResult { tool_id: repl_id, ok,
                                                 preview: output + &repl_tools(&v), exit_code: None, duration_ms: None });
                                         }
                                     }
