@@ -22,7 +22,7 @@ const tasks = Array.from({ length: 150 }, (_, i) => ({
   ts: now - (150 - i) * 1000, updated: now - (150 - i) * 1000,
   log: [{ by: 'fixture', text: 'PRIVATE NOTE '.repeat(1000) }],
 }));
-// Old terminal cards would otherwise sort ahead of all active work.
+// Both old and recent terminal cards must stay out of the kickoff work list.
 for (const [index, status, age] of [[149, 'done', 8], [148, 'failed', 8], [147, 'done', 1], [146, 'failed', 1]]) {
   Object.assign(tasks[index], { status, ts: now - age * day, updated: now - age * day });
 }
@@ -47,20 +47,22 @@ try {
   const ids = [...result.matchAll(/^#(\d+) /gm)].map(m => Number(m[1]));
   const expected = tasks.filter(t => t.status === 'doing').sort((a, b) => b.updated - a.updated).slice(0, 40).map(t => t.id);
   assert.deepEqual(ids, expected);
-  assert.equal(lines[40], '108 more; read one with relay_board({card})');
+  assert.equal(lines[40], '106 more; read one with relay_board({card})');
   assert.ok(lines.slice(0, 40).every(line => line.includes('doing') && line.includes('easy') && line.length < 160));
   assert.ok(!result.includes('PRIVATE NOTE') && !result.includes('related done cards:'));
   assert.equal(requests.length, 1);
   assert.equal(requests[0].searchParams.get('card'), null);
 
-  // Reduce active work to expose ordering and terminal-card age filtering below the cap.
+  // Reduce active work to expose ordering and terminal-card exclusion below the cap.
   tasks.splice(0, 140);
   const small = await read({ mine: true });
-  assert.deepEqual([...small.matchAll(/^#(\d+) /gm)].map(m => Number(m[1])), [144, 141, 146, 143, 145, 142, 148, 147]);
-  assert.ok(!small.includes('#150 ') && !small.includes('#149 '));
+  assert.deepEqual([...small.matchAll(/^#(\d+) /gm)].map(m => Number(m[1])), [144, 141, 146, 143, 145, 142]);
+  assert.ok([147, 148, 149, 150].every(id => !small.includes(`#${id} `)));
+  tasks.splice(0, 6);
+  assert.equal(await read({ mine: true }), `bounded: no cards assigned to ${session} in doing/testing/todo`);
   const single = await read({ card: 148 });
   assert.ok(single.includes('PRIVATE NOTE') && single.includes('notes (1):') && single.includes('related done cards:'));
-  console.log('bounded mine: 150-card size, order, cap, age, summaries, single-card detail passed');
+  console.log('bounded mine: 150-card size, order, cap, terminal exclusion, empty list, summaries, single-card detail passed');
 } finally {
   await client.close();
   await new Promise(resolve => hub.close(resolve));

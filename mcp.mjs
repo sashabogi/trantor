@@ -514,7 +514,7 @@ function cardView(tasks, id, proj) {
 server.tool("relay_board", "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
   { project: z.string().optional(),
     card: z.number().optional().describe("read ONE card (with its notes and related done cards) instead of the board; call this when starting a card"),
-    mine: z.boolean().optional().describe("compact cards assigned to the calling session: doing/testing/todo first, newest within status, recent done/failed; at most 40; read card for details; first call when a wake names no card id") },
+    mine: z.boolean().optional().describe("compact cards assigned to the calling session: doing/testing/todo only, in that order, newest within status; at most 40; read card for details; first call when a wake names no card id") },
   async ({ project, card, mine }) => {
   const proj = project || PROJECT;
   // #6983: ask for the SLIM projection, and for that one card full when opening one. The board
@@ -524,16 +524,10 @@ server.tool("relay_board", "Show a project's Kanban board (cards, status, assign
   if (mine) {
     // #15454: keep assignment discovery bounded; full notes belong to a single-card read.
     const slim = await api("GET", `/tasks?project=${encodeURIComponent(proj)}&fields=slim`);
-    const cutoff = Date.now() - 7 * 86400000;
-    const priority = status => {
-      const index = OPEN_CARD_STATUSES.indexOf(status);
-      return index < 0 ? OPEN_CARD_STATUSES.length : index;
-    };
     const own = (slim.tasks || [])
       .filter(t => t.assignee === SESSION && !isMessageCardTitle(t.title)
-        && (OPEN_CARD_STATUSES.includes(t.status)
-          || (["done", "failed"].includes(t.status) && (t.updated || t.ts || 0) >= cutoff)))
-      .sort((a, b) => priority(a.status) - priority(b.status)
+        && OPEN_CARD_STATUSES.includes(t.status))
+      .sort((a, b) => OPEN_CARD_STATUSES.indexOf(a.status) - OPEN_CARD_STATUSES.indexOf(b.status)
         || (b.updated || b.ts || 0) - (a.updated || a.ts || 0) || b.id - a.id);
     // #13923: the instance fence. Cards whose assignment predates this seat instance's start are
     // passed over (they stay on the board, untouched) unless a direct post-start message contracted
@@ -552,7 +546,7 @@ server.tool("relay_board", "Show a project's Kanban board (cards, status, assign
     // Say what was passed over in BOTH shapes: the seat that sees nothing must know there is
     // nothing to fetch, and the seat holding a fresh card must not sweep the board for the rest.
     const ignoredNote = ignored ? ` (${ignored} assignment(s) made before this seat instance started — old assignments stay on the board until a contract cites them)` : "";
-    if (!list.length) return { content: [{ type: "text", text: `${proj}: no cards assigned to ${SESSION} in doing/testing/todo or recent done/failed${ignoredNote}` }] };
+    if (!list.length) return { content: [{ type: "text", text: `${proj}: no cards assigned to ${SESSION} in doing/testing/todo${ignoredNote}` }] };
     const lines = list.slice(0, 40).map(t => {
       const title = String(t.title || "").replace(/\s+/g, " ").trim();
       return `#${t.id} [${t.status}] ${t.difficulty || "unrated"} · ${title.length > 120 ? title.slice(0, 119) + "…" : title}`;

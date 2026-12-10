@@ -88,17 +88,17 @@ ok("all seven seed cards landed", [a, b, c, d, e, f, m].every(Number.isInteger) 
   const ids = [...out.matchAll(/^#(\d+) /gm)].map(x => Number(x[1]));
   ok("both doing cards come back — a seat with two cards in doing gets BOTH", ids.includes(a) && ids.includes(b), `got ${JSON.stringify(ids)}`);
   ok("testing and todo count as open work too", ids.includes(c) && ids.includes(d), `got ${JSON.stringify(ids)}`);
-  ok("status priority, then newest first", JSON.stringify(ids) === JSON.stringify([b, a, c, d, e]), `got ${JSON.stringify(ids)}`);
-  ok("recent done cards follow open work", ids.includes(e), `got ${JSON.stringify(ids)}`);
+  ok("status priority, then newest first", JSON.stringify(ids) === JSON.stringify([b, a, c, d]), `got ${JSON.stringify(ids)}`);
+  ok("done cards are never kickoff work", !ids.includes(e), `got ${JSON.stringify(ids)}`);
   ok("another session's cards are NOT mine", !ids.includes(f) && !out.includes("card F"), out.slice(0, 120));
   ok("message-cards are never listed as work", !ids.includes(m) && !out.includes("NEW BUS MESSAGE"), out.slice(0, 120));
-  ok("only eligible assigned cards appear", ids.length === 5, `got ${ids.length} card(s)`);
+  ok("only eligible assigned cards appear", ids.length === 4, `got ${ids.length} card(s)`);
 }
 
 // ---- 3. summaries omit details; single-card reads retain them ----------------------------------
 {
   const out = text(await call("relay_board", { mine: true }));
-  ok("mine uses one line per card", out.split("\n").length === 5);
+  ok("mine uses one line per card", out.split("\n").length === 4);
   ok("mine omits notes and related cards", !out.includes("notes (") && !out.includes("plan: mine drill A") && !out.includes("related done cards:"));
   const one = text(await call("relay_board", { card: a }));
   ok("card:<id> retains its title, status, and note",
