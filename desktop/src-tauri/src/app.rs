@@ -289,6 +289,7 @@ pub fn run() {
             subagents::subagent_tail,
             balances_refresh,
             machine_id,
+            own_machine_names,
             crew_controls::workspace_cli,
             crew_controls::machine_cli,
             trantor_cli_compatibility,

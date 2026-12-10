@@ -231,6 +231,17 @@ pub(crate) fn machine_id() -> String {
     machine_id_in(&desktop_bus_dir())
 }
 
+/// #15459: every name a hub peer on THIS machine may carry: the runner publishes its config's
+/// machineLabel when set, else hostId() (machine-id). Workspace compares a seat's machine to these
+/// to decide whether its terminal lives here or behind SSH.
+#[tauri::command]
+pub(crate) fn own_machine_names() -> Vec<String> {
+    let mut names = vec![machine_id(), crate::agent_cli::local_machine_label()];
+    names.retain(|n| !n.is_empty());
+    names.dedup();
+    names
+}
+
 #[cfg(test)]
 mod machine_id_tests {
     use super::machine_id_in;

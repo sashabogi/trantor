@@ -779,6 +779,9 @@ struct HerdrSeatState {
     #[serde(flatten)]
     seat: HerdrSeat,
     status: Option<String>,
+    /// #15459: whether herdr reports an agent in this row's pane; None when herdr is unreachable.
+    /// A stale row from an old local crew keeps a bare shell, which is no seat surface.
+    live: Option<bool>,
 }
 
 #[tauri::command]
@@ -794,11 +797,7 @@ pub(crate) fn herdr_seats() -> Result<String, String> {
     let seats = parse_herdr_seats(&raw);
     // #14775: one agent.list per refresh, never an agent.get per row. Rows whose pane is a bare
     // shell now (every other project's orchestrator after a reboot) used to fail one call each.
-    let statuses = if seats.iter().any(|s| s.kind == "helper" || s.kind == "orch") {
-        herdr::agent_statuses()
-    } else {
-        None
-    };
+    let statuses = if seats.is_empty() { None } else { herdr::agent_statuses() };
     serde_json::to_string(&herdr_seat_states(seats, statuses.as_ref())).map_err(|e| e.to_string())
 }
 
@@ -819,7 +818,8 @@ fn herdr_seat_states(
                 "orch" => status_of(&seat.surface),
                 _ => None,
             };
-            Some(HerdrSeatState { seat, status })
+            let live = statuses.map(|m| m.contains_key(&seat.surface));
+            Some(HerdrSeatState { seat, status, live })
         })
         .collect()
 }
@@ -916,6 +916,18 @@ mod session_tests {
             ],
             "a live orchestrator keeps its state, a bare-shell orch row keeps its row, a dead helper drops"
         );
+    }
+
+    // #15459: an old local crew row whose pane lost its agent says so, so a remote seat is not
+    // answered with that pane's bare shell.
+    #[test]
+    fn herdr_seat_states_mark_whether_the_pane_holds_an_agent() {
+        let map: std::collections::HashMap<String, String> = [("w6:p1".to_string(), "working".to_string())].into();
+        let out = herdr_seat_states(vec![seat("ibkr", "herdr", "w2V:pV"), seat("ibkr", "herdr", "w6:p1")], Some(&map));
+        let got: Vec<_> = out.iter().map(|s| (s.seat.surface.as_str(), s.live)).collect();
+        assert_eq!(got, vec![("w2V:pV", Some(false)), ("w6:p1", Some(true))]);
+        let unknown = herdr_seat_states(vec![seat("ibkr", "herdr", "w2V:pV")], None);
+        assert_eq!(unknown[0].live, None, "herdr unreachable is no answer, not a dead pane");
     }
 
     #[test]
