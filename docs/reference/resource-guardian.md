@@ -1,7 +1,7 @@
 # Resource guardian
 
 The guardian samples agent-owned processes every five seconds. It ships in **dry-run** mode:
-incidents produce `would stop` lines and episode messages, with no signals. `trantor duty up`
+incidents produce observation messages, with no signals. `trantor duty up`
 installs the watcher alongside the duty services; `trantor doctor` shows its last sample,
 mode, pending stops and sampling or delivery failures.
 
@@ -29,6 +29,7 @@ Merge this section into `~/.agent-bus/config.json` (or `$AGENT_BUS_DIR/config.js
     "swapGrowthBytes": 2147483648,
     "swapWindowMs": 60000,
     "pressureMs": 30000,
+    "pressureMinBytes": 1073741824,
     "stopIntervalMs": 30000,
     "psiSomeAvg10": 10,
     "graceMs": 10000
@@ -88,11 +89,17 @@ and `tailscaled`. Configured names extend these defaults; they never establish o
 * Swap contributes only when it grows by more than 2 GiB within a rolling 60-second window.
   This growth signal also requires the 30-second hold. High but static swap never triggers
   the pressure rule; the former absolute `swapBytes` setting has no effect.
-* For pressure stops, eligible orphans come first, then the largest eligible subtree. At
+* Pressure stops require summed tree RSS of at least `pressureMinBytes` (1 GiB by default).
+  Among trees meeting that minimum, eligible orphans come first, then the largest subtree. At
   most one new pressure stop starts every 30 seconds, with fresh measurements between
   selections and no new pressure stop while a tree is still stopping. The pressure cooldown
   applies in dry-run too, is checkpointed before TERM, and survives restarts. Neither timing
   setting can be lower than 30 seconds.
+
+When sustained pressure has no tree meeting the minimum, nothing is stopped. One pressure
+episode names the five largest process consumers, including protected and unowned processes.
+Its state survives restart; repeated samples do not repeat the report. A normal pressure
+sample rearms reporting. RSS is an estimate of reclaimable memory.
 
 The independent memory-cap and orphan-age rules select every qualifying unprotected tree
 on that cycle, regardless of pressure or its cooldown. All three orphaned over-cap workers
@@ -105,8 +112,11 @@ grace period. Every signal rechecks the PID's start identity against its recorde
 It never uses process-group signals or command-pattern kills. A child escaping its parent
 retains its recorded owner and remains eligible on later samples.
 
-Episode messages name the processes, owner, reasons and memory. Dry-run reports targeted
-RSS. Enforced stops report RSS recorded when targeting departed processes as an estimate;
+Episode messages name the processes, owner, rules, configured thresholds and memory.
+Every dry-run message starts: **DRY RUN: nothing was stopped. No action needed; the guardian
+is observing.** It describes observed processes and targeted RSS without requesting a reply.
+Enforcing messages say which processes stopped and explain how to keep future processes:
+add their executable basename to `resourceGuardian.keep` in config.json and restart the guardian. Enforced stops report RSS recorded when targeting departed processes as an estimate;
 this is not a claim about physical memory freed or swap reclamation. Repeated samples of
 the same unresolved episode do not send more messages. Recovery rearms detection.
 A durable outbox retries unavailable hub deliveries with stable operation IDs.
