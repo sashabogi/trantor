@@ -86,15 +86,15 @@ test('tree memory sums descendants; unrelated large processes are untouched', as
   assert.deepEqual(h.signals, []);
 });
 
-test('dry-run reports one orphan at a time and rearms after recovery', async () => {
+test('dry-run reports all qualifying orphans in one episode and rearms after recovery', async () => {
   const h = harness();
   const rows = [101, 102, 103].map(pid => row(pid, { env, rss: 9 * GiB, command: 'node (vitest)' }));
   const first = await h.sample(rows);
   assert.equal(first.events.length, 1);
-  assert.equal(first.events[0].targets.length, 1);
+  assert.equal(first.events[0].targets.length, 3);
   const text = episodeText(first.events[0]);
   assert.match(text, /would stop 101 node \(vitest\)/);
-  assert.match(text, /owner seat-a:example.*9.00 GiB RSS targeted/);
+  assert.match(text, /owner seat-a:example.*27.00 GiB RSS targeted/);
   console.log(`FAKE TABLE: ${text}`);
   for (let i = 0; i < 5; i++) assert.equal((await h.sample()).events.length, 0);
   assert.deepEqual(h.signals, []);
@@ -303,17 +303,14 @@ test('sampling failure is visible and cannot signal from a stale snapshot', asyn
   assert.match(guardianStatus({ bus }).message, /process table unavailable/);
 });
 
-test('cooldown serializes even simultaneous cap and orphan violations', async () => {
+test('cap and orphan rules bypass a pending pressure stop and its cooldown', async () => {
   const h = harness({ dryRun: false });
-  const rows = [row(10, { env, rss: 9 * GiB }), row(20, { env, rss: 12 * GiB })];
-  await h.sample(rows, { pressure: 'critical' });
-  assert.deepEqual(h.signals, [[20, 'SIGTERM']]);
-  h.advance(5000); await h.sample([rows[0]], { pressure: 'critical' });
-  assert.equal(h.signals.length, 1);
-  h.advance(24999); await h.sample([rows[0]], { pressure: 'critical' });
-  assert.equal(h.signals.length, 1);
-  h.advance(1); await h.sample([rows[0]], { pressure: 'critical' });
-  assert.deepEqual(h.signals.at(-1), [10, 'SIGTERM']);
+  const worker = row(10, { ppid: 9, env });
+  for (let i = 0; i <= 6; i++) { await h.sample([worker], { pressure: 'critical' }); h.advance(5000); }
+  assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
+  await h.sample([worker, row(20, { ppid: 9, env, rss: 9 * GiB }), row(30, { env })], { pressure: 'critical' });
+  assert.deepEqual(h.signals, [[10, 'SIGTERM'], [30, 'SIGTERM'], [20, 'SIGTERM']]);
+  assert.equal(h.guardian.saved().lastStopAt, 1030000, 'cap/orphan stops do not extend pressure cooldown');
 });
 
 test('a vanished process before TERM produces no stopped claim', async () => {
@@ -467,13 +464,31 @@ test('sustained pressure stops at most one new tree per 30 seconds, even when th
   assert.deepEqual(h.signals, [[10, 'SIGTERM'], [20, 'SIGTERM']]);
 });
 
-test('cooldown survives restart; pressure duration does not count daemon downtime', async () => {
+test('three orphaned over-cap workers stop in one cycle and produce one episode', async () => {
   const h = harness({ dryRun: false });
-  await h.sample([row(10, { env, rss: 9 * GiB })]);
-  const rows = [row(20, { env, rss: 9 * GiB })], signals = [];
-  let now = 1029999;
-  const next = new Guardian({ config: { dryRun: false }, saved: h.guardian.saved(), now: () => now,
+  const rows = [101, 102, 103].map(pid => row(pid, { env, rss: 9 * GiB }));
+  const result = await h.sample(rows);
+  assert.equal(result.selected.length, 3);
+  assert.deepEqual(h.signals, [[101, 'SIGTERM'], [102, 'SIGTERM'], [103, 'SIGTERM']]);
+  h.advance(10000);
+  await h.sample(rows);
+  assert.deepEqual(h.signals.slice(3), [[101, 'SIGKILL'], [102, 'SIGKILL'], [103, 'SIGKILL']]);
+  const finished = await h.sample([]);
+  assert.equal(finished.events.length, 1);
+  assert.equal(finished.events[0].targets.length, 3);
+  assert.equal((await h.sample([])).events.length, 0);
+});
+
+test('cooldown survives restart; pressure duration does not count daemon downtime', async () => {
+  const config = { dryRun: false, stopIntervalMs: 60000, orphanMs: 2000000 };
+  const h = harness(config);
+  for (let i = 0; i <= 6; i++) { await h.sample([row(10, { env })], { pressure: 'warn' }); h.advance(5000); }
+  const rows = [row(20, { env })], signals = [];
+  let now = 1050000;
+  const next = new Guardian({ config, saved: h.guardian.saved(), now: () => now,
     inspect: async () => rows[0], signal: (pid, kind) => signals.push([pid, kind]) });
+  for (; now <= 1080000; now += 5000) assert.equal((await next.sample(rows, { pressure: 'warn' })).selected.length, 0);
+  now = 1089999;
   assert.equal((await next.sample(rows, { pressure: 'warn' })).selected.length, 0);
   now++;
   assert.equal((await next.sample(rows, { pressure: 'warn' })).selected[0].root.pid, 20);
@@ -535,12 +550,12 @@ test('sampler classifies Node services, strips argv, and fails closed on unreada
 });
 
 test('cooldown and ownership are checkpointed before a TERM leaves the engine', async () => {
-  const worker = row(10, { env, rss: 9 * GiB });
-  let saved;
-  const guardian = new Guardian({ config: { dryRun: false }, now: () => 1000000, inspect: async () => worker,
+  const worker = row(10, { ppid: 9, env });
+  let saved, now = 1000000;
+  const guardian = new Guardian({ config: { dryRun: false }, now: () => now, inspect: async () => worker,
     checkpoint: () => { saved = guardian.saved(); }, signal: () => {
-      assert.equal(saved.lastStopAt, 1000000);
+      assert.equal(saved.lastStopAt, 1030000);
       assert.ok(saved.owners.some(([key]) => key === '10:start-10'));
     } });
-  await guardian.sample([worker]);
+  for (; now <= 1030000; now += 5000) await guardian.sample([worker], { pressure: 'warn' });
 });

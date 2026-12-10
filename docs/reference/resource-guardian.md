@@ -75,15 +75,17 @@ safely distinguished from a worker. The full ancestry is refreshed before every 
 * Swap contributes only when it grows by more than 2 GiB within a rolling 60-second window.
   This growth signal also requires the 30-second hold. High but static swap never triggers
   the pressure rule; the former absolute `swapBytes` setting has no effect.
-* Eligible orphans come first, then the largest eligible subtree. At most one new tree stop
-  starts every 30 seconds, with fresh measurements between selections and no new tree while
-  one is still stopping. This limit also covers cap/orphan rules and dry-run selections,
-  preventing either path from bypassing the pressure throttle. The cooldown is checkpointed
-  before TERM and survives restarts. Neither timing setting can be lower than 30 seconds.
+* For pressure stops, eligible orphans come first, then the largest eligible subtree. At
+  most one new pressure stop starts every 30 seconds, with fresh measurements between
+  selections and no new pressure stop while a tree is still stopping. The pressure cooldown
+  applies in dry-run too, is checkpointed before TERM, and survives restarts. Neither timing
+  setting can be lower than 30 seconds.
 
-The independent memory-cap and orphan-age rules can still select a worker without pressure.
-The 30-second stop limit supersedes the earlier three-orphans-within-30-seconds drill;
-three separate trees require at least 60 seconds between the first and third stop starts.
+The independent memory-cap and orphan-age rules select every qualifying unprotected tree
+on that cycle, regardless of pressure or its cooldown. All three orphaned over-cap workers
+in the drill therefore receive TERM together, then KILL after the grace period if needed,
+and produce one episode message for their owning session. A cycle selecting cap/orphan
+trees does not also select an additional pressure-only tree; the next sample remeasures.
 
 Enforcement sends TERM to individually verified PIDs, then KILL to survivors after the
 grace period. Every signal rechecks the PID's start identity against its recorded owner.
