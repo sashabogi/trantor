@@ -703,12 +703,29 @@ fn dispatched_eval(text: &str) -> Option<&str> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
-fn repl_tools(row: &serde_json::Value) -> String {
-    let names = row["toolUseResult"]["toolsUsed"].as_array().map(|items| {
-        items.iter().filter_map(|v| v.as_str()).filter(|s| !matches!(*s, "REPL" | "Poll"))
-            .collect::<Vec<_>>().join(", ")
-    }).unwrap_or_default();
-    if names.is_empty() { String::new() } else { format!("\nTools: {names}") }
+// Code Mode writes inner outputs outside message.content. Keep this fallback virtual-only.
+fn virtual_result_preview(output: &serde_json::Value) -> String {
+    let value = if let Some(file) = output.get("file").and_then(|f| f.get("content")) {
+        file.clone()
+    } else if output.get("stdout").is_some() || output.get("stderr").is_some() {
+        serde_json::Value::String(["stdout", "stderr"].iter()
+            .filter_map(|key| output[*key].as_str()).filter(|s| !s.is_empty())
+            .collect::<Vec<_>>().join("\n"))
+    } else if let Some(answers) = output.get("answers").and_then(|a| a.as_object()) {
+        serde_json::Value::String(answers.iter().map(|(q, a)|
+            format!("{q}: {}", a.as_str().map(String::from).unwrap_or_else(|| a.to_string())))
+            .collect::<Vec<_>>().join("\n"))
+    } else if let Some(content) = output.get("content") {
+        content.clone()
+    } else {
+        output.clone()
+    };
+    let text = preview_of(&value);
+    if text.is_empty() && !value.is_null() && !value.is_string() {
+        preview_of(&serde_json::Value::String(value.to_string()))
+    } else {
+        text
+    }
 }
 
 fn repl_events(text: &str) -> Vec<(String, bool, String)> {
@@ -910,7 +927,7 @@ where
         };
         // Identity comes from the LAST assistant entry seen, so a model switch mid-session shows
         // the model that is actually answering rather than the one that started.
-        if role == "assistant" {
+        if role == "assistant" && v["isVirtual"] != true {
             if let Some(m) = v
                 .get("message")
                 .and_then(|m| m.get("model"))
@@ -1031,6 +1048,9 @@ where
                                 let empty = serde_json::Value::Null;
                                 let ok = !b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
                                 let preview = preview_of(b.get("content").unwrap_or(&empty));
+                                let preview = if preview.is_empty() && v["isVirtual"] == true {
+                                    virtual_result_preview(&v["toolUseResult"])
+                                } else { preview };
                                 let call = pending_calls.get(id);
                                 let is_repl = call.map(|(name, _)| name == "REPL").unwrap_or(false)
                                     || v["toolUseResult"]["asyncDispatched"] == true
@@ -1048,12 +1068,11 @@ where
                                     for (eval, ok, output) in repl_events(&raw) {
                                         if let Some(repl_id) = repl_calls.remove(&repl_eval_key(&v, &eval)) {
                                             results.push(ChatToolResult { tool_id: repl_id, ok,
-                                                preview: output + &repl_tools(&v), exit_code: None, duration_ms: None });
+                                                preview: output, exit_code: None, duration_ms: None });
                                         }
                                     }
                                     continue;
                                 }
-                                let preview = if is_repl { preview + &repl_tools(&v) } else { preview };
                                 let exit_code = match call {
                                     Some((name, _)) if name == "Bash" => crate::transcript_facts::bash_exit_code(&preview, !ok),
                                     _ => None,
