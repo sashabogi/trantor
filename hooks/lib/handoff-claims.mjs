@@ -122,7 +122,7 @@ export function completeHandoffRecap({ sessionId, transcriptPath, dir = handoffD
       if (record.claim?.session_id !== sessionId || record.claim?.token !== stamp.token) { guard = "claim-identity"; return null; }
       if (record.claim.transcript_path !== transcriptPath) { guard = "transcript-path"; guardDetail = { claimPath: record.claim.transcript_path, stopPath: transcriptPath }; return null; }
       const body = readFileSync(transcriptPath).subarray(record.claim.transcriptBytes).toString("utf8");
-      missed = pathsReadIn(transcriptPath, stamp.readFirst || []).missed;
+      missed = pathsReadIn(transcriptPath, stamp.readFirst || [], { projectDir: record.project || process.cwd() }).missed;
       const recapped = recapHandoff(record, { sessionId, token: stamp.token, missed,
         replied: hasAssistantReply(body, record.claim.at) }, now);
       if (!recapped) refused = record.consumed ? "record-consumed" : (missed.length ? "missed-reads" : "no-reply");

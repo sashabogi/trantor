@@ -156,8 +156,13 @@ console.log("\nthe gate cannot be disarmed by a lazy summary (#8232)");
     const want = readFirstPaths(record.summary);
     // #13871: the current-state file is always named, ahead of the floor.
     ok("the machine-written record yields a NON-EMPTY want-list", want.length === 2 && want[0].endsWith("project_current_state.md") && want[1] === memIndex, JSON.stringify(want));
-    const rf = pathsReadIn(t, want);
-    ok("a successor who opened none of it is reported as having missed it", rf.missed.length === 2 && rf.missed[1] === memIndex && rf.read.length === 0, JSON.stringify(rf));
+    const rf = pathsReadIn(t, want, { projectDir: projDir });
+    ok("#15707: auto-loaded MEMORY.md is read; current state still needs opening", rf.missed.length === 1 && rf.missed[0] === want[0] && rf.read[0] === memIndex, JSON.stringify(rf));
+    const shellRead = transcript([{ name: "Bash", input: { command: `cat "${want[0]}"` } }]);
+    ok("#15707: Bash read plus auto-loaded index satisfies takeover", pathsReadIn(shellRead, want, { projectDir: projDir }).missed.length === 0);
+    const otherIndex = join(dir, "MEMORY.md");
+    writeFileSync(otherIndex, "not auto-loaded");
+    ok("#15707: another MEMORY.md is not automatically credited", pathsReadIn(t, [otherIndex], { projectDir: projDir }).missed.length === 1);
     rmSync(file, { force: true });   // never leak into the live handoffs dir
 
     // A compliant summary is left alone: the floor must not double-append or conscript extras.
