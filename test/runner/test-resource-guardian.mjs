@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Guardian, DEFAULTS, attributeProcesses, environmentOwner, episodeText, guardianConfig } from '../../lib/guardian/rules.mjs';
 import { guardianHealth, guardianExclusions, linuxStat, linuxProcesses, markerEnvironment, processSnapshot } from '../../lib/guardian/processes.mjs';
 import { PressureWindow, underPressure } from '../../lib/guardian/pressure.mjs';
-import { programProtection, protectedProcesses, inspectGuardianProcess, redactProgramArguments } from '../../lib/guardian/protection.mjs';
+import { DEFAULT_KEEP, programProtection, protectedProcesses, inspectGuardianProcess, redactProgramArguments } from '../../lib/guardian/protection.mjs';
 import { createGuardianRuntime, episodeDeliveries, deliverEpisode } from '../../lib/guardian/runtime.mjs';
 import { guardianPlist, guardianSystemd, guardianService, guardianStatus, GUARDIAN_LABEL } from '../../lib/guardian/service.mjs';
 
@@ -36,6 +36,9 @@ test('defaults are dry-run and malformed limits fail closed', () => {
   assert.equal(guardianConfig().dryRun, true);
   assert.equal(DEFAULTS.sampleMs, 5000);
   assert.equal(DEFAULTS.orphanMs, 600000);
+  assert.equal(DEFAULTS.orphanBytes, GiB);
+  assert.throws(() => guardianConfig({ keep: ['/bin/daemon'] }), /basenames/);
+  assert.throws(() => guardianConfig({ keep: [42] }), /basenames/);
   assert.equal(DEFAULTS.treeBytes, 8 * GiB);
   assert.equal(DEFAULTS.swapGrowthBytes, 2 * GiB);
   assert.equal(DEFAULTS.pressureMs, 30000);
@@ -68,12 +71,12 @@ test('command names and quoted marker arguments never confer ownership', () => {
 
 test('orphan age includes lifetime before first sight, with exact threshold', async () => {
   const h = harness({ orphanMs: 600000 });
-  let result = await h.sample([row(10, { env, startedAt: 400001 })]);
+  let result = await h.sample([row(10, { env, rss: 2 * GiB, startedAt: 400001 })]);
   assert.equal(result.events.length, 0);
   h.advance(1);
   result = await h.sample();
   assert.equal(result.events.length, 1);
-  assert.deepEqual(result.events[0].reasons, ['orphan age']);
+  assert.deepEqual(result.events[0].reasons, ['orphan age and memory']);
   assert.equal(h.signals.length, 0);
 });
 
@@ -191,7 +194,7 @@ test('Mac adapter and raw argument parser never mistake argv for environment', (
     assert.equal(file, 'python3'); assert.match(args[0], /mac-processes.py$/);
     assert.deepEqual(JSON.parse(options.input), { known: ['10:start-10'] });
     return JSON.stringify(rows);
-  } }), rows.map(row => ({ ...row, protection: '' })));
+  } }), rows.map(row => ({ ...row, executableName: row.command, protection: '' })));
   const program = `import importlib.util, struct\nspec=importlib.util.spec_from_file_location('guardian', ${JSON.stringify(join(ROOT, 'lib/guardian/mac-processes.py'))})\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nraw=struct.pack('i',2)+b'/bin/echo\\0\\0echo\\0TRANTOR_AGENT_IDENTITY=forged:example\\0RELAY_SESSION=seat-a:example\\0SECRET=hidden\\0'\nassert m.marker_environment(raw)=={'RELAY_SESSION':'seat-a:example'}\nassert m.c.sizeof(m.BsdInfo)==136\nassert m.c.sizeof(m.TaskInfo)==96\n`;
   execFileSync('python3', ['-B', '-c', program]);
 });
@@ -349,7 +352,7 @@ test('cap and orphan rules bypass a pending pressure stop and its cooldown', asy
   const worker = row(10, { ppid: 9, env });
   for (let i = 0; i <= 6; i++) { await h.sample([worker], { pressure: 'critical' }); h.advance(5000); }
   assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
-  await h.sample([worker, row(20, { ppid: 9, env, rss: 9 * GiB }), row(30, { env })], { pressure: 'critical' });
+  await h.sample([worker, row(20, { ppid: 9, env, rss: 9 * GiB }), row(30, { env, rss: 2 * GiB })], { pressure: 'critical' });
   assert.deepEqual(h.signals, [[10, 'SIGTERM'], [30, 'SIGTERM'], [20, 'SIGTERM']]);
   assert.equal(h.guardian.saved().lastStopAt, 1030000, 'cap/orphan stops do not extend pressure cooldown');
 });
@@ -518,6 +521,40 @@ test('three orphaned over-cap workers stop in one cycle and produce one episode'
   assert.equal(finished.events.length, 1);
   assert.equal(finished.events[0].targets.length, 3);
   assert.equal((await h.sample([])).events.length, 0);
+});
+
+test('small limactl orphans stay alive, large Vitest orphans qualify, and kept over-cap daemons only report', async () => {
+  const h = harness({ dryRun: false });
+  const limactl = [2334, 2362].map(pid => redactProgramArguments(row(pid, {
+    env, startedAt: -2 * 86400000, rss: 55 * 1024 ** 2, command: 'limactl',
+    executable: '/usr/local/bin/limactl', argv: ['limactl', 'hostagent'],
+  })));
+  const worker = row(30, { env, command: 'node (vitest)', rss: GiB + 1 });
+  const kept = redactProgramArguments(row(40, { env, command: 'renamed', rss: 9 * GiB,
+    executable: '/usr/local/bin/limactl', argv: ['limactl', 'usernet'] }));
+  const result = await h.sample([...limactl, worker, kept]);
+  assert.deepEqual(result.selected.map(tree => tree.root.pid), [30]);
+  assert.deepEqual(h.signals, [[30, 'SIGTERM']]);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].action, 'report');
+  assert.equal(result.events[0].targets[0].pid, 40);
+  assert.equal((await h.sample()).events.length, 0);
+});
+
+test('orphan memory threshold is strict and configurable, and keep entries only deny stops', async () => {
+  const h = harness({ orphanBytes: 2 * GiB, keep: ['custom-daemon'] });
+  assert.equal((await h.sample([row(10, { env, rss: 2 * GiB })])).selected.length, 0);
+  assert.equal((await h.sample([row(10, { env, rss: 2 * GiB + 1 })])).selected.length, 1);
+  const names = [...DEFAULT_KEEP, 'custom-daemon'];
+  for (const name of names) {
+    const kept = row(20, { env, rss: 9 * GiB, executableName: name });
+    assert.equal((await h.sample([kept])).selected.length, 0, name);
+    assert.deepEqual([...protectedProcesses([kept], new Set(), h.guardian.config.keep)], [20]);
+  }
+  assert.deepEqual(attributeProcesses([row(30, { executableName: 'custom-daemon' })], new Map()), []);
+  const fresh = await inspectGuardianProcess(40, async () => [row(40, { env }),
+    row(41, { ppid: 40, executableName: 'custom-daemon' })], h.guardian.config.keep);
+  assert.match(fresh.protection, /ancestor/);
 });
 
 test('cooldown survives restart; pressure duration does not count daemon downtime', async () => {

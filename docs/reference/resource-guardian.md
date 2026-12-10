@@ -21,6 +21,10 @@ Merge this section into `~/.agent-bus/config.json` (or `$AGENT_BUS_DIR/config.js
     "dryRun": true,
     "sampleMs": 5000,
     "orphanMs": 600000,
+    "orphanBytes": 1073741824,
+    "keep": ["limactl", "colima", "lima", "docker", "com.docker.backend",
+      "qemu-system-aarch64", "vfkit", "ssh-agent", "gpg-agent", "postgres",
+      "redis-server", "ollama", "tailscaled"],
     "treeBytes": 8589934592,
     "swapGrowthBytes": 2147483648,
     "swapWindowMs": 60000,
@@ -48,8 +52,8 @@ sessions. Recognized `CLAUDE_CODE_*` markers also identify agent-started work; i
 session is available, the operator gets the episode with that limitation stated.
 Only selected environment fields leave the sampler; tokens and unrelated variables do not.
 Command names and command arguments never establish ownership. Executable and argument
-metadata are used only to deny stops of protected programs, then discarded; arbitrary
-arguments are not persisted in guardian state.
+metadata are used only to deny stops of protected programs. Only the executable basename
+and protection classification are retained; arbitrary arguments are not persisted.
 
 The first owner is persisted with PID and process start identity. Reparenting to init or
 launchd preserves it; a reused PID does not. Unmarked work orphaned before the guardian
@@ -65,7 +69,15 @@ produces one report per episode and is never signalled, even with enforcement en
 Unreadable interpreter arguments also prevent selection because a Node service cannot be
 safely distinguished from a worker. The full ancestry is refreshed before every signal.
 
-* A tree whose root is reparented to PID 1 is eligible after ten minutes of process age.
+The `keep` list also denies stops by executable basename, even when a kept process exceeds
+the cap. Kept processes and their ancestors use the same protection and report-only episodes
+as agent programs. Defaults cover `limactl`, `colima`, `lima`, `docker`, `com.docker.backend`,
+`qemu-system-aarch64`, `vfkit`, `ssh-agent`, `gpg-agent`, `postgres`, `redis-server`, `ollama`,
+and `tailscaled`. Configured names extend these defaults; they never establish ownership.
+
+* A tree whose root is reparented to PID 1 is eligible only after ten minutes of process age
+  **and** when summed RSS exceeds `orphanBytes` (1 GiB by default). Small long-lived daemons
+  do not qualify merely because their normal parent is PID 1.
 * A tree is eligible when summed resident memory exceeds 8 GiB, including a single large process.
 * Pressure requires a live signal sustained for at least 30 seconds. On macOS this is the
   kernel warning or critical level from `kern.memorystatus_vm_pressure_level`. On Linux it
