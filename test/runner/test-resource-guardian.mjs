@@ -554,7 +554,22 @@ test('orphan memory threshold is strict and configurable, and keep entries only 
   assert.deepEqual(attributeProcesses([row(30, { executableName: 'custom-daemon' })], new Map()), []);
   const fresh = await inspectGuardianProcess(40, async () => [row(40, { env }),
     row(41, { ppid: 40, executableName: 'custom-daemon' })], h.guardian.config.keep);
-  assert.match(fresh.protection, /ancestor/);
+  assert.equal(fresh.protection, undefined, 'kept children never protect ancestors');
+});
+
+test('a short-lived Docker child never protects its orphaned Vitest parent', async () => {
+  const h = harness({ dryRun: false, treeBytes: 5 * GiB });
+  const worker = row(10, { env, command: 'node (vitest)', rss: 6 * GiB });
+  const docker = row(20, { ppid: 10, command: 'docker', executableName: 'docker' });
+  const result = await h.sample([worker, docker]);
+  assert.deepEqual(result.selected.map(tree => tree.root.pid), [10]);
+  assert.deepEqual(result.selected[0].reasons, ['tree memory cap', 'orphan age and memory']);
+  assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
+  assert.equal(h.guardian.protected.has('10:start-10'), false);
+  assert.equal(h.guardian.protected.has('20:start-20'), false, 'keep matches do not become permanent agent ancestry');
+  h.advance(10000);
+  await h.sample([worker]);
+  assert.deepEqual(h.signals, [[10, 'SIGTERM'], [10, 'SIGKILL']]);
 });
 
 test('cooldown survives restart; pressure duration does not count daemon downtime', async () => {

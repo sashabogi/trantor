@@ -70,8 +70,9 @@ Unreadable interpreter arguments also prevent selection because a Node service c
 safely distinguished from a worker. The full ancestry is refreshed before every signal.
 
 The `keep` list also denies stops by executable basename, even when a kept process exceeds
-the cap. Kept processes and their ancestors use the same protection and report-only episodes
-as agent programs. Defaults cover `limactl`, `colima`, `lima`, `docker`, `com.docker.backend`,
+the cap. A keep match protects only that process and produces report-only episodes over the
+cap; it never protects or permanently records its ancestors. A test runner invoking Docker
+therefore remains eligible. Defaults cover `limactl`, `colima`, `lima`, `docker`, `com.docker.backend`,
 `qemu-system-aarch64`, `vfkit`, `ssh-agent`, `gpg-agent`, `postgres`, `redis-server`, `ollama`,
 and `tailscaled`. Configured names extend these defaults; they never establish ownership.
 
