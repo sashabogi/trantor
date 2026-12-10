@@ -206,6 +206,47 @@ test('health reuses swap collector and reads Mac warning level without a pressur
   assert.equal(underPressure(guardianHealth({ os, platform: 'linux', read: () => 'some avg10=0.00 avg60=0.00\n' }), DEFAULTS), false);
 });
 
+test('Mac sysctl sampler retains argv for known orphaned Vitest workers without protecting them', async () => {
+  const program = `import importlib.util, json, os, struct
+spec = importlib.util.spec_from_file_location('guardian', ${JSON.stringify(join(ROOT, 'lib/guardian/mac-processes.py'))})
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+raw = struct.pack('i', 2) + b'/usr/local/bin/node\\0\\0node\\0/repo/node_modules/vitest/vitest.mjs\\0RELAY_SESSION=seat-a:example\\0'
+class FakeKernel:
+    def sysctl(self, mib, count, data, size, *_):
+        assert list(mib) == [1, 49, 42]
+        m.c.memmove(data, raw, len(raw))
+        m.c.cast(size, m.c.POINTER(m.c.c_size_t))[0] = len(raw)
+        return 0
+    def proc_pidinfo(self, pid, flavor, _, destination, size):
+        assert pid == 42
+        if flavor == 3:
+            value = m.BsdInfo()
+            value.pid, value.ppid, value.uid = pid, 1, os.getuid()
+            value.start_sec, value.name = 100, b'node (vitest)'
+        else:
+            value = m.TaskInfo()
+            value.resident = 9 * 1024 ** 3
+        m.c.memmove(destination, m.c.byref(value), size)
+        return size
+kernel = FakeKernel()
+first = m.row_for(kernel, kernel, 42, set())
+known = m.row_for(kernel, kernel, 42, {'42:100:0'})
+assert first['env'] == {'RELAY_SESSION': 'seat-a:example'}
+assert known['env'] == {}
+assert first['argv'] == known['argv'] == ['node', '/repo/node_modules/vitest/vitest.mjs']
+print(json.dumps([first, known]))
+`;
+  const [first, known] = JSON.parse(execFileSync('python3', ['-B', '-c', program], { encoding: 'utf8' }));
+  const safe = processSnapshot({ platform: 'darwin', command: () => JSON.stringify([first, known]) });
+  assert.ok(Array.isArray(first.argv));
+  assert.equal(safe[0].protection, '');
+  assert.equal(safe[1].protection, '');
+  const h = harness();
+  await h.sample([safe[0]]);
+  assert.equal((await h.sample([safe[1]])).selected[0].root.pid, 42);
+});
+
 test('service adapters install only in scratch HOME with injected launchd and systemd', t => {
   const home = scratch(t), bus = join(home, '.agent-bus');
   const calls = [];
