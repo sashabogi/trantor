@@ -5,7 +5,8 @@ import { execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { burnCeiling, afterTurn, burnVerdict } from "../../lib/burn-guard.mjs";
+import { burnCeiling, afterTurn, burnVerdict, budgetHeldNotice, budgetHeldStatus, heldNoticeKey } from "../../lib/burn-guard.mjs";
+import { allocatePersona } from "../../lib/persona.mjs";
 import { providerMismatch, seatProvider } from "../../lib/seat-provider.mjs";
 import { saveWip } from "../../lib/wip-save.mjs";
 import { stallCause } from "../../lib/stall-cause.mjs";
@@ -34,6 +35,24 @@ ok("no verdict below the ceiling, with no card, or with the guard off",
   !burnVerdict({ card: 7, tokens: 999_999, commits: 0, ceiling: 1_000_000, agent: "x" })
   && !burnVerdict({ card: 0, tokens: 9e9, commits: 0, ceiling: 1_000_000, agent: "x" })
   && !burnVerdict({ card: 7, tokens: 9e9, commits: 0, ceiling: 0, agent: "x" }));
+
+console.log("# the release a held seat names (#15653)");
+{
+  // Reproduce what `trantor up glm` does while glm-10 is held: it allocates a NEW persona.
+  const dir = mkdtempSync(join(tmpdir(), "tt-15653-persona-"));
+  const occupied = ["glm", ...Array.from({ length: 9 }, (_, i) => `glm-${i + 2}`)];
+  const seat = allocatePersona({ dir, project: "p", agent: "glm", occupied });
+  ok("`trantor up glm` with glm..glm-10 live allocates glm-11, so it can never release glm-10", seat.persona === "glm-11", seat.persona);
+  rmSync(dir, { recursive: true, force: true });
+  const v = burnVerdict({ card: 15497, tokens: 7_723_690, commits: 0, ceiling: 1_000_000, agent: "glm" });
+  ok("the burn alert names the card move, not `trantor up`", v.text.includes("`relay_task_move 15497 doing`") && !/trantor up/.test(v.text), v.text);
+  const n = budgetHeldNotice({ session: "glm-10:trantor", card: 15497, tokens: 7_723_690, ceiling: 1_000_000 });
+  ok("the held notice says HELD, the numbers, and the single release", /glm-10:trantor is HELD, not working/.test(n)
+    && n.includes("7723690") && n.includes("relay_task_move 15497 doing") && !/trantor up/.test(n), n);
+  ok("the held status row starts with held and names the release", /^held · #15497 .*relay_task_move 15497 doing$/.test(budgetHeldStatus(15497)));
+  ok("one notice key per held batch: a redelivery is the same state, a new message a new one",
+    heldNoticeKey(1, [{ id: 5 }, { id: 9 }]) === heldNoticeKey(1, [{ id: 9 }, { id: 5 }]) && heldNoticeKey(1, [{ id: 9 }]) !== heldNoticeKey(1, [{ id: 10 }]));
+}
 
 console.log("# label truth (#13474)");
 const mm = providerMismatch("kimi-13", "deepseek/deepseek-v4-flash");

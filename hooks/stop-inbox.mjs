@@ -97,8 +97,12 @@ async function stalledContractCheck({ session, project, instanceId }) {
   if (!writeStalledSeen(session, seen)) return allow();
 
   const mins = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)}m` : `${Math.round(ms / 1000)}s`);
+  // #15653: a budget-held seat stays online and used to read as running. Its status names the hold
+  // and the release; say that instead of "online", so nobody tells the operator it is working.
+  const isHeld = c => /^held\b/i.test(String(c.assigneeStatus || ""));
   const lines = fresh.slice(0, 6).map(c => {
-    const health = c.assigneeOnline ? `online, status "${sanitize(c.assigneeStatus || "?")}"`
+    const health = isHeld(c) ? `HELD, NOT RUNNING: "${sanitize(c.assigneeStatus)}"`
+      : c.assigneeOnline ? `online, status "${sanitize(c.assigneeStatus || "?")}"`
       : c.assigneeLastSeenMs == null ? "never seen on the bus"
       : `LAST SEEN ${mins(c.assigneeLastSeenMs)} ago`;
     return `- ${sanitize(c.to)} (${health}) — asked ${mins(c.ageMs)} ago: "${sanitize(String(c.text).slice(0, 120))}"`;
@@ -110,9 +114,12 @@ async function stalledContractCheck({ session, project, instanceId }) {
       `They no longer block you and you will not be told again. If that work still matters, reassign it.`
     : "";
 
+  const held = fresh.some(isHeld)
+    ? `\n\nA HELD seat is paused, not working: run the release its status names to start it again, or reassign the work. Do not report it as running.`
+    : "";
   const reason =
     `You dispatched ${fresh.length} NEW contract(s) that have gone quiet, and you were about to go idle:\n` +
-    lines + ghosts + `\n\n` +
+    lines + ghosts + held + `\n\n` +
     `Do not just wait, and do not ask the human to check. Use relay_contracts to see everything you are owed, ` +
     `relay_peers to see whether the seat is alive, and relay_send to ask it directly. If a seat is down, say so and ` +
     `either swap it (\`trantor swap <agent>\`) or reassign the work. If the work is genuinely still running, say that ` +

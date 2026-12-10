@@ -29,5 +29,23 @@ ok("no pause -> none", budgetPause({ paused: null, status: "", messages: [next],
 ok("a batch that never cites the paused card -> none",
   budgetPause({ paused, status: "doing", messages: [msg(5, "contract: card #11900 - go")], session: SESSION }).action === "none");
 
+// #15653: "paused until the card moves" — any move after the pause mark, by someone else.
+const marked = { card: 11853, tokens: 900000, status: "doing", eventId: 40 };
+const ev = (id, type, by, extra = {}) => ({ id, type, by, taskId: 11853, ...extra });
+ok("#15653: re-move to the SAME status (updated event carrying status) -> lifted",
+  budgetPause({ paused: marked, status: "doing", messages: [old], session: SESSION, events: [ev(41, "updated", "orch@mac", { status: "doing" })] }).action === "lift");
+ok("#15653: doing -> blocked (a real status change) -> lifted",
+  budgetPause({ paused: marked, status: "blocked", messages: [old], session: SESSION }).action === "lift");
+ok("#15653: a round trip back to the paused status still lifts (moved event after the mark)",
+  budgetPause({ paused: marked, status: "doing", messages: [old], session: SESSION, events: [ev(42, "moved", "orch@mac", { from: "doing", to: "todo" })] }).action === "lift");
+ok("#15653: the seat's own note never lifts its own pause",
+  budgetPause({ paused: marked, status: "doing", messages: [old], session: SESSION, events: [ev(43, "updated", SESSION, { status: "doing" })] }).action === "hold");
+ok("#15653: a note or summary (updated, no status) is not a move",
+  budgetPause({ paused: marked, status: "doing", messages: [old], session: SESSION, events: [ev(44, "updated", "scrooge-focus-title")] }).action === "hold");
+ok("#15653: a move BEFORE the pause mark does not lift",
+  budgetPause({ paused: marked, status: "doing", messages: [old], session: SESSION, events: [ev(39, "moved", "orch@mac")] }).action === "hold");
+ok("#15653: a pause restored without a mark keeps the old rule (status only)",
+  budgetPause({ paused, status: "doing", messages: [old], session: SESSION, events: [ev(99, "moved", "orch@mac")] }).action === "hold");
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
