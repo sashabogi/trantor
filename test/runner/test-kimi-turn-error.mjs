@@ -55,7 +55,7 @@ test('runner enriches both classification inputs only for a failed Kimi exit', t
   const block = source.slice(source.indexOf('  const realExit ='), source.indexOf('  let effExit = realExit;'));
   for (const [driver, exit, expected] of [['kimi', 1, 'exhausted'], ['kimi', 0, 'crashed'], ['codex', 1, 'crashed']]) {
     const context = { DRIVER: driver, r: { status: exit }, ownOut: banner, lastErrText: banner,
-      sid: 'session_own', t0: 1000, Date: { now: () => 2000 },
+      sid: 'session_own', t0: 1000, TURN_DIR: '/seat', Date: { now: () => 2000 },
       homedir: () => root, join: () => root, kimiTurnError, redactKeys: value => value };
     runInNewContext(block, context);
     assert.equal(classifyFailure(1, context.ownOut).reason, expected);

@@ -32,7 +32,8 @@ console.log("\n## the replay: the runner's exact classify input is the fixture t
     /usage limit|reached your/.test(matched), matched);
   ok("never crashed", reason !== "crashed" && !/no known failure pattern/.test(matched), matched);
   const v = verdictFor(1, 1, false, lastErrText);
-  ok("the verdict reads classified exhausted", v.startsWith("classified exhausted because"), v);
+  // #15489: the weekly wall names its window in the verdict.
+  ok("the verdict reads classified exhausted (weekly)", v.startsWith("classified exhausted (weekly) because"), v);
   ok("the verdict never says crashed or auth",
     !/crashed|classified auth\b/.test(v), v);
 }
