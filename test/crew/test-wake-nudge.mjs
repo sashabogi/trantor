@@ -115,19 +115,15 @@ test("held, closed, remote, and already delivered alerts remain available or unt
 });
 
 test("launchd plist keeps the daemon alive, escapes paths and resolves node at exec time", () => {
-  const plist = keepalivePlist({ bus: "/a&b", hub: "http://localhost:1", home: dir, path: "/bin" });
+  const plist = keepalivePlist({ bus: "/a&b", home: dir, path: "/bin" });
   assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
   assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(plist, /<key>ThrottleInterval<\/key><integer>30<\/integer>/);
   assert.match(plist, /\/a&amp;b/);
-  // #14646: the daemon runs through bash -c and resolves node at exec time — a pinned
-  // process.execPath is a versioned Homebrew Cellar path that `brew upgrade node` deletes.
-  const args = plistProgramArguments(plist);
-  assert.equal(args[0], "/bin/bash");
-  assert.equal(args[1], "-c");
-  assert.match(args[2], /command -v node/);
-  assert.match(args[2], /exec "\$NODE_BIN"/);
-  assert.doesNotMatch(plist, /Cellar\/node/);
+  // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-wake-nudge";
+  // the exec-time node resolver (#14646) lives inside that launcher.
+  assert.deepEqual(plistProgramArguments(plist), ["/a&b/launchers/trantor-wake-nudge"]);
+  assert.doesNotMatch(plist, /\/bin\/bash/);
   const path = join(dir, "wake.plist"); writeFileSync(path, plist);
   if (process.platform === "darwin") execFileSync("plutil", ["-lint", path]);
 });
@@ -211,7 +207,9 @@ if(process.argv[2]==='bootstrap') process.exit(Number(process.env.WAKE_TEST_LAUN
   const calls = () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
   const plist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
   assert.match(invoke(["up", "--hub", "http://localhost:54321"]), /com.trantor.wake-nudge installed/);
-  assert.match(readFileSync(plist, "utf8"), /http:\/\/localhost:54321/);
+  // #15497: the hub rides in the named launcher; the plist execs only that launcher.
+  assert.match(readFileSync(join(bus, "launchers", "trantor-wake-nudge"), "utf8"), /'--hub' 'http:\/\/localhost:54321'/);
+  assert.match(readFileSync(plist, "utf8"), /<array><string>[^<]*\/launchers\/trantor-wake-nudge<\/string><\/array>/);
   assert.equal(calls()[0][0], "duty");
   assert.ok(calls().some(row => row[1] === "bootstrap"));
   const status = invoke([]);
@@ -269,7 +267,9 @@ process.exit(0);`, { mode: 0o700 });
   const plist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
   const out = execFileSync(process.execPath, [join(bin, "cli.mjs"), "duty", "up", "--hub", "http://localhost:54321"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.match(out, /com\.trantor\.wake-nudge installed \(pid 9999\)/);
-  assert.match(readFileSync(plist, "utf8"), /http:\/\/localhost:54321/);
+  // #15497: the hub rides in the named launcher; the plist execs only that launcher.
+  assert.match(readFileSync(join(bus, "launchers", "trantor-wake-nudge"), "utf8"), /'--hub' 'http:\/\/localhost:54321'/);
+  assert.match(readFileSync(plist, "utf8"), /<array><string>[^<]*\/launchers\/trantor-wake-nudge<\/string><\/array>/);
   const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row[0] === "launchctl");
   const argv = row => row[1];
   assert.ok(calls.some(row => argv(row) === "bootout"), "the registered job is booted out first");
@@ -319,7 +319,9 @@ process.exit(Number(process.env.WAKE_TEST_BOOTSTRAP_EXIT === 'always' ? 5 : 0));
   assert.equal(good.code, 0, good.stderr);
   assert.match(good.stdout, /com\.trantor\.wake-nudge installed \(pid 7777\)/, good.stdout);
   const plist = join(home, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist");
-  assert.match(readFileSync(plist, "utf8"), /http:\/\/localhost:54321/);
+  // #15497: the hub rides in the named launcher; the plist execs only that launcher.
+  assert.match(readFileSync(join(bus, "launchers", "trantor-wake-nudge"), "utf8"), /'--hub' 'http:\/\/localhost:54321'/);
+  assert.match(readFileSync(plist, "utf8"), /<array><string>[^<]*\/launchers\/trantor-wake-nudge<\/string><\/array>/);
   const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const argv = (row) => row[1];
   assert.ok(calls.some((row) => argv(row) === "bootout"), "the registered job is booted out before any bootstrap");

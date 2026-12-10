@@ -7,8 +7,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
-import { runDisk, formatHuman, launchdPlist, diskSummary } from "../lib/disk.mjs";
-import { reloadLaunchAgent } from "../lib/launchd.mjs";
+import { runDisk, formatHuman, launchdPlist, diskLauncherBody, diskSummary } from "../lib/disk.mjs";
+import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
+import { busDir } from "../lib/project.mjs";
 import { installDiskTimer } from "../lib/disk-schedule.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -45,9 +46,12 @@ async function install() {
   const agentDir = join(homedir(), "Library", "LaunchAgents");
   const plistPath = join(agentDir, "com.trantor.disk.plist");
   const logPath = join(homedir(), ".agent-bus", "disk-launchd.log");
+  const bus = busDir();
   mkdirSync(agentDir, { recursive: true });
   mkdirSync(dirname(logPath), { recursive: true });
-  writeFileSync(plistPath, launchdPlist({ scriptPath: join(ROOT, "bin", "disk.mjs"), logPath }));
+  // #15497: the named launcher carries the resolver body; Login Items shows "trantor-disk".
+  writeServiceLauncher({ bus, name: "trantor-disk", body: diskLauncherBody(join(ROOT, "bin", "disk.mjs")) });
+  writeFileSync(plistPath, launchdPlist({ bus, logPath }));
   const uid = userInfo().uid;
   // #14661: reload through bootout-wait-bootstrap; if launchd still refuses, the legacy load -w is
   // the fallback — and a bootstrap that fails BOTH ways is an error, never a quiet "installed".

@@ -6,7 +6,9 @@ import { existsSync, writeFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { devRootFor } from "../lib/project.mjs";
+import { fileURLToPath } from "node:url";
+import { busDir, devRootFor } from "../lib/project.mjs";
+import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import {
   readSeats, declareSeat, undeclareSeat, seatStatus,
   launchSeat, suggestSeats, projectForDir, waitForHerdr,
@@ -16,6 +18,7 @@ const args = process.argv.slice(2);
 const sub = args[0] || "status";
 const flag = (n) => args.includes(`--${n}`);
 const rest = args.slice(1).filter(a => !a.startsWith("--"));
+const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 
 const G = "\x1b[32m", O = "\x1b[1;38;5;208m", D = "\x1b[2m", R = "\x1b[0m";
 const LABEL = "com.trantor.seats";
@@ -61,22 +64,22 @@ function trantorBin() {
   catch { return "trantor"; }
 }
 
-// One-shot login job. Deliberately NOT KeepAlive: a KeepAlive job whose command fails relaunches
-// every ThrottleInterval forever (it once drove this machine to load 490, four portless services
-// rebuilding every 10s). It runs once, after a delay that lets the desktop settle, and exits.
-function plistBody(delay) {
-  const bin = trantorBin();
+// One-shot login job, deliberately NOT KeepAlive: a failing KeepAlive job relaunches forever (it
+// once drove this machine to load 490). #15497: launchd execs <bus>/launchers/trantor-seats, so
+// Login Items shows the restorer by name instead of "bash".
+export function launcherBody(delay, bin = trantorBin()) {
+  const shquote = (v) => `'${String(v).replaceAll("'", `'\\''`)}'`;
+  // the exec on its own line: the doctor reads a launcher's `exec` line to check the CLI exists
+  return `sleep ${delay}\nexec ${shquote(bin)} seats up --login\n`;
+}
+
+export function plistBody(delay, launcher = serviceLauncherPath(busDir(), "trantor-seats")) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/bash</string>
-    <string>-lc</string>
-    <string>sleep ${delay}; exec ${bin} seats up --login</string>
-  </array>
+  ${programArgumentsXml(launcher)}
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>/tmp/trantor-seats-login.log</string>
   <key>StandardErrorPath</key><string>/tmp/trantor-seats-login.log</string>
@@ -85,7 +88,8 @@ function plistBody(delay) {
 `;
 }
 
-switch (sub) {
+// CLI only: the module-level switch must not fire when a test imports the plist builders.
+if (IS_MAIN) switch (sub) {
   case "status": case "list": case "ls":
     process.exit(printStatus());
     break;
@@ -167,7 +171,10 @@ switch (sub) {
     if (action === "install") {
       if (process.platform !== "darwin") { console.error("the login agent is macOS-only"); process.exit(1); }
       const delay = Number(rest[1] || 60);
-      writeFileSync(PLIST, plistBody(Number.isFinite(delay) && delay >= 0 ? delay : 60));
+      const sane = Number.isFinite(delay) && delay >= 0 ? delay : 60;
+      // #15497: the named launcher carries the sleep+exec body; the plist points at it.
+      const launcher = writeServiceLauncher({ bus: busDir(), name: "trantor-seats", body: launcherBody(sane), login: true });
+      writeFileSync(PLIST, plistBody(sane, launcher));
       try { execFileSync("/bin/launchctl", ["bootout", `gui/${process.getuid()}/${LABEL}`], { stdio: "ignore" }); } catch {}
       // Deliberately NOT bootstrapped here: RunAtLoad fires on bootstrap, and installing a RECOVERY
       // job must never immediately reopen the very sessions the operator is holding closed (it once

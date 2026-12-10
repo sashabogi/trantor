@@ -8,17 +8,20 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HERDR_SIGN_IDENTIFIER, ensureHerdrSigned } from "../lib/herdr-signing.mjs";
 import { nodeResolverSnippet } from "../lib/launch-node.mjs";
+import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
+import { busDir } from "../lib/project.mjs";
 
 const LABEL = "com.trantor.herdr";
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const LOG = "/tmp/trantor-herdr-server.log";
 const RESTORE_LOG = "/tmp/trantor-herdr-restore.log";
 const RESTORE_SCRIPT = join(homedir(), "Library", "LaunchAgents", "trantor-herdr-restore.sh");
+// #15497: a NAMED executable launcher so macOS Login Items shows "trantor-herdr", not "bash".
+const LAUNCHER = serviceLauncherPath(busDir(), "trantor-herdr");
 const LAUNCHCTL = process.env.TRANTOR_LAUNCHCTL_BIN || "/bin/launchctl";
 const D = "\x1b[2m", R = "\x1b[0m";
 
 const shellQuote = value => `'${String(value).replaceAll("'", `'\\''`)}'`;
-const xmlEscape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export function herdrBin() {
   if (process.env.TRANTOR_HERDR_BIN) return process.env.TRANTOR_HERDR_BIN;
@@ -78,22 +81,23 @@ exit 0
 `;
 }
 
-export function plistBody(bin, restoreScript = RESTORE_SCRIPT) {
-  const launch = xmlEscape(`/bin/bash ${shellQuote(restoreScript)} >/dev/null 2>&1 & ${shellQuote(bin)} status 2>/dev/null | grep -q 'status: running' && exit 0; exec ${shellQuote(bin)} server`);
+// What the plist's `bash -lc` ran (#15497). Idempotent: a second server exits 1 and KeepAlive
+// would respawn it every 10s, so bail out unless the socket is free. One command per line so the
+// doctor can read the `exec` line and check herdr still exists.
+export function launcherBody(bin, restoreScript = RESTORE_SCRIPT) {
+  return `/bin/bash ${shellQuote(restoreScript)} >/dev/null 2>&1 &
+${shellQuote(bin)} status 2>/dev/null | grep -q 'status: running' && exit 0
+exec ${shellQuote(bin)} server
+`;
+}
+
+export function plistBody(launcher = LAUNCHER) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/bash</string>
-    <string>-lc</string>
-    <!-- Idempotent on purpose. A second herdr server against a live one prints "already running"
-         and exits 1, so a plain KeepAlive would respawn it every 10s forever. Bail out cleanly
-         instead, and only exec when nothing is holding the socket. -->
-    <string>${launch}</string>
-  </array>
+  ${programArgumentsXml(launcher)}
   <key>RunAtLoad</key><true/>
   <!-- Restart a server that DIED, never one that stopped cleanly (herdr server stop) or one that
        bailed because another was already up. -->
@@ -105,8 +109,10 @@ export function plistBody(bin, restoreScript = RESTORE_SCRIPT) {
 `;
 }
 
-export function restoreWired(plist, script) {
-  return String(plist || "").includes("trantor-herdr-restore.sh")
+// Wired = the LAUNCHER runs the restore script before checking herdr (the plist only names the
+// launcher now, so the wiring check reads the launcher, not the plist).
+export function restoreWired(launcher, script) {
+  return String(launcher || "").includes("trantor-herdr-restore.sh")
     && String(script || "").includes("restore >> \"$RESTORE_LOG\"")
     && String(script || "").includes("trantor-herdr-restore-$BOOT_KEY.done")
     // #13914: a script that never puts herdr on PATH cannot restore anything; report it unwired.
@@ -144,7 +150,9 @@ if (cmd === "refresh-restore") {
   mkdirSync(dirname(PLIST), { recursive: true });
   writeFileSync(RESTORE_SCRIPT, restoreScriptBody({ herdr: bin }));
   chmodSync(RESTORE_SCRIPT, 0o755);
-  writeFileSync(PLIST, plistBody(bin));
+  // #15497: the named launcher holds the idempotent launch body; the plist just points at it.
+  const launcher = writeServiceLauncher({ bus: busDir(), name: "trantor-herdr", body: launcherBody(bin), login: true });
+  writeFileSync(PLIST, plistBody(launcher));
   let running = false;
   try { running = /status:\s*running/.test(execFileSync(bin, ["status"], { encoding: "utf8" })); } catch { /* server down */ }
   if (running) {
@@ -175,7 +183,7 @@ if (cmd === "refresh-restore") {
   let running = false;
   try { running = /status:\s*running/.test(execFileSync(herdrBin() || "herdr", ["status"], { encoding: "utf8" })); } catch { /* server down */ }
   let wired = false;
-  try { wired = restoreWired(readFileSync(PLIST, "utf8"), readFileSync(RESTORE_SCRIPT, "utf8")); } catch { /* missing helper */ }
+  try { wired = restoreWired(readFileSync(LAUNCHER, "utf8"), readFileSync(RESTORE_SCRIPT, "utf8")); } catch { /* missing helper */ }
   console.log(`login agent: ${installed ? "installed" : "not installed"}${installed ? ` (${loaded ? "loaded" : "NOT loaded"})` : ""}`);
   console.log(`herdr server: ${running ? "running" : "not running"}`);
   console.log(`Trantor restore: ${wired ? "wired after herdr starts" : "not wired"}`);

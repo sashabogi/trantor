@@ -242,7 +242,8 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
 {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { keepalivePlist } = await import("../../bin/wake-nudge.mjs");
+  const { keepalivePlist, wakeNudgeLauncherBody } = await import("../../bin/wake-nudge.mjs");
+  const { writeServiceLauncher } = await import("../../lib/launchd.mjs");
   const { nodeResolverSnippet } = await import("../../lib/launch-node.mjs");
   const HOUR = 3600 * 1000;
   const agentsIssues = (r) => r.issues.filter(e => String(e.section || "").startsWith("launch agents"));
@@ -281,7 +282,9 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   const agentsDir = join(h, "Library", "LaunchAgents"); mkdirSync(agentsDir, { recursive: true });
   const script = join(h, "bin", "wake-nudge.mjs"); mkdirSync(join(h, "bin"), { recursive: true }); writeFileSync(script, "");
   writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.wake-nudge.plist"),
-    keepalivePlist({ bus: join(h, ".agent-bus"), hub: FURL, home: h, script, path: "/usr/bin:/bin" }));
+    keepalivePlist({ bus: join(h, ".agent-bus"), home: h, path: "/usr/bin:/bin" }));
+  // #15497: the plist execs the named launcher; the launcher carries the exec-time node resolver
+  writeServiceLauncher({ bus: join(h, ".agent-bus"), name: "trantor-wake-nudge", body: wakeNudgeLauncherBody({ hub: FURL, script }) });
   writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.duty.plist"),
     `<plist version="1.0"><dict><key>Label</key><string>com.trantor.duty</string><key>ProgramArguments</key><array><string>/bin/bash</string><string>${join(h, ".agent-bus", "duty-launch.sh")}</string></array></dict></plist>`);
   mkdirSync(join(h, ".agent-bus", "trantor-duty"), { recursive: true });
@@ -319,6 +322,14 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
     JSON.stringify(agentsIssues(r).map(e => e.message)));
   ok("…and paths inside the exported rules are not launcher programs",
     !agentsIssues(r).some(e => /patrol\.mjs/.test(e.message)), JSON.stringify(agentsIssues(r).map(e => e.message)));
+
+  // (c2) #15497: a named launcher whose script is gone is flagged on the launcher, with its fix
+  h = mkHome({});
+  writeServiceLauncher({ bus: join(h, ".agent-bus"), name: "trantor-wake-nudge", body: wakeNudgeLauncherBody({ hub: FURL, script: "/gone/bin/wake-nudge.mjs" }) });
+  r = await runHome(h);
+  ok("a named launcher exec'ing a deleted script is flagged on the launcher itself",
+    agentsIssues(r).some(e => /launcher \(trantor-wake-nudge\): program path does not exist — \/gone\/bin\/wake-nudge\.mjs/.test(e.message) && /trantor duty up/.test(e.fix || "")),
+    JSON.stringify(agentsIssues(r)));
 
   // (d) no ~/Library/LaunchAgents at all: the section says so quietly
   h = mkHome({});

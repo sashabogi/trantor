@@ -12,9 +12,9 @@ import { loadRegistry, validateRegistry, registryHash, attachProbes } from "../l
 import { PROBES } from "../lib/canary/probes.mjs";
 import {
   runCanary, tally, advanceEpisodes, markDelivered, episodeMessage, readEpisodes, readLastRun, recordRun,
-  regressionBrief, defaultContext, canaryPlist, CANARY_LABEL,
+  regressionBrief, defaultContext, canaryPlist, canaryLauncherBody, CANARY_LABEL,
 } from "../lib/canary/canary.mjs";
-import { reloadLaunchAgent } from "../lib/launchd.mjs";
+import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const PROJECT = "trantor";
@@ -27,7 +27,10 @@ const PLIST_PATH = join(homedir(), "Library", "LaunchAgents", `${CANARY_LABEL}.p
 const launchctl = (argv) => execFileSync("launchctl", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 
 if (cmd === "plist") {
-  process.stdout.write(canaryPlist({ script: SELF, busDir: busDir() }));
+  // #15497: the plist points at the named launcher, so print-command must write it too — a
+  // manually piped plist without its launcher would leave the daily job broken.
+  writeServiceLauncher({ bus: busDir(), name: "trantor-canary", body: canaryLauncherBody(SELF) });
+  process.stdout.write(canaryPlist({ busDir: busDir() }));
   process.exit(0);
 }
 
@@ -35,7 +38,9 @@ if (cmd === "install") {
   if (process.platform !== "darwin") { console.error("trantor canary install: launchd is macOS-only; run `trantor canary --daily` from cron elsewhere"); process.exit(1); }
   mkdirSync(join(busDir(), "logs"), { recursive: true });
   mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true });
-  writeFileSync(PLIST_PATH, canaryPlist({ script: SELF, busDir: busDir() }), { mode: 0o644 });
+  // #15497: named launcher so Login Items shows "trantor-canary"; a reinstall replaces it.
+  writeServiceLauncher({ bus: busDir(), name: "trantor-canary", body: canaryLauncherBody(SELF) });
+  writeFileSync(PLIST_PATH, canaryPlist({ busDir: busDir() }), { mode: 0o644 });
   // #14661: reload through bootout-wait-bootstrap; a failed bootstrap is an error, not a stack.
   const reloaded = reloadLaunchAgent({ label: CANARY_LABEL, plist: PLIST_PATH, domain: `gui/${process.getuid()}` });
   if (!reloaded.ok) { console.error(reloaded.error); process.exit(1); }

@@ -9,7 +9,7 @@ import { guardianHealth, guardianExclusions, linuxStat, linuxProcesses, markerEn
 import { PressureWindow, underPressure } from '../../lib/guardian/pressure.mjs';
 import { DEFAULT_KEEP, programProtection, protectedProcesses, inspectGuardianProcess, redactProgramArguments } from '../../lib/guardian/protection.mjs';
 import { createGuardianRuntime, episodeDeliveries, deliverEpisode } from '../../lib/guardian/runtime.mjs';
-import { guardianPlist, guardianSystemd, guardianService, guardianStatus, GUARDIAN_LABEL } from '../../lib/guardian/service.mjs';
+import { guardianPlist, guardianLauncherBody, guardianSystemd, guardianService, guardianStatus, GUARDIAN_LABEL } from '../../lib/guardian/service.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OUT = join(ROOT, '.agent-bus-out');
@@ -260,7 +260,10 @@ test('service adapters install only in scratch HOME with injected launchd and sy
   guardianService('up', options);
   const plistPath = join(home, 'Library/LaunchAgents', `${GUARDIAN_LABEL}.plist`);
   assert.match(readFileSync(plistPath, 'utf8'), /<key>KeepAlive<\/key><true\/>/);
-  assert.match(readFileSync(plistPath, 'utf8'), /resource-guardian.mjs/);
+  // #15497: the plist execs only the named launcher; the launcher runs resource-guardian.mjs
+  const launcher = join(bus, 'launchers', 'trantor-resource-guardian');
+  assert.ok(readFileSync(plistPath, 'utf8').includes(`<key>ProgramArguments</key><array><string>${launcher}</string></array>`));
+  assert.match(readFileSync(launcher, 'utf8'), /^#!\/bin\/bash\n[\s\S]*command -v node[\s\S]*resource-guardian\.mjs' 'run'/);
   guardianService('down', options);
   assert.equal(existsSync(plistPath), false);
   assert.equal(calls[1][0], 'launchctl');
@@ -280,9 +283,12 @@ test('service adapters install only in scratch HOME with injected launchd and sy
 
 test('service serialization escapes paths and fails visibly on load failure', t => {
   const home = scratch(t), bus = join(home, 'bus');
-  const plist = guardianPlist({ home, bus, script: '/some & folder/guardian.mjs', hub: 'https://hub.example/?a=1&b=2' });
-  assert.match(plist, /some &amp; folder/);
-  assert.match(plist, /a=1&amp;b=2/);
+  const plist = guardianPlist({ home, bus: '/some & folder/bus', path: '/usr/bin:/a&b' });
+  assert.match(plist, /<string>\/some &amp; folder\/bus\/launchers\/trantor-resource-guardian<\/string>/);
+  assert.match(plist, /\/a&amp;b/);
+  // the hub rides in the launcher body, shell-quoted
+  assert.match(guardianLauncherBody({ hub: 'https://hub.example/?a=1&b=2', script: '/some & folder/guardian.mjs' }),
+    /exec "\$NODE_BIN" '\/some & folder\/guardian\.mjs' 'run' '--hub' 'https:\/\/hub\.example\/\?a=1&b=2'/);
   assert.throws(() => guardianSystemd({ home, bus: 'bad\npath' }), /invalid systemd value/);
   assert.throws(() => guardianService('up', { platform: 'darwin', home, bus, reload: () => ({ ok: false, error: 'NOT loaded' }) }), /NOT loaded/);
 });

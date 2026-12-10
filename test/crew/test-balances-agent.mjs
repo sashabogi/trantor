@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { balancesPlist, installContext, runBalancesOnce, scheduledBudgetPublisher } from "../../bin/balances-agent.mjs";
 import { collectorDoctorRow, COLLECTOR_MARKER } from "../../lib/collector-health.mjs";
-import { plistPinnedPaths, plistProgramArguments } from "../../lib/launch-node.mjs";
+import { plistProgramArguments } from "../../lib/launch-node.mjs";
 import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
 
 const root = resolve(".");
@@ -18,19 +18,17 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const calls = path => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 
 test("balances plist keeps the scheduled collector alive through the stable node resolver", () => {
-  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", script: "/repo/bin/balances-agent.mjs", path: "/opt/homebrew/bin:/usr/bin:/bin", context: { session: "Workstation-A:trantor", project: "trantor" } });
-  const args = plistProgramArguments(plist);
-  assert.deepEqual(args.slice(0, 2), ["/bin/bash", "-c"]);
-  assert.match(args[2], /command -v node/);
-  assert.match(args[2], /exec "\$NODE_BIN" '\/repo\/bin\/balances-agent\.mjs' 'run'/);
+  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", path: "/opt/homebrew/bin:/usr/bin:/bin", context: { session: "Workstation-A:trantor", project: "trantor" } });
+  // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-balances"
+  assert.deepEqual(plistProgramArguments(plist), ["/Users/x/.agent-bus/launchers/trantor-balances"]);
   assert.match(plist, /<key>KeepAlive<\/key><true\/>/);
   assert.doesNotMatch(plist, /<key>StartInterval<\/key>/);
   assert.match(plist, /<key>RunAtLoad<\/key><true\/>/);
   assert.match(plist, /<key>HOME<\/key><string>\/Users\/x<\/string>/);
+  assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
   assert.match(plist, /<key>RELAY_SESSION<\/key><string>Workstation-A:trantor<\/string>/);
   assert.match(plist, /<key>RELAY_PROJECT<\/key><string>trantor<\/string>/);
-  assert.doesNotMatch(plist, /\/Cellar\/node/);
-  assert.deepEqual(plistPinnedPaths(plist).filter(path => path !== "/bin/bash"), ["/repo/bin/balances-agent.mjs"]);
+  assert.doesNotMatch(plist, /\/bin\/bash/);
 });
 
 test("required publishing needs the project hub even when the local hub accepts", async () => {
@@ -151,6 +149,12 @@ if (cmd === 'list') console.log(s.loaded ? '7777\\t0\\tcom.trantor.balances' : '
   assert.match(readFileSync(plist, "utf8"), /<key>KeepAlive<\/key><true\/>/);
   assert.match(readFileSync(plist, "utf8"), /<key>RELAY_SESSION<\/key><string>owner:trantor<\/string>/);
   assert.match(readFileSync(plist, "utf8"), /<key>RELAY_PROJECT<\/key><string>trantor<\/string>/);
+  // #14646 + #15497: the named launcher resolves node at exec time and runs the collector
+  const launcher = readFileSync(join(bus, "launchers", "trantor-balances"), "utf8");
+  assert.ok(launcher.startsWith("#!/bin/bash\n"), launcher);
+  assert.match(launcher, /command -v node/);
+  assert.match(launcher, /exec "\$NODE_BIN" '[^']*\/bin\/balances-agent\.mjs' 'run'/);
+  assert.doesNotMatch(launcher, /\/Cellar\/node/);
   const rows = calls(log);
   assert.ok(rows.some(row => row[1] === "bootout"));
   assert.equal(rows.filter(row => row[1] === "bootstrap").length, 2);
@@ -245,7 +249,7 @@ test("the duty path signs as the duty seat on the fleet hub from any folder", ()
   const context = installContext(["--duty", "claude:trantor-duty", "--hub", "http://hub.example:4477"], home, {}, { projects: [] });
   assert.deepEqual(context, { session: "claude:trantor-duty", project: "trantor-duty", hub: "http://hub.example:4477" });
   assert.throws(() => installContext(["--duty"], home, {}, { projects: [] }), /--duty needs the duty seat's session/);
-  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", script: "/repo/bin/balances-agent.mjs", path: "/usr/bin:/bin", context });
+  const plist = balancesPlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", path: "/usr/bin:/bin", context });
   assert.match(plist, /<key>RELAY_SESSION<\/key><string>claude:trantor-duty<\/string>/);
   assert.match(plist, /<key>RELAY_PROJECT<\/key><string>trantor-duty<\/string>/);
   assert.match(plist, /<key>RELAY_URL<\/key><string>http:\/\/hub\.example:4477<\/string>/);

@@ -12,8 +12,8 @@ import {
   NODE_FALLBACKS, nodeResolverSnippet, stableNodeExec,
   plistProgramArguments, commandPinnedPaths, plistPinnedPaths, scriptPinnedPaths,
 } from "../../lib/launch-node.mjs";
-import { keepalivePlist } from "../../bin/wake-nudge.mjs";
-import { launchdPlist } from "../../lib/disk.mjs";
+import { keepalivePlist, wakeNudgeLauncherBody } from "../../bin/wake-nudge.mjs";
+import { launchdPlist, diskLauncherBody } from "../../lib/disk.mjs";
 import { restoreScriptBody } from "../../bin/herdr-agent.mjs";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
@@ -80,30 +80,28 @@ test("an explicit override wins over the PATH resolution", () => {
 });
 
 // ── the generated artifacts ───────────────────────────────────────────────────────────────────
-test("wake-nudge keepalive plist launches through bash -c and pins no node", () => {
-  const plist = keepalivePlist({ bus: "/Users/x/.agent-bus", hub: "http://127.0.0.1:4477", home: "/Users/x", script: "/repo/bin/wake-nudge.mjs", path: "/opt/homebrew/bin:/usr/bin:/bin" });
-  const args = plistProgramArguments(plist);
-  assert.equal(args[0], "/bin/bash");
-  assert.equal(args[1], "-c");
-  assert.match(args[2], /command -v node/);
-  assert.match(args[2], /exec "\$NODE_BIN" '\/repo\/bin\/wake-nudge\.mjs' 'run' '--hub' 'http:\/\/127\.0\.0\.1:4477'/);
-  // the PATH the plist writes is what command -v searches
+// #15497: the resolver body moved from the plist's `bash -c` into the named launcher script.
+test("wake-nudge launcher resolves node at exec time; the plist carries the PATH it searches", () => {
+  const body = wakeNudgeLauncherBody({ hub: "http://127.0.0.1:4477", script: "/repo/bin/wake-nudge.mjs" });
+  assert.match(body, /command -v node/);
+  assert.match(body, /exec "\$NODE_BIN" '\/repo\/bin\/wake-nudge\.mjs' 'run' '--hub' 'http:\/\/127\.0\.0\.1:4477'/);
+  assert.doesNotMatch(body, /\/Cellar\/node/);
+  assert.deepEqual(scriptPinnedPaths(body), ["/repo/bin/wake-nudge.mjs"]);
+  const plist = keepalivePlist({ bus: "/Users/x/.agent-bus", home: "/Users/x", path: "/opt/homebrew/bin:/usr/bin:/bin" });
+  assert.deepEqual(plistProgramArguments(plist), ["/Users/x/.agent-bus/launchers/trantor-wake-nudge"]);
   assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
-  assert.doesNotMatch(plist, /\/Cellar\/node/);
-  assert.deepEqual(plistPinnedPaths(plist).filter(p => p !== "/bin/bash"), ["/repo/bin/wake-nudge.mjs"]);
 });
 
-test("disk janitor plist launches through bash -c and pins no node", () => {
-  const plist = launchdPlist({ scriptPath: "/repo/bin/disk.mjs", logPath: "/Users/x/.agent-bus/disk-launchd.log", path: "/opt/homebrew/bin:/usr/bin:/bin" });
-  const args = plistProgramArguments(plist);
-  assert.equal(args[0], "/bin/bash");
-  assert.equal(args[1], "-c");
-  assert.match(args[2], /command -v node/);
-  assert.match(args[2], /'--daily'/);
+test("disk janitor launcher resolves node at exec time; the plist carries the PATH it searches", () => {
+  const body = diskLauncherBody("/repo/bin/disk.mjs");
+  assert.match(body, /command -v node/);
+  assert.match(body, /'--daily'/);
+  assert.doesNotMatch(body, /\/Cellar\/node/);
+  assert.deepEqual(scriptPinnedPaths(body), ["/repo/bin/disk.mjs"]);
+  const plist = launchdPlist({ bus: "/Users/x/.agent-bus", logPath: "/Users/x/.agent-bus/disk-launchd.log", path: "/opt/homebrew/bin:/usr/bin:/bin" });
+  assert.deepEqual(plistProgramArguments(plist), ["/Users/x/.agent-bus/launchers/trantor-disk"]);
   assert.match(plist, /<key>Hour<\/key><integer>9<\/integer>/);
   assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
-  assert.doesNotMatch(plist, /\/Cellar\/node/);
-  assert.deepEqual(plistPinnedPaths(plist).filter(p => p !== "/bin/bash"), ["/repo/bin/disk.mjs"]);
 });
 
 test("herdr restore script resolves node at exec time and still honours TRANTOR_NODE_BIN", () => {
@@ -176,8 +174,10 @@ test("plistPinnedPaths: an old Cellar-pinning plist is fully extracted, a new on
   const old = `<plist version="1.0"><dict><key>Label</key><string>com.trantor.wake-nudge</string>
 <key>ProgramArguments</key><array><string>/opt/homebrew/Cellar/node/26.13.1_2/bin/node</string><string>/repo/bin/wake-nudge.mjs</string><string>run</string><string>--hub</string><string>http://127.0.0.1:4477</string></array></dict></plist>`;
   assert.deepEqual(plistPinnedPaths(old), ["/opt/homebrew/Cellar/node/26.13.1_2/bin/node", "/repo/bin/wake-nudge.mjs"]);
-  const modern = keepalivePlist({ bus: "/b", hub: "http://h:1", home: dir, script: "/repo/bin/wake-nudge.mjs", path: "/bin" });
-  assert.deepEqual(plistPinnedPaths(modern).filter(p => p !== "/bin/bash"), ["/repo/bin/wake-nudge.mjs"]);
+  // #15497: a modern plist pins only its named launcher; the launcher's own programs are checked
+  // by scriptPinnedPaths
+  const modern = keepalivePlist({ bus: "/b", home: dir, path: "/bin" });
+  assert.deepEqual(plistPinnedPaths(modern), ["/b/launchers/trantor-wake-nudge"]);
 });
 
 test("scriptPinnedPaths: the old duty launcher's pinned node is caught, the new one pins only its program", () => {

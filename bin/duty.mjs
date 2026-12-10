@@ -21,13 +21,16 @@ import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { nodeResolverSnippet } from "../lib/launch-node.mjs";
+import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const BUS = process.env.AGENT_BUS_DIR || join(homedir(), ".agent-bus");
 const DIR = join(BUS, "trantor-duty");           // the seat's cwd, and therefore its bus id
 const PIDF = join(BUS, "duty.pid");
 const LOGF = join(BUS, "duty.log");
-const LAUNCHER = join(BUS, "duty-launch.sh");
+// #15497: a NAMED executable launcher (launchers/trantor-duty) so macOS Login Items shows the
+// duty seat by name — ProgramArguments is just this script, never /bin/bash.
+const LAUNCHER = serviceLauncherPath(BUS, "trantor-duty");
 const DUTY_LABEL = "com.trantor.duty";
 const DUTY_PLIST = join(homedir(), "Library", "LaunchAgents", `${DUTY_LABEL}.plist`);
 
@@ -147,7 +150,7 @@ const dutyLoaded = () => { try { return execFileSync("launchctl", ["list"], { en
 
 // RunAtLoad + KeepAlive restore the seat after crashes and login. ThrottleInterval prevents
 // a hub-down seat from hot-looping.
-function keepalivePlistBody() {
+export function keepalivePlistBody(launcher = LAUNCHER) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- trantor duty seat as an always-on launchd service. \`trantor duty up\` rewrites this;
@@ -155,8 +158,7 @@ function keepalivePlistBody() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${DUTY_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>${LAUNCHER}</string></array>
+  ${programArgumentsXml(launcher)}
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
@@ -167,19 +169,21 @@ function keepalivePlistBody() {
 `;
 }
 
-// A launcher carries the rules because their quotes, backticks and dollar signs cannot safely ride
-// a command line. Single-quote every value so bash 3.2 treats them literally. #14646: the node is
-// resolved at EXEC time (command -v node against the PATH exported above) — a pinned execPath is
-// a versioned Homebrew Cellar path that `brew upgrade node` deletes out from under launchd.
+// A launcher carries the rules because their quotes cannot safely ride a command line; every value
+// is single-quoted for bash 3.2. #14646: node resolves at EXEC time, never a Cellar path that
+// `brew upgrade` deletes. #15497: writeServiceLauncher adds the shebang, so the body has none.
 export function launcherBody(env) {
   const shquote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const exports = Object.entries(env).map(([k, v]) => `export ${k}=${shquote(v)}`).join("\n");
   // #14774: launchd reruns this script; $$ remains the runner's pid across exec.
-  return `#!/bin/bash\n# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\n${nodeResolverSnippet()}\nprintf '%s\\n' "$$" > ${shquote(PIDF)}\nexec "$NODE_BIN" ${shquote(join(ROOT, "bin", "crew-runner.mjs"))} ${shquote(AGENT)} ${shquote(DIR)}\n`;
+  return `# written by \`trantor duty up\` — safe to delete when the seat is down\n${exports}\n${nodeResolverSnippet()}\nprintf '%s\\n' "$$" > ${shquote(PIDF)}\nexec "$NODE_BIN" ${shquote(join(ROOT, "bin", "crew-runner.mjs"))} ${shquote(AGENT)} ${shquote(DIR)}\n`;
 }
 
 function writeLauncher(env) {
-  writeFileSync(LAUNCHER, launcherBody(env), { mode: 0o700 });
+  writeServiceLauncher({ bus: BUS, name: "trantor-duty", body: launcherBody(env) });
+  // The pre-#15497 launcher: nothing execs it once the plist is rewritten, and the doctor would
+  // keep checking a stale copy.
+  rmSync(join(BUS, "duty-launch.sh"), { force: true });
 }
 
 // The old headless start: a detached child of whoever ran `up`. No keepalive — it dies with a

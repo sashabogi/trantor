@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stableNodeExec } from "../lib/launch-node.mjs";
-import { reloadLaunchAgent } from "../lib/launchd.mjs";
+import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import { busDir, hostId, knownProjects, localProjectNames, readConfig, resolveProjectInfo } from "../lib/project.mjs";
 import { clearCollectorFailed, COLLECTOR_MARKER, markCollectorFailed } from "../lib/collector-health.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
@@ -19,15 +19,20 @@ const SELF = fileURLToPath(import.meta.url);
 const BALANCES_SCRIPT = join(dirname(SELF), "balances.mjs");
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 
-export function balancesPlist({ bus, home = homedir(), script = SELF, path = process.env.PATH || "/usr/bin:/bin", context = sessionContext() }) {
-  const body = stableNodeExec(script, ["run"]);
+// #15497: launchd execs a NAMED launcher script (<bus>/launchers/trantor-balances) instead of
+// `bash -c`, so macOS Login Items shows the collector by name, not a "bash" row. The resolver
+// body lives in the script; #14646 still holds — node resolves at exec time against the PATH here.
+export const BALANCES_LAUNCHER = "trantor-balances";
+export const balancesLauncherBody = (script = SELF) => stableNodeExec(script, ["run"]);
+export function balancesPlist({ bus, home = homedir(), path = process.env.PATH || "/usr/bin:/bin", context = sessionContext(),
+  launcher = serviceLauncherPath(bus, BALANCES_LAUNCHER) }) {
   const env = { AGENT_BUS_DIR: bus, HOME: home, PATH: path, RELAY_SESSION: context.session, RELAY_PROJECT: context.project };
   if (context.hub) env.RELAY_URL = context.hub;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${BALANCES_LABEL}</string>
-<key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string><string>${xml(body)}</string></array>
+${programArgumentsXml(launcher)}
 <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([key, value]) => `<key>${key}</key><string>${xml(value)}</string>`).join("")}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
@@ -164,6 +169,8 @@ async function main() {
     const context = installContext(process.argv.slice(3));
     mkdirSync(bus, { recursive: true });
     mkdirSync(dirname(plist), { recursive: true });
+    // #15497: named launcher so Login Items shows "trantor-balances"; a reinstall replaces it.
+    writeServiceLauncher({ bus, name: BALANCES_LAUNCHER, body: balancesLauncherBody() });
     writeFileSync(plist, balancesPlist({ bus, context }), { mode: 0o600 });
     const reloaded = reloadLaunchAgent({ label: BALANCES_LABEL, plist, domain: `gui/${process.getuid?.() ?? 0}` });
     if (!reloaded.ok) throw new Error(reloaded.error);
