@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { orchestratorResumeArgv } from "../../bin/crew/open.mjs";
+import { orchestratorCommand, orchestratorResumeArgv } from "../../bin/crew/open.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const W = mkdtempSync(join(tmpdir(), "trantor-proj-perms-"));
@@ -64,6 +64,22 @@ test("a phone-originated open forces ask without reading the saved bypass dial",
   assert.ok(argv.includes("--permission-mode"));
   assert.ok(argv.includes("default"));
   assert.equal(argv.includes("--dangerously-skip-permissions"), false);
+});
+
+test("#15474: only a project listed in codeModeProjects launches and resumes in Code Mode", () => {
+  const on = { project: "trial", permissions: "ask", config: { codeModeProjects: ["trial"] } };
+  const off = { project: "other", permissions: "ask", config: { codeModeProjects: ["trial"] } };
+  const flag = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1";
+  const argv = orchestratorResumeArgv(on, "session-id");
+  assert.ok(argv.indexOf(flag) > argv.lastIndexOf("-u"), "set after the unsets, so the strip cannot remove it");
+  assert.ok(argv.indexOf(flag) < argv.indexOf("claude"));
+  assert.equal(orchestratorResumeArgv(off, "session-id").includes(flag), false);
+  assert.equal(orchestratorResumeArgv({ project: "trial", permissions: "ask", config: {} }, "session-id").includes(flag), false);
+  const home = mkdtempSync(join(tmpdir(), "codemode-"));
+  const command = orchestratorCommand({ ...on, dir: join(home, "trial"), home }, "new-session");
+  assert.match(command, new RegExp(`TRANTOR_ORCH=trial ${flag} claude .*--session-id new-session$`));
+  assert.equal(orchestratorCommand({ ...off, dir: join(home, "other"), home }, "x").includes(flag), false);
+  rmSync(home, { recursive: true, force: true });
 });
 
 test("a bad value is refused and changes nothing", () => {

@@ -10,6 +10,7 @@ import { dropState, readRows, recordState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
+import { readConfig } from "../../lib/project.mjs";
 
 const STRIP = [
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
@@ -125,14 +126,21 @@ function transcript(ctx, id) {
   return join(ctx.home, ".claude", "projects", slug, `${id}.jsonl`);
 }
 
-function orchestratorCommand(ctx, id) {
-  const env = `env ${STRIP.map(name => `-u ${name}`).join(" ")} TRANTOR_ORCH=${ctx.project}`;
+// #15474: Code Mode trial, opted in per project by config.json codeModeProjects. Set after the
+// STRIP unsets so it survives them; the resume argv needs it too, or Claude Code refuses the resume.
+export function codeModeEnv(ctx) {
+  const list = (ctx.config ?? readConfig(ctx.env || process.env)).codeModeProjects;
+  return Array.isArray(list) && list.includes(ctx.project) ? ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1"] : [];
+}
+
+export function orchestratorCommand(ctx, id) {
+  const env = ["env", ...STRIP.map(name => `-u ${name}`), `TRANTOR_ORCH=${ctx.project}`, ...codeModeEnv(ctx)].join(" ");
   const action = existsSync(transcript(ctx, id)) ? `--resume ${id}` : `--session-id ${id}`;
   return `${env} claude${harnessFlag(ctx)} ${action}`;
 }
 
 export function orchestratorResumeArgv(ctx, id) {
-  const resumeArgv = ["env", ...STRIP.flatMap(name => ["-u", name]), `TRANTOR_ORCH=${ctx.project}`, "claude"];
+  const resumeArgv = ["env", ...STRIP.flatMap(name => ["-u", name]), `TRANTOR_ORCH=${ctx.project}`, ...codeModeEnv(ctx), "claude"];
   // #14563: the reported resume argv must be the SAME command the pane runs, dial included.
   resumeArgv.push(...harnessFlag(ctx).trim().split(" "));
   resumeArgv.push("--resume", id);
