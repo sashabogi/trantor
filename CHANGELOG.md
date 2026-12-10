@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.82 (2026-12-10)
+
+- A question asked from a Code Mode session now shows on the phone, not only in the app, and you can answer it there.
+- The chat column reads a Code Mode session properly. Each step shows what the script was for and what it returned, and the commands it ran show their real output instead of empty rows.
+
 ## CLI 0.18.183 (2026-12-10)
 
 - Login Items & Extensions now lists each Trantor background service by name (trantor-duty, trantor-wake-nudge, trantor-resource-guardian and so on) instead of a row of entries all called "bash". Run `trantor duty up` once to rewrite them.
