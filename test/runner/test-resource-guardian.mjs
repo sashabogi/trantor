@@ -96,7 +96,7 @@ test('dry-run reports all qualifying orphans in one episode and rearms after rec
   assert.equal(first.events.length, 1);
   assert.equal(first.events[0].targets.length, 3);
   const text = episodeText(first.events[0]);
-  assert.match(text, /would stop 101 node \(vitest\)/);
+  assert.match(text, /observed 101 node \(vitest\)/);
   assert.match(text, /owner seat-a:example.*27.00 GiB RSS targeted/);
   console.log(`FAKE TABLE: ${text}`);
   for (let i = 0; i < 5; i++) assert.equal((await h.sample()).events.length, 0);
@@ -651,4 +651,56 @@ test('cooldown and ownership are checkpointed before a TERM leaves the engine', 
       assert.ok(saved.owners.some(([key]) => key === '10:start-10'));
     } });
   for (; now <= 1030000; now += 5000) await guardian.sample([worker], { pressure: 'warn' });
+});
+
+test('pressure minimum spares small trees and persists one report including protected consumers', async () => {
+  for (const dryRun of [true, false]) {
+    const h = harness({ dryRun });
+    const rows = [row(10, { env, rss: 0.31 * GiB }), row(20, { env, rss: 0.45 * GiB }),
+      row(30, { command: 'claude', rss: 7 * GiB }), row(40, { command: 'browser', rss: 6 * GiB })];
+    let result;
+    for (let i = 0; i <= 6; i++) { result = await h.sample(rows, { pressure: 'warn' }); h.advance(5000); }
+    assert.deepEqual(result.selected, []);
+    assert.deepEqual(h.signals, []);
+    assert.equal(result.events.length, 1);
+    const text = episodeText(result.events[0]);
+    assert.match(text, /nothing was stopped.*no eligible tree/);
+    assert.match(text, /30 claude 7.00 GiB \(protected\).*40 browser 6.00 GiB/);
+    assert.match(text, /tree RSS >= 1073741824 bytes/);
+    assert.equal((await h.sample(rows, { pressure: 'warn' })).events.length, 0);
+    let now = 2000000;
+    const restored = new Guardian({ config: { dryRun }, saved: JSON.parse(JSON.stringify(h.guardian.saved())),
+      now: () => now, signal: () => assert.fail('signal'), inspect: async () => null });
+    for (let i = 0; i <= 6; i++, now += 5000) assert.equal((await restored.sample(rows, { pressure: 'warn' })).events.length, 0);
+    await restored.sample(rows, { pressure: 'normal' });
+    for (let i = 0; i <= 6; i++, now += 5000) result = await restored.sample(rows, { pressure: 'warn' });
+    assert.equal(result.events.length, 1);
+  }
+});
+
+test('pressure minimum is configurable, inclusive, and filters before orphan priority', async () => {
+  assert.equal(DEFAULTS.pressureMinBytes, GiB);
+  for (const value of [0, -1, NaN, Infinity]) assert.throws(() => guardianConfig({ pressureMinBytes: value }), /pressureMinBytes/);
+  for (const minimum of [GiB, 2 * GiB]) {
+    const h = harness({ pressureMinBytes: minimum });
+    const rows = [row(10, { env, rss: minimum - 1, startedAt: 999999 }),
+      row(20, { ppid: 9, env, rss: minimum })];
+    let result;
+    for (let i = 0; i <= 6; i++) { result = await h.sample(rows, { pressure: 'warn' }); h.advance(5000); }
+    assert.deepEqual(result.selected.map(tree => tree.root.pid), [20]);
+    assert.match(episodeText(result.events[0]), new RegExp('tree RSS >= ' + minimum + ' bytes'));
+  }
+});
+
+test('owner text states observation or completed enforcement with thresholds and keep instructions', async () => {
+  for (const dryRun of [true, false]) {
+    const h = harness({ dryRun, treeBytes: 2 * GiB });
+    let result = await h.sample([row(10, { env, ppid: 9, rss: 3 * GiB })]);
+    if (!dryRun) result = await h.sample([]);
+    const text = episodeText(result.events[0]);
+    assert.match(text, /tree memory cap \(RSS > 2147483648 bytes\)/);
+    assert.doesNotMatch(text, /reply|would stop|contact|negotiate/i);
+    if (dryRun) assert.ok(text.startsWith('DRY RUN: nothing was stopped. No action needed; the guardian is observing.'));
+    else assert.match(text, /stopped 10 worker.*resourceGuardian.keep.*restart/);
+  }
 });
