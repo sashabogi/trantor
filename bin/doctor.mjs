@@ -25,6 +25,7 @@ import { slotCount } from "../lib/heavy-gate.mjs";
 import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
 
 import { collectorDoctorRow } from "../lib/collector-health.mjs";
+import { guardianStatus } from "../lib/guardian/service.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 
 const H = homedir();
@@ -70,6 +71,9 @@ try {
   else note(status.pathSummary);
 } catch (error) { warn(`reboot restore state unreadable: ${error.message}`); }
 ok(`heavy gates: ${slotCount()} concurrent build/test slots (heavyGateSlots in machine config)`);
+const guardian = guardianStatus({ bus: resolveBusDir(), sampleMs: cfg.resourceGuardian?.sampleMs });
+if (guardian.ok) ok(guardian.message);
+else warn(guardian.message, guardian.fix);
 if (process.platform === "linux") {
   const system = process.getuid() === 0;
   if (diskTimerStatus(undefined, { system })) ok(`disk janitor: daily systemd ${system ? "system" : "user"} timer active`);
