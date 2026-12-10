@@ -173,6 +173,7 @@ pub fn run() {
         run_panic_drill();
     }
     tauri::Builder::default()
+        .plugin(drag_trace::init())
         .manage(terminal::TerminalManager::default())
         .manage(HandoffChains::default())
         .manage(genesis::WakeChains::default())

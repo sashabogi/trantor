@@ -58,6 +58,7 @@ mod subagents;
 mod succession;
 mod drafts;
 mod drag_pasteboard;
+mod drag_trace;
 mod git_panel;
 mod ci_status;
 mod git_pr;
