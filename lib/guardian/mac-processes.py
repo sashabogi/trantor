@@ -21,13 +21,23 @@ class TaskInfo(c.Structure):
     _fields_ += [(f'counter_{n}', c.c_int32) for n in range(12)]
 
 
-def marker_environment(raw):
+def process_arguments(raw):
     argc = struct.unpack_from('i', raw)[0]
-    offset = raw.index(b'\0', 4) + 1
+    end = raw.index(b'\0', 4)
+    executable = raw[4:end].decode('utf-8', 'replace')
+    offset = end + 1
     while offset < len(raw) and raw[offset] == 0:
         offset += 1
+    argv = []
     for _ in range(argc):
-        offset = raw.index(b'\0', offset) + 1
+        end = raw.index(b'\0', offset)
+        argv.append(raw[offset:end].decode('utf-8', 'replace'))
+        offset = end + 1
+    return executable, argv, offset
+
+
+def marker_environment(raw):
+    _, _, offset = process_arguments(raw)
     markers = {}
     allowed = {'TRANTOR_AGENT_IDENTITY', 'RELAY_SESSION', 'CLAUDE_CODE_SESSION_ID',
                'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT'}
@@ -41,16 +51,20 @@ def marker_environment(raw):
     return markers
 
 
-def environment(libc, pid):
+def arguments_and_markers(libc, pid, include_environment):
     mib = (c.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
     size = c.c_size_t(1024 * 1024)
     data = c.create_string_buffer(size.value)
+    unavailable = {'argv': None, 'executable': '', 'env': {}}
     if libc.sysctl(mib, 3, data, c.byref(size), None, 0) != 0:
-        return {}
+        return unavailable
     try:
-        return marker_environment(data.raw[:size.value])
+        raw = data.raw[:size.value]
+        executable, argv, _ = process_arguments(raw)
+        return {'executable': executable, 'argv': argv,
+                'env': marker_environment(raw) if include_environment else {}}
     except (ValueError, struct.error):
-        return {}
+        return unavailable
 
 
 def row_for(libproc, libc, pid, known):
@@ -62,14 +76,14 @@ def row_for(libproc, libc, pid, known):
     if libproc.proc_pidinfo(pid, 4, 0, c.byref(task), c.sizeof(task)) != c.sizeof(task):
         return None
     start = f'{bsd.start_sec}:{bsd.start_usec}'
-    env = {} if f'{pid}:{start}' in known else environment(libc, pid)
+    metadata = arguments_and_markers(libc, pid, f'{pid}:{start}' not in known)
     after = BsdInfo()
     if libproc.proc_pidinfo(pid, 3, 0, c.byref(after), c.sizeof(after)) != c.sizeof(after):
         return None
     if (bsd.start_sec, bsd.start_usec) != (after.start_sec, after.start_usec):
         return None
     return {'pid': pid, 'ppid': bsd.ppid, 'start': start, 'startedAt': bsd.start_sec * 1000,
-            'rss': task.resident, 'command': (bsd.name or bsd.comm).decode('utf-8', 'replace'), 'env': env}
+            'rss': task.resident, 'command': (bsd.name or bsd.comm).decode('utf-8', 'replace'), **metadata}
 
 
 def main():

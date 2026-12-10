@@ -22,7 +22,11 @@ Merge this section into `~/.agent-bus/config.json` (or `$AGENT_BUS_DIR/config.js
     "sampleMs": 5000,
     "orphanMs": 600000,
     "treeBytes": 8589934592,
-    "swapBytes": 8589934592,
+    "swapGrowthBytes": 2147483648,
+    "swapWindowMs": 60000,
+    "pressureMs": 30000,
+    "stopIntervalMs": 30000,
+    "psiSomeAvg10": 10,
     "graceMs": 10000
   }
 }
@@ -43,19 +47,43 @@ environment marker. `TRANTOR_AGENT_IDENTITY` and the crew's `RELAY_SESSION` iden
 sessions. Recognized `CLAUDE_CODE_*` markers also identify agent-started work; if no bus
 session is available, the operator gets the episode with that limitation stated.
 Only selected environment fields leave the sampler; tokens and unrelated variables do not.
-Command names and command arguments never establish ownership.
+Command names and command arguments never establish ownership. Executable and argument
+metadata are used only to deny stops of protected programs, then discarded; arbitrary
+arguments are not persisted in guardian state.
 
 The first owner is persisted with PID and process start identity. Reparenting to init or
 launchd preserves it; a reused PID does not. Unmarked work orphaned before the guardian
 first observed it cannot be attributed and is left alone. The guardian excludes itself,
 its ancestors and its sampler descendants from actions.
 
+Agent programs (`claude`, `claude.exe`, `codex`, `kimi`, `opencode`), their runners and hosts
+(crew/helper runners, herdr, the Trantor desktop app, duty/wake/guardian services), and all
+ancestors of those programs are protected. Candidate trees start below these boundaries;
+they never include a protected member. Protection is retained for that PID/start identity
+even if its agent child exits or it is reparented. A protected process over the memory cap
+produces one report per episode and is never signalled, even with enforcement enabled.
+Unreadable interpreter arguments also prevent selection because a Node service cannot be
+safely distinguished from a worker. The full ancestry is refreshed before every signal.
+
 * A tree whose root is reparented to PID 1 is eligible after ten minutes of process age.
 * A tree is eligible when summed resident memory exceeds 8 GiB, including a single large process.
-* Under memory pressure, the largest owned tree is selected first, with only one tree
-  stopping at a time. The next sample remeasures pressure before selecting another.
-  Pressure means swap above 8 GiB, macOS warning/critical pressure, or Linux available
-  memory below 10% (the existing machine-health collector supplies memory and swap).
+* Pressure requires a live signal sustained for at least 30 seconds. On macOS this is the
+  kernel warning or critical level from `kern.memorystatus_vm_pressure_level`. On Linux it
+  is `/proc/pressure/memory` `some avg10` above 10% (configurable) or `MemAvailable` below
+  5% of total memory. Missing measurements, a normal sample, or a sampling gap restart the
+  hold; daemon downtime never counts toward it.
+* Swap contributes only when it grows by more than 2 GiB within a rolling 60-second window.
+  This growth signal also requires the 30-second hold. High but static swap never triggers
+  the pressure rule; the former absolute `swapBytes` setting has no effect.
+* Eligible orphans come first, then the largest eligible subtree. At most one new tree stop
+  starts every 30 seconds, with fresh measurements between selections and no new tree while
+  one is still stopping. This limit also covers cap/orphan rules and dry-run selections,
+  preventing either path from bypassing the pressure throttle. The cooldown is checkpointed
+  before TERM and survives restarts. Neither timing setting can be lower than 30 seconds.
+
+The independent memory-cap and orphan-age rules can still select a worker without pressure.
+The 30-second stop limit supersedes the earlier three-orphans-within-30-seconds drill;
+three separate trees require at least 60 seconds between the first and third stop starts.
 
 Enforcement sends TERM to individually verified PIDs, then KILL to survivors after the
 grace period. Every signal rechecks the PID's start identity against its recorded owner.
@@ -63,7 +91,7 @@ It never uses process-group signals or command-pattern kills. A child escaping i
 retains its recorded owner and remains eligible on later samples.
 
 Episode messages name the processes, owner, reasons and memory. Dry-run reports targeted
-RSS. Enforced stops report the last observed RSS of departed processes as an estimate;
+RSS. Enforced stops report RSS recorded when targeting departed processes as an estimate;
 this is not a claim about physical memory freed or swap reclamation. Repeated samples of
 the same unresolved episode do not send more messages. Recovery rearms detection.
 A durable outbox retries unavailable hub deliveries with stable operation IDs.

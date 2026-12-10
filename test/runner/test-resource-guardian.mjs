@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Guardian, DEFAULTS, attributeProcesses, environmentOwner, episodeText, guardianConfig } from '../../lib/guardian/rules.mjs';
 import { guardianHealth, guardianExclusions, linuxStat, linuxProcesses, markerEnvironment, processSnapshot } from '../../lib/guardian/processes.mjs';
+import { PressureWindow, underPressure } from '../../lib/guardian/pressure.mjs';
+import { programProtection, protectedProcesses, inspectGuardianProcess, redactProgramArguments } from '../../lib/guardian/protection.mjs';
 import { createGuardianRuntime, episodeDeliveries, deliverEpisode } from '../../lib/guardian/runtime.mjs';
 import { guardianPlist, guardianSystemd, guardianService, guardianStatus, GUARDIAN_LABEL } from '../../lib/guardian/service.mjs';
 
@@ -35,7 +37,10 @@ test('defaults are dry-run and malformed limits fail closed', () => {
   assert.equal(DEFAULTS.sampleMs, 5000);
   assert.equal(DEFAULTS.orphanMs, 600000);
   assert.equal(DEFAULTS.treeBytes, 8 * GiB);
-  assert.equal(DEFAULTS.swapBytes, 8 * GiB);
+  assert.equal(DEFAULTS.swapGrowthBytes, 2 * GiB);
+  assert.equal(DEFAULTS.pressureMs, 30000);
+  assert.equal(DEFAULTS.stopIntervalMs, 30000);
+  assert.throws(() => guardianConfig({ stopIntervalMs: 1 }), /at least 30000/);
   assert.equal(guardianConfig({ dryRun: 'false' }).dryRun, true);
   assert.equal(guardianConfig({ dryRun: false }).dryRun, false);
   assert.throws(() => guardianConfig({ treeBytes: 0 }), /must be positive/);
@@ -81,19 +86,19 @@ test('tree memory sums descendants; unrelated large processes are untouched', as
   assert.deepEqual(h.signals, []);
 });
 
-test('dry-run reports three oversized orphans once and rearms after recovery', async () => {
+test('dry-run reports one orphan at a time and rearms after recovery', async () => {
   const h = harness();
   const rows = [101, 102, 103].map(pid => row(pid, { env, rss: 9 * GiB, command: 'node (vitest)' }));
   const first = await h.sample(rows);
   assert.equal(first.events.length, 1);
-  assert.equal(first.events[0].targets.length, 3);
+  assert.equal(first.events[0].targets.length, 1);
   const text = episodeText(first.events[0]);
-  assert.match(text, /would stop 101 node \(vitest\), 102 node \(vitest\), 103 node \(vitest\)/);
-  assert.match(text, /owner seat-a:example.*27.00 GiB RSS targeted/);
+  assert.match(text, /would stop 101 node \(vitest\)/);
+  assert.match(text, /owner seat-a:example.*9.00 GiB RSS targeted/);
   console.log(`FAKE TABLE: ${text}`);
   for (let i = 0; i < 5; i++) assert.equal((await h.sample()).events.length, 0);
   assert.deepEqual(h.signals, []);
-  await h.sample([]);
+  await h.sample([]); h.advance(30000);
   assert.equal((await h.sample(rows)).events.length, 1);
 });
 
@@ -129,20 +134,18 @@ test('PID reused between snapshot and TERM or KILL is never signalled', async ()
   assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
 });
 
-test('pressure chooses largest eligible tree, waits, then measures again', async () => {
+test('sustained pressure chooses a worker, waits, then measures again', async () => {
   const h = harness({ dryRun: false, orphanMs: 2000000 });
   const a = row(10, { ppid: 9, env, rss: 3 * GiB });
   const b = row(20, { ppid: 9, env: { RELAY_SESSION: 'seat-b:example' }, rss: 2 * GiB });
-  const other = row(50, { rss: 200 * GiB });
-  const pressure = { swapUsed: 9 * GiB };
-  await h.sample([a, b, other], pressure);
+  const rows = [a, b, row(50, { rss: 200 * GiB })];
+  for (let i = 0; i < 6; i++) { await h.sample(rows, { pressure: 'warn' }); h.advance(5000); }
+  assert.deepEqual(h.signals, []);
+  await h.sample(rows, { pressure: 'warn' });
   assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
-  h.advance(5000); await h.sample(undefined, pressure);
-  assert.equal(h.signals.length, 1);
-  await h.sample([b, other], { pressure: 'normal', swapUsed: 0 });
+  h.advance(5000); await h.sample([b], { pressure: 'normal', swapUsed: 36 * GiB });
+  h.advance(30000); await h.sample([b], { pressure: 'normal', swapUsed: 36 * GiB });
   assert.equal(h.signals.length, 1, 'recovered pressure must not stop the next tree');
-  await h.sample([b, other], { pressure: 'warn' });
-  assert.deepEqual(h.signals.at(-1), [20, 'SIGTERM']);
 });
 
 test('guardian, its ancestors and sampler descendants are excluded', async () => {
@@ -174,6 +177,7 @@ test('Linux process table uses environment bytes, skips inaccessible and vanishe
   fields[0] = 'S'; fields[1] = '1'; fields[19] = '500'; fields[21] = '12';
   mkdirSync(join(dir, '42'));
   writeFileSync(join(dir, '42/stat'), `42 (node) ${fields.join(' ')}`);
+  writeFileSync(join(dir, '42/cmdline'), 'node\0test-runner.mjs\0');
   writeFileSync(join(dir, '42/environ'), `RELAY_SESSION=${owner}\0SECRET=not exported\0`);
   mkdirSync(join(dir, '43'));
   const rows = linuxProcesses({ proc: dir, command: (_, args) => args[0] === 'CLK_TCK' ? '100' : '4096' });
@@ -187,7 +191,7 @@ test('Mac adapter and raw argument parser never mistake argv for environment', (
     assert.equal(file, 'python3'); assert.match(args[0], /mac-processes.py$/);
     assert.deepEqual(JSON.parse(options.input), { known: ['10:start-10'] });
     return JSON.stringify(rows);
-  } }), rows);
+  } }), rows.map(row => ({ ...row, protection: '' })));
   const program = `import importlib.util, struct\nspec=importlib.util.spec_from_file_location('guardian', ${JSON.stringify(join(ROOT, 'lib/guardian/mac-processes.py'))})\nm=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nraw=struct.pack('i',2)+b'/bin/echo\\0\\0echo\\0TRANTOR_AGENT_IDENTITY=forged:example\\0RELAY_SESSION=seat-a:example\\0SECRET=hidden\\0'\nassert m.marker_environment(raw)=={'RELAY_SESSION':'seat-a:example'}\nassert m.c.sizeof(m.BsdInfo)==136\nassert m.c.sizeof(m.TaskInfo)==96\n`;
   execFileSync('python3', ['-B', '-c', program]);
 });
@@ -199,7 +203,7 @@ test('health reuses swap collector and reads Mac warning level without a pressur
     assert.equal(file, 'sysctl'); assert.deepEqual(args, ['-n', 'kern.memorystatus_vm_pressure_level']); return '2';
   } });
   assert.deepEqual(health, { pressure: 'warn', swapUsed: 9 * GiB });
-  assert.equal(guardianHealth({ os, platform: 'linux' }).pressure, 'warn');
+  assert.equal(underPressure(guardianHealth({ os, platform: 'linux', read: () => 'some avg10=0.00 avg60=0.00\n' }), DEFAULTS), false);
 });
 
 test('service adapters install only in scratch HOME with injected launchd and systemd', t => {
@@ -299,14 +303,16 @@ test('sampling failure is visible and cannot signal from a stale snapshot', asyn
   assert.match(guardianStatus({ bus }).message, /process table unavailable/);
 });
 
-test('pressure serializes even simultaneous cap and orphan violations', async () => {
+test('cooldown serializes even simultaneous cap and orphan violations', async () => {
   const h = harness({ dryRun: false });
   const rows = [row(10, { env, rss: 9 * GiB }), row(20, { env, rss: 12 * GiB })];
   await h.sample(rows, { pressure: 'critical' });
   assert.deepEqual(h.signals, [[20, 'SIGTERM']]);
-  h.advance(5000); await h.sample(undefined, { pressure: 'critical' });
+  h.advance(5000); await h.sample([rows[0]], { pressure: 'critical' });
   assert.equal(h.signals.length, 1);
-  await h.sample([rows[0]], { pressure: 'critical' });
+  h.advance(24999); await h.sample([rows[0]], { pressure: 'critical' });
+  assert.equal(h.signals.length, 1);
+  h.advance(1); await h.sample([rows[0]], { pressure: 'critical' });
   assert.deepEqual(h.signals.at(-1), [10, 'SIGTERM']);
 });
 
@@ -322,7 +328,7 @@ test('changing from dry-run to enforcing rearms reporting and the reverse cancel
   const rows = [row(10, { env, rss: 9 * GiB })];
   await dry.sample(rows);
   const signals = [];
-  const make = (dryRun, saved) => new Guardian({ config: { dryRun }, saved, now: () => 1000000,
+  const make = (dryRun, saved) => new Guardian({ config: { dryRun }, saved, now: () => dryRun ? 1060000 : 1030000,
     inspect: async pid => rows.find(row => row.pid === pid), signal: async (pid, kind) => signals.push([pid, kind]) });
   const enforcing = make(false, dry.guardian.saved());
   await enforcing.sample(rows);
@@ -342,4 +348,199 @@ test('stopping state survives restart and preserves the original TERM deadline',
     inspect: async () => rows[0], signal: async (pid, kind) => signals.push([pid, kind]) });
   await next.sample(rows);
   assert.deepEqual(signals, [[10, 'SIGKILL']]);
+});
+
+test('bounce: an oversized orchestrator and its ancestors are never selected', async () => {
+  const h = harness({ dryRun: false, orphanMs: 2000000 });
+  const rows = [row(10, { ppid: 9, env, command: 'bash', rss: GiB }),
+    row(11, { ppid: 10, command: 'claude', rss: 20 * GiB }), row(12, { ppid: 11, rss: GiB })];
+  const result = await h.sample(rows, { pressure: 'normal', swapUsed: 0 });
+  assert.deepEqual(result.selected, []);
+  assert.deepEqual(h.signals, []);
+});
+
+test('bounce: high static swap with normal pressure stops nothing', async () => {
+  const h = harness({ dryRun: false, orphanMs: 2000000 });
+  const rows = [row(10, { ppid: 9, env })];
+  for (let i = 0; i < 14; i++) {
+    const result = await h.sample(rows, { pressure: 'normal', swapUsed: 36 * GiB });
+    assert.deepEqual(result.selected, []);
+    h.advance(5000);
+  }
+  assert.deepEqual(h.signals, []);
+});
+
+test('all agent programs and service runners are protected without granting ownership', () => {
+  for (const name of ['claude', 'claude.exe', 'codex', 'kimi', 'opencode', 'herdr', 'Trantor', 'trantor-desktop']) {
+    assert.ok(programProtection(name), name);
+    assert.deepEqual(attributeProcesses([row(10, { command: name })], new Map()), []);
+  }
+  for (const script of ['crew-runner.mjs', 'helper-runner.mjs', 'orchestrate.mjs', 'seats.mjs',
+    'duty.mjs', 'wake-nudge.mjs', 'resource-guardian.mjs', 'duty-nudge-watch.mjs']) {
+    assert.ok(programProtection('node', ['node', '--no-warnings', `/repo/bin/${script}`]), script);
+  }
+  assert.ok(programProtection('node', ['node', '/repo/node_modules/@anthropic-ai/claude-code/cli.js']));
+  assert.ok(programProtection('changed-name', [], '/Applications/Trantor.app/Contents/MacOS/trantor'));
+  assert.equal(programProtection('node', ['node', '/repo/test/worker.mjs']), '');
+  const shell = row(10, { env }), agent = row(11, { ppid: 10, command: 'codex' }), worker = row(12, { ppid: 11 });
+  assert.deepEqual([...protectedProcesses([shell, agent, worker])].sort(), [10, 11]);
+});
+
+test('only subtrees below an orchestrator are candidates, and protected over-cap alerts deduplicate', async () => {
+  const h = harness({ dryRun: false });
+  const rows = [row(10, { env, command: 'bash' }), row(11, { ppid: 10, command: 'claude', rss: 32 * GiB }),
+    row(12, { ppid: 11, command: 'vitest', rss: 9 * GiB }), row(13, { ppid: 12 })];
+  const result = await h.sample(rows);
+  assert.deepEqual(result.selected.map(tree => tree.root.pid), [12]);
+  assert.deepEqual(h.signals, [[13, 'SIGTERM'], [12, 'SIGTERM']]);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].action, 'report');
+  assert.match(episodeText(result.events[0]), /protected 11 claude.*32.00 GiB.*never signalled/);
+  assert.equal((await h.sample()).events.length, 0);
+  const next = new Guardian({ config: { dryRun: false }, saved: h.guardian.saved(), now: () => 1000000,
+    inspect: async pid => rows.find(row => row.pid === pid), signal: () => assert.fail('signal') });
+  assert.equal((await next.sample(rows)).events.length, 0, 'protected alert stays deduplicated over restart');
+});
+
+test('protected ancestors stay protected after reparenting, but PID reuse clears protection', async () => {
+  const h = harness();
+  await h.sample([row(10, { env, command: 'bash' }), row(11, { ppid: 10, command: 'kimi' })]);
+  assert.equal((await h.sample([row(10, { env, command: 'bash', rss: 12 * GiB })])).selected.length, 0);
+  const result = await h.sample([row(10, { env, start: 'replacement', rss: 12 * GiB })]);
+  assert.equal(result.selected[0].root.pid, 10);
+});
+
+test('an oversized protected process without a bus marker is reported, never selected', async () => {
+  const h = harness({ dryRun: false });
+  const result = await h.sample([row(10, { command: 'opencode', rss: 30 * GiB })]);
+  assert.equal(result.events[0].owner.session, null);
+  assert.equal(result.events[0].action, 'report');
+  assert.deepEqual(result.selected, []);
+  assert.deepEqual(h.signals, []);
+});
+
+test('protected process and ancestor rechecks block TERM after selection', async () => {
+  const worker = row(10, { env, rss: 12 * GiB });
+  let current = [worker, row(11, { ppid: 10, command: 'claude' })];
+  const signals = [];
+  const guardian = new Guardian({ config: { dryRun: false }, now: () => 1000000,
+    inspect: pid => inspectGuardianProcess(pid, async () => current), signal: (pid, kind) => signals.push([pid, kind]) });
+  await guardian.sample([worker]);
+  assert.deepEqual(signals, []);
+  current = [{ ...worker, command: 'opencode' }];
+  await guardian.sample([worker]);
+  assert.deepEqual(signals, []);
+});
+
+test('an agent appearing below a pending worker cancels KILL escalation', async () => {
+  const h = harness({ dryRun: false });
+  const worker = row(10, { env, rss: 12 * GiB });
+  await h.sample([worker]);
+  h.advance(10000);
+  const result = await h.sample([worker, row(11, { ppid: 10, command: 'codex' })]);
+  assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
+  assert.equal(result.pending, 0);
+  assert.equal(result.events[0].action, 'report');
+});
+
+test('rising swap plus sustained warn pressure stops one orphan before a larger attached worker', async () => {
+  const h = harness({ dryRun: false, orphanMs: 2000000 });
+  const rows = [row(10, { ppid: 9, env, command: 'claude', rss: 32 * GiB }),
+    row(11, { ppid: 10, rss: 6 * GiB }), row(20, { env, rss: GiB }), row(21, { env, rss: 2 * GiB })];
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await h.sample(rows, { pressure: 'warn', swapUsed: (36 + i * 0.5) * GiB })).selected.length, 0);
+    h.advance(5000);
+  }
+  const result = await h.sample(rows, { pressure: 'warn', swapUsed: 39 * GiB });
+  assert.equal(result.selected[0].root.pid, 21);
+  assert.deepEqual(h.signals, [[21, 'SIGTERM']]);
+});
+
+test('sustained pressure stops at most one new tree per 30 seconds, even when the first exits', async () => {
+  const h = harness({ dryRun: false, orphanMs: 2000000 });
+  const rows = [row(10, { env, rss: 2 * GiB }), row(20, { env })];
+  for (let i = 0; i <= 6; i++) { await h.sample(rows, { pressure: 'warn' }); h.advance(5000); }
+  assert.deepEqual(h.signals, [[10, 'SIGTERM']]);
+  for (let i = 0; i < 5; i++) { await h.sample([rows[1]], { pressure: 'warn' }); h.advance(5000); }
+  assert.equal(h.signals.length, 1);
+  await h.sample([rows[1]], { pressure: 'warn' });
+  assert.deepEqual(h.signals, [[10, 'SIGTERM'], [20, 'SIGTERM']]);
+});
+
+test('cooldown survives restart; pressure duration does not count daemon downtime', async () => {
+  const h = harness({ dryRun: false });
+  await h.sample([row(10, { env, rss: 9 * GiB })]);
+  const rows = [row(20, { env, rss: 9 * GiB })], signals = [];
+  let now = 1029999;
+  const next = new Guardian({ config: { dryRun: false }, saved: h.guardian.saved(), now: () => now,
+    inspect: async () => rows[0], signal: (pid, kind) => signals.push([pid, kind]) });
+  assert.equal((await next.sample(rows, { pressure: 'warn' })).selected.length, 0);
+  now++;
+  assert.equal((await next.sample(rows, { pressure: 'warn' })).selected[0].root.pid, 20);
+  assert.deepEqual(signals, [[20, 'SIGTERM']]);
+  const unqualified = new Guardian({ saved: h.guardian.saved(), now: () => 1200000,
+    inspect: async () => rows[0], signal: () => assert.fail('signal') });
+  assert.equal((await unqualified.sample([row(21, { ppid: 9, env })], { pressure: 'warn' })).pressure.sustained, false);
+});
+
+test('pressure spikes, gaps, missing samples and clock rollback reset the 30-second hold', () => {
+  const window = new PressureWindow();
+  for (let now = 0; now <= 25000; now += 5000) assert.equal(window.sample({ pressure: 'warn' }, now, DEFAULTS).sustained, false);
+  assert.equal(window.sample({ pressure: 'normal' }, 30000, DEFAULTS).active, false);
+  assert.equal(window.sample({ pressure: 'warn' }, 35000, DEFAULTS).sustained, false);
+  assert.equal(window.sample({ pressure: 'warn' }, 80000, DEFAULTS).sustained, false);
+  assert.equal(window.sample({ pressure: 'warn' }, 1000, DEFAULTS).sustained, false);
+  assert.equal(window.sample({}, 2000, DEFAULTS).active, false);
+});
+
+test('swap pressure uses recent growth, expires its window, and still needs a 30-second hold', () => {
+  const window = new PressureWindow();
+  assert.equal(window.sample({ swapUsed: 36 * GiB, pressure: 'normal' }, 0, DEFAULTS).active, false);
+  for (let now = 5000; now <= 30000; now += 5000) {
+    const result = window.sample({ swapUsed: 39 * GiB, pressure: 'normal' }, now, DEFAULTS);
+    assert.equal(result.active, true);
+    assert.equal(result.sustained, false);
+  }
+  assert.equal(window.sample({ swapUsed: 39 * GiB, pressure: 'normal' }, 35000, DEFAULTS).sustained, true);
+  for (let now = 40000; now <= 65000; now += 5000) window.sample({ swapUsed: 39 * GiB, pressure: 'normal' }, now, DEFAULTS);
+  assert.equal(window.sample({ swapUsed: 39 * GiB, pressure: 'normal' }, 70000, DEFAULTS).active, false);
+});
+
+test('Linux PSI and exact MemAvailable ratio qualify pressure independently', () => {
+  const os = { cpus: () => [1], loadavg: () => [0], totalmem: () => 1000, freemem: () => 10, memAvailable: () => 49 };
+  const health = (text = 'some avg10=0.00 avg60=0.00\n') => guardianHealth({ platform: 'linux', os, read: () => text });
+  assert.equal(underPressure(health(), DEFAULTS), true);
+  os.memAvailable = () => 50;
+  assert.equal(underPressure(health(), DEFAULTS), false, 'exactly five percent is not below five percent');
+  assert.equal(underPressure(health('some avg10=10.01 avg60=0.00\n'), DEFAULTS), true);
+  assert.equal(underPressure(health('some avg10=10.00 avg60=0.00\n'), DEFAULTS), false);
+  os.memAvailable = () => null;
+  assert.equal(underPressure(health('invalid'), DEFAULTS), false);
+  const window = new PressureWindow();
+  for (let now = 0; now <= 30000; now += 5000) {
+    assert.equal(window.sample(health('some avg10=20.00 avg60=0.00\n'), now, DEFAULTS).sustained, now === 30000);
+  }
+});
+
+test('sampler classifies Node services, strips argv, and fails closed on unreadable interpreter arguments', () => {
+  const raw = row(10, { command: 'node', executable: '/usr/bin/node', argv: ['node', '/repo/bin/crew-runner.mjs', '--token', 'private'] });
+  const safe = redactProgramArguments(raw);
+  assert.match(safe.protection, /crew-runner/);
+  assert.equal('argv' in safe, false);
+  assert.equal('executable' in safe, false);
+  assert.equal(JSON.stringify(safe).includes('private'), false);
+  assert.match(redactProgramArguments(row(10, { command: 'node', argv: null })).protection, /unreadable/);
+  const [mac] = processSnapshot({ platform: 'darwin', command: () => JSON.stringify([raw]) });
+  assert.deepEqual(mac, safe);
+});
+
+test('cooldown and ownership are checkpointed before a TERM leaves the engine', async () => {
+  const worker = row(10, { env, rss: 9 * GiB });
+  let saved;
+  const guardian = new Guardian({ config: { dryRun: false }, now: () => 1000000, inspect: async () => worker,
+    checkpoint: () => { saved = guardian.saved(); }, signal: () => {
+      assert.equal(saved.lastStopAt, 1000000);
+      assert.ok(saved.owners.some(([key]) => key === '10:start-10'));
+    } });
+  await guardian.sample([worker]);
 });
