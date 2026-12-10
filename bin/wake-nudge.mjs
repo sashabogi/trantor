@@ -326,13 +326,14 @@ export async function runDuty(args) {
   const wakeCode = supported && cmd === "down" ? await execute("wake-nudge.mjs", wakeArgs) : 0;
   const balancesStopCode = supported && cmd === "down" ? await execute("balances-agent.mjs", [cmd]) : 0;
   const dutyCode = await execute("duty.mjs", args);
-  if (guardianSupported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) guardianCode = manageGuardian();
   if (supported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) {
     const wakeServiceCode = await execute("wake-nudge.mjs", wakeArgs);
     // #15136: the collector signs as the duty seat on the fleet hub, never as the folder duty up ran in.
     const balancesServiceCode = await execute("balances-agent.mjs", cmd === "up" ? [cmd, "--duty", dutySession, "--hub", fleetHub(args)] : [cmd]);
+    guardianCode = manageGuardian();
     return wakeServiceCode || balancesServiceCode || dutyCode || guardianCode;
   }
+  if (guardianSupported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) guardianCode = manageGuardian();
   return dutyCode || wakeCode || balancesStopCode || guardianCode;
 }
 
