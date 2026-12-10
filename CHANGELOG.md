@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.182 (2026-12-10)
+
+- A resource guardian watches the processes your agent sessions start and stops runaways before they take the machine down: orphaned workers over 1 GB left behind for 10 minutes, any tree over 8 GB, and under real memory pressure the largest one first. It never touches an agent session itself or daemons like colima, docker and postgres. It ships in dry run, so for now it only reports what it would stop. Run `node bin/resource-guardian.mjs status` to see it.
+- On a Linux server, each seat's turn runs under its own memory limit (8 GB unless you set `seatMemory`), so one seat that grows out of control can no longer take herdr and every other seat down with it. A turn that runs out of memory parks that seat and says why.
+- Orchestrators get their standing rules back after every compaction and every 12th prompt, so long sessions stop drifting from them.
+
 ## Trantor 2.1.80 (2026-12-10)
 
 - Every drag onto the app is now logged once, with the screen it landed on, so the lost drops on an iPad used as a second display can be traced. Nothing else changes.

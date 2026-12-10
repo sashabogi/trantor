@@ -254,6 +254,8 @@ escalations back to their senders whenever the janitor goes dark.
 On macOS, `trantor duty up` starts both keepalives (duty seat + local socket wakes); `trantor duty status` reports both and `trantor duty down` stops both.
 Wake latency is the hub's 2-minute UNDELIVERED threshold + a 5-second incremental poll + socket/hook time; the shared ledger's first claim wins, and unreachable sessions fall through to duty.
 
+`trantor duty up` also starts the **resource guardian** (a launchd agent on macOS, a systemd service on Linux). It samples every process an agent session started, by ancestry or by the session's environment, and stops orphaned workers over 1 GB that outlive their session by 10 minutes, any tree over 8 GB, and, under sustained memory pressure, the largest remaining tree first. It never signals an agent session or its ancestors, or daemons such as colima, docker and postgres. It ships in dry run and reports what it would stop. Set `resourceGuardian.dryRun` to `false` in `~/.agent-bus/config.json` to enforce. `trantor doctor` shows its state; the details are in [docs/reference/resource-guardian.md](docs/reference/resource-guardian.md).
+
 **One-time setup:**
 - Install cmux — `brew install --cask cmux` (or grab it from **[cmux.com](https://cmux.com)**).
 - Trantor drives cmux over its control socket, which is off to outside processes by default. Enable it in
