@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.81 (2026-12-10)
+
+- Selecting a seat that runs on another machine shows that seat's live terminal there again. The Workspace was finding a leftover row from an old crew on this Mac first and showing that pane's empty shell instead.
+
 ## CLI 0.18.182 (2026-12-10)
 
 - A resource guardian watches the processes your agent sessions start and stops runaways before they take the machine down: orphaned workers over 1 GB left behind for 10 minutes, any tree over 8 GB, and under real memory pressure the largest one first. It never touches an agent session itself or daemons like colima, docker and postgres. It ships in dry run, so for now it only reports what it would stop. Run `node bin/resource-guardian.mjs status` to see it.
