@@ -4,7 +4,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ocCompactionContent, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../../lib/seat-compaction.mjs";
+import { ocCompactionContent, readOpencodeUserConfig, SEAT_SYSTEM_READ_RULES, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../../lib/seat-compaction.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -48,12 +48,27 @@ const SHIM = "/usr/local/lib/node_modules/trantor/bin/heavy-gate-shim";
 const rule = `${SHIM}/**`;
 const p0 = seatPermissionOverlay(SHIM, null);
 ok("no user config -> the shim folder is allowed", p0?.permission?.external_directory?.[rule] === "allow", JSON.stringify(p0));
-ok("nothing else is opened", Object.keys(p0.permission.external_directory).join() === rule && Object.keys(p0.permission).join() === "external_directory");
-ok("no shim folder -> no overlay", seatPermissionOverlay("", null) === null);
+ok("nothing else is opened", Object.keys(p0.permission.external_directory).join() === [rule, ...SEAT_SYSTEM_READ_RULES].join() && Object.keys(p0.permission).join() === "external_directory");
+const p00 = seatPermissionOverlay("", null);
+ok("no shim folder -> the /proc read rules still apply (#15490)", JSON.stringify(p00) === JSON.stringify({ permission: { external_directory: { "/proc/?": "allow", "/proc/pressure/?": "allow" } } }), JSON.stringify(p00));
 const p1 = seatPermissionOverlay(SHIM, { permission: { bash: { "rm *": "deny" }, external_directory: { "~/ref/**": "allow" } } });
 ok("the user's other permission rules are carried", p1.permission.bash?.["rm *"] === "deny" && p1.permission.external_directory["~/ref/**"] === "allow" && p1.permission.external_directory[rule] === "allow", JSON.stringify(p1));
 const p2 = seatPermissionOverlay(SHIM, { permission: { external_directory: "deny" } });
-ok("a blanket deny stays the broad rule and the shim rule comes last", JSON.stringify(Object.entries(p2.permission.external_directory)) === JSON.stringify([["*", "deny"], [rule, "allow"]]), JSON.stringify(p2));
+ok("a blanket deny stays the broad rule and our rules come last", JSON.stringify(Object.entries(p2.permission.external_directory)) === JSON.stringify([["*", "deny"], [rule, "allow"], ["/proc/?", "allow"], ["/proc/pressure/?", "allow"]]), JSON.stringify(p2));
+const p3 = seatPermissionOverlay(SHIM, { permission: { external_directory: { "/proc/?": "deny", "~/ref/**": "allow" } } });
+ok("a user rule on the same key is moved after theirs, ours last", JSON.stringify(Object.keys(p3.permission.external_directory)) === JSON.stringify(["~/ref/**", rule, "/proc/?", "/proc/pressure/?"]), JSON.stringify(p3));
+
+// #15490: opencode asks external_directory with "<parent>/*" and matches rules with * -> .*, ? -> one char
+// (Wildcard.match in opencode 1.16). Replay that matcher with its findLast so the rules are checked as opencode reads them.
+const ocMatch = (req, pat) => new RegExp("^" + pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "s").test(req);
+const ocAction = (rules, file) => {
+  const req = `${file.slice(0, file.lastIndexOf("/"))}/*`;
+  return Object.entries(rules).findLast(([pat]) => ocMatch(req, pat))?.[1] ?? "ask";
+};
+const pr = seatPermissionOverlay("", { permission: { external_directory: "deny" } }).permission.external_directory;
+for (const f of ["/proc/loadavg", "/proc/meminfo", "/proc/cpuinfo", "/proc/uptime", "/proc/stat", "/proc/pressure/cpu", "/proc/pressure/memory"]) ok(`${f} is allowed`, ocAction(pr, f) === "allow");
+for (const f of ["/proc/sys/kernel/sysrq", "/proc/1/environ", "/proc/self/mem", "/proc/sys/vm/drop_caches", "/etc/shadow", "/root/.ssh/id_rsa"]) ok(`${f} is not opened`, ocAction(pr, f) === "deny");
+ok("no rule reaches into /proc subfolders", !Object.keys(pr).some((k) => k.startsWith("/proc") && (k.includes("*") || k.includes("sys"))));
 ok("a blanket allow needs nothing added", seatPermissionOverlay(SHIM, { permission: { external_directory: "allow" } }) === null);
 const withPerm = JSON.parse(seatConfigContent(ocCompactionContent({}, 1_000_000), seatMcpOverlay(user, {}), p0));
 ok("merged content carries compaction, mcp and the permission rule", !!withPerm.compaction?.auto && withPerm.mcp?.pencil?.enabled === false && withPerm.permission?.external_directory?.[rule] === "allow", JSON.stringify(withPerm));
