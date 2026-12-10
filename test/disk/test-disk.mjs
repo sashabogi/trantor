@@ -219,11 +219,11 @@ try {
   ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === before + 9);
 
   // ---- launchd plist is daily at 09:00 ----
-  const plist = launchdPlist({ scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
-  ok("plist fires daily at 09:00 with --daily", !plist.includes("<key>Weekday</key>") && plist.includes("<key>Hour</key><integer>9</integer>") && plist.includes("--daily"));
-  // #14646: node is resolved at exec time — never a pinned versioned Homebrew Cellar path
-  ok("plist runs through bash -c and resolves node at exec time",
-    plist.includes("<string>/bin/bash</string>") && plist.includes("<string>-c</string>") && /command -v node/.test(plist) && /exec "\$NODE_BIN"/.test(plist) && !/Cellar\/node/.test(plist),
+  const plist = launchdPlist({ bus: "/x/bus", logPath: "/x/log" });
+  ok("plist fires daily at 09:00", !plist.includes("<key>Weekday</key>") && plist.includes("<key>Hour</key><integer>9</integer>"));
+  // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-disk"
+  ok("plist execs the named launcher alone, never /bin/bash",
+    plist.includes("<key>ProgramArguments</key><array><string>/x/bus/launchers/trantor-disk</string></array>") && !plist.includes("/bin/bash"),
     plist.slice(0, 300));
 
   // ---- #12268 low-space guard message ----
@@ -272,7 +272,7 @@ process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0
   const runInstall = (exitCode) => {
     writeFileSync(launchctlExit, exitCode);
     try {
-      const stdout = diskExec(process.execPath, [BIN, "install"], { env: { ...process.env, HOME, PATH: `${stub}:${process.env.PATH}` }, encoding: "utf8" });
+      const stdout = diskExec(process.execPath, [BIN, "install"], { env: { ...process.env, HOME, AGENT_BUS_DIR: join(HOME, ".agent-bus"), PATH: `${stub}:${process.env.PATH}` }, encoding: "utf8" });
       return { code: 0, stdout };
     } catch (e) { return { code: e.status, stdout: e.stdout, stderr: e.stderr }; }
   };
@@ -281,6 +281,10 @@ process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0
   ok("a clean install exits 0 and prints the schedule", good.code === 0 && /runs every day at 09:00/.test(good.stdout), `${good.code} ${good.stdout}`);
   ok("bootout precedes bootstrap", calls().findIndex((c) => c[0] === "bootout") < calls().findIndex((c) => c[0] === "bootstrap"));
   ok("the plist landed in the temp home", existsSync(join(HOME, "Library", "LaunchAgents", "com.trantor.disk.plist")));
+  // #14646 + #15497: the named launcher carries the exec-time node resolver and --daily
+  const diskLauncher = (() => { try { return readFileSync(join(HOME, ".agent-bus", "launchers", "trantor-disk"), "utf8"); } catch { return ""; } })();
+  ok("the named launcher runs --daily with node resolved at exec time",
+    diskLauncher.startsWith("#!/bin/bash\n") && /command -v node/.test(diskLauncher) && /exec "\$NODE_BIN"/.test(diskLauncher) && diskLauncher.includes("'--daily'") && !/Cellar\/node/.test(diskLauncher), diskLauncher);
   const bad = runInstall("5");
   ok("bootstrap AND load -w both refused is exit 1 naming the job as NOT installed", bad.code === 1 && /NOT installed/.test(bad.stderr), `${bad.code} ${bad.stderr}`);
   ok("the legacy load -w ran as the fallback", calls().some((c) => c[0] === "load" && c[1] === "-w"));

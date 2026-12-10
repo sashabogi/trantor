@@ -60,10 +60,10 @@ echo "$@" >> ${LC}
 case "$1" in
   bootstrap)
     PL="$3"
-    L=$(sed -n 's/.*<string>\\(.*duty-launch\\.sh\\)<\\/string>.*/\\1/p' "$PL" | head -1)
+    L=$(sed -n 's/.*<string>\\(.*launchers.trantor-duty\\)<\\/string>.*/\\1/p' "$PL" | head -1)
     O=$(sed -n 's/.*<string>\\(.*duty\\.log\\)<\\/string>.*/\\1/p' "$PL" | head -1)
     if [ -n "$L" ]; then
-      nohup /bin/bash "$L" >> "\${O:-/dev/null}" 2>&1 &
+      nohup "$L" >> "\${O:-/dev/null}" 2>&1 &
       echo $! >> "${spawnedPids}"
     fi
     ;;
@@ -105,7 +105,7 @@ exit 0
   }
   const log = (() => { try { return readFileSync(join(BUS, "duty.log"), "utf8"); } catch { return ""; } })();
   const osa = (() => { try { return readFileSync(join(w, "osascript.log"), "utf8"); } catch { return ""; } })();
-  const launcher = (() => { try { return readFileSync(join(BUS, "duty-launch.sh"), "utf8"); } catch { return ""; } })();
+  const launcher = (() => { try { return readFileSync(join(BUS, "launchers", "trantor-duty"), "utf8"); } catch { return ""; } })();
   const plist = (() => { try { return readFileSync(join(w, "Library", "LaunchAgents", "com.trantor.duty.plist"), "utf8"); } catch { return ""; } })();
   const lc = (() => { try { return readFileSync(LC, "utf8"); } catch { return ""; } })();
   return { osa, launcher, plist, lc, argv: existsSync(ARGV) ? readFileSync(ARGV, "utf8") : "", stdout: r.stdout || "", stderr: r.stderr || "", log };
@@ -160,8 +160,9 @@ console.log("\nBy default the seat runs headless (launchd keepalive on macOS):")
   ok("no window is opened", !/do script/.test(r.osa), r.osa.slice(0, 160));
   macOnly("a keepalive plist is installed", /KeepAlive/.test(r.plist) && /com\.trantor\.duty/.test(r.plist), r.plist.slice(0, 200));
   macOnly("…and launchd was told to load it now", /bootstrap/.test(r.lc) && /com\.trantor\.duty\.plist/.test(r.lc), r.lc.slice(0, 160));
-  macOnly("the job runs the launcher, whose stdout lands in duty.log (launchd owns the seat)",
-    /duty-launch\.sh/.test(r.plist) && /duty\.log/.test(r.plist), r.plist.slice(0, 300));
+  // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-duty"
+  macOnly("the job runs the named launcher alone, whose stdout lands in duty.log (launchd owns the seat)",
+    /<key>ProgramArguments<\/key><array><string>[^<]*\/launchers\/trantor-duty<\/string><\/array>/.test(r.plist) && !/\/bin\/bash/.test(r.plist) && /duty\.log/.test(r.plist), r.plist.slice(0, 300));
   macOnly("a crash cannot hot-loop the machine (ThrottleInterval is set)", /ThrottleInterval/.test(r.plist), r.plist.slice(0, 200));
   ok("the launcher still carries the rules, the model and the hub",
     r.launcher.length > 500 && /Trantor Duty Agent/.test(r.launcher) && /CREW_MODEL/.test(r.launcher) && /RELAY_URL/.test(r.launcher),

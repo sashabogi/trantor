@@ -258,6 +258,9 @@ section("launch agents (com.trantor.*)");
     "com.trantor.relay": "trantor relay install   (rewrites the phone relay launcher to resolve node at exec time)",
     "com.trantor.wake-nudge": "trantor duty up   (reinstalls the wake-nudge keepalive)",
     "com.trantor.disk": "trantor disk install   (rewrites the daily disk janitor job)",
+    "com.trantor.canary": "trantor canary install   (rewrites the daily canary job)",
+    "com.trantor.balances": "trantor duty up   (reinstalls the balances collector)",
+    "com.trantor.resource-guardian": "trantor duty up   (reinstalls the resource guardian)",
     "com.trantor.herdr": "trantor herdr install   (rewrites herdr's login agent and restore script)",
     "com.trantor.seats": "trantor seats login install   (rewrites the seat-restore login job)",
     "com.trantor.hub": "bash deploy/setup.sh   (reinstalls the hub service, which resolves node at exec time)",
@@ -285,10 +288,15 @@ section("launch agents (com.trantor.*)");
     }
     if (!agents) note("launch agents: no com.trantor.* jobs installed in ~/Library/LaunchAgents (the duty keepalive, disk janitor and hub service each add one)");
   }
-  // The two launcher scripts a plist execs carry their node INSIDE, not in ProgramArguments —
-  // the plist only proves the script exists; the script must prove its own programs do. They are
-  // checked even without LaunchAgents: a --window duty seat has a launcher but no plist.
+  // A plist only proves its launcher exists; the launcher must prove its own programs do (#15497:
+  // <bus>/launchers/trantor-*, plus the legacy scripts older plists still exec). Checked even
+  // without LaunchAgents: a --window duty seat has a launcher but no plist.
+  const launchersDir = join(resolveBusDir(), "launchers");
+  let launcherNames = [];
+  try { launcherNames = readdirSync(launchersDir).filter((n) => /^trantor-/.test(n)).sort(); } catch { /* not installed yet */ }
   const scripts = [
+    // trantor-<service> maps to the com.trantor.<service> fix line
+    ...launcherNames.map((n) => [`launcher (${n})`, join(launchersDir, n), AGENT_FIX[`com.trantor.${n.replace(/^trantor-/, "")}`] || `re-run the command that installed ${n}`]),
     ["duty launcher (duty-launch.sh)", join(H, ".agent-bus", "duty-launch.sh"), AGENT_FIX["com.trantor.duty"]],
     ["phone relay launcher (relay-launch.sh)", join(H, ".agent-bus", "relay-launch.sh"), AGENT_FIX["com.trantor.relay"]],
     ["herdr restore script (trantor-herdr-restore.sh)", join(AGENTS_DIR, "trantor-herdr-restore.sh"), AGENT_FIX["com.trantor.herdr"]],

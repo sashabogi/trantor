@@ -226,13 +226,16 @@ console.log("\n# launchers (real paths)");
 
 console.log("\n# the daily launchd plist");
 {
-  const script = join(ROOT, "bin", "canary.mjs");
-  const xml = canaryPlist({ script, busDir: "/b", home: "/h", path: "/opt/homebrew/bin:/usr/bin" });
+  // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-canary".
+  const bus = join(TMP, "plist-bus");
+  const launcher = join(bus, "launchers", "trantor-canary");
+  mkdirSync(join(bus, "launchers"), { recursive: true });
+  writeFileSync(launcher, "#!/bin/bash\n", { mode: 0o755 });
+  const xml = canaryPlist({ busDir: bus, home: "/h", path: "/opt/homebrew/bin:/usr/bin" });
   ok("labelled com.trantor.canary", xml.includes(`<string>${CANARY_LABEL}</string>`));
-  ok("runs --daily through /bin/bash -c", xml.includes("<string>/bin/bash</string><string>-c</string>") && xml.includes("&apos;--daily&apos;"));
-  ok("resolves node at exec time, no pinned node", xml.includes("command -v node") && !/Cellar\/node\/\d/.test(xml));
+  ok("execs the named launcher alone, never /bin/bash", xml.includes(`<key>ProgramArguments</key><array><string>${launcher}</string></array>`) && !xml.includes("/bin/bash"));
   ok("scheduled daily at 09:30, not at load", xml.includes("<key>Hour</key><integer>9</integer>") && xml.includes("<key>Minute</key><integer>30</integer>") && xml.includes("<key>RunAtLoad</key><false/>"));
-  ok("carries PATH and AGENT_BUS_DIR for the resolver", xml.includes("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>") && xml.includes("<key>AGENT_BUS_DIR</key><string>/b</string>"));
+  ok("carries PATH and AGENT_BUS_DIR for the resolver", xml.includes("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>") && xml.includes(`<key>AGENT_BUS_DIR</key><string>${bus}</string>`));
   ok("the doctor's launcher check finds nothing wrong with it", launcherPathFindings(plistPinnedPaths(xml)).length === 0, JSON.stringify(plistPinnedPaths(xml)));
   if (process.platform === "darwin") {
     const f = join(TMP, "c.plist");
@@ -481,6 +484,9 @@ process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0
   ok("a clean install exits 0 after bootout-then-bootstrap", good.code === 0 && /installed/.test(good.stdout), `${good.code} ${good.stderr}`);
   ok("the reload order is bootout before bootstrap", calls().findIndex((c) => c[0] === "bootout") < calls().findIndex((c) => c[0] === "bootstrap"));
   ok("the plist landed in the temp home", existsSync(join(home, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)));
+  const launcherText = (() => { try { return readFileSync(join(bus, "launchers", "trantor-canary"), "utf8"); } catch { return ""; } })();
+  ok("the named launcher runs --daily with node resolved at exec time (#15497, #14646)",
+    launcherText.startsWith("#!/bin/bash\n") && launcherText.includes("command -v node") && launcherText.includes("'--daily'") && !/Cellar\/node\/\d/.test(launcherText), launcherText);
   const fresh = readFileSync(log, "utf8").length;
   writeFileSync(launchctlExit, "5");
   const bad = await runInstall();

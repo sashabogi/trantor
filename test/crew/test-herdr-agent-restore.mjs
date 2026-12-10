@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { plistBody, restoreScriptBody, restoreWired } from "../../bin/herdr-agent.mjs";
+import { launcherBody, plistBody, restoreScriptBody, restoreWired } from "../../bin/herdr-agent.mjs";
 
 const herdr = "/opt/herdr";
 // #14646: no `node:` argument exists to pass — the script must resolve node at exec time
@@ -12,8 +12,12 @@ const herdr = "/opt/herdr";
 // The old default pinned process.execPath: under Homebrew that is a versioned Cellar path
 // that `brew upgrade node` deletes.
 const script = restoreScriptBody({ herdr, cli: "/srv/example/trantor/bin/cli.mjs", log: "/tmp/trantor-herdr-restore.log" });
-const plist = plistBody(herdr, "/Users/example/Library/LaunchAgents/trantor-herdr-restore.sh");
-assert.ok(plist.indexOf("trantor-herdr-restore.sh") < plist.indexOf("status: running"), "plist starts restore watcher before server status check");
+// #15497: the launch body lives in the named launcher; the plist execs only that launcher.
+const plist = launcherBody(herdr, "/Users/example/Library/LaunchAgents/trantor-herdr-restore.sh");
+assert.ok(plist.indexOf("trantor-herdr-restore.sh") < plist.indexOf("status: running"), "launcher starts restore watcher before server status check");
+const herdrPlist = plistBody("/Users/example/.agent-bus/launchers/trantor-herdr");
+assert.ok(herdrPlist.includes("<key>ProgramArguments</key><array><string>/Users/example/.agent-bus/launchers/trantor-herdr</string></array>"), herdrPlist);
+assert.ok(!herdrPlist.includes("/bin/bash"), "the plist never names /bin/bash");
 assert.ok(script.includes("TRANTOR_RESTORE_WAIT_SECONDS:-60"));
 assert.ok(script.includes("trantor-herdr-restore-$BOOT_KEY.done"));
 assert.ok(script.includes("\"$NODE_BIN\" \"$TRANTOR_CLI\" restore >> \"$RESTORE_LOG\" 2>&1"));

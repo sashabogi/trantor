@@ -28,7 +28,7 @@ import { dutyEscalations, claimDutyNudges, auditDutyNudges, releaseDutyNudgeClai
 import { reserveNudgeIds, releaseNudgeIds } from "../lib/nudge-ledger.mjs";
 import { recipientPanes } from "../lib/duty-recipient.mjs";
 import { wakeRetiredPane, retiredLedgerPath } from "../lib/retire-panes.mjs";
-import { reloadLaunchAgent } from "../lib/launchd.mjs";
+import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import { guardianService } from "../lib/guardian/service.mjs";
 
 // The existing wake daemon owns the idle sweep; the existing retire CLI owns its checks.
@@ -338,14 +338,17 @@ export async function runDuty(args) {
 }
 
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-// #14646: node is resolved at EXEC time inside the bash -c body — the EnvironmentVariables PATH
-// written below is what `command -v node` searches — never a pinned versioned Cellar path.
-export function keepalivePlist({ bus, hub, home = homedir(), script = SELF, path = process.env.PATH }) {
-  const body = stableNodeExec(script, ["run", "--hub", hub]);
+// #15497: launchd execs a NAMED launcher script (<bus>/launchers/trantor-wake-nudge) instead of
+// `bash -c`, so macOS Login Items shows the service, not a nameless "bash" row. The resolver body
+// the plist used to embed lives in that script; #14646 still holds — node is resolved at EXEC time
+// against the EnvironmentVariables PATH written below, never a pinned versioned Cellar path.
+export const WAKE_NUDGE_LAUNCHER = "trantor-wake-nudge";
+export const wakeNudgeLauncherBody = ({ hub, script = SELF }) => stableNodeExec(script, ["run", "--hub", hub]);
+export function keepalivePlist({ bus, home = homedir(), path = process.env.PATH, launcher = serviceLauncherPath(bus, WAKE_NUDGE_LAUNCHER) }) {
   const env = { AGENT_BUS_DIR: bus, HOME: home, PATH: path };
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>
 <key>Label</key><string>${LABEL}</string>
-<key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string><string>${xml(body)}</string></array>
+${programArgumentsXml(launcher)}
 <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([key, value]) => `<key>${key}</key><string>${xml(value)}</string>`).join("")}</dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>ThrottleInterval</key><integer>30</integer>
@@ -384,7 +387,10 @@ async function main() {
     if (!load("claude:trantor-duty")) throw new Error("existing duty identity required; run trantor duty up first");
     mkdirSync(bus, { recursive: true });
     mkdirSync(dirname(plist), { recursive: true });
-    writeFileSync(plist, keepalivePlist({ bus, hub }), { mode: 0o600 });
+    // #15497: the named launcher carries the body the plist used to embed, so Login Items shows
+    // "trantor-wake-nudge" instead of "bash"; a reinstall overwrites both files in place.
+    writeServiceLauncher({ bus, name: WAKE_NUDGE_LAUNCHER, body: wakeNudgeLauncherBody({ hub }) });
+    writeFileSync(plist, keepalivePlist({ bus }), { mode: 0o600 });
     // #14661: reload the already-registered job instead of betting one bootstrap against the
     // teardown race; a bootstrap that still fails is an error, never a quiet unloaded agent.
     const reloaded = reloadLaunchAgent({ label: LABEL, plist, domain: `gui/${process.getuid()}` });

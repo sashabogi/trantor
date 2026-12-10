@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  buildDiskReport, runClean, runDisk, formatHuman, launchdPlist, freedOnDiskBytes,
+  buildDiskReport, runClean, runDisk, formatHuman, launchdPlist, diskLauncherBody, freedOnDiskBytes,
   scanStaleWorktrees, scanNestedBuildOutput, DAY, WORKTREE_IDLE_MAX, BUILD_OUTPUT_IDLE_MAX,
 } from "../../lib/disk.mjs";
 
@@ -302,14 +302,15 @@ try {
   ok("a drill dir outside the worktrees root is refused", !outsideRes[0].ok && existsSync(join(outside, ".agent-bus-out")));
 
   // ---- launchd plist is daily ----
-  console.log("\nlaunchdPlist schedules daily and passes --daily:");
-  const plist = launchdPlist({ scriptPath: "/x/bin/disk.mjs", logPath: "/x/log" });
+  console.log("\nlaunchdPlist schedules daily and its launcher passes --daily:");
+  const plist = launchdPlist({ bus: "/x/bus", logPath: "/x/log" });
   ok("no Weekday key (every day, not just Monday)", !plist.includes("Weekday"));
-  ok("runs --daily", plist.includes("--daily"));
   ok("still fires at 09:00", plist.includes("<key>Hour</key><integer>9</integer>"));
-  // #14646: node is resolved at exec time — never a pinned versioned Homebrew Cellar path
-  ok("resolves node at exec time via bash -c",
-    plist.includes("<string>/bin/bash</string>") && plist.includes("<string>-c</string>") && /command -v node/.test(plist) && !/Cellar\/node/.test(plist));
+  // #15497: the plist execs only the named launcher; #14646: the launcher resolves node at exec time
+  ok("execs the named launcher, never /bin/bash",
+    plist.includes("<array><string>/x/bus/launchers/trantor-disk</string></array>") && !plist.includes("/bin/bash"));
+  const body = diskLauncherBody("/x/bin/disk.mjs");
+  ok("the launcher runs --daily with node resolved at exec time", body.includes("'--daily'") && /command -v node/.test(body) && !/Cellar\/node/.test(body));
 
   // ---- constants ----
   ok("worktree idle window is 7 days", WORKTREE_IDLE_MAX === 7 * DAY);
