@@ -17,7 +17,7 @@ function section(start, end) {
 }
 const innerSource = section('  const inner = opts.state', '  // #5684:');
 const shellSource = section('  const shell = `set -o pipefail', '  const spawnEnv =');
-const drainSource = section('  if (!cut) {\n    const drainStart', '  killWatchdog();');
+const drainSource = section('  if (!cut && !runTurn.memoryFailure) {\n    const drainStart', '  killWatchdog();');
 const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function running(pid) {
@@ -57,6 +57,7 @@ const fs = require('fs');
 `);
   const logs = [];
   const context = createContext({
+    runTurn: {},
     opts: { state }, cmd: `${quote(process.execPath)} ${quote(fixture)}`,
     SCRUB: `${process.execPath} ${join(root, 'lib/redact.mjs')}`,
     ERRF: join(work, 'err'), ENVF: join(work, 'envelope'), DRAINF: join(work, 'drained'),

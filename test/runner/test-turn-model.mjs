@@ -68,9 +68,10 @@ test("claude reads assistant message models and ignores sidechains and old rows"
 test("the runner ignores free-text model lines and keeps the pinned model without transcript evidence", () => {
   const runner = new URL("../../bin/crew-runner.mjs", import.meta.url).pathname;
   const source = readFileSync(runner, "utf8");
-  const begin = source.indexOf("  const outcome = cut ?");
+  const begin = source.indexOf("  const outcome =");
   const end = source.indexOf("  if (usage) telemetryRow.usage", begin);
   const context = createContext({
+    runTurn: {}, r: {},
     cut: false, stallCut: false, effExit: 0, realExit: 0, lastPermissionReject: null,
     noDelivery: false, lastEmptyTurn: false, lastEmptyOutput: false, askVerdict: null, blockedVerdict: "",
     DRIVER: "codex", codexTurnModel: () => null, kimiTurnModel, claudeTurnModel,
@@ -86,9 +87,10 @@ test("the runner ignores free-text model lines and keeps the pinned model withou
 test("the runner row and attempt use the codex transcript model, never cli-default", () => {
   const runner = new URL("../../bin/crew-runner.mjs", import.meta.url).pathname;
   const source = readFileSync(runner, "utf8");
-  const begin = source.indexOf("  const outcome = cut ?");
+  const begin = source.indexOf("  const outcome =");
   const end = source.indexOf("  if (usage) telemetryRow.usage", begin);
   const context = createContext({
+    runTurn: {}, r: {},
     cut: false, stallCut: false, effExit: 0, realExit: 0, lastPermissionReject: null,
     noDelivery: false, lastEmptyTurn: false, lastEmptyOutput: false, askVerdict: null, blockedVerdict: "",
     DRIVER: "codex", codexTurnModel: () => "gpt-5.5-codex", kimiTurnModel, claudeTurnModel,

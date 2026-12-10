@@ -44,6 +44,7 @@ import { ocTurnUsage, ocSessionId, kimiTurnUsage, dshTurnUsage, codexTurnUsage, 
 import { effortName, isInfraFailure, providerForModel } from "../lib/fitness.mjs";
 import { capConfig, capDecision, capHandoffPrompt, capPointerLine, capExhaustedNote } from "../lib/context-cap.mjs";
 import { ocCompactionContent, ocCompactionLogLine, opencodeSeatProfileEnv, readOpencodeUserConfig, seatMcpOverlay, seatPermissionOverlay, seatConfigContent } from "../lib/seat-compaction.mjs";
+import { runSeatTurnSync, seatMemoryPlan } from "../lib/seat-memory.mjs";
 import { seatSignalPrefix } from "../lib/seat-signal-guard.mjs";
 import { providerMismatch } from "../lib/seat-provider.mjs";
 import { burnCeiling, afterTurn, burnVerdict } from "../lib/burn-guard.mjs";
@@ -519,6 +520,7 @@ function loadPending() {
 // Auth failures in TURN OUTPUT: opencode prints its auth error and still exits 0 (#5405). The rules
 // live in lib/classify-failure.mjs (#5868); runTurn judges only the CLI's own output, not the echo.
 function classify(exit) {
+  if (runTurn.memoryFailure) return runTurn.memoryFailure.reason;
   // lastTurnCut lets a boxed turn's 137 read as the sweep's SIGKILL (#7099); without the cut
   // marker the same exit stays a crash, exactly as classifyFailure's cut rule draws it.
   const { reason, matched } = classifyFailure(exit, lastErrText, lastEmptyOutput, lastEmptyTurn, lastTurnCut);
@@ -549,7 +551,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
     : "";
   // The count of messages this seat is HOLDING is the operator-actionable half of a failure: a
   // crashed pulse costs nothing, a crashed turn sitting on three escalations is someone waiting.
-  const held = undelivered ? ` · holding ${undelivered} undelivered message${undelivered > 1 ? "s" : ""} (will retry)` : "";
+  const held = undelivered ? ` · holding ${undelivered} undelivered message${undelivered > 1 ? "s" : ""} (${runTurn.memoryFailure ? "no automatic retry" : "will retry"})` : "";
   // #5869: the broadcast quotes failure context; keys never ride the bus.
   const text = redactKeys(down
     ? `🛑 ${SESSION} DOWN — ${consecFails} consecutive failures (${reason}, exit ${exit})${hint}${held}`
@@ -610,7 +612,7 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
   saveWipLogged(`parked: ${reason}`);
   // A seat that went QUIET printed no wall message to parse (#6131), so its own balance row is the
   // only place the reset time exists. Output first when there is any: it is this turn's evidence.
-  const resetAt = parseResetAt(lastErrText) || resetHint;
+  const resetAt = runTurn.memoryFailure ? 0 : (parseResetAt(lastErrText) || resetHint);
   // #7914: a park a timer can clear resumes on its own. The box ending a turn twice says nothing
   // about the plan or the key, so holding that queue until `trantor up` was the seat going silent;
   // exhaustion and auth keep the old shape, because no window makes a spent plan usable.
@@ -972,6 +974,18 @@ process.on("exit", killWatchdog);
 // #6969: `opts.state` is the ONLY way this function behaves differently, and it is set from one
 // place (stateTurn). With it unset every line below is the path that shipped before Phase 2a.
 let lastEnvelope = "";
+function spawnSeat(shell, options) {
+  try {
+    const plan = seatMemoryPlan(machineConfig, DRIVER, MODEL);
+    if (plan && !readFileSync("/sys/fs/cgroup/cgroup.controllers", "utf8").split(/\s+/).includes("memory")) {
+      throw new Error("Seat memory isolation requires the cgroup v2 memory controller");
+    }
+    return runSeatTurnSync(shell, options, plan, `${ERRF}.scope-started`, SESSION);
+  } catch (error) {
+    return { status: 1, memoryFailure: { reason: "memory-isolation", evidence: error.message } };
+  }
+}
+
 async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   TURN++; banner(trigger);
   lastEnvelope = "";
@@ -1218,18 +1232,20 @@ exit $turn_exit`;
   if (cli.pinned) Object.assign(spawnEnv, opencodeSeatProfileEnv());
   spawnOpts.env = spawnEnv;
   spawnOpts.maxBuffer = 16 * 1024 * 1024;
-  const r = spawnSync("/bin/bash", ["-c", shell], spawnOpts);
+  const r = spawnSeat(shell, spawnOpts);
+  runTurn.memoryFailure = r.memoryFailure || null;
+  if (runTurn.memoryFailure) log(runTurn.memoryFailure.evidence);
   // A stall marker (#7752) outranks the box marker: a turn silent for the whole window is a stall
   // however the sweep found it. Heavy-gate waits move DEADLINEF instead of feeding a Node timeout.
   const boxed = existsSync(CUTF);
   const stallCut = existsSync(STALLF);
-  const cut = !!TURN_MAX_MS && (boxed || stallCut);
+  const cut = !runTurn.memoryFailure && !!TURN_MAX_MS && (boxed || stallCut);
   // #7761: how far the watchdog moved the box, one EXTF row per extension. boxMs is the box the
   // turn actually had, so a ceiling cut reads as the ceiling, never as the 20-minute default.
   try { unlinkSync(DEADLINEF); } catch {}
   // DRAIN before classifying, never on a CUT turn (the sweep killed the scrubber, its marker never
   // comes). bash 3.2 `wait` skips process substitutions, so wait for DRAINF, bounded.
-  if (!cut) {
+  if (!cut && !runTurn.memoryFailure) {
     const drainStart = Date.now();
     while (!existsSync(DRAINF) && Date.now() - drainStart < 3000) await new Promise(s => setTimeout(s, 50));
     if (!existsSync(DRAINF) && r.pid) {
@@ -1246,6 +1262,7 @@ exit $turn_exit`;
   }
   try { unlinkSync(DRAINF); } catch {}
   reapTurnGroup(r.pid);                  // #14214: the turn ended on the CLI's exit — no fd holder may keep the seat busy
+  r.releaseMemoryScope?.();
   killWatchdog();                        // #6206: turn over — the watchdog dies NOW, it does not sleep on
   try { unlinkSync(STAMPF); } catch {}   // disarm any survivor: the stamp is gone
   // #14235: count extensions only after the watchdog is dead and disarmed, or it appends one more after this read and the assigner hears a notice the ledger lacks.
@@ -1304,7 +1321,7 @@ exit $turn_exit`;
     const found = geminiSessionId(join(homedir(), ".gemini"), TURN_DIR, t0);
     if (found) sid = found;
   }
-  const realExit = r.status;
+  const realExit = r.status ?? 1;
   if (DRIVER === "kimi" && realExit !== 0) {
     const error = kimiTurnError(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now());
     if (error) {
@@ -1440,7 +1457,7 @@ exit $turn_exit`;
   // stderr tail on the row and card. A silent cut names its own verdict (#7752): the exit under it
   // is the sweep's SIGPIPE. A box cut passes `cut` so its 137 reads as SIGKILL (#7099); zero usage
   // names its own verdict too (#9724).
-  const verdict = stallCut ? stallVerdict() : zeroUsage ? zeroUsageVerdict(ownOut)
+  const verdict = runTurn.memoryFailure ? `classified ${runTurn.memoryFailure.reason}: ${runTurn.memoryFailure.evidence}` : stallCut ? stallVerdict() : zeroUsage ? zeroUsageVerdict(ownOut)
     : askVerdict ? askVerdict
     : blockedVerdict ? blockedVerdict
     : noDelivery ? noDeliveryVerdict(sessionCard, cardStatusAtEnd || "unknown")
@@ -1449,9 +1466,9 @@ exit $turn_exit`;
   // api-error, completed — and what it cost (0 means "not reported", never "free"). #7762: `card`
   // binds the row to the card the turn worked (0 = kickoff/pulse) so the seat record attributes
   // empty/stalled turns to the card that produced nothing. `cut` stays too: the drills read it.
-  const outcome = cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
+  const outcome = runTurn.memoryFailure ? runTurn.memoryFailure.reason : cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
   const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : outcome;
-  const failure = effExit !== 0 ? classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null;
+  const failure = runTurn.memoryFailure || (effExit !== 0 ? classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null);
   lastFailureTail = failure?.reason === "crashed" ? failure.stderrTail : "";
   const endedAt = Date.now();
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
@@ -1461,6 +1478,7 @@ exit $turn_exit`;
   const actualModel = transcriptModel || MODEL || "unknown";
   const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
   if (lastFailureTail) telemetryRow.stderrTail = lastFailureTail;
+  if (r.memoryScope) telemetryRow.memoryScope = r.memoryScope;
   if (sessionCard > 0) {
     const failureReason = failure?.reason || classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut).reason;
     telemetryRow.attempt = {
@@ -1470,7 +1488,7 @@ exit $turn_exit`;
       taskKind: cardKind || "unknown", difficulty: cardDifficulty || "unknown",
       machine: MACHINE_LABEL, start: new Date(t0).toISOString(), end: new Date(endedAt).toISOString(),
       commit: headAfter, outcome: finalOutcome,
-      infraFailure: isInfraFailure(finalOutcome, failureReason), tokens: Number.isFinite(tokens) ? tokens : null,
+      infraFailure: ["out-of-memory", "memory-isolation"].includes(failureReason) || isInfraFailure(finalOutcome, failureReason), tokens: Number.isFinite(tokens) ? tokens : null,
     };
   }
   if (usage) telemetryRow.usage = usage;
@@ -1825,7 +1843,10 @@ async function resolveWakeCard(messages, { session }) {
   if (!releaseState && !refreshSwapInbox && !pendingWake.length) {
     stateSkip("kickoff");
     const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff");
-    if (ec0) await reportFailure(ec0, "kickoff", pendingWake.length);   // a failed kickoff = the "fired up, died, nobody knew" case
+    if (ec0) {
+      await reportFailure(ec0, "kickoff", pendingWake.length);
+      if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
+    }   // a failed kickoff = the "fired up, died, nobody knew" case
     // #7778: the kickoff is a turn like any other — a message that landed mid-kickoff and was read
     // through the session's own inbox is consumed by a successful kickoff, and the first poll must
     // not wake on it. Same reconcile, same clean-boundary rule as deliverWake below.
@@ -1923,11 +1944,14 @@ async function resolveWakeCard(messages, { session }) {
     restartForRelease();
     // pulse first: a due mission beat runs even on a silent bus. Measured from the END of the
     // last turn, so a long turn doesn't stack an immediate pulse on top of itself.
-    if (!refreshSwapInbox && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
+    if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse");
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
-      if (ecp) await reportFailure(ecp, "pulse");
+      if (ecp) {
+        await reportFailure(ecp, "pulse");
+        if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
+      }
       else { await reconcileSessionReads(cursor); await reportHealthy(); }
       lastTurnAt = Date.now();
       log("parked — waiting for the next message or pulse");
@@ -2428,7 +2452,7 @@ async function resolveWakeCard(messages, { session }) {
       // retries once and the second failed chain parks, never the first (its drill B pins that).
       // #13474: a silent stall also says why, in the park notice and the retry notice alike.
       const stallWhy = reason === "stalled" ? ` · probable cause: ${stallCause({ text: lastErrText })}` : "";
-      const evidence = cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "";
+      const evidence = runTurn.memoryFailure?.evidence || (cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "");
       if (PARKING_REASONS.has(reason) || deliveryFails >= 2) {
         const renewed = sameParkEpisode(parkReason);   // #13949: a window-lift retry re-parking
         retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence });

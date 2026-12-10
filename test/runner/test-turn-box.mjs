@@ -58,6 +58,7 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
   let sawMarker = false, spawnResult;
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
+    spawnSeat: (shell, options) => context.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION: "crew-v3",
     cachedAccountIdentity: { provider: "kimi", subject: null, reason: "subject_unavailable:kimi" },
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
