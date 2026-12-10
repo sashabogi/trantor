@@ -163,7 +163,9 @@ exit 0
   ok("#11559: the alert names the card and both token numbers",
     budgetSendsA[0] && budgetSendsA[0].text.includes(`#${CARDA}`) && budgetSendsA[0].text.includes("5000") && budgetSendsA[0].text.includes("4000"),
     budgetSendsA[0] && budgetSendsA[0].text);
-  ok("#11559: the alert names both ways out", budgetSendsA[0] && /trantor up codex/.test(budgetSendsA[0].text) && /until it moves/.test(budgetSendsA[0].text));
+  // #15653: `trantor up codex` allocates a new seat and never released this one; the card move does.
+  ok("#11559/#15653: the alert names the card move as the release", budgetSendsA[0] && /until the card moves/.test(budgetSendsA[0].text)
+    && budgetSendsA[0].text.includes(`relay_task_move ${CARDA} doing`) && !/trantor up/.test(budgetSendsA[0].text), budgetSendsA[0] && budgetSendsA[0].text);
   ok("#11559: card A got exactly one turn — the second contract bought no CLI session; card B's did",
     turns.length === 2
     && turns[0].includes(`FRESH SESSION for card #${CARDA}`)

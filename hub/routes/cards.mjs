@@ -296,7 +296,10 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (b.delete) { eventType = "deleted"; eventFrom = null; eventTo = null; state.tasks = state.tasks.filter(x => x.id !== t.id); }
       // #7968: the blast radius a seat measured rides the card EVENT only, never the card itself.
       const blast = cleanBlast(b.blast);
-      appendCardEvent(eventType, t, b.by, eventFrom, eventTo, blast ? { blast } : {});
+      // #15653: a move to the status the card already has changes nothing here, but it is still the
+      // move a budget-held seat was told releases it; the event says so, a note or summary does not.
+      const reMove = eventType === "updated" && b.status && b.status === t.status ? { status: b.status } : {};
+      appendCardEvent(eventType, t, b.by, eventFrom, eventTo, blast ? { blast, ...reMove } : reMove);
       t.updated = now(); markDirty(); return json(res, 200, { ok: true, task: t });
     }
     // #5624: toggle ONE acceptance item. Index-addressed against the card's current checklist —

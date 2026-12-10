@@ -47,7 +47,7 @@ import { ocCompactionContent, ocCompactionLogLine, opencodeSeatProfileEnv, readO
 import { runSeatTurnSync, seatMemoryPlan } from "../lib/seat-memory.mjs";
 import { seatSignalPrefix } from "../lib/seat-signal-guard.mjs";
 import { providerMismatch } from "../lib/seat-provider.mjs";
-import { burnCeiling, afterTurn, burnVerdict } from "../lib/burn-guard.mjs";
+import { burnCeiling, afterTurn, burnVerdict, budgetRelease, budgetHeldNotice, budgetHeldStatus, heldNoticeKey, cardMovedSince } from "../lib/burn-guard.mjs";
 import { saveWip } from "../lib/wip-save.mjs";
 import { stallCause } from "../lib/stall-cause.mjs";
 import { listContainers, newContainers, recordContainers, statePathFor as dockerStatePathFor, sweep as dockerSweep } from "../lib/docker-janitor.mjs";
@@ -926,12 +926,28 @@ let sessionCard = releaseState?.sessionCard || 0;
 // further turn is bought for THAT card — until the card changes or the seat restarts, both of
 // which reset the counter. The budget itself is an env knob, not a constant in the wall.
 const CARD_TOKEN_BUDGET = burnCeiling();   // #13474: the ceiling counts tokens since the last commit
-const BUDGET_RETRY_MS = 10 * 60 * 1000;   // a paused card's OWN redelivery pace, never other cards'
+const BUDGET_RETRY_MS = Math.max(1000, Number(process.env.TRANTOR_BUDGET_RETRY_MS || 10 * 60 * 1000));   // a paused card's OWN redelivery pace, never other cards'
 let cardTokens = releaseState?.cardTokens || 0;
 let cardCommits = releaseState?.cardCommits || 0;   // #13474: commits made on the current contract
 let cardStartedAt = releaseState?.cardStartedAt || 0;
 let budgetStop = releaseState?.budgetStop || null;   // { card, tokens } once the card crossed
 let budgetRetryAt = releaseState?.budgetRetryAt || 0;   // paces the paused card's OWN redeliveries
+// #15653: while a held batch waits out budgetRetryAt, the card is probed this often so a move
+// releases the SAME seat within a minute instead of at the next ten-minute redelivery.
+const BUDGET_PROBE_MS = Math.max(1000, Number(process.env.TRANTOR_BUDGET_PROBE_MS || 60 * 1000));
+let budgetProbeAt = 0;
+/** The paused card as the hub has it: status plus the newest card event id (the move mark). */
+async function pausedCardState(card) {
+  const r = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${card}`).catch(() => null);
+  const events = Array.isArray(r?.events) ? r.events : [];
+  return { status: String(r?.task?.status || ""), events, eventId: events.reduce((max, e) => Math.max(max, Number(e?.id) || 0), 0), ok: !!r };
+}
+/** #15653: stamp the pause with the card's state at that moment, so any LATER move is visible. */
+async function markPause(stop) {
+  if (!stop || (stop.eventId !== undefined && stop.eventId !== null)) return stop;
+  const now = await pausedCardState(stop.card);
+  return now.ok ? { ...stop, status: now.status, eventId: now.eventId } : stop;
+}
 
 // #11855: card context cap (decision in lib/context-cap.mjs). codex/kimi/claude resume one session
 // per card with no compaction knob; a clean turn whose last step passed the cap earns one handoff
@@ -1963,12 +1979,18 @@ async function resolveWakeCard(messages, { session }) {
     // the retryAt timer is the only thing that will ever move these messages. #7756: a held ask
     // is owed but NEVER redelivered. #11559: a budget-paused card paces its own redeliveries on
     // budgetRetryAt - a clock that never delays a poll-delivered contract for a different card.
+    if (budgetStop && budgetRetryAt > Date.now() && budgetProbeAt && Date.now() >= budgetProbeAt && pendingWake.length && !awaitingAsk) {
+      budgetProbeAt = Date.now() + BUDGET_PROBE_MS;
+      const probe = await pausedCardState(budgetStop.card);
+      if (["testing", "done", "failed"].includes(probe.status) || cardMovedSince({ paused: budgetStop, ...probe, session: SESSION })) budgetRetryAt = 0;
+    }
     if (!refreshSwapInbox && pendingWake.length && !awaitingAsk && Date.now() >= retryAt && Date.now() >= budgetRetryAt) { await deliverWake(); continue; }
     await checkTurnless();
     // cap the long-poll hold so neither a due pulse nor a due redelivery waits out a silent 280s window
     const due = [];
     if (PULSE_MS) due.push(PULSE_MS - (Date.now() - lastTurnAt));
     if (pendingWake.length && !awaitingAsk) due.push(Math.min(retryAt, budgetRetryAt || retryAt) - Date.now());
+    if (budgetStop && budgetProbeAt && pendingWake.length && !awaitingAsk) due.push(budgetProbeAt - Date.now());
     const holdS = refreshSwapInbox ? 0 : due.length
       ? Math.max(5, Math.min(280, Math.ceil(Math.min(...due) / 1000)))
       : 280;
@@ -2193,10 +2215,10 @@ async function resolveWakeCard(messages, { session }) {
     // #11864: the pause lifts when its card moves on, and a newer contract for another card beats
     // the stale messages that still cite the paused one.
     if (budgetStop) {
-      const status = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${budgetStop.card}`).then(r => String(r?.task?.status || "")).catch(() => "");
-      const bp = budgetPause({ paused: budgetStop, status, messages: wakeForTurn, session: SESSION });
+      const { status, events } = await pausedCardState(budgetStop.card);
+      const bp = budgetPause({ paused: budgetStop, status, messages: wakeForTurn, session: SESSION, events });
       if (bp.action === "lift") {
-        log(`#${budgetStop.card} is ${status} — token-budget pause lifted`);
+        log(`#${budgetStop.card} moved (now ${status || "?"}) — token-budget pause lifted`);
         budgetStop = null; budgetRetryAt = 0; cardTokens = 0; cardCommits = 0;
       } else if (bp.action === "bind") {
         log(`#${budgetStop.card} is paused over its token budget — serving the newer contract for #${bp.card}, dropping ${bp.drop.length} stale message(s)`);
@@ -2309,7 +2331,20 @@ async function resolveWakeCard(messages, { session }) {
       return;
     }
     if (budgetStop && sessionCardForTurn > 0 && sessionCardForTurn === budgetStop.card) {
-      log(`\x1b[33mqueued — #${budgetStop.card} is over its token budget (${budgetStop.tokens} ≥ ${CARD_TOKEN_BUDGET}); paused until the card moves or \`trantor up ${AGENT}\` resets the budget\x1b[0m`);
+      log(`\x1b[33mqueued — #${budgetStop.card} is over its token budget (${budgetStop.tokens} ≥ ${CARD_TOKEN_BUDGET}); paused until the card moves: \`${budgetRelease(budgetStop.card)}\`\x1b[0m`);
+      budgetStop = await markPause(budgetStop);
+      // #15653: the hold was a terminal line only — the orchestrator read "working". Say it on the
+      // bus ONCE per held batch (state, not repeats) and in the seat's status row.
+      await registerStatus(budgetHeldStatus(budgetStop.card), { phase: "held", phaseSince: Date.now() });
+      const heldKey = heldNoticeKey(budgetStop.card, wakeForTurn);
+      if (budgetStop.noticed !== heldKey) {
+        budgetStop = { ...budgetStop, noticed: heldKey };
+        const notice = budgetHeldNotice({ session: SESSION, card: budgetStop.card, tokens: budgetStop.tokens, ceiling: CARD_TOKEN_BUDGET });
+        await notifyAssigners(assigners, notice);
+        const orch = `${hostId()}:${PROJ}`;
+        if (!assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
+      }
+      budgetProbeAt = Date.now() + BUDGET_PROBE_MS;
       // Pace only the SELF-redelivery path (a non-empty queue with retryAt=0 would otherwise
       // hot-loop this branch and starve the poll): budgetRetryAt gates that line alone. A new
       // contract delivered by the poll never waits on it — a different card lifts the pause.
@@ -2361,6 +2396,8 @@ async function resolveWakeCard(messages, { session }) {
       log(`\x1b[33m${burn.text}\x1b[0m`);
       saveWipLogged("burn ceiling");
       await api("/task/update", { id: sessionCard, note: burn.note, by: SESSION }).catch(() => {});
+      budgetStop = await markPause(budgetStop);   // after our own note: only a LATER move releases
+      await registerStatus(budgetHeldStatus(sessionCard), { phase: "held", phaseSince: Date.now() });
       await notifyAssigners(assigners, burn.text);
       const orch = `${hostId()}:${PROJ}`;
       if (!assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: burn.text, project: PROJ, kind: "alert" }).catch(() => {});

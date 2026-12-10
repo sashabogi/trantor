@@ -107,6 +107,19 @@ try {
   ok("the recovered id is quiet on the following Stop", afterCorrupt.output.decision !== "block");
   ok("the recovered repeat also emits one diagnostic line",
     afterCorrupt.stderr.trim().split("\n").filter(Boolean).length === 1, afterCorrupt.stderr.trim());
+
+  // #15653: a budget-held seat is online and its row used to read "working · direct message".
+  contracts = [{ ...stalled(404, "contract for the held card"), to: "glm-10:stop-seen", assigneeOnline: true,
+    assigneeLastSeenMs: 5_000, assigneeStatus: "held · #15497 over its token budget · release: relay_task_move 15497 doing" }];
+  const held = await runStop();
+  ok("#15653: a held seat blocks with HELD, not 'online'", held.output.decision === "block"
+    && /HELD, NOT RUNNING/.test(held.output.reason || "") && !/online, status/.test(held.output.reason || ""), held.output.reason);
+  ok("#15653: the reason names the release command and forbids 'running'",
+    /relay_task_move 15497 doing/.test(held.output.reason || "") && /Do not report it as running/.test(held.output.reason || ""));
+  contracts = [{ ...stalled(505, "contract on a working seat"), assigneeOnline: true, assigneeLastSeenMs: 5_000, assigneeStatus: "working · direct message" }];
+  const working = await runStop();
+  ok("#15653: a working seat still reads online, with no HELD line",
+    /online, status "working/.test(working.output.reason || "") && !/HELD/.test(working.output.reason || ""), working.output.reason);
 } catch (error) {
   fail++;
   console.log(`  FAIL  harness error — ${error?.stack || error}`);
