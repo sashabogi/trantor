@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.184 (2026-12-10)
+
+- A seat that hits its per-card token budget now tells the orchestrator once that it's held, and names the one command that releases it: moving the card. Moving the card really does release the same seat, and its status reads "held" instead of "working". `trantor up` is no longer suggested, since it started a second seat.
+- Crew seats that have sat idle for 2 hours with no open cards and nothing owed now retire on their own, as do seats whose quota ran out with no known reset. Set `seatRetirement.idleHours` in the machine config to change the wait, or list seats under `seatRetirement.keep` to never retire them.
+- The hub's dispatcher no longer re-sends unchanged evidence every second, which kept it fighting over a lock and filled the hub log with "contention" lines.
+- A session taking over a handoff no longer gets told to re-read the project memory index Claude Code already loaded for it.
+
 ## Trantor 2.1.82 (2026-12-10)
 
 - A question asked from a Code Mode session now shows on the phone, not only in the app, and you can answer it there.
