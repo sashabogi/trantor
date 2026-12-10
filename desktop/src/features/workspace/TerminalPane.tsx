@@ -11,6 +11,7 @@ import "@xterm/xterm/css/xterm.css";
 import { invoke } from "@tauri-apps/api/core";
 import type { Peer } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
+import { createDragTrace } from "../../shared/dragTrace";
 import { quotePaths } from "./quotePaths";
 import { SLOW_ECHO_MS, TERMINAL_FONT, TERMINAL_THEME } from "./terminalTheme";
 import {
@@ -357,7 +358,9 @@ export function TerminalPane({
       const hit = hitAt(position);
       return !!hit?.top && el.contains(hit.top);
     };
+    const traceDrag = createDragTrace(`pane(${agent})`);
     return deps.subscribeDragDrop(ev => {
+      void traceDrag(ev);
       if (ev.type === "leave") { setDragOver(false); return; }
       const over = overThisPane(ev.position);
       if (ev.type === "drop") {

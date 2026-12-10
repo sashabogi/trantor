@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
@@ -322,11 +323,40 @@ describe("TerminalPane drag-drop (#5949, leak fixed #5949-bounce)", () => {
   });
 
   afterEach(() => {
+    clearMocks();
     act(() => root.unmount());
     host.remove();
     sheet?.remove();
     sheet = null;
     document.elementFromPoint = () => null;
+  });
+
+  it("traces only the first over and rearms after leave without writing paths (#15451)", async () => {
+    const lines: string[] = [];
+    mockWindows("main");
+    mockIPC((cmd, args) => {
+      if (cmd === "plugin:window|scale_factor") return 2;
+      if (cmd === "app_log") lines.push(JSON.stringify(args));
+      return null;
+    });
+    await render();
+    await flush();
+    pointInsidePane();
+    await act(async () => {
+      d.emitDragDrop({ type: "enter", paths: [], position: { x: 1, y: 2 } });
+      for (let x = 0; x < 30; x += 1) d.emitDragDrop({ type: "over", position: { x, y: 3 } });
+      d.emitDragDrop({ type: "leave" });
+      d.emitDragDrop({ type: "enter", paths: [], position: { x: 1, y: 2 } });
+      d.emitDragDrop({ type: "over", position: { x: 4, y: 5 } });
+      d.emitDragDrop({ type: "drop", paths: [], position: { x: 6, y: 7 } });
+    });
+    await flush();
+    const lifecycle = lines.filter(line => line.includes("drag #15451 frontend pane(codex)"));
+    expect(lifecycle).toHaveLength(6);
+    expect(lifecycle.filter(line => line.includes("phase=over"))).toHaveLength(2);
+    expect(lifecycle.some(line => line.includes("phase=leave point=29,3 point_source=last"))).toBe(true);
+    expect(lifecycle.every(line => line.includes("scale=2"))).toBe(true);
+    expect(d.written).toEqual([]);
   });
 
   it("a dropped file is written shell-quoted with a trailing space, like typed input", async () => {

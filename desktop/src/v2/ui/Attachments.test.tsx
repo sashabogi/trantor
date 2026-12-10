@@ -41,6 +41,7 @@ beforeEach(() => {
     if (cmd === "save_pasted_image") return `/Users/me/.agent-bus/attachments/pasted-${++saved}.png`;
     if (cmd === "drag_pasteboard_images") return pasteboard;
     if (cmd === "attachment_info") return { bytes: 2048, thumb: "data:image/png;base64,AAAA" };
+    if (cmd === "plugin:window|scale_factor") return 2;
     return null;
   }, { shouldMockEvents: true });
   mockWindows("main");
@@ -70,6 +71,26 @@ function imageFile(name: string) {
 }
 
 describe("Composer2 attachments", () => {
+  it("traces native enter, first over, leave and drop without flooding updates (#15451)", async () => {
+    await mount();
+    document.elementFromPoint = () => host.querySelector("textarea");
+    await act(async () => {
+      await emit("tauri://drag-enter", { paths: [], position: { x: 10, y: 20 } });
+      for (let x = 0; x < 30; x += 1) await emit("tauri://drag-over", { position: { x, y: 30 } });
+      await emit("tauri://drag-leave", {});
+      await emit("tauri://drag-enter", { paths: [], position: { x: 10, y: 20 } });
+      await emit("tauri://drag-over", { position: { x: 11, y: 21 } });
+      await emit("tauri://drag-drop", { paths: ["/tmp/shot.png"], position: { x: 12, y: 22 } });
+    });
+    await flush();
+    const lines = calls.filter(c => c.cmd === "app_log").map(c => JSON.stringify(c.args)).filter(line => line.includes("drag #15451 frontend composer2"));
+    expect(lines).toHaveLength(6);
+    expect(lines.filter(line => line.includes("phase=over"))).toHaveLength(2);
+    expect(lines.some(line => line.includes("phase=leave point=29,30 point_source=last"))).toBe(true);
+    expect(lines.every(line => line.includes("scale=2"))).toBe(true);
+    expect(chips().length).toBe(1);
+  });
+
   it("a drop on the composer adds a chip with a thumbnail and a labelled remove button", async () => {
     await mount();
     await dropOnComposer(["/Users/me/Desktop/shot one.png"]);
