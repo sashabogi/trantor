@@ -28,7 +28,7 @@ import {
   verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
   BILLING_RE, looksLikeBillingDeath, usageSaysNoWork, zeroUsageVerdict, noDeliveryVerdict, modelAccessDenied,
   permissionRejection, permissionTool, looksLikePermissionDeath,
-  readPromptText, stripPromptEcho,
+  readPromptText, stripPromptEcho, quotaWindow, quotaEvidence,
 } from "../lib/classify-failure.mjs";
 import { capWake, capBcast, composePrompt, contractBase, baseLine, contractVariant, seatContract, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
 import {
@@ -523,8 +523,8 @@ function classify(exit) {
   if (runTurn.memoryFailure) return runTurn.memoryFailure.reason;
   // lastTurnCut lets a boxed turn's 137 read as the sweep's SIGKILL (#7099); without the cut
   // marker the same exit stays a crash, exactly as classifyFailure's cut rule draws it.
-  const { reason, matched } = classifyFailure(exit, lastErrText, lastEmptyOutput, lastEmptyTurn, lastTurnCut);
-  log(`classified ${reason} because ${matched}`);
+  const { reason, matched, window } = classifyFailure(exit, lastErrText, lastEmptyOutput, lastEmptyTurn, lastTurnCut);
+  log(`classified ${reason}${window ? ` (${window})` : ""} because ${matched}`);
   return reason;
 }
 
@@ -595,8 +595,10 @@ const sameParkEpisode = (reason) => !!(parkState && parkState.reason === reason)
 // #13949: a park notice owes its reader the END of the wait, not only its cause — a bounded park
 // names the resume clock (and the shortcut), a wall says it holds. Read after parkSeat sets it.
 function parkLifts() {
-  return parkState?.bounded
-    ? ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a waking direct message ends it now)`
+  if (parkState?.bounded) return ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a waking direct message ends it now)`;
+  // #15489: a wall with a known reset (the weekly window's end) says when it lifts, not "never".
+  return parkState && parkState.until < Number.MAX_SAFE_INTEGER
+    ? ` · retries when the window ends, ${new Date(parkState.until).toLocaleString()}`
     : " — not retrying";
 }
 // #13474: uncommitted work in the seat worktree is saved on the seat branch when a turn is cut or
@@ -1323,7 +1325,7 @@ exit $turn_exit`;
   }
   const realExit = r.status ?? 1;
   if (DRIVER === "kimi" && realExit !== 0) {
-    const error = kimiTurnError(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now());
+    const error = kimiTurnError(join(homedir(), ".kimi-code", "sessions"), sid, t0, Date.now(), TURN_DIR);
     if (error) {
       ownOut += `\n${redactKeys(error)}`;
       lastErrText = ownOut.slice(-4000);
@@ -2436,6 +2438,10 @@ async function resolveWakeCard(messages, { session }) {
         // The rows that just proved the plan is spent also carry when it lifts — a park that names
         // the reset is a wait, a park that cannot is a seat the operator has to remember by hand.
         if (reason === "exhausted") quotaReset = quotaResetAt(rows);
+      } else if (reason === "exhausted" && quotaWindow(lastErrText) && !parseResetAt(lastErrText)) {
+        // #15489: a weekly wall names no reset time; the balances row's spent window carries it, so
+        // the park waits for that window to end instead of holding until `trantor up`.
+        quotaReset = quotaResetAt(await balanceRows());
       }
       savePending(pendingWake, pendingBcast);
       if (reason === "crashed" && lastFailureTail && sessionCard > 0) {
@@ -2452,7 +2458,8 @@ async function resolveWakeCard(messages, { session }) {
       // retries once and the second failed chain parks, never the first (its drill B pins that).
       // #13474: a silent stall also says why, in the park notice and the retry notice alike.
       const stallWhy = reason === "stalled" ? ` · probable cause: ${stallCause({ text: lastErrText })}` : "";
-      const evidence = runTurn.memoryFailure?.evidence || (cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "");
+      const evidence = runTurn.memoryFailure?.evidence || (cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "")
+        || (reason === "exhausted" ? quotaEvidence(lastErrText) : "");
       if (PARKING_REASONS.has(reason) || deliveryFails >= 2) {
         const renewed = sameParkEpisode(parkReason);   // #13949: a window-lift retry re-parking
         retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence });
