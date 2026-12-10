@@ -52,7 +52,7 @@ test('later success and quoted tool output cannot masquerade as terminal errors'
 test('runner enriches both classification inputs only for a failed Kimi exit', t => {
   const root = fixture(t, [quota]);
   const source = readFileSync(new URL('../../bin/crew-runner.mjs', import.meta.url), 'utf8');
-  const block = source.slice(source.indexOf('  const realExit = r.status;'), source.indexOf('  let effExit = realExit;'));
+  const block = source.slice(source.indexOf('  const realExit ='), source.indexOf('  let effExit = realExit;'));
   for (const [driver, exit, expected] of [['kimi', 1, 'exhausted'], ['kimi', 0, 'crashed'], ['codex', 1, 'crashed']]) {
     const context = { DRIVER: driver, r: { status: exit }, ownOut: banner, lastErrText: banner,
       sid: 'session_own', t0: 1000, Date: { now: () => 2000 },

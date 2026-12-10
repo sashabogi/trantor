@@ -88,6 +88,7 @@ echo 'the long turn is still working and its presence must remain online past th
   const logs = [];
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
+    spawnSeat: (shell, options) => context.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION: "crew-v3",
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
