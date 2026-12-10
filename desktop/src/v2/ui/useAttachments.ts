@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { attachmentInfo } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
+import { createDragTrace } from "../../shared/dragTrace";
 import { addChips, chipKind, makeChip, removeChip, serializeForSend, type AttachmentChip } from "../../features/chat/attachments";
 import { nextChipId } from "../../features/chat/composerDraft";
 import { composerTakesDrop } from "../../features/chat/Composer";
@@ -97,8 +98,10 @@ export function useAttachments(): AttachmentsApi {
   useEffect(() => {
     let alive = true;
     let off: (() => void) | undefined;
+    const traceDrag = createDragTrace("composer2");
     try {
       getCurrentWebview().onDragDropEvent(ev => {
+        void traceDrag(ev.payload);
         if (ev.payload.type === "leave") { setDropActive(false); return; }
         const at = dropPointToCss(ev.payload.position);
         const hit = document.elementFromPoint(at.x, at.y);
