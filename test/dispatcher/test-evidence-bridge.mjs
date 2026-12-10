@@ -207,7 +207,12 @@ pgTest('revoked bridge grant refuses writes and existing snapshot evidence ages 
   assert.equal((await bridge.tick()).written, 6);
 
   await f.service.registerBridgeGrant('local', { ...bridgeGrant, revoked: true }, owner);
-  assert.deepEqual(await bridge.tick(), { observed: 6, written: 0, skipped: 0, rejected: 6 });
+  // Unchanged envelopes stay off the lock (#15698); the first changed one meets the revocation.
+  assert.deepEqual(await bridge.tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
+  data.seats[0].lastTurn.ts += 1;
+  const refused = await bridge.tick();
+  assert.equal(refused.written, 0);
+  assert.ok(refused.rejected >= 1, JSON.stringify(refused));
   assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM dispatcher_evidence`)).rows[0].n, 6);
   const current = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
   // #14735: a revoked grant turns the bridge off, which the snapshot names while the evidence is still fresh.
@@ -343,16 +348,18 @@ test('one rejected envelope leaves later writes running and logs once until reco
   const tick = () => createEvidenceBridge({ service, orgId: 'local', grant: 'bridge', sources,
     clock: () => nowMs, log: message => logs.push(message) }).tick();
   for (let i = 0; i < 3; i++) {
-    assert.deepEqual(await tick(), { observed: 6, written: 5, skipped: 0, rejected: 1 });
+    // Accepted, unchanged envelopes are skipped after the first tick; the rejected one is retried every tick.
+    assert.deepEqual(await tick(), i ? { observed: 6, written: 0, skipped: 5, rejected: 1 } : { observed: 6, written: 5, skipped: 0, rejected: 1 });
     nowMs++;
   }
   assert.equal(logs.length, 1);
   assert.match(logs[0], /machine:remotehost: evidence_conflict/);
-  assert.equal(writes.filter(kind => kind === 'seat').length, 3);
-  assert.equal(writes.filter(kind => kind === 'model').length, 6);
+  assert.equal(writes.filter(kind => kind === 'seat').length, 1);
+  assert.equal(writes.filter(kind => kind === 'model').length, 2);
   rejectMachine = false;
   assert.equal((await tick()).rejected, 0);
   rejectMachine = true;
+  data.machines[0].cpuPct += 1;
   assert.equal((await tick()).rejected, 1);
   assert.equal(logs.length, 2);
 });
@@ -386,6 +393,10 @@ pgTest('49-envelope bridge measures lock holders, batches once, and survives cap
   const before = samples.length;
   assert.deepEqual(await bridge.tick(), { observed: 49, written: 49, skipped: 0, rejected: 0 });
   assert.equal(samples.length - before, 1);
+  caller = 'unchanged-tick';
+  const unchangedBefore = samples.length;
+  assert.deepEqual(await bridge.tick(), { observed: 49, written: 0, skipped: 49, rejected: 0 });
+  assert.equal(samples.length - unchangedBefore, 0, 'an unchanged bridge tick must not take the admission lock (#15698)');
   caller = 'capacity';
   await f.service.capacity('local', { project: 'trantor' }, owner);
   for (const label of ['single-envelope', 'bridge-batch', 'capacity']) {
@@ -400,10 +411,16 @@ pgTest('49-envelope bridge measures lock holders, batches once, and survives cap
     await client.query('SELECT pg_sleep(0.30)');
   });
   await holding;
+  data.seats.splice(0, data.seats.length,
+    ...data.seats.map(seat => ({ ...seat, lastTurn: { ...seat.lastTurn, ts: seat.lastTurn.ts + 1 } })));
   await assert.rejects(bridge.tick(), { code: 'admission_busy' });
   await holder;
+  const retried = await bridge.tick();
+  assert.equal(retried.observed, 49);
+  assert.equal(retried.rejected, 0);
+  assert.ok(retried.written >= 44, `changed seats are written after contention clears: ${JSON.stringify(retried)}`);
   assert.deepEqual(await bridge.tick(), { observed: 49, written: 0, skipped: 49, rejected: 0 });
-  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 49);
+  assert.equal((await f.pool.query('SELECT count(*)::int n FROM dispatcher_evidence')).rows[0].n, 49 + retried.written);
 });
 
 pgTest('batch savepoints preserve valid evidence and audits while rollback leaves bridge retryable', async t => {
