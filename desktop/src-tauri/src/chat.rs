@@ -471,6 +471,7 @@ pub(crate) struct TranscriptTail {
     pub(crate) byte_offset: u64,
     pub(crate) line_offset: usize,
     pub(crate) pending: String,
+    repl_dispatches: std::collections::HashMap<String, String>,
 }
 
 impl TranscriptTail {
@@ -478,6 +479,7 @@ impl TranscriptTail {
         self.byte_offset = 0;
         self.line_offset = 0;
         self.pending.clear();
+        self.repl_dispatches.clear();
     }
 
     pub(crate) fn seed_from_raw(&mut self, raw: &str) {
@@ -485,6 +487,7 @@ impl TranscriptTail {
         let (complete, pending) = complete_line_count(raw);
         self.line_offset = complete;
         self.pending = pending;
+        self.repl_dispatches = repl_dispatch_rows(complete_lines(raw));
     }
 
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> (usize, Vec<String>, usize) {
@@ -515,7 +518,10 @@ impl TranscriptTail {
             .map(|s| s.trim_end_matches('\r').to_string())
             .collect::<Vec<_>>();
         self.line_offset += lines.len();
-        (after, lines, self.line_offset)
+        let mut decoded_lines: Vec<String> = self.repl_dispatches.values().cloned().collect();
+        self.repl_dispatches.extend(repl_dispatch_rows(lines.iter().map(String::as_str)));
+        decoded_lines.extend(lines);
+        (after, decoded_lines, self.line_offset)
     }
 
     pub(crate) fn read_new_lines(&mut self, path: &Path) -> std::io::Result<(usize, Vec<String>, usize)> {
@@ -586,6 +592,11 @@ pub(crate) fn tool_summary(name: &str, input: &serde_json::Value) -> String {
             .to_string()
     };
     let s = match name {
+        "REPL" => input.get("description").and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| input.get("code").and_then(|v| v.as_str())
+                .unwrap_or("").lines().next().unwrap_or(""))
+            .to_string(),
         "Bash" => pick("command"),
         "Read" | "Write" | "Edit" | "NotebookEdit" => pick("file_path"),
         "Glob" | "Grep" => {
@@ -645,6 +656,55 @@ pub(crate) fn preview_of(v: &serde_json::Value) -> String {
     }
 }
 
+// Keep only dispatch acknowledgements as invisible context for later tail batches.
+fn repl_dispatch_rows<'a>(lines: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<String, String> {
+    lines.into_iter().filter(|line| line.contains("asyncDispatched"))
+        .filter_map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).ok()?;
+            if row["toolUseResult"]["asyncDispatched"] != true { return None; }
+            let block = row["message"]["content"].as_array()?.iter()
+                .find(|b| b["type"] == "tool_result")?;
+            let eval = dispatched_eval(block["content"].as_str()?)?;
+            let context = serde_json::json!({"type": "user", "message": {"content": [block]},
+                "toolUseResult": {"asyncDispatched": true}});
+            Some((eval.to_string(), context.to_string()))
+        }).collect()
+}
+
+fn dispatched_eval(text: &str) -> Option<&str> {
+    let id = text.trim().strip_prefix("(dispatched #")?.strip_suffix(')')?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+fn repl_tools(row: &serde_json::Value) -> String {
+    let names = row["toolUseResult"]["toolsUsed"].as_array().map(|items| {
+        items.iter().filter_map(|v| v.as_str()).filter(|s| !matches!(*s, "REPL" | "Poll"))
+            .collect::<Vec<_>>().join(", ")
+    }).unwrap_or_default();
+    if names.is_empty() { String::new() } else { format!("\nTools: {names}") }
+}
+
+fn repl_events(text: &str) -> Vec<(String, bool, String)> {
+    static EVENTS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r#"(?s)<event\s+([^>]+)>(.*?)</event>"#).unwrap());
+    static EVAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r#"\beval="([0-9]+)""#).unwrap());
+    static BODY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r#"(?s)<(result|error|log)(?:\s[^>]*)?>(.*?)</(?:result|error|log)>"#).unwrap());
+    EVENTS.captures_iter(text).filter_map(|event| {
+        if !event[1].split_whitespace().any(|a| a == "kind=\"repl-eval\"") { return None; }
+        let eval = EVAL.captures(&event[1])?[1].to_string();
+        let parts: Vec<_> = BODY.captures_iter(&event[2]).collect();
+        let ok = !parts.iter().any(|part| &part[1] == "error");
+        let has_result = parts.iter().any(|part| &part[1] != "log");
+        let body = parts.iter().filter(|part| !has_result || &part[1] != "log").map(|part| {
+            part[2].replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+        }).collect::<Vec<_>>().join("\n");
+        Some((eval, ok, preview_of(&serde_json::Value::String(body))))
+    }).collect()
+}
+
 /// Rows longer than this get a type probe before the full parse.
 const BIG_ROW_BYTES: usize = 64 * 1024;
 
@@ -692,6 +752,7 @@ where
     let mut results: Vec<ChatToolResult> = Vec::new();
     // tool_use id -> (tool name, row time), so a later result can state its duration and exit code.
     let mut pending_calls: std::collections::HashMap<String, (String, Option<u64>)> = std::collections::HashMap::new();
+    let mut repl_calls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut receipt_texts: Vec<String> = Vec::new();
     let mut turn_ended = false;
     let mut meta = ChatMeta {
@@ -927,6 +988,7 @@ where
                             if let Some(id) = b.get("id").and_then(|i| i.as_str()) {
                                 pending_calls.insert(id.to_string(), (name.to_string(), crate::transcript_facts::row_ts(&v)));
                             }
+                            if name == "Poll" { continue; }
                             blocks.push(ChatBlock {
                                 kind: "tool".into(),
                                 text: tool_summary(name, input),
@@ -943,6 +1005,28 @@ where
                                 let ok = !b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
                                 let preview = preview_of(b.get("content").unwrap_or(&empty));
                                 let call = pending_calls.get(id);
+                                let is_repl = call.map(|(name, _)| name == "REPL").unwrap_or(false)
+                                    || v["toolUseResult"]["asyncDispatched"] == true
+                                    || v["toolUseResult"].get("code").is_some();
+                                if is_repl {
+                                    if let Some(eval) = dispatched_eval(&preview) {
+                                        repl_calls.insert(eval.to_string(), id.to_string());
+                                        continue;
+                                    }
+                                }
+                                let is_poll = call.map(|(name, _)| name == "Poll").unwrap_or(false)
+                                    || v["toolUseResult"].get("eventCount").is_some();
+                                if is_poll {
+                                    let raw = text_content(b.get("content").unwrap_or(&empty));
+                                    for (eval, ok, output) in repl_events(&raw) {
+                                        if let Some(repl_id) = repl_calls.get(&eval) {
+                                            results.push(ChatToolResult { tool_id: repl_id.clone(), ok,
+                                                preview: output + &repl_tools(&v), exit_code: None, duration_ms: None });
+                                        }
+                                    }
+                                    continue;
+                                }
+                                let preview = if is_repl { preview + &repl_tools(&v) } else { preview };
                                 let exit_code = match call {
                                     Some((name, _)) if name == "Bash" => crate::transcript_facts::bash_exit_code(&preview, !ok),
                                     _ => None,
@@ -1016,8 +1100,9 @@ pub(crate) fn read_chat_snapshot(project: &str, after: usize, session_id: Option
     let context_window = read_context_window();
     let full_meta =
         decode_chat_lines_with_context_window(lines.iter().copied(), total, context_window).meta;
-    let mut snap =
-        decode_chat_lines_with_context_window(lines.into_iter().skip(after), total, context_window);
+    let context = repl_dispatch_rows(lines.iter().copied().take(after));
+    let mut snap = decode_chat_lines_with_context_window(
+        context.values().map(String::as_str).chain(lines.into_iter().skip(after)), total, context_window);
     snap.meta = full_meta;
     Ok(snap)
 }
@@ -1381,3 +1466,7 @@ mod orch_session_tests {
         assert_eq!(got.as_deref(), Some("durable-alpha"));
     }
 }
+
+#[cfg(test)]
+#[path = "succession/code_mode_tests.rs"]
+mod code_mode_tests;
