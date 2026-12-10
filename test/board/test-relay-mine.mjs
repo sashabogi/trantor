@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// relay_board's my-cards view (#7763): `mine: true` lists the calling session's own open cards
-// (doing/testing/todo, newest first, message-cards excluded) in the FULL card:<id> shape — so a
-// seat woken without a card id starts from its own cards, never a whole-board read. Drives the
-// REAL mcp.mjs over real MCP stdio against a REAL (throwaway) hub, as in test-relay-note.mjs.
+// relay_board's my-cards view (#7763): `mine: true` lists the calling session's own cards
+// (doing/testing/todo first, message-cards excluded) as bounded summaries.
+// Drives the real MCP stdio transport against a throwaway hub.
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,7 +72,7 @@ const getTasks = async () => (await (await fetch(`${HUB}/tasks?project=${PROJ}`)
 }
 
 // ---- 1. seed a board that separates every rule the view claims ----------------------------------
-// Created in this order, so "newest first" is checkable: D, C, B, A are the caller's open cards.
+// Creation order distinguishes status priority from recency within each status.
 const a = await add({ title: "mine drill card A (older doing)", status: "doing", note: "plan: mine drill A" });
 const b = await add({ title: "mine drill card B (newer doing)", status: "doing", note: "plan: mine drill B" });
 const c = await add({ title: "mine drill card C (testing)", status: "testing" });
@@ -83,27 +82,26 @@ const f = await add({ title: "mine drill card F (someone else's doing)", status:
 const m = await add({ title: "NEW BUS MESSAGE for you: hello seat", status: "todo" });
 ok("all seven seed cards landed", [a, b, c, d, e, f, m].every(Number.isInteger) && (await getTasks()).length >= 7);
 
-// ---- 2. the mine view: own open cards, newest first, nothing else -------------------------------
+// ---- 2. the mine view: status priority, then recency -------------------------------------------
 {
   const out = text(await call("relay_board", { mine: true }));
   const ids = [...out.matchAll(/^#(\d+) /gm)].map(x => Number(x[1]));
   ok("both doing cards come back — a seat with two cards in doing gets BOTH", ids.includes(a) && ids.includes(b), `got ${JSON.stringify(ids)}`);
   ok("testing and todo count as open work too", ids.includes(c) && ids.includes(d), `got ${JSON.stringify(ids)}`);
-  ok("newest first: D, C, B, A", JSON.stringify(ids) === JSON.stringify([d, c, b, a]), `got ${JSON.stringify(ids)}`);
-  ok("done cards of mine are NOT open work", !ids.includes(e), `got ${JSON.stringify(ids)}`);
+  ok("status priority, then newest first", JSON.stringify(ids) === JSON.stringify([b, a, c, d]), `got ${JSON.stringify(ids)}`);
+  ok("done cards are never kickoff work", !ids.includes(e), `got ${JSON.stringify(ids)}`);
   ok("another session's cards are NOT mine", !ids.includes(f) && !out.includes("card F"), out.slice(0, 120));
   ok("message-cards are never listed as work", !ids.includes(m) && !out.includes("NEW BUS MESSAGE"), out.slice(0, 120));
-  ok("bounded, not a board dump: only the four open cards appear", ids.length === 4, `got ${ids.length} card(s)`);
+  ok("only eligible assigned cards appear", ids.length === 4, `got ${ids.length} card(s)`);
 }
 
-// ---- 3. the same per-card shape as card:<id> ------------------------------------------------------
+// ---- 3. summaries omit details; single-card reads retain them ----------------------------------
 {
   const out = text(await call("relay_board", { mine: true }));
-  const blockA = out.slice(out.indexOf(`#${a} `));
-  ok("the full card shape: a status line with the assignee", new RegExp(`#${a} [^\\n]*\\nstatus: doing · @${SESSION}`).test(out), blockA.slice(0, 160));
-  ok("the full card shape: the card's LOG is re-attached (not the slim projection)", blockA.includes("notes (1):") && blockA.includes("plan: mine drill A"), blockA.slice(0, 200));
+  ok("mine uses one line per card", out.split("\n").length === 4);
+  ok("mine omits notes and related cards", !out.includes("notes (") && !out.includes("plan: mine drill A") && !out.includes("related done cards:"));
   const one = text(await call("relay_board", { card: a }));
-  ok("the shape matches card:<id> — same title line, same status line, same note",
+  ok("card:<id> retains its title, status, and note",
     one.includes(`#${a} mine drill card A (older doing)`) && one.includes(`status: doing · @${SESSION}`) && one.includes("plan: mine drill A"),
     one.slice(0, 160));
 }

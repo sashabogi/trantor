@@ -514,7 +514,7 @@ function cardView(tasks, id, proj) {
 server.tool("relay_board", "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
   { project: z.string().optional(),
     card: z.number().optional().describe("read ONE card (with its notes and related done cards) instead of the board; call this when starting a card"),
-    mine: z.boolean().optional().describe("cards assigned to the calling session (doing/testing/todo), newest first; the first call of a turn whose wake names no card id") },
+    mine: z.boolean().optional().describe("compact cards assigned to the calling session: doing/testing/todo only, in that order, newest within status; at most 40; read card for details; first call when a wake names no card id") },
   async ({ project, card, mine }) => {
   const proj = project || PROJECT;
   // #6983: ask for the SLIM projection, and for that one card full when opening one. The board
@@ -522,13 +522,13 @@ server.tool("relay_board", "Show a project's Kanban board (cards, status, assign
   // 1500ms budget is why this tool answered "hub 0" while the hub was 200 OK and merely slow.
   // An older hub ignores both params and returns the full board, which still renders either way.
   if (mine) {
-    // #7763: the my-cards view. Bounded by assignee AND status (never a board dump), message-cards
-    // excluded — a transcript of a bus message is not work, and listing one would send the seat
-    // straight back to chasing it. Newest first so "work your newest" reads straight off the list.
+    // #15454: keep assignment discovery bounded; full notes belong to a single-card read.
     const slim = await api("GET", `/tasks?project=${encodeURIComponent(proj)}&fields=slim`);
     const own = (slim.tasks || [])
-      .filter(t => t.assignee === SESSION && OPEN_CARD_STATUSES.includes(t.status) && !isMessageCardTitle(t.title))
-      .sort((a, b) => (b.updated || b.ts || 0) - (a.updated || a.ts || 0));
+      .filter(t => t.assignee === SESSION && !isMessageCardTitle(t.title)
+        && OPEN_CARD_STATUSES.includes(t.status))
+      .sort((a, b) => OPEN_CARD_STATUSES.indexOf(a.status) - OPEN_CARD_STATUSES.indexOf(b.status)
+        || (b.updated || b.ts || 0) - (a.updated || a.ts || 0) || b.id - a.id);
     // #13923: the instance fence. Cards whose assignment predates this seat instance's start are
     // passed over (they stay on the board, untouched) unless a direct post-start message contracted
     // them. This is the kickoff's first call, so it is exactly where a reused name used to inherit
@@ -547,10 +547,12 @@ server.tool("relay_board", "Show a project's Kanban board (cards, status, assign
     // nothing to fetch, and the seat holding a fresh card must not sweep the board for the rest.
     const ignoredNote = ignored ? ` (${ignored} assignment(s) made before this seat instance started — old assignments stay on the board until a contract cites them)` : "";
     if (!list.length) return { content: [{ type: "text", text: `${proj}: no cards assigned to ${SESSION} in doing/testing/todo${ignoredNote}` }] };
-    // Re-attach the full card for each id in ONE request (hub honors a comma-separated card= list;
-    // an older hub returns everything slim, which cardView still renders — notes just stay folded).
-    const { tasks } = await api("GET", `/tasks?project=${encodeURIComponent(proj)}&fields=slim&card=${encodeURIComponent(list.map(t => t.id).join(","))}`);
-    return { content: [{ type: "text", text: list.map(t => cardView(tasks || [], t.id, proj)).join("\n\n") + ignoredNote }] };
+    const lines = list.slice(0, 40).map(t => {
+      const title = String(t.title || "").replace(/\s+/g, " ").trim();
+      return `#${t.id} [${t.status}] ${t.difficulty || "unrated"} · ${title.length > 120 ? title.slice(0, 119) + "…" : title}`;
+    });
+    if (list.length > 40) lines.push(`${list.length - 40} more; read one with relay_board({card})`);
+    return { content: [{ type: "text", text: lines.join("\n") + ignoredNote }] };
   }
   const { tasks } = await api("GET", `/tasks?project=${encodeURIComponent(proj)}&fields=slim${card ? `&card=${encodeURIComponent(card)}` : ""}`);
   if (!tasks.length) return { content: [{ type: "text", text: `${proj}: no cards yet` }] };
