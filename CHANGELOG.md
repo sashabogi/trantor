@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.183 (2026-12-10)
+
+- Login Items & Extensions now lists each Trantor background service by name (trantor-duty, trantor-wake-nudge, trantor-resource-guardian and so on) instead of a row of entries all called "bash". Run `trantor duty up` once to rewrite them.
+- GLM seats can read machine load (`/proc/loadavg`, `/proc/meminfo` and the like) without opencode refusing it and throwing the turn away.
+- When Kimi's weekly limit is used up, its seats say so and wait for the window to end instead of retrying as "crashed", and `trantor balances` shows the weekly window, not just the 5-hour one.
+- The resource guardian only targets trees of at least 1 GB under memory pressure, so it no longer picks a small test run that frees nothing. In dry run its messages start with "DRY RUN: nothing was stopped" so an agent never mistakes them for a threat, and thresholds read as "8 GiB" and "10 min".
+- `relay_board` with `mine` lists at most 40 open cards, one line each, instead of every card with its full notes.
+- A project can launch its orchestrator in Claude Code's Code Mode by listing it in `codeModeProjects` in `~/.agent-bus/config.json`.
+
 ## Trantor 2.1.81 (2026-12-10)
 
 - Selecting a seat that runs on another machine shows that seat's live terminal there again. The Workspace was finding a leftover row from an old crew on this Mac first and showing that pane's empty shell instead.
