@@ -11,6 +11,8 @@ export type HerdrSeat = {
   /** "herdr" = a crew seat, "orch" = the operator's own session hosted by `trantor open` */
   kind: string;
   status?: string | null;
+  /** #15459: herdr reports an agent in this pane; false = a bare shell, absent = herdr unreachable */
+  live?: boolean | null;
 };
 export type TerminalBytes = number[] | Uint8Array | ArrayBuffer;
 
@@ -20,20 +22,49 @@ export async function herdrSeats(): Promise<HerdrSeat[]> {
   return JSON.parse(await invoke<string>("herdr_seats"));
 }
 
+let ownNames: string[] | undefined;
+/** Every machine name a hub peer on THIS Mac may carry (machineLabel, machine-id), cached once known. */
+export async function ownMachineNames(): Promise<string[]> {
+  if (ownNames) return ownNames;
+  // Rust owns the Vec<String> shape; an unanswered command is no names, so look-ups stay local.
+  const names = ((await invoke<string[] | null>("own_machine_names").catch(() => null)) ?? []).filter(Boolean);
+  if (names.length) ownNames = names;
+  return names;
+}
+
 /** The herdr surface running `agent`'s seat on `project`, or null when none exists — null is
  * the caller's cue to keep the stated-placeholder ghost, not to error. */
 export type SurfaceLocation = { surface: string | null; machine: string | null };
 
-export async function surfaceFor(project: string, agent: string, machine?: string): Promise<SurfaceLocation> {
-  const seats = await herdrSeats();
-  // Last row per (project, agent) already wins Rust-side; take the last match defensively.
-  const mine = seats.filter(s => s.project === project && (s.kind === "helper" ? `helper:${s.surface}` === agent : s.agent === agent));
-  if (mine.length) return { surface: mine[mine.length - 1].surface ?? null, machine: null };
-  if (!machine?.trim()) return { surface: null, machine: null };
-  return {
-    surface: await invoke<string | null>("remote_herdr_surface", { machine: machine.trim(), project, agent }),
-    machine: machine.trim(),
-  };
+export type SurfaceIo = {
+  seats(): Promise<HerdrSeat[]>;
+  ownMachines(): Promise<string[]>;
+  remoteSurface(machine: string, project: string, agent: string): Promise<string | null>;
+};
+const surfaceIo: SurfaceIo = {
+  seats: herdrSeats,
+  ownMachines: ownMachineNames,
+  remoteSurface: (machine, project, agent) => invoke<string | null>("remote_herdr_surface", { machine, project, agent }),
+};
+
+export async function surfaceFor(project: string, agent: string, machine?: string, io: SurfaceIo = surfaceIo): Promise<SurfaceLocation> {
+  const where = machine?.trim() ?? "";
+  const own = where ? await io.ownMachines() : [];
+  const here = !!where && own.includes(where);
+  // #15459: a seat on another machine resolves there only; an old local crew row for the same
+  // name is not its terminal. Unknown own names keep the local look-up below.
+  const elsewhere = !!where && own.length > 0 && !here;
+  if (!elsewhere) {
+    const seats = await io.seats();
+    // Last row per (project, agent) already wins Rust-side; take the last match defensively.
+    const mine = seats.filter(s => s.project === project && (s.kind === "helper" ? `helper:${s.surface}` === agent : s.agent === agent));
+    const row = mine[mine.length - 1];
+    // A local row is a seat surface while its pane holds an agent. The seat's own pane on this Mac
+    // and the orchestrator's keep #14531's shell fallback when their agent has exited.
+    if (row && (row.live !== false || here || row.kind === "orch")) return { surface: row.surface ?? null, machine: null };
+    if (!where || here) return { surface: null, machine: null };
+  }
+  return { surface: await io.remoteSurface(where, project, agent), machine: where };
 }
 
 export async function orchestratorOpen(project: string): Promise<string> {

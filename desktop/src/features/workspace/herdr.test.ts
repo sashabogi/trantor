@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
-import { answerAtPane, terminalBytes } from "./herdr";
+import { answerAtPane, surfaceFor, terminalBytes, type HerdrSeat, type SurfaceIo } from "./herdr";
 
 // #6094: answerAtPane must write through the Rust `ask_answer` command (herdr's `pane.send_text`,
 // the primitive under `agent.prompt` minus its lifecycle gating), a single fire-and-forget call.
@@ -57,5 +57,57 @@ describe("terminalBytes", () => {
 
   it("converts ArrayBuffer payloads defensively", () => {
     expect([...terminalBytes(new Uint8Array([1, 2, 3]).buffer)]).toEqual([1, 2, 3]);
+  });
+});
+
+// #15459 (operator report): ibkr's codex seat runs on vps, but the Mac still held an old
+// crew-windows row "ibkr herdr codex w2V:pV" whose pane kept only a bare zsh. surfaceFor returned
+// that row first, so the Terminal tab showed the local shell instead of vps's w6:p1.
+describe("surfaceFor picks the seat's own machine (#15459)", () => {
+  const io = (rows: HerdrSeat[], own: string[] = ["laptop"]) => {
+    const remote: string[] = [];
+    const seam: SurfaceIo = {
+      seats: async () => rows,
+      ownMachines: async () => own,
+      remoteSurface: async (machine, project, agent) => { remote.push(`${machine}/${project}/${agent}`); return "w6:p1"; },
+    };
+    return { seam, remote };
+  };
+  const row = (agent: string, surface: string, live: boolean | null, kind = "herdr"): HerdrSeat => ({ project: "ibkr", agent, surface, kind, live });
+
+  it("a remote seat resolves on its machine even when a stale local row shares its name", async () => {
+    const { seam, remote } = io([row("codex", "w2V:pV", false)]);
+    expect(await surfaceFor("ibkr", "codex", "vps", seam)).toEqual({ surface: "w6:p1", machine: "vps" });
+    expect(remote).toEqual(["vps/ibkr/codex"]);
+  });
+
+  it("a remote seat never takes a local row, even one with a live agent", async () => {
+    const { seam } = io([row("codex", "w2V:pV", true)]);
+    expect(await surfaceFor("ibkr", "codex", "vps", seam)).toEqual({ surface: "w6:p1", machine: "vps" });
+  });
+
+  it("a local-only seat still resolves locally, without SSH", async () => {
+    const { seam, remote } = io([row("codex", "w1:p4", true)]);
+    expect(await surfaceFor("ibkr", "codex", "laptop", seam)).toEqual({ surface: "w1:p4", machine: null });
+    expect(await surfaceFor("ibkr", "codex", undefined, seam)).toEqual({ surface: "w1:p4", machine: null });
+    expect(remote).toEqual([]);
+  });
+
+  it("an agentless local pane is no seat surface unless the seat lives on this Mac", async () => {
+    const { seam, remote } = io([row("codex", "w2V:pV", false)]);
+    expect(await surfaceFor("ibkr", "codex", undefined, seam)).toEqual({ surface: null, machine: null });
+    // #14531: the seat's own pane keeps its shell fallback after its agent exits.
+    expect(await surfaceFor("ibkr", "codex", "laptop", seam)).toEqual({ surface: "w2V:pV", machine: null });
+    expect(remote).toEqual([]);
+  });
+
+  it("herdr unreachable (live unknown) keeps the local row", async () => {
+    const { seam } = io([row("codex", "w1:p4", null)]);
+    expect(await surfaceFor("ibkr", "codex", undefined, seam)).toEqual({ surface: "w1:p4", machine: null });
+  });
+
+  it("unknown own names: a live local row wins, an agentless one falls through to the seat's machine", async () => {
+    expect(await surfaceFor("ibkr", "codex", "vps", io([row("codex", "w1:p4", true)], []).seam)).toEqual({ surface: "w1:p4", machine: null });
+    expect(await surfaceFor("ibkr", "codex", "vps", io([row("codex", "w2V:pV", false)], []).seam)).toEqual({ surface: "w6:p1", machine: "vps" });
   });
 });
