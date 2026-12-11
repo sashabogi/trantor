@@ -73,21 +73,22 @@ const providers = budgets.providers || [];
 if (!providers.length) console.log("  unknown — no balance snapshot on the hub yet (run: trantor balances)");
 for (const p of providers) {
   const machine = p.machine ? ` · ${p.machine}` : "";
+  const via = p.via ? ` · via ${p.via}` : "";
   const age = p.ageMs != null ? ` · ${fmtAge(p.ageMs)}` : "";
   const low = p.low ? "  🔴 REFILL SOON" : "";
-  if (!p.ok) { console.log(`  ${p.label}${machine}${age}: ⚠ ${p.error || "unread"}${low}`); continue; }
+  if (!p.ok) { console.log(`  ${p.label}${machine}${via}${age}: ⚠ ${p.error || "unread"}${low}`); continue; }
   if (p.kind === "windows") {
     const wins = (p.windows || []).map((w) => ` ${w.name} ${w.usedPct != null ? w.usedPct + "% used" : "unknown"}${w.ageMs != null ? " · " + fmtAge(w.ageMs) : ""}${w.stale ? " · STALE" : ""}${w.resetsAt ? " · resets " + fmtReset(w.resetsAt) : ""}${w.locked ? " · LOCKED" : ""}`);
-    console.log(`  ${p.label}${machine}${age}:${wins.join("  ·") || " windows unknown"}${low}`);
+    console.log(`  ${p.label}${machine}${via}${age}:${wins.join("  ·") || " windows unknown"}${low}`);
   } else if (p.kind === "quota") {
     const reset = p.resetTime ? ` · resets ${fmtReset(p.resetTime)}` : "";
-    console.log(`  ${p.label}${p.plan ? " (" + p.plan + ")" : ""}${machine}${age}: ${p.remainingPct != null ? p.remainingPct + "% left" : p.detail || "quota unknown"}${reset}${low}`);
+    console.log(`  ${p.label}${p.plan ? " (" + p.plan + ")" : ""}${machine}${via}${age}: ${p.remainingPct != null ? p.remainingPct + "% left" : p.detail || "quota unknown"}${reset}${low}`);
   } else if (p.kind === "subscription") {
-    console.log(`  ${p.label}${machine}${age}: ${p.plan || "subscription"}${low}`);
+    console.log(`  ${p.label}${machine}${via}${age}: ${p.plan || "subscription"}${low}`);
   } else {
     const sym = p.currency === "CNY" ? "¥" : p.currency === "EUR" ? "€" : "$";
     const left = p.remaining != null ? `${sym}${p.remaining.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${p.currency} left` : "no limit / unknown";
-    console.log(`  ${p.label}${machine}${age}: ${left}${low}`);
+    console.log(`  ${p.label}${machine}${via}${age}: ${left}${low}`);
   }
 }
 const lows = providers.filter((p) => p.low);

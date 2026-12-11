@@ -110,8 +110,10 @@ test('balances: the collector row reads the spent weekly window, and the park re
   });
   await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
   t.after(() => api.close());
+  const home = mkdtempSync(new URL('kimi-weekly-home-', output).pathname);
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { KIMI_API_KEY: 'test-key', KIMI_CODE_BASE_URL: `http://127.0.0.1:${api.address().port}` };
-  const [row] = await fetchBalances(env, { only: ['kimi'] });
+  const [row] = await fetchBalances(env, { only: ['kimi'], home });
   assert.equal(row.ok, true);
   assert.equal(row.remainingPct, 0);
   assert.equal(row.window, '7-day');

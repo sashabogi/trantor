@@ -32,6 +32,7 @@ import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
 import { dutyEpisodeRows, dormantLine, goneQueues, goneSeatLine, liveProjects, orphanLine, pausedProjects, queueSeat, registeredSeats, runnerAlive, seatEnd, worktreeSeats } from "../lib/doctor-standing.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
+import { fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -89,8 +90,10 @@ if (process.platform === "linux") {
 // was talking to remotehost, which is exactly the blindness the routing section below exists to end.
 const PROJECT = resolveProject(process.cwd());
 const HUB = resolveHub(PROJECT);
+let hubUp = false;
 try {
   const h = await (await fetch(`${HUB}/health`, { signal: AbortSignal.timeout(2000) })).json();
+  hubUp = true;
   ok(`hub up at ${HUB} (${h.peers} peers known)`);
 } catch {
   warn(`hub not reachable at ${HUB}`, `bash ${join(ROOT, "deploy", "setup.sh")}   # installs the always-on service`);
@@ -380,6 +383,10 @@ section("herdr");
 
 // crew CLIs: installed / wired / authenticated
 section("crew CLIs (install any subset — seats follow the work)");
+const kimiAuth = readKimiAuth(H);
+const kimiMachines = has("kimi") && !kimiAuth.signedIn
+  ? await fetchKimiSignedInMachines({ hub: hubUp ? HUB : "", home: H, env: process.env, project: PROJECT })
+  : undefined;
 const CLIS = [
   // Claude is a SEAT, not only the orchestrator — crew-runner.mjs has a `claude` entry and the fleet
   // duty agent runs on it. It was checked only under "claude (the orchestrator)", which the Agents
@@ -394,7 +401,12 @@ const CLIS = [
   // optional seat for enterprise/paid-key holders; for everyone else the seat moved to GLM/opencode,
   // and Gemini lives on only as a Scrooge cheap-model via GEMINI_API_KEY (the API/models aren't retired).
   { name: "gemini (CLI retired 2026-06-18)", bin: "gemini",   wired: () => !!read(join(H, ".gemini", "settings.json"))?.mcpServers?.relay, auth: () => existsSync(join(H, ".gemini", "oauth_creds.json")) || !!process.env.GEMINI_API_KEY || !!process.env.GOOGLE_API_KEY, login: "Gemini CLI retired 2026-06-18 (free/Pro/Ultra). Crew seat → GLM (opencode) or Antigravity `agy`. Gemini still serves as a Scrooge cheap-model via GEMINI_API_KEY." },
-  { name: "kimi",   bin: "kimi",     wired: () => !!read(join(H, ".kimi", "mcp.json"))?.mcpServers?.relay, auth: () => existsSync(join(H, ".kimi", "credentials")), login: "kimi → /login   (Kimi account or Moonshot API key)" },
+  { name: "kimi",   bin: "kimi",
+    wired: () => !!read(join(H, ".kimi-code", "mcp.json"))?.mcpServers?.relay || !!read(join(H, ".kimi", "mcp.json"))?.mcpServers?.relay,
+    auth: () => kimiAuth.signedIn,
+    authedMsg: `kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`,
+    unauthedMsg: () => `kimi: ${kimiSignedOutMessage({ machines: kimiMachines || [] })}`,
+    login: KIMI_LOGIN_CMD },
   { name: "deepseek (via opencode)", bin: "opencode", wired: () => !!read(join(H, ".config", "opencode", "opencode.json"))?.mcp?.relay, auth: () => !!process.env.DEEPSEEK_API_KEY || (existsSync(join(H, ".agent-bus", ".env")) && readFileSync(join(H, ".agent-bus", ".env"), "utf8").includes("DEEPSEEK_API_KEY")) || !!read(join(H, ".local", "share", "opencode", "auth.json")), login: `get a key at platform.deepseek.com, then: echo 'DEEPSEEK_API_KEY=sk-…' >> ~/.agent-bus/.env` },
   { name: "glm (via opencode · coding plan)", bin: "opencode", wired: () => !!read(join(H, ".config", "opencode", "opencode.json"))?.mcp?.relay, auth: () => !!read(join(H, ".config", "opencode", "opencode.json"))?.provider?.["zai-coding-plan"]?.options?.apiKey, login: `put your Z.ai coding-plan key at ~/.config/opencode/opencode.json → provider["zai-coding-plan"].options.apiKey, then seat: trantor up glm:zai-coding-plan/glm-5.1` },
   // DeepSeek Harness — the open-source harness (everything-is-a-plugin). Wired = the trantor
@@ -416,7 +428,9 @@ for (const c of CLIS) {
   let wired = false; try { wired = c.wired(); } catch {}
   wired ? ok(`${c.name}: wired to the bus`) : warn(`${c.name}: installed but not wired`, `node ${join(ROOT, "bin", "connect.mjs")}`);
   let authed = false; try { authed = c.auth(); } catch {}
-  authed ? ok(`${c.name}: authenticated`) : warn(`${c.name}: NOT authenticated — it will join the bus but fail on its first turn`, c.login);
+  authed
+    ? ok(c.authedMsg || `${c.name}: authenticated`)
+    : warn(c.unauthedMsg ? c.unauthedMsg() : `${c.name}: NOT authenticated — it will join the bus but fail on its first turn`, c.login);
 }
 if (!installed) warn("no crew CLIs found", "install at least one of: codex, gemini, kimi, opencode — Trantor orchestrates whatever you have");
 
@@ -427,8 +441,11 @@ if (!installed) warn("no crew CLIs found", "install at least one of: codex, gemi
 section("providers");
 {
   const { providerStatus } = await import("../lib/providers.mjs");
+  const statusOpts = {};
+  if (kimiMachines) statusOpts.kimiMachines = kimiMachines;
+  if (hubUp) statusOpts.hub = HUB;
   let rows = [];
-  try { rows = await providerStatus(); }
+  try { rows = await providerStatus(statusOpts); }
   catch (e) { note(`provider registry could not run (${e?.message || e})`); }
   for (const r of rows) {
     const line = `${r.provider}: ${r.state} — ${r.reason}`;
