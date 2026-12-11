@@ -52,16 +52,17 @@ const transcript = join(tmp, "t.jsonl");
 writeFileSync(transcript, rows.map(r => JSON.stringify(r)).join("\n"));
 
 // --- contextUsage / window resolution ---
-const noWin = contextUsage(transcript, {});
+const windowOptions = { env: {}, settings: [{ autoCompactWindow: 1000000 }] };
+const noWin = contextUsage(transcript, {}, windowOptions);
 ok("contextUsage reads live tokens from transcript usage", noWin && noWin.tokens > 900000);
-ok("window UNKNOWN → frac null (no false early-warning)", noWin && noWin.frac === null);
-const win = contextUsage(transcript, { contextWindow: 1_000_000 });
+ok("native 1M model has a known window", noWin && noWin.window === 1000000);
+const win = contextUsage(transcript, { contextWindow: 1_000_000 }, windowOptions);
 ok("window declared → frac computed", win && Math.abs(win.frac - 0.910) < 0.01);
-ok("resolveWindow honors config.contextWindow", resolveWindow("claude-opus-4-8", { contextWindow: 200000 }) === 200000);
-ok("resolveWindow honors a [1m] model marker", resolveWindow("claude-opus-4-8[1m]", {}) === 1_000_000);
-ok("#5503: resolveWindow knows fable is a 1M window by name", resolveWindow("fable", {}) === 1_000_000);
-ok("#5503: a fable variant name resolves 1M too", resolveWindow("fable-5-2026", {}) === 1_000_000);
-ok("#5503: an explicit declaration still wins over the fable heuristic", resolveWindow("fable", { contextWindow: 200000 }) === 200000);
+ok("resolveWindow honors config.contextWindow", resolveWindow("claude-opus-4-8", { contextWindow: 200000 }, windowOptions) === 200000);
+ok("resolveWindow honors a [1m] model marker", resolveWindow("claude-opus-4-8[1m]", {}, windowOptions) === 1_000_000);
+ok("#5503: resolveWindow knows fable is a 1M window by name", resolveWindow("fable", {}, windowOptions) === 1_000_000);
+ok("#5503: a fable variant name resolves 1M too", resolveWindow("fable-5-2026", {}, windowOptions) === 1_000_000);
+ok("#5503: an explicit declaration still wins over the fable heuristic", resolveWindow("fable", { contextWindow: 200000 }, windowOptions) === 200000);
 ok("warnFrac default 0.90 (baton pass fires at 90%)", warnFrac({}) === 0.90);
 ok("warnFrac config override", warnFrac({ contextWarnFrac: 0.9 }) === 0.9);
 
@@ -70,7 +71,7 @@ ok("warnFrac config override", warnFrac({ contextWarnFrac: 0.9 }) === 0.9);
 // never fired; the session hit the wall).
 const fableT = join(tmp, "fable.jsonl");
 writeFileSync(fableT, rows.map(r => JSON.stringify({ ...r, message: { ...r.message, model: "fable" } })).join("\n"));
-const fwin = contextUsage(fableT, {});
+const fwin = contextUsage(fableT, {}, windowOptions);
 ok("#5503: a fable transcript gets its window by NAME (frac computed, no config)", fwin && fwin.window === 1_000_000 && Math.abs(fwin.frac - 0.910) < 0.01);
 
 // --- per-session guard (shared by heartbeat + precompact) ---
@@ -458,7 +459,7 @@ rmSync(projDir, { recursive: true, force: true });
   const t = join(dir, "poisoned.jsonl");
   const row = (tok) => JSON.stringify({ type: "assistant", message: { model: "fable", usage: { input_tokens: 1000, cache_read_input_tokens: tok - 1000 } } });
   writeFileSync(t, [row(400000), row(884056), row(889929), row(70000)].join("\n") + "\n");
-  const u = contextUsage(t, { contextWindow: 1000000 });
+  const u = contextUsage(t, { contextWindow: 1000000 }, windowOptions);
   ok("contextUsage survives a poisoned tail (reads 889929, not 70000)", u?.tokens === 889929 && Math.abs(u.frac - 0.889929) < 1e-6);
   rmSync(dir, { recursive: true, force: true });
 }

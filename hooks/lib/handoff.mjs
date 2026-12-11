@@ -26,6 +26,7 @@ import { resolveStateFlags, stateFeatureOn } from "../../lib/state/flags.mjs";
 import { deriveState } from "../../lib/state/derive.mjs";
 import { computeFacts } from "./handoff-facts.mjs";
 import { applyCurrentState } from "./current-state.mjs";
+import { claudeContextWindow } from "../../lib/claude-context-window.mjs";
 
 // Writer and reader MUST resolve the same directory — see lib/project.mjs busDir(). This used to
 // honour only RELAY_DATA_DIR while the reader honoured neither override.
@@ -86,7 +87,7 @@ function usageRows(text) {
   return { rows, model };
 }
 
-export function contextUsage(transcriptPath, conf = readConfig()) {
+export function contextUsage(transcriptPath, conf = readConfig(), options = {}) {
   if (!transcriptPath || !existsSync(transcriptPath)) return null;
   let found = { rows: [], model: "" };
   for (const want of TAIL_BYTES_STEPS) {
@@ -98,7 +99,7 @@ export function contextUsage(transcriptPath, conf = readConfig()) {
   const { rows, model } = found;
   const tokens = guardContextTokens(rows);
   if (tokens == null) return null;
-  const window = resolveWindow(model, conf);
+  const window = resolveWindow(model, conf, options);
   return { tokens, window, frac: window ? tokens / window : null, model };
 }
 
@@ -123,19 +124,14 @@ export function guardContextTokens(rows) {
   return Math.max(...recent);
 }
 
-// The transcript logs the model WITHOUT the [1m] marker, so a 200k window cannot be told from 1M;
-// Fable is the known 1M exception (#5503). An explicit declaration always wins. Returns 0 when unknown.
-export function resolveWindow(model = "", conf = readConfig()) {
-  const explicit = Number(process.env.RELAY_CONTEXT_WINDOW || conf.contextWindow || 0);
-  if (explicit > 0) return explicit;
-  if (/\[1m\]|-1m\b|:1m\b/i.test(model)) return 1_000_000; // honored if ever present
-  if (/fable/i.test(model)) return 1_000_000;              // #5503: fable is 1M by name
-  return 0;
+// #15759: handoff must fit inside Claude Code's effective auto-compact window.
+export function resolveWindow(model = "", conf = readConfig(), options = {}) {
+  return claudeContextWindow(model, conf, options).window;
 }
 
 export function warnFrac(conf = readConfig()) {
   const f = Number(process.env.RELAY_CONTEXT_WARN_FRAC || conf.contextWarnFrac || 0.90);
-  return f > 0 && f < 1 ? f : 0.90;   // baton pass fires at 90% — runway to summarize + hand off before the wall
+  return f > 0 && f < 1 ? Math.min(f, 0.90) : 0.90; // leave runway before CC compacts near 92%
 }
 
 // ---- per-session guard (shared by both paths) -------------------------------
