@@ -6,8 +6,8 @@
 import { readFileSync, writeFileSync, appendFileSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sessionActivityReader } from "../lib/session-liveness.mjs";
-import { hostId } from "../lib/project.mjs";
-import { signedPost } from "../hooks/lib/api.mjs";
+import { isAddressablePeer, resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
+import { signedGet, signedPost } from "../hooks/lib/api.mjs";
 import { refreshTurnLiveness } from "../lib/turnstate.mjs";
 import { readHeavyGateWait } from "../lib/heavy-gate-wait.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
@@ -119,10 +119,26 @@ const timeBox = stallFile && armed.box ? armed.box : null;
 const box = timeBox && Number(timeBox.extensionsMax) > 0 ? timeBox : null;
 const mins = (ms) => `${Math.max(1, Math.round(ms / 60000))}m`;
 const secsOrMins = (ms) => (ms >= 60000 ? mins(ms) : `${Math.round(ms / 1000)}s`);
+async function watchdogOrchestrator(messages = []) {
+  const fromStamp = String(armed.orchestrator || "").trim();
+  if (isAddressablePeer(fromStamp, session)) return fromStamp;
+  return resolveOrchestratorTarget({
+    messages,
+    session,
+    project,
+    fetchPeers: async () => {
+      const r = await signedGet(`${hub}/peers`, { session, project, timeoutMs: 3000 });
+      return r.ok ? r.json : null;
+    },
+  });
+}
+
 async function tellExtension(text) {
-  const orch = `${hostId()}:${project}`;
+  const orch = await watchdogOrchestrator();
   const seen = new Set();
-  for (const a of [...(box.assigners || []), { from: orch }]) {
+  const targets = [...(box.assigners || [])];
+  if (orch) targets.push({ from: orch });
+  for (const a of targets) {
     const to = String(a?.from || "");
     if (!to || to === "all" || to === session || to.startsWith("hub:") || seen.has(to)) continue;
     seen.add(to);
@@ -168,10 +184,10 @@ if (stallFile) {
     }
     try { writeFileSync(stallFile, ""); } catch {}
     const mins = Math.round((now - armedAt) / 60000);
-    const orch = `${hostId()}:${project}`;
+    const orch = await watchdogOrchestrator(armed.assigners || box?.assigners || []);
     const text = `⏱ ${session} turn STALLED — ${mins}m with no activity (turn ${s.turn}; last seen: ${describeLast({ tr, wk, cli })}, stderr ${baseErr > 0 ? `${baseErr}B` : "silent"}); ending the turn at the stall window, not the box.`;
     // Direct = wake. The foreman first; if this seat IS the foreman's own runner, say it to all.
-    const to = orch === session ? "all" : orch;
+    const to = orch && orch !== session ? orch : "all";
     try { await signedPost(`${hub}/send`, { from: session, to, text, project }, { session }); } catch {}
     process.exit(0);                                            // one report per turn, by construction
   }
@@ -194,10 +210,10 @@ for (;;) {
   if (readHeavyGateWait(heavyWaitDir).waiting) continue;
   if (errSize() > baseErr + 200 || tr > freshCut || cli > freshCut || wk > freshCut) continue;   // producing work: alive, re-arm
   const mins = Math.round((Date.now() - armedAt) / 60000);
-  const orch = `${hostId()}:${project}`;
+  const orch = await watchdogOrchestrator(armed.assigners || []);
   const text = `⏱ ${session} turn STALLED — running ${mins}m with no activity (turn ${s.turn}; last seen: ${describeLast({ tr, wk, cli })}, stderr ${baseErr > 0 ? `${baseErr}B` : "silent"}). Not killed; check its pane, or \`trantor swap\`.`;
   // Direct = wake. The foreman first; if this seat IS the foreman's own runner, say it to all.
-  const to = orch === session ? "all" : orch;
+  const to = orch && orch !== session ? orch : "all";
   try { await signedPost(`${hub}/send`, { from: session, to, text, project }, { session }); } catch {}
   process.exit(0);                                            // one report per turn, by construction
 }

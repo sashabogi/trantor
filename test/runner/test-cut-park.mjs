@@ -97,6 +97,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/inbox") return reply({ messages: [], cursor: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
+    if (P === "/peers") return reply({ peers: [{ session: "orch-host:ttcut", project: "ttcut", kind: "orch", online: true, lastSeen: Date.now() }] });
     if (P === "/poll") {
       const session = u.searchParams.get("session");
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...CONTRACT, to: session }], cursor: 1 }); }
