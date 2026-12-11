@@ -70,15 +70,70 @@ function recordFailure({ project, recipient, kind, detail }) {
     appendTaskLog(updated, DUTY_SESSION || "hub:duty", text, ts);
     updated.updated = ts;
   }
+  const recipientId = String(recipient || "").slice(0, 120);
+  const kindName = String(kind || "skipped-nudge");
   const meta = state.projectMeta[target] || {};
-  meta.dutyFailure = { ts, project: target, recipient: String(recipient || "").slice(0, 120), kind: String(kind || "skipped-nudge"), text, focusCard: focus?.id || null };
+  const prev = openEpisode(meta.dutyFailure);
+  // Only the runner's own skipped-nudge report vouches that its ids are undelivered messages.
+  const ids = kindName === "skipped-nudge" ? episodeIds(detail) : [];
+  const dated = Number(prev?.since) || NaN;
+  // A re-report extends the standing episode; it never makes an old failure new. The start is the
+  // earliest proof on record: the carried start, the oldest id still undelivered, or — for a row
+  // that predates dating — the first report the event log still holds.
+  const carried = prev ? (dated || Number(prev.ts)) : NaN;
+  const firstReport = prev && !dated ? firstReportTs(target, recipientId) : NaN;
+  const since = Math.min(...[ts, carried, oldestUndeliveredTs(ids), firstReport].filter(Number.isFinite));
+  // `through` is the newest id this episode is about. Delivery is a high-water mark, so once the
+  // recipient has read through it, every id duty failed to reach has been handed over.
+  const through = Math.max(...ids, Number(prev?.through) || 0);
+  meta.dutyFailure = { ts, since, project: target, recipient: recipientId, kind: kindName, text, focusCard: focus?.id || null, ids, through };
   state.projectMeta[target] = meta;
   markDirty();
-  appendEvent("duty-failure", target, DUTY_SESSION || "hub:duty", { text, taskId: focus?.id || null, recipient: String(recipient || "").slice(0, 120), kind: meta.dutyFailure.kind });
+  appendEvent("duty-failure", target, DUTY_SESSION || "hub:duty", { text, taskId: focus?.id || null, recipient: recipientId, kind: meta.dutyFailure.kind });
   return { ok: true, failure: meta.dutyFailure };
 }
+// A failure is a state with a duration, not a fresh alarm on every report (#15475): duty re-reports
+// the same unreachable recipient each turn, so the row keeps when the episode began and the ids it
+// is about, and it is gone once those ids are consumed — never merely because it was reported again.
+const FAILURE_ID = /#(\d{1,15})(?![\dA-Za-z])/g;
+function episodeIds(detail) {
+  return [...new Set([...String(detail || "").matchAll(FAILURE_ID)].map(m => Number(m[1])))];
+}
+// The episode ends where its ids are consumed: once the recipient's read receipt covers every id
+// duty could not reach, the row is gone, and a later failure opens a new episode.
+function openEpisode(failure) {
+  if (!failure) return null;
+  const upTo = state.peers[failure.recipient]?.deliveredUpTo || 0;
+  return failure.through > 0 && upTo >= failure.through ? null : failure;
+}
+// The oldest message duty still cannot reach: how long the episode has really stood, whatever the
+// report's own clock says.
+function oldestUndeliveredTs(ids) {
+  let oldest = Infinity;
+  for (const m of state.messages) if (ids.includes(m.id) && m.ts < oldest) oldest = m.ts;
+  return oldest;
+}
+function firstReportTs(project, recipient) {
+  const first = state.events.find(e => e?.type === "duty-failure" && e.project === project && e.recipient === recipient);
+  return first ? Number(first.ts) : NaN;
+}
+function settleDutyFailures() {
+  let settled = false;
+  for (const meta of Object.values(state.projectMeta || {})) {
+    if (meta?.dutyFailure && !openEpisode(meta.dutyFailure)) { delete meta.dutyFailure; settled = true; }
+  }
+  if (settled) markDirty();
+}
 function dutyFailures() {
-  return Object.values(state.projectMeta || {}).map(meta => meta?.dutyFailure).filter(Boolean).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  settleDutyFailures();
+  const at = now();
+  // A lane answers only for itself: a record a merge carried under another project belongs to a
+  // project the hub no longer has, so it is retired with it.
+  return Object.entries(state.projectMeta || {}).flatMap(([project, meta]) => {
+    const failure = meta?.dutyFailure;
+    if (!failure || failure.project !== project) return [];
+    return [{ ...failure, ageMs: Math.max(0, at - (Number(failure.since) || Number(failure.ts) || at)) }];
+  }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 function hubSend(to, text, project) {
   const msg = { id: ++state.seq, ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
@@ -88,6 +143,7 @@ function hubSend(to, text, project) {
   return msg;
 }
 function dutyTick() {
+  settleDutyFailures();
   if (!DUTY_SESSION) return;
   // #5686: track the dark episode BEFORE escalating, so this tick already routes around a corpse.
   const live = dutyLiveness();

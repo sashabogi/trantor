@@ -115,7 +115,7 @@ try {
     ok("adopt finds the checkout and the transcript still written under the old slug", r.status === 0 && plainOut.includes(`recorded ${sid} as example-project-a's orchestrator session`), r.stderr || plainOut);
   }
 
-  // ── 6. doctor names an orphaned identity and the fix; the fix clears it ─────
+  // ── 6. doctor names an orphaned identity once, quietly, with the one command; the fix clears it ──
   {
     const plain = join(dev, "renamed-plain");
     mkdirSync(plain, { recursive: true });
@@ -123,15 +123,18 @@ try {
     writeFileSync(join(bus, "orch-sessions.txt"), `example-project-a\t${"1".repeat(8)}\nold-name\t${"2".repeat(8)}\n`);
     const doctor = () => { const r = run("bin/doctor.mjs", ["--json"], plain); const last = r.stdout.trim().split("\n").pop(); try { return JSON.parse(last); } catch { return { issues: [], ok: [], notes: [], raw: r.stdout + r.stderr }; } };
     const d1 = doctor();
-    const orphan = d1.issues.find(i => i.section === "project identity" && i.message.startsWith("orphaned identity: old-name"));
-    ok("doctor names the orphaned identity (an orchestrator row with no checkout)", !!orphan, JSON.stringify(d1.issues.filter(i => i.section === "project identity")) || d1.raw);
-    ok("the fix is the one command, aimed at this unmarked directory", /trantor project old-name/.test(orphan?.fix || "") && /"renamed-plain"/.test(orphan?.fix || ""), orphan?.fix);
+    const identityRows = [...d1.ok, ...d1.issues, ...d1.notes].filter(i => i.section === "project identity");
+    const orphan = d1.notes.find(n => n.section === "project identity" && /orphaned identit/.test(n.message));
+    ok("doctor names the orphaned identity (an orchestrator row with no checkout)", !!orphan && /: old-name —/.test(orphan.message), JSON.stringify(identityRows) || d1.raw);
+    ok("…once, as a quiet line carrying the one command that reclaims it", identityRows.filter(i => /orphaned identit/.test(i.message)).length === 1
+      && /reclaim it inside its checkout, where the pin, board and orchestrator row then follow the id: trantor project old-name$/.test(orphan?.message || "")
+      && !d1.issues.some(i => i.section === "project identity"), orphan?.message);
     ok("doctor says the unmarked checkout is named by its directory", d1.notes.some(n => n.section === "project identity" && /named by its directory/.test(n.message)));
-    ok("example-project-a is not an orphan: its renamed checkout carries the id", !d1.issues.some(i => /orphaned identity: example-project-a/.test(i.message)));
+    ok("example-project-a is not an orphan: its renamed checkout carries the id", !/example-project-a/.test(orphan?.message || ""));
     run("bin/cli.mjs", ["project", "old-name"], plain);
     const d2 = doctor();
     ok("after the fix the doctor reads the id and the label", d2.ok.some(o => o.section === "project identity" && /old-name recorded in .trantor\/project.json — directory "renamed-plain" is a label/.test(o.message)), JSON.stringify(d2.ok.filter(o => o.section === "project identity")));
-    ok("and the orphan is gone", !d2.issues.some(i => /orphaned identity: old-name/.test(i.message)));
+    ok("and the orphan is gone", !JSON.stringify([...d2.ok, ...d2.issues, ...d2.notes]).includes("orphaned identit") && d2.ok.some(o => o.section === "project identity" && o.message === "every orchestrated project still has its checkout"));
   }
 } finally {
   try { await hub.stop(); } catch {}

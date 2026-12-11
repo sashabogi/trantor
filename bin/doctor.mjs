@@ -30,6 +30,7 @@ import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-ret
 import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
+import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, pausedProjects } from "../lib/doctor-standing.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -119,18 +120,13 @@ section("project identity");
   // is not evidence: projects that live on another machine are pinned here too, so pins get a note.
   const orchRows = (() => { try { return [...new Set(readFileSync(orchSessionsPath(), "utf8").split("\n").map(l => l.split("\t")[0]).filter(Boolean))]; } catch { return []; } })();
   const pinned = Object.keys(cfg.hubs || {});
-  const claim = (name) => marked
-    ? `if that project was renamed, claim it inside its checkout: cd <its dir> && trantor project ${name}`
-    : `if "${label}" is that project renamed: trantor project ${name}   (the pin, board and orchestrator row then follow the id)`;
-  let orphans = 0;
-  for (const name of orchRows) {
-    if (localCheckoutFor(name)) continue;
-    orphans++;
-    warn(`orphaned identity: ${name} has an orchestrator session row${pinned.includes(name) ? " and a hub pin" : ""} but no checkout on this machine carries it`, claim(name));
-  }
+  // #15475: an orphan is a standing fact, not a fresh alarm on every run — one quiet line names
+  // them all with the command that reclaims each, and the line is gone once that command runs.
+  const orphans = orchRows.filter(name => !localCheckoutFor(name));
+  if (orphans.length) note(orphanLine(orphans, { pinned }));
   const pinnedOnly = pinned.filter(n => !orchRows.includes(n) && !localCheckoutFor(n));
   if (pinnedOnly.length) note(`${pinnedOnly.length} pinned project(s) with no checkout here (${pinnedOnly.slice(0, 8).join(", ")}${pinnedOnly.length > 8 ? ", …" : ""}) — fine when they live on another machine`);
-  if (!orphans) ok("every orchestrated project still has its checkout");
+  if (!orphans.length) ok("every orchestrated project still has its checkout");
 }
 
 // ── hub routing: is any project split across two hubs? ───────────────────────────────────────
@@ -226,10 +222,17 @@ section("duty seat (the fleet watcher)");
     const beat = dutySession ? (peers?.sessions || []).find((p) => p.session === dutySession)?.lastSeen || 0 : 0;
     const ageMin = beat ? Math.floor((Date.now() - beat) / 60000) : null;
     const age = ageMin == null ? "no beat yet" : ageMin < 1 ? "beat just now" : ageMin < 60 ? `last beat ${ageMin}m ago` : `last beat ${Math.floor(ageMin / 60)}h ago`;
-    for (const failure of (Array.isArray(st?.dutyFailures) ? st.dutyFailures : []).slice(0, 10)) {
-      warn(failure.text || `duty seat cannot reach project ${failure.project || "unknown"}`,
-        failure.focusCard ? `open focus card #${failure.focusCard} in ${failure.project}` : `open the ${failure.project || "target"} project board; no active focus card was found`);
-    }
+    // #15475: an episode is a state with a duration. The hub dates it, drops it once its ids are
+    // consumed, and a project the hub has forgotten takes its record along; here an episode is red
+    // only while it is young and the project is one this machine can still reach. A project with no
+    // live session and no checkout, or paused on purpose, is named once, quietly.
+    const episodes = dutyEpisodeRows({
+      failures: st?.dutyFailures, live: liveProjects(peers),
+      hasCheckout: (project) => !!localCheckoutFor(project), paused: pausedProjects(cfg),
+    });
+    REPORT.dutyEpisodes = { live: episodes.live.length, dormant: episodes.dormant.map(d => d.project), expired: episodes.expired };
+    for (const row of episodes.live.slice(0, 10)) warn(row.message, row.fix);
+    if (episodes.dormant.length) note(dormantLine(episodes.dormant));
     if (!st || !peers) {
       // The core section already flags a dead hub; here we only refuse to guess.
       note(`duty seat: hub feed UNKNOWN — ${fleet} did not answer the duty read${cfg.ownerIdentity ? "" : " (no owner identity to sign with)"}`);
