@@ -272,3 +272,48 @@ fn code_mode_virtual_fallback_is_scoped_and_works_without_call_context() {
     assert_eq!(snap.results[0].preview, "command failed");
     assert!(!snap.results[0].ok);
 }
+
+// Real dispatch, queue notification and Poll rows for evals 69/70, in transcript order.
+const QUEUED_FIXTURE: &str = include_str!("queued_repl_fixture.jsonl");
+
+#[test]
+fn code_mode_real_queue_notifications_leave_results_for_poll() {
+    let snap = decode_chat_lines_with_context_window(QUEUED_FIXTURE.lines(), 6, 0);
+    assert!(snap.turns.is_empty(), "queue notifications must not become user bubbles");
+    assert_eq!(snap.results.len(), 2);
+    assert!(snap.results[0].preview.contains("sent #41229"));
+    assert!(snap.results[1].preview.contains("The staple and validate action worked!"));
+    let lines: Vec<_> = QUEUED_FIXTURE.lines().collect();
+    let mut tail = TranscriptTail::default();
+    for (i, line) in lines.iter().enumerate() {
+        let (_, batch, total) = tail.push_chunk(&format!("{line}\n"));
+        let snap = decode_chat_lines_with_context_window(batch, total, 0);
+        assert!(snap.turns.is_empty());
+        assert_eq!(snap.results.len(), usize::from(i % 3 == 2));
+    }
+}
+
+#[test]
+fn code_mode_queue_results_are_scoped_and_ordinary_queue_text_survives() {
+    let mut rows: Vec<serde_json::Value> = QUEUED_FIXTURE.lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    let mut notification = rows[1].clone();
+    notification["content"] = serde_json::json!("<event kind=\"repl-eval\" eval=\"69\"><error>late failure</error></event>");
+    notification["sessionId"] = serde_json::json!("another-session");
+    assert!(decode(&[rows[0].clone(), notification.clone()]).results.is_empty());
+    notification["sessionId"] = rows[0]["sessionId"].clone();
+    let snap = decode(&[rows[0].clone(), notification.clone()]);
+    assert_eq!(snap.results.len(), 1);
+    assert_eq!(snap.results[0].preview, "late failure");
+    assert!(!snap.results[0].ok);
+    let raw = [rows[0].to_string(), notification.to_string()];
+    assert!(repl_dispatch_rows(raw.iter().map(String::as_str)).is_empty());
+    rows[1]["operation"] = serde_json::json!("remove");
+    assert!(decode(&rows).turns.is_empty());
+    rows[1]["operation"] = serde_json::json!("enqueue");
+    rows[1]["content"] = serde_json::json!("Please explain <event kind=\"repl-eval\" eval=\"69\"></event>");
+    let snap = decode(&rows);
+    assert_eq!(snap.turns.len(), 1);
+    assert_eq!(snap.turns[0].queued, Some(true));
+    assert!(snap.turns[0].blocks[0].text.starts_with("Please explain"));
+}

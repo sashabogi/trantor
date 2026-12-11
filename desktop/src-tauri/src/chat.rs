@@ -675,6 +675,14 @@ fn update_repl_dispatch_rows<'a>(
     for line in lines {
         if skippable_big_row(line) { continue; }
         let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue; };
+        if let Some(events) = queued_repl_events(&row) {
+            for (eval, _, output) in events {
+                if row["operation"] == "enqueue" && !output.is_empty() {
+                    pending.remove(&repl_eval_key(&row, &eval));
+                }
+            }
+            continue;
+        }
         let Some(blocks) = row["message"]["content"].as_array() else { continue; };
         for block in blocks {
             if block["type"] == "tool_use" && block["name"] == "Poll" {
@@ -747,6 +755,17 @@ fn repl_events(text: &str) -> Vec<(String, bool, String)> {
         }).collect::<Vec<_>>().join("\n");
         Some((eval, ok, preview_of(&serde_json::Value::String(body))))
     }).collect()
+}
+
+// Queue notifications can have stripped bodies; leave those dispatches pending for Poll.
+fn queued_repl_events(row: &serde_json::Value) -> Option<Vec<(String, bool, String)>> {
+    if row["type"] != "queue-operation" { return None; }
+    let text = row["content"].as_str()?.trim();
+    static ENVELOPE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r#"(?s)^<event\s+[^>]+>.*?</event>$"#).unwrap());
+    if !ENVELOPE.is_match(text) { return None; }
+    let events = repl_events(text);
+    (!events.is_empty()).then_some(events)
 }
 
 /// Rows longer than this get a type probe before the full parse.
@@ -840,6 +859,18 @@ where
             // is queue bookkeeping and stays invisible.
             Some("queue-operation") => {
                 let op = v.get("operation").and_then(|o| o.as_str());
+                if let Some(events) = queued_repl_events(&v) {
+                    if op == Some("enqueue") {
+                        for (eval, ok, output) in events {
+                            if output.is_empty() { continue; }
+                            if let Some(repl_id) = repl_calls.remove(&repl_eval_key(&v, &eval)) {
+                                results.push(ChatToolResult { tool_id: repl_id, ok,
+                                    preview: output, exit_code: None, duration_ms: None });
+                            }
+                        }
+                    }
+                    continue;
+                }
                 // `remove` = the session consumed the queued message. Emitted as a marker the
                 // front-end reducer uses to clear the matching turn's queued flag, then drops —
                 // it never renders.
