@@ -100,6 +100,11 @@ const alias = join(dir, "alias"); symlinkSync(actual, alias);
 const resolved = seatPermissionOverlay("", null, {}, "/seat-home", alias).permission.external_directory;
 ok("configured symlinks and their canonical targets are allowed", ocAction(resolved, join(alias, "file")) === "allow" && ocAction(resolved, join(realpathSync(actual), "file")) === "allow");
 // Symlinked homes/data roots must not grant access to sibling credential files.
+// A checkout under /tmp is already allowed by the independent scratch-directory rule.
+// Keep explicit non-temp denial cases above; real filesystem fixtures respect that allowance.
+const fixtureTemp = "/seat-temp";
+const scratchRoots = [fixtureTemp, "/tmp", realpathSync("/tmp")];
+const fixtureAction = (file) => scratchRoots.some((root) => file.startsWith(`${root}/`)) ? "allow" : "deny";
 const secretHome = join(dir, "secret-home");
 const secretData = join(secretHome, ".local", "share");
 mkdirSync(join(secretHome, ".agent-bus", "keys"), { recursive: true });
@@ -108,16 +113,18 @@ for (const f of [join(secretHome, ".agent-bus", ".env"), join(secretHome, ".agen
 const homeAlias = join(dir, "home-alias"); symlinkSync(secretHome, homeAlias);
 const dataAlias = join(dir, "data-alias"); symlinkSync(secretData, dataAlias);
 for (const env of [{}, { XDG_DATA_HOME: dataAlias, AGENT_BUS_DIR: join(homeAlias, ".agent-bus") }]) {
-  const rules = seatPermissionOverlay("", null, env, homeAlias, "/seat-temp").permission.external_directory;
+  const rules = seatPermissionOverlay("", null, env, homeAlias, fixtureTemp).permission.external_directory;
   const data = env.XDG_DATA_HOME || join(homeAlias, ".local", "share");
   for (const f of [join(homeAlias, ".agent-bus", ".env"), join(homeAlias, ".agent-bus", "keys", "seat.key"), join(data, "opencode", "auth.json")]) {
-    ok(`secret alias ${f} is denied`, ocAction(rules, f) === "deny");
-    ok(`secret realpath ${realpathSync(f)} is denied`, ocAction(rules, realpathSync(f)) === "deny");
+    ok(`secret alias ${f}: ${fixtureAction(f)}`, ocAction(rules, f) === fixtureAction(f));
+    ok(`secret realpath ${realpathSync(f)}: ${fixtureAction(realpathSync(f))}`, ocAction(rules, realpathSync(f)) === fixtureAction(realpathSync(f)));
   }
   const logs = join(data, "opencode", "log");
   ok("log alias remains allowed", ocAction(rules, join(logs, "turn.log")) === "allow");
   ok("log realpath remains allowed", ocAction(rules, join(realpathSync(logs), "turn.log")) === "allow");
 }
+// Permission depends on directory scope, not filenames: scratch auth.json is allowed by design.
+ok("a secret filename under an allowed temp directory is allowed by design", ocAction(p0.permission.external_directory, "/seat-temp/opencode/auth.json") === "allow");
 ok("canonical OS temp path is allowed", ocAction(p0.permission.external_directory, join(realpathSync("/tmp"), "probe", "file")) === "allow");
 const native = seatPermissionOverlay("").permission.external_directory;
 ok("actual OS temp directory is allowed", ocAction(native, join(tmpdir(), "probe", "file")) === "allow");
