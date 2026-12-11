@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.84 (2026-12-10)
+
+- Clicking an agent in the Changes sidebar shows that agent's own work again. Its Landed group lists only commits that agent made, and an agent with nothing in progress says so instead of showing the whole project's recent commits. Commits made before this release aren't credited to any agent.
+- The Inbox only lists messages that actually ask you something. Notices that say no action is needed, like the resource guardian's dry-run reports, no longer show up with Go ahead / No / Hold off buttons.
+- The phone can answer an MCP form that asks you to pick one option from a list.
+- A failed step's title no longer overlaps its file path in the chat column.
+
 ## CLI 0.18.185 (2026-12-10)
 
 - GLM and DeepSeek seats no longer throw a whole turn away when a tool reaches outside their worktree. opencode now gets a refusal the model can read and recover from, temp folders and opencode's own logs are allowed, and secret files (the bus keys, `.env`, opencode's `auth.json`) stay blocked.
