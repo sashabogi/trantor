@@ -276,6 +276,34 @@ pub(crate) fn pane_keys(target: String, keys: String) -> Result<(), String> {
     }
 }
 
+/// Press a closed sequence of keys on a pane (#15735), one herdr call per key with a short pause,
+/// so a TUI that changes state on one key (an enum list expanding) has drawn before the next lands.
+/// Every key is checked before any is pressed.
+pub(crate) fn press_keys(target: &str, keys: &[&str]) -> Result<(), String> {
+    const ALLOWED: &[&str] = &["Escape", "Enter", "C-c", "Backspace", "Right", "Down", "Space"];
+    const BETWEEN_KEYS: std::time::Duration = std::time::Duration::from_millis(150);
+    if let Some(key) = keys.iter().find(|key| !ALLOWED.contains(key)) {
+        return Err(format!("key '{key}' is not offered"));
+    }
+    if target.trim().is_empty() {
+        return Err("no pane".into());
+    }
+    for (index, key) in keys.iter().enumerate() {
+        if index > 0 {
+            std::thread::sleep(BETWEEN_KEYS);
+        }
+        let out = identity_env::command("herdr")
+            .args(["pane", "send-keys", target, key])
+            .env("PATH", terminal_path())
+            .output()
+            .map_err(|e| format!("herdr: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Answer a picker (AskUserQuestion, a permission prompt) with raw keystrokes (#6094): the picker IS
 /// the blocked state `agent.prompt` refuses, so this rides `herdr::send_text`, the pane-level
 /// primitive with no agent-lifecycle gating and no client lifecycle to get wrong.

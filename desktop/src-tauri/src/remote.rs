@@ -759,7 +759,7 @@ fn deliver_choice(
     prompt: &Value,
     dir: &Path,
     blocked: impl FnOnce() -> bool,
-    press: impl FnOnce(&'static str) -> Result<(), String>,
+    press: impl FnOnce(&[&'static str]) -> Result<(), String>,
 ) -> panes::PromptDelivery {
     let text = |key: &str| prompt[key].as_str().unwrap_or_default();
     let (outcome, error) = match asks::live_choice(
@@ -818,9 +818,9 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
                     &prompt,
                     &crate::desktop_bus_dir().join("asks"),
                     || pane_blocked(&pane),
-                    |key| {
+                    |keys| {
                         if !execution.begin() { return Err(CLAIM_LOST.into()); }
-                        panes::pane_keys(pane.clone(), key.into())
+                        panes::press_keys(&pane, keys)
                     },
                 )
             })
