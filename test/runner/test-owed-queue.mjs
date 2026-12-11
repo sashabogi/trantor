@@ -52,18 +52,26 @@ console.log("\n## verdicts");
 const sends = [];
 let cards = new Map();
 let pollQueue = [];
+let polls = 0;
+// A drill's reaction to a send, run inside the hub before the runner takes its next step.
+let onSend = null;
 const hub = http.createServer((req, res) => {
   let buf = ""; req.on("data", c => (buf += c));
   req.on("end", () => {
     const u = new URL(req.url, "http://x"), P = u.pathname;
     const reply = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
-    if (req.method === "POST" && P === "/send") { try { sends.push(JSON.parse(buf)); } catch {} return reply({ ok: true }); }
+    if (req.method === "POST" && P === "/send") {
+      let s = null; try { s = JSON.parse(buf); } catch {}
+      if (s) { sends.push(s); if (onSend) onSend(s); }
+      return reply({ ok: true });
+    }
     if (P === "/card") { const t = cards.get(Number(u.searchParams.get("id"))); return reply({ ok: true, task: t ? { ...t } : null }); }
     if (P === "/inbox") return reply({ messages: [], cursor: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/contracts") return reply({ contracts: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/poll") {
+      polls++;
       const next = pollQueue.shift();
       if (next) return reply({ messages: next, cursor: Math.max(...next.map(m => m.id)) });
       return setTimeout(() => reply({ messages: [], cursor: 0 }), 250);
@@ -75,8 +83,15 @@ await new Promise(r => hub.listen(0, "127.0.0.1", r));
 const HUB = `http://127.0.0.1:${hub.address().port}`;
 
 // The fake CLI fails every wake turn so an owed entry stays owed; a passing kickoff is harmless.
-async function drill({ seedPending, poll = [], during = null, waitMs = 7000, failWake = true }) {
-  sends.length = 0; pollQueue = poll.slice();
+// #15748: a drill ends on what it EXPECTS to see, never on a clock — under load the runner's boot,
+// turn and backoff all stretch, so a card closed on a timer was already closed at a slow boot's
+// first prune. A settled drill then outlives one more retry rung and two of the runner's own polls.
+const RETRY_MS = 1500, SETTLE_MS = 60_000, LINGER_MS = RETRY_MS + 500, LINGER_POLLS = 2, LINGER_MAX_MS = 15_000;
+const wakeTurnsIn = (log) => log.split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
+const seen = (r) => `${r.wakeTurns.length} wake turn(s), ${r.sends.length} send(s), runner ${r.runner}, ${(r.ms / 1000).toFixed(1)}s`;
+
+async function drill({ seedPending, poll = [], settled, onSend: react = null, failWake = true }) {
+  sends.length = 0; pollQueue = poll.slice(); polls = 0; onSend = react;
   const work = mkdtempSync(join(tmpdir(), "tt-owed-"));
   const HOME = join(work, "home");
   const BUS = join(HOME, ".agent-bus");
@@ -98,15 +113,25 @@ exit 0
   const runner = spawnRunner(["bin/crew-runner.mjs", "codex", work], {
     cwd: process.cwd(), stdio: "ignore",
     env: { ...drillEnv(), HOME, PATH: `${fakebin}:${process.env.PATH}`, RELAY_URL: HUB, RELAY_AGENT: "codex",
-      RELAY_PROJECT: PROJ, TRANTOR_RETRY_MS: "1500", CREW_KICKOFF: "say hi and end your turn" },
+      RELAY_PROJECT: PROJ, TRANTOR_RETRY_MS: String(RETRY_MS), CREW_KICKOFF: "say hi and end your turn" },
   });
-  if (during) { await sleep(during.atMs); during.run(); }
-  await sleep(waitMs - (during?.atMs || 0));
+  const alive = () => runner.exitCode === null && runner.signalCode === null;
+  const ended = () => (alive() ? "alive" : `exit ${runner.exitCode ?? runner.signalCode}`);
+  const view = { sends, wakeTurns: () => wakeTurnsIn(read(LOGF)) };
+  const started = Date.now();
+  let reached = false;
+  while (!(reached = settled(view)) && alive() && Date.now() - started < SETTLE_MS) await sleep(25);
+  // A redelivery that must NOT happen has now had the time and the loop iterations to happen.
+  const settledAt = Date.now(), pollsAtSettle = polls;
+  while (reached && alive() && Date.now() - settledAt < LINGER_MAX_MS
+    && (Date.now() - settledAt < LINGER_MS || polls - pollsAtSettle < LINGER_POLLS)) await sleep(25);
+  const runnerState = ended();
   killRunner(runner); await sleep(150);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   let pending = null;
   try { pending = JSON.parse(read(PENDF)); } catch {}
-  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: existsSync(PENDF) };
+  return { turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sends: [...sends], pending, pendingLeft: existsSync(PENDF),
+    reached, ms: Date.now() - started, runner: runnerState };
 }
 const seed = (wake) => ({ persona: "codex", agent: "codex", project: "tt-owed", ts: Date.now(), cursor: 0, wake, bcast: [], seen: [] });
 const notes = (r) => r.sends.filter(s => /dropped \d+ owed contract/.test(s.text || ""));
@@ -126,8 +151,11 @@ console.log("\n## restart: done / reassigned / expired entries are dropped, the 
     { id: 23, from: "owner@laptop", to: SEAT, text: "Contract #103: finish card #103", ts: t - 30 * HOUR },
     { id: 24, from: "owner@laptop", to: SEAT, text: "Contract #104: LIVE-WORK card #104", ts: t - HOUR },
   ];
-  const r = await drill({ seedPending: seed(wake), waitMs: 5000 });
+  const r = await drill({ seedPending: seed(wake), settled: v => v.wakeTurns().some(w => w.includes("LIVE-WORK"))
+    && v.sends.some(s => /owed contract\(s\) on runner restart/.test(s.text || ""))
+    && v.sends.some(s => /re-queued after runner restart/.test(s.text || "")) });
   const all = r.wakeTurns.join("\n");
+  ok("#15748: the restart prune, its announcement and the live redelivery reached before the deadline", r.reached, seen(r));
   ok("the live contract is still redelivered", r.wakeTurns.length >= 1 && all.includes("LIVE-WORK"), `${r.wakeTurns.length} wake turn(s)`);
   ok("the done card's contract never reaches a turn", !all.includes("finish card #101"));
   ok("the reassigned card's contract never reaches a turn", !all.includes("finish card #102"));
@@ -147,10 +175,16 @@ console.log("\n## drill: card goes done while its contract sits in backoff — t
   const t = Date.now();
   cards = new Map([[201, { id: 201, status: "doing", assignee: SEAT, updated: t - HOUR }]]);
   const wake = [{ id: 31, from: "owner@laptop", to: SEAT, text: "Contract #201: BACKOFF-WORK card #201", ts: t - 60_000 }];
-  const r = await drill({ seedPending: seed(wake), waitMs: 6000,
-    during: { atMs: 700, run: () => cards.set(201, { id: 201, status: "done", assignee: "owner@laptop", updated: Date.now() }) } });
+  // The card closes as its failed delivery enters backoff: on the notice the runner posts its sender
+  // when it schedules the retry. The runner awaits that send, so the close is ordered before the
+  // redelivery reads the card on any machine, however loaded (#15748).
+  const r = await drill({ seedPending: seed(wake),
+    onSend: s => { if (s.to === "owner@laptop" && s.re === 31 && /FAILED on .*retrying in/.test(s.text || ""))
+      cards.set(201, { id: 201, status: "done", assignee: "owner@laptop", updated: Date.now() }); },
+    settled: v => v.wakeTurns().length >= 1 && v.sends.some(s => /before redelivery/.test(s.text || "")) });
+  ok("#15748: the failed delivery and the drop before redelivery reached before the deadline", r.reached, seen(r));
   ok("the first (failing) delivery happened", r.wakeTurns.length >= 1);
-  ok("no redelivery after the card closed", r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
+  ok("no redelivery after the card closed", r.reached && r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("the drop is reported before redelivery", notes(r).some(s => /before redelivery: #31 \(card #201 is done\)/.test(s.text)),
     notes(r).map(s => s.text).join(" | "));
   ok("the queue file no longer owes it", !r.pending || !(r.pending.wake || []).length);
@@ -161,8 +195,10 @@ console.log("\n## drill: the sender cancels an owed contract");
   const t = Date.now();
   cards = new Map([[301, { id: 301, status: "doing", assignee: SEAT, updated: t - HOUR }]]);
   const wake = [{ id: 41, from: "owner@laptop", to: SEAT, text: "Contract #301: CANCEL-ME card #301", ts: t - 60_000 }];
-  const r = await drill({ seedPending: seed(wake), waitMs: 6000,
+  const r = await drill({ seedPending: seed(wake),
+    settled: v => v.sends.some(s => /on request: #41/.test(s.text || "")),
     poll: [[{ id: 42, from: "owner@laptop", to: SEAT, re: 41, text: "cancel: superseded by another card", ts: Date.now() }]] });
+  ok("#15748: the cancel's drop reached before the deadline", r.reached, seen(r));
   ok("at most the first delivery ran before the cancel landed", r.wakeTurns.length <= 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("the cancel itself buys no turn", !r.turns.some(t => t.includes("superseded by another card")));
   ok("the cancel is reported on the bus", notes(r).some(s => /on request: #41 \(cancelled by its sender\)/.test(s.text)),
