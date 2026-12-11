@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.86 (2026-12-11)
+
+- Clicking an agent that runs on another machine now shows that agent's own landed commits too, not just its changed files. Before, only agents on this Mac got their own Landed list.
+
 ## Trantor 2.1.85 (2026-12-11)
 
 - When your trantor CLI is older than this app needs, a banner says so and one click updates it, along with the Claude Code plugin. Each app release now asks for the CLI that was current when it was built.
