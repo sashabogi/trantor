@@ -275,6 +275,19 @@ console.log("\n## cross-project wakes are dropped");
     !r.sent.some(m => /cross-project/.test(m.text || "")), JSON.stringify(r.sent));
 }
 
+{
+  const r = await drill([
+    { from: "claude:example-project-f", text: "contract: build card #7051 now" },
+    { from: "claude:example-project-f", text: "contract: build card #7052 now" },
+  ], { waitMs: 5000, policyReadFails: true });
+  ok("a failed policy read refuses foreign wakes", r.wakeTurns.length === 0);
+  const dropped = r.sent.filter(m => /cross-project/.test(m.text || ""));
+  ok("failed-read refusals explain that links could not be read",
+    dropped.length === 2 && dropped.every(m => /links couldn't be read/.test(m.text) && !/Link them first/.test(m.text)),
+    JSON.stringify(dropped));
+  ok("the policy read failure logs once", (r.output.match(/project links read failed/g) || []).length === 1, r.output);
+}
+
 // ---- the flag survives the REAL hub -----------------------------------------------------------
 // The runner legs above prove what a seat does with `wake:false`; this proves the field actually
 // gets there. Stored only when false, so every client that predates the flag is untouched.

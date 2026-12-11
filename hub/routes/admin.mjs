@@ -138,7 +138,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
     // orchestrator learns of a collision before the edit lands. Ephemeral like presence BY DESIGN.
 
     if (req.method === "GET" && P === "/policy") {
-      return json(res, 200, overseerPolicy());
+      const policy = overseerPolicy();
+      const links = policy.links.filter(link => !auth?.identity ||
+        (link.projects || []).some(project => scopeAllows(auth.identity, project, "read")));
+      return json(res, 200, { ...policy, links });
     }
     if (req.method === "POST" && P === "/policy") {
       const b = await body(req);

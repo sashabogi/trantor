@@ -1,9 +1,4 @@
-// #9832 part 4: the wake-policy suite grew to 150s under one roof and hit the runner's per-suite
-// cap, so the suite is split by feature into three files (test-wake-policy, test-wake-card-binding,
-// test-wake-demotions-threading). This is their ONE mock hub + runner harness, moved verbatim from
-// the original file: the hub hands out one batch of messages (or a SEQUENCE of batches for the
-// #7288 threading drills), then stays silent — whatever the seat does with them is the test. The
-// mock BOARD (/card /tasks) holds what the runner's #7763 board checks read.
+// Shared mock hub and fake CLI for runner wake, card-binding and threading drills.
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } from "node:fs";
@@ -15,7 +10,7 @@ const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return "";
 
 export async function createWakeHarness() {
   let queued = [], served = 0, links = [], sent = [], batchQueue = [], msgSeq = 1;
-  let cardStore = {}, tasksList = [];
+  let cardStore = {}, tasksList = [], policyError = false;
   const hub = http.createServer((req, res) => {
     let buf = ""; req.on("data", c => (buf += c));
     req.on("end", () => {
@@ -23,7 +18,13 @@ export async function createWakeHarness() {
       const reply = (o) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
       if (P === "/inbox") return reply({ messages: [], cursor: 0 });
       if (P === "/lessons") return reply({ lessons: [] });
-      if (P === "/policy") return reply({ links, autonomy: { "*": 1 } });
+      if (P === "/policy") {
+        if (policyError) {
+          res.writeHead(403, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: "forbidden" }));
+        }
+        return reply({ links, autonomy: { "*": 1 } });
+      }
       if (P === "/send") { try { sent.push(JSON.parse(buf || "{}")); } catch {} return reply({ ok: true, id: sent.length }); }
       if (P === "/card") { const id = Number(u.searchParams.get("id")); return reply({ task: cardStore[id] || null, events: [], messages: [] }); }
       if (P === "/tasks") return reply({ tasks: tasksList });
@@ -71,17 +72,20 @@ exit 0
     chmodSync(join(fakebin, "codex"), 0o755);
 
     const runner = spawn("node", ["bin/crew-runner.mjs", "codex", work], {
-      cwd: process.cwd(), stdio: "ignore",
+      cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"],
       env: { ...drillEnv(), HOME, PATH: `${fakebin}:${process.env.PATH}`,
         RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
         CREW_KICKOFF: "say hi and end your turn" },
     });
+    let output = "";
+    runner.stdout.on("data", chunk => { output += chunk; });
+    runner.stderr.on("data", chunk => { output += chunk; });
     await sleep(waitMs);
     runner.kill("SIGKILL"); await sleep(150);
 
     const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
     return {
-      turns,
+      turns, output,
       wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")),
       // `codex exec resume --last` carries "resume" as the SECOND argv word; a fresh `codex exec`
       // has none. (#6289 regression: mode=$1 alone read "exec" for BOTH shapes, so these fresh/
@@ -91,7 +95,8 @@ exit 0
       sent,
     };
   }
-  async function drill(messages, { waitMs = 7000, projectLinks = [], cards, tasks } = {}) {
+  async function drill(messages, { waitMs = 7000, projectLinks = [], cards, tasks, policyReadFails = false } = {}) {
+    policyError = policyReadFails;
     queued = messages; served = 0; links = projectLinks; sent = []; batchQueue = [];
     // #7763: the mock BOARD for this drill — the cards whose ids the wake cites, and what the seat owns.
     cardStore = cards || {}; tasksList = tasks || [];
@@ -100,6 +105,7 @@ exit 0
   // #7288: several batches handed out one per poll, so a message can REPLY to something the seat
   // said in an earlier batch (re:"@receipt" resolves to the receipt the runner last sent).
   async function drillSequence(batches, { waitMs = 7000, projectLinks = [] } = {}) {
+    policyError = false;
     batchQueue = batches; queued = []; served = 0; links = projectLinks; sent = []; msgSeq = 1; cardStore = {}; tasksList = [];
     return spawnDrill({ waitMs, projectLinks });
   }

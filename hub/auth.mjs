@@ -325,6 +325,8 @@ function authorize(auth, method, P, project) {
   if (!auth?.identity) return { ok: false, code: 401, error: "signature required" };
   // Device management is self-keyed, not project-scoped; the route enforces the signer boundary.
   if (DEVICE_ENDPOINTS.has(P)) return { ok: true };
+  // The policy route filters links to the enrolled caller's scopes. Writes remain owner-only.
+  if (method === "GET" && P === "/policy") return { ok: true };
   const need = OWNER_ENDPOINTS.has(P) || HUB_OWNER_ENDPOINTS.has(P) ? "owner" : APPROVER_ENDPOINTS.has(P) ? "approver"
     : (method === "POST" ? "write" : (READ_ENDPOINTS.has(P) ? "read" : "read"));
   if (isDutyIdentity(auth) && (need === "read" || P === "/send" || P === "/duty/failure")) return { ok: true };
