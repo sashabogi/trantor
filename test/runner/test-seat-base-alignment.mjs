@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// #15745: starting the runner inside its seat worktree must still align a new contract.
+import http from "node:http";
+import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { drillEnv, reapOnExit } from "../drill-env.mjs";
+
+let passed = 0, failed = 0;
+function check(name, condition) {
+  console.log(`${condition ? "PASS" : "FAIL"} ${name}`);
+  condition ? passed++ : failed++;
+}
+const git = (dir, ...args) => execFileSync("git", ["-c", "user.name=drill", "-c", "user.email=drill@example.test", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const root = mkdtempSync(join(tmpdir(), "seat-base-"));
+
+async function scenario(mode) {
+  const home = join(root, mode), repo = join(home, "main");
+  const project = "seat-base", seat = join(home, ".agent-bus", "worktrees", project, "codex");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "commit", "--allow-empty", "-qm", "initial");
+  git(repo, "worktree", "add", "-b", "seat/codex", seat);
+  writeFileSync(join(seat, "seat.txt"), "unharvested seat work\n");
+  git(seat, "add", "seat.txt");
+  git(seat, "commit", "-qm", "seat work #15745");
+  const tip = git(seat, "rev-parse", "HEAD");
+  if (mode === "merged") git(repo, "merge", "--no-ff", "-m", "integrate seat", "seat/codex");
+  else {
+    writeFileSync(join(repo, "main.txt"), "independent integration\n");
+    git(repo, "add", "main.txt");
+    git(repo, "commit", "-qm", "independent integration");
+  }
+  const base = git(repo, "rev-parse", "HEAD");
+  if (mode === "dirty") writeFileSync(join(seat, "unfinished.txt"), "keep me\n");
+  const log = join(home, "turn.log"), fakebin = join(home, "bin");
+  mkdirSync(fakebin);
+  writeFileSync(join(fakebin, "codex"), '#!/bin/sh\nif grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-codex-seat-base.txt"; then\n  git rev-parse HEAD >> "$ALIGN_TEST_LOG"\nfi\n', { mode: 0o755 });
+  let delivered = false;
+  const moves = [], sends = [];
+  const hub = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      const path = new URL(req.url, "http://fixture").pathname;
+      let result = { ok: true };
+      if (path === "/inbox") result = { messages: [], cursor: 0 };
+      if (path === "/lessons") result = { lessons: [] };
+      if (path === "/card") result = { task: { id: 15745, title: "Align contract base", status: "doing", assignee: "codex:seat-base" } };
+      if (path === "/task/update") moves.push(JSON.parse(body));
+      if (path === "/send") sends.push(JSON.parse(body));
+      if (path === "/poll") {
+        result = { messages: delivered ? [] : [{ id: 1, ts: Date.now(), from: "owner:seat-base", to: "codex:seat-base", text: `contract: card #15745\nbase: ${base}` }], cursor: 1 };
+        delivered = true;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(result));
+    });
+  });
+  await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
+  const runner = reapOnExit(spawn(process.execPath, [resolve("bin/crew-runner.mjs"), "codex", seat], {
+    cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"],
+    env: drillEnv({ HOME: home, RELAY_PROJECT: project, RELAY_URL: `http://127.0.0.1:${hub.address().port}`, PATH: `${fakebin}:${process.env.PATH}`, ALIGN_TEST_LOG: log, CREW_KICKOFF: "" }),
+  }));
+  let output = "";
+  runner.stdout.on("data", chunk => { output += chunk; });
+  runner.stderr.on("data", chunk => { output += chunk; });
+  try {
+    for (let i = 0; i < 150 && !read(log) && !moves.some(move => move.status === "blocked"); i++) await sleep(100);
+    const blocked = moves.some(move => move.status === "blocked");
+    if (mode === "dirty") {
+      check("dirty seat blocks before a model turn", blocked && !read(log));
+      check("dirty seat retains its tip and work", git(seat, "rev-parse", "HEAD") === tip && read(join(seat, "unfinished.txt")) === "keep me\n");
+    } else {
+      check(`${mode}: model starts at contract base`, read(log).trim() === base);
+      check(`${mode}: seat branch advanced to base`, git(seat, "rev-parse", "HEAD") === base);
+      check(`${mode}: no blocked card`, !blocked);
+      if (mode === "merged") check("merged head needs no harvest ref", git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
+      else {
+        check("unharvested tip is preserved", git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads/harvest/15745") === tip);
+        check("assigner receives preservation notice", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("saved unharvested seat commits")));
+      }
+    }
+    if (!read(log) && !blocked) console.log(output);
+  } finally {
+    if (runner.exitCode === null && runner.signalCode === null) { runner.kill("SIGKILL"); await once(runner, "exit"); }
+    hub.closeAllConnections();
+    await new Promise(resolve => hub.close(resolve));
+  }
+}
+
+try {
+  await scenario("merged");
+  await scenario("diverged");
+  await scenario("dirty");
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
+console.log(`${passed} passed, ${failed} failed`);
+process.exitCode = failed ? 1 : 0;
