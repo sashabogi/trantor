@@ -29,6 +29,7 @@ import { guardianStatus } from "../lib/guardian/service.mjs";
 import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-retirement.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
+import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -320,6 +321,9 @@ for (const row of canaryDoctorRows({ lastRun: readLastRun(resolveBusDir()), inst
 
 // claude plugin
 section("claude (the orchestrator)");
+for (const message of claudeContextWarnings(cfg)) {
+  warn(message, "Align contextWindow with Claude Code's autoCompactWindow, or use /autocompact 1M to keep the full window.");
+}
 if (!has("claude")) warn("claude CLI not found", "install Claude Code: https://claude.com/claude-code");
 else {
   // Claude Code's version against Trantor's compatibility states (#14030), mirroring the
