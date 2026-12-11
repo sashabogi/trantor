@@ -2,23 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { trantorCliCompatibility, trantorCliUpdate, type TrantorCliCompatibility } from "../../shared/api/client";
 import { Button } from "../ui/Button";
 
-export function TrantorCliBanner() {
+const defaultApi = { compatibility: trantorCliCompatibility, update: trantorCliUpdate };
+
+export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi }) {
   const [compat, setCompat] = useState<TrantorCliCompatibility | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   const running = useRef(false);
   useEffect(() => {
     let alive = true;
-    void trantorCliCompatibility().then(c => { if (alive) setCompat(c); }).catch(() => {});
+    void api.compatibility().then(c => { if (alive) setCompat(c); }).catch(() => {});
     return () => { alive = false; };
-  }, []);
+  }, [api]);
   async function update() {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setOutcome(null);
     try {
-      const result = await trantorCliUpdate();
+      const result = await api.update();
       setCompat(result.compatibility);
       setOutcome({ ok: result.ok, text: result.output });
     } catch (e) {
