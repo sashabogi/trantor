@@ -35,7 +35,17 @@ async function scenario(mode) {
     git(repo, "add", "main.txt");
     git(repo, "commit", "-qm", "independent integration");
   }
-  const base = git(repo, "rev-parse", "HEAD");
+  let base = git(repo, "rev-parse", "HEAD");
+  if (mode === "remote" || mode === "missing") {
+    const origin = join(home, "origin");
+    git(repo, "clone", "--no-local", repo, origin);
+    git(repo, "remote", "add", "origin", origin);
+    git(origin, "merge", "--no-ff", "-m", "integrate remote seat", tip);
+    base = mode === "remote" ? git(origin, "rev-parse", "HEAD") : "0123456789012345678901234567890123456789";
+    let absent = false;
+    try { git(seat, "cat-file", "-e", `${base}^{commit}`); } catch { absent = true; }
+    check(`${mode}: contract base is absent before runner starts`, absent);
+  }
   if (mode === "dirty") writeFileSync(join(seat, "unfinished.txt"), "keep me\n");
   const log = join(home, "turn.log"), fakebin = join(home, "bin");
   mkdirSync(fakebin);
@@ -72,14 +82,20 @@ async function scenario(mode) {
   try {
     for (let i = 0; i < 150 && !read(log) && !moves.some(move => move.status === "blocked"); i++) await sleep(100);
     const blocked = moves.some(move => move.status === "blocked");
-    if (mode === "dirty") {
+    if (mode === "missing") {
+      check("missing: blocks before a model turn", blocked && !read(log));
+      check("missing: refusal reports the fetch attempt", moves.some(move => move.status === "blocked" && move.note?.includes("git fetch origin was tried")));
+      check("missing: assigner receives fetch refusal", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("git fetch origin was tried")));
+      check("missing: origin was fetched before refusal", !!git(seat, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main"));
+      check("missing: seat retains its tip", git(seat, "rev-parse", "HEAD") === tip);
+    } else if (mode === "dirty") {
       check("dirty seat blocks before a model turn", blocked && !read(log));
       check("dirty seat retains its tip and work", git(seat, "rev-parse", "HEAD") === tip && read(join(seat, "unfinished.txt")) === "keep me\n");
     } else {
       check(`${mode}: model starts at contract base`, read(log).trim() === base);
       check(`${mode}: seat branch advanced to base`, git(seat, "rev-parse", "HEAD") === base);
       check(`${mode}: no blocked card`, !blocked);
-      if (mode === "merged") check("merged head needs no harvest ref", git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
+      if (mode === "merged" || mode === "remote") check(`${mode}: merged head needs no harvest ref`, git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
       else {
         check("unharvested tip is preserved", git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads/harvest/15745") === tip);
         check("assigner receives preservation notice", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("saved unharvested seat commits")));
@@ -97,6 +113,8 @@ try {
   await scenario("merged");
   await scenario("diverged");
   await scenario("dirty");
+  await scenario("remote");
+  await scenario("missing");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

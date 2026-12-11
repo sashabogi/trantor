@@ -2353,7 +2353,7 @@ async function resolveWakeCard(messages, { session }) {
     // #7763: a message-card (or phantom) citation never binds — the seat's own newest card does.
     // #10824: the binding is the SERVED contract's; #7756's answer-released turn keeps the held card.
     const card = resumedAfterAsk ? sessionCard : await resolveWakeCard(wakeForTurn, { session: SESSION });
-    // #7754: a `base:` sha this worktree cannot resolve is never worked from origin/main — the card
+    // #7754: a `base:` sha this worktree cannot resolve after fetching is never worked from origin/main — the card
     // goes to blocked, the assigner is told, and no model turn is spent. The check keeps the id the
     // served contract cites: #7763's rebinding covers confirmed message-card ids only, never a
     // card cited in the text, so the unresolvable-base branch blocks the cited card.
@@ -2364,8 +2364,14 @@ async function resolveWakeCard(messages, { session }) {
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
     const alignForContract = shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
-    if (base && baseCard && !resolvesHere(base)) {
-      const text = `cannot resolve base ${base} in ${TURN_DIR} (git cat-file -e failed) — #${baseCard} moved to blocked; push or fetch that sha, or name one this worktree can reach`;
+    let baseMissing = base && baseCard && !resolvesHere(base);
+    if (baseMissing && statedBase) {
+      // #15745: another machine may have received the contract before fetching its base.
+      spawnSync("git", ["fetch", "-q", "origin"], { cwd: TURN_DIR, stdio: "ignore", timeout: 20000 });
+      baseMissing = !resolvesHere(base);
+    }
+    if (baseMissing) {
+      const text = `cannot resolve base ${base} in ${TURN_DIR} (git cat-file -e failed; ${statedBase ? "git fetch origin was tried" : "origin/main fetch was tried"}) — #${baseCard} moved to blocked; push or fetch that sha, or name one this worktree can reach`;
       log(text);
       await api("/task/update", { id: baseCard, status: "blocked", note: text, by: SESSION }).catch(() => {});
       const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
