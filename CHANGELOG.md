@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.83 (2026-12-10)
+
+- A question asked from a Code Mode session now really reaches the phone. 2.1.82 only showed it in the app, because the phone relay waited for the terminal to look blocked, and a Code Mode session looks busy the whole time it waits.
+- Results that land while a Code Mode turn is queued fold into their step in the chat column instead of showing up as raw event bubbles.
+
 ## CLI 0.18.184 (2026-12-10)
 
 - A seat that hits its per-card token budget now tells the orchestrator once that it's held, and names the one command that releases it: moving the card. Moving the card really does release the same seat, and its status reads "held" instead of "working". `trantor up` is no longer suggested, since it started a second seat.
