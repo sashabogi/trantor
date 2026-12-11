@@ -17,7 +17,8 @@ const board = (base, project) => fetch(`${base}/tasks?project=${project}`).then(
 
 console.log("# trantor card-cap tests (#11142)");
 const W = mkdtempSync(join(tmpdir(), "trantor-cardcap-"));
-const hub = await startTestHub({ dir: W, env: { RELAY_AUTH: "off", RELAY_BURST_LIMIT: "100000" }   // bulk fixture, not a seat (#15466 burst limit) });
+// bulk fixture, not a seat: lift the #15466 per-seat burst limit
+const hub = await startTestHub({ dir: W, env: { RELAY_AUTH: "off", RELAY_BURST_LIMIT: "100000" } });
 const BASE = hub.base;
 try {
   const open = [];
