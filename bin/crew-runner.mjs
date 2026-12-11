@@ -22,7 +22,7 @@ import { redactKeys } from "../lib/redact.mjs";
 import { writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
-import { alignSeatWorktree, applyWorktreeDeclaration, ensureSeatWorktree, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
+import { alignSeatWorktree, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
   AUTH_MARKER_RE, classifyFailure, looksLikeAuthDeath,
   verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
@@ -141,6 +141,8 @@ function seatWorktree(sourceDir) {
 }
 
 const TURN_DIR = seatWorktree(DIR);
+// #15745: a runner launched from inside its own seat worktree has TURN_DIR === DIR; the branch says so.
+const IN_SEAT_WORKTREE = TURN_DIR !== DIR || gitOut(["branch", "--show-current"], TURN_DIR) === `seat/${PERSONA}`;
 const TEST_SANDBOX = /(?:^|\/)test-home-[^/]+(?:\/|$)/.test(DIR);
 const TEST_HUB_DEAD_AFTER_MS = Math.max(100, Number(process.env.TRANTOR_TEST_HUB_DEAD_AFTER_MS) || 120000);
 
@@ -185,6 +187,23 @@ function hubUrl() {
   return "http://127.0.0.1:4477";
 }
 const HUB = hubUrl();
+// #15736: a remote seat's worktree has no node_modules and its machine may have no pnpm. Install in
+// the background (capped); the seat starts either way and a failure costs one bus line.
+if (IN_SEAT_WORKTREE && !TEST_SANDBOX) {
+  installSeatDeps(TURN_DIR).then(async (r) => {
+    if (r.skipped) return;
+    if (r.ok) { console.log(`\x1b[2m[runner]\x1b[0m deps installed in ${TURN_DIR} (${r.command})`); return; }
+    console.log(`\x1b[33m[runner]\x1b[0m deps install failed in ${TURN_DIR} (${r.command}): ${r.reason}`);
+    try {
+      const { sfetchJson } = await import("../lib/signed-fetch.mjs");
+      await sfetchJson(`${HUB}/send`, {
+        identity: loadOrCreate(SESSION, "agent"),
+        payload: { from: SESSION, to: "all", project: PROJ, kind: "status", text: `${PERSONA} on ${MACHINE_LABEL}: deps install failed in its worktree (${r.command}): ${r.reason}`.slice(0, 280) },
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {}
+  }).catch(() => {});
+}
 // On an authenticated hub a freshly-created seat keypair is an UNKNOWN identity, so every call 401s
 // and the seat goes silently quiet (we fail open by design). Self-enrol first, using the operator's
 // owner key to mint a short-lived project-scoped invite the seat immediately spends.
@@ -364,7 +383,9 @@ const EFFORT_FLAG = EFFORT ? cliEffortFlag(DRIVER, EFFORT) : { flag: "", text: "
 
 // RUNNER_RULES / RUNNER_KICKOFF env overrides: the runner is also the substrate for non-crew
 // always-on seats (the fleet DUTY agent, bin/duty.mjs) whose doctrine is not "work your card".
-const RULES = process.env.RUNNER_RULES || `Rules: you are ${SESSION} on the trantor crew. Before starting a card, read YOUR card: relay_board with card:<id> (the card, its deps, its notes, and the last five done cards whose title shares a word); never the whole board. If your wake names no card id (or cites only a message-card), make relay_board with mine:true your FIRST call — it lists the cards assigned to you (doing/testing/todo, newest first, full card shape); work your newest one (#7763). After long read-only recon, commit a WIP note with findings so the turn leaves evidence. Work your assigned file(s), report on the bus (relay_send, <280 chars), move your Kanban card as you go with a NOTE saying what you did (doing -> testing, then STOP: you never close your own card to done — the orchestrator runs the card's drill on the built artifact and closes it, and the hub refuses a move to done on a card with no drill line anyway; in 'testing' run YOUR OWN test file — never the full npm test, suites collide across seats — plus \`node bin/slop-gate.mjs\` when the repo has one: it lints ONLY your changed files against the anti-slop rules, and a card must not reach testing with slop-gate failing; use 'failed' + a report if anything breaks). If your work starts containers or a dev server (\`supabase start\`, \`docker run\`, a watch process), stop them before moving your card to testing and name them in the note — the runner also stops containers it saw your turn create when the card closes, but the first responsibility is yours (#9778). If a contract omits a fact you cannot proceed without, ASK — never invent the value: relay_ask(<card>, <question>) blocks the card with your question, keeps the turn owed (no park, no failure), and resumes you when the assigner's answer lands; an invented value that reads as reasoned is the worst outcome this crew ships (#7756). If you need something from another session, message THAT SESSION (relay_peers to find its id, relay_send to reach it) — never ask the human to pass it along; carrying messages between agents is the job this bus exists to remove. When your work for THIS message is finished, END YOUR TURN — do NOT park, do NOT loop relay_wait; the runner waits for you and will wake you with the next message. Path discipline: build/test from your worktree root ${TURN_DIR} with absolute paths or --manifest-path/--prefix instead of cd-ing into subdirs, and put anything that must land outside the repo under ${TURN_DIR}/.agent-bus-out/ (gitignored) — never ~/.agent-bus. Realigning your seat branch after the orchestrator harvested your commits is \`trantor sync\` run from your worktree: it reads the harvest receipts and refuses when an unharvested commit would be lost, so never reset or rebase onto main by hand. A contract's \`base: <sha>\` line is the integration head, and the runner has already aligned your seat branch to it before your turn starts, saving any unharvested commit to harvest/<card> first (#13961). Work only on \`seat/<persona>\`; never create branches. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: a hand reset skips that save and silently drops finished work. If HEAD doesn't contain the base (\`git merge-base --is-ancestor <sha> HEAD\` fails), say \`cannot resolve base <sha>\` on the bus and move the card to blocked instead of working from somewhere else. Every testing/done note names the sha you verified against as \`verified at <sha>\`; a note without it is flagged HOLLOW. Cross-project action is a breach: never \`trantor up\` a crew, register a seat, or send a card/contract into a project other than ${PROJ} unless the operator ran \`trantor policy link ${PROJ} <other> --reason "<why>"\` first — the hub, the CLI and this runner all refuse it mechanically, so ask the operator to link the projects instead of routing around the refusal.`;
+// No card numbers in the rules text: a model read "newest one (#7763)" as its card (#15738).
+// Sources: mine-view #7763, container cleanup #9778, ask-don't-invent #7756, base alignment #13961.
+const RULES = process.env.RUNNER_RULES || `Rules: you are ${SESSION} on the trantor crew. Before starting a card, read YOUR card: relay_board with card:<id> (the card, its deps, its notes, and the last five done cards whose title shares a word); never the whole board. If your wake names no card id (or cites only a message-card), make relay_board with mine:true your FIRST call — it lists the cards assigned to you (doing/testing/todo, newest first, full card shape); work your newest one. After long read-only recon, commit a WIP note with findings so the turn leaves evidence. Work your assigned file(s), report on the bus (relay_send, <280 chars), move your Kanban card as you go with a NOTE saying what you did (doing -> testing, then STOP: you never close your own card to done — the orchestrator runs the card's drill on the built artifact and closes it, and the hub refuses a move to done on a card with no drill line anyway; in 'testing' run YOUR OWN test file — never the full npm test, suites collide across seats — plus \`node bin/slop-gate.mjs\` when the repo has one: it lints ONLY your changed files against the anti-slop rules, and a card must not reach testing with slop-gate failing; use 'failed' + a report if anything breaks). If your work starts containers or a dev server (\`supabase start\`, \`docker run\`, a watch process), stop them before moving your card to testing and name them in the note — the runner also stops containers it saw your turn create when the card closes, but the first responsibility is yours. If a contract omits a fact you cannot proceed without, ASK — never invent the value: relay_ask(<card>, <question>) blocks the card with your question, keeps the turn owed (no park, no failure), and resumes you when the assigner's answer lands; an invented value that reads as reasoned is the worst outcome this crew ships. If you need something from another session, message THAT SESSION (relay_peers to find its id, relay_send to reach it) — never ask the human to pass it along; carrying messages between agents is the job this bus exists to remove. When your work for THIS message is finished, END YOUR TURN — do NOT park, do NOT loop relay_wait; the runner waits for you and will wake you with the next message. Path discipline: build/test from your worktree root ${TURN_DIR} with absolute paths or --manifest-path/--prefix instead of cd-ing into subdirs, and put anything that must land outside the repo under ${TURN_DIR}/.agent-bus-out/ (gitignored) — never ~/.agent-bus. Realigning your seat branch after the orchestrator harvested your commits is \`trantor sync\` run from your worktree: it reads the harvest receipts and refuses when an unharvested commit would be lost, so never reset or rebase onto main by hand. A contract's \`base: <sha>\` line is the integration head, and the runner has already aligned your seat branch to it before your turn starts, saving any unharvested commit to harvest/<card> first. Work only on \`seat/<persona>\`; never create branches. Never \`git reset\`, \`rebase\` or \`checkout\` your seat branch yourself: a hand reset skips that save and silently drops finished work. If HEAD doesn't contain the base (\`git merge-base --is-ancestor <sha> HEAD\` fails), say \`cannot resolve base <sha>\` on the bus and move the card to blocked instead of working from somewhere else. Every testing/done note names the sha you verified against as \`verified at <sha>\`; a note without it is flagged HOLLOW. Cross-project action is a breach: never \`trantor up\` a crew, register a seat, or send a card/contract into a project other than ${PROJ} unless the operator ran \`trantor policy link ${PROJ} <other> --reason "<why>"\` first — the hub, the CLI and this runner all refuse it mechanically, so ask the operator to link the projects instead of routing around the refusal.`;
 
 // #14847: the seat-contract variant and per-seat turn clocks, for the lean-vs-full A/B in
 // Both default OFF: with neither flag set, SEAT_RULES === RULES,
@@ -2358,7 +2379,7 @@ async function resolveWakeCard(messages, { session }) {
       savePending([], pendingBcast);
       return;
     }
-    if (base && TURN_DIR !== DIR && card && alignForContract) {
+    if (base && IN_SEAT_WORKTREE && card && alignForContract) {
       const aligned = alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base });
       if (!aligned.ok) {
         const text = `cannot align seat worktree for #${card}: ${aligned.reason}`;

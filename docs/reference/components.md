@@ -23,3 +23,17 @@ Phone prompts travel through the hub's claim queue to the desktop relay. The rel
 Requests share an Ed25519 identity protocol across Node, Rust and Swift. Node generates raw public/private key material and can load the private half from macOS Keychain; the hub verifies the signature, checks nonce replay and applies project/role scopes. The desktop frontend delegates signing to Rust, including event streams because browser EventSource cannot carry the required headers. Sources: [lib/identity.mjs:47](../../lib/identity.mjs#L47), [lib/identity.mjs:70](../../lib/identity.mjs#L70), [hub/auth.mjs:261](../../hub/auth.mjs#L261), [hub/auth.mjs:312](../../hub/auth.mjs#L312), [desktop/src/shared/api/client.ts:474](../../desktop/src/shared/api/client.ts#L474), [Signer.swift:68](../../ios/Packages/HubClient/Sources/HubClient/Signer.swift#L68).
 
 The Linux installer configures a service account, runtime checkout and persistent data directory. It defaults to JSON storage and can connect to an existing PostgreSQL database. Source: [Linux installer](../../deploy/install-linux-hub.sh).
+
+## Relay tool typed outputs
+
+The busiest relay tools return a typed `structuredContent` alongside their readable text; each advertises an `outputSchema` in `tools/list`. Clients that ignore structured output see the text unchanged, byte for byte. A code-mode harness reads the fields below instead of parsing prose. Field names are stable and camelCase.
+
+| Tool | `structuredContent` fields |
+| --- | --- |
+| `relay_inbox` | `messages` (array of `{ id, from, to, text, ts, kind?, wake?, re? }`, newest first), `shown`, `hidden`, `before` (older-page cursor, `0` when none), `cursor` |
+| `relay_board` | `project`, `mode` (`"board"` \| `"card"` \| `"mine"`), `cards` (array of `{ id, title, status, assignee?, difficulty?, model?, noteCount?, drill? }`); `"card"` mode also `card` (`{ id, title, status, assignee?, difficulty?, model?, drill?, dependsOn[], checklist[{text,done}], notes[{by,text}], relatedDone[{id,title,noteCount}] }`); `"mine"` mode also `ignored`, `truncated` |
+| `relay_peers` | `peers` (array of `{ session, online, status, health, project }`) |
+| `relay_task_move` | `id`, `status`, `moved`, `note?` |
+| `relay_send` | `id`, `to`, `delivery` |
+
+The shapes are registered with `registerTool` in [mcp.mjs](../../mcp.mjs), where `outputSchema` is a Zod raw shape validated by the SDK against the returned `structuredContent`.
