@@ -24,16 +24,16 @@ function fixture(user = {}, project = {}, local = {}, env = {}) {
 }
 const perModel = value => ({ modelSettings: { [model]: { autoCompactWindow: value } } });
 
-test("#15759 transcript arms at 360k, before CC's ~367k compaction", () => {
+test("#15759 transcript arms at 327k, runway before CC's ~367k compaction", () => {
   const options = fixture(perModel(400000));
   const transcript = join(options.cwd, "transcript.jsonl");
   const usage = tokens => {
     writeFileSync(transcript, JSON.stringify({ type: "assistant", message: { model, usage: { input_tokens: tokens } } }));
     return contextUsage(transcript, conf, options);
   };
-  assert.equal(usage(359999).frac < warnFrac(conf), true);
-  assert.equal(usage(360000).frac >= warnFrac(conf), true);
-  assert.equal(usage(360000).window * warnFrac(conf) < 367000, true);
+  assert.equal(usage(326000).frac < warnFrac(conf), true);
+  assert.equal(usage(327000).frac >= warnFrac(conf), true);
+  assert.equal(usage(327000).window * warnFrac(conf) <= 367000 - 40000, true);
 });
 
 test("doctor reports the configured/compaction mismatch from model settings", () => {

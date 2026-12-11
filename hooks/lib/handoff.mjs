@@ -99,7 +99,8 @@ export function contextUsage(transcriptPath, conf = readConfig(), options = {}) 
   const { rows, model } = found;
   const tokens = guardContextTokens(rows);
   if (tokens == null) return null;
-  const window = resolveWindow(model, conf, options);
+  // Measured against handoffWindow so warnFrac of it lands before CC compacts (#15759).
+  const window = claudeContextWindow(model, conf, options).handoffWindow;
   return { tokens, window, frac: window ? tokens / window : null, model };
 }
 
