@@ -1,20 +1,15 @@
 #!/usr/bin/env node
-// Which provider key does a crew seat actually spend on?
-//
-// bin/crew-runner.mjs wraps every turn in `source <file>` lines so the seat's CLI finds its API
-// keys. The ORDER decides which key wins, and it has been wrong twice. On 2026-08-25 the crew layer
-// (~/.agent-bus/.env) was being sourced FIRST, so ~/.token-scrooge/.env overrode it and every seat
-// authenticated with Scrooge's key — one key paying for two very different workloads, and a $14
-// DeepSeek day that no bill could attribute (Scrooge was 0.15% of the tokens on that key).
-//
-// The comment above the code claimed the opposite of what the code did, so this drill runs a REAL
-// bash and reads the value that actually survives. A comment is not evidence.
+// Crew env files are sourced in priority order so seats spend the intended provider key.
+// Run a real shell: a reversed list once let the Scrooge fallback override the crew key.
 import { execSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withEnvFiles } from "../../lib/project.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { runInNewContext } from "node:vm";
+import { parseEnvFile } from "../../lib/provider-keys.mjs";
+import { runnerPersona } from "../../lib/persona.mjs";
 
 let pass = 0, fail = 0;
 const ok = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${e ? " — " + e : ""}`); } };
@@ -53,6 +48,55 @@ ok("the highest-priority file is sourced LAST in the built command",
   built.indexOf(scrooge) < built.indexOf(crew), built);
 ok("the command itself stays at the end", built.trim().endsWith("CMD"));
 ok("withEnvFiles does not mutate the caller's array", both[0] === crew && both[1] === scrooge);
+
+// Execute the runner's startup and spawn-list code, with an isolated home and no live services.
+// Keep OC_DB's real expression so moving the env load below it cannot silently pass this drill.
+const runner = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
+const startup = runner.slice(runner.indexOf("const RUNNER_ARGV ="), runner.indexOf("const DIR ="));
+const database = runner.match(/^const OC_DB = .*;$/m)[0];
+const envList = runner.match(/^  const envs = .*;$/m)[0];
+ok("seat env is loaded before project/worktree paths and OC_DB are computed",
+  startup.includes("Object.assign(process.env, parseEnvFile(SEAT_ENV_FILE))") &&
+  runner.indexOf("const DIR =") < runner.indexOf(database));
+const bus = join(dir, ".agent-bus");
+mkdirSync(join(bus, "seat-env"), { recursive: true });
+const globalEnv = join(bus, ".env");
+writeFileSync(globalEnv, "PATH=/crew/bin\nXDG_DATA_HOME=/crew/data\nCREW_ONLY=yes\n");
+writeFileSync(join(bus, "seat-env", "glm-9.env"),
+  '# trial seat\nexport PATH="/trial/bin:/usr/bin:/bin"\nXDG_DATA_HOME="/trial/data"\n');
+const probe = async (persona) => {
+  const env = { PATH: "/inherited/bin", XDG_DATA_HOME: "/inherited/data", CREW_PERSONA: persona };
+  return runInNewContext(`(async () => {
+    ${startup}
+    ${database}
+    ${envList}
+    return { env: process.env, db: OC_DB, files: envs };
+  })()`, {
+    process: { argv: ["node", "crew-runner.mjs", "glm"], env },
+    join, homedir: () => dir, parseEnvFile, runnerPersona, existsSync,
+    installedVersion: () => "test", awaitSwapRelease: async () => {}, cli: { env: scrooge },
+  });
+};
+const trial = await probe("glm-9");
+ok("startup loads the persona's PATH over inherited env", trial.env.PATH === "/trial/bin:/usr/bin:/bin");
+ok("startup loads XDG_DATA_HOME", trial.env.XDG_DATA_HOME === "/trial/data");
+ok("OC_DB uses the seat's data home", trial.db === "/trial/data/opencode/opencode.db");
+ok("spawned PATH wins over the crew layer", runFor("PATH", trial.files) === trial.env.PATH);
+ok("spawned XDG_DATA_HOME agrees with OC_DB", runFor("XDG_DATA_HOME", trial.files) === "/trial/data");
+ok("seat env keeps crew-only fallback values", runFor("CREW_ONLY", trial.files) === "yes");
+const other = await probe("glm-10");
+ok("another persona keeps its inherited startup env",
+  other.env.PATH === "/inherited/bin" && other.env.XDG_DATA_HOME === "/inherited/data");
+ok("another persona keeps its original OC_DB", other.db === "/inherited/data/opencode/opencode.db");
+ok("another persona's spawned command still uses the crew layer",
+  runFor("PATH", other.files) === "/crew/bin" && runFor("XDG_DATA_HOME", other.files) === "/crew/data");
+ok("missing seat file leaves the command byte-identical",
+  withEnvFiles("CMD", other.files) === withEnvFiles("CMD", [globalEnv, scrooge]));
+rmSync(globalEnv);
+rmSync(scrooge);
+const empty = await probe("glm-10");
+ok("no env files leaves the command byte-identical", withEnvFiles("CMD", empty.files) === "CMD");
+rmSync(dir, { recursive: true, force: true });
 
 console.log(`\n${fail === 0 ? "✅" : "❌"} crew env: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
