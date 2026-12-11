@@ -1,6 +1,6 @@
 //! Agent CLI compatibility (#14030): one Rust-owned row per agent CLI — minimum, verified up to,
-//! and per feature the verified range plus one line of why. Claude Code first; more CLIs join as
-//! rows. Below the minimum is one banner; newer than verified is a quiet line; fine is nothing.
+//! and per feature the verified range plus one line of why.
+//! Below the minimum is one banner; newer than verified is a quiet line; fine is nothing.
 
 use serde::Serialize;
 use std::future::Future;
@@ -30,23 +30,46 @@ pub(crate) struct AgentCliSpec {
     pub(crate) features: &'static [FeatureSpec],
 }
 
-/// The table. Versions are Rust-owned data: 2.1.215 is the last hand audit, 2.1.331 the newest
-/// release the Mode menu was verified on (#14022 reads the mode line under the input box).
-/// Bump rule (#14030): raising minimum or verified_up_to is part of a release — the release drill
-/// records the agent CLI versions it was drilled against — never a drive-by mid-build.
-pub(crate) const AGENT_CLIS: &[AgentCliSpec] = &[AgentCliSpec {
-    cli: "claude",
-    label: "Claude Code",
-    minimum: "2.1.215",
-    verified_up_to: "2.1.331",
-    update_command: Some("claude update"),
-    features: &[FeatureSpec {
-        name: "Mode menu",
-        verified_from: "2.1.326",
-        verified_to: "2.1.331",
-        why: "reads the mode line Claude Code prints under its input box",
-    }],
-}];
+// #15787: Codex/Kimi bounds are observed working versions, not an audit; opencode's floor was measured in #15737.
+pub(crate) const AGENT_CLIS: &[AgentCliSpec] = &[
+    AgentCliSpec {
+        cli: "claude",
+        label: "Claude Code",
+        minimum: "2.1.215",
+        verified_up_to: "2.1.341",
+        update_command: Some("claude update"),
+        features: &[FeatureSpec {
+            name: "Mode menu",
+            verified_from: "2.1.326",
+            verified_to: "2.1.331",
+            why: "reads the mode line Claude Code prints under its input box",
+        }],
+    },
+    AgentCliSpec {
+        cli: "codex",
+        label: "Codex",
+        minimum: "0.157.0",
+        verified_up_to: "0.157.0",
+        update_command: Some("codex update"),
+        features: &[],
+    },
+    AgentCliSpec {
+        cli: "opencode",
+        label: "opencode",
+        minimum: "1.16.2",
+        verified_up_to: "1.16.2",
+        update_command: Some("opencode upgrade"),
+        features: &[],
+    },
+    AgentCliSpec {
+        cli: "kimi",
+        label: "Kimi",
+        minimum: "2.7.2",
+        verified_up_to: "2.10.0",
+        update_command: Some("kimi upgrade --yes"),
+        features: &[],
+    },
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
@@ -67,10 +90,12 @@ impl State {
     }
 }
 
-/// `claude --version` prints "2.1.331 (Claude Code)": take the first word, tolerate a leading v.
+/// Accept bare versions, Claude's suffix and Codex's `codex-cli` prefix; tolerate a leading v.
 /// A string without three numeric parts does not parse, so it can never pass as a version.
 pub(crate) fn release_version_parts(version: &str) -> Option<Vec<u64>> {
-    let core = version.trim().split_whitespace().next()?;
+    let mut words = version.split_whitespace();
+    let first = words.next()?;
+    let core = if first == "codex-cli" { words.next()? } else { first };
     let core = core.trim_start_matches('v');
     let parts: Option<Vec<u64>> = core.split('.').map(|part| part.parse::<u64>().ok()).collect();
     parts.filter(|parts| parts.len() >= 3)

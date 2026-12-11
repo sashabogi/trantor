@@ -120,11 +120,12 @@ function AgentCliRow({ r }: { r: AgentCliCompatibility }) {
   const update = useAgentCliUpdate(r.cli);
   return (
     <div key={r.cli} data-agent-cli={r.cli}
-      className="flex items-center gap-2.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-3">
+      className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-3">
       <span className="text-v2-base font-medium">{r.label}</span>
       <span className="v2-mono text-v2-body text-[var(--v2-muted)]">{r.installed ?? "not found"}</span>
       <span className="ml-auto text-v2-small text-[var(--v2-muted)]">{stateWords(r)}</span>
-      {r.state === "below_minimum" && r.updateCommand && (
+      <span className="text-v2-small text-[var(--v2-muted)]">Minimum {r.minimum} · Tested {r.minimum}–{r.verifiedUpTo}</span>
+      {r.updateCommand && (
         <Button onClick={update.run} disabledReason={update.busy ? "the updater is running" : null} aria-busy={update.busy || undefined}
           title={`Runs ${r.updateCommand}`}>
           {update.busy ? "Updating" : `Update ${r.label}`}

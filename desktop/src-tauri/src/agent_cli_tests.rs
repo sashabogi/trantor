@@ -49,7 +49,7 @@ fn each_state_classifies_against_the_rust_owned_table() {
     let newer = compatibility(SPEC, Some("2.1.400"));
     assert_eq!(newer.state, "newer_than_verified");
     let reason = newer.reason.expect("newer than verified carries the quiet line");
-    assert!(reason.contains("newer than the newest release Trantor has verified (2.1.331)"), "{reason}");
+    assert!(reason.contains("newer than the newest release Trantor has verified (2.1.341)"), "{reason}");
     assert!(reason.contains("Mode menu was verified on 2.1.326..2.1.331"), "{reason}");
 
     assert_eq!(compatibility(SPEC, None).state, "not_installed");
@@ -210,4 +210,34 @@ fn the_before_update_session_filter_classifies_with_fake_sessions() {
     assert_eq!(all_may.len(), candidates.len());
     assert!(all_may.iter().all(|r| r.stale == "may_be_old"));
     assert!(stale_sessions(&[], Some(3_000)).is_empty());
+}
+
+#[test]
+fn observed_cli_versions_are_recognized_and_have_confirmed_updaters() {
+    let cases = [
+        ("claude", "2.1.341 (Claude Code)", "2.1.341", "claude update"),
+        ("codex", "codex-cli 0.157.0", "0.157.0", "codex update"),
+        ("opencode", "1.16.2", "1.16.2", "opencode upgrade"),
+        ("kimi", "2.7.2", "2.7.2", "kimi upgrade --yes"),
+        ("kimi", "2.10.0", "2.10.0", "kimi upgrade --yes"),
+    ];
+    assert_eq!(AGENT_CLIS.len(), 4);
+    for (cli, raw, installed, command) in cases {
+        let spec = AGENT_CLIS.iter().find(|s| s.cli == cli).expect("CLI row");
+        let report = compatibility(spec, Some(raw));
+        assert_eq!(report.state, "ok", "{cli}");
+        assert_eq!(report.installed.as_deref(), Some(installed));
+        assert_eq!(update_argv(spec).unwrap(), command.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(compatibility(spec, None).state, "not_installed");
+        assert_eq!(compatibility(spec, Some("0.0.0")).state, "below_minimum");
+        assert_eq!(compatibility(spec, Some("99.0.0")).state, "newer_than_verified");
+    }
+}
+
+#[test]
+fn codex_prefix_requires_a_real_version() {
+    for raw in ["codex-cli", "codex-cli nope", "codex-cli 0.157", "error 0.157.0"] {
+        assert!(release_version_parts(raw).is_none(), "{raw}");
+    }
+    assert_eq!(release_version_parts("  codex-cli v0.157.0  "), Some(vec![0, 157, 0]));
 }
