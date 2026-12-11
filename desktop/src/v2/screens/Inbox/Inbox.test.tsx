@@ -8,7 +8,7 @@ import { HubClient, type Card, type HubEvent, type Message, type Peer } from "..
 import { hasSeen } from "../../../shared/seen";
 import { takeMessagesFocus } from "../../shell/messagesFocus";
 import { InboxScreen } from "./index";
-import { makeInboxItems, rankInboxItems, splitStaleItems } from "./model";
+import { asksSomething, makeInboxItems, questionWaits, rankInboxItems, splitStaleItems } from "./model";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,6 +50,21 @@ describe("Inbox model", () => {
     expect(groups.stale.map(item => item.key)).toEqual(["message-10", "message-12"]);
     expect(groups.stale[0]?.stale).toEqual({ stale: true, reason: "codex-8 asked again since" });
     expect(groups.stale[1]?.stale).toEqual({ stale: true, reason: "#20 is done" });
+  });
+
+  // #15751: the guardian's dry-run notice reached Needs you as a Question with Go ahead / No / Hold off.
+  it("files a message as a Question only when it asks something; a no-action alert never waits on you", () => {
+    const dryRun: Message = { ...message(30, "claude:trantor-duty"), project: "ibkr", kind: "alert",
+      text: "DRY RUN: nothing was stopped. No action needed; the guardian is observing. resource guardian: observed 6465 ibkr-app" };
+    const statusNote: Message = { ...message(31, "codex-8"), kind: "status", text: "Rebased onto main, tests green." };
+    const askingAlert: Message = { ...message(32, "codex-8"), kind: "alert", text: "ibkr-app holds 9 GiB. Stop it?" };
+    const plain: Message = { ...message(33, "glm-5"), text: "Ship the fix behind the flag or wait for review" };
+    const noReply: Message = { ...message(34, "glm-5"), text: "FYI the hub restarted; no reply needed." };
+    expect([dryRun, statusNote, askingAlert, plain, noReply].map(asksSomething)).toEqual([false, false, true, true, false]);
+    const items = makeInboxItems({ messages: [dryRun, statusNote, askingAlert, plain, noReply], proposals: [], holds: [], peers: [], cards: [] });
+    expect(items.map(item => item.key)).toEqual(["message-32", "message-33"]);
+    expect(questionWaits(dryRun, [dryRun], [])).toBe(false);
+    expect(questionWaits(askingAlert, [askingAlert], [])).toBe(true);
   });
 });
 
@@ -100,6 +115,22 @@ describe("InboxScreen", () => {
     expect(delivered).toHaveBeenCalledWith(7001);
     expect(hasSeen(7001)).toBe(true);
     expect(host.querySelector('[data-inbox-key="message-7001"]')).toBeNull();
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("shows no quick answers for a guardian dry-run alert that says no action is needed (#15751)", async () => {
+    const client = new HubClient("http://test");
+    const alert: Message = { ...message(7101, "claude:trantor-duty", [], Date.now()), project: "ibkr", kind: "alert",
+      text: "DRY RUN: nothing was stopped. No action needed; the guardian is observing." };
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [alert], cursor: 7101 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    expect([...host.querySelectorAll("button")].some(button => button.textContent === "Go ahead")).toBe(false);
+    expect(host.querySelector('[data-inbox-key="message-7101"]')).toBeNull();
     expect(host.textContent).toContain("Nothing waiting on you.");
   });
   const keyOn = (el: Element | null, k: string) => act(async () => { (el ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });

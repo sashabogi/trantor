@@ -1,7 +1,7 @@
 # Resource guardian
 
 The guardian samples agent-owned processes every five seconds. It ships in **dry-run** mode:
-incidents produce observation messages, with no signals. `trantor duty up`
+incidents are recorded in the guardian's review log, with no signals and no bus messages. `trantor duty up`
 installs the watcher alongside the duty services; `trantor doctor` shows its last sample,
 mode, pending stops and sampling or delivery failures.
 
@@ -112,11 +112,18 @@ grace period. Every signal rechecks the PID's start identity against its recorde
 It never uses process-group signals or command-pattern kills. A child escaping its parent
 retains its recorded owner and remains eligible on later samples.
 
-Episode messages name the processes, owner, rules, configured thresholds and memory.
-Every dry-run message starts: **DRY RUN: nothing was stopped. No action needed; the guardian
-is observing.** It describes observed processes and targeted RSS without requesting a reply.
-Enforcing messages say which processes stopped and explain how to keep future processes:
-add their executable basename to `resourceGuardian.keep` in config.json and restart the guardian. Enforced stops report RSS recorded when targeting departed processes as an estimate;
+In dry run an episode is an observation that needs no action, so it never becomes a bus
+message, an Inbox entry or a session wake (#15751). It is appended to
+`resource-guardian-observations.jsonl` in the bus directory (the dry-run review log; rotated
+to `.1` past 4 MiB) and to the service log. Each entry starts: **DRY RUN: nothing was
+stopped. No action needed; the guardian is observing.** `trantor doctor` and
+`node bin/resource-guardian.mjs status` summarize the last day of observations: count,
+latest app, memory, owner and age.
+
+Enforcing messages go to the owning session (with a wake) and the operator. They lead with
+the app name, the memory and the one thing the reader can do; PIDs come last. A stop says to
+add the executable basename to `resourceGuardian.keep` in config.json and restart the guardian
+to keep it in future; a protected report says to quit the app yourself. Enforced stops report RSS recorded when targeting departed processes as an estimate;
 this is not a claim about physical memory freed or swap reclamation. Repeated samples of
 the same unresolved episode do not send more messages. Recovery rearms detection.
 A durable outbox retries unavailable hub deliveries with stable operation IDs.
@@ -124,7 +131,8 @@ A durable outbox retries unavailable hub deliveries with stable operation IDs.
 ## State and manual inspection
 
 The bus directory contains `resource-guardian-state.json` (ownership, episodes, pending
-stops and outbox) and `resource-guardian-status.json` (last sample). Mac logs go to
+stops and outbox), `resource-guardian-status.json` (last sample) and
+`resource-guardian-observations.jsonl` (dry-run review log). Mac logs go to
 `resource-guardian.log`; Linux logs go to the service journal. State files have mode 0600.
 
 `node bin/resource-guardian.mjs status` reads local status. `once` performs a sample using

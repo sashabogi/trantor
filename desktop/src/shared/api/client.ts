@@ -95,6 +95,8 @@ export type VerifyGate = {
 export type Message = {
   id: number; ts: number; from: string; to: string;
   project?: string; text: string; refs?: number[];
+  /** The sender's message kind (ask, alert, status, delivery…); absent on plain sends. */
+  kind?: string;
 };
 
 export type Peer = {
