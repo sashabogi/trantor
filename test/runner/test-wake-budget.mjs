@@ -8,7 +8,7 @@ import { burnCeiling } from "../../lib/burn-guard.mjs";
 
 const source = readFileSync(new URL("../../bin/crew-runner.mjs", import.meta.url), "utf8");
 const composition = source.slice(source.indexOf("function composedTurn("), source.indexOf('\nconst RECEIPT_MARKER'));
-function prompt(env = {}, override = {}, extra = {}) {
+function prompt(env = {}, override = {}, extra = {}, counted = 1234) {
   const clocks = turnClocks(override, env);
   const step = Math.ceil(clocks.turnMaxMs / 2);
   return runInNewContext(`${composition}\ncomposedTurn(input)`, {
@@ -16,7 +16,7 @@ function prompt(env = {}, override = {}, extra = {}) {
     TURN_MAX_MS: clocks.turnMaxMs, TURN_CEILING_MS: clocks.ceilingMs,
     TURN_EXTEND_MS: step,
     TURN_EXTENSIONS_MAX: step > 0 ? Math.max(0, Math.floor((clocks.ceilingMs - clocks.turnMaxMs) / step)) : 0,
-    CARD_TOKEN_BUDGET: burnCeiling(env), cardTokens: 1234,
+    CARD_TOKEN_BUDGET: burnCeiling(env), cardTokens: counted,
     input: { wakeText: "Build the assigned card", ...extra },
   });
 }
@@ -62,4 +62,22 @@ test("budget survives payload trimming and empty custom rules", () => {
   assert.match(text, /1,000,000 tokens/);
   assert.match(text, /Build the assigned card/);
   assert.ok(text.length <= 40000);
+});
+
+test("resumed turns show current burn counters, including exhaustion and commit reset", () => {
+  const env = { TRANTOR_CARD_TOKEN_BUDGET: "5000" };
+  assert.match(prompt(env, {}, {}, 6000), /6,000 counted, 0 remaining/);
+  assert.match(prompt(env, {}, {}, 0), /0 counted, 5,000 remaining/);
+});
+
+test("state and follow-up prompts carry budgets without losing their instructions", () => {
+  for (const base of ["commit what is done", "STATE: choose the next action", "handoff this card"]) {
+    const text = prompt({}, {}, { base, wakeText: "" });
+    assert.ok(text.includes(base));
+    assert.match(text, /turn box: 20m/);
+    assert.match(text, /per-card token budget: 1,000,000/);
+  }
+  assert.match(source, /runTurn\(composedTurn\(\{ base: TIME_BOX_PROMPT \}\)/);
+  assert.match(source, /runTurn\(composedTurn\(\{ base: capHandoffPrompt\(sessionCard\) \}\)/);
+  assert.match(source, /runTurn\(composedTurn\(\{ base: prompt \}\), true, trigger, \{ state: true/);
 });
