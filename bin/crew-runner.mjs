@@ -1017,6 +1017,7 @@ function spawnSeat(shell, options) {
 }
 
 async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
+  runTurn.quotaRows = null;
   TURN++; banner(trigger);
   lastEnvelope = "";
   lastPermissionReject = null;
@@ -1545,7 +1546,10 @@ exit $turn_exit`;
   }
   // The follow-up rides the SAME session, exactly once. A state step gets none: TIME_BOX_PROMPT
   // would break the byte-identical prefix, and §4.4 says a cut turn never partially applied a patch.
-  if (cut && !inFollowUp && !opts.state) {
+  // A spent plan cannot answer a handoff prompt either; keep its balance for the hold below.
+  if (stallCut) runTurn.quotaRows = await balanceRows();
+  const quotaStall = stallCut && reasonWithBalances("stalled", runTurn.quotaRows) === "exhausted";
+  if (cut && !quotaStall && !inFollowUp && !opts.state) {
     inFollowUp = true;
     try { return await runTurn(composedTurn({ base: TIME_BOX_PROMPT }), false, "time-box follow-up"); }
     finally { inFollowUp = false; }
@@ -2553,20 +2557,21 @@ async function resolveWakeCard(messages, { session }) {
     }
     if (ec) {
       deliveryFails++;
-      // #7752: a SILENT cut is a stall, whatever the captured text contains — the qwen
-      // specimen's err file carried a "rate-limit" line and the seat was parked exhausted on a
-      // turn the box itself had killed. The wake stays owed (#7759's shape): the queue is kept,
-      // the ladder retries, and the second silent chain parks as "stalled".
+      // A watchdog cut starts as stalled: output alone cannot prove quota exhaustion.
+      // A spent balance can; otherwise keep the existing stall retry policy.
       let reason = lastTurnStalled ? "stalled" : classify(ec);
       let quotaReset = 0;
-      if (reason === "empty-output") {
-        // #6131: a silent turn on a seat whose plan reads spent is exhaustion wearing a crash's
-        // clothes. Only that one reason is ever re-read, and only from the seat's balance rows.
-        const rows = await balanceRows();
+      let balanceQuota = false;
+      if (reason === "empty-output" || reason === "stalled") {
+        // The watchdog signal says why the process ended, not why the provider went silent.
+        const rows = runTurn.quotaRows || await balanceRows();
         reason = reasonWithBalances(reason, rows);
         // The rows that just proved the plan is spent also carry when it lifts — a park that names
         // the reset is a wait, a park that cannot is a seat the operator has to remember by hand.
-        if (reason === "exhausted") quotaReset = quotaResetAt(rows);
+        if (reason === "exhausted") {
+          quotaReset = quotaResetAt(rows);
+          balanceQuota = true;
+        }
       } else if (reason === "exhausted" && quotaWindow(lastErrText) && !parseResetAt(lastErrText)) {
         // #15489: a weekly wall names no reset time; the balances row's spent window carries it, so
         // the park waits for that window to end instead of holding until `trantor up`.
@@ -2577,21 +2582,21 @@ async function resolveWakeCard(messages, { session }) {
         const note = `turn failed with an unrecognized error (exit ${ec}); redacted stderr tail:\n${lastFailureTail.slice(-1600)}`;
         await api("/task/update", { id: sessionCard, note, by: SESSION }).catch(() => {});
       }
-      await reportFailure(ec, "message", pendingWake.length, reason);
+      if (!balanceQuota) await reportFailure(ec, "message", pendingWake.length, reason);
       // #6289: TWO consecutive failed turns on one contract PARK the seat — "stalled" for a
       // silent chain (#7752), time-box when the chain died to cuts, api-error otherwise —
       // holding the queue until `trantor up`.
-      const parkReason = lastTurnStalled ? "stalled" : (PARKING_REASONS.has(reason) ? reason : (lastTurnCut ? "time-box" : "api-error"));
+      const parkReason = PARKING_REASONS.has(reason) ? reason : (lastTurnStalled ? "stalled" : (lastTurnCut ? "time-box" : "api-error"));
       // #7914: the park owes its evidence — which turns the box killed, their exits, the box that
       // ended them — whatever rung fired it. The THRESHOLD is #6289's and stays #6289's: a chain
       // retries once and the second failed chain parks, never the first (its drill B pins that).
       // #13474: a silent stall also says why, in the park notice and the retry notice alike.
       const stallWhy = reason === "stalled" ? ` · probable cause: ${stallCause({ text: lastErrText })}` : "";
-      const evidence = runTurn.memoryFailure?.evidence || (cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "")
+      const evidence = (balanceQuota ? "probable cause: quota — seat provider balance is exhausted" : "") || runTurn.memoryFailure?.evidence || (cutChain.length >= CUT_CHAIN_PARK_MIN ? cutChainEvidence(cutChain) : "")
         || (reason === "exhausted" ? quotaEvidence(lastErrText) : "");
       if (PARKING_REASONS.has(reason) || deliveryFails >= 2) {
         const renewed = sameParkEpisode(parkReason);   // #13949: a window-lift retry re-parking
-        retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence });
+        retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence, announce: !balanceQuota });
         // RUNNER_PARK_MAX_MS is set only by `trantor duty up` (launchd keepalive): past the ceiling,
         // exit so the supervisor restarts clean. Unsupervised seats stay parked; exiting would kill them.
         const parkMax = Number(process.env.RUNNER_PARK_MAX_MS || 0);
