@@ -95,6 +95,29 @@ bus. Its replacement seat is **GLM via `glm:zai-coding-plan`**. (Gemini still se
 Scrooge cheap-model via `GEMINI_API_KEY` — that's a separate, working path, not a crew seat.)
 Only a holder of a paid Gemini enterprise key should ever `trantor up gemini`.
 
+### Cheap seats and backups: GLM, Kimi, DeepSeek
+
+Run `trantor balances` before you start seats, and spend in this order: flat subscriptions
+first, metered API last.
+
+- **GLM (`glm:zai-coding-plan`)**: a flat Z.ai coding plan and the cheapest strong coder on the
+  roster. Make it a first choice for easy and medium cards and for a lot of hard ones. It reads
+  contracts literally, so name the card, the files, the test command and the exact finish line,
+  and tell it to keep every file it reads or writes inside its worktree (scratch goes under
+  `<worktree>/.agent-bus-out`).
+- **Kimi (`kimi`)**: a weekly coding-plan window, used as a backup when GLM or Codex is short.
+  When `trantor balances` shows Kimi at 0% left, don't start it: an exhausted Kimi stalls quietly
+  instead of failing. Wait for the reset that `trantor balances` names.
+- **DeepSeek (`deepseek:deepseek`)**: metered API, billed per token. Use it for heavy work when the
+  subscription seats are short, or when the operator asks for it. Note the balance on the card
+  when you contract it and again when it finishes, and report the difference.
+- **Where to run them**: when `trantor capacity` shows the local machine under memory pressure,
+  start seats on another machine with `--machine <name>`. Before a remote seat's first contract,
+  check its worktree has `node_modules`. If it doesn't, run `pnpm install --frozen-lockfile` in
+  that worktree (`npx -y pnpm@9 ...` when pnpm isn't installed there).
+- Never type a model id from memory: `trantor models <provider>` lists the live ones and the
+  router's pick per difficulty.
+
 (If `trantor` isn't on PATH, the same launcher is `node <plugin-root>/bin/crew.mjs up …`.)
 The launcher auto-wires configs, spawns serialized runner windows, then **VERIFIES each agent
 on the bus with one retry**. READ ITS OUTPUT: it ends "crew verified" or "✗✗ CREW INCOMPLETE"
