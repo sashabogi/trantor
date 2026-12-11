@@ -208,7 +208,6 @@ console.log("\n#15858: generic project docs are never forced; current-state stay
     writeFileSync(join(proj, "docs/TDD.md"), "# TDD\n".repeat(3000));
     writeFileSync(join(proj, "docs/PRD.md"), "# PRD\n");
     writeFileSync(join(proj, "README.md"), "# README\n");
-    writeFileSync(join(proj, "src-edited.mjs"), "export const x = 1;\n");
 
     const summary = "# HANDOFF\n\n## TASK\nFix stop hook.\n\n## STATE\nDone.\n";
     const { record, file } = writeHandoff({ projectDir: proj, sessionId: "rf-15858", trigger: "manual-skill", summary, force: true });
@@ -218,10 +217,6 @@ console.log("\n#15858: generic project docs are never forced; current-state stay
     ok("#15858: project_current_state.md is still required",
       want.some(p => p.endsWith("project_current_state.md")), JSON.stringify(want));
     rmSync(file, { force: true });
-
-    const withEdited = readFirstPaths(record.summary, { projectDir: proj, edited: ["src-edited.mjs", "missing.mjs"] });
-    ok("#15858: session-edited files are included when they exist",
-      withEdited.includes("src-edited.mjs") && !withEdited.includes("missing.mjs"), JSON.stringify(withEdited));
 
     const many = Array.from({ length: 10 }, (_, i) => {
       const f = `note-${i}.md`;

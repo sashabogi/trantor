@@ -897,16 +897,9 @@ export function memoryIndexPath(projectDir) {
  *  can check it. Recognised: a `READ FIRST`/`READ-FIRST`/`Read first:` heading or line, and every
  *  path-looking token until the next blank line or heading — narrow on purpose: a path in passing
  *  is not a reading order. @returns {string[]} paths, deduped, capped */
-export function readFirstPaths(summary, { max = 6, projectDir = process.cwd(), edited = [] } = {}) {
+export function readFirstPaths(summary, { max = 6, projectDir = process.cwd() } = {}) {
   const text = String(summary || "");
   const out = [];
-  const add = (p) => {
-    if (!p || !/\.(?:md|mjs|js|ts|tsx|json|sql|rs|py|sh|txt)$/.test(p) || /[*?]/.test(p)) return false;
-    const full = p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(projectDir, p);
-    try { if (!statSync(full).isFile()) return false; } catch { return false; }
-    if (!out.includes(p)) out.push(p);
-    return out.length >= max;
-  };
   const lines = text.split(/\r?\n/);
   let collecting = false;
   for (const raw of lines) {
@@ -918,11 +911,12 @@ export function readFirstPaths(summary, { max = 6, projectDir = process.cwd(), e
     // Preserve bracketed routes and globs as whole tokens; never turn a suffix into a path.
     for (const m of line.matchAll(/`([^`]+)`|"([^"]+)"|'([^']+)'|[^\s`"'<>]+/g)) {
       const p = (m[1] || m[2] || m[3] || m[0]).replace(/^\(|[),;:]$/g, "");
-      if (add(p)) return out;
+      if (!/\.(?:md|mjs|js|ts|tsx|json|sql|rs|py|sh|txt)$/.test(p) || /[*?]/.test(p)) continue;
+      const full = p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(projectDir, p);
+      try { if (!statSync(full).isFile()) continue; } catch { continue; }
+      if (!out.includes(p)) out.push(p);
+      if (out.length >= max) return out;
     }
-  }
-  for (const p of Array.isArray(edited) ? edited : []) {
-    if (add(String(p || "").trim())) return out;
   }
   return out;
 }
