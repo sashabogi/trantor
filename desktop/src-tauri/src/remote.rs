@@ -291,6 +291,12 @@ fn hosted() -> Result<Vec<local_sessions::HerdrSeat>, String> {
         .collect())
 }
 
+/// A question asked from inside a Code Mode REPL script: Claude Code gives its inner tool calls a
+/// `repl_` tool_use_id.
+fn is_repl_question(block: &Value) -> bool {
+    block["tool_id"].as_str().is_some_and(|id| id.starts_with("repl_"))
+}
+
 #[derive(Default)]
 struct Mirror {
     session: String,
@@ -407,7 +413,16 @@ impl Mirror {
         let status = statuses.get(pane).map(String::as_str);
         self.working = status.map(|status| status == "working");
         let blocked = status == Some("blocked");
-        let sidecar = if blocked { Some(open()) } else { None };
+        // herdr reports a Code Mode pane "working" for the whole time a REPL script waits on an
+        // AskUserQuestion (measured on p2N, #15696 drill), so a repl_ question card is read
+        // whatever herdr says. Dialogs and unknown blocks still need the blocked bit.
+        let sidecar = match open() {
+            opened if blocked => Some(opened),
+            asks::OpenPrompt::Question(Some(block)) if is_repl_question(&block) => {
+                Some(asks::OpenPrompt::Question(Some(block)))
+            }
+            _ => None,
+        };
         if !matches!(sidecar, Some(asks::OpenPrompt::Unknown)) {
             self.unknown_since = None;
         }

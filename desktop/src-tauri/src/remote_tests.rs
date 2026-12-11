@@ -1023,7 +1023,8 @@ fn observe_reads_working_from_one_status_map() {
     let map: HashMap<String, String> =
         [("w2R:p2N".to_string(), "working".to_string()), ("w9:p1".to_string(), "idle".to_string())].into();
     let mut m = Mirror::default();
-    let unread = || -> asks::OpenPrompt { panic!("a pane that is not blocked reads no sidecar") };
+    // The sidecar is read every tick (#15696: a REPL ask never blocks the pane); Unknown means nothing here.
+    let unread = || asks::OpenPrompt::Unknown;
     let unseen = || -> String { panic!("a pane that is not blocked reads no screen") };
     m.observe("sid", Some(&map), "w2R:p2N", 1, unread, unseen);
     assert_eq!(m.working, Some(true));
@@ -1166,6 +1167,8 @@ async fn a_repl_ask_with_no_transcript_block_posts_its_question_card() {
     m.observe("sid", Some(&statuses("blocked")), "w1:p1", 5, open, unseen);
     assert!(m.dirty, "a new question card is a change");
     m.publish("trantor", &hub, &on).await.unwrap();
+    // The hook removes the sidecar on PostToolUse, the moment the answer lands.
+    std::fs::remove_file(dir.join("sid.json")).unwrap();
     m.observe("sid", Some(&statuses("working")), "w1:p1", 6, open, unseen);
     m.publish("trantor", &hub, &on).await.unwrap();
 
@@ -1185,9 +1188,50 @@ async fn a_repl_ask_with_no_transcript_block_posts_its_question_card() {
     assert_eq!(card["ask"], json!([{"header": "CM drill", "question": "Code Mode trial drill: does this question show on your phone?",
         "multiSelect": false, "options": [{"label": "App and phone", "description": "Both"},
             {"label": "App only", "description": "Not on the phone"}]}]));
-    assert_eq!(card_ids(sent[2]), Vec::<String>::new(), "the card leaves when the pane stops waiting");
+    assert_eq!(card_ids(sent[2]), Vec::<String>::new(), "the card leaves when the sidecar closes");
     assert_eq!(sent[2]["turns"].as_array().unwrap().len(), 1);
     drop(requests);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// #15696 drill: herdr says "working" for the whole wait on a REPL script's ask (measured on the
+// orchestrator pane), so the repl_ card must not wait for a blocked bit that never comes
+#[tokio::test]
+async fn a_repl_ask_reaches_the_phone_while_herdr_says_working() {
+    let dir = scratch("prompt-repl-working");
+    repl_ask_sidecar(&dir);
+    let open = || asks::open_prompt(&dir, "sid");
+    let hub = FakeHub::new(vec![(200, json!({"have": 2}))]);
+    let on = AtomicBool::new(true);
+    let mut m = repl_mirror();
+    m.observe("sid", Some(&statuses("working")), "w1:p1", 5, open, unseen);
+    m.publish("trantor", &hub, &on).await.unwrap();
+    let requests = hub.requests.lock().unwrap();
+    let body = requests[0].2.as_ref().unwrap();
+    assert_eq!(card_ids(body), vec![REPL_ASK.to_string()]);
+    assert_eq!(body["meta"]["blocked"], false, "herdr's own report is published unchanged");
+    assert_eq!(body["meta"]["working"], true);
+    assert_eq!(body["prompt"], Value::Null);
+    drop(requests);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Only a repl_ question skips the blocked bit: an ordinary ask and a dialog still wait for it
+#[test]
+fn a_working_pane_ignores_ordinary_question_and_dialog_sidecars() {
+    let dir = scratch("prompt-working-other");
+    repl_ask_sidecar(&dir);
+    let raw = std::fs::read_to_string(dir.join("sid.json")).unwrap();
+    std::fs::write(dir.join("sid.json"), raw.replace(REPL_ASK, "toolu_01Ordinary")).unwrap();
+    let open = || asks::open_prompt(&dir, "sid");
+    let mut m = repl_mirror();
+    m.observe("sid", Some(&statuses("working")), "w1:p1", 5, open, unseen);
+    assert_eq!(m.question, None, "an ordinary ask's transcript block carries it");
+    dialog_sidecar(&dir, "permission", "prompt_1", &["Allow once", "Deny"], json!({}));
+    m.observe("sid", Some(&statuses("working")), "w1:p1", 6, open, unseen);
+    assert_eq!((m.prompt.clone(), m.question.clone()), (None, None));
+    m.observe("sid", Some(&statuses("idle")), "w1:p1", 7, || asks::OpenPrompt::Unknown, unseen);
+    assert_eq!(m.prompt, None, "an idle pane with no sidecar shows no unknown prompt");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
