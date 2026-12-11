@@ -100,9 +100,10 @@ async function ensureFleetIdentity(hub) {
 // Tell the hub which seat is on duty. Printing "set RELAY_DUTY_SESSION=… on the hub service" was
 // advice nobody could act on: the fleet hub is usually REMOTE, so no local env var reaches it, and
 // the hub read that var once at boot anyway. The seat knows it came up, so the seat says so.
-async function registerDutySeat(hub, session) {
+export async function registerDutySeat(hub, session) {
+  // Appointing or clearing a fleet watcher requires the operator, not the seat's write scope.
   const r = await sfetchJson(`${hub}/overseer/duty`, {
-    identity: loadOrCreate(SESSION, "agent"), payload: { session }, signal: AbortSignal.timeout(5000),
+    identity: loadOrCreate(config.ownerIdentity || "admin", "human"), payload: { session }, signal: AbortSignal.timeout(5000),
   }).catch((e) => ({ ok: false, status: 0, _err: e?.message || String(e) }));
   if (r?.ok) return true;
   const why = r?.status === 404
