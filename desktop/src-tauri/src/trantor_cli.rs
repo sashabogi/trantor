@@ -1,8 +1,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-pub(crate) const MIN_VERSION: &str = "0.18.47";
-const MIN_VERSION_PARTS: [u64; 3] = [0, 18, 47];
+// Captured from the release's package.json at build time; never follows a runtime checkout.
+pub(crate) const MIN_VERSION: &str = env!("TRANTOR_CLI_MIN_VERSION");
+const REQUIRED_FEATURES: &str = "Extensions management, provider accounts and workspace seat actions require a CLI compatible with this app";
 
 #[derive(Debug, Eq, PartialEq)]
 struct Invocation {
@@ -87,7 +88,7 @@ pub(crate) fn release_version_parts(version: &str) -> Option<Vec<u64>> {
 
 pub(crate) fn version_is_compatible(installed: &str) -> bool {
     release_version_parts(installed)
-        .is_some_and(|parts| parts.as_slice() >= MIN_VERSION_PARTS.as_slice())
+        .is_some_and(|parts| parts >= release_version_parts(MIN_VERSION).expect("valid build-time CLI version"))
 }
 
 fn installed_version(output: std::process::Output) -> Option<String> {
@@ -99,7 +100,9 @@ fn installed_version(output: std::process::Output) -> Option<String> {
 }
 
 pub(crate) async fn version() -> Option<String> {
-    installed_version(async_command().arg("--version").output().await.ok()?)
+    let mut command = async_command();
+    command.arg("--version").kill_on_drop(true);
+    installed_version(tokio::time::timeout(std::time::Duration::from_secs(10), command.output()).await.ok()?.ok()?)
 }
 
 pub(crate) fn version_blocking() -> Option<String> {
@@ -112,10 +115,10 @@ pub(crate) fn incompatibility_reason(installed: Option<&str>) -> Option<String> 
     }
     Some(match installed {
         Some(version) => format!(
-            "trantor CLI {version} is older than this app needs ({MIN_VERSION}); run: npm i -g trantor@{MIN_VERSION}"
+            "trantor CLI {version} is older than this app needs ({MIN_VERSION}); {REQUIRED_FEATURES}; run: npm i -g trantor@{MIN_VERSION}"
         ),
         None => format!(
-            "trantor CLI is unavailable; this app needs {MIN_VERSION}; run: npm i -g trantor@{MIN_VERSION}"
+            "trantor CLI is unavailable; this app needs {MIN_VERSION}; {REQUIRED_FEATURES}; run: npm i -g trantor@{MIN_VERSION}"
         ),
     })
 }
@@ -182,19 +185,20 @@ mod tests {
     }
 
     #[test]
-    fn declared_minimum_rejects_the_pre_remove_cli() {
-        assert_eq!(MIN_VERSION, "0.18.47");
-        assert_eq!(
-            release_version_parts(MIN_VERSION).as_deref(),
-            Some(MIN_VERSION_PARTS.as_slice())
-        );
-        assert!(!version_is_compatible("0.18.46"));
-        assert!(version_is_compatible("0.18.47"));
-        assert!(version_is_compatible("0.19.0"));
-        let Some(reason) = incompatibility_reason(Some("0.18.46")) else {
-            panic!("0.18.46 must be rejected")
-        };
-        assert!(reason.contains("trantor CLI 0.18.46 is older"), "{reason}");
-        assert!(reason.contains("npm i -g trantor@0.18.47"), "{reason}");
+    fn declared_minimum_tracks_the_release_and_rejects_an_older_release() {
+        let package: serde_json::Value = serde_json::from_str(include_str!("../../../package.json")).unwrap();
+        assert_eq!(MIN_VERSION, package["version"].as_str().unwrap());
+        let mut previous = release_version_parts(MIN_VERSION).unwrap();
+        // Also works at minor/major release boundaries, where the patch is zero.
+        let last_nonzero = previous.iter().rposition(|part| *part > 0).unwrap();
+        previous[last_nonzero] -= 1;
+        let previous = previous.iter().map(u64::to_string).collect::<Vec<_>>().join(".");
+        assert!(!version_is_compatible(&previous));
+        assert!(version_is_compatible(MIN_VERSION));
+        assert!(version_is_compatible("99.0.0"));
+        assert!(!version_is_compatible("unreadable"));
+        let reason = incompatibility_reason(Some(&previous)).unwrap();
+        assert!(reason.contains("Extensions management"));
+        assert!(reason.contains(&format!("npm i -g trantor@{MIN_VERSION}")));
     }
 }

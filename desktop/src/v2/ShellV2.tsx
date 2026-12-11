@@ -1,7 +1,7 @@
 // Trantor 2.0 shell: top bar, left rail, routed main area, plans-and-balances footer (#v2-F).
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { trantorCliCompatibility, type TrantorCliCompatibility } from "../shared/api/client";
+import { TrantorCliBanner } from "./shell/TrantorCliBanner";
 import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
 import { shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
@@ -110,22 +110,6 @@ function useOnboardingGate() {
   const open = () => { setState({ flowVersion: 1, closedAt: null, lastCompletedStep: null }); setForced(true); };
   const close = () => { setState(cur => cur && { ...cur, closedAt: Date.now() }); setForced(false); };
   return { show: shouldShowOnboarding(state), forced, open, close };
-}
-
-function TrantorCliBanner() {
-  const [compat, setCompat] = useState<TrantorCliCompatibility | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void trantorCliCompatibility().then(c => { if (alive) setCompat(c); }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  if (!compat || compat.compatible || !compat.reason) return null;
-  return (
-    <div role="alert" data-trantor-cli-banner
-      className="shrink-0 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-4 py-2 text-center text-v2-body text-[var(--v2-warn)]">
-      {compat.reason}
-    </div>
-  );
 }
 
 export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {

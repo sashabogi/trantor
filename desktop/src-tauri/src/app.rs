@@ -293,6 +293,7 @@ pub fn run() {
             crew_controls::workspace_cli,
             crew_controls::machine_cli,
             trantor_cli_compatibility,
+            trantor_cli_update::trantor_cli_update,
             local_hub::local_hub_ensure,
             setup::setup_check,
             setup::setup_install,
