@@ -115,6 +115,30 @@ describe("tool rows", () => {
     expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("out 19");
   });
 
+  it("reserves the failed Read title width while its long linked path truncates", async () => {
+    const path = "/Users/alice/projects/trantor/desktop/src/features/chat/missing-file.ts";
+    const opened: string[] = [];
+    const links: LinkContextValue = { resolver: null, open: link => opened.push(link.href), openDiff: () => {}, locate: async () => "inside", project: "trantor" };
+    const failed = tool("read-failed", "Read", path, { tool_kind: "explore", paths: [path] });
+    await show(<LinkProvider value={links}><Transcript turns={[user("go"), agent([failed])]} results={results({ tool_id: "read-failed", ok: false, preview: "File not found" })} working /></LinkProvider>);
+    const row = host.querySelector('[data-testid="tool-row"]');
+    const toggle = row?.querySelector("button");
+    const link = row?.querySelector("a");
+    expect(toggle?.textContent).toBe("Couldn't read");
+    // happy-dom has no layout engine: assert the flex constraints that keep these siblings apart.
+    expect(toggle?.classList.contains("shrink-0")).toBe(true);
+    expect(link?.parentElement).toBe(toggle?.parentElement);
+    expect(link?.classList.contains("min-w-0")).toBe(true);
+    expect(link?.classList.contains("truncate")).toBe(true);
+    expect(link?.textContent).toBe(path);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    await click(link ?? null);
+    expect(opened).toEqual([path]);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    await click(toggle ?? null);
+    expect(row?.querySelector('[data-testid="tool-detail"]')).toBeNull();
+  });
+
   it("pulses the icon of a call still running and words it from the summary", async () => {
     await show(<Transcript turns={[user("go"), agent([tool("b3", "Bash", "sleep 9", { tool_kind: "command" })])]} results={{}} working />);
     const row = host.querySelector('[data-testid="tool-row"]');

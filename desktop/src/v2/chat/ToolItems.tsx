@@ -87,7 +87,7 @@ function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
   return (
     <div data-testid="tool-row" data-state={call.running ? "running" : call.failed ? "failed" : "ok"}>
       <div className={ROW}>
-        <button type="button" aria-expanded={open} onClick={toggle} className={`v2-control flex min-w-0 items-center gap-2 rounded-md border-0 bg-transparent text-left hover:bg-[var(--v2-raised)] ${object === null ? "flex-1" : ""}`}>
+        <button type="button" aria-expanded={open} onClick={toggle} className={`v2-control flex min-w-0 items-center gap-2 rounded-md border-0 bg-transparent text-left hover:bg-[var(--v2-raised)] ${object === null ? "flex-1" : "shrink-0"}`}>
           <Glyph icon={Icon} tone={call.failed ? "bad" : "muted"} pulse={call.running} />
           <span className="shrink-0 text-v2-body text-[var(--v2-muted)]">{label}</span>
           {object === null && <span className="v2-mono min-w-0 truncate text-v2-body font-medium text-[var(--v2-text-2)]">{row.object}</span>}
