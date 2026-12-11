@@ -42,7 +42,7 @@ export function useSeats(client: HubClient, project: string): SeatsResult {
         const base = { seat, presence: PRESENCE[peer ? stateOf(peer) : "offline"], machine: peer?.machine ?? null };
         try {
           const p = await gitPanel(project, seat);
-          return { ...base, branch: p.branch || null, ahead: p.ahead, hasWorktree: true };
+          return { ...base, branch: p.branch || null, ahead: p.ahead, hasWorktree: p.localWorktree !== false };
         } catch {
           return { ...base, branch: null, ahead: null, hasWorktree: false };
         }

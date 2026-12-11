@@ -152,6 +152,24 @@ const typeMessage = async (text: string) => {
 };
 
 describe("remote seat scope", () => {
+  it("clicking a remote row without a status snapshot switches main's Landed to the seat", async () => {
+    state = { kind: "ok", snap: { ...CHECKOUT_SNAP, landed: LANDED } };
+    writeLandedSeen("remote-missing-status", null, "1234567");
+    panelReply = JSON.stringify({ ...PANEL, status: [], counts: [], ahead: null,
+      landed: { commits: [LANDED[1]], truncated: false, stale: false } });
+    await render("remote-missing-status", null);
+    await openGroup("branches");
+    expect(host.querySelector('[data-landed="m1e2d3c4"]')).not.toBeNull();
+    await click(host.querySelector('[data-scope-row="kimi-9"]'));
+    await flush();
+    expect(picked).toEqual(["kimi-9"]);
+    expect(host.querySelector('[data-scope-row="kimi-9"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector('[data-landed="m1e2d3c4"]')).toBeNull();
+    expect(host.querySelector('[data-landed="bb9876a"]')).not.toBeNull();
+    expect(host.textContent).toContain("Remote file status unavailable");
+  });
+
   it("reads the selected remote seat's Landed and does not expose the host checkout's changes", async () => {
     state = { kind: "ok", snap: CHECKOUT_SNAP };
     writeLandedSeen("remote-seat-test", null, "1234567");
@@ -613,15 +631,15 @@ describe("Branches and seats (#14047)", () => {
     expect(badge?.textContent).toBe("3");
   });
 
-  it("lists the main checkout and every seat, current row marked, worktree-less seat disabled", async () => {
+  it("lists the main checkout and every seat, current row marked, remote seat selectable without status", async () => {
     await render();
     await openGroup("branches");
     expect(host.querySelector('button[data-scope-row="main"]')?.textContent).toContain("main checkout");
     expect(host.querySelector('button[data-scope-row="glm-5"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('button[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("false");
     const kimi = host.querySelector<HTMLButtonElement>('button[data-scope-row="kimi-9"]');
-    expect(kimi?.disabled).toBe(true);
-    expect(kimi?.title).toContain("no worktree");
+    expect(kimi?.disabled).toBe(false);
+    expect(kimi?.title).toContain("Landed history");
   });
 
   it("a row click re-scopes the sidebar: the seat, then back to the checkout", async () => {

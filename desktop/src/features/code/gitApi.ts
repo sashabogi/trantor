@@ -105,6 +105,8 @@ export function mergedCountFor(
 }
 
 export type GitPanelSnapshot = {
+  /** False for a remote seat whose panel only borrows local main history. */
+  localWorktree?: boolean;
   branch: string;
   remote: string | null;
   upstream: string | null;

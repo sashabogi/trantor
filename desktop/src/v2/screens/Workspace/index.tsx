@@ -159,11 +159,11 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const [scmView, setScmViewState] = useState<ScmView>(readScmView);
   const setScmView = useCallback((v: ScmView) => { setScmViewState(v); writeScmView(v); }, []);
   const [explorerKey, setExplorerKey] = useState(0);
-  // The same scoping the Files sheet used: a crew seat on this machine shows its worktree, anything else the project checkout.
+  // Crew seats keep their scope across machines; remote Landed reads the local checkout’s stamped history.
   // Developer keeps the checkout scope until an explicit scope pick.
   const [shownScope, setShownScope] = useState<string | null>(null);
   const [devScope, setDevScope] = useState<string | null>(null);
-  const seatScope = selected && !selected.isOrchestrator && !selected.isHelper && !selected.agentInfo && !selected.machine ? selected.agent : null;
+  const seatScope = selected && !selected.isOrchestrator && !selected.isHelper && !selected.agentInfo ? selected.agent : null;
   const scope = dev ? devScope : seatScope;
   // #14047 drill: the seat rows under Branches and seats, branch and ahead count included.
   const { seats: seatInfos } = useSeats(client, project);
