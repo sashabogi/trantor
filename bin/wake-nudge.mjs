@@ -30,6 +30,7 @@ import { recipientPanes } from "../lib/duty-recipient.mjs";
 import { wakeRetiredPane, retiredLedgerPath } from "../lib/retire-panes.mjs";
 import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import { guardianService } from "../lib/guardian/service.mjs";
+import { createReleaseWatch } from "../lib/release-restart.mjs";
 
 // The existing wake daemon owns the idle sweep; the existing retire CLI owns its checks.
 // Run the checkpoint worker separately so summarization cannot delay delivery nudges.
@@ -425,10 +426,12 @@ async function main() {
       if (result.nudged.length || result.missing.length) console.log(JSON.stringify(result));
     };
     const poll = wakePoller({ tick });
+    // #15783: between polls, a newer installed version replaces this process; the cursor is on disk.
+    const watchRelease = cmd === "run" ? createReleaseWatch({ label: LABEL, log: message => console.error(message) }) : () => {};
     do {
       if (cmd === "run") retireIdle();
       if (cmd === "once") await tick();
-      else { void poll(); await sleep(5000); }
+      else { void poll(); await sleep(5000); watchRelease(); }
     } while (cmd === "run");
   } else throw new Error("usage: node bin/wake-nudge.mjs up|down|status|run|once [--hub URL]");
 }

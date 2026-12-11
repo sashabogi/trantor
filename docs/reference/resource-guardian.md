@@ -8,6 +8,9 @@ mode, pending stops and sampling or delivery failures.
 On macOS the watcher is a per-user launchd agent named `com.trantor.resource-guardian`.
 On Linux it is `trantor-resource-guardian.service`: a user service for ordinary users, a
 system service when installed by root. Both run `bin/resource-guardian.mjs run`.
+After `npm i -g trantor` installs a newer version, the watcher restarts onto it by itself between
+two samples, as do the wake-nudge daemon and the balances collector; no `launchctl kickstart` is needed.
+On a Node without in-place exec they exit instead, and their KeepAlive / `Restart=always` relaunches them.
 The Mac sampler requires `python3` and uses libproc and `KERN_PROCARGS2`; the Linux sampler
 uses `/proc` and `getconf`. No simulator, Docker container or GUI window is required.
 

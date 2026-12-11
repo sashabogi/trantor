@@ -6,7 +6,7 @@ import { CREW_ADAPTER_VERSION } from "../lib/dispatcher/harness/contract.mjs";
 import { runnerAccountIdentity } from "../lib/dispatcher/accounts.mjs";
 import { execSync, spawnSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, statSync, rmSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, rmSync, renameSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, resolveHub, withEnvFiles, hostId } from "../lib/project.mjs";
@@ -68,6 +68,7 @@ import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireId
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
+import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
@@ -81,32 +82,8 @@ const runnerOption = (name, fallback = "") => {
 
 const releaseState = process.env.CREW_RELEASE_STATE ? JSON.parse(process.env.CREW_RELEASE_STATE) : null;
 delete process.env.CREW_RELEASE_STATE;
-const packagePath = new URL("../package.json", import.meta.url);
-function installedVersion() {
-  try {
-    statSync(packagePath);
-    return JSON.parse(readFileSync(packagePath, "utf8")).version;
-  } catch { return ""; }
-}
 const bootVersion = installedVersion();
 const attemptedVersions = new Set(releaseState?.attempted || []);
-function newerVersion(next, previous) {
-  const parse = value => /^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?(?:\+[\w.-]+)?$/.exec(value || "");
-  const a = parse(next), b = parse(previous);
-  if (!a || !b) return false;
-  for (let i = 1; i <= 3; i++) if (+a[i] !== +b[i]) return +a[i] > +b[i];
-  if (!a[4] || !b[4]) return !!b[4] && !a[4];
-  const ap = a[4].split("."), bp = b[4].split(".");
-  for (let i = 0; i < Math.max(ap.length, bp.length); i++) {
-    if (ap[i] === bp[i]) continue;
-    if (ap[i] === undefined || bp[i] === undefined) return bp[i] === undefined;
-    const an = /^\d+$/.test(ap[i]), bn = /^\d+$/.test(bp[i]);
-    if (an && bn) return +ap[i] > +bp[i];
-    if (an !== bn) return bn;
-    return ap[i] > bp[i];
-  }
-  return false;
-}
 if (!releaseState) await awaitSwapRelease();
 const AGENT = process.env.CREW_SWAP_AGENT || process.env.CREW_AGENT || runnerOption("agent") || RUNNER_ARGV[0];
 const PERSONA = runnerPersona({ ...process.env, CREW_PERSONA: process.env.CREW_PERSONA || runnerOption("persona") }, AGENT);
