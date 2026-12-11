@@ -1,6 +1,6 @@
 // The Branches and seats section of the source control sidebar (#14047): the main checkout first,
 // then one row per seat from screens/Code/useSeats with its branch, unlanded count and presence.
-// Live hub snapshots add remote worktrees and changed-file counts; only a local row changes git scope.
+// Live hub snapshots add remote worktrees and changed-file counts; both local and remote rows select their seat.
 import { Fragment, useId, useState } from "react";
 import type { WorktreeFile, WorktreeStatus } from "../../../shared/api/client";
 import type { SeatInfo } from "../../screens/Code/model";
@@ -71,13 +71,13 @@ function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemo
     ? `Read ${branch}${ahead ? ` · ${ahead} unlanded` : ""}`
     : status ? `${fileCount(status.fileCount)} on ${status.machine} · read only` : "This session has no worktree to read";
   return <>
-    <ListRow selected={seat.hasWorktree && scope === seat.seat} name={seatLabel(seat.seat)}
+    <ListRow selected={scope === seat.seat} name={seatLabel(seat.seat)}
       meta={<span className="v2-mono">{branch}</span>} leading={<Avatar name={seat.seat} size={16} presence={seat.presence} />}
       trailing={trailing ? <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">{trailing}</span> : undefined}
       main={{ "data-scope-row": seat.seat, disabled: !seat.hasWorktree && !status,
-        "aria-pressed": seat.hasWorktree && scope === seat.seat, "aria-expanded": remote ? open : undefined,
+        "aria-pressed": scope === seat.seat, "aria-expanded": remote ? open : undefined,
         "aria-controls": remote ? filesId : undefined,
-        onClick: () => { if (seat.hasWorktree) onPickScope(seat.seat); else if (status) onToggleRemote(); }, title }}
+        onClick: () => { if (seat.hasWorktree) onPickScope(seat.seat); else if (status) { onPickScope(seat.seat); onToggleRemote(); } }, title }}
       end={onLand && <Button size="sm" data-land={seat.seat} busy={landing} busyLabel="Landing…" disabledReason={landing ? "Landing this seat" : null} onClick={onLand}
         title={`Merge ${seat.branch ?? `seat/${seat.seat}`} into the checkout, if the project's git policy allows it`}
         className="mr-1.5 !px-1.5 !text-v2-micro">Land</Button>} />
@@ -115,7 +115,7 @@ export function BranchesSection(p: BranchesSectionProps) {
         main={{ "data-scope-row": "main", "aria-pressed": p.scope === null, onClick: () => p.onPickScope(null),
           title: mainBranch ? `The project checkout on ${mainBranch}` : "The project checkout" }} />
       {p.seats.map(s => <Fragment key={s.seat}>
-        <SeatRow seat={s} status={worktreeStatusFor(statuses, s)} scope={p.scope} open={openRemote === s.seat}
+        <SeatRow seat={s} status={worktreeStatusFor(statuses, s)} scope={p.scope} open={openRemote === s.seat || p.scope === s.seat}
           filesId={`${filesId}-${s.seat}`} onPickScope={p.onPickScope} landing={landing === s.seat}
           onOpenRemoteFile={p.onOpenRemoteFile}
           onLand={land && main && s.hasWorktree && s.ahead !== 0 ? () => startLand(s) : undefined}

@@ -131,7 +131,7 @@ describe("Branches and seats", () => {
     expect(picked).toEqual([]);
   });
 
-  it("a remote snapshot enables the row and opens its read-only changed files without changing scope", async () => {
+  it("a remote snapshot enables the row and selects its scope and keeps its read-only changed files", async () => {
     statuses = [REMOTE];
     await render();
     const kimi = row("kimi-9");
@@ -148,7 +148,11 @@ describe("Branches and seats", () => {
     expect(files?.textContent).toContain("+12");
     expect(files?.textContent).toContain("−1");
     expect(files?.textContent).toContain(" M");
-    expect(picked).toEqual([]);
+    expect(picked).toEqual(["kimi-9"]);
+    scope = "kimi-9";
+    await render();
+    expect(row("kimi-9")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-remote-files="kimi-9"]')).not.toBeNull();
   });
 
   // #13938: the remote file rows carry the click that opens the diff — the 2.1.62 drill's missing leg.
@@ -167,7 +171,7 @@ describe("Branches and seats", () => {
     expect(fileRow?.title).toContain("remotehost");
     await click(fileRow);
     expect(opened).toEqual([{ seat: "kimi-9", machine: "remotehost", path: "docs/live.md" }]);
-    expect(picked).toEqual([]);
+    expect(picked).toEqual(["kimi-9"]);
   });
 
   it("without an opener the remote file rows stay plain rows, nothing fires", async () => {

@@ -769,6 +769,33 @@ pub(crate) async fn git_panel_scoped(worktree: &Path, limit: u32, since: Option<
     })
 }
 
+/// Only the panel read may fall back to main for a seat absent on this machine.
+/// All file and mutation commands retain the ordinary worktree-only resolver.
+fn panel_dir_in(dev_root: &Path, bus: &Path, project: &str, scope: &GitScope) -> Result<(std::path::PathBuf, bool), String> {
+    match scope_dir_in(dev_root, bus, project, scope) {
+        Ok(dir) => Ok((dir, false)),
+        Err(error) => match scope {
+            GitScope::Seat(agent) if error == missing_worktree(agent) => {
+                Ok((project_checkout_in(dev_root, project)?, true))
+            }
+            _ => Err(error),
+        },
+    }
+}
+
+async fn remote_seat_panel(dir: &Path, limit: u32, since: Option<&str>, seat: &str) -> Result<GitPanel, String> {
+    let mut panel = git_panel_scoped(dir, limit, since, Some(seat)).await?;
+    // Main supplies only history. Its dirty files and upstream are not the remote seat's work.
+    panel.branch = String::new();
+    panel.upstream = None;
+    panel.remote = None;
+    panel.ahead = None;
+    panel.behind = None;
+    panel.status.clear();
+    panel.counts.clear();
+    Ok(panel)
+}
+
 /// `scope` "project" reads the main checkout (no agent); absent or "seat" reads `agent`'s worktree.
 #[tauri::command]
 pub(crate) async fn git_panel(
@@ -779,12 +806,17 @@ pub(crate) async fn git_panel(
     since: Option<String>,
 ) -> Result<String, String> {
     let scope = parse_scope(agent.as_deref(), scope.as_deref())?;
-    let dir = scope_dir(&project, &scope)?;
+    let (dir, remote) = panel_dir_in(&identity::dev_root(), &desktop_bus_dir(), &project, &scope)?;
     let seat = match &scope {
         GitScope::Seat(agent) => Some(format!("{agent}:{project}")),
         _ => None,
     };
-    serde_json::to_string(&git_panel_scoped(&dir, log_limit(limit), since.as_deref(), seat.as_deref()).await?)
+    let panel = if remote {
+        remote_seat_panel(&dir, log_limit(limit), since.as_deref(), seat.as_deref().ok_or("remote panel requires a seat")?).await?
+    } else {
+        git_panel_scoped(&dir, log_limit(limit), since.as_deref(), seat.as_deref()).await?
+    };
+    serde_json::to_string(&panel)
         .map_err(|e| e.to_string())
 }
 
@@ -977,6 +1009,39 @@ mod git_panel_tests {
         assert!(seat_records(records.clone(), "claude-5:ibkr", &merged).is_empty());
         assert!(seat_records(records, "glm-7:trantor", &merged).is_empty());
         assert_eq!(parse_seat_trailers(" a:p , b:p,"), vec!["a:p".to_string(), "b:p".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn remote_panel_reads_only_its_seats_landings_from_main() {
+        let root = std::env::temp_dir().join(format!("remote-seat-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| run_git_text(&root, args).unwrap();
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Panel test"]);
+        git(&["config", "user.email", "panel@example.test"]);
+        git(&["commit", "--allow-empty", "-m", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-b", "seat/codex-12"]);
+        git(&["commit", "--allow-empty", "-m", "seat work\n\nTrantor-Seat: codex-12:trantor"]);
+        git(&["checkout", "main"]);
+        git(&["merge", "--no-ff", "seat/codex-12", "-m", "merge remote work"]);
+        let merged = git(&["rev-parse", "--short", "HEAD"]);
+        git(&["commit", "--allow-empty", "-m", "other seat\n\nTrantor-Seat: codex-9:trantor"]);
+        std::fs::write(root.join("main-only.txt"), "dirty main file").unwrap();
+        let panel = remote_seat_panel(&root, 30, Some(base.trim()), "codex-12:trantor").await.unwrap();
+        assert_eq!(panel.landed.commits.len(), 1);
+        assert_eq!(panel.landed.commits[0].sha, merged.trim());
+        assert!(panel.landed.commits[0].merge);
+        assert!(panel.status.is_empty());
+        assert!(panel.counts.is_empty());
+        assert!(panel.ahead.is_none());
+        assert!(panel.upstream.is_none());
+        let empty = remote_seat_panel(&root, 30, Some(base.trim()), "glm-7:trantor").await.unwrap();
+        assert!(empty.landed.commits.is_empty());
+        let other_project = remote_seat_panel(&root, 30, Some(base.trim()), "codex-12:other").await.unwrap();
+        assert!(other_project.landed.commits.is_empty());
+        assert!(panel_dir_in(&root, &root, "trantor", &GitScope::Seat("../bad".into())).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
