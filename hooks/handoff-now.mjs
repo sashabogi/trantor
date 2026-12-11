@@ -4,16 +4,18 @@
 // scrooge summary never blocks a tool call; the heartbeat passes in the window id + tty it holds.
 // Args: <projectDir> <sessionId> <transcriptPath> [trigger] [originalWindowId] [originalTty]
 import { readConfig, writeHandoff, pingBus, maybeSpawn, armBatonClose } from "./lib/handoff.mjs";
+import { resolveProject } from "../lib/project.mjs";
 import { basename } from "node:path";
 
 const [, , projectDir = process.cwd(), sessionId = "", transcript = "", trigger = "context-warn", windowId = "", tty = ""] = process.argv;
 try {
   const conf = readConfig();
-  const result = writeHandoff({ projectDir, sessionId, transcript, trigger });   // auto path — honors the hub storm guard
+  const projectName = resolveProject(projectDir);
+  const result = writeHandoff({ projectDir, projectName, sessionId, transcript, trigger });   // auto path — honors the hub storm guard
   if (result.skipped) { process.stderr.write(`[trantor] handoff SKIPPED by storm-guard (${result.reason}; ${result.sinceSec ?? "?"}s since last) — no fresh window spawned\n`); process.exit(0); }
   const { file, record } = result;
   process.stderr.write(`[trantor] baton handoff written: ${file}\n`);
-  await pingBus(basename(projectDir), record.id, conf);
+  await pingBus(projectName, record.id, conf);
   // The handoff file goes in: a pane baton cannot be driven without it (#8089).
   if (maybeSpawn(projectDir, conf, file)) {           // open the fresh session that takes over
     // AUTO baton: close the original ONLY when config.autoCloseOriginal is true; an auto-close must
@@ -25,7 +27,7 @@ try {
     // #8089's second half: this used to be an `if` with no `else`, so a declined spawn printed
     // NOTHING. The record was written, no successor came, and the only evidence was a handoff stuck
     // at `written`. A path that decides not to act still has to say so.
-    process.stderr.write(`[trantor] NO successor session opened for ${basename(projectDir)} — handoff ${basename(file)} is written but unclaimed; open one to take over\n`);
+    process.stderr.write(`[trantor] NO successor session opened for ${projectName} — handoff ${basename(file)} is written but unclaimed; open one to take over\n`);
   }
 } catch (e) {
   process.stderr.write(`[trantor] handoff-now error: ${e?.message || e}\n`);
