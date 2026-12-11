@@ -369,7 +369,7 @@ export function buildSummary(transcriptPath) {
   let convo = "";
   try { convo = digest(collectTurns(transcriptPath)); } catch { convo = ""; }
   if (!convo) return "*(transcript unreadable)*";
-  const sys = "You are writing a SESSION HANDOFF so a fresh Claude Code session can take over without losing context. The text spans an entire (possibly multi-hour) session: opening turns, an even sample of the middle, and the recent tail. Produce a concise but COMPLETE markdown handoff with these sections: TASK (what we're doing + the goal), STATE (done / in-progress), READ FIRST (the files a successor must open before acting — name the project's memory index and, where it has them, its PRD and its TDD, by exact path), KEY DECISIONS, OPEN THREADS & NEXT STEPS (concrete actions), KEY FILES & locations (exact paths). Be specific. Cover the whole arc, not just the end. The finished handoff must fit ~3500 characters — anything longer is capped with an elision marker and the elided middle (usually STATE) is exactly what the successor needed (#6528), so compress the arc, never drop a section. Do not pad.";
+  const sys = "You are writing a SESSION HANDOFF so a fresh Claude Code session can take over without losing context. The text spans an entire (possibly multi-hour) session: opening turns, an even sample of the middle, and the recent tail. Produce a concise but COMPLETE markdown handoff with these sections: TASK (what we're doing + the goal), STATE (done / in-progress), READ FIRST (the files a successor must open before acting — name the project's memory index, current-state file, and any files actively edited or needed for the current task by exact path; do not list generic project docs like PRD, TDD, or README unless the session actually worked on them), KEY DECISIONS, OPEN THREADS & NEXT STEPS (concrete actions), KEY FILES & locations (exact paths). Be specific. Cover the whole arc, not just the end. The finished handoff must fit ~3500 characters — anything longer is capped with an elision marker and the elided middle (usually STATE) is exactly what the successor needed (#6528), so compress the arc, never drop a section. Do not pad.";
   // Cut the raw tail on a TURN boundary: a blind slice opens mid-sentence, and a successor cannot
   // tell a truncated thought from a complete one.
   const tail = (n) => {
@@ -897,9 +897,16 @@ export function memoryIndexPath(projectDir) {
  *  can check it. Recognised: a `READ FIRST`/`READ-FIRST`/`Read first:` heading or line, and every
  *  path-looking token until the next blank line or heading — narrow on purpose: a path in passing
  *  is not a reading order. @returns {string[]} paths, deduped, capped */
-export function readFirstPaths(summary, { max = 12, projectDir = process.cwd() } = {}) {
+export function readFirstPaths(summary, { max = 6, projectDir = process.cwd(), edited = [] } = {}) {
   const text = String(summary || "");
   const out = [];
+  const add = (p) => {
+    if (!p || !/\.(?:md|mjs|js|ts|tsx|json|sql|rs|py|sh|txt)$/.test(p) || /[*?]/.test(p)) return false;
+    const full = p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(projectDir, p);
+    try { if (!statSync(full).isFile()) return false; } catch { return false; }
+    if (!out.includes(p)) out.push(p);
+    return out.length >= max;
+  };
   const lines = text.split(/\r?\n/);
   let collecting = false;
   for (const raw of lines) {
@@ -911,12 +918,11 @@ export function readFirstPaths(summary, { max = 12, projectDir = process.cwd() }
     // Preserve bracketed routes and globs as whole tokens; never turn a suffix into a path.
     for (const m of line.matchAll(/`([^`]+)`|"([^"]+)"|'([^']+)'|[^\s`"'<>]+/g)) {
       const p = (m[1] || m[2] || m[3] || m[0]).replace(/^\(|[),;:]$/g, "");
-      if (!/\.(?:md|mjs|js|ts|tsx|json|sql|rs|py|sh|txt)$/.test(p) || /[*?]/.test(p)) continue;
-      const full = p.startsWith("~/") ? join(homedir(), p.slice(2)) : resolve(projectDir, p);
-      try { if (!statSync(full).isFile()) continue; } catch { continue; }
-      if (!out.includes(p)) out.push(p);
-      if (out.length >= max) return out;
+      if (add(p)) return out;
     }
+  }
+  for (const p of Array.isArray(edited) ? edited : []) {
+    if (add(String(p || "").trim())) return out;
   }
   return out;
 }
@@ -982,7 +988,7 @@ export function stdinCarriesMarkdown(fd = 0) {
 // Brevity is the point, but #8162 found it had become permission not to READ: the summary is injected
 // at SessionStart, so a 3-sentence recap is producible without opening a file. The order is now
 // read-then-recap, and the recap stays short.
-export const RECAP_CMD = "claude 'You have just taken over via handoff. FIRST open every file the handoff names as read-first — its memory files, its PRD and TDD — and do not answer until you have. They are the context the handoff exists to carry, and the summary is a pointer to them, not a substitute. THEN recap in at most 3 sentences: task, state, next step. Then wait for me. Keep all replies short by default: no status tables, no headers, no walls of text unless I explicitly ask for detail.'";
+export const RECAP_CMD = "claude 'You have just taken over via handoff. FIRST open every file the handoff names as read-first — its memory notes, current-state file, and any files the handoff names — and do not answer until you have. They are the context the handoff exists to carry, and the summary is a pointer to them, not a substitute. THEN recap in at most 3 sentences: task, state, next step. Then wait for me. Keep all replies short by default: no status tables, no headers, no walls of text unless I explicitly ask for detail.'";
 
 // ONE suppression check for every path that can open a terminal window: two names for it once let a
 // drill set the wrong one and open eight live sessions in deleted temp directories, so both are honoured.

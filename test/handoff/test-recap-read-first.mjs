@@ -149,7 +149,8 @@ console.log("\nthe gate cannot be disarmed by a lazy summary (#8232)");
 
     const asked = readFileSync(argsFile, "utf8");
     ok("the summarizer was ASKED for a READ FIRST section", /--system/.test(asked) && /READ FIRST/.test(asked), asked.slice(0, 160));
-    ok("…and for the memory index, PRD and TDD by path", /memory index/.test(asked) && /PRD/.test(asked) && /TDD/.test(asked) && /path/.test(asked));
+    ok("…for memory index and current-state, and NOT generic PRD/TDD/README by default (#15858)",
+      /memory index/.test(asked) && /current-state/.test(asked) && /do not list generic project docs/.test(asked));
 
     ok("the lazy five-section summary is persisted, not discarded", record.summary.startsWith("# HANDOFF — Lazy Machine"));
     ok("…and the floor appended the memory index under READ FIRST", record.summary.includes("## READ FIRST") && record.summary.includes(memIndex));
@@ -196,6 +197,43 @@ console.log("\nthe gate cannot be disarmed by a lazy summary (#8232)");
   const shown = readFirstPaths(capSummary(heavy, 4096), { projectDir: dir });
   ok("#8232: the render cannot drop the READ FIRST list the gate checks", shown.length === demanded.length && demanded.length === 2, JSON.stringify({ demanded, shown }));
   ok("#8232: …and the work order still survives beside it", capSummary(heavy, 4096).includes("1. first thread"));
+}
+
+console.log("\n#15858: generic project docs are never forced; current-state stays required; cap holds");
+{
+  const proj = mkdtempSync(join(out, "rf-15858-"));
+  const memRoot = dirname(memoryDirectory(proj));
+  try {
+    mkdirSync(join(proj, "docs"), { recursive: true });
+    writeFileSync(join(proj, "docs/TDD.md"), "# TDD\n".repeat(3000));
+    writeFileSync(join(proj, "docs/PRD.md"), "# PRD\n");
+    writeFileSync(join(proj, "README.md"), "# README\n");
+    writeFileSync(join(proj, "src-edited.mjs"), "export const x = 1;\n");
+
+    const summary = "# HANDOFF\n\n## TASK\nFix stop hook.\n\n## STATE\nDone.\n";
+    const { record, file } = writeHandoff({ projectDir: proj, sessionId: "rf-15858", trigger: "manual-skill", summary, force: true });
+    const want = readFirstPaths(record.summary, { projectDir: proj });
+    ok("#15858: a handoff whose summary never mentions TDD.md does not require it",
+      !want.some(p => /TDD\.md|PRD\.md|README\.md/.test(p)), JSON.stringify(want));
+    ok("#15858: project_current_state.md is still required",
+      want.some(p => p.endsWith("project_current_state.md")), JSON.stringify(want));
+    rmSync(file, { force: true });
+
+    const withEdited = readFirstPaths(record.summary, { projectDir: proj, edited: ["src-edited.mjs", "missing.mjs"] });
+    ok("#15858: session-edited files are included when they exist",
+      withEdited.includes("src-edited.mjs") && !withEdited.includes("missing.mjs"), JSON.stringify(withEdited));
+
+    const many = Array.from({ length: 10 }, (_, i) => {
+      const f = `note-${i}.md`;
+      writeFileSync(join(proj, f), "x");
+      return `- ${f}`;
+    }).join("\n");
+    const capped = readFirstPaths(`## READ FIRST\n${many}`, { projectDir: proj });
+    ok("#15858: the default cap holds (6 max)", capped.length === 6, JSON.stringify(capped));
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(memRoot, { recursive: true, force: true });
+  }
 }
 
 rmSync(dir, { recursive: true, force: true });
