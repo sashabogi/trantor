@@ -141,6 +141,8 @@ function seatWorktree(sourceDir) {
 }
 
 const TURN_DIR = seatWorktree(DIR);
+// #15745: a runner launched from inside its own seat worktree has TURN_DIR === DIR; the branch says so.
+const IN_SEAT_WORKTREE = TURN_DIR !== DIR || gitOut(["branch", "--show-current"], TURN_DIR) === `seat/${PERSONA}`;
 const TEST_SANDBOX = /(?:^|\/)test-home-[^/]+(?:\/|$)/.test(DIR);
 const TEST_HUB_DEAD_AFTER_MS = Math.max(100, Number(process.env.TRANTOR_TEST_HUB_DEAD_AFTER_MS) || 120000);
 
@@ -187,7 +189,7 @@ function hubUrl() {
 const HUB = hubUrl();
 // #15736: a remote seat's worktree has no node_modules and its machine may have no pnpm. Install in
 // the background (capped); the seat starts either way and a failure costs one bus line.
-if (TURN_DIR !== DIR && !TEST_SANDBOX) {
+if (IN_SEAT_WORKTREE && !TEST_SANDBOX) {
   installSeatDeps(TURN_DIR).then(async (r) => {
     if (r.skipped) return;
     if (r.ok) { console.log(`\x1b[2m[runner]\x1b[0m deps installed in ${TURN_DIR} (${r.command})`); return; }
@@ -2377,7 +2379,7 @@ async function resolveWakeCard(messages, { session }) {
       savePending([], pendingBcast);
       return;
     }
-    if (base && TURN_DIR !== DIR && card && alignForContract) {
+    if (base && IN_SEAT_WORKTREE && card && alignForContract) {
       const aligned = alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base });
       if (!aligned.ok) {
         const text = `cannot align seat worktree for #${card}: ${aligned.reason}`;
