@@ -197,6 +197,30 @@ run(shot("elicitation_form"));
 ok(labels(stored()) === "Decline" && stored().detail.fields === 2,
    "an elicitation with form fields offers Decline only and counts its fields");
 ok(silent(run(shot("elicitation_result_cancel"))) && !existsSync(sidecar), "a cancelled elicitation closes too");
+// #15735: one string enum field is a pick list; the drill-elicit schema, as the hook receives it.
+const enumForm = (properties) => ({ ...shot("elicitation_form"), message: "Elicitation drill (#15474): pick one",
+  requested_schema: { type: "object", properties, required: Object.keys(properties) } });
+const choiceField = { type: "string", enum: ["Continue", "Stop"], description: "Continue or stop the drill" };
+ok(silent(run(enumForm({ choice: choiceField }))), "an enum form elicitation prints nothing");
+ok(labels(stored()) === "Continue|Stop|Decline" && stored().detail.field === "choice" &&
+   JSON.stringify(stored().detail.values) === '["Continue","Stop"]' && stored().detail.fields === 1,
+   "a form whose one field is a string enum offers each value plus Decline and names the field and values");
+for (const [why, properties] of [
+  ["a boolean field", { loud: { type: "boolean" } }],
+  ["free text", { nickname: { type: "string" } }],
+  ["two enum fields", { choice: choiceField, other: choiceField }],
+  ["an empty enum", { choice: { type: "string", enum: [] } }],
+  ["a non-string value", { choice: { type: "string", enum: ["a", 2] } }],
+  ["a blank value", { choice: { type: "string", enum: ["a", " "] } }],
+  ["a repeated value", { choice: { type: "string", enum: ["a", "a"] } }],
+  ["more than twelve values", { choice: { type: "string", enum: Array.from({ length: 13 }, (_, i) => `v${i}`) } }],
+]) {
+  run(enumForm(properties));
+  ok(labels(stored()) === "Decline" && stored().detail.values === undefined, `${why} stays Decline-only`);
+}
+run({ ...shot("elicitation_url"), requested_schema: { type: "object", properties: { choice: choiceField } } });
+ok(labels(stored()) === "Decline", "a URL elicitation never becomes a pick list");
+run(shot("elicitation_result_cancel"));
 run(shot("elicitation_url"));
 ok(labels(stored()) === "Decline" && stored().tool_use_id === "elicit-scratch-1" &&
    stored().detail.mode === "url" && stored().detail.url === "https://example.com/scratch-sign-in",

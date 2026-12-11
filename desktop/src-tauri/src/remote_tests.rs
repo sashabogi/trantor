@@ -1319,8 +1319,8 @@ fn a_choice_presses_exactly_one_key_on_the_live_dialog() {
         dialog_sidecar(&dir, kind, id, labels, json!({}));
         let pressed = Mutex::new(Vec::new());
         let row = json!({"kind": "answer", "session": "sid", "toolId": id, "choice": choice});
-        let result = deliver_choice(&row, &dir, || true, |key| {
-            pressed.lock().unwrap().push(key);
+        let result = deliver_choice(&row, &dir, || true, |keys| {
+            pressed.lock().unwrap().extend_from_slice(keys);
             Ok(())
         });
         assert_eq!(result.outcome, "delivered", "{kind} {choice}");
@@ -1332,7 +1332,7 @@ fn a_choice_presses_exactly_one_key_on_the_live_dialog() {
 #[test]
 fn a_stale_not_blocked_or_unoffered_choice_presses_nothing() {
     let dir = scratch("choice-refused");
-    let never = |_: &'static str| -> Result<(), String> { panic!("a refused choice pressed a key") };
+    let never = |_: &[&'static str]| -> Result<(), String> { panic!("a refused choice pressed a key") };
     let row = |id: &str, choice: &str| json!({"kind": "answer", "session": "sid", "toolId": id, "choice": choice});
 
     assert_eq!(deliver_choice(&row("p1", "allow"), &dir, || true, never).outcome, "stale", "no sidecar");

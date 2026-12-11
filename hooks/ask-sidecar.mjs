@@ -173,6 +173,22 @@ function writePermission(input, path) {
     { tool, summary: permissionSummary(input.tool_input) });
 }
 
+// A form whose only field is a string enum (#15735) is a pick list: the phone offers each value,
+// and the desktop fills the field and submits Accept. Booleans, free text and two or more fields
+// stay Decline-only. Values are capped so the option list stays a list.
+const ENUM_LIMIT = 12;
+
+function enumField(schema) {
+  const entries = Object.entries(schema?.properties ?? {});
+  if (entries.length !== 1) return null;
+  const [name, field] = entries[0];
+  const values = field?.type === "string" && Array.isArray(field.enum) ? field.enum : [];
+  const usable = values.length > 0 && values.length <= ENUM_LIMIT &&
+    values.every(value => value === String(value) && value.trim() && value.length <= 200) &&
+    new Set(values).size === values.length;
+  return usable ? { name, values } : null;
+}
+
 function writeElicitation(input, path) {
   const server = String(input.mcp_server_name ?? "").trim();
   const message = clip(input.message);
@@ -180,9 +196,13 @@ function writeElicitation(input, path) {
   const fields = Object.keys(input.requested_schema?.properties ?? {}).length;
   const detail = { server, message, fields, mode };
   if (mode === "url") detail.url = clip(input.url);
+  const pick = mode === "form" ? enumField(input.requested_schema) : null;
+  if (pick) Object.assign(detail, { field: pick.name, values: pick.values });
+  const labels = mode === "form" && fields === 0 ? ["Accept", "Decline"]
+    : pick ? [...pick.values, "Decline"] : ["Decline"];
   const id = String(input.elicitation_id ?? "").trim() || null;
   writePrompt(input, path, "elicitation", id, message || `${server || "An MCP server"} requests your input`,
-    mode === "form" && fields === 0 ? ["Accept", "Decline"] : ["Decline"], detail);
+    labels, detail);
 }
 
 function closePrompt(input, path) {

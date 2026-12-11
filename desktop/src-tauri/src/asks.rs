@@ -48,6 +48,9 @@ struct AskDetail {
     message: String,
     #[serde(default)]
     url: String,
+    /// A form elicitation whose one field is a string enum (#15735): the values, in schema order.
+    #[serde(default)]
+    values: Vec<String>,
 }
 
 /// The declared ask (#7776): the question and its options as offered, passed through untouched
@@ -223,12 +226,43 @@ fn session_sidecar(dir: &Path, session: &str) -> Option<AskSidecar> {
     parse_sidecar(&dir.join(format!("{session}.json"))).ok()
 }
 
-fn dialog_options(ask: &AskSidecar) -> Vec<(&'static str, String)> {
+/// Answer id prefix for a value of an enum form elicitation (#15735): `value:<index>`.
+const VALUE_PREFIX: &str = "value:";
+
+fn dialog_options(ask: &AskSidecar) -> Vec<(String, String)> {
     let declared = ask.ask.as_ref().map(|ask| ask.options.as_slice()).unwrap_or_default();
-    declared
+    let values = enum_values(ask);
+    let picks = values
         .iter()
-        .filter_map(|option| Some((option_id(&ask.kind, &option.label)?, option.label.clone())))
-        .collect()
+        .enumerate()
+        .map(|(index, value)| (format!("{VALUE_PREFIX}{index}"), value.clone()));
+    let closed = declared[values.len()..]
+        .iter()
+        .filter(|option| values.is_empty() || option.label == "Decline")
+        .filter_map(|option| Some((option_id(&ask.kind, &option.label)?.to_string(), option.label.clone())));
+    picks.chain(closed).collect()
+}
+
+/// The enum values an elicitation offers as picks: only when the declared options open with
+/// exactly those values, so a sidecar that disagrees with itself offers no value at all.
+fn enum_values(ask: &AskSidecar) -> &[String] {
+    let declared = ask.ask.as_ref().map(|ask| ask.options.as_slice()).unwrap_or_default();
+    let values = ask.detail.as_ref().map(|detail| detail.values.as_slice()).unwrap_or_default();
+    let agrees = ask.kind == "elicitation"
+        && values.len() <= declared.len()
+        && values.iter().zip(declared).all(|(value, option)| *value == option.label);
+    if agrees { values } else { &[] }
+}
+
+/// Keys that fill an enum form's one field with value `index` and submit Accept, as measured on
+/// Claude Code 2.1.83 (#15735): the form opens on the field row; Backspace unsets it so the list
+/// cursor starts on the first value, Right expands the list, Down moves, Space selects and
+/// collapses, Down moves to Accept, Enter submits.
+fn enum_keys(index: usize) -> Vec<&'static str> {
+    let mut keys = vec!["Backspace", "Right"];
+    keys.extend(std::iter::repeat_n("Down", index));
+    keys.extend(["Space", "Down", "Enter"]);
+    keys
 }
 
 /// What the open sidecar means for the phone while the pane is blocked.
@@ -304,15 +338,16 @@ pub(crate) enum ChoiceOutcome {
 }
 
 /// Carry out a phone's choice on a permission or elicitation dialog (#15166) with exactly one key:
-/// Enter for allow or accept, Escape for deny, decline or cancel. Refuses unless the sidecar still
-/// holds `id` and `blocked` still answers true. Never a digit, an arrow or text.
+/// Enter for allow or accept, Escape for deny, decline or cancel; or, for a value of an enum form
+/// (#15735), the measured key sequence that picks it and submits Accept. Refuses unless the sidecar
+/// still holds `id` and `blocked` still answers true. Never a digit or text.
 pub(crate) fn live_choice(
     dir: &Path,
     session: &str,
     id: &str,
     choice: &str,
     blocked: impl FnOnce() -> bool,
-    press: impl FnOnce(&'static str) -> Result<(), String>,
+    press: impl FnOnce(&[&'static str]) -> Result<(), String>,
 ) -> ChoiceOutcome {
     let Some(ask) = session_sidecar(dir, session) else {
         return ChoiceOutcome::Stale;
@@ -322,10 +357,13 @@ pub(crate) fn live_choice(
         return ChoiceOutcome::Stale;
     }
     let offered = choice == "cancel" || dialog_options(&ask).iter().any(|(id, _)| *id == choice);
-    let key = match choice {
-        "allow" | "accept" => "Enter",
-        "deny" | "decline" | "cancel" => "Escape",
-        _ => return ChoiceOutcome::NotOffered,
+    let keys = match choice {
+        "allow" | "accept" => vec!["Enter"],
+        "deny" | "decline" | "cancel" => vec!["Escape"],
+        _ => match choice.strip_prefix(VALUE_PREFIX).and_then(|index| index.parse::<usize>().ok()) {
+            Some(index) if format!("{VALUE_PREFIX}{index}") == choice => enum_keys(index),
+            _ => return ChoiceOutcome::NotOffered,
+        },
     };
     if !offered {
         return ChoiceOutcome::NotOffered;
@@ -333,7 +371,7 @@ pub(crate) fn live_choice(
     if !blocked() {
         return ChoiceOutcome::Stale;
     }
-    match press(key) {
+    match press(&keys) {
         Ok(()) => ChoiceOutcome::Pressed,
         Err(error) => ChoiceOutcome::Failed(error),
     }
@@ -1220,8 +1258,8 @@ mod tests {
         let dir = temp_dir();
         write_dialog(&dir, "sid", "permission", &["Allow once", "Deny"], serde_json::json!({}));
         let pressed = std::cell::RefCell::new(Vec::new());
-        let press = |key: &'static str| {
-            pressed.borrow_mut().push(key);
+        let press = |keys: &[&'static str]| {
+            pressed.borrow_mut().extend_from_slice(keys);
             Ok(())
         };
         assert_eq!(live_choice(&dir, "sid", "prompt_abc", "allow", || true, press), ChoiceOutcome::Pressed);
@@ -1234,6 +1272,54 @@ mod tests {
         assert_eq!(live_choice(&dir, "sid", "prompt_abc", "accept", || true, press), ChoiceOutcome::NotOffered);
         assert_eq!(live_choice(&dir, "sid", "prompt_abc", "2", || true, press), ChoiceOutcome::NotOffered);
         assert!(pressed.borrow().is_empty(), "a refusal presses nothing");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// #15735: a form whose one field is a string enum offers its values, and a value is the
+    /// measured fill-and-Accept sequence; Decline stays one Escape.
+    #[test]
+    fn an_enum_form_offers_its_values_and_picks_one_with_the_measured_keys() {
+        let dir = temp_dir();
+        let detail = serde_json::json!({ "server": "drill-elicit", "message": "pick one", "fields": 1,
+            "mode": "form", "field": "choice", "values": ["Continue", "Stop"] });
+        write_dialog(&dir, "sid", "elicitation", &["Continue", "Stop", "Decline"], detail.clone());
+        let OpenPrompt::Dialog(prompt) = open_prompt(&dir, "sid") else {
+            panic!("an enum form is a dialog");
+        };
+        assert_eq!(prompt["options"], serde_json::json!([
+            { "id": "value:0", "label": "Continue" }, { "id": "value:1", "label": "Stop" },
+            { "id": "decline", "label": "Decline" }]));
+        assert_eq!(prompt["answerable"], true);
+
+        let pressed = std::cell::RefCell::new(Vec::<Vec<&'static str>>::new());
+        let press = |keys: &[&'static str]| {
+            pressed.borrow_mut().push(keys.to_vec());
+            Ok(())
+        };
+        for choice in ["value:0", "value:1", "decline"] {
+            assert_eq!(live_choice(&dir, "sid", "prompt_abc", choice, || true, press), ChoiceOutcome::Pressed);
+        }
+        assert_eq!(*pressed.borrow(), vec![
+            vec!["Backspace", "Right", "Space", "Down", "Enter"],
+            vec!["Backspace", "Right", "Down", "Space", "Down", "Enter"],
+            vec!["Escape"],
+        ]);
+        pressed.borrow_mut().clear();
+        for choice in ["value:2", "value:01", "value:-1", "value:", "accept", "Continue"] {
+            assert_eq!(live_choice(&dir, "sid", "prompt_abc", choice, || true, press),
+                ChoiceOutcome::NotOffered, "{choice:?}");
+        }
+        assert_eq!(live_choice(&dir, "sid", "prompt_abc", "value:0", || false, press), ChoiceOutcome::Stale);
+        assert!(pressed.borrow().is_empty(), "a refusal presses nothing");
+
+        write_dialog(&dir, "sid", "elicitation", &["Stop", "Continue", "Decline"], detail.clone());
+        let OpenPrompt::Dialog(odd) = open_prompt(&dir, "sid") else { panic!("still a dialog") };
+        assert_eq!(odd["options"], serde_json::json!([{ "id": "decline", "label": "Decline" }]),
+            "values that disagree with the declared options offer no value");
+        write_dialog(&dir, "sid", "permission", &["Continue", "Stop", "Deny"], detail);
+        let OpenPrompt::Dialog(perm) = open_prompt(&dir, "sid") else { panic!("still a dialog") };
+        assert_eq!(perm["options"], serde_json::json!([{ "id": "deny", "label": "Deny" }]),
+            "only an elicitation carries values");
         let _ = fs::remove_dir_all(dir);
     }
 
