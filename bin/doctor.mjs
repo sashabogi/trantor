@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveProject, resolveProjectInfo, resolveHub, DEFAULT_HUB_URL, gitRoot, readProjectId, checkoutFor, localCheckoutFor, orchSessionsPath, PROJECT_MARKER, busDir as resolveBusDir } from "../lib/project.mjs";
 import { loadOrCreate } from "../lib/identity.mjs";
@@ -30,7 +30,8 @@ import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-ret
 import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
-import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, pausedProjects } from "../lib/doctor-standing.mjs";
+import { dutyEpisodeRows, dormantLine, goneQueues, goneSeatLine, liveProjects, orphanLine, pausedProjects, queueSeat, registeredSeats, runnerAlive, seatEnd, worktreeSeats } from "../lib/doctor-standing.mjs";
+import { machineLabel } from "../lib/machine-label.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -563,12 +564,51 @@ section("the fleet (is it actually running?)");
 note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject())));
 {
   const busDir = join(H, ".agent-bus");
+  // #15770: the seats the hubs still list for this machine, read as the owner when there is one,
+  // once per hub this machine routes to — and only when a stuck-looking queue has no worktree here.
+  const seatRosters = async () => {
+    const signedOwner = (() => { try { return cfg.ownerIdentity ? loadOrCreate(cfg.ownerIdentity, "human") : null; } catch { return null; } })();
+    const machineId = (() => { try { return readFileSync(join(busDir, "machine-id"), "utf8").trim(); } catch { return ""; } })();
+    const hubs = [...new Set([process.env.RELAY_URL, ...Object.values(cfg.hubs || {}), cfg.url || DEFAULT_HUB_URL].filter(Boolean).map(String))];
+    const rosters = await Promise.all(hubs.map(hub => sfetchJson(`${hub}/peers`, { method: "GET", identity: signedOwner, signal: AbortSignal.timeout(4000) })
+      .then((r) => (r?.ok ? r.json() : null)).catch(() => null)));
+    return registeredSeats(rosters, { machine: machineLabel(cfg) || process.env.RELAY_HOST_ID || machineId });
+  };
+  // #15770: what a seat says about itself, on disk: `stopped` in its ledger or a retirement record
+  // make its queue leftover mail even where a worktree or a hub row survived, as a retired seat's
+  // worktree does. The process table has the last word — a seat whose runner is up is live.
+  const recordDir = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || busDir;
+  const readText = (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+  let processTable;
+  const commands = () => {
+    if (processTable === undefined) {
+      const snapshot = spawnSync("ps", ["-axo", "command="], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 });
+      processTable = snapshot.status === 0 && snapshot.stdout ? String(snapshot.stdout).split("\n") : null;
+    }
+    return processTable;
+  };
+  const endedSeats = (queues) => {
+    const table = queues.some(q => q.band === "stuck") ? commands() : null;
+    return queues.map(q => {
+      if (q.band !== "stuck") return q;
+      const { persona, project } = queueSeat(q.seat, q.snapshot);
+      if (!persona || !project) return { ...q, end: "", alive: null };
+      const ledger = readText(join(busDir, "logs", `${persona}-${project}.jsonl`));
+      const retired = read(join(recordDir, `retired-${persona}-${project}.json`));
+      const record = read(join(busDir, "seats", `${project}-${persona}.runner.json`));
+      return { ...q, end: seatEnd({ ledger, retired }).end, alive: table ? runnerAlive(table, { persona, label: record?.label }) : null };
+    });
+  };
   // 1. Undelivered queues. crew-runner persists pending-<agent>-<project>.json on every failed
   //    delivery and unlinks it when the queue drains, so a file with an old head means mail is
   //    stuck for that seat — whatever its process table says.
   let stuck = 0;
   const abandonedSeats = [];
+  const goneSeats = [];
   try {
+    // Every queue is read before a line prints: whether a seat is gone needs the hub rosters, and
+    // that read must not move a line's place in the report.
+    const found = [];
     for (const f of readdirSync(busDir).filter(n => n.startsWith("pending-") && n.endsWith(".json"))) {
       const j = read(join(busDir, f));
       const held = [...(j?.wake || []), ...(j?.bcast || [])];
@@ -582,19 +622,29 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
       // ladder doing its job; over a week is an abandoned seat, worth tidying, not alarming about;
       // the band between is the live stall.
       const abandoned = hours >= 24 * 7;
-      if (hours >= 1 && !abandoned) {
+      found.push({ seat, held: held.length, hours, snapshot: j, band: !abandoned && hours >= 1 ? "stuck" : abandoned ? "abandoned" : "queued" });
+    }
+    const queues = endedSeats(found);
+    // A stuck-looking queue whose seat is gone — stopped or retired, or no worktree here and no hub
+    // row from this machine — is leftover mail, not a live stall: one quiet line with the count
+    // and how to clear it.
+    const homed = worktreeSeats(join(busDir, "worktrees"));
+    const homeless = homed ? queues.filter(q => q.band === "stuck" && !homed.has(q.seat)) : [];
+    const registered = homeless.length ? await seatRosters() : null;
+    const gone = new Set(goneQueues(queues.filter(q => q.band === "stuck"), { homed, registered }).map(q => q.seat));
+    for (const q of queues) {
+      if (gone.has(q.seat)) goneSeats.push(q);
+      else if (q.band === "stuck") {
         stuck++;
-        warn(`${seat}: ${held.length} message(s) undelivered, oldest ${hours.toFixed(1)}h old — mail is not moving`,
-          `the runner parks on quota/api failure and only a restart un-parks it: trantor up ${seat.split("-")[0]}   (duty: trantor duty up)`);
-      } else if (abandoned) {
-        abandonedSeats.push(`${seat} (${(hours / 24).toFixed(0)}d)`);
-      } else {
-        note(`${seat}: ${held.length} queued, oldest ${hours.toFixed(1)}h — within the retry ladder`);
-      }
+        warn(`${q.seat}: ${q.held} message(s) undelivered, oldest ${q.hours.toFixed(1)}h old — mail is not moving`,
+          `the runner parks on quota/api failure and only a restart un-parks it: trantor up ${q.seat.split("-")[0]}   (duty: trantor duty up)`);
+      } else if (q.band === "abandoned") abandonedSeats.push(`${q.seat} (${(q.hours / 24).toFixed(0)}d)`);
+      else note(`${q.seat}: ${q.held} queued, oldest ${q.hours.toFixed(1)}h — within the retry ladder`);
     }
     if (abandonedSeats.length) {
       note(`${abandonedSeats.length} abandoned queue(s) older than a week: ${abandonedSeats.join(", ")} — leftovers from finished work, safe to delete`);
     }
+    if (goneSeats.length) note(goneSeatLine(goneSeats, busDir));
     if (!stuck) ok("no live seat is sitting on undelivered mail");
   } catch { note(`no bus directory at ${busDir} yet — nothing has run`); }
 
