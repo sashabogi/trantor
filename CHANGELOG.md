@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.88 (2026-12-11)
+
+- An agent's Landed list no longer goes empty after a view that failed to load. Only "Mark seen", or a list you actually saw, records where you last looked, and the first time you open an agent it starts from the project's list.
+
 ## Trantor 2.1.87 (2026-12-11)
 
 - Clicking an agent that runs on another machine now really selects it: its Landed list narrows to its own commits, and its changed files on that machine stay listed. In 2.1.86 the click did nothing for those agents.
