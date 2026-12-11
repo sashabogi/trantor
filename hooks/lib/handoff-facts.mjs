@@ -2,9 +2,10 @@
 // summary said 9 unpushed commits when git said 17, because nothing cross-checked it.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DERIVED_NOTE } from "../../lib/state/derive.mjs";
 import { asNumber, asRecord, asString } from "../../lib/decode.mjs";
-import { projectMarkerPath } from "../../lib/project.mjs";
+import { busDirFor, isProjectId } from "../../lib/project.mjs";
 import { redactKeys } from "../../lib/redact.mjs";
 
 export const PROBE_DEFAULT_TIMEOUT_MS = 5000;
@@ -45,14 +46,20 @@ export function boardFacts(read) {
   return { ok: true, reason: "", counts: j.counts || {}, cards: cards.slice(0, 20) };
 }
 
-export function readHandoffProbes(projectDir) {
-  if (!projectDir) return [];
+export function handoffProbesPath(projectName, env = process.env) {
+  const id = String(projectName || "").trim();
+  if (!isProjectId(id)) return "";
+  return join(busDirFor(env), "handoff-probes", `${id}.json`);
+}
+
+export function readHandoffProbes(projectName, env = process.env) {
+  const path = handoffProbesPath(projectName, env);
+  if (!path) return [];
   let parsed = null;
-  try { parsed = JSON.parse(readFileSync(projectMarkerPath(projectDir), "utf8")); } catch { return []; }
-  const doc = asRecord(parsed);
-  if (!doc || !Array.isArray(doc.handoffProbes) || !doc.handoffProbes.length) return [];
+  try { parsed = JSON.parse(readFileSync(path, "utf8")); } catch { return []; }
+  if (!Array.isArray(parsed) || !parsed.length) return [];
   const probes = [];
-  for (const raw of doc.handoffProbes.slice(0, PROBE_MAX_COUNT)) {
+  for (const raw of parsed.slice(0, PROBE_MAX_COUNT)) {
     const entry = asRecord(raw);
     if (!entry) continue;
     const name = (asString(entry.name) || "").replace(/[\r\n]+/g, " ").trim();
@@ -104,8 +111,8 @@ function clipProbeOutput(rawOutput, itemBudget) {
   return { lines, used, truncated };
 }
 
-export function runHandoffProbes(projectDir) {
-  const declared = readHandoffProbes(projectDir);
+export function runHandoffProbes(projectDir, projectName, env = process.env) {
+  const declared = readHandoffProbes(projectName, env);
   if (!declared.length) return [];
   let remaining = PROBE_MAX_TOTAL_CHARS;
   const results = [];
@@ -115,6 +122,7 @@ export function runHandoffProbes(projectDir) {
       results.push({ name, ok: false, timedOut: false, exitCode: null, reason: "failed (missing command)", lines: [] });
       continue;
     }
+    // A timeout kills the shell process, not grandchildren it started.
     const r = spawnSync("/bin/sh", ["-c", probe.command], {
       cwd: projectDir,
       encoding: "utf8",
@@ -151,13 +159,13 @@ export function runHandoffProbes(projectDir) {
   return results;
 }
 
-/** @param {{projectDir: string, projectName: string, hubGet: (path: string) => object, now?: number}} a */
-export function computeFacts({ projectDir, projectName, hubGet, now = Date.now() }) {
+/** @param {{projectDir: string, projectName: string, hubGet: (path: string) => object, now?: number, env?: NodeJS.ProcessEnv}} a */
+export function computeFacts({ projectDir, projectName, hubGet, now = Date.now(), env = process.env }) {
   const gitPart = gitFacts(projectDir);
   let read = null;
   try { read = hubGet(`/catchup?project=${encodeURIComponent(projectName)}`); } catch (e) { read = { ok: false, reason: e?.message }; }
   const facts = { computedAt: new Date(now).toISOString(), ...gitPart, board: boardFacts(read) };
-  const probes = runHandoffProbes(projectDir);
+  const probes = runHandoffProbes(projectDir, projectName, env);
   if (probes.length) facts.probes = probes;
   return facts;
 }

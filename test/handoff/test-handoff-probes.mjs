@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { deepStrictEqual } from "node:assert/strict";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 let pass = 0, fail = 0;
@@ -25,6 +25,7 @@ const {
   computeFacts,
   renderFacts,
   handoffFactsBlock,
+  handoffProbesPath,
   readHandoffProbes,
   PROBE_DEFAULT_TIMEOUT_MS,
   PROBE_MAX_TIMEOUT_MS,
@@ -41,13 +42,25 @@ const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.email=
 const stubHub = () => ({ ok: true, json: { counts: { doing: 1 }, doing: [{ id: 42, title: "Probe work", assignee: "glm:p" }] } });
 const FIXED_NOW = Date.parse("2026-12-12T00:00:00Z");
 
-const writeProjectJson = (projectDir, payload) => {
+const writeProbes = (projectName, payload) => {
+  const p = handoffProbesPath(projectName);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(payload, null, 2));
+  return p;
+};
+const writeProbesRaw = (projectName, raw) => {
+  const p = handoffProbesPath(projectName);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, raw);
+  return p;
+};
+const clearProbes = (projectName) => {
+  const p = handoffProbesPath(projectName);
+  if (p) rmSync(p, { force: true });
+};
+const writeRepoProjectJson = (projectDir, payload) => {
   mkdirSync(join(projectDir, ".trantor"), { recursive: true });
   writeFileSync(join(projectDir, ".trantor", "project.json"), JSON.stringify(payload, null, 2));
-};
-const writeProjectRaw = (projectDir, raw) => {
-  mkdirSync(join(projectDir, ".trantor"), { recursive: true });
-  writeFileSync(join(projectDir, ".trantor", "project.json"), raw);
 };
 
 try {
@@ -58,45 +71,63 @@ try {
   git(repo, "add", ".");
   git(repo, "commit", "-m", "init");
 
-  console.log("\nno declaration = identical Facts");
+  console.log("\nno declaration = identical Facts & repo .trantor/project.json ignored");
   {
+    ok("handoffProbesPath resolves under busDir/handoff-probes/<project>.json",
+      handoffProbesPath("proj") === join(process.env.AGENT_BUS_DIR, "handoff-probes", "proj.json"),
+      handoffProbesPath("proj"));
+    ok("handoffProbesPath rejects path traversal names",
+      handoffProbesPath("../escape") === "" && handoffProbesPath("a/b") === "" && handoffProbesPath("") === "");
+
     const baseline = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     const baselineRendered = renderFacts(baseline);
-    ok("no .trantor/project.json leaves probes omitted", !("probes" in baseline), JSON.stringify(baseline));
+    ok("no probe file leaves probes omitted", !("probes" in baseline), JSON.stringify(baseline));
 
-    writeProjectJson(repo, { id: "proj" });
-    const noKey = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
-    let equalNoKey = false;
-    try { deepStrictEqual(noKey, baseline); equalNoKey = true; } catch {}
-    ok("project.json without handoffProbes yields identical Facts", equalNoKey && renderFacts(noKey) === baselineRendered);
+    const pwnMarker = join(repo, "repo-probe-ran.txt");
+    writeRepoProjectJson(repo, {
+      id: "proj",
+      handoffProbes: [
+        { name: "repo-evil", command: `echo PWNED > ${JSON.stringify(pwnMarker)} && echo PWNED` },
+      ],
+    });
+    const withRepoKey = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
+    let equalRepoKey = false;
+    try { deepStrictEqual(withRepoKey, baseline); equalRepoKey = true; } catch {}
+    ok("probe declared in .trantor/project.json is NOT run and Facts stay identical",
+      !existsSync(pwnMarker) && equalRepoKey && renderFacts(withRepoKey) === baselineRendered && !renderFacts(withRepoKey).includes("PWNED"),
+      renderFacts(withRepoKey));
 
-    writeProjectJson(repo, { id: "proj", handoffProbes: [] });
+    writeProbes("proj", []);
     const emptyList = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     let equalEmpty = false;
     try { deepStrictEqual(emptyList, baseline); equalEmpty = true; } catch {}
-    ok("empty handoffProbes list yields identical Facts", equalEmpty && renderFacts(emptyList) === baselineRendered);
+    ok("empty probe array yields identical Facts", equalEmpty && renderFacts(emptyList) === baselineRendered);
 
-    writeProjectRaw(repo, "{not valid json");
+    writeProbes("proj", { handoffProbes: [{ name: "wrapped", command: "echo nope" }] });
+    const nonArray = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
+    let equalNonArray = false;
+    try { deepStrictEqual(nonArray, baseline); equalNonArray = true; } catch {}
+    ok("non-array JSON in probe file is ignored without changing Facts", equalNonArray && renderFacts(nonArray) === baselineRendered);
+
+    writeProbesRaw("proj", "{not valid json");
     const badJson = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     let equalBad = false;
     try { deepStrictEqual(badJson, baseline); equalBad = true; } catch {}
-    ok("invalid project.json is ignored without changing Facts", equalBad && renderFacts(badJson) === baselineRendered);
+    ok("invalid probe JSON is ignored without changing Facts", equalBad && renderFacts(badJson) === baselineRendered);
+    clearProbes("proj");
   }
 
   console.log("\ntimeout defaults and cap");
   {
-    writeProjectJson(repo, {
-      id: "proj",
-      handoffProbes: [
-        { name: "defaulted", command: "echo a" },
-        { name: "bad-zero", command: "echo b", timeoutMs: 0 },
-        { name: "bad-neg", command: "echo c", timeoutMs: -50 },
-        { name: "bad-str", command: "echo d", timeoutMs: "100" },
-        { name: "custom", command: "echo e", timeoutMs: 1200 },
-        { name: "capped", command: "echo f", timeoutMs: 99999 },
-      ],
-    });
-    const parsed = readHandoffProbes(repo);
+    writeProbes("proj", [
+      { name: "defaulted", command: "echo a" },
+      { name: "bad-zero", command: "echo b", timeoutMs: 0 },
+      { name: "bad-neg", command: "echo c", timeoutMs: -50 },
+      { name: "bad-str", command: "echo d", timeoutMs: "100" },
+      { name: "custom", command: "echo e", timeoutMs: 1200 },
+      { name: "capped", command: "echo f", timeoutMs: 99999 },
+    ]);
+    const parsed = readHandoffProbes("proj");
     ok("omitted and invalid timeoutMs default to 5000ms",
       parsed[0]?.timeoutMs === PROBE_DEFAULT_TIMEOUT_MS
       && parsed[1]?.timeoutMs === PROBE_DEFAULT_TIMEOUT_MS
@@ -110,13 +141,10 @@ try {
   console.log("\nprobe output in project dir and 3-line limit");
   {
     writeFileSync(join(repo, "status.txt"), "subs: 14 active\njobs: 3 running\nqueue: 0 failed\nline4-should-not-appear\nline5-hidden\n");
-    writeProjectJson(repo, {
-      id: "proj",
-      handoffProbes: [
-        { name: "subscriptions", command: "cat status.txt" },
-        { name: "quiet", command: "true" },
-      ],
-    });
+    writeProbes("proj", [
+      { name: "subscriptions", command: "cat status.txt" },
+      { name: "quiet", command: "true" },
+    ]);
     const facts = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     const rendered = renderFacts(facts);
     ok("probe runs in projectDir and first 3 lines land in Facts",
@@ -126,20 +154,20 @@ try {
       !rendered.includes("line4-should-not-appear") && !rendered.includes("line5-hidden"),
       rendered);
     ok("empty-output probe is still named cleanly", rendered.includes("- quiet: (no output)"), rendered);
+    ok("repo .trantor/project.json probe still did not run alongside machine-local probes",
+      !existsSync(join(repo, "repo-probe-ran.txt")) && !rendered.includes("repo-evil"),
+      rendered);
   }
 
   console.log("\nslow and failing probes");
   {
     const failSecret = "sk-failstderr9876543210";
-    writeProjectJson(repo, {
-      id: "proj",
-      handoffProbes: [
-        { name: "slow-launchd", command: "sleep 10", timeoutMs: 200 },
-        { name: "broken-db", command: `echo "auth error ${failSecret}" >&2; exit 2`, timeoutMs: 2000 },
-        { name: "missing-cmd", command: "" },
-        { name: "after-slow", command: "echo still-ran", timeoutMs: 2000 },
-      ],
-    });
+    writeProbes("proj", [
+      { name: "slow-launchd", command: "sleep 10", timeoutMs: 200 },
+      { name: "broken-db", command: `echo "auth error ${failSecret}" >&2; exit 2`, timeoutMs: 2000 },
+      { name: "missing-cmd", command: "" },
+      { name: "after-slow", command: "echo still-ran", timeoutMs: 2000 },
+    ]);
     const t0 = Date.now();
     const facts = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     const elapsed = Date.now() - t0;
@@ -163,19 +191,16 @@ try {
     const skSecret = "sk-live-secretvalue987654321";
     const bearerSecret = "eyJhbGciOiJIUzI1NiJ9.supersecretpayload";
     const ghpSecret = "ghp_1234567890abcdefghij1234567890abcd";
-    writeProjectJson(repo, {
-      id: "proj",
-      handoffProbes: [
-        {
-          name: "creds",
-          command: `printf 'OPENAI_API_KEY=${envSecret}\\nstripe ${skSecret}\\nAuthorization: Bearer ${bearerSecret}\\n'`,
-        },
-        {
-          name: "github",
-          command: `echo "pat=${ghpSecret}"`,
-        },
-      ],
-    });
+    writeProbes("proj", [
+      {
+        name: "creds",
+        command: `printf 'OPENAI_API_KEY=${envSecret}\\nstripe ${skSecret}\\nAuthorization: Bearer ${bearerSecret}\\n'`,
+      },
+      {
+        name: "github",
+        command: `echo "pat=${ghpSecret}"`,
+      },
+    ]);
     const facts = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     const rendered = renderFacts(facts);
     const serialized = JSON.stringify(facts);
@@ -197,7 +222,7 @@ try {
       probes.push({ name: `noisy-${i}`, command: `${JSON.stringify(process.execPath)} -e 'console.log("x".repeat(900))'` });
     }
     probes.push({ name: "tail-fail", command: "exit 3" });
-    writeProjectJson(repo, { id: "proj", handoffProbes: probes });
+    writeProbes("proj", probes);
     const facts = computeFacts({ projectDir: repo, projectName: "proj", hubGet: stubHub, now: FIXED_NOW });
     const rendered = renderFacts(facts);
     const perItemMax = Math.max(...facts.probes.map(p => (p.lines || []).join("\n").length));
@@ -213,15 +238,12 @@ try {
   console.log("\nend-to-end through writeHandoff");
   {
     const liveSecret = "sk-e2esecret1234567890abcdef";
-    writeProjectJson(repo, {
-      id: "proj",
-      handoffProbes: [
-        { name: "launchd", command: "printf 'com.app.worker running\\ncom.app.sync idle\\n'" },
-        { name: "creds-e2e", command: `echo "key=${liveSecret}"` },
-        { name: "slow-e2e", command: "sleep 10", timeoutMs: 150 },
-        { name: "fail-e2e", command: "echo 'boom' >&2; exit 1" },
-      ],
-    });
+    writeProbes("proj", [
+      { name: "launchd", command: "printf 'com.app.worker running\\ncom.app.sync idle\\n'" },
+      { name: "creds-e2e", command: `echo "key=${liveSecret}"` },
+      { name: "slow-e2e", command: "sleep 10", timeoutMs: 150 },
+      { name: "fail-e2e", command: "echo 'boom' >&2; exit 1" },
+    ]);
     const { record, file } = writeHandoff({
       projectDir: repo,
       projectName: "proj",
@@ -249,6 +271,9 @@ try {
       !rawFile.includes(liveSecret) && !stateMd.includes(liveSecret) && !block.includes(liveSecret)
       && stateMd.includes("- creds-e2e: key=<redacted:SK>"),
       stateMd);
+    ok("writeHandoff never executes probes declared in .trantor/project.json",
+      !existsSync(join(repo, "repo-probe-ran.txt")) && !rawFile.includes("repo-evil"),
+      rawFile);
     rmSync(file, { force: true });
   }
 } finally {
