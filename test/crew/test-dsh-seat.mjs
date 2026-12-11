@@ -62,12 +62,13 @@ async function drill(script, settled) {
 // ---- success path: command shape, prompt delivery, env ----------------------------------
 {
   const r = await drill(`#!/bin/sh
-printf '%s\\n' "$@" > "$(dirname $0)/../argv.log"
+printf '%s\\0' "$@" > "$(dirname $0)/../argv.log"
 env | grep '^RELAY_' > "$(dirname $0)/../env.log"
 echo "dsh-drill answer"
 exit 0
 `, ({ work, registers }) => readLog(work, "env.log").includes("RELAY_URL=") && registers.length > 0);
-  const argv = r.argvLog.trim().split("\n");
+  // NUL-separated: the prompt is one argument even when it spans lines (the wake budget block, #15782)
+  const argv = r.argvLog.split("\0").slice(0, -1);
   ok("invokes `dsh --profile trantor <task>`", argv[0] === "--profile" && argv[1] === "trantor" && argv.length === 3, JSON.stringify(argv));
   ok("the task positional carries the kickoff prompt", /kickoff: introduce yourself/.test(argv[2] || ""), (argv[2] || "").slice(0, 60));
   ok("seat env carries the RELAY_* identity for the profile's hooks + relay MCP",
