@@ -20,6 +20,7 @@ import { resolveAgentLaunchSpecs, seatCliProblem } from "../lib/agent-preference
 import { machineSelf } from "../lib/machines.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "./crew/remote-up.mjs";
 import { readConfig, checkoutFor } from "../lib/project.mjs";
+import { fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const [command = "up", ...inputArgs] = process.argv.slice(2);
 const jsonMode = inputArgs.includes("--json");
@@ -97,9 +98,18 @@ async function runUp(args, verify = true) {
     return 1;
   }
   if (!ctx.dry) {
-    const missing = [...new Set(options.specs.map(spec => spec.split(":")[0]))]
+    const agents = [...new Set(options.specs.map(spec => spec.split(":")[0]))];
+    const missing = agents
       .map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env))).filter(Boolean);
     if (missing.length) { for (const line of missing) console.error(line); return 1; }
+    if (agents.includes("kimi")) {
+      const kimi = readKimiAuth(ctx.home);
+      if (!kimi.signedIn) {
+        const machines = await fetchKimiSignedInMachines({ home: ctx.home, env: ctx.env, project: ctx.project });
+        throw new Error(kimiSignedOutMessage({ machines }));
+      }
+      console.log(`[crew] kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`);
+    }
   }
   prune(ctx, adapters);
   connect();

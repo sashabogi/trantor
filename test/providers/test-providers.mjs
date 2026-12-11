@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// test-providers.mjs — the #6390 gate: EVERY registry state proven from stubbed seams.
-// Seams (no module mocking, no network): opts.home (artifact paths), opts.env (keys), opts.path
-// (binary detect — a fake bin dir can make `kimi` exist), opts.probe (the balances-backed live
-// check), opts.now. The frozen contract the Accounts pane (#6391) and wizard (#6392) build
-// against is asserted row-shape-exact: state + reason are NEVER blank (the kimi-bar rule).
+// test-providers.mjs — the #6390 gate: every registry state proven from stubbed seams
+// (opts.home, opts.env, opts.path, opts.probe, opts.now), asserting exact frozen row shape.
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,6 +58,8 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
   writeFileSync(join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "t", expiresAt: new Date(NOW + 86400e3).toISOString() } }));
   mkdirSync(join(home, ".codex"), { recursive: true });
   writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "a", id_token: `x.${Buffer.from(JSON.stringify({ email: "user@example.invalid" })).toString("base64url")}.y` } }));
+  mkdirSync(join(home, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(home, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({ access_token: "k", refresh_token: "r" }));
   const table = {
     claude: { provider: "claude", ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 19 }] },
     codex: { provider: "codex", ok: true, kind: "windows", plan: "ChatGPT prolite", windows: [{ name: "7d", usedPct: 4 }] },
@@ -98,7 +97,7 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
   let probed = false;
   const r = await one("kimi", { kimi: async () => { probed = true; return { ok: true }; } }, { bin: ["kimi"] });
   ok("cli-login with binary but no credential → not_logged_in", r.state === "not_logged_in", r.reason);
-  ok("not_logged_in reason names the artifact AND the login fix", /\.kimi\/credentials/.test(r.reason) && /login/.test(r.reason), r.reason);
+  ok("not_logged_in reason names the artifact AND the login fix", /\.kimi-code\/credentials\/kimi-code\.json/.test(r.reason) && /login/.test(r.reason), r.reason);
   ok("not_logged_in skips the probe (it would only echo the miss back)", !probed);
   ok("not_logged_in actions lead with login", r.actions[0] === "login" && r.actions.includes("recheck") && r.actions.includes("remove"));
 }
@@ -150,8 +149,8 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
   ok("an unrelated probe failure → unknown, reason carries the error", r.state === "unknown" && /boom/.test(r.reason), r.reason);
   ok("a THROWING probe is fail-soft → unknown, never an exception out", ((await one("deepseek", { deepseek: new Error("socket gone") }, { env: { DEEPSEEK_API_KEY: "sk-x" }, bin: ["opencode"] })).state) === "unknown");
 }
-// THE REAL-MACHINE SHAPE (2026-09-04): qwen authenticates by API key on a machine with no qwen
-// CLI — the binary gate must not hide the account truth. Auth present → the probe decides.
+// Real-machine shape: qwen authenticates by API key on a machine with no qwen CLI —
+// the binary gate must not hide the account truth. Auth present → the probe decides.
 {
   const r = await one("qwen", { qwen: { provider: "qwen", ok: true, kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: NOW + 3 * 86400e3 } }, { env: { QWEN_API_KEY: "sk-q" } });
   ok("authed provider without its binary still probes → over_quota, not not_installed", r.state === "over_quota", r.reason);
@@ -160,7 +159,10 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
 // THE NAMESAKE BUG: kimi answered, remainingPct is null (plan numbers the key can't read) — the
 // row used to render a blank "plan". Now: connected + the adapter's detail line as the reason.
 {
-  const r = await one("kimi", { kimi: { provider: "kimi", ok: true, kind: "quota", remainingPct: null, plan: "intermediate", detail: "100% in 5h window" } }, { env: { KIMI_API_KEY: "sk-k" }, bin: ["kimi"] });
+  const home = mkHome();
+  mkdirSync(join(home, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(home, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({ access_token: "k", refresh_token: "r" }));
+  const r = await one("kimi", { kimi: { provider: "kimi", ok: true, kind: "quota", remainingPct: null, plan: "intermediate", detail: "100% in 5h window" } }, { home, bin: ["kimi"] });
   ok("kimi with no readable % is still CONNECTED (the call answered)", r.state === "connected", r.reason);
   ok("kimi's reason is the window detail — never a blank plan", r.reason.includes("100% in 5h window") && r.reason.trim().length > 0, r.reason);
 }
