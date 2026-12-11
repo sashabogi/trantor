@@ -63,24 +63,27 @@ function SeatRow({ seat, status, scope, open, filesId, onPickScope, onToggleRemo
   /** present only in Developer mode, for a local seat with work to land */
   onLand?: () => void; landing: boolean;
 }) {
-  const remote = !seat.hasWorktree && !!status;
+  const remote = !seat.hasWorktree;
   const branch = status ? status.branch ?? "detached" : seat.branch ?? "no branch read";
   const ahead = status?.ahead ?? seat.ahead;
   const trailing = [ahead ? `↑${ahead}` : "", status ? fileCount(status.fileCount) : ""].filter(Boolean).join(" · ");
   const title = seat.hasWorktree
     ? `Read ${branch}${ahead ? ` · ${ahead} unlanded` : ""}`
-    : status ? `${fileCount(status.fileCount)} on ${status.machine} · read only` : "This session has no worktree to read";
+    : status ? `${fileCount(status.fileCount)} on ${status.machine} · read only` : "Read this seat’s Landed history; remote file status is unavailable";
   return <>
     <ListRow selected={scope === seat.seat} name={seatLabel(seat.seat)}
       meta={<span className="v2-mono">{branch}</span>} leading={<Avatar name={seat.seat} size={16} presence={seat.presence} />}
       trailing={trailing ? <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">{trailing}</span> : undefined}
-      main={{ "data-scope-row": seat.seat, disabled: !seat.hasWorktree && !status,
+      main={{ "data-scope-row": seat.seat,
         "aria-pressed": scope === seat.seat, "aria-expanded": remote ? open : undefined,
         "aria-controls": remote ? filesId : undefined,
-        onClick: () => { if (seat.hasWorktree) onPickScope(seat.seat); else if (status) { onPickScope(seat.seat); onToggleRemote(); } }, title }}
+        onClick: () => { onPickScope(seat.seat); if (remote) onToggleRemote(); }, title }}
       end={onLand && <Button size="sm" data-land={seat.seat} busy={landing} busyLabel="Landing…" disabledReason={landing ? "Landing this seat" : null} onClick={onLand}
         title={`Merge ${seat.branch ?? `seat/${seat.seat}`} into the checkout, if the project's git policy allows it`}
         className="mr-1.5 !px-1.5 !text-v2-micro">Land</Button>} />
+    {remote && open && !status && <div id={filesId} className="px-5 py-1 text-v2-body text-[var(--v2-muted)]">
+      Remote file status unavailable. Landed history is read from this machine’s checkout.
+    </div>}
     {remote && open && status && <RemoteFiles id={filesId} status={status} onOpen={onOpenRemoteFile ? path => onOpenRemoteFile(status.seat, status.machine, path) : undefined} />}
   </>;
 }

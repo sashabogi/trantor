@@ -213,6 +213,9 @@ pub(crate) struct GitLogEntry {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct GitPanel {
+    /// False when this panel borrows main history for a seat on another machine.
+    #[serde(rename = "localWorktree")]
+    pub(crate) local_worktree: bool,
     pub(crate) branch: String,
     pub(crate) upstream: Option<String>,
     pub(crate) remote: Option<String>,
@@ -723,6 +726,7 @@ pub(crate) async fn git_panel_scoped(worktree: &Path, limit: u32, since: Option<
             &run_git_text_io(worktree, &["diff", "--numstat", "--cached", EMPTY_TREE]).await?,
         );
         return Ok(GitPanel {
+            local_worktree: true,
             branch,
             upstream: None,
             remote: sync_remote(worktree).await?,
@@ -757,6 +761,7 @@ pub(crate) async fn git_panel_scoped(worktree: &Path, limit: u32, since: Option<
     };
 
     Ok(GitPanel {
+        local_worktree: true,
         branch,
         upstream,
         remote: sync_remote(worktree).await?,
@@ -786,6 +791,7 @@ fn panel_dir_in(dev_root: &Path, bus: &Path, project: &str, scope: &GitScope) ->
 async fn remote_seat_panel(dir: &Path, limit: u32, since: Option<&str>, seat: &str) -> Result<GitPanel, String> {
     let mut panel = git_panel_scoped(dir, limit, since, Some(seat)).await?;
     // Main supplies only history. Its dirty files and upstream are not the remote seat's work.
+    panel.local_worktree = false;
     panel.branch = String::new();
     panel.upstream = None;
     panel.remote = None;
@@ -1029,6 +1035,9 @@ mod git_panel_tests {
         git(&["commit", "--allow-empty", "-m", "other seat\n\nTrantor-Seat: codex-9:trantor"]);
         std::fs::write(root.join("main-only.txt"), "dirty main file").unwrap();
         let panel = remote_seat_panel(&root, 30, Some(base.trim()), "codex-12:trantor").await.unwrap();
+        assert!(!panel.local_worktree);
+        assert_eq!(serde_json::to_value(&panel).unwrap()["localWorktree"], false);
+        assert!(git_panel_at(&root, 30, None).await.unwrap().local_worktree);
         assert_eq!(panel.landed.commits.len(), 1);
         assert_eq!(panel.landed.commits[0].sha, merged.trim());
         assert!(panel.landed.commits[0].merge);

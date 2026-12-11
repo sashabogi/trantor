@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HubClient, hubForProject, type WorktreeStatus } from "../../../shared/api/client";
 import type { SeatInfo } from "../../screens/Code/model";
 
@@ -30,7 +30,7 @@ function appActive(): boolean {
 
 export type WorktreeStatusClient = Pick<HubClient, "worktreeStatuses" | "streamWorktreeStatuses">;
 
-/** Catch up once per visible, focused appearance; no work continues in a hidden app. */
+/** Read once even when unfocused; stream and catch up on focused appearances. */
 export function useWorktreeStatuses(project: string, supplied?: WorktreeStatusClient): WorktreeStatus[] {
   const [resolved, setResolved] = useState<{ project: string; client: HubClient } | null>(null);
   const [active, setActive] = useState(appActive);
@@ -58,21 +58,27 @@ export function useWorktreeStatuses(project: string, supplied?: WorktreeStatusCl
     };
   }, []);
 
+  const initialRead = useRef<{ project: string; client: WorktreeStatusClient } | null>(null);
   const client = supplied ?? (resolved?.project === project ? resolved.client : null);
   useEffect(() => {
-    if (!client || !active) return;
+    if (!client) return;
+    const first = initialRead.current?.client !== client || initialRead.current?.project !== project;
+    if (!active && !first) return;
     let alive = true;
     let streamed: WorktreeStatus[] = [];
-    const off = client.streamWorktreeStatuses(project, status => {
+    const off = active ? client.streamWorktreeStatuses(project, status => {
       if (!alive) return;
       streamed = mergeWorktreeStatuses(streamed, [status]);
       setSnapshot(previous => ({
         project,
         statuses: mergeWorktreeStatuses(previous.project === project ? previous.statuses : [], [status]),
       }));
-    });
+    }) : () => {};
     void client.worktreeStatuses(project).then(statuses => {
-      if (alive) setSnapshot({ project, statuses: mergeWorktreeStatuses(statuses, streamed) });
+      if (alive) {
+        initialRead.current = { project, client };
+        setSnapshot({ project, statuses: mergeWorktreeStatuses(statuses, streamed) });
+      }
     }).catch(() => {});
     return () => { alive = false; off(); };
   }, [active, client, project]);

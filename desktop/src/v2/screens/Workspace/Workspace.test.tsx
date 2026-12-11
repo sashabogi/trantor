@@ -50,11 +50,11 @@ const HOLD: FileHold = { id: 7, project: "trantor", file: "src/a.ts", session: "
 // #14514: tasks may carry optional stamps (updated/ts) the slim hub rows really send.
 type HubReply = { peers: Peer[] } | { tasks: Card[] } | { holds: FileHold[] } | { ok: boolean; id: number };
 type Calls ={ path: string; method: string; body: string | null }[];
-function fakeClient(calls: Calls, holds: FileHold[] = []) {
+function fakeClient(calls: Calls, holds: FileHold[] = [], peers: Peer[] = PEERS) {
   return new HubClient("http://hub.test", async ({ method, path, body }) => {
     calls.push({ path, method, body });
     const json = (reply: HubReply) => ({ status: 200, body: JSON.stringify(reply) });
-    if (path.startsWith("/peers")) return json({ peers: PEERS });
+    if (path.startsWith("/peers")) return json({ peers });
     if (path.startsWith("/tasks")) return json({ tasks: CARDS });
     if (path.startsWith("/holds")) return json({ holds });
     return json({ ok: true, id: 1 });
@@ -124,6 +124,16 @@ const chipFor = (name: string) => [...host.querySelectorAll('[role="tab"]')].fin
 const terminalAgents = () => [...host.querySelectorAll('[data-slot="seat"] [data-testid=terminal]')].map(t => t.getAttribute("data-agent"));
 
 describe("seat strip", () => {
+  it("keeps a remote seat selected as the source-control scope", async () => {
+    mem.set("trantor.v2.mode", "orchestrator");
+    const peers = PEERS.map(p => p.session === "codex-8:trantor" ? { ...p, machine: "netcup" } : p);
+    await mountScreen(fakeClient([], [], peers));
+    await click(chipFor("codex-8"));
+    await click(host.querySelector('button[aria-label="Open files"]'));
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(host.querySelector('[data-review-band]')?.textContent).toContain("Reviewing codex-8's work");
+  });
+
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {
     await mountScreen(fakeClient([]));
     const terminal = host.querySelector('[data-testid="terminal"]');

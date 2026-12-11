@@ -115,17 +115,18 @@ function useFetch(project: string, scope: string | null, onMutated: () => void) 
 type ViewProps = ScmSidebarProps & { worktrees: AgentWorktree[] };
 
 /** #14300: an agent worktree picked where the host does not scope by it (the Workspace) is read by the sidebar alone. */
-function WorktreeScoped(p: ViewProps & { own: string }) {
+function WorktreeScoped(p: ViewProps & { own: string | null }) {
   const remote = p.seats.some(s => s.seat === p.own && !s.hasWorktree);
   useEffect(() => {
     // A remote seat reads the same main history: its first visit narrows the checkout's
     // existing Landed window, then keeps its own marker when the operator marks it seen.
     const seen = readLandedSeen(p.project, null);
-    if (remote && seen && !readLandedSeen(p.project, p.own)) writeLandedSeen(p.project, p.own, seen);
+    if (remote && p.own && seen && !readLandedSeen(p.project, p.own)) writeLandedSeen(p.project, p.own, seen);
   }, [p.project, p.own, remote]);
-  const { state, refresh } = useScopeGit(p.project, p.own);
-  return <ScmSidebarView {...p} scope={p.own} state={state} onMutated={() => { refresh(); p.onMutated(); }}
-    scopeName={isWorktreeScope(p.own) ? scopeWorktreeLabel(p.own, p.worktrees) : p.own} />;
+  const { state, refresh } = useScopeGit(p.project, p.own ?? p.scope);
+  const scopeName = p.own ? isWorktreeScope(p.own) ? scopeWorktreeLabel(p.own, p.worktrees) : p.own : p.scopeName;
+  return <ScmSidebarView {...p} scope={p.own ?? p.scope} state={p.own ? state : p.state}
+    onMutated={() => { if (p.own) refresh(); p.onMutated(); }} scopeName={scopeName} />;
 }
 
 export function ScmSidebar(p: ScmSidebarProps) {
@@ -143,10 +144,10 @@ export function ScmSidebar(p: ScmSidebarProps) {
   const report = p.onShownScope;
   useEffect(() => { report?.(shown); }, [report, shown]);
   const view = { ...p, worktrees, onPickScope };
-  if (own) return <WorktreeScoped {...view} own={own} />;
-  if (p.scope && p.seats.some(s => s.seat === p.scope && !s.hasWorktree)) return <WorktreeScoped {...view} own={p.scope} />;
+  const remoteScope = p.scope && p.seats.some(s => s.seat === p.scope && !s.hasWorktree) ? p.scope : null;
   const scopeName = p.scope && isWorktreeScope(p.scope) ? scopeWorktreeLabel(p.scope, worktrees) : p.scopeName;
-  return <ScmSidebarView {...view} scopeName={scopeName} />;
+  // Keep one component tree while changing scope so the already-read remote files stay mounted.
+  return <WorktreeScoped {...view} own={own ?? remoteScope} scopeName={scopeName} />;
 }
 
 const VIEWS = [{ value: "changes", label: "Changes" }, { value: "files", label: "Files" }, { value: "search", label: "Search" }] as const satisfies readonly { value: ScmView; label: string }[];
@@ -249,7 +250,7 @@ function ScmSidebarView(p: ViewProps) {
         <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {toolbarSlot && <ExplorerTree key={p.explorerKey ?? 0} project={p.project} seat={p.scope} onOpen={p.onOpenFile} openPath={p.selectedPath ?? null} toolbarSlot={toolbarSlot} />}
         </div>
-        {snap && <div data-scm-history className="flex shrink-0 flex-col border-t border-[var(--v2-edge-soft)]">
+        {(snap || remoteSeat) && <div data-scm-history className="flex shrink-0 flex-col border-t border-[var(--v2-edge-soft)]">
           <HistorySections {...p} snap={snap} contained />
         </div>}
       </>}
@@ -316,13 +317,13 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
           <AgentsSection project={p.project} worktrees={p.worktrees} scope={p.scope} onPickScope={p.onPickScope} />
         </CollapsibleSection>
       )}
-      {snap && <HistorySections {...p} snap={snap} />}
+      {(snap || remoteSeat) && <HistorySections {...p} snap={snap} />}
     </>
   );
 }
 
 /** Recent commits, Stashes, and Branches and seats: under the changes, or pinned under the Files tree (contained). */
-function HistorySections(p: ViewProps & { snap: ScopeSnapshot; contained?: boolean }) {
+function HistorySections(p: ViewProps & { snap: ScopeSnapshot | null; contained?: boolean }) {
   const { snap, contained } = p;
   const remoteSeat = p.seats.some(s => s.seat === p.scope && !s.hasWorktree);
   const mode = useShellMode();
@@ -331,7 +332,7 @@ function HistorySections(p: ViewProps & { snap: ScopeSnapshot; contained?: boole
   const canLand = landOffered(layout, { source: policy.source, effective: effectivePolicy(policy, mode) });
   return (
     <>
-      {!remoteSeat && <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
+      {!remoteSeat && snap && <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
         <CommitsSection key={p.scope ?? "project"} log={snap.log} onOpen={p.onOpenCommit} />
       </CollapsibleSection>}
       {!remoteSeat && layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false} contained={contained}>

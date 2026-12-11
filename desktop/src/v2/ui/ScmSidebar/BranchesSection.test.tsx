@@ -2,7 +2,7 @@
 // #14047 drill: Branches and seats lists the main checkout and every seat with branch and unlanded
 // count, marks the scope on screen, disables worktree-less seats with the reason in the title, and
 // a row click re-scopes the sidebar. Fakes: Tauri IPC, an injected hub client and per-test localStorage.
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -122,13 +122,19 @@ describe("Branches and seats", () => {
     expect(picked).toEqual(["glm-5", null]);
   });
 
-  it("a seat with no worktree is disabled with the reason in its title", async () => {
+  it.each(["missing", "failed"])("selects a remote seat when its status read is %s", async failure => {
+    scope = null;
+    if (failure === "failed") client.worktreeStatuses = async () => { throw new Error("hub unavailable"); };
     await render();
     const kimi = row("kimi-9");
-    expect(kimi?.disabled).toBe(true);
-    expect(kimi?.title).toContain("no worktree");
+    expect(kimi?.disabled).toBe(false);
     await click(kimi);
-    expect(picked).toEqual([]);
+    expect(picked).toEqual(["kimi-9"]);
+    scope = picked[0];
+    await render();
+    expect(row("kimi-9")?.getAttribute("aria-pressed")).toBe("true");
+    expect(row("main")?.getAttribute("aria-pressed")).toBe("false");
+    expect(host.textContent).not.toContain("No changed files.");
   });
 
   it("a remote snapshot enables the row and selects its scope and keeps its read-only changed files", async () => {
@@ -200,6 +206,34 @@ describe("Branches and seats", () => {
     expect(row("glm-5")?.textContent).toContain("3 files");
     await click(row("glm-5"));
     expect(picked).toEqual(["glm-5"]);
+  });
+
+  it("reads the initial remote status while unfocused without opening a stream", async () => {
+    focused = false;
+    statuses = [REMOTE];
+    await render();
+    expect(statusReads).toBe(1);
+    expect(stream.listeners.size).toBe(0);
+    expect(row("kimi-9")?.textContent).toContain("seat/kimi-9");
+    await click(row("kimi-9"));
+    expect(picked).toEqual(["kimi-9"]);
+    expect(host.querySelector('[data-remote-files="kimi-9"]')?.textContent).toContain("docs/live.md");
+    await act(async () => { focused = true; window.dispatchEvent(new Event("focus")); });
+    await flush();
+    expect(statusReads).toBe(2);
+    expect(stream.listeners.size).toBe(1);
+  });
+
+  it("finishes the unfocused initial read after StrictMode restarts its effect", async () => {
+    focused = false;
+    statuses = [REMOTE];
+    await act(async () => {
+      root.render(<StrictMode><BranchesSection project="trantor" scope={scope} seats={SEATS}
+        onPickScope={s => picked.push(s)} client={client} /></StrictMode>);
+    });
+    await flush();
+    expect(row("kimi-9")?.textContent).toContain("seat/kimi-9");
+    expect(stream.listeners.size).toBe(0);
   });
 
   it("closes the stream while unfocused or hidden and catches up once on return", async () => {
