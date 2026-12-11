@@ -68,6 +68,7 @@ import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireId
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
+import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
 import { codexSessionId, geminiSessionId, herdrReportArgs, runnerResumeArgv } from "../lib/herdr-integration.mjs";
@@ -497,6 +498,18 @@ function savePending(wake, bcast) {
     if (!wake.length && !bcast.length && !seenLedger.length && !awaitingAsk) { try { unlinkSync(PENDF); } catch {} return; }
     writePending({ persona: PERSONA, agent: AGENT, project: PROJ, ts: Date.now(), cursor: pendingCursor, wake, bcast, seen: seenLedger, ask: awaitingAsk?.id || 0, askTo: awaitingAsk?.to || "" });
   } catch {}
+}
+// #15362: owed entries end when their work is over — card done, card reassigned, past the TTL.
+const OWED_TTL = Number(process.env.TRANTOR_OWED_TTL_MS) > 0 ? Number(process.env.TRANTOR_OWED_TTL_MS) : OWED_TTL_MS;
+async function pruneOwed(messages, when) {
+  const cardOf = async id => (await api(`/card?project=${encodeURIComponent(PROJ)}&id=${id}`))?.task || null;
+  const r = await pruneOwedWake(messages, { session: SESSION, cardOf, ttlMs: OWED_TTL });
+  if (r.dropped.length) {
+    const text = owedDropNote(SESSION, r.dropped, when);
+    log(`\x1b[33m${text}\x1b[0m`);
+    await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
+  }
+  return r;
 }
 function writePending(snapshot) {
   const tmp = `${PENDF}.tmp-${process.pid}`;
@@ -1790,7 +1803,10 @@ async function resolveWakeCard(messages, { session }) {
   else if (restored.cursor != null) cursor = restored.cursor;
   else try { const r = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=0`); cursor = r.cursor || 0; } catch {}
   pendingCursor = cursor;
-  const owedWake = restored.wake.filter(shouldWake);
+  // #15362: a restart is where finished contracts used to come back — prune before announcing.
+  const restoredPrune = await pruneOwed(restored.wake.filter(shouldWake), "on runner restart");
+  const owedWake = restoredPrune.kept;
+  if (!owedWake.length && restoredPrune.dropped.length) restored.ask = 0;
   // kind "agent" on every beat (#6075): the peer row's kind is the hub's OWN record of what a
   // session is — the overseer's declared-crew exemption reads it, and on the remote hub there is
   // no crew-windows.txt to fall back to. /register preserves absent fields, so a seat running an
@@ -1835,6 +1851,7 @@ async function resolveWakeCard(messages, { session }) {
   let refreshSwapInbox = !!process.env.CREW_SWAP_STAGE && pendingWake.length > 0;
   stampWakeDelivery(pendingWake);
   let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
+  if (restoredPrune.dropped.length) savePending(pendingWake, pendingBcast);
   if (shed) {
     log(`\x1b[33mdropped ${shed} expired hub staleness alert(s) older than ${Math.round(HUB_ALERT_TTL_MS / 60000)}m — they describe conditions that have long since changed\x1b[0m`);
     // Persist the shed queue NOW: `trantor duty status` reads the FILE, and disk and memory
@@ -2069,6 +2086,19 @@ async function resolveWakeCard(messages, { session }) {
     // reply-linked outcomes, and the old stable marker before direct-address logic sees them. Status
     // broadcasts are presence chatter and are dropped rather than saved as future prompt context.
     msgs = msgs.filter(m => !isReceipt(m) && !isStatusBroadcast(m));
+    // #15362: "cancel" with re = an owed id ends that entry; the cancel itself buys no turn.
+    const cancelled = cancelledOwedIds(msgs, pendingWake, { session: SESSION, orchestrator: `${hostId()}:${PROJ}` });
+    if (cancelled.size) {
+      const gone = pendingWake.filter(m => cancelled.has(String(m.id)));
+      pendingWake = pendingWake.filter(m => !cancelled.has(String(m.id)));
+      msgs = msgs.filter(m => !(m.to === SESSION && cancelled.has(String(m.re))));
+      if (!pendingWake.length) { awaitingAsk = null; retryAt = 0; deliveryFails = 0; }
+      savePending(pendingWake, pendingBcast);
+      const text = owedDropNote(SESSION, gone.map(m => ({ message: m, reason: "cancelled by its sender" })), "on request");
+      log(`\x1b[33m${text}\x1b[0m`);
+      await api("/send", { from: SESSION, to: "all", project: PROJ, kind: "status", text }).catch(() => {});
+      if (!msgs.length) continue;
+    }
     // #7778: ids in the seen-set already reached the model through the session's own inbox read
     // mid-turn (recorded at the last clean turn boundary). The poll filters by THIS runner's cursor,
     // not the shared ledger, so the second reader stands down here and the cursor adopts the consumed
@@ -2201,6 +2231,13 @@ async function resolveWakeCard(messages, { session }) {
     // later turn — only the turn the answer released reads it.
     const resumedAfterAsk = askReleased;
     askReleased = false;
+    // #15362: a contract whose card closed while it waited (park, backoff, ask) ends here.
+    const owedPrune = await pruneOwed(pendingWake, "before redelivery");
+    if (owedPrune.dropped.length) {
+      pendingWake = owedPrune.kept;
+      savePending(pendingWake, pendingBcast);
+      if (!pendingWake.length) { retryAt = 0; deliveryFails = 0; noDeliveryRetry = false; return; }
+    }
     const wake = pendingWake;
     const dutyPlan = DUTY_NUDGES
       ? await claimDutyNudges({
