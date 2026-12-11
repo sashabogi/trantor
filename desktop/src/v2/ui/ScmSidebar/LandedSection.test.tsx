@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitLandedCommit } from "../../../features/code/gitApi";
-import { LandedSection } from "./LandedSection";
+import { LandedSection, SeatIdle, seatIsIdle } from "./LandedSection";
 
 // SAFETY: React reads this global flag to know act() is in use; adding it to globalThis changes nothing else.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -57,5 +57,22 @@ describe("a Landed row in a narrow column (#14803)", () => {
     expect(word?.textContent).toBe(" files");
     expect(classes(word).some(c => /^@max-\[[^\]]+\]:hidden$/.test(c))).toBe(true);
     expect(row?.querySelector("[data-landed-count]")?.firstChild?.textContent).toBe("2");
+  });
+});
+
+describe("a seat with nothing of its own (#15773)", () => {
+  const quiet = { status: [], ahead: 0, landed: [] };
+  it("names the seat instead of showing main's commits", () => {
+    act(() => root.render(<SeatIdle name="glm-7" />));
+    const idle = host.querySelector("[data-seat-idle]");
+    expect(idle?.textContent).toContain("glm-7 has nothing in progress");
+    expect(host.querySelector("[data-landed]")).toBeNull();
+  });
+  it("is idle only in a seat scope with no files, no unlanded commits and nothing landed", () => {
+    expect(seatIsIdle(true, quiet)).toBe(true);
+    expect(seatIsIdle(false, quiet)).toBe(false);
+    expect(seatIsIdle(true, { ...quiet, ahead: 2 })).toBe(false);
+    expect(seatIsIdle(true, { ...quiet, landed: [commit] })).toBe(false);
+    expect(seatIsIdle(true, { ...quiet, status: [{ path: "a.ts", x: " ", y: "M" }] })).toBe(false);
   });
 });

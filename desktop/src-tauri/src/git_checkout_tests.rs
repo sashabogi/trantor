@@ -373,3 +373,29 @@ async fn a_merge_that_lands_since_the_reference_shows_with_its_first_parent_file
     assert!(panel.landed.stale);
     let _ = std::fs::remove_dir_all(&f.tmp);
 }
+
+#[tokio::test]
+async fn a_seats_landed_group_lists_only_the_commits_carrying_its_trailer() {
+    // #15773 drill: two seats merge into main and one untagged commit lands directly. Read as a
+    // seat, Landed shows that seat's merge and its own direct commit; a seat with none shows none.
+    let f = fixture("landed-seat");
+    let marker = head(&f.repo);
+    git(&f.repo, &["checkout", "-qb", "seat/codex-16"]);
+    commit_file(&f.repo, "src/codex.ts", "codex\n", "codex work\n\nTrantor-Seat: codex-16:trantor");
+    git(&f.repo, &["checkout", "-q", "main"]);
+    git(&f.repo, &["merge", "-q", "--no-ff", "-m", "Merge codex", "seat/codex-16"]);
+    commit_file(&f.repo, "src/main.ts", "main\n", "untagged orchestrator commit");
+    commit_file(&f.repo, "src/claude.ts", "claude\n", "claude direct\n\nTrantor-Seat: claude-5:trantor");
+    let subjects = |panel: &GitPanel| panel.landed.commits.iter().map(|c| c.subject.clone()).collect::<Vec<String>>();
+    let all = git_panel_scoped(&f.repo, log_limit(None), Some(&marker), None).await.unwrap();
+    assert_eq!(subjects(&all), vec!["claude direct", "untagged orchestrator commit", "Merge codex"]);
+    let codex = git_panel_scoped(&f.repo, log_limit(None), Some(&marker), Some("codex-16:trantor")).await.unwrap();
+    assert_eq!(subjects(&codex), vec!["Merge codex"]);
+    assert_eq!(codex.landed.commits[0].files[0].path, "src/codex.ts");
+    let claude = git_panel_scoped(&f.repo, log_limit(None), Some(&marker), Some("claude-5:trantor")).await.unwrap();
+    assert_eq!(subjects(&claude), vec!["claude direct"]);
+    let idle = git_panel_scoped(&f.repo, log_limit(None), Some(&marker), Some("glm-7:trantor")).await.unwrap();
+    assert!(idle.landed.commits.is_empty(), "an idle seat never borrows main's history");
+    assert!(!idle.landed.stale);
+    let _ = std::fs::remove_dir_all(&f.tmp);
+}
