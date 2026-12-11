@@ -105,6 +105,7 @@ first, metered API last.
   contracts literally, so name the card, the files, the test command and the exact finish line,
   and tell it to keep every file it reads or writes inside its worktree (scratch goes under
   `<worktree>/.agent-bus-out`).
+  GLM's short quota window drains fast, so check `trantor balances` before dealing it a long card.
 - **Kimi (`kimi`)**: a weekly coding-plan window, used as a backup when GLM or Codex is short.
   When `trantor balances` shows Kimi at 0% left, don't start it: an exhausted Kimi stalls quietly
   instead of failing. Wait for the reset that `trantor balances` names.
