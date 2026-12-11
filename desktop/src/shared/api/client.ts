@@ -605,6 +605,16 @@ export async function trantorCliCompatibility(): Promise<TrantorCliCompatibility
   return invoke<TrantorCliCompatibility>("trantor_cli_compatibility");
 }
 
+export type TrantorCliUpdate = {
+  ok: boolean;
+  output: string;
+  compatibility: TrantorCliCompatibility;
+};
+
+export async function trantorCliUpdate(): Promise<TrantorCliUpdate> {
+  return invoke<TrantorCliUpdate>("trantor_cli_update");
+}
+
 export type LocalHubState = {
   state: "running" | "started" | "remote" | "no_cli" | "failed";
   detail: string | null;

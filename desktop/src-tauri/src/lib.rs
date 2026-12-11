@@ -30,6 +30,7 @@ mod sessions;
 mod terminal;
 mod remote_terminal;
 mod trantor_cli;
+mod trantor_cli_update;
 mod extensions;
 mod window_state_save;
 mod local_hub;

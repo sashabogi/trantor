@@ -268,7 +268,7 @@ pub(crate) async fn doctor() -> Result<String, String> {
     run_cli_json(&["doctor", "--json"]).await
 }
 
-/// Bump this whenever a desktop Tauri command starts depending on a newer installed CLI surface.
+/// The release-owned CLI minimum is captured at build time from package.json.
 /// The app probes it at launch and Accounts probes it again before using provider commands.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -305,12 +305,12 @@ mod cli_compatibility_tests {
     fn installed_version_is_checked_against_the_rust_owned_minimum() {
         let old = cli_compatibility(Some("0.18.46"));
         assert!(!old.compatible);
-        assert_eq!(old.minimum, "0.18.47");
+        assert_eq!(old.minimum, trantor_cli::MIN_VERSION);
         let reason = old.reason.unwrap();
         assert!(reason.contains("trantor CLI 0.18.46 is older"), "{reason}");
-        assert!(reason.contains("npm i -g trantor@0.18.47"), "{reason}");
-        assert!(cli_compatibility(Some("0.18.47")).compatible);
-        assert!(cli_compatibility(Some("0.19.0")).compatible);
+        assert!(reason.contains(&format!("npm i -g trantor@{}", trantor_cli::MIN_VERSION)), "{reason}");
+        assert!(cli_compatibility(Some(trantor_cli::MIN_VERSION)).compatible);
+        assert!(cli_compatibility(Some("99.0.0")).compatible);
     }
 
     #[test]
