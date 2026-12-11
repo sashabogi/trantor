@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { seatBase, syncTarget } from "../../lib/harvest.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
@@ -133,6 +134,34 @@ console.log("\nAn unharvested commit makes sync refuse and name it:");
   ok("sync exits 0 once the receipt exists", s2.code === 0, s2.out);
   ok("the seat branch sits on origin/main", git(seatDir, ["rev-parse", "HEAD"]) === bMain);
   ok("the uncommitted edit rode along", readFileSync(join(seatDir, "wip.txt"), "utf8") === "uncommitted\n");
+}
+
+console.log("\nStale creation metadata does not select an abandoned wave (#15747):");
+{
+  git(repo, ["branch", "wave7", git(repo, ["rev-list", "--max-parents=0", "HEAD"])]);
+  git(repo, ["push", "-q", "origin", "wave7"]);
+  git(seatDir, ["config", "branch.seat/codex.base", "wave7"]);
+  const merged = commit(seatDir, "merged.txt", "seat work merged into main");
+  git(repo, ["merge", "--ff-only", "seat/codex"]);
+  const latest = commit(repo, "latest.txt", "main advances past merged seat");
+  git(repo, ["push", "-q", "origin", "main"]);
+  const before = readReceipts().length;
+  const dry = await cli("sync.mjs", ["--dry-run", "--no-fetch"], seatDir);
+  ok("dry-run selects origin/main despite local and remote wave7", dry.code === 0 && /origin\/main/.test(dry.out), dry.out);
+  ok("dry-run leaves the merged seat tip intact", git(seatDir, ["rev-parse", "HEAD"]) === merged);
+  const s = await cli("sync.mjs", [], seatDir);
+  ok("merged seat syncs to main without receipts", s.code === 0 && git(seatDir, ["rev-parse", "HEAD"]) === latest && readReceipts().length === before, s.out);
+  ok("sync keeps the seat branch", git(seatDir, ["branch", "--show-current"]) === "seat/codex");
+  const unmerged = commit(seatDir, "unmerged.txt", "unharvested despite stale base");
+  const refused = await cli("sync.mjs", ["--no-fetch"], seatDir);
+  ok("stale base still refuses genuinely unharvested work", refused.code === 1 && refused.out.includes(unmerged.slice(0, 7)) && git(seatDir, ["rev-parse", "HEAD"]) === unmerged, refused.out);
+
+  git(repo, ["update-ref", "refs/remotes/origin/trunk", latest]);
+  git(repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+  ok("repository default supports non-main branch names", seatBase(seatDir) === "trunk");
+  git(repo, ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+  git(repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
+  ok("without remote main, local main remains the target", seatBase(seatDir) === "main" && syncTarget(seatDir, "main").sha === latest);
 }
 
 console.log("\nBad input never writes a receipt:");
