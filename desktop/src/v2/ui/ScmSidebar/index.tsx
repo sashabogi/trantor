@@ -29,7 +29,7 @@ import { StashesSection } from "./StashesSection";
 import { GitBar } from "./GitBar";
 import { HealthLine } from "./HealthLine";
 import type { Navigate } from "../../routes";
-import { readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
+import { readLandedSeen, readScmView, writeLandedSeen, writeScmView, type ScmView } from "./sectionState";
 import { SearchPane } from "../../screens/Code/SearchPane";
 import { useShellMode } from "../../shell/shellMode";
 import { seatLabel } from "../identity";
@@ -116,9 +116,16 @@ type ViewProps = ScmSidebarProps & { worktrees: AgentWorktree[] };
 
 /** #14300: an agent worktree picked where the host does not scope by it (the Workspace) is read by the sidebar alone. */
 function WorktreeScoped(p: ViewProps & { own: string }) {
+  const remote = p.seats.some(s => s.seat === p.own && !s.hasWorktree);
+  useEffect(() => {
+    // A remote seat reads the same main history: its first visit narrows the checkout's
+    // existing Landed window, then keeps its own marker when the operator marks it seen.
+    const seen = readLandedSeen(p.project, null);
+    if (remote && seen && !readLandedSeen(p.project, p.own)) writeLandedSeen(p.project, p.own, seen);
+  }, [p.project, p.own, remote]);
   const { state, refresh } = useScopeGit(p.project, p.own);
   return <ScmSidebarView {...p} scope={p.own} state={state} onMutated={() => { refresh(); p.onMutated(); }}
-    scopeName={scopeWorktreeLabel(p.own, p.worktrees)} />;
+    scopeName={isWorktreeScope(p.own) ? scopeWorktreeLabel(p.own, p.worktrees) : p.own} />;
 }
 
 export function ScmSidebar(p: ScmSidebarProps) {
@@ -129,14 +136,15 @@ export function ScmSidebar(p: ScmSidebarProps) {
   const pick = p.onPickScope;
   const hostPicks = p.hostPicksWorktree;
   const onPickScope = useCallback((scope: string | null) => {
-    setOwn(scope !== null && isWorktreeScope(scope) && !hostPicks ? scope : null);
+    setOwn(scope !== null && (isWorktreeScope(scope) || p.seats.some(s => s.seat === scope && !s.hasWorktree)) && !hostPicks ? scope : null);
     pick(scope);
-  }, [pick, hostPicks]);
+  }, [pick, hostPicks, p.seats]);
   const shown = own ?? p.scope;
   const report = p.onShownScope;
   useEffect(() => { report?.(shown); }, [report, shown]);
   const view = { ...p, worktrees, onPickScope };
   if (own) return <WorktreeScoped {...view} own={own} />;
+  if (p.scope && p.seats.some(s => s.seat === p.scope && !s.hasWorktree)) return <WorktreeScoped {...view} own={p.scope} />;
   const scopeName = p.scope && isWorktreeScope(p.scope) ? scopeWorktreeLabel(p.scope, worktrees) : p.scopeName;
   return <ScmSidebarView {...view} scopeName={scopeName} />;
 }
@@ -176,6 +184,7 @@ function ScmSidebarView(p: ViewProps) {
   const { state: checkout } = useScopeGit(p.project, null);
   const branch = checkout.kind === "ok" ? checkout.snap.branch || "detached" : null;
   const reviewing = p.scope !== null;
+  const remoteSeat = p.seats.find(s => s.seat === p.scope && !s.hasWorktree);
   const pick = p.onPickScope;
   const back = useCallback(() => pick(null), [pick]);
   const worktree = p.worktrees.find(w => worktreeScope(w) === p.scope);
@@ -204,7 +213,7 @@ function ScmSidebarView(p: ViewProps) {
           <Avatar name={p.scopeName} size={22} />
           <div className="min-w-0 flex-1">
             <div className="text-v2-body font-semibold">Reviewing {p.scopeName}'s work</div>
-            <div className="v2-mono text-v2-small text-[var(--v2-accent-hi)]">its own worktree · {files === undefined ? "reading files" : plural(files, "file", "files")} · read only</div>
+            <div className="v2-mono text-v2-small text-[var(--v2-accent-hi)]">{remoteSeat ? `${remoteSeat.machine ?? "Remote"} · remote worktree` : `its own worktree · ${files === undefined ? "reading files" : plural(files, "file", "files")}`} · read only</div>
           </div>
           <LockKeyhole size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-hi)]" />
         </div>
@@ -217,7 +226,7 @@ function ScmSidebarView(p: ViewProps) {
           <span hidden={reviewing} className="v2-mono min-w-0 truncate text-v2-body text-[var(--v2-text)]" title={snap?.branch ?? "reading…"}>{snap?.branch ?? "reading…"}</span>
           {away && <span data-ahead className="v2-mono shrink-0 text-v2-body text-[var(--v2-accent)]" title={aheadTitle}>{away}</span>}
           <span className="flex-1" />
-          <IconButton label="Fetch from origin" title="Fetch origin with prune" size={24} disabled={fetch.busy} onClick={() => { void fetch.run(); }}>
+          <IconButton label="Fetch from origin" title="Fetch origin with prune" size={24} disabled={fetch.busy || !!remoteSeat} onClick={() => { void fetch.run(); }}>
             <RefreshCw size={13} aria-hidden className={fetch.busy ? "animate-spin" : undefined} />
           </IconButton>
           {p.actions && <span className="flex shrink-0 items-center gap-1">{p.actions}</span>}
@@ -267,6 +276,7 @@ function ReviewFirst({ rows, scope, onPickScope }: { rows: { seat: string; pendi
 
 function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   const { snap } = p;
+  const remoteSeat = p.seats.find(s => s.seat === p.scope && !s.hasWorktree);
   const layout: SidebarLayout = sidebarLayout(useShellMode());
   const seatNames = p.seats.filter(s => s.hasWorktree).map(s => s.seat);
   const pending = usePendingHunks(p.reviewReader, p.project, seatNames, layout.reviewFirst);
@@ -281,18 +291,19 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   return (
     <>
       {waiting.length > 0 && <ReviewFirst rows={waiting} scope={p.scope} onPickScope={p.onPickScope} />}
-      <PrSection project={p.project} scope={p.scope} snap={snap} onMutated={p.onMutated} />
+      {!remoteSeat && <PrSection project={p.project} scope={p.scope} snap={snap} onMutated={p.onMutated} />}
       {snap && (snap.landed?.length ?? 0) > 0 && (
         <LandedSection commits={snap.landed ?? []} truncated={snap.landedMore ?? false} log={snap.log}
           onOpenCommit={p.onOpenCommit} onSeen={markSeen} />
       )}
-      {snap && seatIsIdle(p.scope !== null && !isWorktreeScope(p.scope), snap) && <SeatIdle name={p.scopeName} />}
-      <NeedsYou snap={snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
+      {!remoteSeat && snap && seatIsIdle(p.scope !== null && !isWorktreeScope(p.scope), snap) && <SeatIdle name={p.scopeName} />}
+      {remoteSeat && snap && !snap.landed?.length && <div className="px-3 py-2 text-v2-body text-[var(--v2-muted)]">{p.scopeName} has nothing landed since you last looked.</div>}
+      <NeedsYou snap={remoteSeat ? null : snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
       {layout.manualGit && p.scope === null && snap && <GitBar project={p.project} scope={null} snap={snap} onMutated={p.onMutated} />}
-      {snap
+      {!remoteSeat && (snap
         ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
           onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} />
-        : <Pending state={p.state} />}
+        : <Pending state={p.state} />)}
       {p.scope !== null && <div className="flex flex-wrap gap-1.5 px-3 py-2">
         <Button disabledReason="Merging a worktree into main is not available in this sidebar">Merge into main</Button>
         <Button disabledReason={!p.onReviewMessage ? "Open the Workspace to message this agent" : isWorktreeScope(p.scope) && !p.canAskOrchestrator ? "Sub-agents don't take messages; start the orchestrator to ask about this work." : files === undefined ? "Reading the worktree files" : null}
@@ -313,16 +324,17 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
 /** Recent commits, Stashes, and Branches and seats: under the changes, or pinned under the Files tree (contained). */
 function HistorySections(p: ViewProps & { snap: ScopeSnapshot; contained?: boolean }) {
   const { snap, contained } = p;
+  const remoteSeat = p.seats.some(s => s.seat === p.scope && !s.hasWorktree);
   const mode = useShellMode();
   const layout: SidebarLayout = sidebarLayout(mode);
   const policy = useGitPolicy(p.project);
   const canLand = landOffered(layout, { source: policy.source, effective: effectivePolicy(policy, mode) });
   return (
     <>
-      <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
+      {!remoteSeat && <CollapsibleSection section="commits" title="Recent commits" count={snap.log.length} defaultOpen={false} contained={contained}>
         <CommitsSection key={p.scope ?? "project"} log={snap.log} onOpen={p.onOpenCommit} />
-      </CollapsibleSection>
-      {layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false} contained={contained}>
+      </CollapsibleSection>}
+      {!remoteSeat && layout.manualGit && <CollapsibleSection section="stashes" title="Stashes" defaultOpen={false} contained={contained}>
         <StashesSection project={p.project} scope={p.scope} onMutated={p.onMutated} />
       </CollapsibleSection>}
       <CollapsibleSection section="branches" title="Branches and seats" count={1 + p.seats.length} defaultOpen={false} contained={contained}>

@@ -53,7 +53,7 @@ const SEATS: SeatInfo[] = [
   { seat: "kimi-9", presence: "offline", branch: null, ahead: null, machine: "remotehost", hasWorktree: false },
 ];
 
-type IpcArgs = { project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string; side?: string };
+type IpcArgs = { since?: string; project?: string; agent?: string; scope?: string; path?: string; paths?: string[]; unstage?: boolean; message?: string; reference?: string; action?: string; side?: string };
 type Call = { command: string; args: IpcArgs };
 let calls: Call[];
 type OpenedCommit = { sha: string; path?: string };
@@ -150,6 +150,30 @@ const typeMessage = async (text: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+
+describe("remote seat scope", () => {
+  it("reads the selected remote seat's Landed and does not expose the host checkout's changes", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    writeLandedSeen("remote-seat-test", null, "1234567");
+    panelReply = JSON.stringify({ ...PANEL, status: [], counts: [], ahead: null,
+      landed: { commits: [LANDED[0]], truncated: false, stale: false } });
+    await render("remote-seat-test", "kimi-9");
+    expect(calls.some(c => c.command === "git_panel" && c.args.agent === "kimi-9" && c.args.since === "1234567")).toBe(true);
+    expect(host.textContent).toContain("Reviewing kimi-9's work");
+    expect(host.querySelector('[data-landed="m1e2d3c4"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("fresh.ts");
+    expect(byLabel("Fetch from origin")?.disabled).toBe(true);
+    expect(host.querySelector('[data-section-toggle="stashes"]')).toBeNull();
+  });
+
+  it("a remote seat with no stamped landings says it has nothing landed", async () => {
+    panelReply = JSON.stringify({ ...PANEL, status: [], counts: [], ahead: null,
+      landed: { commits: [], truncated: false, stale: false } });
+    await render("remote-seat-test", "kimi-9");
+    expect(host.textContent).toContain("kimi-9 has nothing landed since you last looked.");
+    expect(host.querySelector('[data-landed]')).toBeNull();
+  });
+});
 
 describe("flatChanges and groupChanges", () => {
   it("gives every changed path one row with the chip letter and the stage direction", () => {
