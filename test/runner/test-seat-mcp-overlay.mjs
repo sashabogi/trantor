@@ -84,21 +84,40 @@ const safeAsk = overlay("", { permission: { external_directory: { "/tmp/**": "as
 ok("safe allowances override user prompts", ocAction(safeAsk, "/tmp/scratch/file") === "allow");
 const asks = overlay("", { permission: { external_directory: { "*": "ask", "/reference/**": "ask", "/allowed/**": "allow" } } }).permission.external_directory;
 ok("specific asks are denied, explicit user allows survive", ocAction(asks, "/reference/readme") === "deny" && ocAction(asks, "/allowed/readme") === "allow" && ocAction(asks, "/etc/hosts") === "deny");
-for (const f of ["/seat-temp/scratch.txt", "/tmp/smoke-real-bus/scratch.txt", "/seat-home/.local/share/opencode/log/turn.log", "/seat-home/.local/share/opencode/tool-output/result", "/seat-home/.agent-bus/config.json"]) {
+for (const f of ["/seat-temp/scratch.txt", "/tmp/smoke-real-bus/scratch.txt", "/seat-home/.local/share/opencode/log/turn.log"]) {
   ok(`${f} is allowed without prompting`, ocAction(p0.permission.external_directory, f) === "allow");
 }
-for (const f of ["/seat-temp-other/scratch.txt", "/tmp-other/file", "/seat-home/.local/share/opencode-other/log", "/seat-home/.agent-bus-other/config.json", "/seat-home/.ssh/id_rsa"]) {
+for (const f of ["/seat-home/.local/share/opencode/auth.json", "/seat-home/.local/share/opencode/tool-output/result", "/seat-home/.agent-bus/config.json", "/seat-home/.agent-bus/.env", "/seat-home/.agent-bus/keys/seat.key", "/seat-temp-other/scratch.txt", "/tmp-other/file", "/seat-home/.local/share/opencode-other/log", "/seat-home/.agent-bus-other/config.json", "/seat-home/.ssh/id_rsa"]) {
   ok(`${f} stays denied`, ocAction(p0.permission.external_directory, f) === "deny");
 }
 const custom = overlay("", null, { XDG_DATA_HOME: "/custom-data", AGENT_BUS_DIR: "/custom-bus", RELAY_DATA_DIR: "/ignored-bus", TRANTOR_HEAVY_GATE_BUS_DIR: "/gate-bus" }).permission.external_directory;
-for (const f of ["/custom-data/opencode/log/turn.log", "/custom-bus/config.json", "/gate-bus/receipt.json"]) ok(`environment path ${f} is allowed`, ocAction(custom, f) === "allow");
-ok("AGENT_BUS_DIR takes precedence over RELAY_DATA_DIR", ocAction(custom, "/ignored-bus/config.json") === "deny");
+for (const f of ["/custom-data/opencode/log/turn.log"]) ok(`environment path ${f} is allowed`, ocAction(custom, f) === "allow");
+for (const f of ["/custom-data/opencode/auth.json", "/custom-bus/.env", "/custom-bus/keys/seat.key", "/gate-bus/receipt.json", "/ignored-bus/config.json"]) ok(`environment secret/bus path ${f} is denied`, ocAction(custom, f) === "deny");
 ok("XDG data override does not open unrelated data", ocAction(custom, "/custom-data/other/log") === "deny");
-ok("RELAY_DATA_DIR fallback is allowed", ocAction(overlay("", null, { RELAY_DATA_DIR: "/relay-bus" }).permission.external_directory, "/relay-bus/config.json") === "allow");
+ok("RELAY_DATA_DIR does not grant bus access", ocAction(overlay("", null, { RELAY_DATA_DIR: "/relay-bus" }).permission.external_directory, "/relay-bus/config.json") === "deny");
 const actual = join(dir, "actual"); mkdirSync(actual);
 const alias = join(dir, "alias"); symlinkSync(actual, alias);
-const resolved = seatPermissionOverlay("", null, { AGENT_BUS_DIR: alias }, "/seat-home", alias).permission.external_directory;
+const resolved = seatPermissionOverlay("", null, {}, "/seat-home", alias).permission.external_directory;
 ok("configured symlinks and their canonical targets are allowed", ocAction(resolved, join(alias, "file")) === "allow" && ocAction(resolved, join(realpathSync(actual), "file")) === "allow");
+// Symlinked homes/data roots must not grant access to sibling credential files.
+const secretHome = join(dir, "secret-home");
+const secretData = join(secretHome, ".local", "share");
+mkdirSync(join(secretHome, ".agent-bus", "keys"), { recursive: true });
+mkdirSync(join(secretData, "opencode", "log"), { recursive: true });
+for (const f of [join(secretHome, ".agent-bus", ".env"), join(secretHome, ".agent-bus", "keys", "seat.key"), join(secretData, "opencode", "auth.json")]) writeFileSync(f, "synthetic fixture");
+const homeAlias = join(dir, "home-alias"); symlinkSync(secretHome, homeAlias);
+const dataAlias = join(dir, "data-alias"); symlinkSync(secretData, dataAlias);
+for (const env of [{}, { XDG_DATA_HOME: dataAlias, AGENT_BUS_DIR: join(homeAlias, ".agent-bus") }]) {
+  const rules = seatPermissionOverlay("", null, env, homeAlias, "/seat-temp").permission.external_directory;
+  const data = env.XDG_DATA_HOME || join(homeAlias, ".local", "share");
+  for (const f of [join(homeAlias, ".agent-bus", ".env"), join(homeAlias, ".agent-bus", "keys", "seat.key"), join(data, "opencode", "auth.json")]) {
+    ok(`secret alias ${f} is denied`, ocAction(rules, f) === "deny");
+    ok(`secret realpath ${realpathSync(f)} is denied`, ocAction(rules, realpathSync(f)) === "deny");
+  }
+  const logs = join(data, "opencode", "log");
+  ok("log alias remains allowed", ocAction(rules, join(logs, "turn.log")) === "allow");
+  ok("log realpath remains allowed", ocAction(rules, join(realpathSync(logs), "turn.log")) === "allow");
+}
 ok("canonical OS temp path is allowed", ocAction(p0.permission.external_directory, join(realpathSync("/tmp"), "probe", "file")) === "allow");
 const native = seatPermissionOverlay("").permission.external_directory;
 ok("actual OS temp directory is allowed", ocAction(native, join(tmpdir(), "probe", "file")) === "allow");
