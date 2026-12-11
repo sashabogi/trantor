@@ -8,7 +8,7 @@ import { Guardian, DEFAULTS, attributeProcesses, environmentOwner, episodeText, 
 import { guardianHealth, guardianExclusions, linuxStat, linuxProcesses, markerEnvironment, processSnapshot } from '../../lib/guardian/processes.mjs';
 import { PressureWindow, underPressure } from '../../lib/guardian/pressure.mjs';
 import { DEFAULT_KEEP, programProtection, protectedProcesses, inspectGuardianProcess, redactProgramArguments } from '../../lib/guardian/protection.mjs';
-import { createGuardianRuntime, episodeDeliveries, deliverEpisode } from '../../lib/guardian/runtime.mjs';
+import { REVIEW_LOG, createGuardianRuntime, episodeDeliveries, deliverEpisode, readObservations } from '../../lib/guardian/runtime.mjs';
 import { guardianPlist, guardianLauncherBody, guardianSystemd, guardianService, guardianStatus, GUARDIAN_LABEL } from '../../lib/guardian/service.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -293,7 +293,7 @@ test('service serialization escapes paths and fails visibly on load failure', t 
   assert.throws(() => guardianService('up', { platform: 'darwin', home, bus, reload: () => ({ ok: false, error: 'NOT loaded' }) }), /NOT loaded/);
 });
 
-test('runtime persists orphan ownership and dry-run episode across restart, delivers once per recipient', async t => {
+test('runtime persists orphan ownership and dry-run episode across restart; the episode goes to the review log, never the bus (#15751)', async t => {
   const bus = scratch(t), logs = [], sent = [];
   writeFileSync(join(bus, 'config.json'), JSON.stringify({ ownerIdentity: 'operator', url: 'http://hub.example' }));
   let rows = [row(10, { env, ppid: 9 }), row(11, { ppid: 10 })];
@@ -301,32 +301,57 @@ test('runtime persists orphan ownership and dry-run episode across restart, deli
     signal: () => { throw new Error('real signalling forbidden'); }, deliver: async delivery => sent.push(delivery), log: text => logs.push(text) };
   let runtime = createGuardianRuntime(options);
   await runtime.tick();
-  rows = [row(11, { rss: 9 * GiB })];
+  rows = [row(11, { rss: 9 * GiB, command: 'ibkr-app' })];
   runtime = createGuardianRuntime(options);
   await runtime.tick(); await runtime.flush();
   assert.equal(logs.length, 1);
-  assert.deepEqual(sent.map(item => item.payload.to), [owner, 'operator']);
-  assert.equal(sent[0].payload.project, 'example');
+  assert.deepEqual(sent, [], 'a dry-run observation is not delivered to the owner or the operator');
+  const review = readObservations(bus);
+  assert.equal(review.length, 1);
+  assert.equal(review[0].app, 'ibkr-app');
+  assert.equal(review[0].owner, owner);
+  assert.match(review[0].text, /^DRY RUN: nothing was stopped/);
   runtime = createGuardianRuntime(options);
   await runtime.tick(); await runtime.flush();
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 0);
+  assert.equal(readObservations(bus).length, 1, 'repeated samples of one episode record it once');
   assert.equal(guardianStatus({ bus, now: 1000000 }).ok, true);
-  assert.match(guardianStatus({ bus, now: 1000000 }).message, /dry-run/);
+  const summary = guardianStatus({ bus, now: 1000000 }).message;
+  assert.match(summary, /dry-run/);
+  assert.match(summary, new RegExp(`dry-run review: 1 observation in 24h; last ibkr-app 9.00 GiB, owner ${owner}, 0 min ago \\(${REVIEW_LOG}\\)`));
   assert.match(guardianStatus({ bus, now: 1100000 }).message, /stale/);
+  assert.doesNotMatch(guardianStatus({ bus, now: 1000000 + 25 * 3600000 }).message, /dry-run review/, 'the summary covers the last day only');
 });
 
-test('delivery retries keep a stable operation ID and never resend acknowledged recipient', async t => {
+test('a dry-run episode queued in the outbox before #15751 is dropped, not delivered', async t => {
+  const bus = scratch(t), sent = [];
+  writeFileSync(join(bus, 'config.json'), JSON.stringify({ ownerIdentity: 'operator', url: 'http://hub.example' }));
+  const event = { id: 'old', owner: { label: owner, session: owner }, targets: [{ pid: 10, command: 'ibkr-app', rss: GiB }], reasons: ['orphan age and memory'], dryRun: true, bytes: GiB };
+  writeFileSync(join(bus, 'resource-guardian-state.json'), JSON.stringify({ outbox: [{ event }] }));
+  const runtime = createGuardianRuntime({ bus, pid: 99, now: () => 1000000, snapshot: async () => [], health: async () => ({}),
+    signal: () => assert.fail('signal'), deliver: async item => sent.push(item), log: () => {} });
+  await runtime.flush();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(JSON.parse(readFileSync(join(bus, 'resource-guardian-state.json'), 'utf8')).outbox, []);
+});
+
+test('enforcing delivery retries keep a stable operation ID and never resend acknowledged recipient', async t => {
   const bus = scratch(t), attempts = [], logs = [];
   writeFileSync(join(bus, 'config.json'), JSON.stringify({ ownerIdentity: 'operator', url: 'http://hub.example' }));
+  const event = { id: 'enforced', owner: { label: owner, session: owner }, targets: [{ pid: 10, command: 'worker', rss: 9 * GiB }],
+    reasons: ['tree memory cap'], dryRun: false, bytes: 9 * GiB, freedBytes: 9 * GiB };
+  writeFileSync(join(bus, 'resource-guardian-state.json'), JSON.stringify({ outbox: [{ event }] }));
   let fail = true;
   const runtime = createGuardianRuntime({ bus, pid: 99, now: () => 1000000,
-    snapshot: async () => [row(10, { env, rss: 9 * GiB })], health: async () => ({}), signal: () => assert.fail('signal'),
+    snapshot: async () => [], health: async () => ({}), signal: () => assert.fail('signal'),
     log: text => logs.push(text), deliver: async item => {
       attempts.push(item.payload); if (item.payload.to === 'operator' && fail) throw new Error('offline');
     } });
   await runtime.tick(); await runtime.flush();
   await runtime.tick(); await runtime.flush();
   assert.equal(attempts.filter(item => item.to === owner).length, 1);
+  assert.equal(attempts.find(item => item.to === owner).wake, true);
+  assert.match(attempts[0].text, /^worker stopped by the resource guardian: 9.00 GiB/);
   assert.equal(new Set(attempts.filter(item => item.to === 'operator').map(item => item._op)).size, 1);
   assert.equal(logs.filter(text => text === 'offline').length, 1);
   assert.equal(guardianStatus({ bus, now: 1000000 }).ok, false);
@@ -444,7 +469,7 @@ test('only subtrees below an orchestrator are candidates, and protected over-cap
   assert.deepEqual(h.signals, [[13, 'SIGTERM'], [12, 'SIGTERM']]);
   assert.equal(result.events.length, 1);
   assert.equal(result.events[0].action, 'report');
-  assert.match(episodeText(result.events[0]), /protected 11 claude.*32.00 GiB.*never signalled/);
+  assert.match(episodeText(result.events[0]), /^claude is using 32.00 GiB RSS, over the memory cap; it is protected and was never signalled\. To free the memory, quit claude yourself\..*Processes: 11 claude$/);
   assert.equal((await h.sample()).events.length, 0);
   const next = new Guardian({ config: { dryRun: false }, saved: h.guardian.saved(), now: () => 1000000,
     inspect: async pid => rows.find(row => row.pid === pid), signal: () => assert.fail('signal') });
@@ -710,6 +735,7 @@ test('owner text states observation or completed enforcement with thresholds and
     assert.match(text, /tree memory cap \(RSS > 2 GiB\)/);
     assert.doesNotMatch(text, /reply|would stop|contact|negotiate/i);
     if (dryRun) assert.ok(text.startsWith('DRY RUN: nothing was stopped. No action needed; the guardian is observing.'));
-    else assert.match(text, /stopped 10 worker.*resourceGuardian.keep.*restart/);
+    // #15751: app name, memory and the one thing to do lead; PIDs come last.
+    else assert.match(text, /^worker stopped by the resource guardian: 3.00 GiB RSS released \(estimate\)\. To keep worker running in future, add "worker" to resourceGuardian.keep in config.json and restart the guardian\..*Processes stopped: 10 worker$/);
   }
 });

@@ -66,9 +66,20 @@ function proposalItem(proposal: Proposal): ProposalItem {
   };
 }
 
+// #15751: a message is a Question only when it actually asks something. A notice that says no
+// action is needed, or an alert/status that asks nothing, never gets quick-answer buttons.
+const NOTICE_KINDS = new Set(["alert", "status"]);
+const NO_ACTION = /\bno (?:action|reply|response|answer|decision) (?:is )?(?:needed|required)\b|\bnothing to (?:do|decide)\b/i;
+
+export function asksSomething(message: Pick<Message, "text" | "kind">): boolean {
+  if (NO_ACTION.test(message.text)) return false;
+  if (message.kind && NOTICE_KINDS.has(message.kind)) return message.text.includes("?");
+  return true;
+}
+
 export function makeInboxItems(input: InboxModelInput): InboxItem[] {
   return [
-    ...input.messages.map(message => messageItem(message, input)),
+    ...input.messages.filter(asksSomething).map(message => messageItem(message, input)),
     ...input.holds.map(holdItem),
     ...input.proposals.map(proposalItem),
   ];
@@ -114,7 +125,7 @@ export function waitsOnYou(item: InboxItem, settled: ReadonlySet<string> = new S
 
 /** The same rule for a bare question, for screens that do not build Inbox items. */
 export function questionWaits(message: Message, all: Message[], cards: Card[]): boolean {
-  return !hasAnswered(message.id) && !stalenessOf(message, all, [], cards).stale;
+  return asksSomething(message) && !hasAnswered(message.id) && !stalenessOf(message, all, [], cards).stale;
 }
 
 export function itemMatches(item: InboxItem, filter: InboxFilter, settled: ReadonlySet<string>): boolean {
