@@ -32,7 +32,7 @@ export function collapseMessages(messages) {
 // messages ascending by id (the hub's order) -> bounded newest-first text. The page is the newest
 // `limit` messages that fit the char cap — a CONTIGUOUS slice, so before-cursor paging has no gaps
 // and no double-shown repeats; collapsing is display-only inside the window. Returns
-// { text, shown, hidden, before } — before pages further back via relay_inbox({before}).
+// { text, shown, hidden, before, messages } (before pages back; messages = raw newest-first window).
 export function formatInboxPage(messages, { limit = INBOX_PAGE_SIZE, capChars = INBOX_PAGE_CHARS } = {}) {
   const list = messages || [];
   const window = [];
@@ -54,5 +54,5 @@ export function formatInboxPage(messages, { limit = INBOX_PAGE_SIZE, capChars = 
     const footer = `… ${hidden} older not shown — relay_inbox({before:${before}}) for more`;
     text = text ? `${text}\n${footer}` : footer;
   }
-  return { text, shown: window.length, hidden, before };
+  return { text, shown: window.length, hidden, before, messages: window };
 }

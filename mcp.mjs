@@ -276,9 +276,11 @@ server.tool("relay_task_check", "Tick (or untick) one checklist item on a card. 
     return { content: [{ type: "text", text: `card #${id} checklist: [${done !== false ? "x" : " "}] "${task.checklist[index].text}" — ${n}/${task.checklist.length} done` }] };
   });
 
-server.tool("relay_task_move", "Move a card: todo -> doing -> testing -> done. Never go straight to done: move to 'testing' when finished, run the tests/typecheck, then 'done' only if green, else 'failed' (relay_send what broke). blocked = waiting on something external. A move to testing or done MUST carry a `note`: what changed plus the evidence (command, pass counts).",
-  { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]), note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one") },
-  async ({ id, status, note, drill }) => {
+server.registerTool("relay_task_move", {
+  description: "Move a card: todo -> doing -> testing -> done. Never go straight to done: move to 'testing' when finished, run the tests/typecheck, then 'done' only if green, else 'failed' (relay_send what broke). blocked = waiting on something external. A move to testing or done MUST carry a `note`: what changed plus the evidence (command, pass counts).",
+  inputSchema: { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]), note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one") },
+  outputSchema: { id: z.number(), status: z.string(), moved: z.boolean(), note: z.string().optional() },
+}, async ({ id, status, note, drill }) => {
     // #7750: seat-side hollow-move check. The hub cannot see this worktree, so the evidence is
     // gathered HERE at report time; a hollow move still lands (never blocks a no-code card), the
     // note is prefixed HOLLOW: and the card's assigner gets one bus line. Never throws into the move.
@@ -311,10 +313,12 @@ server.tool("relay_task_move", "Move a card: todo -> doing -> testing -> done. N
     } catch (error) {
       // #6452: a refused move is the teaching moment — say why the hub said no (no drill line,
       // frozen assignee), not "hub 409".
-      if (error?.status === 409) return { content: [{ type: "text", text: `REFUSED: card #${id} stays where it is — ${error.hubError || error.message}` }], isError: true };
+      if (error?.status === 409) return { content: [{ type: "text", text: `REFUSED: card #${id} stays where it is — ${error.hubError || error.message}` }], isError: true,
+        structuredContent: { id, status, moved: false, note: error.hubError || error.message } };
       throw error;
     }
-    return { content: [{ type: "text", text: `card #${id} -> ${status}` }] };
+    return { content: [{ type: "text", text: `card #${id} -> ${status}` }],
+      structuredContent: { id, status, moved: true, note: outNote } };
   });
 
 server.tool("relay_project_brief", "Set a one-paragraph project brief shown on the dashboard: what it is, why it matters, the goal. Defaults to this project; set it once when you start work.",
@@ -511,11 +515,72 @@ function cardView(tasks, id, proj) {
   return out.join("\n");
 }
 
-server.tool("relay_board", "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
-  { project: z.string().optional(),
+const boardCardShape = {
+  id: z.number(),
+  title: z.string(),
+  status: z.string(),
+  assignee: z.string().optional(),
+  difficulty: z.string().optional(),
+  model: z.string().optional(),
+  noteCount: z.number().optional(),
+  drill: z.boolean().optional(),
+};
+const fullCardShape = {
+  id: z.number(),
+  title: z.string(),
+  status: z.string(),
+  assignee: z.string().optional(),
+  difficulty: z.string().optional(),
+  model: z.string().optional(),
+  drill: z.string().optional(),
+  dependsOn: z.array(z.object({ id: z.number(), title: z.string(), status: z.string() })),
+  checklist: z.array(z.object({ text: z.string(), done: z.boolean() })),
+  notes: z.array(z.object({ by: z.string(), text: z.string() })),
+  relatedDone: z.array(z.object({ id: z.number(), title: z.string(), noteCount: z.number() })),
+};
+const boardRef = (t) => ({
+  id: t.id,
+  title: String(t.title || ""),
+  status: t.status || "todo",
+  assignee: t.assignee || undefined,
+  difficulty: t.difficulty || undefined,
+  model: t.model || undefined,
+  noteCount: noteCount(t),
+  drill: !!t.drill,
+});
+function cardStructured(tasks, id) {
+  const card = tasks.find(t => t.id === id);
+  if (!card) return undefined;
+  const dependsOn = (Array.isArray(card.deps) ? card.deps : []).map(d => {
+    const t = tasks.find(x => x.id === d);
+    return t ? { id: t.id, title: String(t.title || ""), status: t.status || "unknown" } : { id: d, title: "", status: "unknown" };
+  });
+  const checklist = (Array.isArray(card.checklist) ? card.checklist : []).map(c => ({ text: String(c?.text ?? c ?? ""), done: !!c?.done }));
+  const notes = (Array.isArray(card.log) ? card.log : []).map(e => ({ by: e?.by || "?", text: String(e?.text || "") }));
+  const mine = titleWords(card.title);
+  const relatedDone = tasks
+    .filter(t => t.status === "done" && t.id !== card.id && [...titleWords(t.title)].some(w => mine.has(w)))
+    .sort((a, b) => (b.updated || b.ts || 0) - (a.updated || a.ts || 0))
+    .slice(0, 5)
+    .map(t => ({ id: t.id, title: String(t.title || ""), noteCount: noteCount(t) }));
+  return { id: card.id, title: String(card.title || ""), status: card.status || "unknown", assignee: card.assignee || undefined,
+    difficulty: card.difficulty || undefined, model: card.model || undefined, drill: card.drill || undefined,
+    dependsOn, checklist, notes, relatedDone };
+}
+server.registerTool("relay_board", {
+  description: "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
+  inputSchema: { project: z.string().optional(),
     card: z.number().optional().describe("read ONE card (with its notes and related done cards) instead of the board; call this when starting a card"),
     mine: z.boolean().optional().describe("compact cards assigned to the calling session: doing/testing/todo only, in that order, newest within status; at most 40; read card for details; first call when a wake names no card id") },
-  async ({ project, card, mine }) => {
+  outputSchema: {
+    project: z.string(),
+    mode: z.enum(["board", "card", "mine"]),
+    cards: z.array(z.object(boardCardShape)).optional(),
+    card: z.object(fullCardShape).optional(),
+    ignored: z.number().optional(),
+    truncated: z.boolean().optional(),
+  },
+}, async ({ project, card, mine }) => {
   const proj = project || PROJECT;
   // #6983: ask for the SLIM projection, and for that one card full when opening one. The board
   // needs titles and a note COUNT, never every card's note text: 1.55MB / 625-961ms against a
@@ -546,24 +611,35 @@ server.tool("relay_board", "Show a project's Kanban board (cards, status, assign
     // Say what was passed over in BOTH shapes: the seat that sees nothing must know there is
     // nothing to fetch, and the seat holding a fresh card must not sweep the board for the rest.
     const ignoredNote = ignored ? ` (${ignored} assignment(s) made before this seat instance started — old assignments stay on the board until a contract cites them)` : "";
-    if (!list.length) return { content: [{ type: "text", text: `${proj}: no cards assigned to ${SESSION} in doing/testing/todo${ignoredNote}` }] };
+    if (!list.length) return { content: [{ type: "text", text: `${proj}: no cards assigned to ${SESSION} in doing/testing/todo${ignoredNote}` }],
+      structuredContent: { project: proj, mode: "mine", cards: [], ignored } };
     const lines = list.slice(0, 40).map(t => {
       const title = String(t.title || "").replace(/\s+/g, " ").trim();
       return `#${t.id} [${t.status}] ${t.difficulty || "unrated"} · ${title.length > 120 ? title.slice(0, 119) + "…" : title}`;
     });
     if (list.length > 40) lines.push(`${list.length - 40} more; read one with relay_board({card})`);
-    return { content: [{ type: "text", text: lines.join("\n") + ignoredNote }] };
+    return { content: [{ type: "text", text: lines.join("\n") + ignoredNote }],
+      structuredContent: { project: proj, mode: "mine", cards: list.slice(0, 40).map(boardRef), ignored, truncated: list.length > 40 } };
   }
   const { tasks } = await api("GET", `/tasks?project=${encodeURIComponent(proj)}&fields=slim${card ? `&card=${encodeURIComponent(card)}` : ""}`);
-  if (!tasks.length) return { content: [{ type: "text", text: `${proj}: no cards yet` }] };
-  if (card) return { content: [{ type: "text", text: cardView(tasks, card, proj) }] };
+  if (!tasks.length) return { content: [{ type: "text", text: `${proj}: no cards yet` }],
+    structuredContent: { project: proj, mode: card ? "card" : "board", cards: [] } };
+  if (card) return { content: [{ type: "text", text: cardView(tasks, card, proj) }],
+    structuredContent: { project: proj, mode: "card", cards: [], card: cardStructured(tasks, card) } };
   const by = { todo: [], doing: [], testing: [], failed: [], done: [], blocked: [] };
   for (const t of tasks) (by[t.status] || by.todo).push(`#${t.id} ${t.title}${t.assignee ? ` (@${t.assignee})` : ""}${noteCount(t) ? ` ·${noteCount(t)}` : ""}${t.drill ? " ·drill" : ""}`);
   const cols = Object.entries(by).filter(([, v]) => v.length).map(([k, v]) => `${k.toUpperCase()}:\n  ${v.join("\n  ")}`);
-  return { content: [{ type: "text", text: `${proj} board\n${cols.join("\n")}` }] };
+  return { content: [{ type: "text", text: `${proj} board\n${cols.join("\n")}` }],
+    structuredContent: { project: proj, mode: "board", cards: tasks.map(boardRef) } };
 });
 
-server.tool("relay_peers", "Find who you can talk to: the live agent sessions on the relay (online in last 5 min), including sessions in projects linked to yours. Call this BEFORE concluding you have no way to reach someone — the session ids it returns are what relay_send takes.", {}, async () => {
+server.registerTool("relay_peers", {
+  description: "Find who you can talk to: the live agent sessions on the relay (online in last 5 min), including sessions in projects linked to yours. Call this BEFORE concluding you have no way to reach someone — the session ids it returns are what relay_send takes.",
+  inputSchema: {},
+  outputSchema: {
+    peers: z.array(z.object({ session: z.string(), online: z.boolean(), status: z.string(), health: z.string(), project: z.string() })),
+  },
+}, async () => {
   const { peers } = await api("GET", "/peers");
   const lines = peers.map(p => {
     // health surfaces a failing-but-alive agent (runner-reported) — not a green lie
@@ -571,19 +647,23 @@ server.tool("relay_peers", "Find who you can talk to: the live agent sessions on
     const note = (p.health === "errored" || p.health === "down") && p.status ? ` — ${p.status}` : "";
     return `${icon} ${p.session}${p.session === SESSION ? " (you)" : ""}${note}`;
   });
-  return { content: [{ type: "text", text: lines.join("\n") || "no peers yet" }] };
+  return { content: [{ type: "text", text: lines.join("\n") || "no peers yet" }],
+    structuredContent: { peers: peers.map(p => ({ session: p.session, online: !!p.online, status: p.status || "", health: p.health || "unknown", project: p.project || "" })) } };
 });
 
-server.tool("relay_send", "Send a live message to another agent session (or 'all'). Message the agent yourself; never ask the human to relay. Ids: relay_peers. Cross-project sends are a breach unless the operator linked the projects (`trantor policy link <a> <b> --reason \"<why>\"`); the hub answers 403 for an unlinked project.",
-  { to: z.string(), text: z.string(),
+server.registerTool("relay_send", {
+  description: "Send a live message to another agent session (or 'all'). Message the agent yourself; never ask the human to relay. Ids: relay_peers. Cross-project sends are a breach unless the operator linked the projects (`trantor policy link <a> <b> --reason \"<why>\"`); the hub answers 403 for an unlinked project.",
+  inputSchema: { to: z.string(), text: z.string(),
     wake: z.boolean().optional().describe("false = context: pure acknowledgements, progress FYIs and queue notes batch into the next turn. Final card outcomes and questions to your assigner are deliveries: leave wake unset so they earn a turn. A reply that only acknowledges the seat's own report does not wake it, unless its text carries Contract #<id> or contract:."),
     re: z.number().optional().describe("message id you are answering; set it on every reply. Without it the hub matches your reply to the peer's OLDEST outstanding contract, closing the wrong one.") },
-  async ({ to, text, wake, re }) => {
+  outputSchema: { id: z.number(), to: z.string(), delivery: z.string() },
+}, async ({ to, text, wake, re }) => {
     // The event log is append-only — a secret in it is unrecoverable, so refuse BEFORE
     // anything reaches the hub. Returns the offending kinds so the caller can fix it.
     const scrub = assertNoSecrets(text);
     if (!scrub.ok) {
-      return { content: [{ type: "text", text: `REFUSED — not sent. Credential-shaped string(s) detected: ${scrub.kinds.join(", ")}. Remove them and resend.` }], isError: true };
+      return { content: [{ type: "text", text: `REFUSED — not sent. Credential-shaped string(s) detected: ${scrub.kinds.join(", ")}. Remove them and resend.` }], isError: true,
+        structuredContent: { id: 0, to, delivery: "" } };
     }
     let sent;
     try {
@@ -602,7 +682,8 @@ server.tool("relay_send", "Send a live message to another agent session (or 'all
       : Number(re) > 0 && to !== "all"
         ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat unless it only acknowledges the seat's own report)"
         : "";
-    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}` }] };
+    return { content: [{ type: "text", text: `sent #${id} to ${to}${delivery}` }],
+      structuredContent: { id, to, delivery } };
   });
 
 server.tool("relay_ask", "Ask a blocking question on your card without forfeiting the contract. Use it when the contract omits a fact you cannot proceed without; never invent the value. Sends a kind:ask to the card's assigner, blocks the card with your question as its note, and the answer resumes this session with the original contract re-attached. End your turn right after calling it.",
@@ -665,21 +746,48 @@ server.tool("relay_handoff", "Write a rich handoff for THIS session so a fresh s
     return { content: [{ type: "text", text: `handoff saved (${rec.id}). A fresh session in ${name} will load it on start. Tell the user to open a new terminal here.` }] };
   });
 
-server.tool("relay_inbox", "Read new messages for this session since the last read (non-blocking). Bounded page, newest first, repeats collapsed with ×N. When older messages exist it ends with a before-cursor: pass it back as relay_inbox({before}).",
-  { before: z.number().optional().describe("page BACK: return only messages with id < before (the cursor from the 'older not shown' footer). A peek — does not advance the new-message cursor.") },
-  async ({ before }) => {
-    if (before) {
-      // History paging peeks from 0 and filters: it must not advance the delivery ledger.
-      const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
-      const page = formatInboxPage((messages || []).filter(m => Number(m.id) < before));
-      return { content: [{ type: "text", text: page.text || `(nothing older than #${before})` }] };
-    }
-    await seedCursor();
-    const { messages, cursor: c } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}`);
-    cursor = c;
-    const page = formatInboxPage(messages || []);
-    return { content: [{ type: "text", text: page.text || "(no new messages)" }] };
-  });
+const relayMessageShape = {
+  id: z.number(),
+  from: z.string(),
+  to: z.string(),
+  text: z.string(),
+  ts: z.number().optional(),
+  kind: z.string().optional(),
+  wake: z.boolean().optional(),
+  re: z.number().optional(),
+};
+const inboxMessage = (m) => ({
+  id: m.id, from: m.from, to: m.to, text: m.text,
+  ...(m.ts != null ? { ts: m.ts } : {}),
+  ...(m.kind ? { kind: m.kind } : {}),
+  ...(m.wake === false ? { wake: false } : {}),
+  ...(Number.isFinite(m.re) ? { re: Number(m.re) } : {}),
+});
+server.registerTool("relay_inbox", {
+  description: "Read new messages for this session since the last read (non-blocking). Bounded page, newest first, repeats collapsed with ×N. When older messages exist it ends with a before-cursor: pass it back as relay_inbox({before}).",
+  inputSchema: { before: z.number().optional().describe("page BACK: return only messages with id < before (the cursor from the 'older not shown' footer). A peek — does not advance the new-message cursor.") },
+  outputSchema: {
+    messages: z.array(z.object(relayMessageShape)),
+    shown: z.number(),
+    hidden: z.number(),
+    before: z.number(),
+    cursor: z.number(),
+  },
+}, async ({ before }) => {
+  if (before) {
+    // History paging peeks from 0 and filters: it must not advance the delivery ledger.
+    const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
+    const page = formatInboxPage((messages || []).filter(m => Number(m.id) < before));
+    return { content: [{ type: "text", text: page.text || `(nothing older than #${before})` }],
+      structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
+  }
+  await seedCursor();
+  const { messages, cursor: c } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}`);
+  cursor = c;
+  const page = formatInboxPage(messages || []);
+  return { content: [{ type: "text", text: page.text || "(no new messages)" }],
+    structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
+});
 
 server.tool("relay_wait", "Long-poll up to `timeout` seconds for the next message to this session; returns the instant one arrives. When idle, park by calling it repeatedly. MCP clients cap long calls (OpenCode ~60s, Codex ~120s, Claude Code backgrounds at 120s), so use timeout 50 and loop.",
   { timeout: z.number().optional().describe("seconds to wait, default 25. Effective wait is capped at 110s so the call always returns inline (a longer wait would be auto-backgrounded by Claude Code's 120s MCP floor or dropped by other clients). Use 50 and call repeatedly to park while idle.") },
