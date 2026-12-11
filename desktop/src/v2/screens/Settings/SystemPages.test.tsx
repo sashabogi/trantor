@@ -57,6 +57,31 @@ describe("AgentClisCard", () => {
     expect(host.querySelector('[data-agent-cli="codex"]')?.textContent).toContain("older than Trantor needs (2.1.215)");
   });
 
+  it("shows all four CLIs with minimum and tested range even when missing", async () => {
+    const reports = [
+      row({ installed: "2.1.341", verifiedUpTo: "2.1.341" }),
+      row({ cli: "codex", label: "Codex", installed: "0.157.0", minimum: "0.157.0", verifiedUpTo: "0.157.0", updateCommand: "codex update" }),
+      row({ cli: "opencode", label: "opencode", installed: null, state: "not_installed", minimum: "1.16.2", verifiedUpTo: "1.16.2", updateCommand: "opencode upgrade" }),
+      row({ cli: "kimi", label: "Kimi", installed: null, state: "not_installed", minimum: "2.7.2", verifiedUpTo: "2.10.0", updateCommand: "kimi upgrade --yes" }),
+    ];
+    await mount(reports);
+    for (const report of reports) {
+      const element = host.querySelector(`[data-agent-cli="${report.cli}"]`);
+      expect(element?.textContent).toContain(report.label);
+      expect(element?.textContent).toContain(`Minimum ${report.minimum}`);
+      expect(element?.textContent).toContain(`Tested ${report.minimum}–${report.verifiedUpTo}`);
+      expect(element?.textContent).toContain(report.installed ?? "not installed");
+      expect(element?.querySelector("button")?.title).toBe(`Runs ${report.updateCommand}`);
+    }
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-agent-cli="codex"] button')?.click(); });
+    expect(invokes.filter(i => i.cmd === "agent_cli_update")).toEqual([{ cmd: "agent_cli_update", args: { cli: "codex" } }]);
+  });
+
+  it("omits Update when there is no confirmed command", async () => {
+    await mount([row({ updateCommand: null })]);
+    expect(host.querySelector('[data-agent-cli="claude"] button')).toBeNull();
+  });
+
   it("says not installed plainly when the CLI is absent", async () => {
     await mount([row({ installed: null, state: "not_installed" })]);
     expect(host.querySelector('[data-agent-cli="claude"]')?.textContent).toContain("not installed");
@@ -103,9 +128,9 @@ describe("AgentClisCard", () => {
     expect(invokes.filter(i => i.cmd === "agent_cli_stale_sessions")).toEqual([{ cmd: "agent_cli_stale_sessions", args: { cli: "claude" } }]);
   });
 
-  it("an ok row offers no Update button", async () => {
+  it("an ok row offers its confirmed Update button", async () => {
     await mount([row({})]);
-    expect([...host.querySelectorAll("button")].find(b => b.textContent === "Update Claude Code")).toBeUndefined();
+    expect([...host.querySelectorAll("button")].find(b => b.textContent === "Update Claude Code")).toBeDefined();
   });
 });
 
