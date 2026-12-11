@@ -162,6 +162,25 @@ try {
     assert.equal(created.status, 200);
     assert.equal((await post(writer, "/task/update", { id: created.body.task.id, project: "project-a", status: "doing" })).status, 403);
   });
+  await check("seat policy reads expose only links touching its scopes; owner and wildcard readers see all", async () => {
+    const pairs = [["project-a", "project-b"], ["project-c", "project-d"], ["project-b", "project-e"]];
+    for (const projects of pairs) {
+      assert.equal((await post(owner, "/policy", { link: { projects, reason: "policy read fixture" } })).status, 200);
+    }
+    const seat = await get(victim, "/policy");
+    assert.equal(seat.status, 200);
+    assert.deepEqual(seat.body.links.map(link => link.projects), [pairs[0], pairs[2]]);
+    assert.deepEqual((await get(victim, "/policy?project=project-c")).body.links, seat.body.links);
+    assert.deepEqual((await get(phone, "/policy")).body.links.map(link => link.projects), [pairs[0]]);
+    assert.deepEqual((await get(owner, "/policy")).body.links.map(link => link.projects), pairs);
+    const wildcard = loadOrCreate("policy-reader", "human");
+    assert.equal((await post(wildcard, "/enroll", { name: wildcard.name, kind: "human",
+      scopes: [{ project: "*", role: "read" }] })).status, 200);
+    assert.deepEqual((await get(wildcard, "/policy")).body.links.map(link => link.projects), pairs);
+    assert.equal((await post(victim, "/policy", { unlink: { projects: pairs[0] } })).status, 403);
+    assert.equal((await post(wildcard, "/policy", { unlink: { projects: pairs[0] } })).status, 403);
+    assert.equal((await fetch(hub.base + "/policy")).status, 401);
+  });
 } finally {
   await hub.stop();
 }

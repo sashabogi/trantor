@@ -1755,13 +1755,17 @@ function shouldWake(message) {
 // /policy per message. Fails CLOSED on an unreachable hub (keeps whatever was last known, empty
 // on a cold start) — the mechanical fence the hub enforces at write time must not go soft just
 // because the read-side cache call happened to miss.
-let linksCache = { at: 0, links: [] };
+let linksCache = { at: 0, links: [], readFailed: false };
 async function currentLinks() {
   if (Date.now() - linksCache.at < 60000) return linksCache.links;
   try {
     const r = await api("/policy");
-    linksCache = { at: Date.now(), links: Array.isArray(r?.links) ? r.links : [] };
-  } catch {}
+    if (!Array.isArray(r?.links)) throw new Error(r?.error || "policy response has no links");
+    linksCache = { at: Date.now(), links: r.links, readFailed: false };
+  } catch (error) {
+    if (!linksCache.readFailed) log(`project links read failed: ${error.message}`);
+    linksCache = { ...linksCache, at: Date.now(), readFailed: true };
+  }
   return linksCache.links;
 }
 
@@ -2172,9 +2176,12 @@ async function resolveWakeCard(messages, { session }) {
     const crossProject = wakeCandidates.filter(m => !String(m.from || "").startsWith("hub:") && !isLinkedProject(senderProjectOf(m.from), PROJ, links));
     for (const m of crossProject) {
       const sp = senderProjectOf(m.from) || "?";
-      log(`\x1b[33mcross-project wake dropped\x1b[0m — ${m.from} (${sp}) is not ${PROJ}'s project and the two are not linked`);
+      const reason = linksCache.readFailed
+        ? "Project links couldn't be read from /policy; check hub access and retry."
+        : `Link them first: trantor policy link ${PROJ} ${sp} --reason "<why>"`;
+      log(`\x1b[33mcross-project wake dropped\x1b[0m — ${m.from} (${sp}): ${reason}`);
       api("/send", { from: SESSION, to: m.from, project: sp, kind: "status",
-        text: `⛔ cross-project: ${SESSION} is ${PROJ}'s seat, not ${sp}'s — dropped without acting. Link them first: trantor policy link ${PROJ} ${sp} --reason "<why>"` }).catch(() => {});
+        text: `⛔ cross-project: ${SESSION} is ${PROJ}'s seat, not ${sp}'s — dropped without acting. ${reason}` }).catch(() => {});
     }
     const wake = wakeCandidates.filter(m => !crossProject.includes(m));
     if (!wake.length) { if (freshBatch.kept.length) { savePending(pendingWake, pendingBcast); log(`${freshBatch.kept.length} broadcast(s) batched (no wake) — ${pendingBcast.length} pending`); } await checkRetirement(); continue; }
