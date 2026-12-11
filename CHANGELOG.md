@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.85 (2026-12-11)
+
+- When your trantor CLI is older than this app needs, a banner says so and one click updates it, along with the Claude Code plugin. Each app release now asks for the CLI that was current when it was built.
+- Settings lists Codex, opencode and Kimi next to Claude Code, each with the installed version, the oldest one known to work, the newest one tested, and an Update button.
+
 ## CLI 0.18.186 (2026-12-11)
 
 - Seats stamp every commit they make with a `Trantor-Seat` line, so the app can show each agent's own work in Changes. Your own commits in the main checkout are left alone.
