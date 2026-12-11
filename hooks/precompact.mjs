@@ -4,7 +4,7 @@
 // the heartbeat's early warning (hooks/lib/handoff.mjs).
 import { readConfig, writeHandoff, pingBus, maybeSpawn, armBatonClose, autoHandoffEnabled, manualContinueLine,
          contextUsage, alreadyHandedOff, markHandedOff, controllingTty, terminalWindowForTty } from "./lib/handoff.mjs";
-import { basename } from "node:path";
+import { resolveProject } from "../lib/project.mjs";
 
 function readStdin() {
   return new Promise(res => { let d = ""; process.stdin.setEncoding("utf8");
@@ -18,13 +18,13 @@ try {
   // input.cwd FIRST — every hook must derive the project the SAME way, or two hooks in one
   // session resolve two projects, two hubs, and half the work records where nobody reads.
   const projectDir = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const projectName = basename(projectDir);
+  const projectName = resolveProject(projectDir);
   const transcript = input.transcript_path || "";
   const trigger = input.trigger || "auto";
   const sessionId = input.session_id || "";
   const conf = readConfig();
 
-  const { file, record } = writeHandoff({ projectDir, sessionId, transcript, trigger, force: true });   // at-wall backstop — must never be storm-guard-suppressed
+  const { file, record } = writeHandoff({ projectDir, projectName, sessionId, transcript, trigger, force: true });   // at-wall backstop — must never be storm-guard-suppressed
   process.stderr.write(`[trantor] handoff written: ${file} (trigger=${trigger})\n`);
 
   await pingBus(projectName, record.id, conf);

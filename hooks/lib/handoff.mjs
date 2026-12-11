@@ -477,10 +477,17 @@ export function stateHandoffEnabled(env = process.env, file) {
   return stateFeatureOn("TRANTOR_STATE_HANDOFF", resolveStateFlags(env, file));
 }
 
-/** The bus id of the seat writing this handoff — the same resolution sessionstart.mjs uses, so a
- *  sidecar written under the runner's seat name is the one this path reads back. */
+/** The bus id of the seat writing this handoff — matches mcp.mjs/sessionstart.mjs, ignoring a
+ *  foreign project's RELAY_SESSION/RELAY_AGENT when writing for a different project (#15855). */
 export function resolveSeat(projectName, env = process.env) {
-  return env.RELAY_SESSION || (env.RELAY_AGENT ? `${env.RELAY_AGENT}:${projectName}` : `${hostId()}:${projectName}`);
+  const explicit = String(env.RELAY_SESSION || "").trim();
+  const colon = explicit.lastIndexOf(":");
+  const explicitProject = colon >= 0 ? explicit.slice(colon + 1) : "";
+  if (explicit && (!projectName || !explicitProject || explicitProject === projectName)) return explicit;
+  const envProject = String(env.RELAY_PROJECT || "").trim();
+  const foreign = !!projectName && ((!!explicitProject && explicitProject !== projectName) || (!!envProject && envProject !== projectName));
+  const agent = foreign ? "" : String(env.RELAY_AGENT || env.RELAY_AGENT_FALLBACK || "").trim();
+  return agent ? `${agent}:${projectName}` : `${hostId()}:${projectName}`;
 }
 
 // ── #7037: one SIGNED, synchronous hub call whose error cannot be mistaken for data. A 401 body is
@@ -667,6 +674,8 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
   // #6074: the NAME may come from the session's registration (resolveHandoffSurface), not from
   // this directory's basename — a subfolder cwd must not rename the project on the record.
   const projectName = projectNameArg || basename(projectDir);
+  // #15855: sign every hub call with the enrolled seat identity, never the harness session UUID.
+  const seat = resolveSeat(projectName);
   // Server-side storm guard: a session on OLD hooks can re-fire context-warn handoffs every few minutes,
   // so ask the hub for clearance; manual and at-wall handoffs force through. Fail-OPEN when the hub is unreachable.
   if (!force) {
@@ -675,8 +684,8 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
     // the storm it exists to stop had nothing standing in its way. Signed now, and a REFUSAL is
     // distinguished from a DENIAL: only a hub that answered gets to allow or deny.
     const r = hubCallSync("/handoff", {
-      project: projectName, session: sessionId || "", method: "POST",
-      body: { project: projectName, session: sessionId || "", trigger: trigger || "auto" },
+      project: projectName, session: seat, method: "POST",
+      body: { project: projectName, session: sessionId || seat || "handoff", trigger: trigger || "auto" },
     });
     if (!r.ok) warnHubRead("storm guard", r);   // fail-OPEN, but never silently
     else if (r.json && r.json.allow === false) return { skipped: true, reason: r.json.reason || "storm-guard", sinceSec: r.json.sinceSec };
@@ -714,7 +723,7 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
   // unreadable list is reported, because a record claiming zero gates is worse than one admitting it could not ask.
   let verifyGates = [];
   {
-    const r = hubCallSync(`/verify-gates?project=${encodeURIComponent(projectName)}`, { project: projectName, session: sessionId || "" });
+    const r = hubCallSync(`/verify-gates?project=${encodeURIComponent(projectName)}`, { project: projectName, session: seat });
     if (r.ok) verifyGates = Array.isArray(r.json?.gates) ? r.json.gates : [];
     else warnHubRead(`verify gates for ${projectName}`, r);
   }
@@ -735,10 +744,9 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
   // The structured field (TDD §4.5), dark behind TRANTOR_STATE_HANDOFF. It is attached AFTER the
   // record is built because it reads `summary` — the model's own STATE block is one of its two
   // sources — and BEFORE the write, so the field lands in the same file the successor loads.
-  const seat = resolveSeat(projectName);
   attachState(record, { project: projectName, seat, card: resolveHandoffCard({ projectName, seat }), worktree: projectDir });
   // #13871: facts from git and the board (not the model), then the current-state memory file.
-  record.facts = computeFacts({ projectDir, projectName, hubGet: (path) => hubCallSync(path, { project: projectName, session: sessionId || "" }) });
+  record.facts = computeFacts({ projectDir, projectName, hubGet: (path) => hubCallSync(path, { project: projectName, session: seat }) });
   applyCurrentState({ record, projectDir, facts: record.facts });
   const file = join(HANDOFF_DIR, `${record.id}.json`);
   writeFileSync(file, JSON.stringify(record, null, 2));
@@ -748,7 +756,7 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
   // one. Log it now with force, which the hub records without the cooldown check.
   if (force) {
     const r = hubCallSync("/handoff", {
-      project: projectName, session: sessionId || seat || "", method: "POST",
+      project: projectName, session: seat, method: "POST",
       body: { project: projectName, session: sessionId || seat || "handoff", trigger: trigger || "auto", id: record.id, force: true },
     });
     if (!r.ok) warnHubRead("handoff log", r);
@@ -823,10 +831,10 @@ export function armBatonClose(handoffFile, originalWindowId, originalTty, conf =
   } catch { return false; }
 }
 
-export async function pingBus(projectName, id, conf = readConfig()) {
-  // The detached handoff worker announces on the bus. `from` is the signing identity name so /send's
+export async function pingBus(projectName, id) {
+  // The detached handoff worker announces on the bus. `from` is the enrolled seat identity so /send's
   // from==signer binding holds; signedPost is fail-open (a down hub never breaks the baton pass).
-  const from = `${hostname()}:${projectName}`;
+  const from = resolveSeat(projectName);
   await signedPost("/send", { from, to: "all",
     text: `📋 Handoff ready for ${projectName} — open a fresh session here to take over (id ${id}).` },
     { session: from, project: projectName, timeoutMs: 2000 });
