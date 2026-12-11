@@ -42,6 +42,8 @@ function runnerContext(configuredLabel) {
       return { unref: () => { timer.unreferenced = true; } };
     },
     machineLabel, machineConfig: { machineLabel: configuredLabel },
+    // #15351: the stamp names the turn's orchestrator and assigners from runTurn's opts.
+    opts: {},
     STAMPF: "stamp", TURN: 1, RUNNER_ID: "runner", boxPlan: {}, activity: undefined,
     TURN_DIR: "/fixture", PRESENCE_MS: 100, log: () => {},
     writeFileSync: (_path, value) => { context.stamp = JSON.parse(value); },

@@ -55,7 +55,7 @@ ok("the state path is claude-only (§7.3: the only CLI that can enforce the gram
 ok("and it probes for --json-schema rather than assuming a version (§6)",
   RUNNER.includes("hasJsonSchemaFlag("));
 ok("a cut state step takes no prose follow-up — TIME_BOX_PROMPT is not a TurnResult prompt",
-  RUNNER.includes("if (cut && !inFollowUp && !opts.state) {"));
+  RUNNER.includes("if (cut && !quotaStall && !inFollowUp && !opts.state) {"));
 ok("an empty ERRF on a state step is not 'empty-output' — the answer went to the envelope",
   RUNNER.includes("!lastErrText.trim() && !lastEnvelope.trim()"));
 
