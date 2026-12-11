@@ -29,7 +29,7 @@ import { guardianStatus } from "../lib/guardian/service.mjs";
 import { seatRetirementPolicy, seatRetirementDescription } from "../lib/seat-retirement.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
-import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine } from "../lib/doctor-standing.mjs";
+import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, pausedProjects } from "../lib/doctor-standing.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -221,15 +221,15 @@ section("duty seat (the fleet watcher)");
     const beat = dutySession ? (peers?.sessions || []).find((p) => p.session === dutySession)?.lastSeen || 0 : 0;
     const ageMin = beat ? Math.floor((Date.now() - beat) / 60000) : null;
     const age = ageMin == null ? "no beat yet" : ageMin < 1 ? "beat just now" : ageMin < 60 ? `last beat ${ageMin}m ago` : `last beat ${Math.floor(ageMin / 60)}h ago`;
-    // #15475: an episode is a state with a duration. The hub dates it and drops it once its ids are
-    // consumed; here it is red only while it is young and the project is one this machine can
-    // still reach. A project with no live session and no checkout is named once, quietly, and an
-    // old episode is no longer news.
+    // #15475: an episode is a state with a duration. The hub dates it, drops it once its ids are
+    // consumed, and a project the hub has forgotten takes its record along; here an episode is red
+    // only while it is young and the project is one this machine can still reach. A project with no
+    // live session and no checkout, or paused on purpose, is named once, quietly.
     const episodes = dutyEpisodeRows({
       failures: st?.dutyFailures, live: liveProjects(peers),
-      hasCheckout: (project) => !!localCheckoutFor(project),
+      hasCheckout: (project) => !!localCheckoutFor(project), paused: pausedProjects(cfg),
     });
-    REPORT.dutyEpisodes = { live: episodes.live.length, dormant: episodes.dormant.map(d => d.project), dropped: episodes.dropped };
+    REPORT.dutyEpisodes = { live: episodes.live.length, dormant: episodes.dormant.map(d => d.project), expired: episodes.expired };
     for (const row of episodes.live.slice(0, 10)) warn(row.message, row.fix);
     if (episodes.dormant.length) note(dormantLine(episodes.dormant));
     if (!st || !peers) {

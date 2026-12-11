@@ -149,6 +149,25 @@ try {
   const readThrough = await request(target, "POST", "/delivered", { session: "laptop:projTarget", upTo: stranded.json.id });
   const settled = await request(owner, "GET", "/overseer/status");
   ok("once the recipient has read through the ids, the episode is gone", readThrough.status === 200 && !settled.json.dutyFailures?.some(item => item.project === "projTarget"), JSON.stringify(settled.json.dutyFailures));
+
+  // …and so is a project the hub no longer has: forgetting it, or folding it into another, takes
+  // the record along.
+  const elsewhere = await request(owner, "POST", "/send", { from: "owner", to: "claude:projOther", project: "projOther", text: "undelivered elsewhere" });
+  const recordedElsewhere = await request(duty, "POST", "/duty/failure", {
+    project: "projOther", recipient: "claude:projOther", kind: "skipped-nudge",
+    detail: `duty turn ended without a SendMessage socket nudge for new undelivered ids #${elsewhere.json.id}`,
+  });
+  const beforeFold = await request(owner, "GET", "/overseer/status");
+  const folded = await request(owner, "POST", "/project/merge", { from: "projOther", to: "projFolded" });
+  const afterFold = await request(owner, "GET", "/overseer/status");
+  ok("a project folded into another is retired with its record", recordedElsewhere.status === 200
+    && beforeFold.json.dutyFailures?.some(item => item.project === "projOther")
+    && folded.status === 200 && !afterFold.json.dutyFailures?.some(item => item.project === "projOther"), JSON.stringify(afterFold.json.dutyFailures));
+  const recordedForgotten = await request(duty, "POST", "/duty/failure", { project: "projForgotten", recipient: "claude:projForgotten", kind: "relay-403", detail: "cross-project link gate refused the report" });
+  const deleted = await request(owner, "POST", "/project/delete", { project: "projForgotten" });
+  const afterDelete = await request(owner, "GET", "/overseer/status");
+  ok("a project the hub forgets is retired with its record", recordedForgotten.status === 200
+    && deleted.status === 200 && !afterDelete.json.dutyFailures?.some(item => item.project === "projForgotten"), JSON.stringify(afterDelete.json.dutyFailures));
 } finally {
   hub.proc.kill("SIGKILL");
   rmSync(work, { recursive: true, force: true });

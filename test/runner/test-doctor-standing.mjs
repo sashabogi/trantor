@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // #15475: the doctor under the monitoring doctrine. A duty-reach episode is a state with an age, a
-// project nobody here can reach is named once as dormant, an orphaned identity is one quiet line
-// with the command that reclaims it. Fake fleet hub, fake duty ledger, scratch home/bus/dev; the CLI
-// under test is spawned (never spawnSync) so this process can keep answering it.
+// project nobody here can reach — or one paused on purpose — is named once as dormant, an orphaned
+// identity is one quiet line with the command that reclaims it. Fake fleet hub, fake duty ledger,
+// scratch home/bus/dev; the CLI under test is spawned (never spawnSync) so this process can answer.
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, standingAge } from "../../lib/doctor-standing.mjs";
+import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, pausedProjects, standingAge } from "../../lib/doctor-standing.mjs";
 import { createDuty } from "../../hub/duty.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -24,7 +24,6 @@ const episode = (project, { since, reported = since, focusCard = null } = {}) =>
   project, recipient: `${HOST}:${project}`, kind: "skipped-nudge", ts: reported, since, ageMs: NOW - since, focusCard,
   text: `duty seat cannot reach project ${project}: skipped socket nudge — duty turn ended without a socket nudge for ids #7`,
 });
-const DROPPED_NONE = { expired: 0, retired: 0 };
 
 test("standingAge reads minutes, then hours, then days", () => {
   assert.equal(standingAge(5 * MINUTE), "5m");
@@ -41,7 +40,7 @@ test("a fresh episode on a project this machine can reach is red, and says how l
   assert.match(rows.live[0].message, /duty seat cannot reach project live-app: skipped socket nudge — .* — failing for 3h$/);
   assert.equal(rows.live[0].fix, "open focus card #77 in live-app");
   assert.deepEqual(rows.dormant, []);
-  assert.deepEqual(rows.dropped, DROPPED_NONE);
+  assert.equal(rows.expired, 0);
   // A checkout alone is enough to be reachable: dormant needs BOTH absences.
   const checkout = dutyEpisodeRows({ now: NOW, live: new Set(), hasCheckout: p => p === "checked-out", failures: [episode("checked-out", { since: NOW - 2 * HOUR })] });
   assert.match(checkout.live[0]?.message || "", /— failing for 2h$/);
@@ -54,10 +53,10 @@ test("a 3-week-old episode on a project that is still here is no longer news", (
   const rows = dutyEpisodeRows({ now: NOW, live: new Set(["old-app"]), failures: [episode("old-app", { since: NOW - 21 * DAY, reported: NOW - 5 * MINUTE })] });
   assert.deepEqual(rows.live, []);
   assert.deepEqual(rows.dormant, []);
-  assert.deepEqual(rows.dropped, { expired: 1, retired: 0 });
+  assert.equal(rows.expired, 1);
   // A hub that predates the episode record stamps only the last report; the age comes from that.
   const legacy = { project: "legacy-app", recipient: `${HOST}:legacy-app`, kind: "skipped-nudge", ts: NOW - 30 * HOUR, text: "duty seat cannot reach project legacy-app: relay 403" };
-  assert.deepEqual(dutyEpisodeRows({ now: NOW, live: new Set(["legacy-app"]), failures: [legacy] }).dropped, { expired: 1, retired: 0 });
+  assert.equal(dutyEpisodeRows({ now: NOW, live: new Set(["legacy-app"]), failures: [legacy] }).expired, 1);
 });
 
 test("a project with no live session and no checkout is dormant — named once, quietly, whatever its age", () => {
@@ -66,24 +65,37 @@ test("a project with no live session and no checkout is dormant — named once, 
     episode("drill-2", { since: NOW - 3 * DAY }), episode("crebral-scribe", { since: NOW - 2 * HOUR }),
   ] });
   assert.deepEqual(rows.live, []);
-  assert.deepEqual(rows.dropped, DROPPED_NONE);
+  assert.equal(rows.expired, 0);
   assert.deepEqual(rows.dormant.map(d => d.project), ["stone-tracker", "juans-project", "drill-2", "crebral-scribe"]);
-  assert.equal(dormantLine(rows.dormant), "4 dormant projects (no live session, no checkout here — duty cannot reach them, which is not a failure): stone-tracker 21d, juans-project 14d, drill-2 3d, crebral-scribe 2h");
-  assert.equal(dormantLine(rows.dormant.slice(0, 1)), "1 dormant project (no live session, no checkout here — duty cannot reach it, which is not a failure): stone-tracker 21d");
+  assert.equal(dormantLine(rows.dormant), "4 dormant projects (duty cannot reach them, which is not a failure — no live session and no checkout here, or paused on purpose in frozenProjects): stone-tracker 21d, juans-project 14d, drill-2 3d, crebral-scribe 2h");
+  assert.equal(dormantLine(rows.dormant.slice(0, 1)), "1 dormant project (duty cannot reach it, which is not a failure — no live session and no checkout here, or paused on purpose in frozenProjects): stone-tracker 21d");
 });
 
 test("an unreadable roster is unknown, not empty: with no roster only the age applies", () => {
   const rows = dutyEpisodeRows({ now: NOW, live: null, failures: [episode("crebral-scribe", { since: NOW - 2 * HOUR }), episode("stone-tracker", { since: NOW - 21 * DAY })] });
   assert.deepEqual(rows.dormant, []);
   assert.deepEqual(rows.live.map(r => r.project), ["crebral-scribe"]);
-  assert.deepEqual(rows.dropped, { expired: 1, retired: 0 });
+  assert.equal(rows.expired, 1);
 });
 
-test("a retired project's episode is not reported at all", () => {
-  const rows = dutyEpisodeRows({ now: NOW, live: new Set(), retired: ["shelved-app"], failures: [episode("shelved-app", { since: NOW - HOUR })] });
-  assert.deepEqual(rows.live, []);
-  assert.deepEqual(rows.dormant, []);
-  assert.deepEqual(rows.dropped, { expired: 0, retired: 1 });
+test("a project paused on purpose is dormant whatever its sessions, checkouts or age say — never red", () => {
+  const young = episode("builtbetter", { since: NOW - 2 * HOUR });
+  const old = episode("crebral-health", { since: NOW - 21 * DAY, reported: NOW - MINUTE });
+  const paused = dutyEpisodeRows({ now: NOW, live: new Set(["builtbetter", "crebral-health"]), hasCheckout: () => true, paused: ["builtbetter", "crebral-health"], failures: [young, old] });
+  assert.deepEqual(paused.live, []);
+  assert.equal(paused.expired, 0);
+  assert.deepEqual(paused.dormant, [{ project: "crebral-health", ageMs: 21 * DAY, paused: true }, { project: "builtbetter", ageMs: 2 * HOUR, paused: true }]);
+  assert.equal(dormantLine(paused.dormant), "2 dormant projects (duty cannot reach them, which is not a failure — no live session and no checkout here, or paused on purpose in frozenProjects): crebral-health 21d (paused on purpose), builtbetter 2h (paused on purpose)");
+  // Beside an ordinary dormant project, each says which kind it is.
+  const mixed = dutyEpisodeRows({ now: NOW, live: new Set(["builtbetter"]), hasCheckout: p => p === "builtbetter", paused: ["builtbetter"], failures: [young, episode("stone-tracker", { since: NOW - 21 * DAY })] });
+  assert.deepEqual(mixed.dormant.map(d => [d.project, d.paused]), [["stone-tracker", false], ["builtbetter", true]]);
+});
+
+test("frozenProjects is read as a list of names and nothing else", () => {
+  assert.deepEqual(pausedProjects({ frozenProjects: ["builtbetter", "stone-tracker"] }), ["builtbetter", "stone-tracker"]);
+  assert.deepEqual(pausedProjects({ frozenProjects: ["a", 7, null, ""] }), ["a"]);
+  assert.deepEqual(pausedProjects({ frozenProjects: "builtbetter" }), []);
+  assert.deepEqual(pausedProjects(null), []);
 });
 
 test("liveProjects reads the hub's own roster shape and refuses to guess without one", () => {
@@ -165,6 +177,16 @@ test("the tick settles episodes too, and a report with no ids can only ever age 
   assert.deepEqual(h.duty.dutyFailures().map(row => row.project), ["refused-app"]);
 });
 
+test("a lane answers only for itself: once the hub no longer has a project, its record is gone", () => {
+  // A merge can carry the record under the surviving project; it still belongs to the one that is gone.
+  const carried = { ...LEGACY, project: "merged-away", recipient: `${HOST}:merged-away` };
+  assert.deepEqual(fakeDuty({ failures: { "survivor-app": carried } }).duty.dutyFailures(), []);
+  const own = fakeDuty({ failures: { "legacy-app": LEGACY } });
+  assert.deepEqual(own.duty.dutyFailures().map(row => row.project), ["legacy-app"]);
+  delete own.state.projectMeta["legacy-app"];
+  assert.deepEqual(own.duty.dutyFailures(), []);
+});
+
 test("a row from before episodes were dated recovers its start from the first report the event log holds", () => {
   const events = [
     { type: "duty-failure", project: "other-app", recipient: `${HOST}:other-app`, ts: NOW - 99 * DAY, id: 1 },
@@ -215,8 +237,8 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
   });
   try {
     // The fake duty ledger: a young episode on a live project, one kept reachable only by its
-    // checkout, a 3-week-old episode reported again minutes ago, a row from an older hub, and four
-    // dormant projects.
+    // checkout, a 3-week-old episode reported again minutes ago, a row from an older hub, four
+    // dormant projects, and one that is live, checked out and paused on purpose.
     const since = (ms) => Date.now() - ms;
     const named = (project, ms, extra = {}) => ({ ...episode(project, { since: since(ms), reported: Date.now(), ...extra }), ageMs: ms });
     failures = () => [
@@ -224,17 +246,19 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
       named("checked-out-app", 2 * HOUR),
       named("old-app", 21 * DAY, { reported: Date.now() - 5 * MINUTE }),
       { project: "legacy-app", recipient: `${HOST}:legacy-app`, kind: "relay-403", ts: since(30 * HOUR), text: "duty seat cannot reach project legacy-app: relay 403" },
-      named("stone-tracker", 21 * DAY), named("juans-project", 14 * DAY), named("drill-2", 3 * DAY), named("crebral-scribe", 2 * HOUR),
+      named("stone-tracker", 21 * DAY), named("juans-project", 14 * DAY), named("drill-2", 3 * DAY),
+      named("builtbetter", 3 * HOUR), named("crebral-scribe", 2 * HOUR),
     ];
     roster = () => [
       { session: "claude:trantor-duty", project: "trantor-duty", online: true, lastSeen: Date.now() },
       { session: `${HOST}:live-app`, project: "live-app", online: true, lastSeen: Date.now() },
       { session: `${HOST}:old-app`, project: "old-app", online: true, lastSeen: Date.now() },
       { session: `${HOST}:legacy-app`, project: "legacy-app", online: false, lastSeen: since(HOUR) },
+      { session: `${HOST}:builtbetter`, project: "builtbetter", online: true, lastSeen: Date.now() },
       { session: `${HOST}:stone-tracker`, project: "stone-tracker", online: false, lastSeen: since(20 * DAY) },
     ];
-    for (const project of ["live-app", "checked-out-app", "old-app", "legacy-app"]) mkdirSync(join(dev, project));
-    writeFileSync(join(bus, "config.json"), JSON.stringify({ url, ownerIdentity: "admin", hubs: { "wake-idle-check": url } }));
+    for (const project of ["live-app", "checked-out-app", "old-app", "legacy-app", "builtbetter"]) mkdirSync(join(dev, project));
+    writeFileSync(join(bus, "config.json"), JSON.stringify({ url, ownerIdentity: "admin", hubs: { "wake-idle-check": url }, frozenProjects: ["builtbetter"] }));
     writeFileSync(join(bus, "orch-sessions.txt"), "reclaimed-app\t11111111-1111-1111-1111-111111111111\npros\t22222222-2222-2222-2222-222222222222\nwake-idle-check\t33333333-3333-3333-3333-333333333333\n");
     reclaim("reclaimed-app", "reclaimed-app");
 
@@ -246,12 +270,13 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
     assert.match(red[1].message, /— failing for 2h$/);
     // The standing noise: old episodes are gone and dormant projects are never red.
     assert.equal(mentions(first, "old-app") + mentions(first, "legacy-app"), 0);
-    assert.equal(first.issues.some(issue => /stone-tracker|juans-project|drill-2|crebral-scribe/.test(issue.message)), false, JSON.stringify(first.issues.filter(issue => /duty seat cannot reach/.test(issue.message))));
+    assert.equal(first.issues.some(issue => /stone-tracker|juans-project|drill-2|builtbetter|crebral-scribe/.test(issue.message)), false, JSON.stringify(first.issues.filter(issue => /duty seat cannot reach/.test(issue.message))));
     const dormant = first.notes.filter(note => /dormant project/.test(note.message));
     assert.equal(dormant.length, 1);
     assert.equal(dormant[0].section, DUTY);
-    assert.match(dormant[0].message, /^4 dormant projects \(no live session, no checkout here — duty cannot reach them, which is not a failure\): stone-tracker 21d, juans-project 14d, drill-2 3d, crebral-scribe 2h$/);
-    assert.deepEqual(first.dutyEpisodes, { live: 2, dormant: ["stone-tracker", "juans-project", "drill-2", "crebral-scribe"], dropped: { expired: 2, retired: 0 } });
+    // builtbetter is live AND checked out, and still only dormant: frozenProjects is "quiet on purpose".
+    assert.match(dormant[0].message, /^5 dormant projects \(duty cannot reach them, which is not a failure — no live session and no checkout here, or paused on purpose in frozenProjects\): stone-tracker 21d, juans-project 14d, drill-2 3d, builtbetter 3h \(paused on purpose\), crebral-scribe 2h$/);
+    assert.deepEqual(first.dutyEpisodes, { live: 2, dormant: ["stone-tracker", "juans-project", "drill-2", "builtbetter", "crebral-scribe"], expired: 2 });
     assert.equal(first.issueCount, first.issues.length);
     // Orphaned identities: one quiet line with the reclaim command; the reclaimed one is not named.
     const orphans = rows(first, IDENTITY).filter(row => /orphaned identit/.test(row.message));
@@ -266,7 +291,7 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
     const orphanLineOut = text.split("\n").find(line => /orphaned identit/.test(line)) || "";
     assert.match(orphanLineOut, /^  – 1 orphaned identity \(.*\): wake-idle-check \(pinned\) — reclaim it inside its checkout, where the pin, board and orchestrator row then follow the id: trantor project wake-idle-check$/);
     assert.equal(text.split("\n").filter(line => /✗.*orphaned identit/.test(line)).length, 0);
-    assert.ok(text.split("\n").some(line => line.startsWith("  – 4 dormant projects (")), text);
+    assert.ok(text.split("\n").some(line => line.startsWith("  – 5 dormant projects (")), text);
     assert.ok(text.split("\n").some(line => /^  ✗ duty seat cannot reach project live-app:.* — failing for 3h$/.test(line)), text);
 
     // Reclaiming the last one: the line is gone and the section reads clean.
@@ -275,13 +300,14 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
     assert.equal(rows(clean, IDENTITY).filter(row => /orphaned identit/.test(row.message)).length, 0);
     assert.ok(rows(clean, IDENTITY).some(row => row.message === "every orchestrated project still has its checkout"), JSON.stringify(rows(clean, IDENTITY)));
 
-    // A roster the hub will not answer is unknown: nothing is called dormant on a guess, and the
-    // young episode that dormancy was hiding is red again.
+    // A roster the hub will not answer is unknown: nothing is called dormant on a guess, the young
+    // episode that dormancy was hiding is red again, and only the declared pause still holds.
     rosterDown = true;
     const blind = await doctor(true);
-    assert.equal(blind.notes.filter(note => /dormant project/.test(note.message)).length, 0);
+    const stillDormant = blind.notes.filter(note => /dormant project/.test(note.message));
+    assert.deepEqual(stillDormant.map(note => note.message), ["1 dormant project (duty cannot reach it, which is not a failure — no live session and no checkout here, or paused on purpose in frozenProjects): builtbetter 3h (paused on purpose)"]);
     assert.ok(blind.issues.some(issue => /duty seat cannot reach project crebral-scribe:.* — failing for 2h$/.test(issue.message)), JSON.stringify(blind.issues.filter(issue => /duty seat cannot reach/.test(issue.message))));
-    assert.deepEqual(blind.dutyEpisodes, { live: 3, dormant: [], dropped: { expired: 5, retired: 0 } });
+    assert.deepEqual(blind.dutyEpisodes, { live: 3, dormant: ["builtbetter"], expired: 5 });
   } finally {
     await new Promise(resolve => hub.close(resolve));
     rmSync(scratch, { recursive: true, force: true });

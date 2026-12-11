@@ -127,9 +127,13 @@ function settleDutyFailures() {
 function dutyFailures() {
   settleDutyFailures();
   const at = now();
-  return Object.values(state.projectMeta || {}).map(meta => meta?.dutyFailure).filter(Boolean)
-    .map(failure => ({ ...failure, ageMs: Math.max(0, at - (Number(failure.since) || Number(failure.ts) || at)) }))
-    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  // A lane answers only for itself: a record a merge carried under another project belongs to a
+  // project the hub no longer has, so it is retired with it.
+  return Object.entries(state.projectMeta || {}).flatMap(([project, meta]) => {
+    const failure = meta?.dutyFailure;
+    if (!failure || failure.project !== project) return [];
+    return [{ ...failure, ageMs: Math.max(0, at - (Number(failure.since) || Number(failure.ts) || at)) }];
+  }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 function hubSend(to, text, project) {
   const msg = { id: ++state.seq, ts: now(), from: "hub:duty", to, text: String(text).slice(0, 2000), project: String(project || "").slice(0, 80) };
