@@ -34,6 +34,7 @@ import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/d
 import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: registered ahead of sessionChat so the /machines/health mirror runs first
 import { createNotifier } from "./hub/notifier.mjs";
 import { createHubDiagnostics } from "./lib/hub-diagnostics.mjs";
+import { createRelayMeter, toolFor, cardOf, seatOf, skipHuman } from "./hub/relay-meter.mjs";
 
 const PORT = Number(process.env.RELAY_PORT || 4477);
 const HOST = process.env.RELAY_HOST || "127.0.0.1";
@@ -87,6 +88,7 @@ const authRuntime = createAuthRuntime({
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier });
+const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
 if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
 if (process.argv.includes("--smoke")) {
@@ -145,7 +147,7 @@ function recordOpOutcome(res, op) {
 const context = {
   ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
-  REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL,
+  REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL, relayMeter,
 };
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
@@ -213,6 +215,22 @@ function requestHandler(runtime, ctx, gate = null) {
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
+      // #15466: a code-mode seat can fire many relay calls in one turn; the hub meters + records
+      // each one here (the main listener only — the phone's public gate has its own limits).
+      if (!gate) {
+        const tool = toolFor(req.method, P);
+        if (tool && !skipHuman(auth)) {
+          const seat = seatOf(auth, q, b0);
+          const card = cardOf(P, q, b0);
+          const project = runtime.projectFromRequest(P, q, b0, req.method);
+          const admission = ctx.relayMeter.admit(seat);
+          if (!admission.ok) {
+            ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P, refused: true });
+            return runtime.json(res, admission.code, { error: admission.error, retryAfter: admission.retryAfter });
+          }
+          ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P });
+        }
+      }
       for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
       runtime.json(res, 404, { error: "not found" });
     } catch (error) {
