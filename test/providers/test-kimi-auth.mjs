@@ -150,7 +150,7 @@ test("providerStatus: empty token, legacy folder, and ambient KIMI_API_KEY all r
   let probed = false;
   const [emptyRow] = await providerStatus({
     home: emptyHome,
-    env: { KIMI_API_KEY: "sk-scrooge-should-not-count" },
+    env: { KIMI_API_KEY: "fixture-scrooge-key" },
     path: `${bin}:/usr/bin:/bin`,
     only: ["kimi"],
     kimiMachines: ["remotehost"],
@@ -166,7 +166,7 @@ test("providerStatus: empty token, legacy folder, and ambient KIMI_API_KEY all r
   mkdirSync(join(legacyHome, ".kimi", "credentials"), { recursive: true });
   const [legacyRow] = await providerStatus({
     home: legacyHome,
-    env: { KIMI_API_KEY: "sk-scrooge-should-not-count" },
+    env: { KIMI_API_KEY: "fixture-scrooge-key" },
     path: `${bin}:/usr/bin:/bin`,
     only: ["kimi"],
     probe: async () => { probed = true; return { provider: "kimi", ok: true }; },
@@ -180,7 +180,7 @@ test("providerStatus: empty token, legacy folder, and ambient KIMI_API_KEY all r
   let seenProbeEnv = null;
   const [filledRow] = await providerStatus({
     home: filledHome,
-    env: { KIMI_API_KEY: "sk-scrooge-should-not-override" },
+    env: { KIMI_API_KEY: "fixture-scrooge-key" },
     path: `${bin}:/usr/bin:/bin`,
     only: ["kimi"],
     probe: async (_name, env) => {
@@ -201,7 +201,7 @@ test("fetchBalances: Kimi prefers OAuth over KIMI_API_KEY, refuses empty token f
     if (req.url === "/api/oauth/token") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
-        access_token: "refreshed-kimi-token",
+        access_token: "refreshed-tok",
         refresh_token: "rotated-refresh",
         expires_in: 900,
       }));
@@ -240,7 +240,7 @@ test("fetchBalances: Kimi prefers OAuth over KIMI_API_KEY, refuses empty token f
   const [refreshedRow] = await fetchBalances({ KIMI_CODE_BASE_URL: base, KIMI_CODE_OAUTH_HOST: base }, { only: ["kimi"], home: refreshOnlyHome });
   assert.equal(refreshedRow.ok, true);
   assert.equal(refreshedRow.via, "oauth");
-  assert.equal(seenAuth.at(-1), "Bearer refreshed-kimi-token");
+  assert.equal(seenAuth.at(-1), "Bearer refreshed-tok");
 
   const apiKeyOnlyHome = mkFixture(t);
   const [keyRow] = await fetchBalances({ KIMI_API_KEY: "sk-explicit-key", KIMI_CODE_BASE_URL: base }, { only: ["kimi"], home: apiKeyOnlyHome });
