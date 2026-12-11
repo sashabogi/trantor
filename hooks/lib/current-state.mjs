@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSy
 import { basename, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { memoryDirectory } from "../../lib/memory-pins.mjs";
-import { handoffDir } from "../../lib/project.mjs";
+import { handoffDir, readConfig } from "../../lib/project.mjs";
+import { asString } from "../../lib/decode.mjs";
 import { CAPS } from "../../lib/state/schema.mjs";
 import { renderFacts } from "./handoff-facts.mjs";
 
 export const STATE_FILE = "project_current_state.md";
+export const STANDING_KEEP = 25;
 const INDEX_LINE_RE = /\(project_current_state\.md\)/;
 const DATED_RE = /^project_session_handoff_.*\.md$/;
 const STANDING_HEAD = "## Standing facts and operator actions";
@@ -17,7 +19,7 @@ const PROGRESS_KEEP = 40;
 const DONE_COMMITS_CAP = Math.min(30, CAPS.LIST);
 const CAP_WARN_BYTES = 7500;
 const NONE_LINE = "- none recorded";
-const OPERATOR_ACTION_RE = /\b(?:sasha|operator|signed[\s-]in|sign-in|imported|approved)\b/i;
+const OPERATOR_ACTION_RE = /\b(?:operator|signed[\s-]in|sign-in|imported|approved)\b/i;
 const COMMIT_PROGRESS_RE = /^-\s+(?:\d{4}-\d\d-\d\d\s+\d\d:\d\d\s+)?commit\s+[0-9a-f]{4,}\b/i;
 const CARD_MOVE_RE = /(?:^|\s)(?:moved\s+)?(?:card\s+)?#(\d+)\s*(?:->|→|(?:moved\s+)?to)\s*(todo|doing|testing|done|failed|blocked)\b/i;
 const CARD_NUM_RE = /(?:^|[^0-9A-Za-z_])#(\d+)\b/g;
@@ -59,14 +61,34 @@ export function standingFactLines(text) {
   return sectionLines(text, STANDING_HEAD).filter(l => l.trim() !== NONE_LINE);
 }
 
-export function isOperatorAction(line) {
-  return OPERATOR_ACTION_RE.test(String(line || ""));
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Optional operator names from config.json ("operatorNames": string[]). */
+export function operatorNames(env = process.env) {
+  const raw = readConfig(env)?.operatorNames;
+  if (!Array.isArray(raw)) return [];
+  return raw.map(v => (asString(v) || "").trim()).filter(Boolean);
 }
 
-/** Carry standing facts forward and copy operator-action Progress lines before Progress is trimmed. */
-export function mergeStandingFacts(existing, progress) {
+function operatorNamesRegex(names) {
+  const clean = (names || []).map(v => (asString(v) || "").trim()).filter(Boolean);
+  if (!clean.length) return null;
+  return new RegExp(`(?<![0-9A-Za-z_])(?:${clean.map(escapeRe).join("|")})(?![0-9A-Za-z_])`, "i");
+}
+
+export function isOperatorAction(line, names = operatorNames()) {
+  const text = String(line || "");
+  if (OPERATOR_ACTION_RE.test(text)) return true;
+  const re = operatorNamesRegex(names);
+  return re ? re.test(text) : false;
+}
+
+/** Carry standing facts forward and copy operator-action Progress lines, capped to newest 25. */
+export function mergeStandingFacts(existing, progress, names = operatorNames()) {
   const out = [];
   const seen = new Set();
+  const nameRe = operatorNamesRegex(names);
+  const matches = (text) => OPERATOR_ACTION_RE.test(text) || (nameRe ? nameRe.test(text) : false);
   const add = (line) => {
     const trimmed = String(line || "").trim();
     if (!trimmed || trimmed === NONE_LINE || seen.has(trimmed)) return;
@@ -75,9 +97,9 @@ export function mergeStandingFacts(existing, progress) {
   };
   for (const l of existing || []) add(l);
   for (const l of progress || []) {
-    if (isOperatorAction(l)) add(l);
+    if (matches(String(l || ""))) add(l);
   }
-  return out;
+  return out.slice(-STANDING_KEEP);
 }
 
 function previousStateAnchor(prevText) {
@@ -324,8 +346,11 @@ export function appendProgress(projectDir, text, now = new Date()) {
   const dropped = all.length > PROGRESS_KEEP ? all.slice(0, all.length - PROGRESS_KEEP) : [];
   const kept = all.slice(-PROGRESS_KEEP);
   let next = cur;
-  if (dropped.some(isOperatorAction)) {
-    next = replaceStandingSection(next, mergeStandingFacts(standingFactLines(next), dropped));
+  if (dropped.length) {
+    const names = operatorNames();
+    if (dropped.some(l => isOperatorAction(l, names))) {
+      next = replaceStandingSection(next, mergeStandingFacts(standingFactLines(next), dropped, names));
+    }
   }
   const idx = next.indexOf(PROGRESS_HEAD);
   const head = idx >= 0 ? next.slice(0, idx) : `${next.trimEnd()}\n\n`;

@@ -22,7 +22,7 @@ process.env.TRANTOR_NO_SCROOGE = "1";
 process.env.TRANTOR_NO_HANDOFF_SPAWN = "1";
 
 const { gitFacts, computeFacts, renderFacts, stateTurnLabel, handoffFactsBlock } = await import("../../hooks/lib/handoff-facts.mjs");
-const { applyCurrentState, appendProgress, currentStatePath, standingFactLines, STATE_FILE } = await import("../../hooks/lib/current-state.mjs");
+const { applyCurrentState, appendProgress, currentStatePath, standingFactLines, operatorNames, isOperatorAction, STANDING_KEEP, STATE_FILE } = await import("../../hooks/lib/current-state.mjs");
 const { writeHandoff, readFirstPaths } = await import("../../hooks/lib/handoff.mjs");
 const { progressFor } = await import("../../hooks/progress-log.mjs");
 const { memoryDirectory } = await import("../../lib/memory-pins.mjs");
@@ -187,9 +187,9 @@ console.log("\n#15854: standing facts and operator actions survive rewrites and 
   const baseRec = { id: "standing-1", projectName: "standing", stamp: 1_800_000_100, summary: "# H\n\n## TASK\nKeep facts.\n", state: null };
   const sp = applyCurrentState({ record: { ...baseRec }, projectDir: sr, facts: sf });
 
-  const manualFact = "- Crown credentials live in mini Chrome profile 2";
+  const manualFact = "- Portal credentials live in Chrome profile 2";
   const opLines = [
-    "- 2026-12-09 14:10 Sasha imported Crown's portal logins into the mini Chrome password manager (CSV)",
+    "- 2026-12-09 14:10 imported portal logins into the Chrome password manager (CSV)",
     "- 2026-12-09 14:20 operator confirmed staging DNS cutover",
     "- 2026-12-09 14:30 signed in to Venice and Estero portals",
     "- 2026-12-09 14:40 approved prod release 0.19.0",
@@ -218,15 +218,69 @@ console.log("\n#15854: standing facts and operator actions survive rewrites and 
     standingFactLines(after2).length === 1 + opLines.length && opLines.every(l => after2.split(l).length === 2),
     JSON.stringify(standingFactLines(after2)));
 
-  appendProgress(sr, "Sasha approved Lee County retry", new Date("2026-12-10T05:00:00Z"));
+  appendProgress(sr, "operator approved Lee County retry", new Date("2026-12-10T05:00:00Z"));
   for (let i = 0; i < 41; i++) {
     appendProgress(sr, `commit ccc${String(i).padStart(4, "0")} more work ${i}`, new Date(Date.parse("2026-12-10T05:01:00Z") + i * 60_000));
   }
   const afterAppendTrim = readFileSync(sp, "utf8");
   ok("appendProgress promotes an operator line into standing facts before trimming it out of Progress",
-    sectionBody(afterAppendTrim, "Standing facts and operator actions").includes("Sasha approved Lee County retry")
-    && !sectionBody(afterAppendTrim, "Progress").includes("Sasha approved Lee County retry"),
+    sectionBody(afterAppendTrim, "Standing facts and operator actions").includes("operator approved Lee County retry")
+    && !sectionBody(afterAppendTrim, "Progress").includes("operator approved Lee County retry"),
     afterAppendTrim);
+
+  // 60-line standing-facts history caps to the newest 25 lines.
+  const sixty = Array.from({ length: 60 }, (_, i) => `- 2026-12-09 00:${String(i).padStart(2, "0")} operator event #${i + 1}`);
+  const withSixty = readFileSync(sp, "utf8")
+    .replace(/## Standing facts and operator actions[\s\S]*?(?=## Done)/, `## Standing facts and operator actions\n${sixty.join("\n")}\n\n`)
+    .replace(/## Progress[\s\S]*$/, "## Progress\n");
+  writeFileSync(sp, withSixty);
+  applyCurrentState({ record: { ...baseRec, id: "standing-4", stamp: 1_800_000_400 }, projectDir: sr, facts: sf });
+  const cappedLines = standingFactLines(readFileSync(sp, "utf8"));
+  ok("a 60-line standing-facts history keeps only the newest 25 lines",
+    cappedLines.length === STANDING_KEEP
+    && STANDING_KEEP === 25
+    && cappedLines[0].endsWith("operator event #36")
+    && cappedLines[24].endsWith("operator event #60")
+    && !cappedLines.some(l => l.endsWith("operator event #35")),
+    JSON.stringify({ len: cappedLines.length, first: cappedLines[0], last: cappedLines[cappedLines.length - 1] }));
+
+  // operatorNames from config.json: configured names match case-insensitively, unconfigured do not.
+  const busCfg = join(process.env.AGENT_BUS_DIR, "config.json");
+  const homeCfgDir = join(dir, ".agent-bus");
+  mkdirSync(process.env.AGENT_BUS_DIR, { recursive: true });
+  mkdirSync(homeCfgDir, { recursive: true });
+  writeFileSync(join(homeCfgDir, "config.json"), JSON.stringify({ operatorNames: ["Jordan"] }));
+  ok("operatorNames reads ~/.agent-bus/config.json when bus override is unset",
+    JSON.stringify(operatorNames({ HOME: dir })) === JSON.stringify(["Jordan"]),
+    JSON.stringify(operatorNames({ HOME: dir })));
+  rmSync(join(homeCfgDir, "config.json"), { force: true });
+
+  ok("without operatorNames configured, plain personal names are not matched",
+    !isOperatorAction("- 2026-12-10 06:00 Alice rotated staging key")
+    && !isOperatorAction("- 2026-12-10 06:01 Bob rotated staging key"));
+
+  writeFileSync(busCfg, JSON.stringify({ operatorNames: ["Alice", "M.J.", 42, ""] }));
+  try {
+    const namedProg = [
+      "- 2026-12-10 06:00 alice rotated staging key",
+      "- 2026-12-10 06:01 M.J. refreshed portal session",
+      "- 2026-12-10 06:02 Bob rotated staging key",
+      "- 2026-12-10 06:03 commit fff0001 check malice handling",
+    ];
+    writeFileSync(sp, readFileSync(sp, "utf8")
+      .replace(/## Standing facts and operator actions[\s\S]*?(?=## Done)/, "## Standing facts and operator actions\n- none recorded\n\n")
+      .replace(/## Progress[\s\S]*$/, `## Progress\n${namedProg.join("\n")}\n`));
+    applyCurrentState({ record: { ...baseRec, id: "standing-5", stamp: 1_800_000_500 }, projectDir: sr, facts: sf });
+    const namedStanding = sectionBody(readFileSync(sp, "utf8"), "Standing facts and operator actions");
+    ok("configured operatorNames match case-insensitively (with word boundaries) and unconfigured names do not",
+      namedStanding.includes("alice rotated staging key")
+      && namedStanding.includes("M.J. refreshed portal session")
+      && !namedStanding.includes("Bob rotated staging key")
+      && !namedStanding.includes("malice handling"),
+      namedStanding);
+  } finally {
+    rmSync(busCfg, { force: true });
+  }
 }
 
 console.log("\n#15854: empty Done is filled from git commits since the previous handoff");
