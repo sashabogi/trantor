@@ -4,6 +4,20 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.185 (2026-12-10)
+
+- GLM and DeepSeek seats no longer throw a whole turn away when a tool reaches outside their worktree. opencode now gets a refusal the model can read and recover from, temp folders and opencode's own logs are allowed, and secret files (the bus keys, `.env`, opencode's `auth.json`) stay blocked.
+- The crew rules no longer contain a card number that GLM took as its assignment, so a fresh GLM seat works its real card instead of looking for #7763.
+- A seat on another machine installs its worktree's dependencies when they're missing, and a runner started inside its own seat worktree moves its branch to the contract's base instead of refusing with "cannot resolve base".
+- Seats can read the project links that name their project again. Since 0.18.180 every linked cross-project message was refused as if the projects weren't linked.
+- The handoff now reads Claude Code's auto-compact window (settings, per-model settings and `CLAUDE_CODE_AUTO_COMPACT_WINDOW`) and fires with room to spare before Claude Code compacts. `trantor doctor` warns when the two windows disagree.
+- In dry run the resource guardian writes what it saw to its own review log instead of messaging anyone, and `trantor guardian status` and `trantor doctor` summarize it.
+- The hub records every relay call per seat and refuses a runaway burst (over 120 calls a minute from one seat) with a message that says when it clears.
+- `relay_inbox`, `relay_board`, `relay_peers`, `relay_task_move` and `relay_send` also return typed results, so a script can chain them without reading prose. The text they show is unchanged.
+- Finished, reassigned, expired or cancelled contracts drop out of a seat's owed queue instead of being redelivered after a restart.
+- `trantor duty up` registers the duty seat with your key instead of getting refused.
+- The crew skill explains when to use GLM, Kimi and DeepSeek seats and how to track DeepSeek spend.
+
 ## Trantor 2.1.83 (2026-12-10)
 
 - A question asked from a Code Mode session now really reaches the phone. 2.1.82 only showed it in the app, because the phone relay waited for the terminal to look blocked, and a Code Mode session looks busy the whole time it waits.
