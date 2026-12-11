@@ -70,6 +70,7 @@ import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
+import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
 import { codexRelayFlags, codexSeatProfileFlags } from "./crew/codex-relay.mjs";
 import { claudeSeatProfileFlags } from "./crew/claude-profile.mjs";
 import { codexSessionId, geminiSessionId, herdrReportArgs, runnerResumeArgv } from "../lib/herdr-integration.mjs";
@@ -540,7 +541,30 @@ function classify(exit) {
   return reason;
 }
 
-async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = "") {
+let lastKnownPeers = [];
+async function currentPeers() {
+  try {
+    const r = await api("/peers");
+    if (Array.isArray(r?.peers)) {
+      lastKnownPeers = r.peers;
+      return r.peers;
+    }
+    return lastKnownPeers;
+  } catch {
+    return lastKnownPeers;
+  }
+}
+
+async function orchestratorTarget(messages = []) {
+  return resolveOrchestratorTarget({
+    messages,
+    session: SESSION,
+    project: PROJ,
+    fetchPeers: currentPeers,
+  });
+}
+
+async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = "", contractMessages = []) {
   consecFails++;
   const reason = reasonOverride || classify(exit);
   const down = consecFails >= 2;
@@ -575,12 +599,10 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
   if (state !== announced) {
     announced = state;
     await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
-    // #5684: a broadcast does not wake anyone — the incident is the operator spotting dead seats
-    // before the foreman did, twice in one morning. The same state-change event now goes DIRECT
-    // to the project's orchestrator (direct = wake), gated identically so a standing outage says
-    // it once. A seat that IS the orchestrator's own runner has nobody above it to wake.
-    const orch = `${hostId()}:${PROJ}`;
-    if (orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+    // #5684/#15351: direct state-change alert goes to the current contract's sender or the
+    // project's registered orchestrator from /peers, never a name built from this host.
+    const orch = await orchestratorTarget(contractMessages);
+    if (orch && orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
   } else {
     log(`still ${state} (${consecFails} fails) — already announced, staying quiet`);
   }
@@ -593,6 +615,7 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
 // Against a spent plan or a rejected key the ladder never succeeds, so those two reasons PARK:
 // queue kept, ladder stopped, room told once with the reset time. `trantor up` resumes.
 let parkAnnounced = false;
+let parkAlertTarget = "";
 // #7914: the park this seat is currently sitting in, or null. Read by the poll loop, which ends a
 // bounded one the moment somebody sends a waking direct message, and cleared by any turn that lands.
 let parkState = null;
@@ -621,7 +644,7 @@ function saveWipLogged(why) {
   return sha;
 }
 
-async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", announce = true } = {}) {
+async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", announce = true, assigners = [] } = {}) {
   const renewed = sameParkEpisode(reason);   // #13949: a retry re-parking inside a live episode
   saveWipLogged(`parked: ${reason}`);
   // A seat that went QUIET printed no wall message to parse (#6131), so its own balance row is the
@@ -647,8 +670,11 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
     const why = evidence ? ` · ${evidence}` : "";
     const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`trantor up ${AGENT}\``}${bounded ? " · a waking direct message ends the park now" : ""}${why}`);
     await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
-    const orch = `${hostId()}:${PROJ}`;
-    if (orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+    const orch = await orchestratorTarget();
+    if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) {
+      parkAlertTarget = orch;
+      await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+    }
   }
   log(`\x1b[31mparked (${reason})${when ? ` — retrying after ${when}` : " — no reset time in the output; waiting for a restart"}${evidence ? `\n  evidence: ${evidence}` : ""}\x1b[0m`);
   // The alarm for "the bus is stuck" cannot itself be a bus message, so a park also rings a bell
@@ -669,19 +695,21 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
 // The record goes with it, and the announce latch reopens so the NEXT park is heard too (a latch
 // that never reopens turns a repeating park into one message and then silence).
 // #13949: the END is an event too, once — one "recovered" each to the room and the orchestrator.
-async function unpark(why) {
+async function unpark(why, contractMessages = []) {
   if (!parkState) return;
   const { reason, ts } = parkState;
+  const parkedOrch = parkAlertTarget;
   log(`\x1b[33mpark ended (${reason}) — ${why}\x1b[0m`);
   parkState = null;
   parkAnnounced = false;
+  parkAlertTarget = "";
   try { unlinkSync(PARKF); } catch {}
   const durMs = Date.now() - (Number(ts) || Date.now());
   const dur = durMs >= 120_000 ? `${Math.round(durMs / 60_000)}m` : `${Math.max(1, Math.round(durMs / 1000))}s`;
   const text = `✅ ${SESSION} recovered — ${reason} park over after ${dur} (${why})`;
   await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
-  const orch = `${hostId()}:${PROJ}`;
-  if (orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
+  const orch = parkedOrch || await orchestratorTarget(contractMessages);
+  if (orch && orch !== SESSION) await api("/send", { from: SESSION, to: orch, text, project: PROJ, kind: "alert" }).catch(() => {});
   parkRecovered = true;
 }
 
@@ -810,6 +838,7 @@ async function reportHealthy() {
   // Recovery is a change too, so the next failure is news again — a park included.
   announced = "";
   parkAnnounced = false;
+  parkAlertTarget = "";
   await api("/register", { session: SESSION, project: PROJ, status: `active in ${PROJ}`, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
   // #13949: a landing that ended a park already said "recovered" once, with the reason and the
   // duration — the ladder's echo would be the second recovery message for one event.
@@ -1158,6 +1187,8 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     presencePayload.accountIdentity = cachedAccountIdentity;
     presencePayload.adapterVersion = CREW_ADAPTER_VERSION;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
+      orchestrator: opts.orchestrator || "",
+      assigners: (opts.assigners || []).map(a => ({ from: a.from, id: a.id })),
       presence: { intervalMs: PRESENCE_MS, payload: presencePayload },
       worktree: { cwd: TURN_DIR, seat: PERSONA, project: PROJ, machine: presencePayload.machine } }));
     const wd = spawn(process.execPath, [join(import.meta.dirname, "turn-watchdog.mjs"), STAMPF, ERRF, String(WD_MS), SESSION, PROJ, HUB, TRANSCRIPT_DIR, TURN_DIR,
@@ -1547,7 +1578,7 @@ exit $turn_exit`;
   // would break the byte-identical prefix, and §4.4 says a cut turn never partially applied a patch.
   if (cut && !inFollowUp && !opts.state) {
     inFollowUp = true;
-    try { return await runTurn(composedTurn({ base: TIME_BOX_PROMPT }), false, "time-box follow-up"); }
+    try { return await runTurn(composedTurn({ base: TIME_BOX_PROMPT }), false, "time-box follow-up", { orchestrator: opts.orchestrator, assigners: opts.assigners }); }
     finally { inFollowUp = false; }
   }
   // #11855: a clean card turn only; a cut turn belongs to the box follow-up chain, and the handoff
@@ -1566,7 +1597,7 @@ exit $turn_exit`;
       capHandoffs[sessionCard] = doneHandoffs + 1;
       capArmed = { card: sessionCard, tokens: step };
       inFollowUp = true;
-      try { await runTurn(composedTurn({ base: capHandoffPrompt(sessionCard) }), false, "context-cap handoff"); }
+      try { await runTurn(composedTurn({ base: capHandoffPrompt(sessionCard) }), false, "context-cap handoff", { orchestrator: opts.orchestrator, assigners: opts.assigners }); }
       finally { inFollowUp = false; }
     }
   }
@@ -1580,7 +1611,7 @@ let stateObservation = "";
 // ---- Phase 2a: one state step, driven by lib/state/driver.mjs -------------------------------
 // The runner is transport and side effects; the driver holds the §4.1 order. Returns an exit code
 // so deliverWake's success/failure ladder is untouched.
-async function stateTurn({ card, observation, trigger, assigners = [] }) {
+async function stateTurn({ card, observation, trigger, assigners = [], orchestrator = "" }) {
   const tail = await cardTail(card);
   const r = await runStep({
     seat: SESSION, card, project: PROJ, cwd: TURN_DIR,
@@ -1591,7 +1622,7 @@ async function stateTurn({ card, observation, trigger, assigners = [] }) {
       callCli: async (prompt) => {
         // isFirst=true every step ON PURPOSE: a state step carries no `-c`, so there is no session
         // to resume and a stale sid must never be handed to one.
-        const exit = await runTurn(composedTurn({ base: prompt }), true, trigger, { state: true, assigners });
+        const exit = await runTurn(composedTurn({ base: prompt }), true, trigger, { state: true, assigners, orchestrator });
         return { exit, stdout: lastEnvelope, cut: lastTurnCut };
       },
       executeAction: async (action) => {
@@ -1892,9 +1923,9 @@ async function resolveWakeCard(messages, { session }) {
   // construction and now says so, in the same breath as the line that armed the mode.
   if (!releaseState && !refreshSwapInbox && !pendingWake.length) {
     stateSkip("kickoff");
-    const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff");
+    const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff", { orchestrator: await orchestratorTarget() });
     if (ec0) {
-      await reportFailure(ec0, "kickoff", pendingWake.length);
+      await reportFailure(ec0, "kickoff", pendingWake.length, "", pendingWake);
       if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
     }   // a failed kickoff = the "fired up, died, nobody knew" case
     // #7778: the kickoff is a turn like any other — a message that landed mid-kickoff and was read
@@ -1969,14 +2000,14 @@ async function resolveWakeCard(messages, { session }) {
       const evidence = { wakeId: candidate.wakeId, card: candidate.card, deliveredAt: candidate.deliveredAt, ageMs: candidate.ageMs, pid: process.pid, lastTurnStartedAt: candidate.lastTurnStartedAt };
       writeTurnState(PERSONA, PROJ, { phase: "idle", fault: "alive-but-turnless", turnless: evidence, alertDelivery: "sending" });
       await registerStatus(`FAULT alive-but-turnless · wake #${candidate.wakeId}${card}`, { phase: "idle", fault: "alive-but-turnless" });
-      const orch = `${hostId()}:${PROJ}`;
-      const sender = String(candidate.message.from || "");
-      const to = sender && sender !== SESSION && !sender.startsWith("hub:") ? sender : orch;
+      const to = await orchestratorTarget([candidate.message]);
       let delivered = false;
-      try {
-        const response = await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" });
-        delivered = !!response && response.ok !== false;
-      } catch {}
+      if (to) {
+        try {
+          const response = await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" });
+          delivered = !!response && response.ok !== false;
+        } catch {}
+      }
       writeTurnState(PERSONA, PROJ, { alertDelivery: delivered ? "delivered" : "failed" });
       if (!delivered && candidate.card) {
         await api("/task/update", { id: candidate.card, by: SESSION,
@@ -2033,7 +2064,7 @@ async function resolveWakeCard(messages, { session }) {
     // last turn, so a long turn doesn't stack an immediate pulse on top of itself.
     if (!refreshSwapInbox && !parkState && PULSE_MS && Date.now() - lastTurnAt >= PULSE_MS) {
       stateSkip("pulse");
-      const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse");
+      const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
       if (ecp) {
         await reportFailure(ecp, "pulse");
@@ -2101,7 +2132,9 @@ async function resolveWakeCard(messages, { session }) {
     // broadcasts are presence chatter and are dropped rather than saved as future prompt context.
     msgs = msgs.filter(m => !isReceipt(m) && !isStatusBroadcast(m));
     // #15362: "cancel" with re = an owed id ends that entry; the cancel itself buys no turn.
-    const cancelled = cancelledOwedIds(msgs, pendingWake, { session: SESSION, orchestrator: `${hostId()}:${PROJ}` });
+    const hasCancelCandidate = pendingWake.length > 0 && msgs.some(m => m && m.to === SESSION && m.re);
+    const cancelOrch = hasCancelCandidate ? await orchestratorTarget() : "";
+    const cancelled = cancelledOwedIds(msgs, pendingWake, { session: SESSION, orchestrator: cancelOrch });
     if (cancelled.size) {
       const gone = pendingWake.filter(m => cancelled.has(String(m.id)));
       pendingWake = pendingWake.filter(m => !cancelled.has(String(m.id)));
@@ -2202,12 +2235,12 @@ async function resolveWakeCard(messages, { session }) {
     // #10197: no-delivery owes the old contract, but its retry delay must not batch away
     // fresh contracts. Only actual CLI failures impose backoff on a new wake.
     if (noDeliveryRetry) {
-      await unpark("new wake after no-delivery");
+      await unpark("new wake after no-delivery", wake);
       retryAt = 0; deliveryFails = 0; noDeliveryRetry = false;
     }
     if (parkState && directWake.length) {
       if (isBoundedPark(parkState.reason)) {
-        await unpark(`direct message from ${directWake[0].from || "?"}`);
+        await unpark(`direct message from ${directWake[0].from || "?"}`, directWake);
         retryAt = 0; deliveryFails = 0; cutChain = [];
       } else {
         log(`\x1b[33mparked (${parkState.reason}) — a direct message cannot clear this park; it holds until the reset or \`trantor up ${AGENT}\`\x1b[0m`);
@@ -2418,7 +2451,7 @@ async function resolveWakeCard(messages, { session }) {
       const why = `label ${mismatch.label} but the live model is ${mismatch.model} (expected ${mismatch.expected}, got ${mismatch.actual})`;
       log(`\x1b[31mturn refused: ${why}\x1b[0m`);
       const first = !parkAnnounced;   // one message per episode, not one per redelivery
-      retryAt = await parkSeat("label-mismatch", pendingWake.length, 0, { evidence: why });
+      retryAt = await parkSeat("label-mismatch", pendingWake.length, 0, { evidence: why, assigners });
       if (first) await notifyAssigners(assigners,`⛔ your contract is PARKED on ${SESSION} (label-mismatch: ${why}) · asked: "${asked}"`);
       return;
     }
@@ -2433,8 +2466,8 @@ async function resolveWakeCard(messages, { session }) {
         budgetStop = { ...budgetStop, noticed: heldKey };
         const notice = budgetHeldNotice({ session: SESSION, card: budgetStop.card, tokens: budgetStop.tokens, ceiling: CARD_TOKEN_BUDGET });
         await notifyAssigners(assigners, notice);
-        const orch = `${hostId()}:${PROJ}`;
-        if (!assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
+        const orch = await orchestratorTarget();
+        if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
       }
       budgetProbeAt = Date.now() + BUDGET_PROBE_MS;
       // Pace only the SELF-redelivery path (a non-empty queue with retryAt=0 would otherwise
@@ -2466,17 +2499,18 @@ async function resolveWakeCard(messages, { session }) {
     turnAsk = null;   // #7756: the judge reads THIS turn's ending, never a previous turn's ask
     lastNoDelivery = false; lastNoDeliveryStatus = "";   // #10197: runTurn judges THIS turn only
     const stateStep = !stateSkip("wake", card);
+    const turnOrch = await orchestratorTarget();
     try {
       ec = stateStep
         ? await stateTurn({
-          card, trigger: deliveryFails ? `${trigger} (redelivery)` : trigger, assigners,
+          card, trigger: deliveryFails ? `${trigger} (redelivery)` : trigger, assigners, orchestrator: turnOrch,
           // The observation is everything that CHANGED since the last step — the wake, the
           // broadcasts, the redelivery note, and any rejection the last step earned. None of it
           // may reach the preamble, or the prefix stops being byte-identical and the cache claim
           // dies quietly (§4.6).
           observation: [stateObservation, wakeText, ctxText, againText + freshText + baseText].filter(Boolean).join("\n"),
         })
-        : await runTurn(prompt, fresh, deliveryFails ? `${trigger} (redelivery)` : trigger, { judgeOutcome: askJudge, assigners });
+        : await runTurn(prompt, fresh, deliveryFails ? `${trigger} (redelivery)` : trigger, { judgeOutcome: askJudge, assigners, orchestrator: turnOrch });
     }
     finally { stopDutyNudgeWatcher(); }
     const secs = Math.round((Date.now() - tStart) / 1000);
@@ -2491,8 +2525,8 @@ async function resolveWakeCard(messages, { session }) {
       budgetStop = await markPause(budgetStop);   // after our own note: only a LATER move releases
       await registerStatus(budgetHeldStatus(sessionCard), { phase: "held", phaseSince: Date.now() });
       await notifyAssigners(assigners, burn.text);
-      const orch = `${hostId()}:${PROJ}`;
-      if (!assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: burn.text, project: PROJ, kind: "alert" }).catch(() => {});
+      const orch = await orchestratorTarget();
+      if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) await api("/send", { from: SESSION, to: orch, text: burn.text, project: PROJ, kind: "alert" }).catch(() => {});
       if (ec) {   // the failure ladder would park and message a second time
         budgetRetryAt = Date.now() + BUDGET_RETRY_MS;
         savePending(pendingWake, pendingBcast);
@@ -2546,7 +2580,7 @@ async function resolveWakeCard(messages, { session }) {
       savePending(pendingWake, pendingBcast);
       await api("/task/update", { id: sessionCard, status: "blocked", note: text, by: SESSION }).catch(() => {});
       const renewed = sameParkEpisode("permission-rejected");   // #13949: once per episode
-      retryAt = await parkSeat("permission-rejected", pendingWake.length, 0, { announce: false });
+      retryAt = await parkSeat("permission-rejected", pendingWake.length, 0, { announce: false, assigners });
       if (!renewed) await notifyAssigners(assigners, text);
       lastTurnAt = Date.now();
       return;
@@ -2577,7 +2611,7 @@ async function resolveWakeCard(messages, { session }) {
         const note = `turn failed with an unrecognized error (exit ${ec}); redacted stderr tail:\n${lastFailureTail.slice(-1600)}`;
         await api("/task/update", { id: sessionCard, note, by: SESSION }).catch(() => {});
       }
-      await reportFailure(ec, "message", pendingWake.length, reason);
+      await reportFailure(ec, "message", pendingWake.length, reason, wakeForTurn);
       // #6289: TWO consecutive failed turns on one contract PARK the seat — "stalled" for a
       // silent chain (#7752), time-box when the chain died to cuts, api-error otherwise —
       // holding the queue until `trantor up`.
@@ -2591,7 +2625,7 @@ async function resolveWakeCard(messages, { session }) {
         || (reason === "exhausted" ? quotaEvidence(lastErrText) : "");
       if (PARKING_REASONS.has(reason) || deliveryFails >= 2) {
         const renewed = sameParkEpisode(parkReason);   // #13949: a window-lift retry re-parking
-        retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence });
+        retryAt = await parkSeat(parkReason, pendingWake.length, quotaReset, { evidence, assigners });
         // RUNNER_PARK_MAX_MS is set only by `trantor duty up` (launchd keepalive): past the ceiling,
         // exit so the supervisor restarts clean. Unsupervised seats stay parked; exiting would kill them.
         const parkMax = Number(process.env.RUNNER_PARK_MAX_MS || 0);
@@ -2648,7 +2682,7 @@ async function resolveWakeCard(messages, { session }) {
         // #13949: every window-lift retry inside the episode re-parks HERE. The one notice went
         // out when the episode started; these retries are state, never another DM.
         const renewed = sameParkEpisode("no-delivery");
-        retryAt = await parkSeat("no-delivery", pendingWake.length);
+        retryAt = await parkSeat("no-delivery", pendingWake.length, 0, { assigners });
         if (!renewed) await notifyAssigners(assigners,
           `⛔ your contract is PARKED on ${SESSION} (no-delivery: two exit-0 turns with no commit and card #${sessionCard} unmoved)${parkLifts()} · asked: "${asked}"`);
         lastTurnAt = Date.now();
@@ -2667,7 +2701,7 @@ async function resolveWakeCard(messages, { session }) {
       savePending(pendingWake, pendingBcast);
       if (deliveryFails >= 2) {
         const renewed = sameParkEpisode("empty-turn");   // #13949: retries inside the episode stay quiet
-        retryAt = await parkSeat("empty-turn", pendingWake.length);
+        retryAt = await parkSeat("empty-turn", pendingWake.length, 0, { assigners });
         if (!renewed) await notifyAssigners(assigners,
           `⛔ your contract is PARKED on ${SESSION} (empty-turn: two exit-0 turns with no worktree change, substantive output or bus activity)${parkLifts()} · asked: "${asked}"`);
         lastTurnAt = Date.now();
@@ -2680,7 +2714,7 @@ async function resolveWakeCard(messages, { session }) {
         `🫥 EMPTY turn on ${SESSION} (exit 0, ${secs}s — no worktree change, no substantive output, no bus activity) · wake stays owed · retrying in ${Math.round(wait / 1000)}s · asked: "${asked}"`);
     } else {
       pendingWake = []; pendingBcast = []; deliveryFails = 0; retryAt = 0;
-      await unpark("a turn landed");   // #7914: the seat is working again — the park record must not outlive it
+      await unpark("a turn landed", wakeForTurn);   // #7914: the seat is working again — the park record must not outlive it
       // #7778: reconcile BEFORE the write below so the persisted snapshot carries the seen-set.
       await reconcileSessionReads(cursor);
       savePending([], []);

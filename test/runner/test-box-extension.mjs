@@ -25,6 +25,7 @@ console.log("# trantor liveness-box drill (#7761)");
 const sends = [];
 let eventSeq = 0;
 let handed = 0;
+let activeProj = "";
 const MSG = { id: 7, from: "owner@laptop", to: "", text: "contract: build card #7001 now", ts: Date.now() };
 const hub = http.createServer((req, res) => {
   let buf = ""; req.on("data", c => (buf += c));
@@ -40,6 +41,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/contracts") return reply({ contracts: [] });
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
+    if (P === "/peers") return reply({ peers: activeProj ? [{ session: `drillhost:${activeProj}`, project: activeProj, kind: "orch", online: true, lastSeen: Date.now() }] : [] });
     if (P === "/poll") {
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...MSG, to: u.searchParams.get("session") }], cursor: 1 }); }
       return setTimeout(() => reply({ messages: [], cursor: 1 }), 250);
@@ -64,6 +66,7 @@ async function drill(name, { writeFor, after, waitMs, waitForSends }) {
   execSync("git init -q", { cwd: REPO });
   const fakebin = join(root, "bin"); mkdirSync(fakebin, { recursive: true });
   const PROJ = `tt-ext-${name}`;
+  activeProj = PROJ;
   writeFileSync(join(fakebin, "codex"), `#!/bin/sh
 P="$HOME/.agent-bus/turn-codex-${PROJ}.txt"
 echo "OpenAI Codex v2.3.4"

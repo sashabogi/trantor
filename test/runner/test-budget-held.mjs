@@ -39,6 +39,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/inbox") return reply({ messages: [], cursor: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
+    if (P === "/peers") return reply({ peers: [{ session: "orch-host:tt-held", project: "tt-held", kind: "orch", online: true, lastSeen: Date.now() }] });
     if (P === "/peer") return reply({ deliveredUpTo: 0 });
     if (P === "/poll") {
       const session = u.searchParams.get("session");
