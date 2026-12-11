@@ -120,6 +120,7 @@ test("orphans share one quiet line, and every one carries its reclaim command", 
 // ── #15770: a gone seat's leftover mail — the pure sort ───────────────────────────────────────
 const WHY = "(stopped or retired, or no worktree here and no hub row from this machine — the seat no longer exists, so its queue is leftover mail, not a live stall)";
 const ledgerRow = (fields) => `${JSON.stringify(fields)}\n`;
+
 test("queueSeat reads the persona and project the runner wrote, and recovers the persona from the file name", () => {
   assert.deepEqual(queueSeat("kimi-9-example-project-a", { persona: "kimi-9", agent: "kimi", project: "example-project-a" }), { persona: "kimi-9", project: "example-project-a" });
   // An older runner and the duty ledger name only the agent and the project.
@@ -243,7 +244,6 @@ test("gone seats share one quiet line: the mail they hold and the command that c
   assert.equal(goneSeatLine([{ seat: "kimi-9-example-project-a", held: 6 }, { seat: "kimi-10-example-project-a", held: 4 }, { seat: "kimi-example-project-b", held: 1 }], BUS),
     `3 gone seats hold 11 undelivered message(s) ${WHY}: kimi-9-example-project-a (6), kimi-10-example-project-a (4), kimi-example-project-b (1) — clear: cd "${BUS}" && rm pending-kimi-9-example-project-a.json pending-kimi-10-example-project-a.json pending-kimi-example-project-b.json`);
 });
-
 
 // ── the hub's side: a duty failure is an episode — dated, extended by re-reports, settled by delivery ──
 // createDuty runs against a fake state and a fake clock, so every rule below is exact.
