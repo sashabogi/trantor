@@ -3,15 +3,17 @@
 // project nobody here can reach — or one paused on purpose — is named once as dormant, an orphaned
 // identity is one quiet line with the command that reclaims it. Fake fleet hub, fake duty ledger,
 // scratch home/bus/dev; the CLI under test is spawned (never spawnSync) so this process can answer.
+
+// #15770: a gone seat's leftover mail is one such line too — torn down, stopped or retired.
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { dutyEpisodeRows, dormantLine, liveProjects, orphanLine, pausedProjects, standingAge } from "../../lib/doctor-standing.mjs";
+import { dutyEpisodeRows, dormantLine, goneQueues, goneSeatLine, liveProjects, orphanLine, pausedProjects, queueSeat, registeredSeats, runnerAlive, seatEnd, standingAge, worktreeSeats } from "../../lib/doctor-standing.mjs";
 import { createDuty } from "../../hub/duty.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -114,6 +116,134 @@ test("orphans share one quiet line, and every one carries its reclaim command", 
   assert.equal(orphanLine(["example-project-g", "example-project-h", "example-project-i"], { pinned: ["example-project-h"] }),
     "3 orphaned identities (an orchestrator session row with no checkout on this machine carrying the id): example-project-g, example-project-h (pinned), example-project-i — reclaim each inside its checkout, where the pin, board and orchestrator row then follow the id: trantor project example-project-g; trantor project example-project-h; trantor project example-project-i");
 });
+
+// ── #15770: a gone seat's leftover mail — the pure sort ───────────────────────────────────────
+const WHY = "(stopped or retired, or no worktree here and no hub row from this machine — the seat no longer exists, so its queue is leftover mail, not a live stall)";
+const ledgerRow = (fields) => `${JSON.stringify(fields)}\n`;
+test("queueSeat reads the persona and project the runner wrote, and recovers the persona from the file name", () => {
+  assert.deepEqual(queueSeat("kimi-9-example-project-a", { persona: "kimi-9", agent: "kimi", project: "example-project-a" }), { persona: "kimi-9", project: "example-project-a" });
+  // An older runner and the duty ledger name only the agent and the project.
+  assert.deepEqual(queueSeat("kimi-example-project-a", { agent: "kimi", project: "example-project-a" }), { persona: "kimi", project: "example-project-a" });
+  assert.deepEqual(queueSeat("kimi-9-example-project-a", { agent: "kimi", project: "example-project-b" }), { persona: "", project: "example-project-b" }, "a project the name does not end with names no persona");
+  assert.deepEqual(queueSeat("kimi-9-example-project-a", { persona: 7, project: "example-project-a" }), { persona: "kimi-9", project: "example-project-a" });
+  assert.deepEqual(queueSeat("kimi-9-example-project-a", null), { persona: "", project: "" });
+});
+
+test("worktreeSeats names every seat that still has a worktree the way the runner names its queue", () => {
+  const root = mkdtempSync(join(ROOT, ".agent-bus-out", "seat-homes-"));
+  try {
+    assert.equal(worktreeSeats(join(root, "nowhere")), null, "no worktrees root: the absence proves nothing");
+    const trees = join(root, "worktrees");
+    mkdirSync(trees);
+    assert.deepEqual(worktreeSeats(trees), new Set(), "a root that is there names the seats it holds, and none other");
+    // A hyphen belongs to whichever half it is in: the name is never split, only joined.
+    for (const seat of ["example-project-a/glm-8", "example-project-a/codex-12", "example-project-b/kimi-9", "example-project-c/kimi", "example-project-c/glm-2", "example-project-c/codex-2"]) mkdirSync(join(trees, seat), { recursive: true });
+    writeFileSync(join(trees, "stray.json"), "");
+    writeFileSync(join(trees, "example-project-a", "notes.txt"), "");
+    assert.deepEqual(worktreeSeats(trees), new Set([
+      "glm-8-example-project-a", "codex-12-example-project-a", "kimi-9-example-project-b", "kimi-example-project-c", "glm-2-example-project-c", "codex-2-example-project-c",
+    ]));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("registeredSeats keeps other machines' seats out and refuses to guess when no roster answered", () => {
+  const rosters = [
+    { peers: [
+      { session: "glm-8:example-project-a", project: "example-project-a", online: true, machine: "machine-a" },
+      { session: "kimi:example-project-b", project: "example-project-b", online: false },
+      { session: "codex-12:example-project-a", project: "example-project-a", online: true, machine: "machine-b" },
+      { session: "", project: "example-project-a" }, { project: "example-project-a" }, "junk", null,
+    ] },
+    null, { error: "boom" },
+    { peers: [{ session: "codex-2:example-project-c", project: "example-project-c", online: true, machine: "machine-a" }] },
+  ];
+  assert.deepEqual(registeredSeats(rosters, { machine: "machine-a" }), new Set(["glm-8-example-project-a", "kimi-example-project-b", "codex-2-example-project-c"]));
+  // An unlabelled row could be either machine, so it counts here; with no name for this machine
+  // no row can be placed, and every one counts here.
+  assert.deepEqual(registeredSeats(rosters, { machine: "machine-b" }), new Set(["kimi-example-project-b", "codex-12-example-project-a"]));
+  assert.deepEqual(registeredSeats(rosters), new Set(["glm-8-example-project-a", "kimi-example-project-b", "codex-12-example-project-a", "codex-2-example-project-c"]));
+  assert.equal(registeredSeats([null, { error: "boom" }, { peers: "nope" }], { machine: "machine-a" }), null);
+  assert.equal(registeredSeats([]), null);
+  assert.equal(registeredSeats(null), null);
+});
+
+test("seatEnd reads the ledger: a stop after the last start is ended, a start after that is history", () => {
+  const stopped = ledgerRow({ ts: NOW - 100 * HOUR, boot: true }) + ledgerRow({ ts: NOW - 95 * HOUR, turn: 3 })
+    + ledgerRow({ ts: NOW - 80 * HOUR, agent: "kimi-9", project: "example-project-a", stopped: true });
+  assert.deepEqual(seatEnd({ ledger: stopped }), { end: "stopped", at: NOW - 80 * HOUR });
+  // `trantor up` again: the later boot row is the start that cancels the stop.
+  assert.deepEqual(seatEnd({ ledger: stopped + ledgerRow({ ts: NOW - 70 * HOUR, boot: true }) }), { end: "", at: 0 });
+  // A stop with no start on record is still a stop; rows with no usable time say nothing.
+  assert.deepEqual(seatEnd({ ledger: ledgerRow({ ts: NOW - HOUR, stopped: true }) }), { end: "stopped", at: NOW - HOUR });
+  assert.deepEqual(seatEnd({ ledger: "not json\n\n" + ledgerRow({ boot: true }) + ledgerRow({ stopped: "yes" }) + ledgerRow({ ts: "yesterday", stopped: true }) }), { end: "", at: 0 });
+  assert.deepEqual(seatEnd({}), { end: "", at: 0 });
+});
+
+test("seatEnd counts a retirement once it completed, and only while no start came after it", () => {
+  const retired = { project: "example-project-a", persona: "glm-10", ts: NOW - 50 * HOUR, phase: "retired", reason: "idle for 2h without work" };
+  assert.deepEqual(seatEnd({ retired }), { end: "retired", at: NOW - 50 * HOUR });
+  assert.deepEqual(seatEnd({ ledger: ledgerRow({ ts: NOW - 60 * HOUR, boot: true }), retired }), { end: "retired", at: NOW - 50 * HOUR });
+  // The record is never removed: a later start makes it history.
+  assert.deepEqual(seatEnd({ ledger: ledgerRow({ ts: NOW - 60 * HOUR, boot: true }) + ledgerRow({ ts: NOW - HOUR, boot: true }), retired }), { end: "", at: 0 });
+  // A retirement that never completed left the seat where it was: it proves nothing.
+  assert.deepEqual(seatEnd({ retired: { ...retired, phase: "retiring" } }), { end: "", at: 0 });
+  assert.deepEqual(seatEnd({ retired: { ...retired, ts: "soon" } }), { end: "", at: 0 });
+  assert.deepEqual(seatEnd({ retired: null }), { end: "", at: 0 });
+  // Stopped after it retired: the stop is the later fact, and the seat is ended either way.
+  assert.deepEqual(seatEnd({ ledger: ledgerRow({ ts: NOW - 40 * HOUR, stopped: true }), retired }), { end: "stopped", at: NOW - 40 * HOUR });
+});
+
+test("runnerAlive finds the seat's own runner by its label or --persona, never by a shared prefix", () => {
+  const table = [
+    "node /usr/local/lib/node_modules/trantor/bin/crew-runner.mjs kimi-90 /home/runner/development/example-project-a",
+    "node /opt/trantor/bin/crew-runner.mjs codex-swap-1a2b3c4d /home/runner/development/example-project-b",
+    "node /opt/trantor/bin/crew-runner.mjs glm --persona glm-8 /home/runner/development/example-project-c",
+    "node /opt/trantor/bin/turn-watchdog.mjs kimi-9 /home/runner/development/example-project-a",
+    "vim crew-runner.mjs",
+  ];
+  assert.equal(runnerAlive(table, { persona: "kimi-9" }), false, "kimi-90 is another seat");
+  assert.equal(runnerAlive(table, { persona: "kimi-90" }), true);
+  assert.equal(runnerAlive(table, { persona: "codex", label: "codex-swap-1a2b3c4d" }), true, "a swapped seat runs under its stage label");
+  assert.equal(runnerAlive(table, { persona: "codex", label: 7 }), false, "a corrupt label record falls back to the persona");
+  assert.equal(runnerAlive(table, { persona: "glm-8" }), true, "--persona names the seat when the label differs");
+  assert.equal(runnerAlive(table, { persona: "" }), false);
+  assert.equal(runnerAlive(null, { persona: "kimi-90" }), false);
+});
+
+test("a queue is gone on the seat's records or on two absences — unknown is never gone", () => {
+  const queue = (seat, extra = {}) => ({ seat, held: 1, ...extra });
+  const sort = (queues, homed, registered) => goneQueues(queues, { homed, registered }).map(q => q.seat);
+  // No worktree here AND no hub row from this machine.
+  assert.deepEqual(sort([queue("a"), queue("b"), queue("c")], new Set(["b"]), new Set(["c"])), ["a"]);
+  // Either read missing is unknown: a hub that still lists the seat, no roster at all, no root here.
+  assert.deepEqual(sort([queue("a"), queue("c")], new Set(), new Set(["a"])), ["c"]);
+  assert.deepEqual(sort([queue("a")], new Set(), null), []);
+  assert.deepEqual(sort([queue("a")], null, new Set()), []);
+  assert.deepEqual(sort([queue("a")], null, null), []);
+  // The seat's own records stand alone: stopped or retired with no runner up is gone though its
+  // worktree and its hub row both remain, with neither read answered.
+  const stopped = queue("kept-a", { end: "stopped", alive: false });
+  assert.deepEqual(sort([stopped], new Set(["kept-a"]), new Set(["kept-a"])), ["kept-a"]);
+  assert.deepEqual(sort([stopped], null, null), ["kept-a"]);
+  assert.deepEqual(sort([queue("kept-b", { end: "retired", alive: false })], null, null), ["kept-b"]);
+  // A runner that is up has the last word, and a process table that could not be read is unknown:
+  // the record needs a "not running" it can see.
+  assert.deepEqual(sort([queue("kept-c", { end: "stopped", alive: true })], new Set(), new Set()), []);
+  assert.deepEqual(sort([queue("kept-c", { end: "stopped", alive: null })], new Set(["kept-c"]), new Set(["kept-c"])), []);
+  assert.deepEqual(sort([queue("kept-c", { end: "", alive: false })], new Set(["kept-c"]), new Set(["kept-c"])), []);
+  // ... and it guards the two absences too: no worktree and no row, but a runner is up.
+  assert.deepEqual(sort([queue("bare", { alive: true })], new Set(), new Set()), []);
+  assert.deepEqual(sort([queue("bare", { alive: null })], new Set(), new Set()), ["bare"]);
+});
+
+test("gone seats share one quiet line: the mail they hold and the command that clears it", () => {
+  const BUS = "/home/runner/.agent-bus";
+  assert.equal(goneSeatLine([{ seat: "kimi-9-example-project-a", held: 6 }], BUS),
+    `1 gone seat holds 6 undelivered message(s) ${WHY}: kimi-9-example-project-a (6) — clear: cd "${BUS}" && rm pending-kimi-9-example-project-a.json`);
+  assert.equal(goneSeatLine([{ seat: "kimi-9-example-project-a", held: 6 }, { seat: "kimi-10-example-project-a", held: 4 }, { seat: "kimi-example-project-b", held: 1 }], BUS),
+    `3 gone seats hold 11 undelivered message(s) ${WHY}: kimi-9-example-project-a (6), kimi-10-example-project-a (4), kimi-example-project-b (1) — clear: cd "${BUS}" && rm pending-kimi-9-example-project-a.json pending-kimi-10-example-project-a.json pending-kimi-example-project-b.json`);
+});
+
 
 // ── the hub's side: a duty failure is an episode — dated, extended by re-reports, settled by delivery ──
 // createDuty runs against a fake state and a fake clock, so every rule below is exact.
@@ -309,6 +439,173 @@ test("trantor doctor reports standing duty episodes and orphaned identities with
     assert.ok(blind.issues.some(issue => /duty seat cannot reach project example-project-d:.* — failing for 2h$/.test(issue.message)), JSON.stringify(blind.issues.filter(issue => /duty seat cannot reach/.test(issue.message))));
     assert.deepEqual(blind.dutyEpisodes, { live: 3, dormant: ["example-project-e"], expired: 5 });
   } finally {
+    await new Promise(resolve => hub.close(resolve));
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+// ── #15770 end to end: a gone seat's leftover mail is one quiet line; a live seat's stays red ──
+// Scratch home with real pending queues, ledgers, records and a worktrees root; a fake fleet hub
+// whose roster the drill shapes per phase; and for one phase stand-in processes the drill itself
+// owns, whose command lines carry the runner signature. Names print in directory order.
+test("trantor doctor reports a gone seat's leftover mail once, quietly, and keeps a live seat's stuck mail red", { timeout: 180_000 }, async () => {
+  const scratch = mkdtempSync(join(ROOT, ".agent-bus-out", "doctor-gone-"));
+  const hub = http.createServer();
+  const standIns = [];
+  try {
+    const home = join(scratch, "home"), bus = join(home, ".agent-bus"), dev = join(scratch, "dev"), run = join(scratch, "run");
+    mkdirSync(bus, { recursive: true }); mkdirSync(dev, { recursive: true }); mkdirSync(run, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: run });
+    const A = "example-project-a", B = "example-project-b";
+    const listed = (persona, project, machine = "machine-a") => ({ session: `${persona}:${project}`, project, machine, online: machine === "machine-a", lastSeen: Date.now() });
+    // Who the hub knows: the same name as a torn-down seat, live on another machine; and the seats
+    // below that it still lists from this machine. Each is taken out per phase.
+    const rows = { torn: [listed("torn-10", A, "machine-b")], kept: [listed("listed-kimi", B), listed("stopped-codex", A), listed("restarted-claude", A), listed("held-glm", A)] };
+    let rosterDown = false;
+    hub.on("request", (req, res) => {
+      const path = new URL(req.url, "http://x").pathname;
+      if (path === "/peers" && rosterDown) { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "boom" })); }
+      res.writeHead(200, { "content-type": "application/json" });
+      if (path === "/health") return res.end(JSON.stringify({ ok: true, peers: 2 }));
+      if (path === "/overseer/status") return res.end(JSON.stringify({ dutySession: "", dutyFailures: [] }));
+      if (path === "/peers") return res.end(JSON.stringify({ peers: [...rows.torn, ...rows.kept] }));
+      if (path === "/projects") return res.end(JSON.stringify({ projects: [] }));
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const url = await new Promise(resolve => hub.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${hub.address().port}`)));
+    const FLEET = "the fleet (is it actually running?)";
+    const since = (ms) => Date.now() - ms;
+    const queue = (persona, project, held, ageMs) => writeFileSync(join(bus, `pending-${persona}-${project}.json`), JSON.stringify({
+      persona, agent: persona.split("-")[0], project, ts: since(ageMs),
+      wake: Array.from({ length: held }, (_, i) => ({ id: i + 1, ts: since(ageMs + i * MINUTE), text: "held" })), bcast: [],
+    }));
+    const ledger = (persona, project, rows) => writeFileSync(join(bus, "logs", `${persona}-${project}.jsonl`), rows.map(ledgerRow).join(""));
+    mkdirSync(join(bus, "logs"), { recursive: true });
+    // Torn down long ago: no worktree, no record, no hub row from this machine.
+    queue("torn-9", A, 6, 121 * HOUR); queue("torn-10", A, 4, 53 * HOUR);
+    // Stopped 90h ago; `trantor down` kept its dirty worktree and never got its hub row off.
+    queue("stopped-codex", A, 3, 90 * HOUR);
+    ledger("stopped-codex", A, [{ ts: since(100 * HOUR), persona: "stopped-codex", project: A, boot: true }, { ts: since(90 * HOUR), agent: "stopped-codex", project: A, stopped: true }]);
+    // Idle-retired 50h ago: the record stays, and so does the worktree.
+    queue("retired-glm", A, 2, 50 * HOUR);
+    ledger("retired-glm", A, [{ ts: since(60 * HOUR), persona: "retired-glm", project: A, boot: true }]);
+    writeFileSync(join(bus, `retired-retired-glm-${A}.json`), JSON.stringify({ project: A, persona: "retired-glm", ts: since(50 * HOUR), phase: "retired", reason: "idle for 2h without work", resume: "trantor up retired-glm" }));
+    // Started again 10h ago: the stop before that is history.
+    queue("restarted-claude", A, 1, 20 * HOUR);
+    ledger("restarted-claude", A, [
+      { ts: since(100 * HOUR), persona: "restarted-claude", project: A, boot: true },
+      { ts: since(90 * HOUR), agent: "restarted-claude", project: A, stopped: true },
+      { ts: since(10 * HOUR), persona: "restarted-claude", project: A, boot: true },
+    ]);
+    // A retirement that never completed.
+    queue("held-glm", A, 1, 40 * HOUR);
+    writeFileSync(join(bus, `retired-held-glm-${A}.json`), JSON.stringify({ project: A, persona: "held-glm", ts: since(40 * HOUR), phase: "retiring" }));
+    // Still here: one with its worktree, one the hub still lists without one. Then the other bands.
+    queue("homed-kimi", A, 2, 10 * HOUR); queue("listed-kimi", B, 1, 30 * HOUR);
+    queue("queued-opencode", A, 1, 5 * MINUTE); queue("old-deepseek", A, 1, 20 * DAY);
+    for (const seat of [`${A}/homed-kimi`, `${A}/stopped-codex`, `${A}/retired-glm`]) mkdirSync(join(bus, "worktrees", seat), { recursive: true });
+    writeFileSync(join(bus, "machine-id"), "machine-a\n");
+    writeFileSync(join(bus, "config.json"), JSON.stringify({ url, ownerIdentity: "admin", hubs: { [A]: url, [B]: url } }));
+
+    const doctor = (json) => new Promise((resolve, reject) => {
+      const kid = spawn(process.execPath, [join(ROOT, "bin", "doctor.mjs"), ...(json ? ["--json"] : [])], {
+        cwd: run, env: { HOME: home, AGENT_BUS_DIR: bus, TRANTOR_DEV_ROOT: dev, PATH: "/usr/bin:/bin",
+          GIT_CEILING_DIRECTORIES: scratch, TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file" },
+      });
+      let out = "";
+      kid.stdout.on("data", data => { out += data; });
+      kid.on("error", reject);
+      kid.on("close", () => { try { resolve(json ? JSON.parse(out) : out); } catch (error) { reject(new Error(`${error.message}: ${out.slice(0, 400)}`)); } });
+    });
+    const fleet = (report) => [...report.ok, ...report.issues, ...report.notes].filter(entry => entry.section === FLEET);
+    const red = (report) => report.issues.filter(issue => issue.section === FLEET && /undelivered, oldest/.test(issue.message)).map(issue => issue.message.split(":")[0]).sort();
+    const gone = (report) => report.notes.filter(note => note.section === FLEET && /gone seat/.test(note.message)).map(note => note.message);
+    const HELD = { [`torn-9-${A}`]: 6, [`torn-10-${A}`]: 4, [`stopped-codex-${A}`]: 3, [`retired-glm-${A}`]: 2 };
+    const GONE = Object.keys(HELD);
+    const RECORDS = [`retired-glm-${A}`, `stopped-codex-${A}`];
+    const order = (seats) => {
+      const names = readdirSync(bus).filter(name => name.startsWith("pending-") && name.endsWith(".json")).map(name => name.replace(/^pending-|\.json$/g, ""));
+      return [...seats].sort((a, b) => names.indexOf(a) - names.indexOf(b));
+    };
+    const line = (seats) => {
+      const one = seats.length === 1;
+      const names = order(seats);
+      return `${seats.length} gone seat${one ? "" : "s"} hold${one ? "s" : ""} ${names.reduce((sum, seat) => sum + HELD[seat], 0)} undelivered message(s) ${WHY}: ${names.map(seat => `${seat} (${HELD[seat]})`).join(", ")} — clear: cd ${JSON.stringify(bus)} && rm ${names.map(seat => `pending-${seat}.json`).join(" ")}`;
+    };
+    const clear = (...seats) => { for (const seat of seats) unlinkSync(join(bus, `pending-${seat}.json`)); };
+
+    // Torn-down, stopped and retired seats share one line. A seat with its worktree, one the hub
+    // still lists, one started again since its stop and a retirement that never completed stay red.
+    let report = await doctor(true);
+    assert.deepEqual(gone(report), [line(GONE)]);
+    assert.deepEqual(red(report), [`held-glm-${A}`, `homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`]);
+    assert.equal(report.issueCount, report.issues.length);
+    assert.ok(fleet(report).some(entry => entry.message === `1 abandoned queue(s) older than a week: old-deepseek-${A} (20d) — leftovers from finished work, safe to delete`));
+    assert.ok(fleet(report).some(entry => new RegExp(`^queued-opencode-${A}: 1 queued, oldest 0\\.1h — within the retry ladder$`).test(entry.message)), JSON.stringify(fleet(report)));
+    assert.equal(fleet(report).some(entry => /no live seat is sitting on undelivered mail/.test(entry.message)), false);
+    const text = await doctor(false);
+    assert.ok(text.split("\n").some(row => row.startsWith("  – 4 gone seats hold 15 undelivered message(s) (stopped or retired")), text);
+    assert.equal(text.split("\n").filter(row => /✗ (torn-9|torn-10|stopped-codex|retired-glm)-/.test(row)).length, 0, text);
+    assert.ok(text.split("\n").some(row => /^  ✗ homed-kimi-example-project-a: 2 message\(s\) undelivered, oldest 10\.0h old — mail is not moving$/.test(row)), text);
+
+    // A seat whose runner is up is live whatever its ledger or the two absences say: the stopped
+    // seat and the torn-down name both go back to red while a runner answers to them.
+    const standUp = async (label) => {
+      const kid = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "crew-runner.mjs", label, join(scratch, "nowhere")], { stdio: "ignore" });
+      standIns.push(kid);
+      await new Promise((resolve, reject) => { kid.on("spawn", resolve); kid.on("error", reject); });
+    };
+    const standDown = async () => {
+      for (const kid of standIns.splice(0)) { kid.kill("SIGKILL"); await new Promise(resolve => kid.on("close", resolve)); }
+    };
+    await standUp("stopped-codex"); await standUp("torn-9");
+    report = await doctor(true);
+    assert.deepEqual(gone(report), [line([`retired-glm-${A}`, `torn-10-${A}`])]);
+    assert.deepEqual(red(report), [`held-glm-${A}`, `homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`, `stopped-codex-${A}`, `torn-9-${A}`]);
+    await standDown();
+
+    // A roster the hub will not answer is unknown: nothing is called gone on the two absences,
+    // while the records — read from disk — still stand.
+    rosterDown = true;
+    report = await doctor(true);
+    assert.deepEqual(red(report), [`held-glm-${A}`, `homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`, `torn-10-${A}`, `torn-9-${A}`]);
+    assert.deepEqual(gone(report), [line(RECORDS)]);
+    rosterDown = false;
+
+    // No worktrees root at all is unknown too. With it gone and the hub no longer listing it, the
+    // seat started again after its stop is red on its own: a start cancels the record, nothing else does.
+    renameSync(join(bus, "worktrees"), join(bus, "worktrees-away"));
+    const restartedAt = rows.kept.findIndex(row => row.session === `restarted-claude:${A}`);
+    const [restarted] = rows.kept.splice(restartedAt, 1);
+    report = await doctor(true);
+    assert.deepEqual(red(report), [`held-glm-${A}`, `homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`, `torn-10-${A}`, `torn-9-${A}`]);
+    assert.deepEqual(gone(report), [line(RECORDS)]);
+    renameSync(join(bus, "worktrees-away"), join(bus, "worktrees"));
+    rows.kept.splice(restartedAt, 0, restarted);
+
+    // Without this machine's own name a roster row cannot be placed: the other machine's seat
+    // counts as listed here, so its queue stays red rather than being cleared on a guess.
+    unlinkSync(join(bus, "machine-id"));
+    report = await doctor(true);
+    assert.equal(existsSync(join(bus, "machine-id")), false, "the premise held: nothing put this machine's name back on record");
+    assert.deepEqual(red(report), [`held-glm-${A}`, `homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`, `torn-10-${A}`]);
+    assert.deepEqual(gone(report), [line([`retired-glm-${A}`, `stopped-codex-${A}`, `torn-9-${A}`])]);
+    writeFileSync(join(bus, "machine-id"), "machine-a\n");
+
+    // Only gone seats left in the band: the section reads clean, with the one line beside it.
+    clear(`homed-kimi-${A}`, `listed-kimi-${B}`, `restarted-claude-${A}`, `held-glm-${A}`);
+    report = await doctor(true);
+    assert.deepEqual(red(report), []);
+    assert.deepEqual(gone(report), [line(GONE)]);
+    assert.ok(fleet(report).some(entry => entry.message === "no live seat is sitting on undelivered mail"), JSON.stringify(fleet(report)));
+
+    // Clearing the queues ends the line.
+    clear(...GONE);
+    report = await doctor(true);
+    assert.deepEqual(gone(report), []);
+    assert.ok(fleet(report).some(entry => entry.message === "no live seat is sitting on undelivered mail"), JSON.stringify(fleet(report)));
+  } finally {
+    for (const kid of standIns.splice(0)) { kid.kill("SIGKILL"); await new Promise(resolve => kid.on("close", resolve)); }
     await new Promise(resolve => hub.close(resolve));
     rmSync(scratch, { recursive: true, force: true });
   }
