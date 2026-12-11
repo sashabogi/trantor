@@ -22,11 +22,12 @@ process.env.TRANTOR_NO_SCROOGE = "1";
 process.env.TRANTOR_NO_HANDOFF_SPAWN = "1";
 
 const { gitFacts, computeFacts, renderFacts, stateTurnLabel, handoffFactsBlock } = await import("../../hooks/lib/handoff-facts.mjs");
-const { applyCurrentState, appendProgress, currentStatePath, STATE_FILE } = await import("../../hooks/lib/current-state.mjs");
+const { applyCurrentState, appendProgress, currentStatePath, standingFactLines, operatorNames, isOperatorAction, STANDING_KEEP, STATE_FILE } = await import("../../hooks/lib/current-state.mjs");
 const { writeHandoff, readFirstPaths } = await import("../../hooks/lib/handoff.mjs");
 const { progressFor } = await import("../../hooks/progress-log.mjs");
 const { memoryDirectory } = await import("../../lib/memory-pins.mjs");
 const { DERIVED_NOTE } = await import("../../lib/state/derive.mjs");
+const { stateError } = await import("../../lib/state/schema.mjs");
 
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const commit = (cwd, msg) => { writeFileSync(join(cwd, `f-${Math.random().toString(36).slice(2)}.txt`), msg); git(cwd, "add", "."); git(cwd, "commit", "-m", msg); };
@@ -162,6 +163,280 @@ console.log("\nthe turn label");
   ok("a missing cursor is dropped", stateTurnLabel({}) === "");
   const src = readFileSync(new URL("../../hooks/sessionstart.mjs", import.meta.url), "utf8");
   ok("sessionstart no longer prints the bare turn", !/turn \$\{sanitize\(String\(handoff\.state\.cursor/.test(src) && src.includes("stateTurnLabel(handoff.state)") && src.includes("handoffFactsBlock(handoff, claimed"));
+}
+
+const sectionBody = (text, heading) => {
+  const lines = String(text || "").split(/\r?\n/);
+  const start = lines.findIndex(l => l.trim() === `## ${heading}`);
+  if (start < 0) return "";
+  const out = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i])) break;
+    out.push(lines[i]);
+  }
+  return out.join("\n");
+};
+
+console.log("\n#15854: standing facts and operator actions survive rewrites and Progress trimming");
+{
+  const sr = join(dir, "standing");
+  mkdirSync(sr, { recursive: true });
+  git(sr, "init", "-b", "main");
+  commit(sr, "seed standing repo");
+  const sf = computeFacts({ projectDir: sr, projectName: "standing", hubGet: () => ({ ok: false, reason: "down" }) });
+  const baseRec = { id: "standing-1", projectName: "standing", stamp: 1_800_000_100, summary: "# H\n\n## TASK\nKeep facts.\n", state: null };
+  const sp = applyCurrentState({ record: { ...baseRec }, projectDir: sr, facts: sf });
+
+  const manualFact = "- Portal credentials live in Chrome profile 2";
+  const opLines = [
+    "- 2026-12-09 14:10 imported portal logins into the Chrome password manager (CSV)",
+    "- 2026-12-09 14:20 operator confirmed staging DNS cutover",
+    "- 2026-12-09 14:30 signed in to Venice and Estero portals",
+    "- 2026-12-09 14:40 approved prod release 0.19.0",
+  ];
+  const nonOp = "- 2026-12-09 14:50 commit aaa1111 unrelated cleanup";
+  const filler = Array.from({ length: 42 }, (_, i) => `- 2026-12-10 04:${String(i).padStart(2, "0")} commit bbb${String(i).padStart(4, "0")} step ${i}`);
+  const seeded = readFileSync(sp, "utf8")
+    .replace("## Standing facts and operator actions\n- none recorded", `## Standing facts and operator actions\n${manualFact}`)
+    .replace(/## Progress[\s\S]*$/, `## Progress\n${[...opLines, nonOp, ...filler].join("\n")}\n`);
+  writeFileSync(sp, seeded);
+
+  applyCurrentState({ record: { ...baseRec, id: "standing-2", stamp: 1_800_000_200 }, projectDir: sr, facts: sf });
+  const after1 = readFileSync(sp, "utf8");
+  const standingSec = sectionBody(after1, "Standing facts and operator actions");
+  const progressSec = sectionBody(after1, "Progress");
+  ok("standing facts section carries manual facts forward across rewrite", standingSec.includes(manualFact), standingSec);
+  ok("operator Progress lines are copied into standing facts before Progress is trimmed",
+    opLines.every(l => standingSec.includes(l)), standingSec);
+  ok("trimmed operator lines vanished from Progress but survived in standing facts",
+    opLines.every(l => !progressSec.includes(l) && standingSec.includes(l)), progressSec);
+  ok("non-operator Progress lines are not copied into standing facts", !standingSec.includes(nonOp), standingSec);
+
+  applyCurrentState({ record: { ...baseRec, id: "standing-3", stamp: 1_800_000_300 }, projectDir: sr, facts: sf });
+  const after2 = readFileSync(sp, "utf8");
+  ok("a second rewrite keeps all standing facts with zero duplicates",
+    standingFactLines(after2).length === 1 + opLines.length && opLines.every(l => after2.split(l).length === 2),
+    JSON.stringify(standingFactLines(after2)));
+
+  appendProgress(sr, "operator approved Lee County retry", new Date("2026-12-10T05:00:00Z"));
+  for (let i = 0; i < 41; i++) {
+    appendProgress(sr, `commit ccc${String(i).padStart(4, "0")} more work ${i}`, new Date(Date.parse("2026-12-10T05:01:00Z") + i * 60_000));
+  }
+  const afterAppendTrim = readFileSync(sp, "utf8");
+  ok("appendProgress promotes an operator line into standing facts before trimming it out of Progress",
+    sectionBody(afterAppendTrim, "Standing facts and operator actions").includes("operator approved Lee County retry")
+    && !sectionBody(afterAppendTrim, "Progress").includes("operator approved Lee County retry"),
+    afterAppendTrim);
+
+  // 60-line standing-facts history caps to the newest 25 lines.
+  const sixty = Array.from({ length: 60 }, (_, i) => `- 2026-12-09 00:${String(i).padStart(2, "0")} operator event #${i + 1}`);
+  const withSixty = readFileSync(sp, "utf8")
+    .replace(/## Standing facts and operator actions[\s\S]*?(?=## Done)/, `## Standing facts and operator actions\n${sixty.join("\n")}\n\n`)
+    .replace(/## Progress[\s\S]*$/, "## Progress\n");
+  writeFileSync(sp, withSixty);
+  applyCurrentState({ record: { ...baseRec, id: "standing-4", stamp: 1_800_000_400 }, projectDir: sr, facts: sf });
+  const cappedLines = standingFactLines(readFileSync(sp, "utf8"));
+  ok("a 60-line standing-facts history keeps only the newest 25 lines",
+    cappedLines.length === STANDING_KEEP
+    && STANDING_KEEP === 25
+    && cappedLines[0].endsWith("operator event #36")
+    && cappedLines[24].endsWith("operator event #60")
+    && !cappedLines.some(l => l.endsWith("operator event #35")),
+    JSON.stringify({ len: cappedLines.length, first: cappedLines[0], last: cappedLines[cappedLines.length - 1] }));
+
+  // operatorNames from config.json: configured names match case-insensitively, unconfigured do not.
+  const busCfg = join(process.env.AGENT_BUS_DIR, "config.json");
+  const homeCfgDir = join(dir, ".agent-bus");
+  mkdirSync(process.env.AGENT_BUS_DIR, { recursive: true });
+  mkdirSync(homeCfgDir, { recursive: true });
+  writeFileSync(join(homeCfgDir, "config.json"), JSON.stringify({ operatorNames: ["Jordan"] }));
+  ok("operatorNames reads ~/.agent-bus/config.json when bus override is unset",
+    JSON.stringify(operatorNames({ HOME: dir })) === JSON.stringify(["Jordan"]),
+    JSON.stringify(operatorNames({ HOME: dir })));
+  rmSync(join(homeCfgDir, "config.json"), { force: true });
+
+  ok("without operatorNames configured, plain personal names are not matched",
+    !isOperatorAction("- 2026-12-10 06:00 Alice rotated staging key")
+    && !isOperatorAction("- 2026-12-10 06:01 Bob rotated staging key"));
+
+  writeFileSync(busCfg, JSON.stringify({ operatorNames: ["Alice", "M.J.", 42, ""] }));
+  try {
+    const namedProg = [
+      "- 2026-12-10 06:00 alice rotated staging key",
+      "- 2026-12-10 06:01 M.J. refreshed portal session",
+      "- 2026-12-10 06:02 Bob rotated staging key",
+      "- 2026-12-10 06:03 commit fff0001 check malice handling",
+    ];
+    writeFileSync(sp, readFileSync(sp, "utf8")
+      .replace(/## Standing facts and operator actions[\s\S]*?(?=## Done)/, "## Standing facts and operator actions\n- none recorded\n\n")
+      .replace(/## Progress[\s\S]*$/, `## Progress\n${namedProg.join("\n")}\n`));
+    applyCurrentState({ record: { ...baseRec, id: "standing-5", stamp: 1_800_000_500 }, projectDir: sr, facts: sf });
+    const namedStanding = sectionBody(readFileSync(sp, "utf8"), "Standing facts and operator actions");
+    ok("configured operatorNames match case-insensitively (with word boundaries) and unconfigured names do not",
+      namedStanding.includes("alice rotated staging key")
+      && namedStanding.includes("M.J. refreshed portal session")
+      && !namedStanding.includes("Bob rotated staging key")
+      && !namedStanding.includes("malice handling"),
+      namedStanding);
+  } finally {
+    rmSync(busCfg, { force: true });
+  }
+}
+
+console.log("\n#15854: empty Done is filled from git commits since the previous handoff");
+{
+  const bareDone = join(dir, "done-origin.git");
+  const dr = join(dir, "done-repo");
+  mkdirSync(dr, { recursive: true });
+  git(dir, "init", "--bare", "-b", "main", bareDone);
+  git(dr, "init", "-b", "main");
+  commit(dr, "initial baseline before handoff");
+  git(dr, "remote", "add", "origin", bareDone);
+  git(dr, "push", "-u", "origin", "main");
+
+  const df = computeFacts({ projectDir: dr, projectName: "doneproj", hubGet: () => ({ ok: false, reason: "down" }) });
+  const dp = applyCurrentState({
+    record: { id: "doneproj-1", projectName: "doneproj", stamp: 1_800_000_100, summary: "# H\n\n## TASK\nShip.\n", state: { task: "Ship", done: [], in_flight: [], next: [] } },
+    projectDir: dr, facts: df,
+  });
+
+  commit(dr, "feat: add Venice relogin");
+  commit(dr, "fix: handle portal timeout");
+  git(dr, "push", "origin", "main");
+
+  const recEmpty = { id: "doneproj-2", projectName: "doneproj", stamp: 1_800_000_200, summary: "# H\n\n## TASK\nShip.\n", state: null };
+  applyCurrentState({ record: recEmpty, projectDir: dr, facts: df });
+  const doneSec = sectionBody(readFileSync(dp, "utf8"), "Done");
+  ok("empty Done fills with pushed commits since the previous handoff",
+    doneSec.includes("feat: add Venice relogin") && doneSec.includes("fix: handle portal timeout") && !doneSec.includes("- none recorded"),
+    doneSec);
+  ok("commits from before the previous handoff are excluded from Done",
+    !doneSec.includes("initial baseline before handoff"), doneSec);
+
+  commit(dr, "chore: post-handoff tweak");
+  applyCurrentState({
+    record: { id: "doneproj-3", projectName: "doneproj", stamp: 1_800_000_300, summary: "# H\n\n## TASK\nShip.\n", state: { task: "Ship", done: [{ id: "d1", text: "explicit done item" }], in_flight: [], next: [] } },
+    projectDir: dr, facts: df,
+  });
+  const keptDoneSec = sectionBody(readFileSync(dp, "utf8"), "Done");
+  ok("non-empty Done is preserved without overwriting from git",
+    keptDoneSec.includes("explicit done item") && !keptDoneSec.includes("chore: post-handoff tweak"),
+    keptDoneSec);
+
+  writeFileSync(dp, readFileSync(dp, "utf8").replace(/Written by handoff .*/, "Written by handoff doneproj-legacy at 2020-01-01T00:00:00.000Z. Rewritten at every handoff."));
+  applyCurrentState({ record: { id: "doneproj-4", projectName: "doneproj", stamp: 1_800_000_400, summary: "# H\n\n## TASK\nShip.\n", state: null }, projectDir: dr, facts: df });
+  const legacyDoneSec = sectionBody(readFileSync(dp, "utf8"), "Done");
+  ok("legacy current-state files without HEAD sha fall back to previous handoff timestamp",
+    legacyDoneSec.includes("chore: post-handoff tweak"), legacyDoneSec);
+}
+
+console.log("\n#15854: Next drops items whose card moved to testing or done in Progress");
+{
+  const nr = join(dir, "next-repo");
+  mkdirSync(nr, { recursive: true });
+  git(nr, "init", "-b", "main");
+  commit(nr, "seed next repo");
+  const nf = computeFacts({ projectDir: nr, projectName: "nextproj", hubGet: () => ({ ok: false, reason: "down" }) });
+  const np = applyCurrentState({
+    record: { id: "nextproj-1", projectName: "nextproj", stamp: 1_800_000_100, summary: "# H\n\n## TASK\nTrack cards.\n", state: null },
+    projectDir: nr, facts: nf,
+  });
+
+  const prog = [
+    "- 2026-12-09 10:00 card #43 -> done: merged",
+    ...Array.from({ length: 42 }, (_, i) => `- 2026-12-10 01:${String(i).padStart(2, "0")} commit ddd${String(i).padStart(4, "0")} filler ${i}`),
+    "- 2026-12-10 02:00 card #42 -> doing: started",
+    "- 2026-12-10 02:10 card #42 -> testing: 8 pass",
+    "- 2026-12-10 02:20 card #44 -> testing: first try",
+    "- 2026-12-10 02:30 card #44 -> failed: flaky test",
+    "- 2026-12-10 02:40 card #45 -> doing: in progress",
+    "- 2026-12-10 02:50 commit eee9999 wire #47 to testing helper",
+  ];
+  writeFileSync(np, readFileSync(np, "utf8").replace(/## Progress[\s\S]*$/, `## Progress\n${prog.join("\n")}\n`));
+
+  const nextRec = {
+    id: "nextproj-2", projectName: "nextproj", stamp: 1_800_000_200,
+    summary: "# H\n\n## TASK\nTrack cards.\n",
+    state: {
+      task: "Track cards", done: [], in_flight: [],
+      next: [
+        { id: "n1", text: "#42 wire Venice relogin" },
+        { id: "n2", text: "Ship card #43 Estero sync" },
+        { id: "n3", text: "#44 retry webhook" },
+        { id: "n4", text: "#45 build dashboard" },
+        { id: "n5", text: "#420 unrelated larger card" },
+        { id: "n6", text: "#46 follow-up (after #43)" },
+        { id: "n7", text: "decide: check billing" },
+        { id: "n8", text: "#47 commit mention only" },
+      ],
+    },
+  };
+  applyCurrentState({ record: nextRec, projectDir: nr, facts: nf });
+  const nextSec = sectionBody(readFileSync(np, "utf8"), "Next");
+  ok("Next drops card #42 moved to testing and card #43 moved to done (even pre-trim)",
+    !nextSec.includes("#42 ") && !nextSec.includes("#43 Estero")
+    && !nextRec.state.next.some(i => i.id === "n1" || i.id === "n2"),
+    nextSec);
+  ok("Next keeps cards that failed after testing, remain doing, have no card number, share a prefix, or only appear in commit subjects",
+    ["#44 retry webhook", "#45 build dashboard", "#420 unrelated larger card", "#46 follow-up (after #43)", "decide: check billing", "#47 commit mention only"].every(s => nextSec.includes(s))
+    && nextRec.state.next.length === 6,
+    nextSec);
+}
+
+console.log("\n#15854: unchanged-file case and writeHandoff drill");
+{
+  const ur = join(dir, "unchanged-repo");
+  mkdirSync(ur, { recursive: true });
+  git(ur, "init", "-b", "main");
+  commit(ur, "old commit before handoff");
+  const uf = computeFacts({ projectDir: ur, projectName: "unch", hubGet: () => ({ ok: false, reason: "down" }) });
+  const state = { task: "Steady", done: [], in_flight: [{ id: "f1", text: "checking #88" }], next: [{ id: "n1", text: "#88 keep open" }] };
+  const recA = { id: "unch-1", projectName: "unch", stamp: 1_800_000_500, summary: "# H\n\n## TASK\nSteady.\n", state };
+  const up = applyCurrentState({ record: { ...recA }, projectDir: ur, facts: uf });
+  const withStanding = readFileSync(up, "utf8")
+    .replace("## Standing facts and operator actions\n- none recorded", "## Standing facts and operator actions\n- Keep prod port 3000")
+    .replace(/## Progress[\s\S]*$/, "## Progress\n- 2026-12-10 04:00 card #88 -> doing: working\n");
+  writeFileSync(up, withStanding);
+
+  applyCurrentState({ record: { ...recA }, projectDir: ur, facts: uf });
+  const snap1 = readFileSync(up, "utf8");
+  applyCurrentState({ record: { ...recA }, projectDir: ur, facts: uf });
+  const snap2 = readFileSync(up, "utf8");
+  ok("re-running applyCurrentState with unchanged repo and inputs leaves the file byte-identical", snap1 === snap2);
+
+  applyCurrentState({ record: { ...recA, id: "unch-2", stamp: 1_800_000_600 }, projectDir: ur, facts: uf });
+  const snap3 = readFileSync(up, "utf8");
+  ok("a new handoff with no new commits or completions keeps Done empty, Next intact, and standing facts intact",
+    sectionBody(snap3, "Done").includes("- none recorded")
+    && !sectionBody(snap3, "Done").includes("old commit before handoff")
+    && sectionBody(snap3, "Next").includes("#88 keep open")
+    && sectionBody(snap3, "Standing facts and operator actions").includes("- Keep prod port 3000"),
+    snap3);
+
+  const prevFlag = process.env.TRANTOR_STATE_HANDOFF;
+  process.env.TRANTOR_STATE_HANDOFF = "1";
+  try {
+    commit(ur, "shipped #88 widget fix");
+    appendProgress(ur, "card #88 -> done: drill verified", new Date("2026-12-10T06:00:00Z"));
+    const drillSummary = "# HANDOFF\n\n## TASK\nShip #88 and #89.\n\n## OPEN THREADS & NEXT STEPS\n1. #88 keep open\n2. #89 follow-up item\n";
+    const { record: drillRec, file: drillFile } = writeHandoff({
+      projectDir: ur, projectName: "unch", sessionId: "s-drill", transcript: "", trigger: "manual-skill", summary: drillSummary, force: true,
+    });
+    const drillMd = readFileSync(up, "utf8");
+    ok("writeHandoff drill: Done lists shipped commit, finished #88 is gone from Next, #89 stays, and record.state stays schema-valid",
+      sectionBody(drillMd, "Done").includes("shipped #88 widget fix")
+      && !sectionBody(drillMd, "Next").includes("#88")
+      && sectionBody(drillMd, "Next").includes("#89 follow-up item")
+      && drillRec.state?.done?.some(i => i.text.includes("shipped #88 widget fix"))
+      && !drillRec.state?.next?.some(i => i.text.includes("#88"))
+      && drillRec.state?.next?.some(i => i.text.includes("#89 follow-up item"))
+      && stateError(drillRec.state) === "",
+      JSON.stringify({ done: drillRec.state?.done, next: drillRec.state?.next, err: stateError(drillRec.state) }));
+    rmSync(drillFile, { force: true });
+  } finally {
+    if (prevFlag === undefined) delete process.env.TRANTOR_STATE_HANDOFF;
+    else process.env.TRANTOR_STATE_HANDOFF = prevFlag;
+  }
 }
 
 rmSync(dir, { recursive: true, force: true });
