@@ -88,6 +88,9 @@ const attemptedVersions = new Set(releaseState?.attempted || []);
 if (!releaseState) await awaitSwapRelease();
 const AGENT = process.env.CREW_SWAP_AGENT || process.env.CREW_AGENT || runnerOption("agent") || RUNNER_ARGV[0];
 const PERSONA = runnerPersona({ ...process.env, CREW_PERSONA: process.env.CREW_PERSONA || runnerOption("persona") }, AGENT);
+// Load before resolving project/worktree/data paths: the seat may select another CLI data home.
+const SEAT_ENV_FILE = join(homedir(), ".agent-bus", "seat-env", `${PERSONA}.env`);
+Object.assign(process.env, parseEnvFile(SEAT_ENV_FILE));
 const DIR = RUNNER_ARGV[1] || process.cwd();
 // Crew agents MUST share the orchestrator's project key (one repo = one lane).
 // RELAY_PROJECT is inherited from crew.mjs (the host's resolved key); else fall
@@ -1112,8 +1115,8 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     .replaceAll("{R}", () => codexRelayFlags({ persona: PERSONA, session: SESSION, project: PROJ, hub: HUB }) + codexSeatProfileFlags())
     .replaceAll("{C}", () => claudeSeatProfileFlags({ root: join(import.meta.dirname, ".."), dir: TURN_DIR }));
   // PRECEDENCE: each file is PREPENDED, so the list is iterated in written order, highest priority
-  // first, and the CREW layer (~/.agent-bus/.env) wins. test-crew-env.mjs runs the real shell.
-  const envs = [join(homedir(), ".agent-bus", ".env"), cli.env].filter(f => f && existsSync(f));
+  // first: per-seat > crew (~/.agent-bus/.env) > CLI fallback. test-crew-env.mjs runs the real shell.
+  const envs = [SEAT_ENV_FILE, join(homedir(), ".agent-bus", ".env"), cli.env].filter(f => f && existsSync(f));
   // #6393: the store's keys ride the spawn env under shadow names and the shell re-exports them
   // AFTER the sources ran, so the keychain wins over a stale .env line and no file is ever copied.
   const secrets = resolveSecrets(process.env);
