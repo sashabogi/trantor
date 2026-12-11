@@ -116,13 +116,6 @@ type ViewProps = ScmSidebarProps & { worktrees: AgentWorktree[] };
 
 /** #14300: an agent worktree picked where the host does not scope by it (the Workspace) is read by the sidebar alone. */
 function WorktreeScoped(p: ViewProps & { own: string | null }) {
-  const remote = p.seats.some(s => s.seat === p.own && !s.hasWorktree);
-  useEffect(() => {
-    // A remote seat reads the same main history: its first visit narrows the checkout's
-    // existing Landed window, then keeps its own marker when the operator marks it seen.
-    const seen = readLandedSeen(p.project, null);
-    if (remote && p.own && seen && !readLandedSeen(p.project, p.own)) writeLandedSeen(p.project, p.own, seen);
-  }, [p.project, p.own, remote]);
   const { state, refresh } = useScopeGit(p.project, p.own ?? p.scope);
   const scopeName = p.own ? isWorktreeScope(p.own) ? scopeWorktreeLabel(p.own, p.worktrees) : p.own : p.scopeName;
   return <ScmSidebarView {...p} scope={p.own ?? p.scope} state={p.own ? state : p.state}
@@ -194,6 +187,12 @@ function ScmSidebarView(p: ViewProps) {
   const fetch = useFetch(p.project, p.scope, p.onMutated);
   const [ownView, setViewState] = useState<ScmView>(readScmView);
   const view = p.view ?? ownView;
+  useEffect(() => {
+    // Only a displayed main read establishes the initial window; background reads stay read-only.
+    if (view === "changes" && snap?.scope === null && snap.log[0] && !readLandedSeen(p.project, null)) {
+      writeLandedSeen(p.project, null, snap.log[0].sha);
+    }
+  }, [p.project, snap, view]);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const setView = (next: ScmView) => { setViewState(next); writeScmView(next); p.onView?.(next); };
   // #14619: Search keeps its query, options and results while another view shows.
@@ -283,10 +282,9 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   const pending = usePendingHunks(p.reviewReader, p.project, seatNames, layout.reviewFirst);
   const waiting = layout.reviewFirst ? pendingFirst(seatNames, pending) : [];
   const files = snap?.status.length ?? p.worktrees.find(w => worktreeScope(w) === p.scope)?.changed;
-  // #14697: Mark seen moves the reference to HEAD and re-reads, so the group clears and the next
-  // landing starts a fresh one.
+  // Acknowledge the newest displayed landing, never an unrelated HEAD beyond it.
   const markSeen = () => {
-    if (snap?.log[0]) writeLandedSeen(p.project, snap.scope, snap.log[0].sha);
+    if (snap?.landed?.[0]) writeLandedSeen(p.project, snap.scope, snap.landed[0].sha);
     p.onMutated();
   };
   return (

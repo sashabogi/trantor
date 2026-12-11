@@ -1,7 +1,7 @@
 // #14344: one git_panel read per (project, scope), shared by every subscriber and polled once every 6 s,
 // so the sidebar, the Explorer's status and the main-branch label stop polling the same status three times.
 import { PROJECT_FOLDERS_CHANGED } from "../../projectsFolder";
-import { readLandedSeen, writeLandedSeen } from "../../ui/ScmSidebar/sectionState";
+import { readLandedSeen } from "../../ui/ScmSidebar/sectionState";
 import { scopePanel } from "./scopeGitApi";
 import type { ScopeSnapshot, ScopeState } from "./useScopeGit";
 
@@ -21,12 +21,9 @@ const entries = new Map<string, Entry>();
 const keyOf = (project: string, scope: string | null) => `${project}\u0000${scope ?? ""}`;
 
 async function readSnapshot(project: string, scope: string | null): Promise<ScopeSnapshot> {
-  // #14697: `since` is where the operator last looked. The first read for a scope marks the
-  // baseline (nothing has "arrived" in a session that never looked); a marker that no longer
-  // resolves is re-marked so future landings keep showing.
-  const since = readLandedSeen(project, scope) ?? undefined;
+  // A seat without its own acknowledgement reads main's window without persisting it.
+  const since = readLandedSeen(project, scope) ?? (scope === null ? null : readLandedSeen(project, null)) ?? undefined;
   const p = await scopePanel(project, scope, undefined, since);
-  if (p.log[0] && (!since || p.landed?.stale)) writeLandedSeen(project, scope, p.log[0].sha);
   return { scope, branch: p.branch || null, upstream: p.upstream, remote: p.remote, ahead: p.ahead, behind: p.behind,
     status: p.status, counts: p.counts, log: p.log, landed: p.landed?.commits ?? [], landedMore: p.landed?.truncated ?? false,
     seatBacked: scope !== null, readAt: Date.now() };
@@ -40,8 +37,8 @@ function publish(entry: Entry, state: ScopeState) {
 function read(entry: Entry) {
   const mine = ++entry.latest;
   readSnapshot(entry.project, entry.scope)
-    .then(snap => { if (mine === entry.latest && entries.has(keyOf(entry.project, entry.scope))) publish(entry, { kind: "ok", snap }); })
-    .catch(e => { if (mine === entry.latest && entries.has(keyOf(entry.project, entry.scope))) publish(entry, { kind: "error", reason: e instanceof Error ? e.message : String(e) }); });
+    .then(snap => { if (mine === entry.latest && entries.get(keyOf(entry.project, entry.scope)) === entry) publish(entry, { kind: "ok", snap }); })
+    .catch(e => { if (mine === entry.latest && entries.get(keyOf(entry.project, entry.scope)) === entry) publish(entry, { kind: "error", reason: e instanceof Error ? e.message : String(e) }); });
 }
 
 function open(project: string, scope: string | null): Entry {

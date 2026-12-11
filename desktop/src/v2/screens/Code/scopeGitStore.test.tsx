@@ -153,15 +153,48 @@ describe("the hooks that share it", () => {
 });
 
 describe("the landed read rides the shared poll (#14697)", () => {
-  it("the first read marks HEAD as the baseline and every later read sends it as since", async () => {
+  it("a discarded read cannot mark a seat seen or hide its later landings", async () => {
+    const project = "discarded-seat-read";
+    localStorage.setItem(`trantor.v2.scm.landed.${project}.project`, "main-window");
+    headSha = "unseen-head";
+    const discarded: ScopeState[] = [];
+    const first = subscribeScopeGit(project, "codex-12", s => discarded.push(s));
+    first.unsubscribe();
+    await advance(10);
+    expect(discarded).toEqual([]);
+    expect(localStorage.getItem(`trantor.v2.scm.landed.${project}.codex-12`)).toBeNull();
+    landedReply = JSON.stringify({ commits: [{ sha: "later-landing", files: [] }], stale: false });
+    const shown: ScopeState[] = [];
+    const next = subscribeScopeGit(project, "codex-12", s => shown.push(s));
+    await advance(10);
+    next.unsubscribe();
+    expect(panels().map(p => p.since)).toEqual(["main-window", "main-window"]);
+    const last = lastOf(shown);
+    expect(last?.kind === "ok" ? last.snap.landed?.[0].sha : null).toBe("later-landing");
+  });
+
+  it("a failed seat read leaves its inherited window available for a retry", async () => {
+    const project = "failed-seat-read";
+    localStorage.setItem(`trantor.v2.scm.landed.${project}.project`, "main-window");
+    mockIPC(command => { if (command === "git_panel") throw new Error("read failed"); return null; });
+    const seen: ScopeState[] = [];
+    const sub = subscribeScopeGit(project, "codex-12", s => seen.push(s));
+    await advance(10);
+    sub.unsubscribe();
+    expect(lastOf(seen)).toEqual({ kind: "error", reason: "read failed" });
+    expect(localStorage.getItem(`trantor.v2.scm.landed.${project}.codex-12`)).toBeNull();
+    expect(localStorage.getItem(`trantor.v2.scm.landed.${project}.project`)).toBe("main-window");
+  });
+
+  it("background reads do not establish a seen marker", async () => {
     headSha = "abc1234";
     const seen: ScopeState[] = [];
     const sub = subscribeScopeGit("trantor", null, s => seen.push(s));
     await advance(10);
     expect(panels()[0]?.since).toBeUndefined();
-    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBe("abc1234");
+    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBeNull();
     await advance(SCOPE_POLL_MS);
-    expect(panels()[1]?.since).toBe("abc1234");
+    expect(panels()[1]?.since).toBeUndefined();
     const last = lastOf(seen);
     expect(last?.kind === "ok" ? last.snap.landed : null).toEqual([]);
     sub.unsubscribe();
@@ -180,15 +213,15 @@ describe("the landed read rides the shared poll (#14697)", () => {
     sub.unsubscribe();
   });
 
-  it("a marker that no longer resolves re-marks to the current head", async () => {
+  it("a stale marker is not silently advanced by a background read", async () => {
     localStorage.setItem("trantor.v2.scm.landed.trantor.project", "deadbeef");
     headSha = "abc1234";
     landedReply = JSON.stringify({ commits: [], truncated: false, stale: true });
     const sub = subscribeScopeGit("trantor", null, () => undefined);
     await advance(10);
-    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBe("abc1234");
+    expect(localStorage.getItem("trantor.v2.scm.landed.trantor.project")).toBe("deadbeef");
     await advance(SCOPE_POLL_MS);
-    expect(panels()[1]?.since).toBe("abc1234");
+    expect(panels()[1]?.since).toBe("deadbeef");
     sub.unsubscribe();
   });
 });

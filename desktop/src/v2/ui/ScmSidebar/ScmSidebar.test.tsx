@@ -857,11 +857,20 @@ describe("Landed (#14697, #14721)", () => {
     expect(host.querySelector('[data-landed="m000006"] [data-landed-count]')?.textContent).toBe("1 file");
   });
 
-  it("Mark seen records HEAD as the new reference and re-reads", async () => {
+  it("only a successful displayed main Changes read establishes its window", async () => {
+    state = { kind: "loading" };
+    await render("displayed-main-window");
+    expect(readLandedSeen("displayed-main-window", null)).toBeNull();
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("displayed-main-window");
+    expect(readLandedSeen("displayed-main-window", null)).toBe(CHECKOUT_SNAP.log[0].sha);
+  });
+
+  it("Mark seen records the newest displayed landing, even when HEAD is newer", async () => {
     state = { kind: "ok", snap: { ...SEAT_SNAP, landed: LANDED } };
     await render();
     await click([...host.querySelectorAll("button")].find(b => b.textContent === "Mark seen") ?? null);
-    expect(readLandedSeen("trantor", "glm-5")).toBe("abc1234def");
+    expect(readLandedSeen("trantor", "glm-5")).toBe(LANDED[0].sha);
     expect(mutations).toBe(1);
   });
 
