@@ -517,6 +517,10 @@ try {
     } else {
       handoffCtx += `🔄 **You are taking over from a prior session that hit its context limit.** This is a fresh full window. Resume the work below — the prior session's summary, git state, and a pointer to its full transcript (searchable) follow. Continue from "OPEN THREADS & NEXT STEPS"; do not restart from scratch.\n\n**READ BEFORE YOU ANSWER (#8162).** This summary is a POINTER to the project's context, not a replacement for it. Open every file this handoff names as read-first — its memory files, its PRD and its TDD — before you recap. A 3-sentence recap is producible from this summary alone, which is exactly how three days of takeovers went straight to code without opening anything. The ledger now checks which files you opened, not whether you replied.\n\nThen recap the task, state, and next step in at most 3 sentences, then wait. Keep replies short: no status tables, no headers, no walls of text unless the user explicitly asks for detail.\n\n`;
     }
+    const transcriptPath = sanitize(handoff.transcript_path || "").replace(/[\r\n]+/g, " ").trim();
+    if (transcriptPath) {
+      handoffCtx += `Previous transcript: ${transcriptPath} (grep it for detail the summary left out)\n\n`;
+    }
     // Verification gates FIRST — these are structured "must verify before shipping" claims the prior
     // session couldn't independently prove. They go above the summary on purpose: a safety-critical
     // check must not be skimmed past (the lesson of the lost "verify Gail coefficients" intent).
@@ -553,7 +557,7 @@ try {
       if (sa.counts.suspectFiles) handoffCtx += `⚠️ ${sa.counts.suspectFiles} file(s) an agent wrote looked CLOBBERED at handoff time — verify with the live command and recover.\n`;
       handoffCtx += `\n\`\`\`\n${sanitize(formatSubagentManifest(sa, { heading: false }))}\n\`\`\`\n`;
     }
-    if (handoff.transcript_path) handoffCtx += `\n_Full prior transcript: ${sanitize(handoff.transcript_path)}_\n`;
+    if (transcriptPath) handoffCtx += `\n_Full prior transcript: ${transcriptPath}_\n`;
     handoffCtx += `</trantor-handoff>\n`;
     const capped = capHandoffBlock(handoffCtx, handoff);
     handoffChars = { raw: handoffCtx.length, injected: capped.length };

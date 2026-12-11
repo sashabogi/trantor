@@ -968,5 +968,59 @@ rmSync(projDir, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 }
 
+{
+  const bus = join(tmpdir(), `tt-tptr-${process.pid}`);
+  const projDir = join(tmpdir(), `tt-tptr-proj-${process.pid}`);
+  const projName = basename(projDir);
+  mkdirSync(join(bus, "handoffs"), { recursive: true });
+  mkdirSync(projDir, { recursive: true });
+  const env = { ...drillEnv(), AGENT_BUS_DIR: bus, CLAUDE_PROJECT_DIR: projDir, RELAY_SESSION: projName, RELAY_URL: CLOSED };
+  const runTakeover = (stamp, rec, sid) => {
+    const file = join(bus, "handoffs", `${projName}-${stamp}.json`);
+    writeFileSync(file, JSON.stringify({
+      id: `${projName}-${stamp}`, project: projDir, projectName: projName, machine: "h",
+      trigger: "context-warn", stamp, summary: "TAKEOVER_BODY", gitStatus: "", consumed: false, ...rec,
+    }, null, 2));
+    const r = spawnSync(process.execPath, ["hooks/sessionstart.mjs"], {
+      input: JSON.stringify({ source: "startup", session_id: sid, cwd: projDir }),
+      encoding: "utf8", timeout: 15000, env,
+    });
+    rmSync(file, { force: true });
+    try { return JSON.parse(r.stdout).hookSpecificOutput?.additionalContext || ""; } catch { return ""; }
+  };
+
+  const attendedPath = "/tmp/prior-attended-session.jsonl";
+  const attendedCtx = runTakeover(1700000100, { mode: "attended", transcript_path: attendedPath }, "tptr-att-1");
+  const attendedLine = `Previous transcript: ${attendedPath} (grep it for detail the summary left out)`;
+  ok("#15857: attended takeover prints the previous transcript line right after the takeover paragraph",
+    attendedCtx.includes(`asks for detail.\n\n${attendedLine}\n\n## Handoff summary`));
+
+  const unattendedPath = "/tmp/prior-unattended-session.jsonl";
+  const unattendedCtx = runTakeover(1700000200, { mode: "unattended", transcript_path: unattendedPath }, "tptr-unatt-1");
+  const unattendedLine = `Previous transcript: ${unattendedPath} (grep it for detail the summary left out)`;
+  ok("#15857: unattended takeover prints the previous transcript line right after the takeover paragraph",
+    unattendedCtx.includes('mode="unattended"') && unattendedCtx.includes(`no walls of text.\n\n${unattendedLine}\n\n## Handoff summary`));
+
+  const noPathAttended = runTakeover(1700000300, { mode: "attended" }, "tptr-noatt-1");
+  ok("#15857: attended takeover with no transcript_path prints nothing extra",
+    !noPathAttended.includes("Previous transcript:") && !noPathAttended.includes("Full prior transcript:")
+    && noPathAttended.includes("asks for detail.\n\n## Handoff summary"));
+
+  const noPathUnattended = runTakeover(1700000400, { mode: "unattended", transcript_path: "   " }, "tptr-nounatt-1");
+  ok("#15857: unattended takeover with empty/blank transcript_path prints nothing extra",
+    !noPathUnattended.includes("Previous transcript:") && !noPathUnattended.includes("Full prior transcript:")
+    && noPathUnattended.includes("no walls of text.\n\n## Handoff summary"));
+
+  const cappedPath = "/tmp/prior-capped-session.jsonl";
+  const bigStatus = Array.from({ length: 400 }, (_, i) => `M path/to/file-${i}-${"x".repeat(40)}.mjs`).join("\n");
+  const cappedCtx = runTakeover(1700000500, { mode: "attended", transcript_path: cappedPath, gitStatus: bigStatus }, "tptr-cap-1");
+  ok("#15857: previous transcript line survives the 12KB handoff block cap",
+    cappedCtx.includes("handoff capped at 12000")
+    && cappedCtx.includes(`Previous transcript: ${cappedPath} (grep it for detail the summary left out)`));
+
+  rmSync(bus, { recursive: true, force: true });
+  rmSync(projDir, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
