@@ -13,6 +13,7 @@ import { sessionContext, signedGet } from "../hooks/lib/api.mjs";
 import { snapshotPayload } from "../lib/balances.mjs";
 import { publishBudgetSnapshot } from "../lib/balance-publish.mjs";
 import { createBudgetPublisher, machineHasWorkingSeat, probeBudgetSnapshot } from "../lib/budget-publisher.mjs";
+import { createReleaseWatch } from "../lib/release-restart.mjs";
 
 export const BALANCES_LABEL = "com.trantor.balances";
 const SELF = fileURLToPath(import.meta.url);
@@ -160,8 +161,11 @@ async function main() {
   const service = `gui/${process.getuid?.() ?? 0}/${BALANCES_LABEL}`;
   if (cmd === "run") {
     const tick = scheduledBudgetPublisher({ bus });
+    // #15783: after each round, a newer installed version replaces this process.
+    const watchRelease = createReleaseWatch({ label: BALANCES_LABEL, log: message => console.error(message) });
     await tick();
-    setInterval(tick, 60_000);
+    watchRelease();
+    setInterval(() => { void tick().then(watchRelease); }, 60_000);
   } else if (cmd === "once") {
     process.exitCode = runBalancesOnce({ bus });
   } else if (cmd === "up") {
