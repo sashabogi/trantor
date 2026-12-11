@@ -202,40 +202,40 @@ test("a row from before episodes were dated recovers its start from the first re
 // ── the doctor end to end: fake fleet hub, fake duty ledger, orphaned and reclaimed identities ──
 test("trantor doctor reports standing duty episodes and orphaned identities without burying the reds", { timeout: 120_000 }, async () => {
   const scratch = mkdtempSync(join(ROOT, ".agent-bus-out", "doctor-standing-"));
-  const home = join(scratch, "home"), bus = join(home, ".agent-bus"), dev = join(scratch, "dev"), run = join(scratch, "run");
-  mkdirSync(bus, { recursive: true }); mkdirSync(dev, { recursive: true }); mkdirSync(run, { recursive: true });
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: run });
   const hub = http.createServer();
-  let failures = () => [], roster = () => [], rosterDown = false;
-  hub.on("request", (req, res) => {
-    const path = new URL(req.url, "http://x").pathname;
-    if (path === "/peers" && rosterDown) { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "boom" })); }
-    res.writeHead(200, { "content-type": "application/json" });
-    if (path === "/health") return res.end(JSON.stringify({ ok: true, peers: 4 }));
-    if (path === "/overseer/status") return res.end(JSON.stringify({ dutySession: "claude:trantor-duty", dutyFailures: failures() }));
-    if (path === "/peers") return res.end(JSON.stringify({ peers: roster() }));
-    if (path === "/projects") return res.end(JSON.stringify({ projects: [] }));
-    res.end(JSON.stringify({ ok: true }));
-  });
-  const url = await new Promise(resolve => hub.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${hub.address().port}`)));
-  const rows = (report, section) => [...report.ok, ...report.issues, ...report.notes].filter(e => e.section === section);
-  const DUTY = "duty seat (the fleet watcher)", IDENTITY = "project identity";
-  const mentions = (report, name) => JSON.stringify(report).split(name).length - 1;
-  const reclaim = (id, directory) => {
-    mkdirSync(join(dev, directory, ".trantor"), { recursive: true });
-    writeFileSync(join(dev, directory, ".trantor", "project.json"), JSON.stringify({ id }));
-  };
-  const doctor = (json) => new Promise((resolve, reject) => {
-    const kid = spawn(process.execPath, [join(ROOT, "bin", "doctor.mjs"), ...(json ? ["--json"] : [])], {
-      cwd: run, env: { HOME: home, AGENT_BUS_DIR: bus, TRANTOR_DEV_ROOT: dev, PATH: "/usr/bin:/bin",
-        GIT_CEILING_DIRECTORIES: scratch, TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file" },
-    });
-    let out = "";
-    kid.stdout.on("data", data => { out += data; });
-    kid.on("error", reject);
-    kid.on("close", () => { try { resolve(json ? JSON.parse(out) : out); } catch (error) { reject(new Error(`${error.message}: ${out.slice(0, 400)}`)); } });
-  });
   try {
+    const home = join(scratch, "home"), bus = join(home, ".agent-bus"), dev = join(scratch, "dev"), run = join(scratch, "run");
+    mkdirSync(bus, { recursive: true }); mkdirSync(dev, { recursive: true }); mkdirSync(run, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: run });
+    let failures = () => [], roster = () => [], rosterDown = false;
+    hub.on("request", (req, res) => {
+      const path = new URL(req.url, "http://x").pathname;
+      if (path === "/peers" && rosterDown) { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "boom" })); }
+      res.writeHead(200, { "content-type": "application/json" });
+      if (path === "/health") return res.end(JSON.stringify({ ok: true, peers: 4 }));
+      if (path === "/overseer/status") return res.end(JSON.stringify({ dutySession: "claude:trantor-duty", dutyFailures: failures() }));
+      if (path === "/peers") return res.end(JSON.stringify({ peers: roster() }));
+      if (path === "/projects") return res.end(JSON.stringify({ projects: [] }));
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const url = await new Promise(resolve => hub.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${hub.address().port}`)));
+    const rows = (report, section) => [...report.ok, ...report.issues, ...report.notes].filter(e => e.section === section);
+    const DUTY = "duty seat (the fleet watcher)", IDENTITY = "project identity";
+    const mentions = (report, name) => JSON.stringify(report).split(name).length - 1;
+    const reclaim = (id, directory) => {
+      mkdirSync(join(dev, directory, ".trantor"), { recursive: true });
+      writeFileSync(join(dev, directory, ".trantor", "project.json"), JSON.stringify({ id }));
+    };
+    const doctor = (json) => new Promise((resolve, reject) => {
+      const kid = spawn(process.execPath, [join(ROOT, "bin", "doctor.mjs"), ...(json ? ["--json"] : [])], {
+        cwd: run, env: { HOME: home, AGENT_BUS_DIR: bus, TRANTOR_DEV_ROOT: dev, PATH: "/usr/bin:/bin",
+          GIT_CEILING_DIRECTORIES: scratch, TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file" },
+      });
+      let out = "";
+      kid.stdout.on("data", data => { out += data; });
+      kid.on("error", reject);
+      kid.on("close", () => { try { resolve(json ? JSON.parse(out) : out); } catch (error) { reject(new Error(`${error.message}: ${out.slice(0, 400)}`)); } });
+    });
     // The fake duty ledger: a young episode on a live project, one kept reachable only by its
     // checkout, a 3-week-old episode reported again minutes ago, a row from an older hub, four
     // dormant projects, and one that is live, checked out and paused on purpose.
