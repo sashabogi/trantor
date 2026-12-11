@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.87 (2026-12-11)
+
+- Clicking an agent that runs on another machine now really selects it: its Landed list narrows to its own commits, and its changed files on that machine stay listed. In 2.1.86 the click did nothing for those agents.
+- The agent list reads each agent's status as soon as the app opens, even if the window isn't focused, so agents on other machines no longer show "no branch read".
+
 ## Trantor 2.1.86 (2026-12-11)
 
 - Clicking an agent that runs on another machine now shows that agent's own landed commits too, not just its changed files. Before, only agents on this Mac got their own Landed list.
