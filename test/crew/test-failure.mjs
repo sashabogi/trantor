@@ -18,6 +18,7 @@ console.log("# trantor crew failure-visibility drill");
 // ---- mock hub: record /register + /send, answer the runner's polls -------------------
 const registers = [], sends = [], polls = [];
 let inboxQueue = [];
+let peersList = [];
 let stallReleaseFile = "";
 const hub = http.createServer((req, res) => {
   let buf = "";
@@ -38,6 +39,7 @@ const hub = http.createServer((req, res) => {
     // A drill can PRIME the inbox so the seat takes more than one turn. Without this the runner
     // only ever runs its kickoff, which is why repeated-failure behaviour was untestable.
     if (P === "/inbox") return reply({ messages: [], cursor: 0 });
+    if (P === "/peers") return reply({ peers: peersList });
     // The runner WAKES on /poll, not /inbox — the long-poll the main loop sits in. Serving only
     // /inbox is why repeated-failure behaviour could not be drilled at all: the seat took its
     // kickoff turn and then waited forever on an endpoint the mock did not answer.
@@ -67,10 +69,15 @@ function turnRows(home, agent) {
 
 async function drill(agent, script, opts = {}) {
   registers.length = 0; sends.length = 0; polls.length = 0;
+  const project = `tt-fail-${agent}`;
+  const orchHost = opts.env?.RELAY_HOST_ID || "host";
+  peersList = Array.isArray(opts.peers)
+    ? opts.peers
+    : [{ session: `${orchHost}:${project}`, project, kind: "orch", online: true, lastSeen: Date.now() }];
   // The default sender belongs to the seat's project; #5760 can override it as hub:duty.
   // A foreign sender is dropped by the #6228 fence before it can produce a turn.
   inboxQueue = (opts.inbox || []).map((m, i) => {
-    return { id: i + 1, from: m.from || `host:tt-fail-${agent}`, to: `${agent}:tt-fail-${agent}`, text: m.text, project: `tt-fail-${agent}` };
+    return { id: i + 1, from: m.from || `host:${project}`, to: `${agent}:${project}`, text: m.text, project };
   });
   const work = mkdtempSync(join(tmpdir(), `tt-fail-${agent}-`));
   stallReleaseFile = opts.releaseOnStall ? join(work, "stall-reported") : "";
@@ -242,6 +249,22 @@ async function drill(agent, script, opts = {}) {
   ok("#5684: the advice says NOT quota — retry or swap provider", !!failMsg && /NOT quota/.test(failMsg.text));
   ok("#5684: the same event also reaches the ORCHESTRATOR direct (direct = wake)",
      sends.some((m) => m.to === "drillhost:tt-fail-codex" && /FAILED|DOWN/.test(m.text || "")));
+}
+
+// ---- #15351: with no contract sender and no registered orch, failure still reaches "all" ----
+// Never fabricates `${hostId()}:${project}` when /peers has no kind:"orch" row.
+{
+  const { sends } = await drill("codex",
+    '#!/bin/sh\necho "ERROR: unexpected status 502 Bad Gateway" >&2\nexit 1\n',
+    { peers: [],
+      env: { RELAY_HOST_ID: "drillhost" },
+      until: (messages) => messages.some((m) => m.to === "all" && /turn FAILED/.test(m.text || ""))
+        && polls.length >= 1 });
+  ok("#15351: with no contract sender and no /peers orch, the failure notice still reaches 'all'",
+     sends.some((m) => m.to === "all" && /turn FAILED/.test(m.text || "")));
+  ok("#15351: ...and no direct alert is invented for the seat's own host",
+     !sends.some((m) => m.to === "drillhost:tt-fail-codex" || m.kind === "alert"),
+     JSON.stringify(sends.filter((m) => m.to === "drillhost:tt-fail-codex" || m.kind === "alert")));
 }
 
 // ---- #5684 drill B: a provider BACKEND-less silent long turn earns ONE stall report ---------
