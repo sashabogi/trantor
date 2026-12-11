@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.187 (2026-12-11)
+
+- Seats on another machine no longer refuse a contract with "cannot resolve base" when that machine just hasn't fetched the new main yet. The runner fetches from origin first and only refuses if the commit still isn't there.
+- When the GLM plan runs out, a GLM seat now holds its contract with one notice naming the reset time and picks it up again on its own, instead of stalling every 10 minutes.
+- Seats on the server send their failure and stall notices to the orchestrator that gave them the work, or the project's registered orchestrator. Before, they went to a made-up name on the server and never arrived.
+- Kimi counts as signed in only when its current token file actually holds a token. `trantor doctor`, `trantor provider status` and `trantor up kimi` now agree when it's signed out.
+- Background services like the resource guardian restart themselves after a CLI update, so they stop running the old version.
+
 ## Trantor 2.1.88 (2026-12-11)
 
 - An agent's Landed list no longer goes empty after a view that failed to load. Only "Mark seen", or a list you actually saw, records where you last looked, and the first time you open an agent it starts from the project's list.
