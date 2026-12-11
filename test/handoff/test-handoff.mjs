@@ -766,6 +766,8 @@ rmSync(projDir, { recursive: true, force: true });
 
   // (3) mandate pinning by rec.mode.
   ok("mandate: attended (default) pins recap-then-WAIT", capCtx.includes('mode="attended"') && capCtx.includes("then wait"));
+  ok("#15858: attended takeover text asks for memory notes & current-state, not PRD/TDD",
+    capCtx.includes("memory notes, current-state file") && !capCtx.includes("its PRD and its TDD"));
   const pfA = spawnSync(process.execPath, ["hooks/prompt-focus.mjs"], {
     input: JSON.stringify({ session_id: "CAP-SID", prompt: "a queued message before the recap", cwd: projDir3 }),
     encoding: "utf8", env: { ...succEnv, TRANTOR_NO_FOCUS: "" }, timeout: 15000 });
@@ -780,6 +782,8 @@ rmSync(projDir, { recursive: true, force: true });
   const uctx = ctxOf(ssrun("UNATT-SID"));
   ok("mandate: unattended pins recap-then-RESUME (open threads are the work order)",
     uctx.includes('mode="unattended"') && uctx.includes("RESUME") && uctx.includes("work order") && !uctx.includes("then wait"));
+  ok("#15858: unattended takeover text asks for memory notes & current-state, not PRD/TDD",
+    uctx.includes("memory notes, current-state file") && !uctx.includes("its PRD and its TDD"));
   ok("mandate: the recap stamp carries mode=unattended",
     JSON.parse(readFileSync(join(bus, "handoffs", "recap-pending-UNATT-SID.json"), "utf8")).mode === "unattended");
   const pfU = spawnSync(process.execPath, ["hooks/prompt-focus.mjs"], {
