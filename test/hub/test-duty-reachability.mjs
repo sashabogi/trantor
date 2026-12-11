@@ -100,6 +100,18 @@ try {
   const status = await request(owner, "GET", "/overseer/status");
   ok("hub status exposes the same duty failure for doctor", status.json.dutyFailures?.some(item => item.project === "projTarget" && item.focusCard === focusId), JSON.stringify(status.json.dutyFailures));
 
+  // #15475: the failure is an EPISODE — the hub records the ids it is about and when it began, and
+  // it is gone once the recipient has read through those ids.
+  const stranded = await request(owner, "POST", "/send", { from: "owner", to: "laptop:projTarget", project: "projTarget", text: "still undelivered probe" });
+  const episode = await request(duty, "POST", "/duty/failure", {
+    recipient: "laptop:projTarget", kind: "skipped-nudge",
+    detail: `duty turn ended without a SendMessage socket nudge for new undelivered ids #${stranded.json.id}`,
+  });
+  const recorded = episode.json.failure || {};
+  ok("a skipped-nudge report records the ids it is about", JSON.stringify(recorded.ids) === JSON.stringify([stranded.json.id]), JSON.stringify(recorded));
+  const dated = ((await request(owner, "GET", "/overseer/status")).json.dutyFailures || []).find(item => item.project === "projTarget") || {};
+  ok("…and the episode keeps the start of the earlier reports, not the time of this one, and carries its age", recorded.since < recorded.ts && dated.since === recorded.since && Number.isInteger(dated.ageMs) && dated.ageMs >= 0, JSON.stringify(dated));
+
   const prompt = readFileSync(join(ROOT, "bin", "duty.mjs"), "utf8");
   ok("prompt makes one nudge mandatory for every new undelivered id", /every NEW undelivered id[^.]+one cross-session socket nudge is MANDATORY/.test(prompt));
   ok("prompt says the socket nudge never waits on relay_send", /never waits on relay_send/.test(prompt));
@@ -111,7 +123,10 @@ try {
     res.writeHead(200, { "content-type": "application/json" });
     if (path === "/health") return res.end(JSON.stringify({ ok: true, peers: 1 }));
     if (path === "/overseer/status") return res.end(JSON.stringify({ dutySession: "claude:trantor-duty", dutyFailures: status.json.dutyFailures }));
-    if (path === "/peers") return res.end(JSON.stringify({ sessions: [{ session: "claude:trantor-duty", lastSeen: Date.now() }] }));
+    if (path === "/peers") return res.end(JSON.stringify({ peers: [
+      { session: "claude:trantor-duty", project: "trantor-duty", lastSeen: Date.now(), online: true },
+      { session: "laptop:projTarget", project: "projTarget", lastSeen: Date.now(), online: true },
+    ] }));
     if (path === "/projects") return res.end(JSON.stringify({ projects: [] }));
     res.end(JSON.stringify({ ok: true }));
   });
@@ -128,7 +143,12 @@ try {
     child.on("close", () => { try { resolve(JSON.parse(stdout)); } catch { resolve({ issues: [], raw: stdout }); } });
   });
   ok("trantor doctor names the affected target project", report.issues.some(issue => /duty seat cannot reach project projTarget/.test(issue.message)), JSON.stringify(report.issues));
+  ok("…with how long the episode has stood", report.issues.some(issue => /duty seat cannot reach project projTarget:.* — failing for \dm$/.test(issue.message)), JSON.stringify(report.issues));
   await new Promise(resolve => doctorHub.close(resolve));
+
+  const readThrough = await request(target, "POST", "/delivered", { session: "laptop:projTarget", upTo: stranded.json.id });
+  const settled = await request(owner, "GET", "/overseer/status");
+  ok("once the recipient has read through the ids, the episode is gone", readThrough.status === 200 && !settled.json.dutyFailures?.some(item => item.project === "projTarget"), JSON.stringify(settled.json.dutyFailures));
 } finally {
   hub.proc.kill("SIGKILL");
   rmSync(work, { recursive: true, force: true });
