@@ -267,15 +267,40 @@ pub(crate) struct LandedLog {
 /// The mainline commits one Landed group shows: enough to read what landed, never a history read.
 pub(crate) const LANDED_LIMIT: usize = 30;
 
+/// #15773: the trailer a seat stamps on every commit it makes (`Trantor-Seat: <persona>:<project>`),
+/// so a seat's Landed group can tell its own work from the rest of main.
+pub(crate) const SEAT_TRAILER: &str = "Trantor-Seat";
+
+/// One landed record: the header, every parent, the commit's own seat trailers and its file rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LandedRecord {
+    pub(crate) entry: GitLogEntry,
+    pub(crate) parents: Vec<String>,
+    pub(crate) seats: Vec<String>,
+    pub(crate) files: String,
+}
+
+impl LandedRecord {
+    pub(crate) fn merge(&self) -> bool {
+        self.parents.len() > 1
+    }
+}
+
+/// `%(trailers:key=Trantor-Seat,valueonly,separator=,)`'s output as seat names.
+pub(crate) fn parse_seat_trailers(raw: &str) -> Vec<String> {
+    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
 /// One `\x1e`-separated `git log --name-status` record: the header fields plus this commit's own
-/// file rows, kept as text so join_show_files can pair them with the numstat side. No I/O.
-pub(crate) fn parse_landed_records(raw: &str) -> Vec<(GitLogEntry, bool, String)> {
+/// file rows, kept as text so join_show_files can pair them with the numstat side. A sixth header
+/// field carries the commit's seat trailers. No I/O.
+pub(crate) fn parse_landed_records(raw: &str) -> Vec<LandedRecord> {
     let mut out = Vec::new();
     for record in raw.split('\x1e') {
         let mut lines = record.lines();
         let Some(header) = lines.next() else { continue };
         let fields: Vec<&str> = header.split('\x1f').collect();
-        if fields.len() != 5 {
+        if fields.len() != 5 && fields.len() != 6 {
             continue;
         }
         // A blank line ends each record's file block; rows without the STATUS\tpath shape are skipped.
@@ -286,18 +311,33 @@ pub(crate) fn parse_landed_records(raw: &str) -> Vec<(GitLogEntry, bool, String)
             .map(|(status, path)| format!("{status}\t{path}"))
             .collect::<Vec<String>>()
             .join("\n");
-        out.push((
-            GitLogEntry {
+        out.push(LandedRecord {
+            entry: GitLogEntry {
                 sha: fields[0].to_string(),
                 author: fields[1].to_string(),
                 when: fields[2].to_string(),
                 subject: fields[3].to_string(),
             },
-            fields[4].split_whitespace().count() > 1,
+            parents: fields[4].split_whitespace().map(str::to_string).collect(),
+            seats: fields.get(5).map(|t| parse_seat_trailers(t)).unwrap_or_default(),
             files,
-        ));
+        });
     }
     out
+}
+
+/// #15773: in a seat's scope, Landed keeps only that seat's commits: one carrying its trailer, or a
+/// merge whose merged parent does (`merged` maps a full parent sha to that parent's trailers).
+/// Untagged commits are nobody's; they never stand in for a seat's work.
+pub(crate) fn seat_records(records: Vec<LandedRecord>, seat: &str, merged: &[(String, Vec<String>)]) -> Vec<LandedRecord> {
+    let carries = |seats: &[String]| seats.iter().any(|s| s == seat);
+    records
+        .into_iter()
+        .filter(|r| {
+            carries(&r.seats)
+                || r.parents.iter().skip(1).any(|p| merged.iter().any(|(sha, seats)| sha == p && carries(seats)))
+        })
+        .collect()
 }
 
 /// The `--numstat` twin: each record's sha with this commit's own numstat rows, joined as text.
@@ -318,7 +358,8 @@ pub(crate) fn parse_landed_numstat(raw: &str) -> Vec<(String, String)> {
 /// The commits that reached this checkout since `since`, mainline only (`--first-parent`), each
 /// merge's files being what the merge landed (first-parent diff). A `since` that no longer
 /// resolves is a stale marker, not an error: empty list, stale flag, the caller re-marks.
-pub(crate) async fn landed_since(dir: &Path, since: &str) -> LandedLog {
+/// `seat` (`<persona>:<project>`) narrows the list to that seat's own commits (#15773).
+pub(crate) async fn landed_since(dir: &Path, since: &str, seat: Option<&str>) -> LandedLog {
     if !valid_commit_id(since) {
         return LandedLog { stale: true, ..LandedLog::default() };
     }
@@ -345,7 +386,8 @@ pub(crate) async fn landed_since(dir: &Path, since: &str) -> LandedLog {
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run_git_text_io(dir, &refs).await
     };
-    let Ok(name_status) = run_log("--name-status", "\u{1e}%h\u{1f}%an\u{1f}%ar\u{1f}%s\u{1f}%P").await else {
+    let trailers = format!("%(trailers:key={SEAT_TRAILER},valueonly,separator=%x2C)");
+    let Ok(name_status) = run_log("--name-status", &format!("\u{1e}%h\u{1f}%an\u{1f}%ar\u{1f}%s\u{1f}%P\u{1f}{trailers}")).await else {
         return LandedLog::default();
     };
     if name_status.trim().is_empty() {
@@ -353,10 +395,17 @@ pub(crate) async fn landed_since(dir: &Path, since: &str) -> LandedLog {
     }
     let numstat = run_log("--numstat", "\u{1e}%h").await.unwrap_or_default();
     let counts = parse_landed_numstat(&numstat);
-    let records = parse_landed_records(&name_status);
+    let mut records = parse_landed_records(&name_status);
+    if let Some(seat) = seat {
+        let merged_parents: Vec<String> = records.iter().flat_map(|r| r.parents.iter().skip(1).cloned()).collect();
+        let merged = merged_trailers(dir, &merged_parents, &trailers).await;
+        records = seat_records(records, seat, &merged);
+    }
     let commits = records
         .into_iter()
-        .map(|(entry, merge, files)| {
+        .map(|r| {
+            let merge = r.merge();
+            let LandedRecord { entry, files, .. } = r;
             let joined = join_show_files(&files, counts.iter().find(|(sha, _)| *sha == entry.sha).map(|(_, n)| n.as_str()).unwrap_or(""));
             LandedCommit {
                 files: joined
@@ -378,6 +427,23 @@ pub(crate) async fn landed_since(dir: &Path, since: &str) -> LandedLog {
             .and_then(|n| n.trim().parse::<usize>().ok())
             .is_some_and(|n| n > LANDED_LIMIT);
     LandedLog { commits, truncated, stale: false }
+}
+
+/// Each merged parent's seat trailers, read in one `git show`; a failed read attributes nothing.
+async fn merged_trailers(dir: &Path, parents: &[String], trailers: &str) -> Vec<(String, Vec<String>)> {
+    if parents.is_empty() {
+        return Vec::new();
+    }
+    let format = format!("--format=\u{1e}%H\u{1f}{trailers}");
+    let mut args = vec!["show", "-s", "--no-patch", format.as_str()];
+    args.extend(parents.iter().map(String::as_str));
+    let raw = run_git_text_io(dir, &args).await.unwrap_or_default();
+    raw.split('\x1e')
+        .filter_map(|record| {
+            let (sha, seats) = record.trim().split_once('\x1f')?;
+            Some((sha.to_string(), parse_seat_trailers(seats)))
+        })
+        .collect()
 }
 
 /// The seat's worktree, validated. The same guards seat_diff applies — project and agent name a
@@ -636,6 +702,12 @@ fn is_repo(worktree: &Path) -> bool {
 /// `since` names the reference the #14697 Landed group reads from: the sha the operator last
 /// looked at, so commits that landed since show with their first-parent files.
 pub(crate) async fn git_panel_at(worktree: &Path, limit: u32, since: Option<&str>) -> Result<GitPanel, String> {
+    git_panel_scoped(worktree, limit, since, None).await
+}
+
+/// `seat` names the seat whose worktree this is (`<persona>:<project>`): its Landed group lists only
+/// the commits that seat made, because a seat branch aligned to main carries main's whole log (#15773).
+pub(crate) async fn git_panel_scoped(worktree: &Path, limit: u32, since: Option<&str>, seat: Option<&str>) -> Result<GitPanel, String> {
     let branch = run_git_text_io(worktree, &["branch", "--show-current"])
         .await?
         .trim()
@@ -680,7 +752,7 @@ pub(crate) async fn git_panel_at(worktree: &Path, limit: u32, since: Option<&str
         .await?,
     );
     let landed = match since.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(since) => landed_since(worktree, since).await,
+        Some(since) => landed_since(worktree, since, seat).await,
         None => LandedLog::default(),
     };
 
@@ -708,7 +780,12 @@ pub(crate) async fn git_panel(
 ) -> Result<String, String> {
     let scope = parse_scope(agent.as_deref(), scope.as_deref())?;
     let dir = scope_dir(&project, &scope)?;
-    serde_json::to_string(&git_panel_at(&dir, log_limit(limit), since.as_deref()).await?).map_err(|e| e.to_string())
+    let seat = match &scope {
+        GitScope::Seat(agent) => Some(format!("{agent}:{project}")),
+        _ => None,
+    };
+    serde_json::to_string(&git_panel_scoped(&dir, log_limit(limit), since.as_deref(), seat.as_deref()).await?)
+        .map_err(|e| e.to_string())
 }
 
 /// Prove `rel` stays inside `root`, symlinks and all: the shared path guard every git/fs handler
@@ -859,11 +936,12 @@ mod git_panel_tests {
         let raw = "\u{1e}1a71e51\x1fAda\x1f0 seconds ago\x1fMerge seat\x1fp1 p2\nM\tsrc/a.ts\nA\tsrc/b.ts\n\n\u{1e}6795913\x1fBob\x1f12 seconds ago\x1ffirst\x1fp0\nA\tsrc/a.ts\n";
         let records = parse_landed_records(raw);
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0].0.subject, "Merge seat");
-        assert!(records[0].1, "two parents make a merge");
-        assert_eq!(records[0].2, "M\tsrc/a.ts\nA\tsrc/b.ts");
-        assert!(!records[1].1);
-        assert_eq!(records[1].0.sha, "6795913");
+        assert_eq!(records[0].entry.subject, "Merge seat");
+        assert!(records[0].merge(), "two parents make a merge");
+        assert_eq!(records[0].files, "M\tsrc/a.ts\nA\tsrc/b.ts");
+        assert!(!records[1].merge());
+        assert_eq!(records[1].entry.sha, "6795913");
+        assert!(records[1].seats.is_empty(), "a five-field header carries no trailers");
     }
 
     #[test]
@@ -871,9 +949,34 @@ mod git_panel_tests {
         // A root commit has NO parents: the header's fifth field is empty but the split still sees 5.
         let root = parse_landed_records("\u{1e}8a30f8c\x1fBob\x1fnow\x1fbase\x1f\nA\ta.ts\n");
         assert_eq!(root.len(), 1);
-        assert!(!root[0].1);
+        assert!(!root[0].merge());
         // A header with too few fields, a row without a tab, and a stray blank are all skipped.
         assert!(parse_landed_records("\u{1e}short\x1fonly\x1fthree\nnot-a-row\n").is_empty());
+    }
+
+    #[test]
+    fn seat_records_keep_the_seats_own_commits_and_merges_of_them_only() {
+        // #15773: a seat branch aligned to main carries everyone's commits; only the trailer says whose.
+        let raw = "\u{1e}m1\x1fAda\x1fnow\x1fMerge codex\x1fa b\x1f\nA\tx.ts\n\n\
+                   \u{1e}m2\x1fAda\x1fnow\x1fMerge claude\x1fa c\x1f\nA\ty.ts\n\n\
+                   \u{1e}d1\x1fAda\x1fnow\x1fdirect\x1fa\x1fclaude-5:trantor\nM\tz.ts\n\n\
+                   \u{1e}u1\x1fAda\x1fnow\x1funtagged\x1fa\x1f\nM\tw.ts\n";
+        let records = parse_landed_records(raw);
+        assert_eq!(records[2].seats, vec!["claude-5:trantor".to_string()]);
+        let merged = vec![
+            ("b".to_string(), vec!["codex-16:trantor".to_string()]),
+            ("c".to_string(), vec!["claude-5:trantor".to_string()]),
+        ];
+        let mine: Vec<String> =
+            seat_records(records.clone(), "claude-5:trantor", &merged).into_iter().map(|r| r.entry.sha).collect();
+        assert_eq!(mine, vec!["m2", "d1"]);
+        let codex: Vec<String> =
+            seat_records(records.clone(), "codex-16:trantor", &merged).into_iter().map(|r| r.entry.sha).collect();
+        assert_eq!(codex, vec!["m1"]);
+        // the same persona on another project is a different seat; a seat with no commits gets none
+        assert!(seat_records(records.clone(), "claude-5:ibkr", &merged).is_empty());
+        assert!(seat_records(records, "glm-7:trantor", &merged).is_empty());
+        assert_eq!(parse_seat_trailers(" a:p , b:p,"), vec!["a:p".to_string(), "b:p".to_string()]);
     }
 
     #[test]

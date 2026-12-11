@@ -11,6 +11,8 @@ import { IconButton } from "../IconButton";
 import { ListRow } from "../ListRow";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { useNewCommits } from "./CommitsSection";
+import { EmptyState } from "../EmptyState";
+import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
 
 /** #14721: rows the group adds before the operator reads it. */
 const SHOWN = 5;
@@ -81,5 +83,20 @@ export function LandedSection({ commits, truncated, log, onOpenCommit, onSeen }:
       )}
       {truncated && <div data-landed-more className="px-3 pb-1 text-v2-small text-[var(--v2-muted)]">and older commits since you last looked</div>}
     </CollapsibleSection>
+  );
+}
+
+/** #15773: a seat's Landed lists only its Trantor-Seat commits; a seat with no files, no unlanded
+ * commits and nothing of its own landed says so rather than borrowing main's history. */
+export function seatIsIdle(seatScope: boolean, snap: Pick<ScopeSnapshot, "status" | "ahead" | "landed">): boolean {
+  return seatScope && snap.status.length === 0 && !snap.ahead && (snap.landed?.length ?? 0) === 0;
+}
+
+export function SeatIdle({ name }: { name: string }) {
+  return (
+    <div data-seat-idle>
+      <EmptyState inline icon={<History size={20} />} title={`${name} has nothing in progress`}
+        description="No changed files, no unlanded commits, and none of its commits landed since you last looked." />
+    </div>
   );
 }

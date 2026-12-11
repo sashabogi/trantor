@@ -23,7 +23,7 @@ import { BranchesSection } from "./BranchesSection";
 import { ChangesSection } from "./ChangesSection";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
-import { LandedSection } from "./LandedSection";
+import { LandedSection, SeatIdle, seatIsIdle } from "./LandedSection";
 import { PrSection } from "./PrSection";
 import { StashesSection } from "./StashesSection";
 import { GitBar } from "./GitBar";
@@ -286,6 +286,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
         <LandedSection commits={snap.landed ?? []} truncated={snap.landedMore ?? false} log={snap.log}
           onOpenCommit={p.onOpenCommit} onSeen={markSeen} />
       )}
+      {snap && seatIsIdle(p.scope !== null && !isWorktreeScope(p.scope), snap) && <SeatIdle name={p.scopeName} />}
       <NeedsYou snap={snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
       {layout.manualGit && p.scope === null && snap && <GitBar project={p.project} scope={null} snap={snap} onMutated={p.onMutated} />}
       {snap

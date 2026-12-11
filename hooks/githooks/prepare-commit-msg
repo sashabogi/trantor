@@ -1,0 +1,14 @@
+#!/bin/sh
+# Trantor seat trailer (#15773): a commit made in a seat worktree carries Trantor-Seat: <persona>:<project>.
+# The runner writes the seat's name into the worktree's private git dir; any checkout without
+# that marker (the operator's own) commits untouched. A hook this one replaced runs after it.
+msg="$1"
+marker="$(git rev-parse --git-dir 2>/dev/null)/trantor-seat"
+if [ -n "$msg" ] && [ -f "$marker" ]; then
+  seat=$(head -n 1 "$marker" | tr -cd 'A-Za-z0-9_.:-')
+  if [ -n "$seat" ] && ! grep -qxF "Trantor-Seat: $seat" "$msg"; then
+    git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Trantor-Seat: $seat" "$msg" || exit $?
+  fi
+fi
+if [ -x "$0.trantor-original" ]; then exec "$0.trantor-original" "$@"; fi
+exit 0
