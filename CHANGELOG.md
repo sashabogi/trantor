@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.186 (2026-12-11)
+
+- Seats stamp every commit they make with a `Trantor-Seat` line, so the app can show each agent's own work in Changes. Your own commits in the main checkout are left alone.
+- Every wake tells a seat its real turn box, ceiling and token budget, so it can plan its work instead of being cut off by a limit it never saw.
+- `trantor sync` aligns a seat to the project's default branch instead of an old branch it was created from, and no longer refuses when the seat's work is already merged.
+- `trantor doctor` reports duty episodes as standing state with their age instead of fresh alarms, names projects with no live session once as dormant, and shows a gone seat's leftover mail as one quiet line instead of a red stall.
+
 ## Trantor 2.1.84 (2026-12-10)
 
 - Clicking an agent in the Changes sidebar shows that agent's own work again. Its Landed group lists only commits that agent made, and an agent with nothing in progress says so instead of showing the whole project's recent commits. Commits made before this release aren't credited to any agent.
