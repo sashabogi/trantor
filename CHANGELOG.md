@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.188 (2026-12-11)
+
+- A seat can have its own environment file at `~/.agent-bus/seat-env/<seat>.env`. Use it to try a different CLI build or setting on one seat while the others stay as they are.
+
 ## CLI 0.18.187 (2026-12-11)
 
 - Seats on another machine no longer refuse a contract with "cannot resolve base" when that machine just hasn't fetched the new main yet. The runner fetches from origin first and only refuses if the commit still isn't there.
