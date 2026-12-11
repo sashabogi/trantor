@@ -1570,7 +1570,7 @@ exit $turn_exit`;
   // would break the byte-identical prefix, and §4.4 says a cut turn never partially applied a patch.
   if (cut && !inFollowUp && !opts.state) {
     inFollowUp = true;
-    try { return await runTurn(TIME_BOX_PROMPT, false, "time-box follow-up"); }
+    try { return await runTurn(composedTurn({ base: TIME_BOX_PROMPT }), false, "time-box follow-up"); }
     finally { inFollowUp = false; }
   }
   // #11855: a clean card turn only; a cut turn belongs to the box follow-up chain, and the handoff
@@ -1589,7 +1589,7 @@ exit $turn_exit`;
       capHandoffs[sessionCard] = doneHandoffs + 1;
       capArmed = { card: sessionCard, tokens: step };
       inFollowUp = true;
-      try { await runTurn(capHandoffPrompt(sessionCard), false, "context-cap handoff"); }
+      try { await runTurn(composedTurn({ base: capHandoffPrompt(sessionCard) }), false, "context-cap handoff"); }
       finally { inFollowUp = false; }
     }
   }
@@ -1614,7 +1614,7 @@ async function stateTurn({ card, observation, trigger, assigners = [] }) {
       callCli: async (prompt) => {
         // isFirst=true every step ON PURPOSE: a state step carries no `-c`, so there is no session
         // to resume and a stale sid must never be handed to one.
-        const exit = await runTurn(prompt, true, trigger, { state: true, assigners });
+        const exit = await runTurn(composedTurn({ base: prompt }), true, trigger, { state: true, assigners });
         return { exit, stdout: lastEnvelope, cut: lastTurnCut };
       },
       executeAction: async (action) => {
@@ -1677,10 +1677,22 @@ function composedTurn({ base = "", wakeText = "", ctxText = "", againText = "", 
   // prefix from token 0, and the old order opened with the per-turn wake, so no cache could ever
   // hit and ~4,800 identical preamble tokens re-bought at full rate per turn on every seat. The
   // `order` field is the unrelated trim ranking under the total cap (#5683).
+  const duration = ms => ms % 60000 === 0 ? `${ms / 60000}m` : `${ms / 1000}s`;
+  const time = TURN_MAX_MS > 0
+    ? `turn box: ${duration(TURN_MAX_MS)}; ceiling: ${duration(TURN_CEILING_MS)}.`
+      + (TURN_EXTENSIONS_MAX > 0
+        ? ` While active, the runner can automatically extend +${duration(TURN_EXTEND_MS)} at a deadline, up to ${TURN_EXTENSIONS_MAX} extension(s) (${duration(TURN_MAX_MS + TURN_EXTENSIONS_MAX * TURN_EXTEND_MS)} total).`
+        : ` No automatic extensions; the turn ends at ${duration(TURN_MAX_MS)}.`)
+    : "turn box: disabled; ceiling: disabled.";
+  const tokens = CARD_TOKEN_BUDGET > 0
+    ? `per-card token budget: ${CARD_TOKEN_BUDGET.toLocaleString("en-US")} tokens since the last commit; ${cardTokens.toLocaleString("en-US")} counted, ${Math.max(0, CARD_TOKEN_BUDGET - cardTokens).toLocaleString("en-US")} remaining at turn start. A commit resets this counter; the runner checks it after each turn and holds further turns on an over-budget card.`
+    : "per-card token budget: disabled.";
+  const budget = `RUNNER BUDGET — ${time} A silent turn can still stop after ${duration(CLOCKS.watchdogMs)}. ${tokens} Use the available budget to complete and verify the card; finish as soon as the work is verified. Do not spend time just to fill the box.\n\n`;
   const built = composePrompt([
     { name: "rules", text: rulesText, trim: "drop", order: 3 },
     { name: "lessons", text: lessons?.text || "", trim: "drop", order: 2 },
     { name: "ctx", text: ctxText, trim: "drop", order: 1 },
+    { name: "budget", text: budget },
     { name: "tail", text: tailText },
     { name: "again", text: againText },
     { name: "base", text: base },
