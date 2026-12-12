@@ -64,14 +64,15 @@ function routeDelivery({ req, res, q, P, auth, ctx }) {
       const { since, rewound } = window;
       const msgs = state.messages.filter(m => m.id > since && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
       const cursor = msgs.length ? msgs[msgs.length - 1].id : since;
+      const prevDelivered = Number(state.peers[q.session]?.deliveredUpTo || 0);
       // peek=1 -> LOOK without claiming delivery. The Stop hook has to ask "is anything waiting?" before
       // it knows whether it will surface it (it may be on its second pass, where it must let the stop
       // through). Advancing the ledger on a peek would tell the deferred waker the message had been
       // delivered when nobody ever saw it — a silent hole exactly where this feature is supposed to help.
-      if (q.peek !== "1") markDelivered(q.session, cursor);
+      if (q.peek !== "1" && !auth?.superseded) markDelivered(q.session, cursor);
       // superseded (instance-keys contract): a baton twin that lost the claim learns it HERE, via
       // its own read — its hooks turn this into a stand-down note for the model. Never a block.
-      return json(res, 200, inboxResponse(auth, msgs, cursor, rewound));
+      return json(res, 200, inboxResponse(auth, msgs, cursor, rewound, prevDelivered));
     }
     if (req.method === "GET" && P === "/poll") {
       if (!canUseInboxSession(auth, q.session)) return json(res, 403, { error: "forbidden" });

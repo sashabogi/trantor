@@ -56,3 +56,46 @@ export function formatInboxPage(messages, { limit = INBOX_PAGE_SIZE, capChars = 
   }
   return { text, shown: window.length, hidden, before, messages: window };
 }
+
+export const INBOX_HOOK_LIMIT = 20;
+export const INBOX_HOOK_CHARS = 12000;
+
+export function formatHookMessages(messages, {
+  session = "",
+  limit = INBOX_HOOK_LIMIT,
+  capChars = INBOX_HOOK_CHARS,
+  sanitize = (s) => String(s == null ? "" : s).replace(/[\x00-\x1f\x7f-\x9f]/g, " "),
+} = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return { lines: [], shown: 0, hidden: 0, before: 0 };
+  const cap = Math.max(1, Number(limit) || INBOX_HOOK_LIMIT);
+  const maxChars = Math.max(200, Number(capChars) || INBOX_HOOK_CHARS);
+
+  const fmtLine = (m) => {
+    const direct = m.to === session;
+    const tag = direct ? "📨 DIRECT" : "📣 broadcast";
+    const when = (() => { try { return new Date(m.ts).toLocaleTimeString(); } catch { return ""; } })();
+    return `- ${tag} from ${sanitize(m.from)}${when ? ` (${when})` : ""}: ${sanitize(m.text)}`;
+  };
+
+  const picked = [];
+  let chars = 0;
+  for (let i = list.length - 1; i >= 0 && picked.length < cap; i--) {
+    const line = fmtLine(list[i]);
+    if (picked.length && chars + line.length + 1 > maxChars) break;
+    picked.push({ m: list[i], line });
+    chars += line.length + 1;
+  }
+  picked.reverse();
+
+  const shown = picked.length;
+  const hidden = list.length - shown;
+  const before = hidden > 0 ? (Number(picked[0]?.m?.id) || 0) : 0;
+  const lines = picked.map(p => p.line);
+  if (hidden > 0) {
+    lines.unshift(before
+      ? `… ${hidden} older not shown — relay_inbox({before:${before}}) for more`
+      : `… ${hidden} older not shown`);
+  }
+  return { lines, shown, hidden, before };
+}

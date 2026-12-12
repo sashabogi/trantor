@@ -2,7 +2,7 @@
 // Invariant (#7282): the cursor seeds at SESSION START, never at the first successful poll, so a slow
 // first poll cannot turn messages that arrived on this session's watch into silently-delivered backlog.
 // The start stamp is written before any network I/O, so it cannot fail.
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -38,10 +38,47 @@ export function anchorCursor(messages, startTs) {
   return anchor;
 }
 
-export function readCursor(paths) {
-  try { return Number(readFileSync(paths.cursorFile, "utf8")) || 0; } catch { return 0; }
+export function parseCursor(raw) {
+  const text = String(raw ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-export function writeCursor(paths, cursor) {
-  try { mkdirSync(paths.dir, { recursive: true }); writeFileSync(paths.cursorFile, String(cursor)); } catch {}
+export function readCursorStrict(paths) {
+  try {
+    if (!existsSync(paths.cursorFile)) return { exists: false, valid: false, value: 0 };
+    const value = parseCursor(readFileSync(paths.cursorFile, "utf8"));
+    return value === null
+      ? { exists: true, valid: false, value: 0 }
+      : { exists: true, valid: true, value };
+  } catch {
+    return { exists: existsSync(paths.cursorFile), valid: false, value: 0 };
+  }
+}
+
+export function readCursor(paths) {
+  const current = readCursorStrict(paths);
+  return current.valid ? current.value : 0;
+}
+
+export function writeCursor(paths, cursor, { force = false } = {}) {
+  const next = Number(cursor);
+  if (!Number.isSafeInteger(next) || next < 0) return false;
+  try {
+    mkdirSync(paths.dir, { recursive: true });
+    if (!force) {
+      const current = readCursorStrict(paths);
+      if (current.valid && next < current.value) return false;
+    }
+    const tmp = `${paths.cursorFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      writeFileSync(tmp, String(next));
+      renameSync(tmp, paths.cursorFile);
+      return true;
+    } catch {
+      try { unlinkSync(tmp); } catch {}
+      return false;
+    }
+  } catch { return false; }
 }

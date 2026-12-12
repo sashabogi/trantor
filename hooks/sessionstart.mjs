@@ -15,7 +15,7 @@ import { stateTurnLabel, handoffFactsBlock } from "./lib/handoff-facts.mjs";
 import { loadPendingHandoff } from "./lib/handoff-claims.mjs";
 import { maybeCheckBalances } from "./lib/balance-check.mjs";
 import { getJSON, signedGet, signedPost, loadIdentity } from "./lib/api.mjs";
-import { ledgerPaths, ensureStart, anchorCursor, writeCursor } from "./lib/inbox-ledger.mjs";
+import { ledgerPaths, ensureStart, anchorCursor, readCursor, writeCursor } from "./lib/inbox-ledger.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { HUB_DOWN_LINE, loopbackUrl, shouldWarnUnpinned, wantsBuildDoctrine } from "./lib/start-gates.mjs";
 import { memoryStartLine } from "./lib/memory-start.mjs";
@@ -466,10 +466,13 @@ try {
       if (hubAnswered && !existsSync(paths.cursorFile)) {
         const seed = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=0&peek=1`, { timeoutMs: 3000, session, instance: String(stdinObj.session_id), project });
         if (seed.ok) {
-          const cursor = anchorCursor(seed.json?.messages, startTs);
+          const sessionSaved = readCursor(ledgerPaths(session, ""));
+          const cursor = Math.max(anchorCursor(seed.json?.messages, startTs), Number(seed.json?.deliveredUpTo) || 0, sessionSaved);
           writeCursor(paths, cursor);
-          // claim the pre-start backlog on the hub too, so it never escalates as undelivered
-          await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=${Math.max(0, cursor - 1)}`, { timeoutMs: 1500, session, instance: String(stdinObj.session_id), project }).catch(() => {});
+          if (cursor > 0) {
+            // claim the pre-start backlog on the hub too, so it never escalates as undelivered
+            await signedPost("/delivered", { session, upTo: cursor }, { timeoutMs: 1500, session, instance: String(stdinObj.session_id), project }).catch(() => {});
+          }
         }
       }
     } catch {}

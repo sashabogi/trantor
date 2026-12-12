@@ -3,7 +3,7 @@
 // Pure tests against hooks/lib/inbox-page.mjs: 600 synthetic messages stay bounded, newest come
 // first, repeated runner notices collapse to one line ×N, contracts and questions never collapse,
 // and the before-cursor pages further back exactly the way mcp.mjs relay_inbox({before}) does.
-import { formatInboxPage, collapseMessages, INBOX_PAGE_SIZE, INBOX_PAGE_CHARS } from "../../hooks/lib/inbox-page.mjs";
+import { formatInboxPage, collapseMessages, INBOX_PAGE_SIZE, INBOX_PAGE_CHARS, formatHookMessages, INBOX_HOOK_LIMIT, INBOX_HOOK_CHARS } from "../../hooks/lib/inbox-page.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}`); cond ? pass++ : fail++; };
@@ -77,6 +77,27 @@ const mk = (id, over = {}) => ({ id, ts: 1700000000000 + id * 1000, from: "runne
 
   const tinyCap = formatInboxPage(Array.from({ length: 10 }, (_, i) => mk(i + 1, { text: `message number ${i + 1} with some body text` })), { capChars: 120 });
   ok("capChars is honoured (page well under the cap)", tinyCap.text.length < 240 && tinyCap.hidden > 0);
+}
+
+// --- PostToolUse hook capping (#14982) ---
+{
+  const small = [mk(1, { text: "one" }), mk(2, { text: "two" })];
+  const rSmall = formatHookMessages(small, { session: "seat:proj" });
+  ok("hook format keeps small batches intact with no hidden line",
+    rSmall.shown === 2 && rSmall.hidden === 0 && rSmall.lines.length === 2 && !rSmall.lines.some(l => l.includes("older not shown")));
+
+  const burst = Array.from({ length: 50 }, (_, i) => mk(101 + i, { text: `item ${i + 1}` }));
+  const rBurst = formatHookMessages(burst, { session: "seat:proj" });
+  ok("hook format caps to INBOX_HOOK_LIMIT newest messages with older-not-shown header",
+    rBurst.shown === INBOX_HOOK_LIMIT && rBurst.hidden === 50 - INBOX_HOOK_LIMIT
+    && rBurst.before === 101 + (50 - INBOX_HOOK_LIMIT)
+    && rBurst.lines[0].includes(`${50 - INBOX_HOOK_LIMIT} older not shown`)
+    && rBurst.lines[0].includes(`relay_inbox({before:${rBurst.before}})`)
+    && rBurst.lines[rBurst.lines.length - 1].includes("item 50"));
+
+  const singleHuge = [mk(999, { text: "z".repeat(INBOX_HOOK_CHARS * 2) })];
+  const rHuge = formatHookMessages(singleHuge, { session: "seat:proj" });
+  ok("hook format still emits a single oversized message", rHuge.shown === 1 && rHuge.hidden === 0 && rHuge.lines[0].includes("zzz"));
 }
 
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
