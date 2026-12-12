@@ -1,7 +1,7 @@
 // The Settings nav model and its search, straight from the artboard's groups (#13994).
 export type SectionId =
   | "general" | "notifications" | "keyboard" | "accounts" | "phone"
-  | "agents" | "autonomy"
+  | "agents" | "autonomy" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "about";
 
 export type SectionDef = {
@@ -23,6 +23,8 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "phone", group: "You", label: "Phone", desc: "pairing, what it may do", rows: ["pair", "qr", "iphone", "relay chat"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude code", "agent clis", "versions", "compatibility"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope"] },
+  { id: "seats", group: "Crew", label: "Seats", desc: "retirement, commit authors, environment and limits", rows: ["seatRetirement.idleHours seatRetirement.keep idle hours", "commitAuthor name email git", "per-seat env files", "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS"] },
+  { id: "sessions", group: "Crew", label: "Sessions and handoffs", desc: "restore, context and handoff behavior", rows: ["resumeOnRestore reboot frozenProjects", "idle orchestrator panes paneRetireHours off unattended sweep", "contextWarnFrac threshold percent warning", "contextWindow tokens auto", "autoHandoffPrompt handoffPromptTimeout timeout seconds", "batonSpawn successor batonClose predecessor autoCloseOriginal window", "operatorNames list", "probes commands per project file path"] },
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub", desc: "Project connections", rows: ["hub", "pins", "reachable"] },

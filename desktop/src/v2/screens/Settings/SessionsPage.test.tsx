@@ -1,0 +1,97 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { SessionsPage } from "./SessionsPage";
+import { configFixture, field, fill, click, submit } from "./CrewConfig.testkit";
+import { filterSections } from "./sections";
+// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLDivElement;
+let root: Root;
+let fixture: ReturnType<typeof configFixture>;
+beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+const render = (query = "") => act(async () => root.render(<SessionsPage query={query} project="alpha" projects={["alpha", "beta"]} api={fixture.api} />));
+
+it.each([["resumeOnRestore", "Restore after reboot"], ["frozenProjects", "Frozen projects"]])("reads and saves %s as a project multi-select", async (key, title) => {
+  fixture.values.set(key, ["alpha", "stored-project"]); await render(key);
+  const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+  expect(boxes.filter(box => box.checked)).toHaveLength(2);
+  expect(host.textContent).toContain("stored-project");
+  const beta = field(host, "beta"); await act(async () => beta.click());
+  await click(host, `Save ${title.toLowerCase()}`);
+  expect(fixture.values.get(key)).toEqual(["alpha", "stored-project", "beta"]);
+  expect(fixture.calls).toContainEqual(["get", key]);
+});
+
+it("shows an unset pane retirement as off and writes hours or unsets it", async () => {
+  await render("paneRetireHours");
+  const label = "Retire idle orchestrator panes (hours)";
+  expect(field(host, label).value).toBe("off");
+  await fill(host, label, "12"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["set", "paneRetireHours", "12"]);
+  await fill(host, label, "off"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["unset", "paneRetireHours"]);
+  expect(field(host, label).value).toBe("off");
+});
+
+it("converts the handoff fraction to percent and rejects values over 90", async () => {
+  fixture.values.set("contextWarnFrac", 0.8); await render("contextWarnFrac");
+  const label = "Handoff threshold (%)"; expect(field(host, label).value).toBe("80");
+  await fill(host, label, "85"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["set", "contextWarnFrac", "0.85"]);
+  await fill(host, label, "91"); await submit(host, label);
+  expect(host.textContent).toContain("at most 90");
+  expect(fixture.calls.filter(call => call[0] === "set")).toHaveLength(1);
+});
+
+it("reads auto context and saves an explicit window then auto", async () => {
+  await render("contextWindow"); const label = "Context window (tokens)";
+  expect(field(host, label).value).toBe("auto");
+  await fill(host, label, "200000"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["set", "contextWindow", "200000"]);
+  await fill(host, label, "auto"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["set", "contextWindow", "0"]);
+  expect(field(host, label).value).toBe("auto");
+});
+
+it("reads and writes the handoff prompt timeout in seconds", async () => {
+  fixture.values.set("handoffPromptTimeout", 40); await render("handoffPromptTimeout");
+  const label = "Handoff prompt timeout (seconds)"; expect(field(host, label).value).toBe("40");
+  await fill(host, label, "60"); await submit(host, label);
+  expect(fixture.calls).toContainEqual(["set", "handoffPromptTimeout", "60"]);
+});
+
+it.each([["autoHandoffPrompt", "Automatic handoff prompt"], ["batonSpawn", "Open a successor session"], ["batonClose", "Close the predecessor"], ["autoCloseOriginal", "Close the original window"]])("reads and writes %s", async (key, label) => {
+  fixture.values.set(key, true); await render(key);
+  const toggle = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(fixture.calls).toContainEqual(["set", key, "false"]);
+  expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+});
+
+it("reads, edits and clears operator names", async () => {
+  fixture.values.set("operatorNames", ["Alice"]); await render("operatorNames");
+  expect(field(host, "Operator names").value).toBe("Alice");
+  await fill(host, "Operator names", "Alice\nBob\nAlice"); await submit(host, "Operator names");
+  expect(fixture.calls).toContainEqual(["set", "operatorNames", '["Alice","Bob"]']);
+  await fill(host, "Operator names", ""); await submit(host, "Operator names");
+  expect(fixture.values.get("operatorNames")).toEqual([]);
+});
+
+it("shows per-project probes and their edit path without executing or editing commands", async () => {
+  await render("probes");
+  expect(host.textContent).toContain("/bus/handoff-probes/alpha.json");
+  expect(host.textContent).toContain("git status --short"); expect(host.textContent).toContain("5000 ms");
+  await fill(host, "Handoff probes project", "beta");
+  expect(host.textContent).toContain("/bus/handoff-probes/beta.json");
+  expect(host.textContent).not.toContain("/alpha.json");
+  expect(fixture.calls).toEqual([["probes", "alpha"], ["probes", "beta"]]);
+  expect(host.querySelector("textarea, input, button")).toBeNull();
+});
+
+it.each(["resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
+  expect(filterSections(query).map(section => section.id)).toContain("sessions");
+});

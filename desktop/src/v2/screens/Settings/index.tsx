@@ -7,6 +7,8 @@ import { AboutPage, GeneralPage, NotificationsPage } from "./GeneralPages";
 import { KeyboardPage } from "./KeyboardPage";
 import { AccountsPage, AgentsPage, HubPage, IdentityPage, PhoneCard } from "./SystemPages";
 import { MachinesPage } from "./MachinesPage";
+import { SeatsPage } from "./SeatsPage";
+import { SessionsPage } from "./SessionsPage";
 import { SettingsNav } from "./SettingsNav";
 import { SourceControlPage } from "./SourceControlPage";
 import { SECTIONS, filterSections, type SectionId } from "./sections";
@@ -68,6 +70,8 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
     case "phone": return <PhoneCard hubBase={data.hubBase} />;
     case "agents": return <AgentsPage />;
     case "autonomy": return <AutonomyPage client={props.client} project={props.project} query={query} />;
+    case "seats": return <SeatsPage project={props.project} projects={data.projects} query={query} />;
+    case "sessions": return <SessionsPage project={props.project} projects={data.projects} query={query} />;
     case "source": return <SourceControlPage client={props.client} project={props.project} query={query} />;
     case "extensions": return (
       <div className="flex items-center gap-3">
