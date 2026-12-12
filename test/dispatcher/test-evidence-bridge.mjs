@@ -14,6 +14,7 @@ import { createDispatcherOperations } from '../../lib/dispatcher/operations.mjs'
 import { buildEvidence, createEvidenceBridge } from '../../lib/dispatcher/evidence-bridge.mjs';
 import { providerSubject } from '../../lib/dispatcher/accounts.mjs';
 import { projectSnapshot } from '../../lib/dispatcher/snapshot.mjs';
+import { calibrateQuotaRates } from '../../lib/dispatcher/quota-calibration.mjs';
 import { SeatSchema } from '../../lib/dispatcher/schemas.mjs';
 import { DEFAULT_POLICY } from '../../lib/dispatcher/policy.mjs';
 import { pgTest, postgresConnection } from './pg-fixture.mjs';
@@ -319,15 +320,17 @@ pgTest('changed presence fields at fixed source times conflict, then bridge obse
     assert.equal(Number(row.expires_at_ms), after.find(e => e.kind === row.kind).expiresAtMs);
   }
   const restarted = createDispatcherOperations({ durableStore: new PgStore({ pool: f.pool }), orgId: 'local', clock: () => nowMs });
-  assert.deepEqual(await make(restarted).tick(), { observed: 6, written: 2, skipped: 4, rejected: 0 });
+  // Restarted bridge recovers from stale source times without minting duplicate revisions for unchanged machine/seat beats (#15199).
+  assert.deepEqual(await make(restarted).tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
   nowMs += 1000;
   assert.deepEqual(await make(restarted).tick(), { observed: 6, written: 0, skipped: 6, rejected: 0 });
   data.seats[0].lastTurn.ts += 1;
   data.seats[0].accountIdentity = null;
   assert.equal((await make(restarted).tick()).rejected, 0);
-  const latest = (await f.pool.query(`SELECT row FROM dispatcher_evidence WHERE kind='seat' ORDER BY revision DESC LIMIT 1`)).rows[0].row;
-  assert.equal(latest.lastTurnMs, data.seats[0].lastTurn.ts);
-  assert.equal(latest.accountId, null);
+  const latest = (await f.pool.query(`SELECT revision,row FROM dispatcher_evidence WHERE kind='seat' ORDER BY revision DESC LIMIT 1`)).rows[0];
+  assert.equal(Number(latest.revision), 3);
+  assert.equal(latest.row.lastTurnMs, data.seats[0].lastTurn.ts);
+  assert.equal(latest.row.accountId, null);
   nowMs += DEFAULT_POLICY.discoveryTtlMs + 1;
   assert.deepEqual(await make(restarted).tick(), { observed: 0, written: 0, skipped: 0, rejected: 0 });
 });
@@ -510,4 +513,161 @@ pgTest('adapter version survives PG write and reload; additive migration leaves 
   assert.equal(loaded.peers['old:p'].adapterVersion, null);
   assert.equal((await f.pool.query("SELECT is_nullable,column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='peers' AND column_name='adapter_version'")).rows[0].column_default, null);
   assert.equal((await f.pool.query("SELECT session,model,account_identity FROM peers WHERE session='old:p'")).rowCount, 1);
+});
+
+pgTest('unchanged machine and seat beats refresh freshness without writing revisions or audit rows; changed beats write both', async t => {
+  let nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const data = sourceData(nowMs);
+  const sources = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, () => value]));
+  const bridge = createEvidenceBridge({ service: f.service, orgId: 'local', grant: 'bridge', sources, clock: () => nowMs });
+
+  const counts = async () => ({
+    evidence: (await f.pool.query(`SELECT kind,count(*)::int AS rows,max(revision)::int AS rev FROM dispatcher_evidence
+      WHERE kind IN ('machine','seat') GROUP BY kind ORDER BY kind`)).rows,
+    audits: (await f.pool.query(`SELECT row->>'kind' AS kind,count(*)::int AS n FROM dispatcher_audit
+      WHERE row->>'action'='evidence-registered' AND row->>'kind' IN ('machine','seat') GROUP BY 1 ORDER BY 1`)).rows,
+  });
+
+  const firstBeatMs = data.seats[0].lastSeen;
+  assert.deepEqual(await bridge.tick(), { observed: 6, written: 6, skipped: 0, rejected: 0 });
+  assert.deepEqual(await counts(), {
+    evidence: [{ kind: 'machine', rows: 1, rev: 1 }, { kind: 'seat', rows: 1, rev: 1 }],
+    audits: [{ kind: 'machine', n: 1 }, { kind: 'seat', n: 1 }],
+  });
+
+  for (let i = 1; i <= 4; i++) {
+    nowMs += 40_000;
+    data.machines[0].ts = nowMs - 1000;
+    data.seats[0].lastSeen = nowMs - 1000;
+    const tick = await bridge.tick();
+    assert.equal(tick.written, 0);
+    assert.equal(tick.rejected, 0);
+  }
+  assert.deepEqual(await counts(), {
+    evidence: [{ kind: 'machine', rows: 1, rev: 1 }, { kind: 'seat', rows: 1, rev: 1 }],
+    audits: [{ kind: 'machine', n: 1 }, { kind: 'seat', n: 1 }],
+  });
+
+  const cap = await f.service.capacity('local', { project: 'trantor' }, { pubkey: 'reader' });
+  assert.equal(cap.snapshot.machines.length, 1);
+  assert.equal(cap.snapshot.machines[0].health.observedAtMs, nowMs - 1000);
+  assert.equal(cap.snapshot.seats.length, 1);
+  assert.equal(cap.snapshot.seats[0].lastBeatMs, nowMs - 1000);
+  assert.ok(!cap.degraded.includes('machine_unknown') && !cap.degraded.includes('seat_unknown'));
+
+  const storedSeat = (await f.pool.query(`SELECT observed_at_ms,row FROM dispatcher_evidence WHERE kind='seat'`)).rows;
+  assert.equal(storedSeat.length, 1);
+  assert.equal(storedSeat[0].row.lastBeatMs, firstBeatMs);
+  assert.equal(Number(storedSeat[0].observed_at_ms), nowMs - 1000);
+  const calibrated = calibrateQuotaRates({
+    accounts: [],
+    seatHistory: storedSeat.map(r => r.row),
+    turns: [{ id: 'turn-mid', ts: firstBeatMs + 20_000, project: 'trantor', persona: 'kimi-9',
+      usage: { input: 1000, output: 500 } }],
+    nowMs,
+  });
+  assert.equal(calibrated.turnsAttributed, 1);
+  assert.deepEqual(calibrated.turnExcluded, {});
+
+  nowMs += 40_000;
+  data.machines[0].ts = nowMs - 1000;
+  data.machines[0].cpuPct = 55;
+  data.seats[0].lastSeen = nowMs - 1000;
+  data.seats[0].status = 'idle';
+  const changed = await bridge.tick();
+  assert.equal(changed.written, 2);
+  assert.equal(changed.rejected, 0);
+  assert.deepEqual(await counts(), {
+    evidence: [{ kind: 'machine', rows: 2, rev: 2 }, { kind: 'seat', rows: 2, rev: 2 }],
+    audits: [{ kind: 'machine', n: 2 }, { kind: 'seat', n: 2 }],
+  });
+});
+
+pgTest('normalized beat comparison ignores unordered array order, keeps replay/conflict strict, and preserves non-beat kinds', async t => {
+  let nowMs = 2_000_000_000_000;
+  const f = await integrationDatabase(t, () => nowMs);
+  await f.service.registerBridgeGrant('local', bridgeGrant, owner);
+  const actor = { grant: 'bridge' };
+
+  const machineAt = (ts, overrides = {}) => ({
+    kind: 'machine', id: 'host-a', source: 'machine-beats', sourceRef: `machine-beats:host-a:${ts}`,
+    observedAtMs: ts, expiresAtMs: ts + DEFAULT_POLICY.machineTtlMs,
+    record: {
+      id: 'host-a',
+      health: { value: { cores: 8, cpuPct: 10, memUsed: 100, memTotal: 1000, memPressurePct: 10,
+        swapUsed: 0, swapTotal: 100, diskFree: 500, diskTotal: 1000, seatsRunning: 1 },
+      observedAtMs: ts, receivedAtMs: nowMs, source: 'machine-beats', status: 'ok', reason: null, sourceRevision: String(ts) },
+      tools: ['git', 'node'], credentialBindings: ['acct-a', 'acct-b'],
+      maxSeats: 4, activeSeats: 1, adapterVersions: ['crew-v2', 'crew-v3'],
+      ...overrides,
+    },
+  });
+
+  const seatAt = (ts, overrides = {}) => ({
+    kind: 'seat', id: 'codex-1:trantor', source: 'presence', sourceRef: `presence:codex-1:trantor:${ts}`,
+    observedAtMs: ts, expiresAtMs: ts + DEFAULT_POLICY.machineTtlMs,
+    record: {
+      id: 'codex-1:trantor', project: 'trantor', machine: 'host-a', accountId: 'acct-a',
+      accountBindingReason: null, harness: 'crew', agent: 'codex', model: 'gpt-5.4',
+      busy: false, lastBeatMs: ts, lastTurnMs: null,
+      ...overrides,
+    },
+  });
+
+  assert.deepEqual(await f.service.registerEvidence('local', machineAt(nowMs), actor), { id: 'host-a', revision: 1, replayed: false });
+  assert.deepEqual(await f.service.registerEvidence('local', seatAt(nowMs), actor), { id: 'codex-1:trantor', revision: 1, replayed: false });
+
+  nowMs += 30_000;
+  const reorderedMachine = machineAt(nowMs, {
+    tools: ['node', 'git'], credentialBindings: ['acct-b', 'acct-a'], adapterVersions: ['crew-v3', 'crew-v2'],
+  });
+  assert.deepEqual(await f.service.registerEvidence('local', reorderedMachine, actor), { id: 'host-a', revision: 1, replayed: true });
+  assert.deepEqual(await f.service.registerEvidence('local', seatAt(nowMs), actor), { id: 'codex-1:trantor', revision: 1, replayed: true });
+  assert.deepEqual(await f.service.registerEvidence('local', seatAt(nowMs), actor), { id: 'codex-1:trantor', revision: 1, replayed: true });
+  await assert.rejects(f.service.registerEvidence('local', seatAt(nowMs, { busy: true }), actor), { code: 'evidence_conflict' });
+  await assert.rejects(f.service.registerEvidence('local', seatAt(nowMs - 1), actor), { code: 'evidence_stale' });
+
+  const accountAt = ts => ({
+    kind: 'account', id: 'acct-a', source: 'balances', sourceRef: `balances:codex:${ts}`,
+    observedAtMs: ts, expiresAtMs: ts + DEFAULT_POLICY.balanceTtlMs,
+    record: { id: 'acct-a', provider: 'codex', bindingRevision: 'r1', status: 'verified', orchestratorCount: 0, windows: [] },
+  });
+  assert.deepEqual(await f.service.registerEvidence('local', accountAt(nowMs - 30_000), actor), { id: 'acct-a', revision: 1, replayed: false });
+  assert.deepEqual(await f.service.registerEvidence('local', accountAt(nowMs), actor), { id: 'acct-a', revision: 2, replayed: false });
+
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_evidence WHERE kind='machine'")).rows[0].n, 1);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_evidence WHERE kind='seat'")).rows[0].n, 1);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_evidence WHERE kind='account'")).rows[0].n, 2);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 4);
+
+  nowMs += 30_000;
+  const rebindAt = nowMs;
+  assert.deepEqual(await f.service.registerEvidence('local', seatAt(rebindAt, { accountId: 'acct-b' }), actor),
+    { id: 'codex-1:trantor', revision: 2, replayed: false });
+  nowMs += 30_000;
+  assert.deepEqual(await f.service.registerEvidence('local', seatAt(nowMs, { accountId: 'acct-b' }), actor),
+    { id: 'codex-1:trantor', revision: 2, replayed: true });
+  const seatHistory = (await f.pool.query("SELECT row FROM dispatcher_evidence WHERE kind='seat' ORDER BY revision")).rows.map(r => r.row);
+  const attribution = calibrateQuotaRates({
+    accounts: ['acct-a', 'acct-b'].map(id => ({ id, provider: 'codex', bindingRevision: 'r1', status: 'verified', orchestratorCount: 0, windows: [] })),
+    seatHistory,
+    turns: [
+      { id: 'before-rebind', ts: rebindAt - 45_000, project: 'trantor', persona: 'codex-1', usage: { input: 100, output: 10 } },
+      { id: 'after-rebind', ts: rebindAt + 10_000, project: 'trantor', persona: 'codex-1', usage: { input: 100, output: 10 } },
+    ],
+    nowMs,
+  });
+  assert.equal(attribution.accounts.find(a => a.accountId === 'acct-a').turnsAttributed, 1);
+  assert.equal(attribution.accounts.find(a => a.accountId === 'acct-b').turnsAttributed, 1);
+
+  assert.deepEqual(await f.service.registerEvidence('local', { ...machineAt(nowMs), source: 'machine-beat', expectedRevision: 1 }, owner),
+    { id: 'host-a', revision: 2 });
+  nowMs += 30_000;
+  assert.deepEqual(await f.service.registerEvidence('local', { ...machineAt(nowMs), source: 'machine-beat', expectedRevision: 2 }, owner),
+    { id: 'host-a', revision: 2 });
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_evidence WHERE kind='machine'")).rows[0].n, 2);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_evidence WHERE kind='seat'")).rows[0].n, 2);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM dispatcher_audit WHERE row->>'action'='evidence-registered'")).rows[0].n, 6);
 });
