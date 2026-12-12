@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.190 (2026-12-11)
+
+- Starting a seat on another machine with `trantor up --machine` copies your private leak deny list there, so a seat's own leak check catches private names before it commits. The list travels over ssh as input, is saved readable only by its owner, and is never logged.
+- Seats can commit under a per-project author, set in `~/.agent-bus/config.json` as `projects.<project>.commitAuthor`. Use it when a host only deploys commits from a specific author. The Trantor-Seat trailer stays.
+
 ## CLI 0.18.189 (2026-12-11)
 
 - Handoffs read the board with the session's own identity, so the Facts block lists cards instead of "HTTP 401: unknown identity".
