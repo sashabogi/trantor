@@ -1,5 +1,3 @@
-// "Check your setup": node, the trantor CLI and herdr, each with a status row and, when missing,
-// an Install that streams its output live (#14322). Skippable: the wizard's Continue is never gated.
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import type { InstallTarget, SetupApi, SetupReport } from "../../shared/api/client";
@@ -9,7 +7,6 @@ export function SetupStep({ api, report, onReport, onCliInstalled }: {
   api: SetupApi;
   report: SetupReport | null;
   onReport: (r: SetupReport) => void;
-  /** After a successful CLI install: retry the local hub start. */
   onCliInstalled: () => void;
 }) {
   const [running, setRunning] = useState<InstallTarget | null>(null);
@@ -37,28 +34,35 @@ export function SetupStep({ api, report, onReport, onCliInstalled }: {
     if (alive.current) { setRunning(null); await recheck(); }
   };
 
-  if (!report) return <div className="tr-card px-4 py-3.5 text-[12.5px]">Checking your setup…</div>;
+  if (!report) return <div className="tr-card px-4 py-3.5 text-[12.5px]">Checking your setup...</div>;
   return (
     <div className="flex flex-col gap-3">
       <div className="tr-card divide-y divide-[var(--color-tr-edge)]">
         {setupRows(report).map(row => (
-          <div key={row.key} data-setup-row={row.key} data-status={row.status} className="flex items-center gap-3 px-4 py-3 text-[12.5px]">
-            {row.status === "ok" ? <CheckCircle2 size={15} className="text-tr-ok" /> : <CircleAlert size={15} className="text-[var(--color-tr-warn)]" />}
+          <div key={row.key} data-setup-row={row.key} data-status={row.status} className="flex items-start gap-3 px-4 py-3 text-[12.5px]">
+            {row.status === "ok"
+              ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-tr-ok" />
+              : <CircleAlert size={15} className="mt-0.5 shrink-0 text-[var(--color-tr-warn)]" />}
             <div className="min-w-0 flex-1">
-              <div className="font-medium">{row.label}</div>
-              <div className="truncate text-[var(--color-tr-muted)]">{row.detail}{row.hint ? `. ${row.hint}` : ""}</div>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-medium">{row.label}</span>
+                <span className="tr-mono text-[11.5px] text-[var(--color-tr-muted)]">{row.detail}</span>
+              </div>
+              <div className="mt-0.5 text-[12px] text-[var(--color-tr-muted)]">
+                {row.reason}{row.hint ? ` ${row.hint}` : ""}
+              </div>
             </div>
             {row.install && (
               <button type="button" disabled={running !== null} onClick={() => void install(row.install!)}
-                className="rounded-lg bg-tr-doing/20 px-3 py-1 text-[12.5px] font-semibold text-tr-doing hover:bg-tr-doing/30 disabled:opacity-40">
-                {running === row.install ? "Installing…" : row.status === "outdated" ? "Update" : "Install"}
+                className="shrink-0 rounded-lg bg-tr-doing/20 px-3 py-1 text-[12.5px] font-semibold text-tr-doing hover:bg-tr-doing/30 disabled:opacity-40">
+                {running === row.install ? "Installing..." : row.status === "outdated" ? "Update" : "Install"}
               </button>
             )}
           </div>
         ))}
       </div>
       {(running || lines.length > 0) && (
-        <pre data-setup-output className="tr-card m-0 max-h-40 overflow-auto px-3 py-2 text-[11.5px] leading-snug">{lines.join("\n") || "Starting…"}</pre>
+        <pre data-setup-output className="tr-card m-0 max-h-40 overflow-auto px-3 py-2 text-[11.5px] leading-snug">{lines.join("\n") || "Starting..."}</pre>
       )}
       {error && <div role="alert" className="text-[12.5px] text-[var(--color-tr-warn)]">{error}</div>}
       <div className="flex gap-2">

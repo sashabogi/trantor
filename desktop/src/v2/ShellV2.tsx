@@ -2,9 +2,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { TrantorCliBanner } from "./shell/TrantorCliBanner";
-import { OnboardingFlow } from "../features/onboarding/OnboardingFlow";
+import { OnboardingFlow, type OnboardingSettingsSection } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
-import { shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
+import { ONBOARDING_FLOW_VERSION, shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
+import { openSettingsAt } from "./shell/settingsIntent";
 import { useLocalHub } from "./shell/useLocalHub";
 import { putGitPolicyMode, useGitPolicy } from "./gitPolicy";
 import "./shell/shellAppearance.css";
@@ -107,9 +108,15 @@ function useOnboardingGate() {
     window.addEventListener(ONBOARDING_REOPENED, reopened);
     return () => window.removeEventListener(ONBOARDING_REOPENED, reopened);
   }, []);
-  const open = () => { setState({ flowVersion: 1, closedAt: null, lastCompletedStep: null }); setForced(true); };
-  const close = () => { setState(cur => cur && { ...cur, closedAt: Date.now() }); setForced(false); };
-  return { show: shouldShowOnboarding(state), forced, open, close };
+  const open = useCallback(() => {
+    setState({ flowVersion: ONBOARDING_FLOW_VERSION, closedAt: null, lastCompletedStep: null });
+    setForced(true);
+  }, []);
+  const close = useCallback(() => {
+    setState(cur => cur && { ...cur, flowVersion: ONBOARDING_FLOW_VERSION, closedAt: Date.now() });
+    setForced(false);
+  }, []);
+  return { state, show: shouldShowOnboarding(state), forced, open, close };
 }
 
 export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
@@ -156,6 +163,17 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     saveMode(next);
     if (data.active) void putGitPolicyMode(data.client, data.active, next);
   };
+  const { close: closeOnboardingGate } = onboarding;
+  const closeOnboarding = useCallback((targetProject?: string) => {
+    closeOnboardingGate();
+    const target = targetProject || data.active || data.projects[0] || "";
+    if (target) onNavigate("workspace", target);
+  }, [closeOnboardingGate, data.active, data.projects, onNavigate]);
+  const openOnboardingSettings = useCallback((section: OnboardingSettingsSection) => {
+    closeOnboardingGate();
+    openSettingsAt(section);
+    onNavigate("settings");
+  }, [closeOnboardingGate, onNavigate]);
   const togglePalette = useCallback(() => setPalette(cur => (cur ? null : data.active ? { kind: "project", project: data.active } : { kind: "global" })), [data.active]);
   useEffect(() => mountAppearance(), []);
   useAppNavigate(onNavigate);
@@ -205,8 +223,16 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
           onOpenCard={(p, id) => { setPalette(null); openBoardCard(p, id); onNavigate("board", p); }} />
       )}
       {onboarding.show && (
-        <OnboardingFlow me={data.me} project={data.active || data.projects[0] || ""} forced={onboarding.forced}
-          onCliInstalled={localHub.retry} onClose={onboarding.close} />
+        <OnboardingFlow
+          me={data.me}
+          project={data.active || data.projects[0] || ""}
+          state={onboarding.state}
+          forced={onboarding.forced}
+          onCliInstalled={localHub.retry}
+          onProjectMade={data.addProject}
+          onOpenSettings={openOnboardingSettings}
+          onClose={closeOnboarding}
+        />
       )}
       <CardSheet client={data.client} />
       <ShortcutLayer project={data.active} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={togglePalette} />
