@@ -1,4 +1,4 @@
-// The five local dials plus the harness choice, read and written through the same Tauri commands
+// Local autonomy dials, read and written through the same Tauri commands
 // classic Autonomy.tsx uses, so the dependency rules between dials stay in the CLI (#13994).
 import { invoke } from "@tauri-apps/api/core";
 
@@ -6,25 +6,20 @@ export type Resolved = {
   harness: "prompt" | "bypass";
   commit: boolean;
   push: boolean;
-  deploy: boolean;
-  swapDeadSeat: boolean;
-  retryFailedTurn: boolean;
+  baton: "ask" | "auto";
 };
-export type DialKey = Exclude<keyof Resolved, "harness">;
+export type DialKey = Exclude<keyof Resolved, "harness" | "baton">;
 export type AutonomyState = { project: string | null; resolved: Resolved; defaults: Resolved; overridden: string[]; path: string };
 
 export type DialDef = { key: DialKey; label: string; why: string; needs?: DialKey };
 
 /** Order and copy follow the artboard; the names are classic's. */
 export const DIALS: readonly DialDef[] = [
-  { key: "retryFailedTurn", label: "Retry a failed turn", why: "A turn that errored is re-run instead of leaving the seat idle." },
-  { key: "swapDeadSeat", label: "Replace a dead seat", why: "Swaps a seat that ran out of quota; loses nothing." },
   { key: "commit", label: "Commit landed work", why: "Each seat's finished work is committed as that seat." },
   { key: "push", label: "Push after verifying", why: "Integrated work goes to the remote once tests pass.", needs: "commit" },
-  { key: "deploy", label: "Deploy after pushing", why: "Runs the project's deploy step.", needs: "push" },
 ];
 
-/** An outer dial can only be as open as the one it depends on: push needs commit, deploy needs push. */
+/** An outer dial can only be as open as the one it depends on: push needs commit. */
 export function dialBlockedBy(key: DialKey, r: Resolved): DialKey | null {
   const needs = DIALS.find(d => d.key === key)?.needs;
   return needs && !r[needs] ? needs : null;
@@ -48,5 +43,6 @@ export function resetPlan(state: AutonomyState): Array<{ dial: string; value: st
   const on = changed.filter(x => d[x.key]);
   const plan: Array<{ dial: string; value: string }> = [...off, ...on].map(x => ({ dial: x.key, value: d[x.key] ? "on" : "off" }));
   if (r.harness !== d.harness) plan.push({ dial: "harness", value: d.harness });
+  if (r.baton !== d.baton) plan.push({ dial: "baton", value: d.baton });
   return plan;
 }

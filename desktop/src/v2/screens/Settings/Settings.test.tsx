@@ -17,7 +17,7 @@ import { dialBlockedBy, resetPlan, type AutonomyState, type Resolved } from "./a
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const base: Resolved = { harness: "prompt", commit: true, push: false, deploy: false, swapDeadSeat: true, retryFailedTurn: true };
+const base: Resolved = { harness: "prompt", commit: true, push: false, baton: "ask" };
 const stateOf = (r: Partial<Resolved>, overridden: string[] = []): AutonomyState =>
   ({ project: null, resolved: { ...base, ...r }, defaults: base, overridden, path: "~/.agent-bus/autonomy.json" });
 
@@ -38,14 +38,14 @@ function makeClient(): HubClient {
 describe("nav search", () => {
   it("filters sections by label, description and inner rows", () => {
     expect(filterSections("").length).toBe(SECTIONS.length);
-    expect(filterSections("deploy").map(s => s.id)).toEqual(["autonomy"]);
+    expect(filterSections("handoff mode").map(s => s.id)).toEqual(["autonomy"]);
     expect(filterSections("machines").map(s => s.id)).toEqual(["machines"]);
     expect(filterSections("zzzz")).toEqual([]);
   });
 
   it("lists only sections with real content", () => {
     expect(SECTIONS.map(s => s.id)).toEqual([
-      "general", "notifications", "keyboard", "accounts", "phone", "agents", "autonomy", "agreements", "source", "extensions", "hub", "machines", "identity", "about",
+      "general", "notifications", "keyboard", "accounts", "phone", "agents", "autonomy", "source", "extensions", "hub", "machines", "identity", "about",
     ]);
   });
 
@@ -60,18 +60,17 @@ describe("nav search", () => {
 });
 
 describe("dial dependencies", () => {
-  it("push needs commit and deploy needs push", () => {
+  it("push needs commit", () => {
     expect(dialBlockedBy("push", { ...base, commit: false })).toBe("commit");
-    expect(dialBlockedBy("deploy", { ...base, push: false })).toBe("push");
-    expect(dialBlockedBy("deploy", { ...base, push: true })).toBeNull();
+    expect(dialBlockedBy("push", { ...base, commit: true })).toBeNull();
     expect(dialBlockedBy("commit", { ...base, commit: false })).toBeNull();
   });
 
   it("closes outer dials before inner ones when resetting", () => {
-    const s: AutonomyState = { ...stateOf({ commit: false, push: true, deploy: true }), defaults: { ...base, commit: true, push: true, deploy: true } };
+    const s: AutonomyState = { ...stateOf({ commit: false, push: true }), defaults: { ...base, commit: true, push: true } };
     expect(resetPlan(s)).toEqual([{ dial: "commit", value: "on" }]);
-    const t: AutonomyState = { ...stateOf({ commit: true, push: true, deploy: true }), defaults: { ...base, commit: false, push: false, deploy: false } };
-    expect(resetPlan(t).map(w => w.dial)).toEqual(["deploy", "push", "commit"]);
+    const t: AutonomyState = { ...stateOf({ commit: true, push: true }), defaults: { ...base, commit: false, push: false } };
+    expect(resetPlan(t).map(w => w.dial)).toEqual(["push", "commit"]);
   });
 
   it("disables a blocked dial with the reason in the row", async () => {
@@ -86,6 +85,43 @@ describe("dial dependencies", () => {
 });
 
 describe("changing a dial", () => {
+  it.each([null, "trantor"])("reads and writes the baton dial for scope %s", async project => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    let baton: Resolved["baton"] = "auto";
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "autonomy_set" && args && "value" in args && (args.value === "ask" || args.value === "auto")) baton = args.value;
+      return JSON.stringify(stateOf({ baton }, project ? ["baton"] : []));
+    });
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" />));
+    if (project) await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "This project: trantor")!.click(); });
+    const row = () => host.querySelector('[data-dial="Handoff mode"]')!;
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Automatic");
+    if (project) expect(row().textContent).toContain("override for trantor");
+    for (const [label, value] of [["Ask", "ask"], ["Automatic", "auto"]]) {
+      await act(async () => { [...row().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b => b.textContent === label)!.click(); });
+      expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe(label);
+      expect(calls).toContainEqual({ cmd: "autonomy_set", args: { project, dial: "baton", value } });
+    }
+    expect(calls).toContainEqual({ cmd: "autonomy_get", args: { project } });
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Reset to defaults")!.click(); });
+    expect(row().querySelector('[aria-checked="true"]')?.textContent).toBe("Ask");
+    expect(calls.filter(c => c.cmd === "autonomy_set")).toHaveLength(3);
+  });
+
+  it("does not display or reset retired dials returned by the CLI", async () => {
+    const state = stateOf({});
+    Object.assign(state.resolved, { deploy: true, swapDeadSeat: false, retryFailedTurn: false });
+    Object.assign(state.defaults, { deploy: false, swapDeadSeat: true, retryFailedTurn: true });
+    expect(resetPlan(state)).toEqual([]);
+    mockIPC(() => JSON.stringify(state));
+    await act(async () => root.render(<AutonomyPage client={fakeClient} project="trantor" query="" />));
+    for (const label of ["Deploy after pushing", "Replace a dead seat", "Retry a failed turn"]) {
+      expect(host.querySelector(`[data-dial="${label}"]`)).toBeNull();
+    }
+    expect(filterSections("deploy")).toEqual([]);
+  });
+
   it("writes through the same autonomy_set command classic uses", async () => {
     const calls: Array<{ cmd: string; args: unknown }> = [];
     mockIPC((cmd, args) => {
@@ -117,9 +153,9 @@ describe("changing a dial", () => {
 
   it("filters dial rows by the search query", async () => {
     mockIPC(() => JSON.stringify(stateOf({})));
-    act(() => root.render(<AutonomyPage client={fakeClient} project="" query="deploy" />));
+    act(() => root.render(<AutonomyPage client={fakeClient} project="" query="handoff mode" />));
     await flush();
-    expect(host.querySelector('[data-dial="Deploy after pushing"]')).not.toBeNull();
+    expect(host.querySelector('[data-dial="Handoff mode"]')).not.toBeNull();
     expect(host.querySelector('[data-dial="Commit landed work"]')).toBeNull();
   });
 });

@@ -8,7 +8,6 @@ import { RemoveProviderSheet } from "../../../features/settings/providers/Remove
 import type { ProviderAccountsApi, ProviderStatus } from "../../../features/settings/providers/providerStatus";
 import { DialRow } from "./DialRow";
 import { GeneralPage, NotificationsPage } from "./GeneralPages";
-import { WorkingAgreements } from "./PolicyCards";
 import { SettingsNav } from "./SettingsNav";
 import { filterSections, keptRows } from "./sections";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -95,14 +94,6 @@ describe("DialRow", () => {
     const first = must(host.querySelector('[role="radio"]'));
     await key(first, "ArrowRight");
     expect(onPick).toHaveBeenCalledWith("bypass");
-  });
-});
-
-describe("Working agreements", () => {
-  it("is a read-only list, not a column of disabled checkboxes", async () => {
-    await act(async () => { root.render(<WorkingAgreements />); });
-    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(host.querySelectorAll("li").length).toBeGreaterThan(3);
   });
 });
 

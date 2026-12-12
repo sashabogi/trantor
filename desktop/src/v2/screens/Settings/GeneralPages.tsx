@@ -205,7 +205,6 @@ export function AboutPage() {
   useEffect(() => { getVersion().then(setVersion).catch(() => {}); }, []);
   return (
     <Section title="About" flush sub={`Trantor Desktop${version ? ` · v${version}` : ""}`}>
-      <UpdateRow />
       <Row title="What's new" body="What changed in this version, in plain words.">
         <WhatsNewButton version={version} />
       </Row>
