@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
-import { ledgerPaths, ensureStart, anchorCursor, writeCursor } from "./lib/inbox-ledger.mjs";
+import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
 import { readArm, clearArm, markHandedOff, subagentsActive } from "./lib/handoff.mjs";
 
 import { completeHandoffRecap, markHandoffReadReminder } from "./lib/handoff-claims.mjs";
@@ -180,10 +180,12 @@ async function main() {
   // T1 and T2 share one ledger within a session; a baton twin gets its own.
   const instanceId = String(input.session_id || "");
   const paths = ledgerPaths(session, instanceId);
-  const cursorFile = paths.cursorFile;
+  const sessionPaths = instanceId ? ledgerPaths(session, "") : paths;
+  const sessionSaved = readCursor(sessionPaths);
+  const current = readCursorStrict(paths);
   let cursor = 0;
-  if (existsSync(cursorFile)) {
-    try { cursor = Number(readFileSync(cursorFile, "utf8")) || 0; } catch { return allow(); }
+  if (current.valid) {
+    cursor = Math.max(current.value, sessionSaved);
   } else {
     // No cursor yet: no poll has succeeded this session. Anchor to session start (the same ledger
     // inbox-deliver uses) so a message that arrived on this session's watch still blocks the stop,
@@ -192,12 +194,14 @@ async function main() {
     try {
       const seed = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=0&peek=1`, { timeoutMs: FETCH_TIMEOUT_MS, session, instance: instanceId, project });
       if (!seed.ok) return allow();
-      cursor = anchorCursor(seed.json?.messages, startTs);
-      writeCursor(paths, cursor);
+      cursor = Math.max(anchorCursor(seed.json?.messages, startTs), Number(seed.json?.deliveredUpTo) || 0, sessionSaved);
+      writeCursor(paths, cursor, { force: current.exists });
+      if (cursor > 0 && seed.json?.superseded !== true && sessionPaths !== paths) writeCursor(sessionPaths, cursor);
     } catch { return allow(); }
   }
 
   let messages = [];
+  let floor = cursor;
   try {
     // PEEK: look without claiming delivery. We may yet decide to let the stop through.
     const peek = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=${cursor}&peek=1`, { timeoutMs: FETCH_TIMEOUT_MS, session, instance: instanceId, project });
@@ -205,19 +209,25 @@ async function main() {
     // Superseded twin (instance-keys contract): a newer instance claimed the baton — this session
     // stands down. Blocking ITS stop over messages the new instance will handle would trap it.
     if (peek.json?.superseded === true) return allow();
-    messages = peek.json?.messages || [];
+    const hubDelivered = Number(peek.json?.deliveredUpTo) || 0;
+    floor = peek.json?.rewound === true ? 0 : Math.max(cursor, hubDelivered);
+    messages = (peek.json?.messages || []).filter(m => Number(m?.id) > floor);
   } catch { return allow(); }        // hub down — never trap the session
 
   const direct = messages.filter(m => m.to === session);
   if (!direct.length) return stalledContractCheck({ session, project, instanceId });
 
   // Committed now: claim delivery for real so neither inbox-deliver nor the deferred waker repeats it.
-  let next = cursor;
+  let next = Math.max(floor, ...direct.map(m => Number(m?.id) || 0));
   try {
     const claim = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=${cursor}`, { timeoutMs: FETCH_TIMEOUT_MS, session, instance: instanceId, project });
-    if (claim.ok) next = claim.json?.cursor || cursor;
+    if (claim.ok) {
+      const claimed = Number(claim.json?.cursor);
+      if (Number.isSafeInteger(claimed) && claimed > next) next = claimed;
+    }
   } catch {}
-  try { writeFileSync(cursorFile, String(next)); } catch {}
+  writeCursor(paths, next);
+  if (sessionPaths !== paths) writeCursor(sessionPaths, next);
 
   const lines = direct.map(m => `- 📨 from ${sanitize(m.from)}: ${sanitize(m.text)}`).join("\n");
   const reason =

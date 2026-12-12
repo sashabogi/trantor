@@ -14,7 +14,7 @@ import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
 import { resolveProject, hostId, resolveHubInfo, nonSeatReason, handoffDir, orchWriterSid, busDir } from "./lib/project.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
-import { anchorCursor } from "./hooks/lib/inbox-ledger.mjs";
+import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
 import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
@@ -43,6 +43,9 @@ const URL_BASE = HUB_INFO.url;
 const SESSION_AGENT = process.env.RELAY_AGENT || process.env.RELAY_AGENT_FALLBACK;
 const SESSION = process.env.RELAY_SESSION
   || (SESSION_AGENT ? `${SESSION_AGENT}:${PROJECT}` : `${hostId()}:${PROJECT}`);
+const sessionLedger = ledgerPaths(SESSION, "");
+const INBOX_TIMEOUT_MS = Number(process.env.RELAY_INBOX_TIMEOUT_MS || 0) || undefined;
+const INBOX_SEED_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS || process.env.RELAY_INBOX_TIMEOUT_MS || 4000);
 let cursor = 0;
 // First-call guard: a new MCP process must NOT replay the historical backlog the instant
 // relay_inbox/relay_wait is called (one project got 2,379 msgs / 520KB back). The seed anchors to
@@ -57,11 +60,37 @@ const SEAT_BOOT_TS = Number(process.env.TRANTOR_SEAT_BOOT_TS) || 0;
 let cursorSeeded = false;
 async function seedCursor() {
   if (cursorSeeded) return;
-  try {
-    const r = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
-    cursor = anchorCursor(r?.messages, BOOT_TS);
-    cursorSeeded = true;
-  } catch { /* hub down: the subsequent real call surfaces the error; retry the seed next time */ }
+  const r = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`, undefined, { timeoutMs: INBOX_SEED_TIMEOUT_MS });
+  const anchored = anchorCursor(r?.messages, BOOT_TS);
+  const delivered = Number(r?.deliveredUpTo) || 0;
+  const saved = readCursor(sessionLedger);
+  cursor = Math.max(cursor, anchored, delivered, saved);
+  cursorSeeded = true;
+  if (cursor > 0) writeCursor(sessionLedger, cursor);
+}
+function syncCursorFromLedger() {
+  const saved = readCursor(sessionLedger);
+  if (saved > cursor) cursor = saved;
+}
+function adoptInboxCursor(res, messages = []) {
+  const resCursor = Number(res?.cursor);
+  const hubDelivered = Number(res?.deliveredUpTo) || 0;
+  const maxMsgId = (messages || []).reduce((hi, m) => Math.max(hi, Number(m?.id) || 0), 0);
+  if (res?.rewound && Number.isSafeInteger(resCursor) && resCursor >= 0) {
+    cursor = resCursor;
+    writeCursor(sessionLedger, cursor, { force: true });
+    return;
+  }
+  const next = Math.max(
+    cursor,
+    Number.isSafeInteger(resCursor) && resCursor >= 0 ? resCursor : 0,
+    Number.isSafeInteger(hubDelivered) && hubDelivered >= 0 ? hubDelivered : 0,
+    maxMsgId,
+  );
+  if (next > cursor) {
+    cursor = next;
+    writeCursor(sessionLedger, cursor);
+  }
 }
 
 // Every hub call is SIGNED with this session's Ed25519 keypair (TDD §7.3) via hooks/lib/api.mjs:
@@ -800,15 +829,18 @@ server.registerTool("relay_inbox", {
 }, async ({ before }) => {
   if (before) {
     // History paging peeks from 0 and filters: it must not advance the delivery ledger.
-    const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
+    const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`, undefined, { timeoutMs: INBOX_TIMEOUT_MS });
     const page = formatInboxPage((messages || []).filter(m => Number(m.id) < before));
     return { content: [{ type: "text", text: page.text || `(nothing older than #${before})` }],
       structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
   }
   await seedCursor();
-  const { messages, cursor: c } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}`);
-  cursor = c;
-  const page = formatInboxPage(messages || []);
+  syncCursorFromLedger();
+  const res = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}`, undefined, { timeoutMs: INBOX_TIMEOUT_MS });
+  const floor = res?.rewound ? 0 : Math.max(cursor, Number(res?.deliveredUpTo) || 0);
+  const fresh = (res?.messages || []).filter(m => Number(m?.id) > floor);
+  adoptInboxCursor(res, fresh);
+  const page = formatInboxPage(fresh);
   return { content: [{ type: "text", text: page.text || "(no new messages)" }],
     structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
 });
@@ -820,13 +852,16 @@ server.tool("relay_wait", "Long-poll up to `timeout` seconds for the next messag
     // resolves inline on every current client instead of being shipped to the background.
     const w = Math.min(timeout ?? 25, 110);
     await seedCursor();
+    syncCursorFromLedger();
     // The client-side deadline must OUTLIVE the hub's hold. Since reads moved onto the shared
     // signed client, this call inherited its 1.5s default — so every long-poll that had no message
     // already waiting was aborted at 1.5s and surfaced as "hub 0 on /poll". Parking was dead: the
     // tool erred on every quiet wait and only ever "worked" when a message beat the abort.
-    const { messages, cursor: c } = await api("GET", `/poll?session=${encodeURIComponent(SESSION)}&since=${cursor}&wait=${w}`, undefined, { timeoutMs: (w + 15) * 1000 });
-    cursor = c;
-    return { content: [{ type: "text", text: messages.length ? messages.map(fmt).join("\n") : "(timed out, no message)" }] };
+    const res = await api("GET", `/poll?session=${encodeURIComponent(SESSION)}&since=${cursor}&wait=${w}`, undefined, { timeoutMs: (w + 15) * 1000 });
+    const floor = res?.rewound ? 0 : cursor;
+    const fresh = (res?.messages || []).filter(m => Number(m?.id) > floor);
+    adoptInboxCursor(res, fresh);
+    return { content: [{ type: "text", text: fresh.length ? fresh.map(fmt).join("\n") : "(timed out, no message)" }] };
   });
 
 const HEARTBEAT_MS = Number(process.env.RELAY_HEARTBEAT_MS || 60 * 1000);

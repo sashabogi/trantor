@@ -93,8 +93,9 @@ function inboxWindow(value) {
   const rewound = requested > tip;
   return { since: rewound ? tip : requested, tip, rewound };
 }
-function inboxResponse(auth, messages, cursor, rewound = false) {
+function inboxResponse(auth, messages, cursor, rewound = false, deliveredUpTo = 0) {
   const response = { messages, cursor };
+  if (deliveredUpTo > 0) response.deliveredUpTo = deliveredUpTo;
   if (rewound) response.rewound = true;
   if (auth?.superseded) response.superseded = true;
   return response;

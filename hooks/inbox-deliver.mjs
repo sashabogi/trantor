@@ -8,13 +8,16 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T1 delivery is silently dead
-import { ledgerPaths, ensureStart, anchorCursor, writeCursor } from "./lib/inbox-ledger.mjs";
+import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
+import { formatHookMessages, INBOX_HOOK_LIMIT, INBOX_HOOK_CHARS } from "./lib/inbox-page.mjs";
 
 const POLL_MS = Number(process.env.RELAY_INBOX_POLL_MS || 4000);
 const FETCH_TIMEOUT_MS = Number(process.env.RELAY_INBOX_TIMEOUT_MS || 1500);
 // The first poll of a session also enrolls its instance key on the hub (up to 4s on a remote hub);
 // 1.5s guaranteed it timed out and the seed slid to a later, random tool call. Paid once per session.
 const FIRST_RUN_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS || 4000);
+const MAX_INJECT = Math.max(1, Number(process.env.RELAY_INBOX_HOOK_LIMIT || INBOX_HOOK_LIMIT) || INBOX_HOOK_LIMIT);
+const MAX_INJECT_CHARS = Math.max(200, Number(process.env.RELAY_INBOX_HOOK_CHARS || INBOX_HOOK_CHARS) || INBOX_HOOK_CHARS);
 
 // Keep injected text safe to embed in JSON: drop control chars that could corrupt the
 // additionalContext payload (the model still gets the readable message).
@@ -23,7 +26,7 @@ function sanitize(s) { return String(s == null ? "" : s).replace(/[\x00-\x1f\x7f
 async function getInbox(session, since, instance, project, { peek = false, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
   const { ok, json } = await signedGet(`/inbox?session=${encodeURIComponent(session)}&since=${since}${peek ? "&peek=1" : ""}`, { timeoutMs, session, instance, project });
   if (!ok || !json) throw new Error("hub unreachable");
-  return json;   // { messages: [...], cursor, superseded? }
+  return json;   // { messages: [...], cursor, superseded?, deliveredUpTo?, rewound? }
 }
 
 // PostToolUse hands the tool-input JSON on stdin and it MUST be drained (a big Write can exceed the
@@ -31,12 +34,21 @@ async function getInbox(session, since, instance, project, { peek = false, timeo
 function drainStdin() {
   return new Promise(res => {
     let d = "";
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); res(d); };
+    let timer = setTimeout(finish, 500);
+    timer.unref?.();
     try {
       process.stdin.setEncoding("utf8"); process.stdin.resume();
-      process.stdin.on("data", c => (d += c));
-      process.stdin.on("end", () => res(d));
-    } catch { res(d); }
-    setTimeout(() => res(d), 80);
+      process.stdin.on("data", c => {
+        d += c;
+        clearTimeout(timer);
+        timer = setTimeout(finish, 500);
+        timer.unref?.();
+      });
+      process.stdin.on("end", finish);
+      process.stdin.on("error", finish);
+    } catch { finish(); }
   });
 }
 
@@ -49,14 +61,21 @@ function emit(ctx) {
 }
 
 async function main(stdinRaw) {
-  // The harness session_id is this session's INSTANCE id: it keys
-  // the endorsed subkey that signs our reads AND the local cursor, so a baton twin (same durable
-  // name, different session_id) has its own ledger and can't eat this session's messages.
-  let instanceId = "";
-  try { instanceId = String(JSON.parse(stdinRaw || "{}").session_id || ""); } catch {}
-  // input.cwd FIRST — every hook must derive the project the SAME way, or two hooks in one
-  // session resolve two projects, two hubs, and half the work records where nobody reads.
-  let _in = {}; try { _in = JSON.parse(stdinRaw || "{}"); } catch {}
+  // session_id keys the per-instance subkey + cursor (so baton twins stay isolated); cwd drives project routing.
+  let _in = {};
+  let stdinTruncated = false;
+  if (stdinRaw && stdinRaw.trim()) {
+    try { _in = JSON.parse(stdinRaw); } catch { stdinTruncated = true; }
+  }
+  if (stdinTruncated) {
+    const sid = stdinRaw.match(/"session_id"\s*:\s*"([^"\\]+)"/)?.[1] || "";
+    const aid = stdinRaw.match(/"agent_id"\s*:\s*"([^"\\]+)"/)?.[1] || "";
+    const cwd = stdinRaw.match(/"cwd"\s*:\s*"([^"\\]+)"/)?.[1] || "";
+    if (sid) _in.session_id = sid;
+    if (aid) _in.agent_id = aid;
+    if (cwd) _in.cwd = cwd;
+  }
+  const instanceId = String(_in.session_id || "");
   // a sub-agent's tool call must not consume the orchestrator's mail: it would land in the worker's context and be marked read (#15266)
   if (_in.agent_id) return "{}";
   const projectDir = _in.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -102,7 +121,8 @@ async function main(stdinRaw) {
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
 
   const paths = ledgerPaths(session, instanceId);
-  const { pollStamp, cursorFile } = paths;
+  const sessionPaths = instanceId ? ledgerPaths(session, "") : paths;
+  const { pollStamp } = paths;
   // Session start, as this ledger knows it: stamped before any network call so a failed first poll
   // can't move it. Written on the first run of the session (sessionstart.mjs usually got there first).
   const startTs = ensureStart(paths);
@@ -117,28 +137,49 @@ async function main(stdinRaw) {
   } catch {}
   try { writeFileSync(pollStamp, String(Date.now())); } catch {}
 
+  const sessionSaved = readCursor(sessionPaths);
+  const current = readCursorStrict(paths);
   let cursor = 0;
-  if (!existsSync(cursorFile)) {
-    // First successful run: PEEK the whole inbox and anchor to session start. Backlog from before the
-    // session is skipped (and claimed below, so the hub's ledger agrees); anything newer falls through
-    // to the normal path and is delivered right now. On failure write nothing — the start stamp keeps
-    // the anchor honest for the next attempt.
+  if (!current.valid) {
+    // First successful run (or repairing an unreadable/corrupt cursor file): PEEK the inbox and
+    // anchor to session start, never behind already-delivered ids. On failure write nothing —
+    // a timeout must never reset or move the saved cursor.
     try {
       const res = await getInbox(session, 0, instanceId, project, { peek: true, timeoutMs: FIRST_RUN_TIMEOUT_MS });
-      cursor = anchorCursor(res.messages, startTs);
-      writeCursor(paths, cursor);
+      const hubDelivered = Number(res.deliveredUpTo) || 0;
+      cursor = Math.max(anchorCursor(res.messages, startTs), hubDelivered, sessionSaved);
+      writeCursor(paths, cursor, { force: current.exists });
+      if (cursor > 0 && !res.superseded && sessionPaths !== paths) writeCursor(sessionPaths, cursor);
     } catch { return "{}"; }
   } else {
-    try { cursor = Number(readFileSync(cursorFile, "utf8")) || 0; } catch {}
+    cursor = Math.max(current.value, sessionSaved);
   }
 
-  let messages = [], next = cursor, superseded = false;
+  let rawMessages = [], next = cursor, superseded = false, rewound = false, hubDelivered = 0;
   try {
     const res = await getInbox(session, cursor, instanceId, project);
-    messages = Array.isArray(res.messages) ? res.messages : [];
-    next = res.cursor || cursor;
+    rawMessages = Array.isArray(res.messages) ? res.messages : [];
+    rewound = res.rewound === true;
     superseded = res.superseded === true;
+    hubDelivered = Number(res.deliveredUpTo) || 0;
+    const resCursor = Number(res.cursor);
+    next = rewound && Number.isSafeInteger(resCursor) && resCursor >= 0
+      ? resCursor
+      : Math.max(cursor, hubDelivered, Number.isSafeInteger(resCursor) && resCursor >= 0 ? resCursor : 0);
   } catch { return "{}"; }   // hub down / timeout — never block the tool flow
+
+  const floor = rewound ? 0 : Math.max(cursor, hubDelivered);
+  const messages = rawMessages.filter(m => Number(m?.id) > floor);
+  const maxMsgId = messages.reduce((hi, m) => Math.max(hi, Number(m?.id) || 0), 0);
+  const advanceTo = rewound ? next : Math.max(next, maxMsgId);
+
+  if (rewound) {
+    writeCursor(paths, advanceTo, { force: true });
+    if (!superseded && sessionPaths !== paths) writeCursor(sessionPaths, advanceTo, { force: true });
+  } else if (advanceTo > (current.valid ? current.value : -1) || messages.length > 0) {
+    writeCursor(paths, advanceTo);
+    if (!superseded && sessionPaths !== paths) writeCursor(sessionPaths, advanceTo);
+  }
 
   // Stand-down note (never a block): a newer instance of this durable identity claimed the baton.
   if (superseded && !messages.length) {
@@ -147,14 +188,11 @@ async function main(stdinRaw) {
 
   if (!messages.length) return "{}";
 
-  // Advance the cursor immediately so we don't re-inject these on the next tool call.
-  try { writeFileSync(cursorFile, String(next)); } catch {}
-
-  const lines = messages.map(m => {
-    const direct = m.to === session;
-    const tag = direct ? "📨 DIRECT" : "📣 broadcast";
-    const when = (() => { try { return new Date(m.ts).toLocaleTimeString(); } catch { return ""; } })();
-    return `- ${tag} from ${sanitize(m.from)}${when ? ` (${when})` : ""}: ${sanitize(m.text)}`;
+  const { lines } = formatHookMessages(messages, {
+    session,
+    limit: MAX_INJECT,
+    capChars: MAX_INJECT_CHARS,
+    sanitize,
   });
 
   const ctx =
