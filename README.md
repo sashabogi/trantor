@@ -28,8 +28,6 @@ It has three parts:
 - **The `trantor` CLI** (macOS and Linux) — installs and wires your agent CLIs, starts and swaps crew seats in isolated git worktrees, manages machines and hubs, and runs the runner harness.
 - **The hub** (local or shared remote) — keeps the project board, signed message bus, presence, verification gates, turn telemetry, and dispatcher state for the desktop app, CLI, remote seat machines, and iPhone/iPad companion app.
 
-![Trantor Workspace](docs/images/workspace.png)
-
 ## Install and first run
 
 ### Prerequisites
@@ -122,25 +120,17 @@ The Workspace (shown at the top of this page) brings every live seat, its termin
 
 Track cards across **Lanes**, **List**, **Dependencies**, and **By seat** views, filter to **Needs you** or **Drill owed**, and open any card's drawer for its **Overview** (drill and acceptance checklist), **Code**, **Story**, and **Timeline**.
 
-![Trantor Board](docs/images/board.png)
-
 ### Agents
 
 Inspect the live **Roster** across every connected machine, add, swap, or stop seats, adjust the per-project **Overseer** autonomy ladder (observe, warn, gate, auto), manage project links and permission grants, check **Harnesses and models**, and monitor the always-on duty seat.
-
-![Trantor Agents](docs/images/agents.png)
 
 ### Usage and costs
 
 Combine live subscription windows and prepaid balances, turn and wasted-turn telemetry, daily vendor charts, and Scrooge savings vs. all-frontier routing, with CSV export by agent, card, and project.
 
-![Trantor Usage](docs/images/usage.png)
-
 ### Settings
 
 Opens on **General** and searches every control across **You**, **Crew**, **Code and git**, and **System** — including **Seats**, **Sessions and handoffs**, **Privacy** (the private leak deny list), **Resource guardian**, **Agents and harnesses**, and **Source control**.
-
-![Trantor Settings](docs/images/settings.png)
 
 Additional screens include **Dashboard**, **Inbox**, **Graph**, **Feed**, **Bus**, **Messages**, **Extensions**, and **All projects**. Read the full [user guide](docs/guide/index.md).
 
