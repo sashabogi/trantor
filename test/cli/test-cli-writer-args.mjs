@@ -87,7 +87,7 @@ test("helper passes child flags through after the option separator", () => {
 });
 
 const writers = [
-  "setup", "doctor", "canary", "sim", "connect", "profile", "provider", "relay", "secrets", "keys",
+  "setup", "doctor", "canary", "sim", "connect", "config", "profile", "provider", "relay", "secrets", "keys",
   "machine", "memory", "advise", "dispatch", "up", "open", "herdr", "autonomy", "agent-settings", "adopt",
   "integrate", "review", "harvest", "sync", "release", "down", "swap", "prune", "restore", "hub", "project",
   "gate", "backfill", "sweep", "reconcile", "init-hooks", "new", "recost", "handoff", "takeover", "drill",

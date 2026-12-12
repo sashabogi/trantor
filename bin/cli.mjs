@@ -15,6 +15,7 @@ const WRITERS = {
   canary: "trantor canary [--json] [--daily] [--features <name…>] | check | attach <path…> | brief | install | uninstall | plist",
   sim: "trantor sim <boot|install|launch|screen|tap|swipe|type|shutdown> [options]",
   connect: "trantor connect [--dry-run]",
+  config: "trantor config get <key> | set <key> <value> | unset <key> | list | deny list|add|remove | probes <project> [--json]",
   profile: "trantor profile [show] | set <provider=plan…>",
   provider: "trantor provider <status|login|verify|add|remove> [options]",
   relay: "trantor relay [run|install|status|uninstall] [--json]",
@@ -103,6 +104,7 @@ switch (cmd) {
   case "canary":  run("bin/canary.mjs"); break;
   case "sim":     run("bin/sim.mjs"); break;
   case "connect": run("bin/connect.mjs"); break;
+  case "config": run("bin/config.mjs"); break;
   case "profile": run("bin/profile.mjs"); break;
   case "provider": case "providers": run("bin/provider.mjs"); break;
   case "relay": run("bin/relay.mjs"); break;
@@ -369,6 +371,7 @@ switch (cmd) {
   trantor doctor      where do I stand? hub/plugin/CLIs/auth/keys/profile, with copy-paste fixes (--fix: also re-signs herdr so Screen Recording survives its updates)
   trantor sim         drive the owned iOS Simulator through AXe: boot|install|launch|screen|tap|swipe|type|shutdown
   trantor connect     (re)wire every installed AI CLI to the bus
+  trantor config      machine settings: get · set · unset · list; private deny list; handoff probes [--json]
   trantor profile     declare your plans:  trantor profile set claude=max codex=plus deepseek=api
   trantor provider    bring ANY model (BYOM): list · status [--json] · verify <name> --key … · add <name> --key … · remove <name>
   trantor relay       opt-in headless phone relay: run · install · status · uninstall (requires config relay.crew:true)
