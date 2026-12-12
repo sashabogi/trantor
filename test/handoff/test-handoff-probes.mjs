@@ -161,7 +161,7 @@ try {
 
   console.log("\nslow and failing probes");
   {
-    const failSecret = "sk-failstderr9876543210";
+    const failSecret = "sk-" + "failstderr9876543210";
     writeProbes("proj", [
       { name: "slow-launchd", command: "sleep 10", timeoutMs: 200 },
       { name: "broken-db", command: `echo "auth error ${failSecret}" >&2; exit 2`, timeoutMs: 2000 },
@@ -188,9 +188,9 @@ try {
   console.log("\nsecret redaction");
   {
     const envSecret = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
-    const skSecret = "sk-live-secretvalue987654321";
+    const skSecret = "sk-" + "live-secretvalue987654321";
     const bearerSecret = "eyJhbGciOiJIUzI1NiJ9.supersecretpayload";
-    const ghpSecret = "ghp_1234567890abcdefghij1234567890abcd";
+    const ghpSecret = "ghp_" + "1234567890abcdefghij1234567890abcd";
     writeProbes("proj", [
       {
         name: "creds",
@@ -237,7 +237,7 @@ try {
 
   console.log("\nend-to-end through writeHandoff");
   {
-    const liveSecret = "sk-e2esecret1234567890abcdef";
+    const liveSecret = "sk-" + "e2esecret1234567890abcdef";
     writeProbes("proj", [
       { name: "launchd", command: "printf 'com.app.worker running\\ncom.app.sync idle\\n'" },
       { name: "creds-e2e", command: `echo "key=${liveSecret}"` },

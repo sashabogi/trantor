@@ -32,7 +32,7 @@ function runChild(args, { cwd = ROOT, env }) {
 const work = mkdtempSync(join(tmpdir(), "trantor-15855-"));
 const busDir = join(work, ".agent-bus");
 mkdirSync(busDir, { recursive: true });
-const project = "permit-leads-platform";
+const project = "acme-leads-platform";
 const projectDir = join(work, project);
 mkdirSync(projectDir, { recursive: true });
 const host = "test-mac";

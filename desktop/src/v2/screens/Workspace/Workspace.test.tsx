@@ -126,7 +126,7 @@ const terminalAgents = () => [...host.querySelectorAll('[data-slot="seat"] [data
 describe("seat strip", () => {
   it("keeps a remote seat selected as the source-control scope", async () => {
     mem.set("trantor.v2.mode", "orchestrator");
-    const peers = PEERS.map(p => p.session === "codex-8:trantor" ? { ...p, machine: "netcup" } : p);
+    const peers = PEERS.map(p => p.session === "codex-8:trantor" ? { ...p, machine: "server-1" } : p);
     await mountScreen(fakeClient([], [], peers));
     await click(chipFor("codex-8"));
     await click(host.querySelector('button[aria-label="Open files"]'));

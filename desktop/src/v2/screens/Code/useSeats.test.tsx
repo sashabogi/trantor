@@ -11,7 +11,7 @@ import type { SeatInfo } from "./model";
 class SeatClient extends HubClient {
   override async peers() {
     return [
-      { session: "codex-12:trantor", machine: "netcup" },
+      { session: "codex-12:trantor", machine: "server-1" },
       { session: "claude-5:trantor", machine: "mac" },
     ];
   }
@@ -55,7 +55,7 @@ const render = () => act(async () => { root.render(<Probe />); });
 
 it("keeps a successful remote history-only panel distinct from a local worktree", async () => {
   await render();
-  expect(seats.find(s => s.seat === "codex-12")).toMatchObject({ machine: "netcup", hasWorktree: false, branch: null });
+  expect(seats.find(s => s.seat === "codex-12")).toMatchObject({ machine: "server-1", hasWorktree: false, branch: null });
   expect(seats.find(s => s.seat === "claude-5")).toMatchObject({ hasWorktree: true, branch: "seat/claude-5" });
 });
 
