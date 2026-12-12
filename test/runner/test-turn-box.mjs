@@ -5,26 +5,10 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createContext, runInContext } from "node:vm";
-import { drillEnv } from "../drill-env.mjs";
-import * as classify from "../../lib/classify-failure.mjs";
-import { redactKeys } from "../../lib/redact.mjs";
-import { parseTurnTokens } from "../../lib/turn-policy.mjs";
-import { writeTurnState } from "../../lib/turnstate.mjs";
-import { withEnvFiles } from "../../lib/project.mjs";
-import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
-import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
-import { afterTurn } from "../../lib/burn-guard.mjs";
-import { snapshotBeforeCut } from "../../bin/cut-snapshot.mjs";
-import { newContainers, recordContainers } from "../../lib/docker-janitor.mjs";
-import * as usage from "../../lib/turn-usage.mjs";
-import * as fitness from "../../lib/fitness.mjs";
+import { runInContext } from "node:vm";
+import { createRunnerContext, evalRunTurn, KIMI_CLI_SOURCE, RUN_TURN_SOURCE } from "./runner-globals.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
-const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
-const turnSource = source.slice(source.indexOf("async function runTurn("), source.indexOf("\n// What the NEXT state step"))
-  .replaceAll("import.meta.dirname", JSON.stringify(join(ROOT, "bin")));
-const kimiSource = source.match(/kimi:\s*({ first:[\s\S]*?sid:.*? }),/)[1];
 const outputDir = join(ROOT, ".agent-bus-out");
 fs.mkdirSync(outputDir, { recursive: true });
 
@@ -57,25 +41,8 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
   const rows = [], logs = [];
   let sawMarker = false, spawnResult;
   const record = (...args) => logs.push(args.join(" "));
-  const context = createContext({
-    spawnSeat: (shell, options) => context.spawnSync("/bin/bash", ["-c", shell], options),
-    CREW_ADAPTER_VERSION: "crew-v3", SEAT_ENV_FILE: "/nonexistent/seat-env/test.env", IN_SEAT_WORKTREE: false,
-    cachedAccountIdentity: { provider: "kimi", subject: null, reason: "subject_unavailable:kimi" },
-    ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
-    // #6393: the store is keychain I/O, stubbed empty like the hub; the shell helpers are the real ones.
-    shadowEnv, withSecretExports, resolveSecrets: () => ({}),
-    // #7749: the real turn-state writer, aimed at the drill's bus dir — not the live ~/.agent-bus.
-    writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
-    // #14214: the group reaper runs for real in this drill — the real kill, from the test process.
-    process: { env: drillEnv({ HOME: work, PATH: `${bin}:${process.env.PATH}` }), execPath: process.execPath, kill: process.kill.bind(process) },
-    homedir: () => work, hostId: () => "Workstation-A", gitOut: () => "unchanged-head", registerStatus: record,
-    // #7759 helpers, stubbed like gitOut: no hub in this sandbox, so bus activity reads as none.
-    latestBusEventId: async () => 0, busActivitySince: async () => false, busMessagesSince: async () => [], turnDelivered: () => false,
-    // #9778: runTurn snapshots containers at both ends — docker reads as absent in this sandbox.
-    listContainers: () => null, newContainers, recordContainers, snapshotBeforeCut,
-    OC_DB: join(work, "absent-opencode.db"),
-    banner: record, log: record, cmuxStatus: record, herdrAgent: record, killWatchdog: record,
-    spawn: () => ({ unref: record }), telemetry: row => rows.push(row),
+  const context = createRunnerContext({ work, bus, bin, record, proj: "box-drill", maxMs }, {
+    telemetry: row => rows.push(row),
     spawnSync: (cmd, args, opts) => {
       // #14214: only the turn shell itself is observed; the group listing passes through untouched.
       if (cmd !== "/bin/bash") return spawnSync(cmd, args, opts);
@@ -90,29 +57,9 @@ echo 'the runner can move on to its next wake without a redelivery ladder or a p
       if (path === join(bus, "turncut-kimi-box-drill") && exists) sawMarker = true;
       return exists;
     },
-    AGENT: "kimi", PERSONA: "kimi", PROJ: "box-drill", SESSION: "kimi:box-drill", HUB: "http://127.0.0.1:1",
-    // module consts the extracted runTurn reads (#7777): this sandbox launches with no CREW_EFFORT,
-    // so the effort record is null and its flag renders as the empty string — byte-identical command.
-    EFFORT: null, EFFORT_FLAG: { flag: "", text: "" },
-    TURN_DIR: work, ERRF: join(work, "err.txt"), TRANSCRIPT_DIR: work, RUNNER_ID: "drill",
-    MODEL: "", STATE_SCHEMA_FILE: "", TURN_MAX_MS: maxMs, TURN: 0, sid: "", inFollowUp: true,
-    PRESENCE_MS: 60000, MACHINE_LABEL: "",
-    // #7761: no ceiling here, so the box is the plain wall-clock box these drills measure.
-    TURN_CEILING_MS: 0, TURN_EXTEND_MS: 0, TURN_EXTENSIONS_MAX: 0,
-    // #7762: runTurn's telemetry row reads the module-scope sessionCard (0 = no card yet).
-    sessionCard: 0,
-    // #13923: runTurn exports the seat-instance stamp into the turn shell.
-    BOOT_TS: Date.now(),
-    seatBuildCacheEnv: (env) => env,   // #12270: the shared-cache env is the runner's; identity here
-    // #7914: runTurn records each BOX cut on the module-scope cut chain the park notice reads.
-    cutChain: [],
-    // #13474: runTurn feeds the burn counters and saves WIP at a cut; neither is under test here.
-    cardTokens: 0, cardCommits: 0, afterTurn, saveWipLogged: record,
-    // #11855: the card context cap is off here; these drills measure the box, not the cap.
-    CAPCFG: { cap: 0 }, capFreshTurn: 0,
-    DRIVER: "kimi", effortForTurn: () => ({ flag: "", text: "", changed: false }),
   });
-  runInContext(`const cli = ${kimiSource};\n${inheritBoxOutput ? turnSource.replace(") >/dev/null 2>&1 & boxpid", ") & boxpid") : turnSource}`, context);
+  const turnSource = inheritBoxOutput ? RUN_TURN_SOURCE.replace(") >/dev/null 2>&1 & boxpid", ") & boxpid") : RUN_TURN_SOURCE;
+  evalRunTurn(context, `const cli = ${KIMI_CLI_SOURCE};\n${turnSource}`);
   await runInContext('runTurn("finish this drill", true)', context);
   assert.match(fs.readFileSync(join(work, "cli-kill.txt"), "utf8"), /\/signal-guard\/\d+\/kill\n$/);
   assert.equal(fs.readFileSync(join(work, "supervisor-kill.txt"), "utf8"), "builtin\n");

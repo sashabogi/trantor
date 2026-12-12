@@ -8,26 +8,12 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createContext, runInContext } from "node:vm";
+import { runInContext } from "node:vm";
 import { drillEnv } from "../drill-env.mjs";
-import * as classify from "../../lib/classify-failure.mjs";
-import { redactKeys } from "../../lib/redact.mjs";
-import { parseTurnTokens, reasonWithBalances } from "../../lib/turn-policy.mjs";
-import { snapshotBeforeCut } from "../../bin/cut-snapshot.mjs";
-import { newContainers, recordContainers } from "../../lib/docker-janitor.mjs";
-import { readTurnStateFile, refreshTurnLiveness, writeTurnState, writeTurnStateFile } from "../../lib/turnstate.mjs";
-import { withEnvFiles } from "../../lib/project.mjs";
-import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
-import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
-import { afterTurn } from "../../lib/burn-guard.mjs";
-import * as usage from "../../lib/turn-usage.mjs";
-import * as fitness from "../../lib/fitness.mjs";
+import { readTurnStateFile, refreshTurnLiveness, writeTurnStateFile } from "../../lib/turnstate.mjs";
+import { createRunnerContext, evalRunTurn } from "./runner-globals.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
-const source = fs.readFileSync(join(ROOT, "bin/crew-runner.mjs"), "utf8");
-const turnSource = source.slice(source.indexOf("async function runTurn("), source.indexOf("\n// What the NEXT state step"))
-  .replaceAll("import.meta.dirname", JSON.stringify(join(ROOT, "bin")));
-const kimiSource = source.match(/kimi:\s*({ first:[\s\S]*?sid:.*? }),/)[1];
 const outputDir = join(ROOT, ".agent-bus-out");
 fs.mkdirSync(outputDir, { recursive: true });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -47,47 +33,12 @@ async function drill(t, { maxMs, cliBody }) {
   fs.writeFileSync(join(bin, "kimi"), cliBody, { mode: 0o755 });
   const rows = [], logs = [];
   const record = (...args) => logs.push(args.join(" "));
-  const context = createContext({
-    spawnSeat: (shell, options) => context.spawnSync("/bin/bash", ["-c", shell], options),
-    CREW_ADAPTER_VERSION: "crew-v3",
-    // #15788: runTurn reads provider balances after a stall cut; no balances here.
-    balanceRows: async () => [], reasonWithBalances,
-    // #15863: the per-seat env file; none here.
-    SEAT_ENV_FILE: "/nonexistent/seat-env/test.env", IN_SEAT_WORKTREE: false,
-    cachedAccountIdentity: { provider: "kimi", subject: null, reason: "subject_unavailable:kimi" },
-    ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
-    // #6393: the store is keychain I/O, stubbed empty like the hub; the shell helpers are the real ones.
-    shadowEnv, withSecretExports, resolveSecrets: () => ({}),
-    // #7749: the real turn-state writer, aimed at the drill's bus dir — not the live ~/.agent-bus.
-    writeTurnState: (agent, proj, patch) => writeTurnState(agent, proj, patch, bus),
-    process: { env: drillEnv({ HOME: work, PATH: `${bin}:${process.env.PATH}` }), execPath: process.execPath },
-    homedir: () => work, hostId: () => "Workstation-A", gitOut: () => "unchanged-head", registerStatus: record,
-    latestBusEventId: async () => 0, busActivitySince: async () => false, busMessagesSince: async () => [], turnDelivered: () => false,
-    // #9778: runTurn snapshots containers at both ends — docker reads as absent in this sandbox.
-    listContainers: () => null, newContainers, recordContainers, snapshotBeforeCut,
-    OC_DB: join(work, "absent-opencode.db"),
-    banner: record, log: record, cmuxStatus: record, herdrAgent: record, killWatchdog: record,
-    spawn: () => ({ unref: record }), telemetry: row => rows.push(row),
+  const context = createRunnerContext({ work, bus, bin, record, proj: "ts-drill", maxMs }, {
+    telemetry: row => rows.push(row),
     spawnSync: (cmd, args, opts) => spawnSync(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] }),
-    AGENT: "kimi", PERSONA: "kimi", PROJ: "ts-drill", SESSION: "kimi:ts-drill", HUB: "http://127.0.0.1:1",
-    EFFORT: null, EFFORT_FLAG: { flag: "", text: "" },
-    TURN_DIR: work, ERRF: join(work, "err.txt"), TRANSCRIPT_DIR: work, RUNNER_ID: "drill",
-    MODEL: "", STATE_SCHEMA_FILE: "", TURN_MAX_MS: maxMs, TURN: 0, sid: "", inFollowUp: true,
-    PRESENCE_MS: 60000, MACHINE_LABEL: "", sessionCard: 7749,
-    // #13923: runTurn exports the seat-instance stamp into the turn shell.
-    BOOT_TS: Date.now(),
-    seatBuildCacheEnv: (env) => env,   // #12270: the shared-cache env is the runner's; identity here
-    // #7761: no ceiling here, so the box is the plain wall-clock box these drills measure.
-    TURN_CEILING_MS: 0, TURN_EXTEND_MS: 0, TURN_EXTENSIONS_MAX: 0,
-    // #7914: runTurn records each BOX cut on the module-scope cut chain the park notice reads.
-    cutChain: [],
-    // #13474: runTurn feeds the burn counters and saves WIP at a cut; neither is under test here.
-    cardTokens: 0, cardCommits: 0, afterTurn, saveWipLogged: record,
-    // #11855: the card context cap is off here; this drill measures turn state, not the cap.
-    CAPCFG: { cap: 0 }, capFreshTurn: 0,
-    DRIVER: "kimi", effortForTurn: () => ({ flag: "", text: "", changed: false }),
+    sessionCard: 7749,
   });
-  runInContext(`const cli = ${kimiSource};\n${turnSource}`, context);
+  evalRunTurn(context);
   await runInContext('runTurn("finish this drill", true)', context);
   return { rows, context, bus, work, logs };
 }
