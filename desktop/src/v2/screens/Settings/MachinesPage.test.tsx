@@ -35,6 +35,11 @@ beforeEach(() => {
   mockIPC((command, payload) => {
     // SAFETY: these args are passed by machineCommand/crewApi in this test's Tauri boundary.
     const args = (payload as { args: string[] }).args;
+    if (command === "config_command") {
+      const key = args[3];
+      const value = key === "machineLabel" ? "my-laptop" : true;
+      return JSON.stringify({ key, value, default: value, configured: false, doc: key });
+    }
     calls.push(args);
     if (command === "workspace_cli") return JSON.stringify({ ok: true });
     if (args[1] === "list" && args.includes("--tailnet")) return JSON.stringify({ ok: true, devices: [{ id: "device-1", host: "studio", ssh: "100.64.0.45", dns: "studio.tail.test", online: true, os: "macOS" }, { id: "device-2", host: "laptop", ssh: "laptop.tail.test", online: false, os: "linux" }] });

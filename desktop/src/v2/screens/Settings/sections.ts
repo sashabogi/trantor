@@ -2,7 +2,7 @@
 export type SectionId =
   | "general" | "notifications" | "keyboard" | "accounts" | "phone"
   | "agents" | "autonomy"
-  | "machines" | "source" | "extensions" | "hub" | "identity" | "about";
+  | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
 export type SectionDef = {
   id: SectionId;
@@ -16,18 +16,20 @@ export type SectionDef = {
 export const GROUPS = ["You", "Crew", "Code and git", "System"] as const;
 
 export const SECTIONS: readonly SectionDef[] = [
-  { id: "general", group: "You", label: "General", desc: "app to open code in, updates", rows: ["projects folder root directory checkout development TRANTOR_DEV_ROOT", "open code in", "editor", "updates", "check now", "trantor 2.0", "onboarding"] },
+  { id: "general", group: "You", label: "General", desc: "app to open code in, updates", rows: ["projects folder root directory checkout development TRANTOR_DEV_ROOT", "open code in", "editor", "check for CLI updates at session start desktop notice for CLI updates notifications updateCheck updateDesktopNotify", "check now", "trantor 2.0", "onboarding"] },
   { id: "notifications", group: "You", label: "Notifications", desc: "when Trantor interrupts you", rows: ["notify", "alerts", "background"] },
   { id: "keyboard", group: "You", label: "Keyboard", desc: "every shortcut, grouped", rows: ["shortcuts", "keys", "chord", "command palette", "go to file", "quick open"] },
-  { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan"] },
+  { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan", "low balance (USD) (EUR) (CNY) threshold prepaid currency lowBalance.USD lowBalance.EUR lowBalance.CNY low quota (%) percent percentage remaining lowQuotaPct publish usage and warnings snapshots hubs publishUsage"] },
   { id: "phone", group: "You", label: "Phone", desc: "pairing, what it may do", rows: ["pair", "qr", "iphone", "relay chat"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude code", "agent clis", "versions", "compatibility"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope"] },
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub", desc: "Project connections", rows: ["hub", "pins", "reachable"] },
-  { id: "machines", group: "System", label: "Machines", desc: "Computers, names and seat placement", rows: ["tailnet", "tailscale", "ssh", "add a machine", "health"] },
+  { id: "machines", group: "System", label: "Machines", desc: "Computers, names and seat placement", rows: ["tailnet", "tailscale", "ssh", "add a machine", "health heartbeat healthHeartbeat publish runner this machine label local hostname machineLabel"] },
   { id: "identity", group: "System", label: "Identity and keys", desc: "signed requests, keychain", rows: ["signed", "key", "identity"] },
+  { id: "privacy", group: "System", label: "Privacy", desc: "Names blocked from commits", rows: ["leak deny list name to block masking reveal add remove leak-deny.txt"] },
+  { id: "guardian", group: "System", label: "Resource guardian", desc: "Runaway workers and memory limits", rows: ["guardian mode dry run report only (dry run) stop runaway workers resourceGuardian.dryRun", "per-tree memory cap (GiB) per tree GiB bytes resourceGuardian.treeBytes", "keep list executables exemptions resourceGuardian.keep", "remaining thresholds read only sampleMs orphanMs orphanBytes swapGrowthBytes swapWindowMs pressureMs pressureMinBytes stopIntervalMs psiSomeAvg10 graceMs"] },
   { id: "about", group: "System", label: "About", desc: "version, release notes", rows: ["version", "what's new", "release notes", "changelog"] },
 ];
 
