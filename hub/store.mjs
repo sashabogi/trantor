@@ -84,14 +84,24 @@ function hasDrillLine(t, b = {}) {
   return typeof b.note === "string" && (DRILL_LINE.test(b.note) || GATE_CMD.test(b.note));
 }
 
-// Card checklists (#5624): acceptance items are the one honest denominator for a progress bar.
-// Accepts plain strings (fresh items) or {text,done} (round-trips); caps 20 items x 200 chars.
-// Returns null for a non-array so callers can distinguish "not sent" from "sent empty".
+const CHECKLIST_EVIDENCE_MAX = 300;
+function cleanChecklistNote(v) {
+  if (typeof v !== "string") return "";
+  const s = stripNulText(v).replace(/\s+/g, " ").trim();
+  return s ? s.slice(0, CHECKLIST_EVIDENCE_MAX) : "";
+}
 function cleanChecklist(v) {
   if (!Array.isArray(v)) return null;
   return v.slice(0, 20)
-    .map(it => typeof it === "string" ? { text: it.slice(0, 200), done: false }
-      : { text: String(it?.text ?? "").slice(0, 200), done: !!it?.done })
+    .map(it => {
+      if (typeof it === "string") return { text: stripNulText(it).slice(0, 200), done: false };
+      const dropped = cleanChecklistNote(it?.dropped);
+      if (dropped) return { text: stripNulText(it?.text ?? "").slice(0, 200), done: false, dropped };
+      const item = { text: stripNulText(it?.text ?? "").slice(0, 200), done: !!it?.done };
+      const evidence = item.done ? cleanChecklistNote(it?.evidence) : "";
+      if (evidence) item.evidence = evidence;
+      return item;
+    })
     .filter(it => it.text);
 }
 function runTaskBootMigrations() {
@@ -490,6 +500,6 @@ setInterval(persist, persistTickMs).unref?.();
       return task;
     },
     state, durableStore, persist, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
-    turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanDrill, hasDrillLine, stripNulText,
+    turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }

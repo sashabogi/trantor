@@ -34,11 +34,8 @@ git(["add", "-A"]);
 const commit = (msg) => { git(["add", "-A"]); git(["-c", "user.name=drill", "-c", "user.email=drill@x", "commit", "-q", "-m", msg]); };
 commit("init");
 const SHA = git(["rev-parse", "HEAD"]);
-// #9832: the blast drills used the REAL graft and so inherited its AVAILABILITY — under host
-// load graft missed blastRadius's 2.5s box and 8a-8c read "blast: unavailable" (the 10-01 red:
-// 4 fails, all blast). What they test is mcp.mjs's SHAPING of graft's output, not graft itself,
-// so every drill runs against a stub GRAFT_BIN with graft's exact CLI and JSON shape — instant,
-// deterministic, no PATH dependency. 8d/8e still cover the fail-open paths (absent / slow).
+// #9832: blast drills test mcp.mjs's shaping of graft output, so they use a deterministic stub
+// GRAFT_BIN instead of host graft; 8d/8e still cover the fail-open paths (absent / slow).
 const STUB = join(W, "stub-graft");
 writeFileSync(STUB, `#!/usr/bin/env node
 const { execFileSync } = require("node:child_process");
@@ -116,7 +113,7 @@ const take = (id) => call("relay_task_move", { id, status: "doing" });
 {
   // created directly on the hub so the ASSIGNER is the orchestrator, not the seat itself
   const r = await fetch(`${HUB}/task`, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ project: "hollowproj", title: "hollow card", by: ORCH, checklist: ["code lands", "tests green"] }) });
+    body: JSON.stringify({ project: "hollowproj", title: "hollow card", by: ORCH }) });
   const id = (await r.json()).task.id;
   await take(id);
   await call("relay_task_move", { id, status: "testing", note: "finished it" });
@@ -133,7 +130,7 @@ const take = (id) => call("relay_task_move", { id, status: "doing" });
 
 // ---- 2. a real diff since the taken-sha -> NOT flagged ------------------------------------------
 {
-  const id = await addCard("real-diff card", ["code lands", "tests green"]);
+  const id = await addCard("real-diff card");
   await take(id);
   writeFileSync(join(REPO, "feature.mjs"), "export const x = 1;\n");
   git(["add", "feature.mjs"]);
@@ -190,7 +187,8 @@ const take = (id) => call("relay_task_move", { id, status: "doing" });
   const id = await addCard("unanchored card", ["check lands", "drill green"]);
   await take(id);
   writeFileSync(join(REPO, "feature.mjs"), "export const x = 2;\n");
-  await call("relay_task_check", { id, index: 0 });
+  await call("relay_task_check", { id, index: 0, evidence: "node test/runner/test-hollow-move.mjs 6/6" });
+  await call("relay_task_check", { id, index: 1, dropped: "covered by unit drill" });
   await call("relay_task_move", { id, status: "testing", note: "tests: node test/runner/test-hollow-move.mjs — 6/6 green on origin/main" });
   const card = await getCard(id);
   ok("#7754: the move still lands", card?.status === "testing", card?.status);
@@ -216,7 +214,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   body: JSON.stringify({ from: ORCH, to: SESSION, project: "hollowproj", text: `take #${id}\nbase: ${base}` }) });
 {
   // 8a. the contract's base sha, one changed lib/a.mjs imported by two files
-  const id = await addCard("blast card", ["code lands"]);
+  const id = await addCard("blast card");
   const base = git(["rev-parse", "HEAD"]);
   await contract(id, base);
   await take(id);

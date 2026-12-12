@@ -268,12 +268,26 @@ server.tool("relay_task_add", "Add a Kanban card (defaults: this project, assign
     return { content: [{ type: "text", text: `card #${task.id} added to ${proj}: "${title}" [${task.status}]${phase?` · phase ${phase}`:""}${task.checklist?.length?` · ${task.checklist.length} acceptance item(s)`:""}${task.drill ? " · drill set" : " · NO DRILL — the hub will refuse done until one is set"}` }] };
   });
 
-server.tool("relay_task_check", "Tick (or untick) one checklist item on a card. Tick only when genuinely met (tests run, behavior observed), never to move the progress bar. Items are 0-indexed in relay_task_add order.",
-  { id: z.number().describe("card id"), index: z.number().int().min(0), done: z.boolean().optional() },
-  async ({ id, index, done }) => {
-    const { task } = await api("POST", "/task/checklist-toggle", { id, index, done: done !== false, by: SESSION });
-    const n = task.checklist.filter(c => c.done).length;
-    return { content: [{ type: "text", text: `card #${id} checklist: [${done !== false ? "x" : " "}] "${task.checklist[index].text}" — ${n}/${task.checklist.length} done` }] };
+server.tool("relay_task_check", "Tick (or untick) one checklist item on a card, or close it as dropped with a reason. Tick only when genuinely met and attach `evidence` (commit, file, command or number, max 300 chars) — the hub refuses a seat's move to testing if any checklist item lacks evidence or a dropped reason. Items are 0-indexed in relay_task_add order.",
+  { id: z.number().describe("card id"), index: z.number().int().min(0), done: z.boolean().optional(),
+    evidence: z.string().max(300).optional().describe("what proves this item is met: commit, file, command or number (max 300 chars)"),
+    dropped: z.string().max(300).optional().describe("close this item as dropped with a reason instead of done (max 300 chars)") },
+  async ({ id, index, done, evidence, dropped }) => {
+    const payload = { id, index, by: SESSION };
+    if (dropped !== undefined) {
+      payload.dropped = dropped;
+      payload.done = false;
+      if (evidence !== undefined) payload.evidence = evidence;
+    } else {
+      payload.done = done !== false;
+      if (evidence !== undefined) payload.evidence = evidence;
+    }
+    const { task } = await api("POST", "/task/checklist-toggle", payload);
+    const item = task.checklist[index];
+    const closed = task.checklist.filter(c => c.done || c.dropped).length;
+    const mark = item.dropped ? "-" : item.done ? "x" : " ";
+    const detail = item.dropped ? ` (dropped: ${item.dropped})` : item.evidence ? ` (evidence: ${item.evidence})` : "";
+    return { content: [{ type: "text", text: `card #${id} checklist: [${mark}] "${item.text}"${detail} — ${closed}/${task.checklist.length} done` }] };
   });
 
 server.registerTool("relay_task_move", {
@@ -284,7 +298,7 @@ server.registerTool("relay_task_move", {
     // #7750: seat-side hollow-move check. The hub cannot see this worktree, so the evidence is
     // gathered HERE at report time; a hollow move still lands (never blocks a no-code card), the
     // note is prefixed HOLLOW: and the card's assigner gets one bus line. Never throws into the move.
-    let outNote = note, blast;
+    let outNote = note, blast, hollowAlert = null;
     try {
       if (status === "doing") markDoing(process.cwd(), id);
       if (status === "testing" || status === "done") {
@@ -302,8 +316,8 @@ server.registerTool("relay_task_move", {
           outNote = `HOLLOW: ${what} — ${note || "(no note)"}${line ? `\n${line}` : ""}`.slice(0, 2000);
           const assigner = task?.by;
           if (assigner && assigner !== SESSION) {
-            await api("POST", "/send", { from: SESSION, to: assigner, wake: false,
-              text: `HOLLOW move on #${id} -> ${status} by ${SESSION}: ${what}. The move landed; the note is flagged on the card.` });
+            hollowAlert = { from: SESSION, to: assigner, wake: false,
+              text: `HOLLOW move on #${id} -> ${status} by ${SESSION}: ${what}. The move landed; the note is flagged on the card.` };
           }
         }
       }
@@ -317,6 +331,7 @@ server.registerTool("relay_task_move", {
         structuredContent: { id, status, moved: false, note: error.hubError || error.message } };
       throw error;
     }
+    if (hollowAlert) await api("POST", "/send", hollowAlert).catch(() => {});
     return { content: [{ type: "text", text: `card #${id} -> ${status}` }],
       structuredContent: { id, status, moved: true, note: outNote } };
   });
@@ -496,7 +511,11 @@ function cardView(tasks, id, proj) {
   if (deps.length) out.push(`depends on:\n  ${deps.join("\n  ")}`);
 
   if (Array.isArray(card.checklist) && card.checklist.length) {
-    out.push(`checklist:\n  ${card.checklist.map((c, i) => `[${c.done ? "x" : " "}] ${i}. ${c.text || c}`).join("\n  ")}`);
+    out.push(`checklist:\n  ${card.checklist.map((c, i) => {
+      const mark = c?.dropped ? "-" : c?.done ? "x" : " ";
+      const detail = c?.dropped ? ` (dropped: ${c.dropped})` : c?.evidence ? ` (evidence: ${c.evidence})` : "";
+      return `[${mark}] ${i}. ${c?.text || c}${detail}`;
+    }).join("\n  ")}`);
   }
 
   const log = Array.isArray(card.log) ? card.log : [];
@@ -534,7 +553,7 @@ const fullCardShape = {
   model: z.string().optional(),
   drill: z.string().optional(),
   dependsOn: z.array(z.object({ id: z.number(), title: z.string(), status: z.string() })),
-  checklist: z.array(z.object({ text: z.string(), done: z.boolean() })),
+  checklist: z.array(z.object({ text: z.string(), done: z.boolean(), evidence: z.string().optional(), dropped: z.string().optional() })),
   notes: z.array(z.object({ by: z.string(), text: z.string() })),
   relatedDone: z.array(z.object({ id: z.number(), title: z.string(), noteCount: z.number() })),
 };
@@ -555,7 +574,12 @@ function cardStructured(tasks, id) {
     const t = tasks.find(x => x.id === d);
     return t ? { id: t.id, title: String(t.title || ""), status: t.status || "unknown" } : { id: d, title: "", status: "unknown" };
   });
-  const checklist = (Array.isArray(card.checklist) ? card.checklist : []).map(c => ({ text: String(c?.text ?? c ?? ""), done: !!c?.done }));
+  const checklist = (Array.isArray(card.checklist) ? card.checklist : []).map(c => {
+    const item = { text: String(c?.text ?? c ?? ""), done: !!c?.done };
+    if (c?.evidence) item.evidence = String(c.evidence);
+    if (c?.dropped) item.dropped = String(c.dropped);
+    return item;
+  });
   const notes = (Array.isArray(card.log) ? card.log : []).map(e => ({ by: e?.by || "?", text: String(e?.text || "") }));
   const mine = titleWords(card.title);
   const relatedDone = tasks
