@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.89 (2026-12-11)
+
+- Settings opens on General instead of Autonomy, and each section appears once. The Phone card and the Working agreements text no longer repeat under Autonomy, and Working agreements, which was never a setting, moved to the onboarding and the README.
+- New Settings pages: Seats (idle seat retirement, a commit author per project), Sessions and handoffs (restore after reboot, idle orchestrator panes, when to hand off, operator names), Privacy (the private names your commits are checked against) and Resource guardian.
+- More settings you can now change in the app: low balance and quota warnings, CLI update checks, this machine's health reporting, and the handoff mode (ask or automatic).
+- The Deploy, Replace a dead seat and Retry a failed turn switches are gone, because nothing acted on them.
+- A new onboarding for Trantor 2.0 explains the orchestrator and its crew, cards and drills, machines and the phone, the autonomy and git modes, and the main screens, then opens your project's Workspace. If you've used Trantor before, it offers the new tour once.
+
 ## CLI 0.18.191 (2026-12-11)
 
 - New `trantor config` command for the settings the desktop app now edits: `get`, `set`, `unset` and `list`, plus `trantor config deny` for the private leak deny list. It only accepts keys it knows and writes the config file safely.
