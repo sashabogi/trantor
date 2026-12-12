@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.192 (2026-12-12)
+
+- The hub keeps its dispatcher tables to a bounded size. Each kind of record has a retention window and a cap, the newest record for every key is always kept, and governance records (policy activations, rollout drills and approvals) are never removed. Pruning runs hourly in batches. It starts in dry-run mode, which only logs what it would delete, until you set `RELAY_DISPATCHER_PRUNE=on` on the hub.
+- The dispatcher's audit sequence is now a counter instead of a count of the whole log, so it stays correct when old rows are pruned, and the policy draft is computed outside the store lock.
+
 ## Trantor 2.1.89 (2026-12-11)
 
 - Settings opens on General instead of Autonomy, and each section appears once. The Phone card and the Working agreements text no longer repeat under Autonomy, and Working agreements, which was never a setting, moved to the onboarding and the README.
