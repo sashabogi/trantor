@@ -10,7 +10,7 @@ From left to right:
 - **Project menu.** The current project's name. Click it to switch projects, type in **Find a project** to filter, or pick **Start a project** (⌘N).
 - **Mode switch.** **Orchestrator**, **Mixed** and **Developer**. See [Modes](#modes) below. In a narrow window it folds into a single **Mode** menu.
 - **Source control policy.** A line like `land: Auto · push: Autonomy · integrate: Auto`. It tells you who may change your own checkout in the current mode. Click it to open [Settings > Source control](screens/settings.md#source-control).
-- **Search** (⌘K). Search the current project's cards, messages and files. Type `#14810` for a card or `@codex-8` for an assignee.
+- **Search** (⌘K). Search the current project's cards, messages and files. Type `#<id>` for a card or `@codex-1` for an assignee.
 - **Panel toggles.** Three buttons that show or hide the source control column (⌘B), the bottom panel (⌘J) and the chat column (⌥⌘B). A toggle is greyed out on screens that don't have that panel.
 - **Bell.** The number of decisions waiting on you. Click it to open the [Inbox](screens/inbox.md).
 - **Gear.** Opens [Settings](screens/settings.md). It carries a dot when an app update is waiting.
@@ -28,7 +28,7 @@ The mode decides how the Workspace is laid out and how much the crew may do to y
 
 Those are the defaults. You can override any of them per mode in [Settings > Source control](screens/settings.md#source-control). The hub stores the policy, so the app, the CLI and the orchestrator all follow the same rule. Switching mode changes the policy in force for the project, which is why the policy line in the top bar changes with it.
 
-**Orchestrator** shows the seat strip, one seat's terminal, changes or browser in the middle, the source control column on the left and the orchestrator chat on the right. It's the layout in the screenshot above.
+**Orchestrator** shows the seat strip, one seat's terminal, changes or browser in the middle, the source control column on the left and the orchestrator chat on the right.
 
 **Mixed** uses the Developer layout but opens on a **Review** tab: every crew seat's committed changes, split into hunks you approve, reject or ask about. Nothing lands until every hunk is approved. See [Review and land work](workflows.md#review-and-land-work).
 
@@ -67,7 +67,9 @@ When a newer app release exists, a banner reads "Trantor v… is available. You 
 - **Update now** downloads and installs the release, then relaunches the app.
 - **Later** hides the banner for that version until the app restarts.
 
-After an update, a **What's new in Trantor …** sheet opens once by itself. It lists the notes of every app release since the last one whose notes you closed, with a heading per version when there is more than one. Closing it marks those notes read, so it doesn't come back for them, and a release with no notes never opens it. From 2.1.62 you can open the current release's notes again from **Settings > About > What's new**.
+After an update, a **What's new in Trantor …** sheet opens once by itself. It lists the notes of every app release since the last one whose notes you closed, with a heading per version when there is more than one. Closing it marks those notes read, so it doesn't come back for them, and a release with no notes never opens it. You can open the current release's notes again from **Settings > About > What's new**.
+
+When the installed `trantor` CLI is older than the desktop app requires, a separate **Update CLI** banner lets you update both the CLI and the Claude Code plugin in one click.
 
 ## Keyboard shortcuts
 

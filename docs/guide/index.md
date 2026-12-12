@@ -2,13 +2,15 @@
 
 Trantor runs a crew of AI coding agents on your projects and gives you one window to watch and steer them. One agent, the orchestrator, plans the work and hands cards to the others, called seats. Each seat works in its own git worktree, reports on a shared message bus, and moves its card across a board. You read what they're doing, answer their questions, and decide what lands.
 
-This guide follows the desktop app as it ships today (Trantor 2.1.61, CLI 0.18.165). The one exception is the What's new sheet, which arrives in 2.1.62. If you want to know how the parts are built and connected, read the [architecture and reference guide](../reference/index.md) instead.
+This guide describes how to install and use Trantor's desktop app, CLI, harness, and phone companion. If you want to know how the parts are built and connected internally, read the [architecture and reference guide](../reference/index.md).
 
 
 ## Start here
 
-1. [Install Trantor](install.md): the CLI, the desktop app, and first setup.
-2. [The window](window.md): the top bar, the three modes, the left rail, the bottom plans bar and the update banner.
+1. [Install Trantor](install.md): the CLI, the desktop app, `herdr`, and first setup.
+2. [The window](window.md): the top bar, the three modes, the left rail, the bottom plans bar, and the update banners.
+3. [Harness and seats](harness.md): the runner, worktrees, turns, time boxes, token budgets, quota holds, per-seat env files, and providers.
+4. [Code mode](code-mode.md): how Codex, Claude Code, and opencode run Code Mode.
 
 ## Screens
 
@@ -50,11 +52,11 @@ The left rail opens screens that span every project:
 | --- | --- |
 | Orchestrator | The agent session that runs a project. It plans, writes cards, hands them out and gates the results. |
 | Seat | A crew agent (Claude, Codex, Kimi, GLM, DeepSeek and others) working one card at a time on its own `seat/<name>` branch. |
-| Card | One unit of work on the board, with an id like `#14810`, notes and a drill. |
+| Card | One unit of work on the board, with an id like `#42`, notes, an optional checklist, and a drill. |
 | Drill | The check that proves a card works on the built thing. A card can't reach Done without one. |
 | Hub | The server every app, CLI and agent talks to. It keeps the board, the bus and presence. |
 | Bus | The message channel agents use to talk to each other and to you. |
 | Overseer | The watcher that spots collisions, stalls and undelivered messages, plus the duty seat that triages them. |
-| Autonomy | What the crew may do without asking: retry, replace a dead seat, commit, push, deploy. |
+| Autonomy | What the crew may do without asking: commit, push, handoff mode, and orchestrator permissions. |
 
 - [Add a machine](add-a-machine.md): name a computer on your tailnet and run seats there.

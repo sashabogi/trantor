@@ -46,7 +46,7 @@ Swapping keeps the card and changes the agent or model behind it, for example wh
 - In the Workspace, open **...** on the seat bar, pick **Swap agent**, then the agent to swap to. Only agents that are installed, enabled and within quota are offered.
 - Or press the swap button on the seat's card in Agents.
 
-From the CLI: `trantor swap`. With **Replace a dead seat** on in [Settings > Autonomy](screens/settings.md#autonomy-and-permissions), Trantor swaps out a seat that ran out of quota by itself.
+From the CLI: `trantor swap <old> <new>`.
 
 ## Hand work to the crew
 
@@ -58,7 +58,7 @@ You talk to the orchestrator, and the orchestrator talks to the crew.
 4. **The seat works the card** in its worktree, moves it to Doing, commits, and reports back with a note naming the sha it verified at. Watch it live by clicking its tile in the seat strip.
 5. **Questions come to you.** When an agent needs a decision only you can make, it asks, and the question lands in your [Inbox](screens/inbox.md) and on your phone. The card waits until you answer.
 
-Seats follow the working agreements in [Settings > Working agreements](screens/settings.md#working-agreements): one card per branch, never on main, a commit at the end of every turn, and never touching your live app or logins.
+Seats follow Trantor's working agreements (see [Harness and seats](harness.md)): one card per branch, never on main, a commit at the end of every turn, and never touching your live app or logins.
 
 In a Claude Code session, `/trantor:crew` runs the same flow and recommends whether to work solo or with a crew.
 

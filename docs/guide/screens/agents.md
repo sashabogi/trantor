@@ -50,4 +50,4 @@ The overseer is the mechanical watcher plus the duty seat that triages what it f
 - **Installed**: each agent CLI Trantor detected, with the command that starts it (`trantor up claude`, `trantor up glm:zai-coding-plan` and so on), **Enabled** or **Disabled**, **Set default**, a link out, and an arrow for details. A disabled agent isn't offered for new seats. **Refresh** looks again.
 - **Available to install**: CLIs Trantor knows about that aren't on this machine. Install one, then refresh.
 
-The same list is in **Settings > Agents and harnesses**.
+The same list lives in [Settings > Agents and harnesses](settings.md#agents-and-harnesses), alongside verified **Agent CLIs** version checks and per-project **Code mode** controls.
