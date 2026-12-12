@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { ConfigValue } from "../../../shared/api/config";
 import { HubClient } from "../../../shared/api/client";
 import { stubMemoryStorage } from "../../ui/memoryStorage.testkit";
 import { takeSettingsSection } from "../../shell/settingsIntent";
@@ -25,13 +26,22 @@ beforeEach(() => {
       const args = (payload as { args: string[] }).args.slice(2);
       if (args[0] === "deny") return JSON.stringify({ path: "/bus/leak-deny.txt", count: 0, entries: [] });
       if (args[0] === "list") return JSON.stringify({ path: "/bus/config.json", settings: [], schema: [], seatEnvFiles: [], runnerLimits: [] });
+      if (args[0] === "probes") return JSON.stringify({ project: args[1], path: `/bus/handoff-probes/${args[1]}.json`, probes: [] });
       const key = args[1];
+      const crewDefaults = new Map<string, ConfigValue>([
+        ["seatRetirement.idleHours", 2], ["seatRetirement.keep.trantor", []], ["projects.trantor.commitAuthor", null],
+        ["resumeOnRestore", []], ["frozenProjects", []], ["paneRetireHours", 24], ["contextWarnFrac", 0.9],
+        ["contextWindow", 0], ["autoHandoffPrompt", false], ["handoffPromptTimeout", 25], ["batonSpawn", true],
+        ["batonClose", true], ["autoCloseOriginal", false], ["operatorNames", []],
+      ]);
+      if (crewDefaults.has(key)) return JSON.stringify({ key, value: crewDefaults.get(key), default: crewDefaults.get(key), configured: false, doc: key });
       const value = key === "machineLabel" ? "local-machine" : key === "resourceGuardian.keep" ? [] : key.startsWith("low") || key === "resourceGuardian.treeBytes" ? 5 : true;
       return JSON.stringify({ key, value, default: value, configured: false, doc: key });
     }
     if (command === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", commit: false, push: false, baton: "ask" }, defaults: { harness: "prompt", commit: false, push: false, baton: "ask" }, overridden: [], path: "autonomy.json" });
     if (command === "plugin:app|version") return "2.0.0";
-    if (command === "known_projects" || command === "agent_cli_compatibility") return [];
+    if (command === "known_projects") return ["trantor"];
+    if (command === "agent_cli_compatibility") return [];
     if (command === "hub_for_project") return "http://127.0.0.1:1";
     if (command === "identity_name") return "test";
     if (command === "relay_chat_get") return false;
@@ -88,4 +98,27 @@ it("routes the new system pages and mounts the account, update and machine contr
   await pick("machines"); expect(host.textContent).toContain("local-machine"); expect(host.textContent).toContain("Health heartbeat");
   await pick("privacy"); expect(host.textContent).toContain("Reveal entries"); expect(host.textContent).toContain("0 entries");
   await pick("guardian"); expect(host.textContent).toContain("Per-tree memory cap (GiB)"); expect(host.textContent).toContain("Remaining thresholds");
+});
+
+
+it("keeps both slices in their groups and routes every new page", async () => {
+  await render();
+  for (const id of ["seats", "sessions"]) {
+    const button = host.querySelector(`[data-section="${id}"]`)!;
+    expect(button.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Crew");
+  }
+  for (const id of ["privacy", "guardian"]) {
+    const button = host.querySelector(`[data-section="${id}"]`)!;
+    expect(button.closest('[role="group"]')?.getAttribute("aria-label")).toBe("System");
+  }
+  await pick("seats");
+  expect(host.textContent).toContain("Keep these seats");
+  expect(host.textContent).toContain("Author email");
+  expect(host.textContent).toContain("Runner limits");
+  await pick("sessions");
+  expect(host.textContent).toContain("Restore after reboot");
+  expect(host.textContent).toContain("Handoff threshold (%)");
+  expect(host.textContent).toContain("/bus/handoff-probes/trantor.json");
+  await pick("privacy"); expect(host.textContent).toContain("Reveal entries");
+  await pick("guardian"); expect(host.textContent).toContain("Per-tree memory cap (GiB)");
 });

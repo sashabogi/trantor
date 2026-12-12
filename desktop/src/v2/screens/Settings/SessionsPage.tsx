@@ -1,0 +1,69 @@
+import { useCallback, useState } from "react";
+import { Section } from "../../ui/Section";
+import { Select } from "../../ui/Select";
+import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
+import { keptRows } from "./sections";
+
+export const SESSION_WORDS = {
+  restore: "restore after reboot resumeOnRestore interrupted orchestrators",
+  frozen: "frozen projects frozenProjects exclude automatic restore",
+  retire: "idle orchestrator panes paneRetireHours off unattended sweep",
+  threshold: "handoff threshold contextWarnFrac percent warning context",
+  window: "context window contextWindow auto tokens",
+  prompt: "auto handoff prompt autoHandoffPrompt fresh session",
+  timeout: "handoff prompt timeout handoffPromptTimeout seconds",
+  spawn: "open successor session batonSpawn",
+  close: "close predecessor batonClose",
+  original: "close original window autoCloseOriginal",
+  operators: "operator names operatorNames list",
+  probes: "handoff probes commands per project file path read-only",
+};
+type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
+export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
+  const keep = keptRows(query, "Sessions and handoffs", SESSION_WORDS);
+  const [picked, setPicked] = useState(project);
+  const selected = projects.includes(picked) ? picked : projects[0] ?? "";
+  return <div className="flex flex-col gap-4">
+    {keep.has("restore") && <StringListSetting api={api} setting="resumeOnRestore" title="Restore after reboot" projects={projects}
+      description="Choose projects whose interrupted orchestrators may resume after reboot. Frozen projects remain excluded." />}
+    {keep.has("frozen") && <StringListSetting api={api} setting="frozenProjects" title="Frozen projects" projects={projects}
+      description="Exclude these projects from automatic restore, even if they are selected above." />}
+    {keep.has("retire") && <NumberSetting api={api} setting="paneRetireHours" title="Retire idle orchestrator panes (hours)" min={0} special="off"
+      description="Enter hours, or off for no unattended sweep. A machine environment override can take precedence." />}
+    {keep.has("threshold") && <NumberSetting api={api} setting="contextWarnFrac" title="Handoff threshold (%)" min={0.01} max={90} scale={100}
+      description="Warn or prepare a handoff at this percentage of the context window, up to 90%." />}
+    {keep.has("window") && <NumberSetting api={api} setting="contextWindow" title="Context window (tokens)" min={0} integer special="auto"
+      description="Enter auto to use the model's context window, or a token count to override it." />}
+    {keep.has("prompt") && <ToggleSetting api={api} setting="autoHandoffPrompt" title="Automatic handoff prompt"
+      description="Offer a fresh-session prompt automatically at handoff." />}
+    {keep.has("timeout") && <NumberSetting api={api} setting="handoffPromptTimeout" title="Handoff prompt timeout (seconds)" min={1} integer
+      description="How long the automatic handoff prompt waits before timing out." />}
+    {keep.has("spawn") && <ToggleSetting api={api} setting="batonSpawn" title="Open a successor session"
+      description="Allow a handoff to open the next session." />}
+    {keep.has("close") && <ToggleSetting api={api} setting="batonClose" title="Close the predecessor"
+      description="Allow a successful handoff to close the previous session." />}
+    {keep.has("original") && <ToggleSetting api={api} setting="autoCloseOriginal" title="Close the original window"
+      description="Allow an automatic handoff to close the original window." />}
+    {keep.has("operators") && <StringListSetting api={api} setting="operatorNames" title="Operator names"
+      description="Names recognized as operator actions in carried session state." />}
+    {keep.has("probes") && <Section title="Handoff probes" sub="Read-only checks carried into a handoff. Edit the project file shown below to change them.">
+      <Select label="Handoff probes project" value={selected} onChange={event => setPicked(event.target.value)} disabled={!projects.length}>
+        {!projects.length && <option value="">No known projects</option>}
+        {projects.map(name => <option key={name} value={name}>{name}</option>)}
+      </Select>
+      {selected ? <Probes key={selected} project={selected} api={api} /> : <p>Add a project to see its handoff probes.</p>}
+    </Section>}
+  </div>;
+}
+function Probes({ project, api }: { project: string; api: CrewConfigApi }) {
+  const load = useCallback(() => api.configProbes(project), [api, project]);
+  return <ReadConfig load={load} title="handoff probes">{data => <>
+    <p className="break-all text-v2-body">Edit {data.path}</p>
+    <ul className="space-y-3">{data.probes.map((probe, index) => <li key={`${probe.name}:${index}`}>
+      <div className="text-v2-base">{probe.name}</div>
+      <code className="break-all text-v2-body">{probe.command}</code>
+      <div className="text-v2-small">Timeout: {probe.timeoutMs} ms</div>
+    </li>)}</ul>
+    {!data.probes.length && <p>No handoff probes configured for {project}.</p>}
+  </>}</ReadConfig>;
+}
