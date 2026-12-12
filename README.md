@@ -155,7 +155,7 @@ Trantor mixes native agent CLIs with **OpenCode** as a universal adapter so you 
 | **Kimi** | Native `kimi` CLI | `kimi login` | Coding-plan quota (5-hour and weekly windows); also works as orchestrator |
 | **BYOM (OpenRouter, Qwen, custom)** | `opencode` | Provider API key | Wire any OpenAI-compatible endpoint with `trantor provider add` |
 
-Declare your real plans once so the Advisor (`trantor advise`) and Scrooge route work by capability and cost across your subscription and prepaid pools:
+Declare your real plans once so the Advisor (`trantor advise`, backed by the hub's planner) can weigh your subscriptions against your prepaid balances when it plans crew work. Small one-off tasks such as a summary or a quick extraction can go to Scrooge, Trantor's built-in router for cheap models (the `relay_scrooge` tool), which picks a model by capability and cost for that one call:
 
 ```bash
 trantor profile set claude=max codex=plus zai=coding-plan kimi=coding-plan deepseek=api
