@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.191 (2026-12-11)
+
+- New `trantor config` command for the settings the desktop app now edits: `get`, `set`, `unset` and `list`, plus `trantor config deny` for the private leak deny list. It only accepts keys it knows and writes the config file safely.
+- New `trantor term-run -- <command>` runs a command in Terminal, which holds the macOS permissions some tools need, waits for it, prints its output and exit code, and closes the window afterwards.
+- A timed-out inbox read no longer rewinds your inbox, so the next tool call doesn't replay hundreds of old messages. Messages shown after a tool call are capped at 20, with a line saying how many older ones are left.
+- The hub stops writing a new record every time a machine or seat reports an unchanged reading, which slows the growth of its planner tables.
+
 ## CLI 0.18.190 (2026-12-11)
 
 - Starting a seat on another machine with `trantor up --machine` copies your private leak deny list there, so a seat's own leak check catches private names before it commits. The list travels over ssh as input, is saved readable only by its owner, and is never logged.
