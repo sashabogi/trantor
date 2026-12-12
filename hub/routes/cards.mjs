@@ -34,15 +34,40 @@ function slimCard(t) {
   // Keep the ·N the board renders, so slimming costs a reader nothing visible.
   out.logCount = Array.isArray(t.log) ? t.log.length : 0;
   out.checklistCount = Array.isArray(t.checklist) ? t.checklist.length : 0;
-  out.checklistDone = Array.isArray(t.checklist) ? t.checklist.filter(item => item.done).length : 0;
+  out.checklistDone = Array.isArray(t.checklist) ? t.checklist.filter(item => item.done || !!item.dropped).length : 0;
   return out;
+}
+
+function isSeatMover(state, auth, mover) {
+  if (auth?.identity?.kind === "human") return false;
+  const peerKind = String(state.peers?.[mover]?.kind || "");
+  if (peerKind === "orch" || peerKind === "human") return false;
+  if (auth?.identity?.kind === "orch") return false;
+  return true;
+}
+
+function missingChecklistEvidence(checklist) {
+  if (!Array.isArray(checklist) || !checklist.length) return [];
+  const missing = [];
+  for (let i = 0; i < checklist.length; i++) {
+    const item = checklist[i];
+    const hasDrop = typeof item?.dropped === "string" && item.dropped.trim() !== "";
+    const hasEvidence = item?.done === true && typeof item?.evidence === "string" && item.evidence.trim() !== "";
+    if (hasDrop || hasEvidence) continue;
+    missing.push({
+      index: i,
+      text: String(item?.text ?? ""),
+      reason: item?.done ? "ticked without evidence" : "not ticked",
+    });
+  }
+  return missing;
 }
 
 export async function routeCards({ req, res, q, P, auth, ctx }) {
   const {
     state, body, json, crossProjectGuard, touch, canon, filterReadable,
     appendEvent, appendCardEvent, now, markDirty, stripNulText,
-    appendTaskLog, appendTaskNote, copyTask, copyMessage, cleanChecklist, cleanDrill, hasDrillLine, linkCommitToFocus,
+    appendTaskLog, appendTaskNote, copyTask, copyMessage, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, linkCommitToFocus,
     derivePhases, PROPOSAL_CAP, propFp, healthOf, REAP_GRACE_MS, subFp,
     prunePeers, canRead, HUB_VERSION, cmpSemver, isCardEvent, fmtAge, hubSend,
     ONLINE_MS, PEER_TTL_MS, AUTH_MODE, scopeAllows, callerProject,
@@ -210,10 +235,27 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     }
     if (req.method === "POST" && P === "/task/update") {    // move/edit a card
       const b = await body(req);
+      const testingChecklistError = (card) => {
+        if (!card || b.status !== "testing" || card.status === "testing" || card.source === "bridge") return null;
+        if (!Array.isArray(card.checklist) || !card.checklist.length) return null;
+        const mover = String(auth?.identity?.name || b.by || "").slice(0, 120);
+        if (!isSeatMover(state, auth, mover)) return null;
+        const missing = missingChecklistEvidence(card.checklist);
+        if (!missing.length) return null;
+        const list = missing.map(m => `#${m.index} "${m.text}" (${m.reason})`).join("; ");
+        return {
+          error: `checklist evidence required on card #${card.id} before testing: ${list} — tick each item with relay_task_check(evidence: ...) or close it with dropped: "<reason>"`,
+          id: card.id,
+          status: card.status,
+          missing,
+        };
+      };
       if (ctx.dispatcher) {
         try {
           const guarded = crossProjectGuard(auth, P, b);
           if (!guarded.ok) return json(res, guarded.code, { error: guarded.error });
+          const clErr = testingChecklistError(state.tasks.find(x => x.id === Number(b.id)));
+          if (clErr) return json(res, 409, clErr);
           const task = await ctx.mutateDispatcherCard(b, auth);
           if (task) return json(res, 200, { ok: true, task });
         } catch (error) {
@@ -249,6 +291,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (b.status === "done" && t.status !== "done" && t.source !== "bridge" && !hasDrillLine(t, b)) {
         return json(res, 409, { error: `no drill line on card #${t.id}: a card names what a person does on the built artifact and must see before it can be done — set \`drill\`, add a checklist item or a note starting with "Drill:", or close with a note naming the gate command you ran (build doctrine rule 1)`, id: t.id, status: t.status });
       }
+      const clErr = testingChecklistError(t);
+      if (clErr) return json(res, 409, clErr);
       // Legacy ordinary cards start at revision zero; status moves keep the contracted revision.
       t.revision ??= t.cardRevision ?? 0;
       const judgesAttempt = (b.status === 'done' && t.status !== 'done')
@@ -306,13 +350,40 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // a stale index 400s instead of silently toggling the wrong item.
     if (req.method === "POST" && P === "/task/checklist-toggle") {
       const b = await body(req); const found = state.tasks.find(x => x.id === Number(b.id));
-      const t = found && copyTask(found);
-      if (!t) return json(res, 404, { error: "no such task" });
+      if (!found) return json(res, 404, { error: "no such task" });
       const i = Number(b.index);
-      if (!Array.isArray(t.checklist) || !Number.isInteger(i) || i < 0 || i >= t.checklist.length) {
+      if (!Array.isArray(found.checklist) || !Number.isInteger(i) || i < 0 || i >= found.checklist.length) {
         return json(res, 400, { error: "no such checklist item" });
       }
-      t.checklist[i].done = !!b.done;
+      const cleanItemNote = cleanChecklistNote
+        || ((v) => typeof v === "string" ? stripNulText(v).replace(/\s+/g, " ").trim().slice(0, 300) : "");
+      const wantsDrop = b.dropped !== undefined && b.dropped !== false && b.dropped !== null;
+      let droppedReason = "";
+      if (wantsDrop) {
+        const rawReason = typeof b.dropped === "string" ? b.dropped : (b.dropped === true ? b.reason : "");
+        droppedReason = cleanItemNote(rawReason);
+        if (!droppedReason) return json(res, 400, { error: "dropped checklist item requires a reason" });
+        if (b.evidence !== undefined && cleanItemNote(b.evidence)) {
+          return json(res, 400, { error: "cannot set both evidence and dropped on a checklist item" });
+        }
+      }
+      const t = copyTask(found);
+      if (wantsDrop) {
+        t.checklist[i].done = false;
+        t.checklist[i].dropped = droppedReason;
+        delete t.checklist[i].evidence;
+      } else {
+        const done = !!b.done;
+        t.checklist[i].done = done;
+        delete t.checklist[i].dropped;
+        if (!done) {
+          delete t.checklist[i].evidence;
+        } else if (b.evidence !== undefined) {
+          const ev = cleanItemNote(b.evidence);
+          if (ev) t.checklist[i].evidence = ev;
+          else delete t.checklist[i].evidence;
+        }
+      }
       t.updated = now(); markDirty(); return json(res, 200, { ok: true, task: t });
     }
     // Manual board sweep — the aggressive companion to the automatic reaper: where the reaper only
