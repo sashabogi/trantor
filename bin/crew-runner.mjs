@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, unlinkSync, existsSync, appendFileSync, mkdirSync, realpathSync, rmSync, renameSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
-import { resolveProject, resolveHub, withEnvFiles, hostId } from "../lib/project.mjs";
+import { resolveProject, resolveHub, withEnvFiles, hostId, projectCommitAuthor } from "../lib/project.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { healthPayload, defaultOs, HEALTH_BEAT_MS } from "../lib/machine-health.mjs";
 import { resolveSecrets, shadowEnv, withSecretExports } from "../lib/secrets.mjs";
@@ -22,7 +22,7 @@ import { redactKeys } from "../lib/redact.mjs";
 import { writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
-import { alignSeatWorktree, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
+import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
   AUTH_MARKER_RE, classifyFailure, looksLikeAuthDeath,
   verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
@@ -1072,6 +1072,10 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   const pf = join(homedir(), ".agent-bus", `turn-${PERSONA}-${PROJ}.txt`);
   appendFileSync(pf, "", { flag: "w" }); // truncate
   appendFileSync(pf, prompt);
+  if (IN_SEAT_WORKTREE) {
+    const author = applySeatCommitAuthor(TURN_DIR, projectCommitAuthor(PROJ));
+    if (!author.ok) log(`seat commit author not applied: ${author.reason}`);
+  }
   // #5868: where HEAD stood when the turn began. A turn that moved it shipped real work, and an
   // exit-0 turn with real output must never be re-labelled "auth" by the #5405 escalation — the
   // qwen specimen committed aa3c340 while its captured stream still tripped the auth regex.
