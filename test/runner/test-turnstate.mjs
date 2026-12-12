@@ -53,7 +53,7 @@ async function drill(t, { maxMs, cliBody }) {
     // #15788: runTurn reads provider balances after a stall cut; no balances here.
     balanceRows: async () => [], reasonWithBalances,
     // #15863: the per-seat env file; none here.
-    SEAT_ENV_FILE: "/nonexistent/seat-env/test.env",
+    SEAT_ENV_FILE: "/nonexistent/seat-env/test.env", IN_SEAT_WORKTREE: false,
     cachedAccountIdentity: { provider: "kimi", subject: null, reason: "subject_unavailable:kimi" },
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     // #6393: the store is keychain I/O, stubbed empty like the hub; the shell helpers are the real ones.

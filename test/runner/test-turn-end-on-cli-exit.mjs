@@ -61,7 +61,7 @@ exit 0
   const record = (...args) => logs.push(args.join(" "));
   const context = createContext({
     spawnSeat: (shell, options) => context.spawnSync("/bin/bash", ["-c", shell], options),
-    CREW_ADAPTER_VERSION: "crew-v3", SEAT_ENV_FILE: "/nonexistent/seat-env/test.env",
+    CREW_ADAPTER_VERSION: "crew-v3", SEAT_ENV_FILE: "/nonexistent/seat-env/test.env", IN_SEAT_WORKTREE: false,
     cachedAccountIdentity: { provider: "kimi", subject: null, reason: "subject_unavailable:kimi" },
     ...fs, ...classify, ...usage, ...fitness, join, redactKeys, parseTurnTokens, withEnvFiles, seatSignalPrefix, setTimeout,
     shadowEnv, withSecretExports, resolveSecrets: () => ({}),
