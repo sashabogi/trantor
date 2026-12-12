@@ -55,16 +55,14 @@ function runOnFakeMac(openBody, args) {
   return spawnSync(process.execPath, [child, ...args], { encoding: "utf8", env, timeout: 15000 });
 }
 
-test("exit-code passthrough: done file's code and captured output pass through", () => {
+test("exit-code passthrough: a fake open runs the .command script, code and output pass through", () => {
   const open = [
     'for a in "$@"; do last="$a"; done',
-    'dir=$(dirname "$last")',
-    'printf 7 > "$dir/done"',
-    'printf "simulated output\\n" > "$dir/out.log"',
+    'sh "$last"',
   ].join("\n");
-  const result = runOnFakeMac(open, ["--", "screencapture", "-x", "shot.png"]);
-  assert.equal(result.status, 7, result.stderr);
-  assert.match(result.stdout, /simulated output/);
+  const result = runOnFakeMac(open, ["--", "sh", "-c", "echo hello; exit 5"]);
+  assert.equal(result.status, 5, result.stderr);
+  assert.match(result.stdout, /hello/);
 });
 
 test("timeout exits 124 after the --timeout N window", () => {
