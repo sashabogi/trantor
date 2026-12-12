@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.189 (2026-12-11)
+
+- Handoffs read the board with the session's own identity, so the Facts block lists cards instead of "HTTP 401: unknown identity".
+- The current-state file keeps a "Standing facts and operator actions" section across handoffs, fills Done from the commits since the last handoff when it's empty, and drops Next items whose card has since moved to testing or done.
+- A project can add live checks to a handoff's Facts in `~/.agent-bus/handoff-probes/<project>.json`. They run with a timeout and their output is redacted. Nothing in the repo can declare them.
+- The takeover message prints the previous session's transcript path.
+- A successor is no longer told to read the project's PRD and TDD just because they exist, and the forced read-first list is capped at 6 files.
+- An orchestrator's first message lists the machines, their free seats and the providers usable on each, and `trantor up` names another machine when a provider is out or signed out on this one.
+- A seat can only move a card to testing once each checklist item is ticked with evidence or dropped with a reason. Cards without a checklist, and moves by the orchestrator or the operator, work as before.
+
 ## CLI 0.18.188 (2026-12-11)
 
 - A seat can have its own environment file at `~/.agent-bus/seat-env/<seat>.env`. Use it to try a different CLI build or setting on one seat while the others stay as they are.
