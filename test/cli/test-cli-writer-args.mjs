@@ -93,6 +93,7 @@ const writers = [
   "gate", "backfill", "sweep", "reconcile", "init-hooks", "new", "recost", "handoff", "takeover", "drill",
   "summarize", "policy", "proposals", "telemetry", "orchestrate", "app", "patrol", "disk", "retire", "identity",
   "invite", "pair", "enroll", "duty", "state", "helper", "seats", "seat-record", "balances",
+  "term-run",
 ];
 
 for (const writer of writers) {
