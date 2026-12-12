@@ -46,7 +46,7 @@ function AgentsPaneContent({ api = agentSettingsApi }: AgentsPaneProps) {
     <div>
       <div className="mb-7 border-b border-[var(--color-tr-edge)] pb-5">
         <h2 className="text-[20px] font-semibold">Agents</h2>
-        <p className="mt-1 text-[12.5px] text-[var(--color-tr-muted)]">Manage AI agents, set a default, and customize commands.</p>
+        <p className="mt-1 text-[12.5px] text-[var(--color-tr-muted)]">Manage AI agents and set a default.</p>
       </div>
       {error ? <div role="alert" className="tr-card mb-4 px-4 py-3 text-[12px] text-[var(--color-tr-fail)]">Agents unavailable: {error}</div> : null}
       {!catalog ? <div className="tr-card-ghost p-6 text-center text-[13px]">Checking installed agents…</div> : null}

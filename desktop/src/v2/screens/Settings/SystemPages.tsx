@@ -78,7 +78,7 @@ export function IdentityPage({ me }: { me: string }) {
         <div className="min-w-0 flex-1">
           <div className="text-v2-base font-medium">{me || "reading identity…"}</div>
           <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">
-            The key lives in ~/.agent-bus/keys and never leaves the Rust side; the webview never sees it. Change it with RELAY_OWNER_IDENTITY.
+            When stored in macOS Keychain, the private key has only a public stub in ~/.agent-bus/keys if that file is present. File-held keys are also supported. The webview never sees the private key. Change the identity with RELAY_OWNER_IDENTITY.
           </div>
         </div>
       </div>
@@ -96,11 +96,11 @@ export function PhoneCard({ hubBase }: { hubBase: string }) {
 }
 
 export function AccountsPage({ project }: { project: string }) {
-  return <Section title="Accounts and providers" sub="Provider logins, keys and live connection state. Keys are verified live, then saved to the keychain."><AccountsPane project={project} /></Section>;
+  return <Section title="Accounts and providers" sub="Provider logins, keys and live connection state. Key storage depends on the provider and machine: Keychain, a file, or no saved key."><AccountsPane project={project} /></Section>;
 }
 
 export function AgentsPage() {
-  return <Section title="Agents and harnesses" sub="Installed agents, the default agent and launch commands."><AgentsPane /></Section>;
+  return <><Section title="Agents and harnesses" sub="Installed agents, the default agent and launch commands."><AgentsPane /></Section><AgentClisCard /></>;
 }
 
 // #14030: a quiet list — the banner is the loud surface. Below the minimum shows here too, but

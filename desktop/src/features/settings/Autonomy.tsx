@@ -9,9 +9,7 @@ type Resolved = {
   harness: "prompt" | "bypass";
   commit: boolean;
   push: boolean;
-  deploy: boolean;
-  swapDeadSeat: boolean;
-  retryFailedTurn: boolean;
+  baton: "ask" | "auto";
 };
 type State = { project: string | null; resolved: Resolved; defaults: Resolved; overridden: string[]; path: string };
 
@@ -26,12 +24,9 @@ export const realAutonomyDialApi: AutonomyDialApi = {
   set: (project, dial, value) => invoke<string>("autonomy_set", { project, dial, value }),
 };
 
-const ACTS: Array<{ key: keyof Resolved; label: string; why: string }> = [
+const ACTS: Array<{ key: "commit" | "push"; label: string; why: string }> = [
   { key: "commit", label: "Commit landed work", why: "each seat's finished work is committed as that seat" },
   { key: "push", label: "Push after verifying", why: "integrated work goes to the remote once tests pass — needs commit" },
-  { key: "deploy", label: "Deploy after pushing", why: "runs the project's deploy step — needs push" },
-  { key: "swapDeadSeat", label: "Replace a dead seat", why: "swaps a seat that ran out of quota; loses nothing" },
-  { key: "retryFailedTurn", label: "Retry a failed turn", why: "re-runs a turn that crashed, instead of leaving the seat idle" },
 ];
 
 function Toggle({ on, onClick, disabled }: { on: boolean; onClick: () => void; disabled?: boolean }) {
@@ -128,12 +123,16 @@ export function Autonomy({ projects, api = realAutonomyDialApi }: { projects: st
         )}
       </Section>
 
+      <Section title="Handoff mode" sub="ask before handing off at the context limit, or hand off automatically at the end of the turn">
+        <Choice value={a.baton} marked={isSet("baton")} options={[["ask", "Ask"], ["auto", "Automatic"]]} onPick={v => set("baton", v)} />
+      </Section>
+
       <Section title="Trantor itself" sub="what it does on your behalf">
         <div className="flex flex-col gap-2.5">
           {ACTS.map(({ key, label, why }) => {
-            // push needs commit, deploy needs push. Disabling rather than hiding shows WHY the
+            // Push needs commit. Disabling rather than hiding shows WHY the
             // control is unavailable instead of leaving a gap where a switch should be.
-            const blocked = (key === "push" && !a.commit) || (key === "deploy" && !a.push);
+            const blocked = key === "push" && !a.commit;
             return (
               <div key={key} className="flex items-start gap-3">
                 <Toggle

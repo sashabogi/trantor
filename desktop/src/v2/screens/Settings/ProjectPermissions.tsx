@@ -59,8 +59,8 @@ export function ProjectPermissions({ project, value, busy, onWrite }: {
         options={OPTIONS.map(o => ({ ...o, disabledReason: restarting ? "Restarting…" : busy || saving ? "Saving…" : undefined }))} />
       <p className="m-0 text-v2-body text-[var(--v2-text-2)]">
         {value === "prompt"
-          ? "The agents ask before they run a command, edit a file or install anything."
-          : "The agents run commands, edit files and use the network on their own, as you. Faster for projects you trust; a bad repository or a hidden instruction in a page can act on this Mac without stopping."}
+          ? "The orchestrator Claude session asks before it runs a command, edits a file or installs anything."
+          : "The orchestrator Claude session runs commands, edits files and uses the network on its own, as you. Faster for projects you trust; a bad repository or a hidden instruction in a page can act on this Mac without stopping."}
       </p>
       {pending && <div className="flex items-center gap-2.5 rounded-lg border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-3 py-2.5">
         <span className="flex-1 text-v2-body">The orchestrator is running with the old setting. It takes the new one when it next starts.</span>

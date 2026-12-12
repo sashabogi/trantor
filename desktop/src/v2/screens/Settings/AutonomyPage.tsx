@@ -7,7 +7,6 @@ import { Section } from "../../ui/Section";
 import { Seg } from "../../ui/Seg";
 import { ProjectPermissions } from "./ProjectPermissions";
 import { DialRow } from "./DialRow";
-import { AlwaysAsks } from "./PolicyCards";
 import { DIALS, autonomyApi, dialBlockedBy, resetPlan, type AutonomyApi, type AutonomyState } from "./autonomyModel";
 import { rowMatches } from "./sections";
 
@@ -20,6 +19,7 @@ export type AutonomyPageProps = {
 
 type Scope = "me" | "project";
 const ONOFF = [{ value: "off", label: "Off" }, { value: "on", label: "On" }] as const;
+const HANDOFF = [{ value: "ask", label: "Ask" }, { value: "auto", label: "Automatic" }] as const;
 const HARNESS = [{ value: "prompt", label: "Ask me" }, { value: "bypass", label: "Skip prompts" }] as const;
 const LADDER = [
   { value: "1", label: "1 observe", title: "The overseer only watches and records" },
@@ -82,7 +82,6 @@ export function AutonomyPage({ client, project, query, api = autonomyApi }: Auto
         <ProjectPermissions key={target} project={target} value={state.resolved.harness} busy={busy} onWrite={write} />}
       {state && <Dials state={state} target={target} query={query} busy={busy} onWrite={write} onReset={reset} />}
       <OverseerLadder client={client} project={project} target={target} query={query} />
-      {rowMatches(query, "always asks", "force-push", "irreversible", "launch or quit the app") && <AlwaysAsks />}
       <p className="m-0 text-v2-body text-[var(--v2-muted)]">
         Every change here is written through the trantor CLI, so the rules between dials live in one place.
       </p>
@@ -110,10 +109,11 @@ function Dials({ state, target, query, busy, onWrite, onReset }: DialsProps) {
   const provenance = (key: string) => `now from: ${state.path}${target && state.overridden.includes(key) ? ` · override for ${target}` : target ? " · inherited from your defaults" : ""}`;
   const rows = DIALS.filter(d => rowMatches(query, d.label, d.why, "dials"));
   const showHarness = !target && rowMatches(query, "your session", "ask me", "skip permission prompts", "harness");
+  const showHandoff = rowMatches(query, "handoff mode", "baton", "ask", "automatic", "dials");
   const dirty = resetPlan(state).length > 0;
   return (
-    <Section title="The five dials" flush
-      sub="Each one can only be as open as the one before it allows. Push needs commit; deploy needs push."
+    <Section title="Autonomy dials" flush
+      sub="Choose what Trantor does without asking. Push needs commit."
       actions={<Button variant="quiet" onClick={onReset} disabledReason={busy ? "Saving" : dirty ? null : "Already at defaults"}>Reset to defaults</Button>}>
       {rows.map(d => {
         const blocker = dialBlockedBy(d.key, r);
@@ -124,13 +124,18 @@ function Dials({ state, target, query, busy, onWrite, onReset }: DialsProps) {
             provenance={provenance(d.key)} onPick={v => onWrite(d.key, v)} />
         );
       })}
+      {showHandoff && (
+        <DialRow label="Handoff mode" why="Ask before handing off at the context limit, or hand off automatically at the end of the turn."
+          choices={HANDOFF} value={r.baton} changed={r.baton !== state.defaults.baton}
+          busy={busy} provenance={provenance("baton")} onPick={v => onWrite("baton", v)} />
+      )}
       {showHarness && (
         <DialRow label="Your session" why="Whether your own claude asks before it acts." choices={HARNESS} value={r.harness}
           changed={r.harness !== state.defaults.harness} busy={busy} provenance={provenance("harness")}
           note={r.harness === "bypass" ? "Your session will act without asking. It takes effect the next time the session starts." : null}
           onPick={v => onWrite("harness", v)} />
       )}
-      {!rows.length && !showHarness && <div className="px-[14px] py-3 text-v2-body text-[var(--v2-muted)]">No dial matches that search.</div>}
+      {!rows.length && !showHarness && !showHandoff && <div className="px-[14px] py-3 text-v2-body text-[var(--v2-muted)]">No dial matches that search.</div>}
     </Section>
   );
 }

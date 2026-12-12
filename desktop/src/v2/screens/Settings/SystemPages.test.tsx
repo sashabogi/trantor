@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// #14030: Settings > About carries the quiet Agent CLIs list; a below-minimum row carries the
+// #14030: Settings > Agents carries the quiet Agent CLIs list; a below-minimum row carries the
 // same Update button, and the sessions still on the old binary are listed here too. IPC fakes only.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
