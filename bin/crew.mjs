@@ -20,7 +20,8 @@ import { resolveAgentLaunchSpecs, seatCliProblem } from "../lib/agent-preference
 import { machineSelf } from "../lib/machines.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "./crew/remote-up.mjs";
 import { readConfig, checkoutFor } from "../lib/project.mjs";
-import { fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
+import { formatAlternativeHint, localProviderIssue, remoteAlternatives } from "../lib/capacity-inventory.mjs";
+import { fetchHubCapacity, fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiMachinesFromCapacity, kimiSignedOutMessage, localMachineIds, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const [command = "up", ...inputArgs] = process.argv.slice(2);
 const jsonMode = inputArgs.includes("--json");
@@ -102,13 +103,37 @@ async function runUp(args, verify = true) {
     const missing = agents
       .map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env))).filter(Boolean);
     if (missing.length) { for (const line of missing) console.error(line); return 1; }
+    const config = readConfig();
+    const localNames = localMachineIds({ config, env: ctx.env, home: ctx.home });
+    const capacity = await fetchHubCapacity({ hub: ctx.hub, home: ctx.home, env: ctx.env, project: ctx.project });
     if (agents.includes("kimi")) {
       const kimi = readKimiAuth(ctx.home);
       if (!kimi.signedIn) {
-        const machines = await fetchKimiSignedInMachines({ home: ctx.home, env: ctx.env, project: ctx.project });
-        throw new Error(kimiSignedOutMessage({ machines }));
+        const kimiSpec = options.specs.find(spec => spec.split(":")[0] === "kimi") || "kimi";
+        const machines = capacity
+          ? kimiMachinesFromCapacity(capacity, { exclude: localNames })
+          : await fetchKimiSignedInMachines({ home: ctx.home, env: ctx.env, project: ctx.project });
+        const alternatives = remoteAlternatives(capacity, kimiSpec, { exclude: localNames });
+        if (alternatives.length) console.log(formatAlternativeHint({ spec: kimiSpec, state: "signed_out", detail: "" }, alternatives));
+        const err = new Error(kimiSignedOutMessage({ machines }));
+        if (alternatives.length) err.alternatives = alternatives;
+        throw err;
       }
       console.log(`[crew] kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`);
+    }
+    for (const spec of options.specs) {
+      const issue = await localProviderIssue(spec, { capacity, localNames, home: ctx.home, env: ctx.env });
+      if (!issue) continue;
+      const alternatives = remoteAlternatives(capacity, spec, { exclude: localNames });
+      if (alternatives.length) {
+        const err = new Error(formatAlternativeHint(issue, alternatives));
+        err.alternatives = alternatives;
+        throw err;
+      }
+      if (issue.state === "out_of_quota") {
+        const detail = issue.detail ? ` (${issue.detail})` : "";
+        console.error(`[crew] ${spec} is out of quota on this machine${detail}; no other machine in hub capacity has it usable`);
+      }
     }
   }
   prune(ctx, adapters);
@@ -203,7 +228,9 @@ try {
   else { usage(); code = 1; }
 } catch (error) {
   code = 1;
-  result = jsonResult(code, { reason: redactKeys(error.message) });
+  const extra = { reason: redactKeys(error.message) };
+  if (Array.isArray(error.alternatives) && error.alternatives.length) extra.alternatives = error.alternatives;
+  result = jsonResult(code, extra);
 }
 if (!result) result = jsonResult(code);
 if (!result.ok && !result.reason) result.reason = diagnostics.at(-1) || `${command} failed; see stderr`;

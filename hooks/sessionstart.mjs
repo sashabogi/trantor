@@ -25,6 +25,8 @@ import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
 import { buildDoctrineShortForm } from "../lib/build-rules.mjs";
+import { formatCapacityInventory, formatCapacityUnavailable } from "../lib/capacity-inventory.mjs";
+import { localMachineIds } from "../lib/kimi-auth.mjs";
 import { standingRulesBlock, wantsStandingRules, writeCounter } from "../lib/standing-rules.mjs";
 
 function nowSec() { try { return Number(execSync("date +%s", { encoding: "utf8" }).trim()) || 0; } catch { return 0; } }
@@ -213,6 +215,7 @@ try {
   // register self + initial presence (no LLM turn). kind "orch" when `trantor open` badged THIS session
   // (#6075): strict match badge === project, since a badge of "1" carries no name. Absent kind is preserved by /register.
   const orchBadge = process.env.TRANTOR_ORCH || "";
+  const isOrchSession = Boolean(project && orchBadge === project && !process.env.RELAY_AGENT && !process.env.TRANTOR_SEAT);
   const registerBody = { session, project, status: `active in ${project}` };
   const machine = machineLabel(readConfig());
   if (machine) registerBody.machine = machine;
@@ -272,24 +275,44 @@ try {
   // live crew rather than `trantor up`-ing over it. Detection sync + fail-silent, cleanup detached; the lib import is optional.
   let res = null;
   if (!isPrintSeat) try { res = await import("./lib/resources.mjs"); } catch {}
-  if (res) {
+  let capacityLines = [];
+  if (isOrchSession) {
+    try {
+      if (!hubAnswered) {
+        capacityLines = formatCapacityUnavailable("hub unreachable");
+      } else {
+        const [capRes, v1Res] = await Promise.all([
+          signedGet(`${url}/capacity?project=${encodeURIComponent(project)}`, { timeoutMs: 2500, session }),
+          signedGet(`${url}/capacity?version=1&project=${encodeURIComponent(project)}`, { timeoutMs: 1200, session }),
+        ]);
+        if (!capRes.ok || !capRes.json) {
+          capacityLines = formatCapacityUnavailable(capRes.reason || (capRes.status ? `HTTP ${capRes.status}` : "hub unreachable"));
+        } else {
+          const v1 = v1Res.ok && v1Res.json?.schemaVersion === 1 ? v1Res.json : null;
+          const localNames = localMachineIds({ config: readBusConfig(), env: process.env, busDir: busDirFor() });
+          capacityLines = formatCapacityInventory(capRes.json, { v1, localNames });
+        }
+      }
+    } catch {
+      capacityLines = formatCapacityUnavailable("hub unreadable");
+    }
+  }
+  if (res || capacityLines.length > 0) {
     try {
       const __t0 = process.hrtime.bigint();
       const __elapsedMs = () => Number(process.hrtime.bigint() - __t0) / 1e6;
       // resources.mjs is optional and versioned separately: take its exports once, with no-op defaults
-      const { liveRunners = () => [], listCrewRows = () => [], devServers = () => [] } = res;
+      const { liveRunners = () => [], listCrewRows = () => [], devServers = () => [] } = res || {};
       const runners  = safeInv(() => liveRunners(project), []);
       const rows     = safeInv(() => listCrewRows(), []);
       const projRows = (Array.isArray(rows) ? rows : []).filter(r => r && r.project === project);
-      // Only touch the (relatively) costly devServers/lsof when we're actually emitting a block.
-      if ((Array.isArray(runners) && runners.length > 0) || projRows.length > 0) {
-        // devServers is "report only" and (per kimi's #4214 impl) costs ~180ms via per-match lsof.
-        // Include it only while the <300ms hard latency budget still has room; otherwise defer to the
-        // duty patrol (#4216), which inventories dev servers machine-wide. A solo session (no crew →
-        // liveRunners ~50ms) always gets the dev-server line; a live multi-seat crew usually defers.
+      const hasLocalInventory = (Array.isArray(runners) && runners.length > 0) || projRows.length > 0;
+      if (hasLocalInventory || capacityLines.length > 0) {
         let devSrv = [];
-        if (__elapsedMs() < 120) devSrv = safeInv(() => devServers(projectDir), []);
-        else process.stderr.write(`[trantor] devServers deferred to patrol (${__elapsedMs().toFixed(0)}ms elapsed, <300ms budget)\n`);
+        if (hasLocalInventory) {
+          if (__elapsedMs() < 120) devSrv = safeInv(() => devServers(projectDir), []);
+          else process.stderr.write(`[trantor] devServers deferred to patrol (${__elapsedMs().toFixed(0)}ms elapsed, <300ms budget)\n`);
+        }
         const seats = (Array.isArray(runners) ? runners : [])
           .map(r => `${sanitize(r.agent || "?")}(${r.pid || "?"})`).filter(Boolean).join(", ");
         const devs = (Array.isArray(devSrv) ? devSrv : [])
@@ -301,25 +324,30 @@ try {
           adopt.push(`Do NOT run \`trantor up\` over healthy seats — replace-in-place kills their context.`);
           if (devs) adopt.push(`Dev servers already up: ${devs} (report only — leave them running).`);
           adopt.push(`Provably-dead tracking rows are being cleaned up in the background.`);
-        } else {
+        } else if (projRows.length > 0) {
           adopt.push(`No live crew for "${sanitize(project)}", but ${projRows.length} stale tracking row(s) exist from a prior session.`);
           adopt.push(`Background cleanup is verifying them and dropping only the provably-dead (no live process AND no heartbeat AND no owning session).`);
           if (devs) adopt.push(`Dev servers up: ${devs} (report only).`);
+        } else {
+          adopt.push(`No live crew for "${sanitize(project)}".`);
         }
+        if (capacityLines.length > 0) adopt.push(...capacityLines.map(sanitize));
         additionalContext += `<trantor-resources>\n${adopt.join("\n")}\n</trantor-resources>\n`;
         process.stderr.write(`[trantor] crew inventory: ${runners.length} live, ${projRows.length} stale row(s) for ${project}\n`);
       }
     } catch {}
-    // Fire-and-forget dead-row cleanup — detached + unref'd + stdio ignored, NEVER awaited. We call
-    // cleanDead(project) by name through the #4214 lib; a missing/half-landed lib → child exits
-    // silently. This is the ONLY mutation and it drops dead tracking rows, nothing live.
-    try {
-      const modPath = join(dirname(fileURLToPath(import.meta.url)), "lib", "resources.mjs");
-      const kid = spawn(process.execPath, ["--input-type=module", "-e",
-        `import(${JSON.stringify(modPath)}).then(m=>{try{if(typeof m.cleanDead==="function")m.cleanDead(${JSON.stringify(project)})}catch{}}).catch(()=>{})`
-      ], { detached: true, stdio: "ignore", env: { ...process.env, RELAY_PROJECT: project } });
-      kid.unref();
-    } catch {}
+    if (res) {
+      // Fire-and-forget dead-row cleanup — detached + unref'd + stdio ignored, NEVER awaited. We call
+      // cleanDead(project) by name through the #4214 lib; a missing/half-landed lib → child exits
+      // silently. This is the ONLY mutation and it drops dead tracking rows, nothing live.
+      try {
+        const modPath = join(dirname(fileURLToPath(import.meta.url)), "lib", "resources.mjs");
+        const kid = spawn(process.execPath, ["--input-type=module", "-e",
+          `import(${JSON.stringify(modPath)}).then(m=>{try{if(typeof m.cleanDead==="function")m.cleanDead(${JSON.stringify(project)})}catch{}}).catch(()=>{})`
+        ], { detached: true, stdio: "ignore", env: { ...process.env, RELAY_PROJECT: project } });
+        kid.unref();
+      } catch {}
+    }
   }
 
   // Claude Code hands a resume its staleness and re-cache estimate: one line so the model and the
