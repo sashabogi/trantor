@@ -1,12 +1,12 @@
-// Onboarding: first-run wizard state, in ~/.agent-bus/config.json under "onboarding". An install
-// with a hub pin from before onboarding existed is migrated straight past the wizard on first read.
+// Onboarding: first-run wizard state in ~/.agent-bus/config.json under "onboarding".
+// Returning installs (flowVersion < 2 or a pre-existing hub pin) see the 2.0 tour once.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const FLOW_VERSION: u32 = 1;
+const FLOW_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -44,13 +44,20 @@ fn state_from(config: &Value) -> Option<OnboardingState> {
         .and_then(|v| serde_json::from_value(v).ok())
 }
 
-/// The state to use for a config that has never carried an "onboarding" key. Pure so the
-/// migration heuristic (pre-existing install vs brand new) is testable without touching disk.
+/// The state to use for a config that has never carried an "onboarding" key.
 fn migrated_state(config: &Value) -> OnboardingState {
-    OnboardingState {
-        flow_version: FLOW_VERSION,
-        closed_at: if has_hub_pin(config) { Some(now_ms()) } else { None },
-        last_completed_step: None,
+    if has_hub_pin(config) {
+        OnboardingState {
+            flow_version: 1,
+            closed_at: Some(now_ms()),
+            last_completed_step: None,
+        }
+    } else {
+        OnboardingState {
+            flow_version: FLOW_VERSION,
+            closed_at: None,
+            last_completed_step: None,
+        }
     }
 }
 
@@ -110,13 +117,15 @@ pub fn set_step(step: String) -> Result<OnboardingState, String> {
 }
 
 pub fn close() -> Result<OnboardingState, String> {
-    update(|s| s.closed_at = Some(now_ms()))
+    update(|s| {
+        s.flow_version = FLOW_VERSION;
+        s.closed_at = Some(now_ms());
+    })
 }
 
-/// "Show onboarding again" — resets progress but keeps flowVersion, since the flow itself has not
-/// changed shape.
 pub fn reopen() -> Result<OnboardingState, String> {
     update(|s| {
+        s.flow_version = FLOW_VERSION;
         s.closed_at = None;
         s.last_completed_step = None;
     })
@@ -137,9 +146,10 @@ mod tests {
     }
 
     #[test]
-    fn a_config_with_a_hub_pin_migrates_to_already_closed() {
+    fn a_config_with_a_hub_pin_migrates_to_v1_closed_for_returning_tour() {
         let config = json!({ "hubs": { "trantor": "http://127.0.0.1:4477" } });
         let state = migrated_state(&config);
+        assert_eq!(state.flow_version, 1);
         assert!(state.closed_at.is_some());
     }
 
@@ -148,14 +158,14 @@ mod tests {
         let config = json!({ "hubs": {} });
         assert!(!has_hub_pin(&config));
         assert_eq!(migrated_state(&config).closed_at, None);
+        assert_eq!(migrated_state(&config).flow_version, FLOW_VERSION);
     }
 
     #[test]
     fn state_from_reads_back_exactly_what_was_written() {
-        let state = OnboardingState { flow_version: 1, closed_at: Some(42), last_completed_step: Some("providers".into()) };
+        let state = OnboardingState { flow_version: 2, closed_at: Some(42), last_completed_step: Some("providers".into()) };
         let config = with_onboarding(&json!({ "hubs": {} }), &state).unwrap();
         assert_eq!(state_from(&config), Some(state));
-        // other keys survive the round trip untouched
         assert_eq!(config.get("hubs"), Some(&json!({})));
     }
 
@@ -164,8 +174,6 @@ mod tests {
         assert!(with_onboarding(&json!([1, 2]), &migrated_state(&json!({}))).is_err());
     }
 
-    /// The real path against actual disk: fresh bus dir shows the wizard, a pre-existing pin is
-    /// migrated past it, and the commands round-trip through config.json. Holds BUS_DIR_TEST_LOCK.
     #[test]
     fn the_real_path_a_fresh_dir_then_an_existing_one() {
         let _guard = crate::BUS_DIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -175,7 +183,6 @@ mod tests {
         fs::create_dir_all(&base).unwrap();
         unsafe { std::env::set_var("AGENT_BUS_DIR", &base) };
 
-        // Fresh install: no config.json at all yet.
         let fresh = get().unwrap();
         assert_eq!(fresh.closed_at, None, "a brand new machine must see the wizard");
         assert_eq!(fresh.flow_version, FLOW_VERSION);
@@ -186,21 +193,29 @@ mod tests {
 
         let closed = close().unwrap();
         assert!(closed.closed_at.is_some());
+        assert_eq!(closed.flow_version, FLOW_VERSION);
 
         let reopened = reopen().unwrap();
         assert_eq!(reopened.closed_at, None);
         assert_eq!(reopened.last_completed_step, None);
-        assert_eq!(reopened.flow_version, FLOW_VERSION, "reopen keeps the flow version");
+        assert_eq!(reopened.flow_version, FLOW_VERSION);
 
-        // Existing install: wipe just the onboarding key back out and pre-seed a hub pin, the way
-        // a machine that ran `trantor hub set` months before onboarding existed would look.
         fs::write(
             base.join("config.json"),
             json!({ "hubs": { "trantor": "http://127.0.0.1:4477" } }).to_string(),
         )
         .unwrap();
         let migrated = get().unwrap();
-        assert!(migrated.closed_at.is_some(), "a pre-existing hub pin must never see the wizard");
+        assert!(migrated.closed_at.is_some());
+        assert_eq!(migrated.flow_version, 1);
+
+        let mid_tour = set_step("crew".into()).unwrap();
+        assert_eq!(mid_tour.flow_version, 1);
+        assert_eq!(mid_tour.last_completed_step, Some("crew".into()));
+
+        let finished_tour = close().unwrap();
+        assert_eq!(finished_tour.flow_version, FLOW_VERSION);
+        assert!(finished_tour.closed_at.is_some());
 
         match prior {
             Some(v) => unsafe { std::env::set_var("AGENT_BUS_DIR", v) },

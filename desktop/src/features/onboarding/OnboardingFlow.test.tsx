@@ -2,9 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OnboardingFlow, type OnboardingFlowDeps } from "./OnboardingFlow";
-
-import { AUTONOMY_DEFAULTS, type AutonomyResolved } from "./onboardingState";
+import { OnboardingFlow, type OnboardingFlowDeps, type OnboardingSettingsSection } from "./OnboardingFlow";
+import { AUTONOMY_DEFAULTS, ONBOARDING_FLOW_VERSION, type AutonomyResolved, type OnboardingState } from "./onboardingState";
 import type { OnboardingApi } from "./onboardingApi";
 import type { SetupApi, SetupReport } from "../../shared/api/client";
 import type { ProviderAccountsApi, ProviderStatus } from "../settings/providers/providerStatus";
@@ -27,12 +26,24 @@ const fakeProviderApi = (providers: ProviderStatus[]): ProviderAccountsApi => ({
   remove: vi.fn(async () => {}),
 });
 
-const fakeOnboardingApi = (): OnboardingApi => ({
-  get: vi.fn(async () => ({ flowVersion: 1, closedAt: null, lastCompletedStep: null })),
+const NEW_INSTALL_STATE: OnboardingState = {
+  flowVersion: ONBOARDING_FLOW_VERSION,
+  closedAt: null,
+  lastCompletedStep: null,
+};
+
+const RETURNING_STATE: OnboardingState = {
+  flowVersion: 1,
+  closedAt: 1_700_000_000_000,
+  lastCompletedStep: "autonomy",
+};
+
+const fakeOnboardingApi = (initial: OnboardingState = NEW_INSTALL_STATE): OnboardingApi => ({
+  get: vi.fn(async () => initial),
   hasHubPin: vi.fn(async () => false),
-  setStep: vi.fn(async (step: string) => ({ flowVersion: 1, closedAt: null, lastCompletedStep: step })),
-  close: vi.fn(async () => ({ flowVersion: 1, closedAt: Date.now(), lastCompletedStep: null })),
-  reopen: vi.fn(async () => ({ flowVersion: 1, closedAt: null, lastCompletedStep: null })),
+  setStep: vi.fn(async (step: string) => ({ ...initial, lastCompletedStep: step })),
+  close: vi.fn(async () => ({ flowVersion: ONBOARDING_FLOW_VERSION, closedAt: Date.now(), lastCompletedStep: initial.lastCompletedStep })),
+  reopen: vi.fn(async () => ({ flowVersion: ONBOARDING_FLOW_VERSION, closedAt: null, lastCompletedStep: null })),
 });
 
 const OK_SETUP: SetupReport = { node: "v22.1.0", npm: true, trantor: "0.18.99", trantorCompatible: true, trantorMinimum: "0.18.47", herdr: "/usr/local/bin/herdr" };
@@ -46,6 +57,7 @@ const fakeSetupApi = (report: SetupReport): SetupApi => ({
 });
 
 type Scenario = {
+  state?: OnboardingState;
   setup?: SetupReport;
   providers?: ProviderStatus[];
   hasHubPin?: boolean;
@@ -53,8 +65,15 @@ type Scenario = {
   projects?: string[];
 };
 
-function depsFor({ setup = OK_SETUP, providers = [], hasHubPin = false, autonomy = { ...AUTONOMY_DEFAULTS }, projects = [] }: Scenario) {
-  const api = fakeOnboardingApi();
+function depsFor({
+  state = NEW_INSTALL_STATE,
+  setup = OK_SETUP,
+  providers = [providerRow("connected")],
+  hasHubPin = false,
+  autonomy = { ...AUTONOMY_DEFAULTS },
+  projects = ["trantor"],
+}: Scenario = {}) {
+  const api = fakeOnboardingApi(state);
   const providerApi = fakeProviderApi(providers);
   const setupApi = fakeSetupApi(setup);
   api.hasHubPin = vi.fn(async () => hasHubPin);
@@ -66,8 +85,13 @@ function depsFor({ setup = OK_SETUP, providers = [], hasHubPin = false, autonomy
     devRoot: vi.fn(async () => "/Users/test/development"),
     setupApi,
     autonomyDialApi: {
-      get: vi.fn(async (project: string | null) => JSON.stringify({ project, resolved: { harness: "prompt", commit: false, push: false, deploy: false, swapDeadSeat: false, retryFailedTurn: false },
-        defaults: {}, overridden: [], path: "/home/u/.agent-bus/autonomy.json" })),
+      get: vi.fn(async (project: string | null) => JSON.stringify({
+        project,
+        resolved: { harness: "prompt", commit: false, push: false, baton: "ask" },
+        defaults: { harness: "prompt", commit: false, push: false, baton: "ask" },
+        overridden: [],
+        path: "/home/u/.agent-bus/autonomy.json",
+      })),
       set: vi.fn(async () => "{}"),
     },
   };
@@ -90,184 +114,307 @@ describe("OnboardingFlow", () => {
     vi.useRealTimers();
   });
 
-  const mount = async (deps: OnboardingFlowDeps, onClose = vi.fn(), forced = false) => {
+  const mount = async (
+    deps: OnboardingFlowDeps,
+    opts: {
+      project?: string;
+      onClose?: (project?: string) => void;
+      onOpenSettings?: (section: OnboardingSettingsSection) => void;
+      onCliInstalled?: () => void;
+      forced?: boolean;
+    } = {},
+  ) => {
+    const onClose = opts.onClose ?? vi.fn();
     await act(async () => {
-      root.render(<OnboardingFlow me="owner@laptop" project="trantor" onClose={onClose} forced={forced} deps={deps} />);
+      root.render(
+        <OnboardingFlow
+          me="owner@laptop"
+          project={opts.project ?? "trantor"}
+          onClose={onClose}
+          onOpenSettings={opts.onOpenSettings}
+          onCliInstalled={opts.onCliInstalled}
+          forced={opts.forced ?? false}
+          deps={deps}
+        />,
+      );
       await Promise.resolve();
       await Promise.resolve();
     });
     return onClose;
   };
 
-  it("shows only the steps that are not already satisfied, in order", async () => {
-    const { deps } = depsFor({
-      providers: [providerRow("connected")],   // satisfied — skipped
-      hasHubPin: true,                          // satisfied — skipped
-      autonomy: { ...AUTONOMY_DEFAULTS },        // unsatisfied — shown
-      projects: [],                              // unsatisfied — shown
+  const buttonByText = (text: string) =>
+    [...host.querySelectorAll("button")].find(b => b.textContent?.trim().includes(text));
+  const primaryButton = () =>
+    [...host.querySelectorAll("button")].find(b => {
+      const label = b.textContent?.trim() ?? "";
+      return label.startsWith("Continue") || label.startsWith("Done") || label.startsWith("Skip for now");
     });
-    await mount(deps);
-    expect(host.textContent).toContain("Autonomy");
-    expect(host.textContent).toContain("1 / 2");
-    expect(host.textContent).not.toContain("Connect a provider");
+  const clickButton = async (btn: HTMLButtonElement | undefined) => {
+    await act(async () => {
+      btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  const rowOf = (key: string) => host.querySelector<HTMLElement>(`[data-setup-row="${key}"]`);
+  const btnIn = (el: ParentNode | null, text: string) =>
+    [...(el?.querySelectorAll("button") ?? [])].find(b => b.textContent?.includes(text));
+
+  it("walks new installs through all 8 steps in exact order, persists progress and finishes on the chosen project", async () => {
+    const { deps, api } = depsFor({ projects: ["alpha", "trantor"] });
+    const onClose = await mount(deps, { project: "trantor" });
+
+    const expected: Array<[string, string]> = [
+      ["1 / 8", "Welcome"],
+      ["2 / 8", "Check your setup"],
+      ["3 / 8", "Connect providers"],
+      ["4 / 8", "How the crew works"],
+      ["5 / 8", "Machines, hub and phone"],
+      ["6 / 8", "Autonomy and git modes"],
+      ["7 / 8", "Tour"],
+      ["8 / 8", "Start a project"],
+    ];
+
+    for (let i = 0; i < expected.length; i++) {
+      const [counter, heading] = expected[i];
+      expect(host.textContent).toContain(counter);
+      expect(host.textContent).toContain(heading);
+      expect(buttonByText("Back")).toBeDefined();
+      expect(buttonByText("Skip tour")).toBeDefined();
+      if (i === 0) expect(buttonByText("Back")?.hasAttribute("disabled")).toBe(true);
+      else expect(buttonByText("Back")?.hasAttribute("disabled")).toBe(false);
+
+      if (i === expected.length - 1) {
+        await clickButton(buttonByText("alpha"));
+      }
+      await clickButton(primaryButton());
+    }
+
+    expect(api.setStep).toHaveBeenNthCalledWith(1, "welcome");
+    expect(api.setStep).toHaveBeenNthCalledWith(2, "setup");
+    expect(api.setStep).toHaveBeenNthCalledWith(3, "providers");
+    expect(api.setStep).toHaveBeenNthCalledWith(4, "crew");
+    expect(api.setStep).toHaveBeenNthCalledWith(5, "machines");
+    expect(api.setStep).toHaveBeenNthCalledWith(6, "autonomy-modes");
+    expect(api.setStep).toHaveBeenNthCalledWith(7, "tour");
+    expect(api.setStep).toHaveBeenNthCalledWith(8, "project");
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("alpha");
   });
 
-  it("the autonomy step is machine-wide: no row of project tabs, however many checkouts exist", async () => {
-    const many = ["ANE", "CSS", "example-project-a", "example-project-b", "example-project-c", "example-project-d", "example-project-e", "aria", "trantor"];
+  it("shows returning v1 users only steps 4, 6 and 7 in order and ignores stale v1 lastCompletedStep", async () => {
+    const { deps, api } = depsFor({ state: RETURNING_STATE, projects: ["trantor"] });
+    const onClose = await mount(deps);
+
+    expect(host.textContent).toContain("1 / 3");
+    expect(host.textContent).toContain("How the crew works");
+    expect(host.textContent).toContain("One card, one branch");
+    await clickButton(primaryButton());
+
+    expect(host.textContent).toContain("2 / 3");
+    expect(host.textContent).toContain("Autonomy and git modes");
+    expect(host.textContent).toContain("Orchestrator");
+    expect(host.textContent).toContain("Mixed");
+    expect(host.textContent).toContain("Developer");
+    await clickButton(primaryButton());
+
+    expect(host.textContent).toContain("3 / 3");
+    expect(host.textContent).toContain("Tour");
+    expect(host.textContent).toContain("Update CLI");
+    await clickButton(primaryButton());
+
+    expect(api.setStep).toHaveBeenNthCalledWith(1, "crew");
+    expect(api.setStep).toHaveBeenNthCalledWith(2, "autonomy-modes");
+    expect(api.setStep).toHaveBeenNthCalledWith(3, "tour");
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("trantor");
+  });
+
+  it("resumes from lastCompletedStep for both new installs and returning users", async () => {
+    const fresh = depsFor({ state: { ...NEW_INSTALL_STATE, lastCompletedStep: "providers" } });
+    await mount(fresh.deps);
+    expect(host.textContent).toContain("4 / 8");
+    expect(host.textContent).toContain("How the crew works");
+    expect(buttonByText("Back")?.hasAttribute("disabled")).toBe(false);
+
+    const returningMid = depsFor({ state: { flowVersion: 1, closedAt: 100, lastCompletedStep: "crew" } });
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(returningMid.deps);
+    expect(host.textContent).toContain("2 / 3");
+    expect(host.textContent).toContain("Autonomy and git modes");
+  });
+
+  it("supports Back on every step and Skip tour from any step", async () => {
+    const { deps, api } = depsFor();
+    const onClose = await mount(deps);
+
+    expect(host.textContent).toContain("1 / 8");
+    expect(buttonByText("Back")?.hasAttribute("disabled")).toBe(true);
+
+    await clickButton(primaryButton());
+    expect(host.textContent).toContain("2 / 8");
+    expect(host.textContent).toContain("Check your setup");
+
+    await clickButton(buttonByText("Back"));
+    expect(host.textContent).toContain("1 / 8");
+    expect(host.textContent).toContain("Welcome");
+
+    await clickButton(buttonByText("Skip tour"));
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("trantor");
+  });
+
+  it("step 5 links to Settings > Machines and Settings > Phone instead of duplicating them", async () => {
+    const { deps, api } = depsFor({ state: { ...NEW_INSTALL_STATE, lastCompletedStep: "crew" } });
+    const onOpenSettings = vi.fn();
+    await mount(deps, { onOpenSettings });
+
+    expect(host.textContent).toContain("5 / 8");
+    expect(host.textContent).toContain("Machines, hub and phone");
+    expect(host.querySelector("input")).toBeNull();
+    await clickButton(buttonByText("Open Settings > Machines"));
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledWith("machines");
+
+    const second = depsFor({ state: { ...NEW_INSTALL_STATE, lastCompletedStep: "crew" } });
+    const onOpenPhone = vi.fn();
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(second.deps, { onOpenSettings: onOpenPhone });
+    await clickButton(buttonByText("Open Settings > Phone"));
+    expect(second.api.close).toHaveBeenCalledTimes(1);
+    expect(onOpenPhone).toHaveBeenCalledWith("phone");
+  });
+
+  it("step 6 reuses machine-wide autonomy controls including handoff mode without project tabs", async () => {
+    const many = ["ANE", "CSS", "example-project-a", "example-project-b", "aria", "trantor"];
     const { deps } = depsFor({
-      providers: [providerRow("connected")],
-      hasHubPin: true,
-      autonomy: { ...AUTONOMY_DEFAULTS },
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "machines" },
       projects: many,
     });
     await mount(deps);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
     const labels = [...host.querySelectorAll("button")].map(b => b.textContent?.trim());
     expect(labels).not.toContain("every project");
     for (const p of many) expect(labels).not.toContain(p);
-    expect(host.textContent).toContain("This applies to every project");
-    expect(host.textContent).not.toContain("set above");
+    expect(host.textContent).toContain("Handoff mode");
+    expect(host.textContent).toContain("Automatic");
+    expect(host.textContent).toContain("Overseer ladder");
+    expect(host.textContent).toContain("Orchestrator");
+    expect(host.textContent).toContain("Mixed");
+    expect(host.textContent).toContain("Developer");
   });
 
-  it("closes immediately, showing nothing, when every step is already satisfied", async () => {
-    const { deps, api } = depsFor({
-      providers: [providerRow("connected")],
-      hasHubPin: true,
-      autonomy: { ...AUTONOMY_DEFAULTS, commit: true },
-      projects: ["trantor"],
-    });
-    const onClose = await mount(deps);
-    expect(api.close).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(host.querySelector(".tr-card")).toBeNull();
-  });
-
-  it("Continue persists the completed step and advances to the next one", async () => {
-    const { deps, api } = depsFor({
-      providers: [providerRow("connected")],   // skip providers
-      hasHubPin: false,                         // show identity
-      autonomy: { ...AUTONOMY_DEFAULTS },        // show autonomy
-      projects: ["trantor"],                    // skip project
-    });
-    const onClose = await mount(deps);
-    expect(host.textContent).toContain("Identity and hub");
-
-    const continueBtn = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Continue") || b.textContent?.includes("Done"));
-    await act(async () => { continueBtn()?.dispatchEvent(new MouseEvent("click", { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-
-    expect(api.setStep).toHaveBeenCalledWith("identity");
-    expect(host.textContent).toContain("Autonomy");
-    expect(api.close).not.toHaveBeenCalled();
-
-    await act(async () => { continueBtn()?.dispatchEvent(new MouseEvent("click", { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-
-    expect(api.setStep).toHaveBeenCalledWith("autonomy");
-    expect(api.close).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("gates Continue on the providers step until a provider is actually connected", async () => {
+  it("gates Continue on step 3 until a provider is connected, while Back and Skip tour stay enabled", async () => {
     const { deps } = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "setup" },
       providers: [providerRow("not_logged_in")],
-      hasHubPin: true,
-      autonomy: { ...AUTONOMY_DEFAULTS, commit: true },
-      projects: ["trantor"],
     });
     await mount(deps);
-    expect(host.textContent).toContain("Connect a provider");
-    const continueBtn = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Continue") || b.textContent?.includes("Done"));
-    expect(continueBtn()?.hasAttribute("disabled")).toBe(true);
+
+    expect(host.textContent).toContain("Connect providers");
+    expect(primaryButton()?.hasAttribute("disabled")).toBe(true);
+    expect(buttonByText("Back")?.hasAttribute("disabled")).toBe(false);
+    expect(buttonByText("Skip tour")?.hasAttribute("disabled")).toBe(false);
   });
 
-  it("an explicit reopen with everything satisfied shows all five steps, marked done, instead of closing", async () => {
+  it("gates Done on step 8 when there are no projects yet", async () => {
+    const { deps } = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "tour" },
+      projects: [],
+    });
+    await mount(deps, { project: "" });
+
+    expect(host.textContent).toContain("Start a project");
+    expect(primaryButton()?.textContent).toContain("Done");
+    expect(primaryButton()?.hasAttribute("disabled")).toBe(true);
+    expect(buttonByText("Skip tour")?.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("forced reopen shows all 8 steps from Welcome even when returning or partially completed", async () => {
     const { deps, api } = depsFor({
-      providers: [providerRow("connected")],
+      state: RETURNING_STATE,
       hasHubPin: true,
       autonomy: { ...AUTONOMY_DEFAULTS, commit: true },
       projects: ["trantor"],
     });
-    const onClose = await mount(deps, vi.fn(), true);
+    const onClose = await mount(deps, { forced: true });
+
     expect(api.close).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("1 / 5");
-    expect(host.textContent).toContain("Check your setup");
-    expect(host.textContent).toContain("trantor CLI");
-
-    const continueBtn = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Continue") || b.textContent?.includes("Done"));
-    await act(async () => { continueBtn()?.dispatchEvent(new MouseEvent("click", { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
-    expect(host.textContent).toContain("Connect a provider");
-    expect(host.textContent).toContain("ready to continue");
+    expect(host.textContent).toContain("1 / 8");
+    expect(host.textContent).toContain("Welcome");
+    for (let i = 0; i < 8; i++) await clickButton(primaryButton());
+    expect(api.close).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("trantor");
   });
 
-  const rowOf = (key: string) => host.querySelector<HTMLElement>(`[data-setup-row="${key}"]`);
-  const btn = (el: ParentNode | null, text: string) => [...(el?.querySelectorAll("button") ?? [])].find(b => b.textContent?.includes(text));
-
-  it("setup step: every installed tool reads ok with no Install button", async () => {
-    const { deps } = depsFor({ providers: [providerRow("connected")], hasHubPin: true, autonomy: { ...AUTONOMY_DEFAULTS, commit: true }, projects: ["trantor"] });
-    await mount(deps, vi.fn(), true);
+  it("setup step shows plain reasons and handles missing, outdated, no-Node, install success and install failure", async () => {
+    const { deps } = depsFor({ state: { ...NEW_INSTALL_STATE, lastCompletedStep: "welcome" } });
+    await mount(deps);
     for (const k of ["node", "trantor", "herdr"]) expect(rowOf(k)?.dataset.status, k).toBe("ok");
-    expect(btn(rowOf("trantor"), "Install")).toBeUndefined();
-  });
+    expect(rowOf("node")?.textContent).toContain("Runs the local hub");
+    expect(rowOf("trantor")?.textContent).toContain("crew runner");
+    expect(rowOf("herdr")?.textContent).toContain("terminal panes");
+    expect(btnIn(rowOf("trantor"), "Install")).toBeUndefined();
 
-  it("setup step: a missing CLI and herdr offer Install, and the step shows when not forced", async () => {
-    const { deps } = depsFor({ setup: { ...OK_SETUP, trantor: null, trantorCompatible: false, herdr: null }, providers: [providerRow("connected")], hasHubPin: true, autonomy: { ...AUTONOMY_DEFAULTS, commit: true }, projects: ["trantor"] });
-    await mount(deps);
-    expect(rowOf("trantor")?.dataset.status).toBe("missing");
-    expect(btn(rowOf("trantor"), "Install")).toBeDefined();
-    expect(btn(rowOf("herdr"), "Install")).toBeDefined();
-    // skippable: Continue is never disabled on this step
-    expect(btn(host, "Done")?.hasAttribute("disabled")).toBe(false);
-  });
-
-  it("setup step: a too-old CLI reads outdated and offers Update", async () => {
-    const { deps } = depsFor({ setup: { ...OK_SETUP, trantor: "0.18.1", trantorCompatible: false } });
-    await mount(deps);
+    const outdated = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "welcome" },
+      setup: { ...OK_SETUP, trantor: "0.18.1", trantorCompatible: false },
+    });
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(outdated.deps);
     expect(rowOf("trantor")?.dataset.status).toBe("outdated");
     expect(rowOf("trantor")?.textContent).toContain("0.18.47");
-    expect(btn(rowOf("trantor"), "Update")).toBeDefined();
-  });
+    expect(btnIn(rowOf("trantor"), "Update")).toBeDefined();
+    expect(primaryButton()?.textContent).toContain("Skip for now");
+    expect(primaryButton()?.hasAttribute("disabled")).toBe(false);
 
-  it("setup step: without Node the CLI cannot be installed and the user is pointed at nodejs.org", async () => {
-    const { deps } = depsFor({ setup: { ...OK_SETUP, node: null, npm: false, trantor: null, trantorCompatible: false } });
-    await mount(deps);
-    expect(rowOf("node")?.textContent).toContain("nodejs.org");
-    expect(btn(rowOf("trantor"), "Install")).toBeUndefined();
-  });
-
-  it("setup step: a successful CLI install retries the hub start and re-checks", async () => {
-    const { deps, setupApi } = depsFor({ setup: { ...OK_SETUP, trantor: null, trantorCompatible: false } });
-    const onCliInstalled = vi.fn();
-    await act(async () => {
-      root.render(<OnboardingFlow me="o" project="trantor" onClose={vi.fn()} onCliInstalled={onCliInstalled} deps={deps} />);
-      await Promise.resolve(); await Promise.resolve();
+    const noNode = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "welcome" },
+      setup: { ...OK_SETUP, node: null, npm: false, trantor: null, trantorCompatible: false },
     });
-    await act(async () => { btn(rowOf("trantor"), "Install")?.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
-    expect(setupApi.install).toHaveBeenCalledWith("trantor");
-    expect(onCliInstalled).toHaveBeenCalledTimes(1);
-    expect(setupApi.check).toHaveBeenCalledTimes(2);
-  });
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(noNode.deps);
+    expect(rowOf("node")?.textContent).toContain("nodejs.org");
+    expect(btnIn(rowOf("trantor"), "Install")).toBeUndefined();
 
-  it("setup step: a failed install is reported and does not retry the hub", async () => {
-    const { deps, setupApi } = depsFor({ setup: { ...OK_SETUP, herdr: null } });
-    setupApi.install = vi.fn(async () => ({ ok: false, cancelled: false, code: 2 }));
-    await mount(deps);
-    await act(async () => { btn(rowOf("herdr"), "Install")?.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    const installOk = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "welcome" },
+      setup: { ...OK_SETUP, trantor: null, trantorCompatible: false },
+    });
+    const onCliInstalled = vi.fn();
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(installOk.deps, { onCliInstalled });
+    await act(async () => { btnIn(rowOf("trantor"), "Install")?.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(installOk.setupApi.install).toHaveBeenCalledWith("trantor");
+    expect(onCliInstalled).toHaveBeenCalledTimes(1);
+    expect(installOk.setupApi.check).toHaveBeenCalledTimes(2);
+
+    const installFail = depsFor({
+      state: { ...NEW_INSTALL_STATE, lastCompletedStep: "welcome" },
+      setup: { ...OK_SETUP, herdr: null },
+    });
+    installFail.setupApi.install = vi.fn(async () => ({ ok: false, cancelled: false, code: 2 }));
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount(installFail.deps);
+    await act(async () => { btnIn(rowOf("herdr"), "Install")?.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("failed");
   });
 
-  it("a forced reopen still lets Continue walk through every step to close", async () => {
-    const { deps, api } = depsFor({
-      providers: [providerRow("connected")],
-      hasHubPin: true,
-      autonomy: { ...AUTONOMY_DEFAULTS, commit: true },
-      projects: ["trantor"],
-    });
-    const onClose = await mount(deps, vi.fn(), true);
-    const continueBtn = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Continue") || b.textContent?.includes("Done"));
-    for (let i = 0; i < 5; i++) {
-      await act(async () => { continueBtn()?.dispatchEvent(new MouseEvent("click", { bubbles: true })); await Promise.resolve(); await Promise.resolve(); });
+  it("explanatory steps use plain copy with no em dashes, exclamation marks or fake controls", async () => {
+    const { deps } = depsFor();
+    await mount(deps);
+    const explanatoryIndices = new Set([0, 3, 4, 6]);
+    for (let i = 0; i < 8; i++) {
+      if (explanatoryIndices.has(i)) {
+        const text = host.textContent ?? "";
+        expect(text).not.toContain("—");
+        expect(text).not.toContain("!");
+        expect(host.querySelector("input, select, textarea")).toBeNull();
+      }
+      if (i < 7) await clickButton(primaryButton());
     }
-    expect(api.close).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

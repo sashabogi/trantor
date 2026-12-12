@@ -140,33 +140,127 @@ describe("ShellV2", () => {
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
   });
 
-  // #14322: the 2.0 shell mounts the first-run gate, the CLI banner and the local hub start.
-  const OPEN = JSON.stringify({ flowVersion: 1, closedAt: null, lastCompletedStep: null });
-  const CLOSED = JSON.stringify({ flowVersion: 1, closedAt: 1, lastCompletedStep: null });
+  const OPEN = JSON.stringify({ flowVersion: 2, closedAt: null, lastCompletedStep: null });
+  const CLOSED = JSON.stringify({ flowVersion: 2, closedAt: 1, lastCompletedStep: "project" });
+  const RETURNING = JSON.stringify({ flowVersion: 1, closedAt: 1, lastCompletedStep: "project" });
   const SETUP_GAP = { node: "v22.0.0", npm: true, trantor: null, trantorCompatible: false, trantorMinimum: "0.18.47", herdr: null };
+  const wizardButton = (text: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-frame"] button')].find(b => b.textContent?.includes(text));
 
-  it("mounts the onboarding wizard on its setup step when onboarding is open", async () => {
+  it("mounts the onboarding wizard on Welcome and advances to Check your setup when onboarding is open", async () => {
     overrides.set("onboarding_get", OPEN);
     overrides.set("setup_check", SETUP_GAP);
     await mount();
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Welcome");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("1 / 8");
+    await act(async () => { wizardButton("Continue")?.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Check your setup");
     expect(host.querySelector('[data-setup-row="trantor"]')?.getAttribute("data-status")).toBe("missing");
   });
 
-  it("does not mount the wizard once onboarding is closed", async () => {
+  it("does not mount the wizard once v2 onboarding is closed", async () => {
     overrides.set("onboarding_get", CLOSED);
     await mount();
     expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
   });
 
-  it("Show onboarding again from Settings reopens the wizard in 2.0", async () => {
+  it("Show onboarding again from Settings reopens the wizard and closing navigates to Workspace", async () => {
     overrides.set("onboarding_get", CLOSED);
     overrides.set("setup_check", { ...SETUP_GAP, trantor: "0.18.99", trantorCompatible: true, herdr: "/bin/herdr" });
     await mount();
+    await click('header button[aria-label="Settings"]');
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
     expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+
     overrides.set("onboarding_get", OPEN);
     await act(async () => { window.dispatchEvent(new Event(ONBOARDING_REOPENED)); });
-    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Check your setup");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Welcome");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("1 / 8");
+
+    await act(async () => { wizardButton("Skip tour")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+  });
+
+  it("offers returning v1 users the 3-step tour once and Done navigates to Workspace", async () => {
+    overrides.set("onboarding_get", RETURNING);
+    overrides.set("onboarding_close", CLOSED);
+    await mount();
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("1 / 3");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("How the crew works");
+
+    await act(async () => { wizardButton("Continue")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("2 / 3");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Autonomy and git modes");
+
+    await act(async () => { wizardButton("Continue")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("3 / 3");
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Tour");
+
+    await act(async () => { wizardButton("Done")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toContain("onboarding_close");
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+
+    overrides.set("onboarding_get", CLOSED);
+    await act(async () => { root.unmount(); root = createRoot(host); });
+    await mount();
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+  });
+
+  it("step 5 Settings > Machines link closes the wizard and opens Settings on Machines", async () => {
+    overrides.set("onboarding_get", JSON.stringify({ flowVersion: 2, closedAt: null, lastCompletedStep: "crew" }));
+    overrides.set("onboarding_close", CLOSED);
+    await mount();
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Machines, hub and phone");
+    await act(async () => { wizardButton("Open Settings > Machines")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
+    expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("machines");
+  });
+
+  it("step 8 Done navigates to the Workspace of the selected project", async () => {
+    overrides.set("onboarding_get", JSON.stringify({ flowVersion: 2, closedAt: null, lastCompletedStep: "tour" }));
+    overrides.set("onboarding_close", CLOSED);
+    await mount();
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Start a project");
+    await act(async () => { wizardButton("trantor")?.click(); await Promise.resolve(); });
+    await act(async () => { wizardButton("Done")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+    expect(ipc.find(c => c.command === "project_lens_set")?.args).toEqual({ project: "trantor", lens: "workspace" });
+  });
+
+  it("step 5 Settings > Phone link switches an already-open Settings screen to Phone", async () => {
+    overrides.set("onboarding_get", CLOSED);
+    overrides.set("trantor_cli_compatibility", { installed: "0.18.99", minimum: "0.18.47", compatible: true, reason: null });
+    overrides.set("provider_status", JSON.stringify([{
+      provider: "codex", label: "Codex", kind: "windows", connect: "cli-login",
+      binary: { name: "codex", installed: true, path: "/usr/bin/codex" },
+      auth: { artifact: null, present: true, mode: null },
+      state: "connected", reason: "", usage: null, actions: ["recheck"],
+    }]));
+    await mount();
+    await click('header button[aria-label="Settings"]');
+    expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("general");
+
+    overrides.set("onboarding_get", JSON.stringify({ flowVersion: 2, closedAt: null, lastCompletedStep: null }));
+    overrides.set("onboarding_close", CLOSED);
+    await act(async () => { window.dispatchEvent(new Event(ONBOARDING_REOPENED)); });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        const next = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="wizard-frame"] button')]
+          .find(b => b.textContent?.includes("Continue") || b.textContent?.includes("Skip for now"));
+        next?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+    expect(host.querySelector('[data-testid="wizard-frame"]')?.textContent).toContain("Machines, hub and phone");
+    await act(async () => { wizardButton("Open Settings > Phone")?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[data-testid="wizard-frame"]')).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("settings");
+    expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("phone");
   });
 
   it("shows the too-old CLI banner", async () => {
