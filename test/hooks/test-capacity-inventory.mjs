@@ -6,17 +6,18 @@ import http from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { providerBudgetState } from "../../lib/capacity.mjs";
 import {
   agentForProvider,
-  classifyProviderEntry,
-  findAlternativeMachines,
   formatAlternativeHint,
   formatCapacityInventory,
   formatCapacityUnavailable,
   localProviderIssue,
   MAX_INVENTORY_LINES,
   providerForSpec,
+  remoteAlternatives,
 } from "../../lib/capacity-inventory.mjs";
+import { usableMachinesFromCapacity } from "../../lib/kimi-auth.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -109,7 +110,7 @@ function mkFixtureCapacity(nowMs) {
   };
 }
 
-test("unit: fixture capacity formatting, quota classification, provider aliases, v1 overlay, line cap and alternatives", () => {
+test("unit: fixture capacity formatting, quota classification, provider aliases, v1 overlay, line cap and alternatives", async (t) => {
   const nowMs = 1_796_500_000_000;
   const fixture = mkFixtureCapacity(nowMs);
 
@@ -133,13 +134,13 @@ test("unit: fixture capacity formatting, quota classification, provider aliases,
   assert.match(remotehostLine, /`trantor up --machine remotehost codex`/);
   assert.equal(lines.some(l => l.includes("full-box")), false, "full machines must be omitted");
 
-  const kimiApiKey = classifyProviderEntry({ provider: "kimi", ok: true, via: "KIMI_API_KEY", remainingPct: 90 }, { nowMs });
+  const kimiApiKey = providerBudgetState({ provider: "kimi", ok: true, via: "KIMI_API_KEY", remainingPct: 90 }, { nowMs });
   assert.equal(kimiApiKey.usable, false);
 
-  const pastReset = classifyProviderEntry({ provider: "codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 100, resetsAt: nowMs - 60_000 }] }, { nowMs });
+  const pastReset = providerBudgetState({ provider: "codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 100, resetsAt: nowMs - 60_000 }] }, { nowMs });
   assert.equal(pastReset.usable, true, "expired reset window is no longer out of quota");
 
-  const futureReset = classifyProviderEntry({ provider: "codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 100, resetsAt: nowMs + 3_600_000 }] }, { nowMs });
+  const futureReset = providerBudgetState({ provider: "codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 100, resetsAt: nowMs + 3_600_000 }] }, { nowMs });
   assert.equal(futureReset.usable, false);
   assert.equal(futureReset.state, "out_of_quota");
 
@@ -183,13 +184,18 @@ test("unit: fixture capacity formatting, quota classification, provider aliases,
   assert.equal(unavail.length, 1);
   assert.match(unavail[0], /Capacity: unavailable \(hub unreachable\)/);
 
-  const alts = findAlternativeMachines(fixture, "codex", { exclude: ["Workstation-A"], nowMs });
+  const generic = usableMachinesFromCapacity(fixture, "codex", { exclude: ["Workstation-A"], classify: providerBudgetState, nowMs });
+  assert.deepEqual(generic.map(a => a.machine), ["remotehost"]);
+  const alts = remoteAlternatives(fixture, "codex", { exclude: ["Workstation-A"], nowMs });
   assert.deepEqual(alts.map(a => a.machine), ["remotehost"]);
   assert.equal(alts[0].command, "trantor up --machine remotehost codex");
   const hint = formatAlternativeHint({ spec: "codex", state: "out_of_quota", detail: "5h 100% used" }, alts);
   assert.match(hint, /codex is out of quota on this machine \(5h 100% used\); usable on remotehost \(5h 15% used, 7d 20% used\) — run: trantor up --machine remotehost codex/);
 
-  const issue = localProviderIssue("codex", { capacity: fixture, localNames: ["Workstation-A"], home: "/nonexistent-home", env: { OPENAI_API_KEY: "test-key" }, nowMs });
+  const unitHome = mkScratch(t, "unit-codex-");
+  mkdirSync(join(unitHome, ".codex"), { recursive: true });
+  writeFileSync(join(unitHome, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "live-codex" } }));
+  const issue = await localProviderIssue("codex", { capacity: fixture, localNames: ["Workstation-A"], home: unitHome, env: {}, nowMs });
   assert.equal(issue?.state, "out_of_quota");
 });
 

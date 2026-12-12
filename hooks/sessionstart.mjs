@@ -25,7 +25,8 @@ import { reportHerdrSessionResume } from "../lib/herdr-integration.mjs";
 import { orchestratorResumeArgv } from "../bin/crew/open.mjs";
 
 import { buildDoctrineShortForm } from "../lib/build-rules.mjs";
-import { formatCapacityInventory, formatCapacityUnavailable, localMachineNames } from "../lib/capacity-inventory.mjs";
+import { formatCapacityInventory, formatCapacityUnavailable } from "../lib/capacity-inventory.mjs";
+import { localMachineIds } from "../lib/kimi-auth.mjs";
 import { standingRulesBlock, wantsStandingRules, writeCounter } from "../lib/standing-rules.mjs";
 
 function nowSec() { try { return Number(execSync("date +%s", { encoding: "utf8" }).trim()) || 0; } catch { return 0; } }
@@ -288,7 +289,7 @@ try {
           capacityLines = formatCapacityUnavailable(capRes.reason || (capRes.status ? `HTTP ${capRes.status}` : "hub unreachable"));
         } else {
           const v1 = v1Res.ok && v1Res.json?.schemaVersion === 1 ? v1Res.json : null;
-          const localNames = localMachineNames({ config: readBusConfig(), env: process.env, busDir: busDirFor() });
+          const localNames = localMachineIds({ config: readBusConfig(), env: process.env, busDir: busDirFor() });
           capacityLines = formatCapacityInventory(capRes.json, { v1, localNames });
         }
       }

@@ -20,8 +20,8 @@ import { resolveAgentLaunchSpecs, seatCliProblem } from "../lib/agent-preference
 import { machineSelf } from "../lib/machines.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "./crew/remote-up.mjs";
 import { readConfig, checkoutFor } from "../lib/project.mjs";
-import { fetchCapacitySnapshot, findAlternativeMachines, formatAlternativeHint, localMachineNames, localProviderIssue } from "../lib/capacity-inventory.mjs";
-import { fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiMachinesFromCapacity, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
+import { formatAlternativeHint, localProviderIssue, remoteAlternatives } from "../lib/capacity-inventory.mjs";
+import { fetchHubCapacity, fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiMachinesFromCapacity, kimiSignedOutMessage, localMachineIds, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const [command = "up", ...inputArgs] = process.argv.slice(2);
 const jsonMode = inputArgs.includes("--json");
@@ -104,8 +104,8 @@ async function runUp(args, verify = true) {
       .map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env))).filter(Boolean);
     if (missing.length) { for (const line of missing) console.error(line); return 1; }
     const config = readConfig();
-    const localNames = localMachineNames({ config, env: ctx.env, home: ctx.home });
-    const capacity = await fetchCapacitySnapshot({ hub: ctx.hub, home: ctx.home, env: ctx.env, project: ctx.project });
+    const localNames = localMachineIds({ config, env: ctx.env, home: ctx.home });
+    const capacity = await fetchHubCapacity({ hub: ctx.hub, home: ctx.home, env: ctx.env, project: ctx.project });
     if (agents.includes("kimi")) {
       const kimi = readKimiAuth(ctx.home);
       if (!kimi.signedIn) {
@@ -113,7 +113,7 @@ async function runUp(args, verify = true) {
         const machines = capacity
           ? kimiMachinesFromCapacity(capacity, { exclude: localNames })
           : await fetchKimiSignedInMachines({ home: ctx.home, env: ctx.env, project: ctx.project });
-        const alternatives = findAlternativeMachines(capacity, kimiSpec, { exclude: localNames });
+        const alternatives = remoteAlternatives(capacity, kimiSpec, { exclude: localNames });
         if (alternatives.length) console.log(formatAlternativeHint({ spec: kimiSpec, state: "signed_out", detail: "" }, alternatives));
         const err = new Error(kimiSignedOutMessage({ machines }));
         if (alternatives.length) err.alternatives = alternatives;
@@ -122,9 +122,9 @@ async function runUp(args, verify = true) {
       console.log(`[crew] kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`);
     }
     for (const spec of options.specs) {
-      const issue = localProviderIssue(spec, { capacity, localNames, home: ctx.home, env: ctx.env });
+      const issue = await localProviderIssue(spec, { capacity, localNames, home: ctx.home, env: ctx.env });
       if (!issue) continue;
-      const alternatives = findAlternativeMachines(capacity, spec, { exclude: localNames });
+      const alternatives = remoteAlternatives(capacity, spec, { exclude: localNames });
       if (alternatives.length) {
         const err = new Error(formatAlternativeHint(issue, alternatives));
         err.alternatives = alternatives;
