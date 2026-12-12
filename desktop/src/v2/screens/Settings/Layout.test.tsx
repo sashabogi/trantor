@@ -19,7 +19,16 @@ let client: HubClient;
 beforeEach(() => {
   stubMemoryStorage();
   takeSettingsSection();
-  mockIPC(command => {
+  mockIPC((command, payload) => {
+    if (command === "config_command") {
+      // SAFETY: config API supplies a string argv envelope to this fake Tauri boundary.
+      const args = (payload as { args: string[] }).args.slice(2);
+      if (args[0] === "deny") return JSON.stringify({ path: "/bus/leak-deny.txt", count: 0, entries: [] });
+      if (args[0] === "list") return JSON.stringify({ path: "/bus/config.json", settings: [], schema: [], seatEnvFiles: [], runnerLimits: [] });
+      const key = args[1];
+      const value = key === "machineLabel" ? "local-machine" : key === "resourceGuardian.keep" ? [] : key.startsWith("low") || key === "resourceGuardian.treeBytes" ? 5 : true;
+      return JSON.stringify({ key, value, default: value, configured: false, doc: key });
+    }
     if (command === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", commit: false, push: false, baton: "ask" }, defaults: { harness: "prompt", commit: false, push: false, baton: "ask" }, overridden: [], path: "autonomy.json" });
     if (command === "plugin:app|version") return "2.0.0";
     if (command === "known_projects" || command === "agent_cli_compatibility") return [];
@@ -68,4 +77,15 @@ it("keeps agent CLI versions in Agents and the app updater in General", async ()
   expect(host.textContent).toContain("Agent CLIs");
   expect(filterSections("agent clis").map(s => s.id)).toEqual(["agents"]);
   expect(filterSections("licenses")).toEqual([]);
+});
+
+
+it("routes the new system pages and mounts the account, update and machine controls", async () => {
+  await render();
+  expect(host.textContent).toContain("Check for CLI updates at session start");
+  expect(host.textContent).toContain("Desktop notice for CLI updates");
+  await pick("accounts"); expect(host.textContent).toContain("Low balance (USD)"); expect(host.textContent).toContain("Publish usage");
+  await pick("machines"); expect(host.textContent).toContain("local-machine"); expect(host.textContent).toContain("Health heartbeat");
+  await pick("privacy"); expect(host.textContent).toContain("Reveal entries"); expect(host.textContent).toContain("0 entries");
+  await pick("guardian"); expect(host.textContent).toContain("Per-tree memory cap (GiB)"); expect(host.textContent).toContain("Remaining thresholds");
 });

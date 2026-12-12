@@ -11,6 +11,7 @@ import { Seg } from "../../ui/Seg";
 import { APPEARANCE_STORAGE_KEY, setAppearance, useAppearance, type AppearancePreferences } from "../../ui/appearance";
 import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
+import { CliUpdateSettings } from "./OperatorSettings";
 import { keptRows } from "./sections";
 import { WhatsNewButton } from "../../shell/WhatsNew";
 
@@ -125,7 +126,7 @@ const GENERAL_WORDS = {
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
   editor: "open code in editor app vs code cursor zed finder repos",
-  update: "updates check now release version install",
+  update: "updates check now release version install check for CLI updates at session start desktop notice for CLI updates notifications updateCheck updateDesktopNotify",
   onboarding: "onboarding show again walk through providers identity",
 } as const;
 
@@ -136,7 +137,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
-      {keep.has("update") && <UpdateRow />}
+      {keep.has("update") && <><UpdateRow /><CliUpdateSettings query={query} /></>}
       {keep.has("onboarding") && <OnboardingRow />}
     </Section>
   );

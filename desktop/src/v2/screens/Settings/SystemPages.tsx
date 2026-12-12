@@ -15,6 +15,8 @@ import { Section } from "../../ui/Section";
 import { useAgentCliCompatibility, useAgentCliUpdate, bareVersion } from "../../shell/agentCli";
 import { AgentCliSessions } from "../../shell/AgentCliBanner";
 
+import { AccountUsageSettings } from "./OperatorSettings";
+
 type HubRow = { url: string; projects: string[]; ok: boolean | null };
 
 function useHubRows() {
@@ -95,8 +97,8 @@ export function PhoneCard({ hubBase }: { hubBase: string }) {
   );
 }
 
-export function AccountsPage({ project }: { project: string }) {
-  return <Section title="Accounts and providers" sub="Provider logins, keys and live connection state. Key storage depends on the provider and machine: Keychain, a file, or no saved key."><AccountsPane project={project} /></Section>;
+export function AccountsPage({ project, query = "" }: { project: string; query?: string }) {
+  return <><Section title="Accounts and providers" sub="Provider logins, keys and live connection state. Key storage depends on the provider and machine: Keychain, a file, or no saved key."><AccountsPane project={project} /></Section><AccountUsageSettings query={query} /></>;
 }
 
 export function AgentsPage() {

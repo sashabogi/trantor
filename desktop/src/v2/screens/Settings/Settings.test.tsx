@@ -45,7 +45,7 @@ describe("nav search", () => {
 
   it("lists only sections with real content", () => {
     expect(SECTIONS.map(s => s.id)).toEqual([
-      "general", "notifications", "keyboard", "accounts", "phone", "agents", "autonomy", "source", "extensions", "hub", "machines", "identity", "about",
+      "general", "notifications", "keyboard", "accounts", "phone", "agents", "autonomy", "source", "extensions", "hub", "machines", "identity", "privacy", "guardian", "about",
     ]);
   });
 
