@@ -6,6 +6,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { assertNoSecrets } from "./lib/scrub.mjs";
 import { createDispatcherTick } from "./lib/dispatcher/store.mjs";
+import { createDispatcherPruner, resolvePruneMode } from "./lib/dispatcher/prune.mjs";
+import { readConfig } from "./lib/project.mjs";
 import { DEFAULT_ORG } from "./lib/store-contract.mjs";
 import { createStoreRuntime } from "./hub/store.mjs";
 import { createAuthRuntime } from "./hub/auth.mjs";
@@ -152,6 +154,17 @@ const context = {
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
   setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
+  const pruneMode = resolvePruneMode({ env: process.env, config: readConfig() });
+  if (pruneMode !== 'off') {
+    const pruneIntervalMs = Math.max(1000, Number(process.env.RELAY_DISPATCHER_PRUNE_INTERVAL_MS) || 3_600_000);
+    const pruneInitialEnv = process.env.RELAY_DISPATCHER_PRUNE_INITIAL_DELAY_MS;
+    const pruneInitialRaw = pruneInitialEnv != null && pruneInitialEnv !== "" ? Number(pruneInitialEnv) : NaN;
+    const pruneInitialDelayMs = Number.isFinite(pruneInitialRaw) && pruneInitialRaw >= 0 ? pruneInitialRaw : 30_000;
+    createDispatcherPruner({
+      store: store.dispatcher.store, orgId: ORG_ID, mode: pruneMode,
+      intervalMs: pruneIntervalMs, initialDelayMs: pruneInitialDelayMs,
+    }).start();
+  }
 }
 const sessionChat = createSessionRuntime({
   state: store.state, markDirty: store.markDirty,
