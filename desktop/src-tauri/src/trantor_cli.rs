@@ -139,6 +139,21 @@ pub(crate) async fn require_compatible() -> Result<(), String> {
     }
 }
 
+/// Settings can invoke only the schema-validated config CLI, never an arbitrary subcommand.
+#[tauri::command]
+pub(crate) async fn config_command(args: Vec<String>) -> Result<String, String> {
+    require_compatible().await?;
+    let mut cmd = async_command();
+    cmd.arg("config").args(args).kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
+        .await.map_err(|_| "Settings command timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
