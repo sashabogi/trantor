@@ -67,7 +67,7 @@ const WRITERS = {
   duty: "trantor duty up [--hub <url>] [--agent claude] [--model M] [--window] | down | status",
   state: "trantor state <show|validate|reset|gc> [args] [--project P] [--json] [--force] [--apply] [--older 14d]",
   helper: "trantor helper run [--project P] [--label L] [--cwd DIR] -- <command…> | list | stop <pane>",
-  "term-run": "trantor term-run -- <command…>",
+  "term-run": "trantor term-run [--timeout N] -- <command…>",
   seats: "trantor seats [status|add|remove|adopt|up|login] [--agent=NAME] [--yes] [--dry-run] [--force] [--now]",
   "seat-record": "trantor seat-record [--project P] [--reset <seat>] [--json]",
   balances: "trantor balances [--json] [--no-push] [--require-push]",

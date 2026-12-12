@@ -1,76 +1,88 @@
 #!/usr/bin/env node
-// trantor term-run — run a shell line in ONE reused Terminal.app window and report its exit code.
-// Commands that need Terminal's macOS permissions (osascript, screencapture, cliclick) used to run
-// through throwaway .command files that each left a window open; this lands them in a single reused
-// window, waits for completion, and prints the exit code so the caller never hand-writes Terminal scripts.
+// trantor term-run — run a command in Terminal.app (which holds the Accessibility and Screen Recording
+// grants), wait for it, print its output, and always close the Terminal window it opened. Port of the
+// operator's ~/.agent-bus/bin/term-run: a temp .command file is opened with `open -g -a Terminal`,
+// output is captured to a file, the exit code lands in a done file, and the window is closed by tty.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const USAGE = "usage: trantor term-run -- <command...>";
+export const USAGE = "usage: trantor term-run [--timeout N] -- <command...>";
+const DEFAULT_TIMEOUT = 900;
+const TIMEOUT_CLOSE = 'tell application "Terminal" to close (every window whose name contains "run.command" and busy of selected tab is false)';
 
-export function shellLine(args) {
-  return args.join(" ");
+// Single-quote each argument so spaces, double quotes and $ survive verbatim into the .command line.
+export function shellQuote(arg) {
+  return `'${String(arg).replace(/'/g, `'\\''`)}'`;
 }
 
-// JSON.stringify yields a double-quoted string with backslash and quote escaping identical to an
-// AppleScript string literal, and leaves `$` untouched — so the shell (not AppleScript) expands it.
-export function appleScriptEscape(line) {
-  return JSON.stringify(line);
-}
-
-// Builds the AppleScript that runs `line` in the reused window and waits for its exit code, which the
-// shell writes to `exitFile` as the bare `$?`; the script returns that code for osascript to print.
-export function appleScriptFor(line, exitFile) {
-  const cmd = appleScriptEscape(line);
-  const file = appleScriptEscape(exitFile);
+// The .command file Terminal runs: capture its own tty, cd to the caller's cwd, run the command with
+// stdout+stderr into the out file, record $? into the done file, then self-close the window by tty.
+export function buildCommandFile({ command, cwd, out, done }) {
+  const argv = command.map(shellQuote).join(" ");
   return [
-    'tell application "Terminal"',
-    "  activate",
-    '  if (count of windows) is 0 then do script ""',
-    "  set w to window 1",
-    `  do script (${cmd} & "; printf %s $? > ${file}") in w`,
-    "end tell",
-    'set theCode to ""',
-    "repeat 6000 times",
-    "  delay 0.1",
-    "  try",
-    `    set theCode to (read (POSIX file ${file}))`,
-    "    exit repeat",
-    "  on error",
-    "  end try",
-    "end repeat",
-    'if theCode is "" then error "term-run: timed out waiting for the command"',
-    "return theCode",
+    "#!/bin/zsh",
+    "T=$(tty)",
+    `cd ${shellQuote(cwd)}`,
+    `{ ${argv} ; } > ${shellQuote(out)} 2>&1`,
+    `echo $? > ${shellQuote(done)}`,
+    'nohup sh -c "sleep 1; osascript -e \'tell application \\"Terminal\\" to close (every window whose tty of selected tab is \\"$T\\")\'" >/dev/null 2>&1 &',
+    "exit 0",
+    "",
   ].join("\n");
 }
 
-export function main(args = process.argv.slice(2), env = process.env) {
-  const sep = args.indexOf("--");
-  const rest = sep >= 0 ? args.slice(sep + 1) : [];
-  if (!rest.length) { console.error(USAGE); return 1; }
+function printOutput(out) {
+  if (existsSync(out)) process.stdout.write(readFileSync(out, "utf8"));
+}
+
+export async function main(args = process.argv.slice(2), env = process.env) {
+  let timeout = DEFAULT_TIMEOUT;
+  let rest = [...args];
+  if (rest[0] === "--timeout") {
+    if (rest.length < 2) { console.error(USAGE); return 64; }
+    timeout = Number(rest[1]);
+    rest = rest.slice(2);
+  }
+  if (rest[0] === "--") rest = rest.slice(1);
+  if (!rest.length || !Number.isFinite(timeout) || timeout < 0) { console.error(USAGE); return 64; }
   if (process.platform !== "darwin") {
-    console.error("trantor term-run is macOS-only: it runs a shell line in a reused Terminal.app window");
+    console.error("trantor term-run is macOS-only: it runs a command in a Terminal.app window");
     return 2;
   }
-  const dir = mkdtempSync(join(tmpdir(), "trantor-term-run-"));
-  const exitFile = join(dir, "exit");
-  const script = appleScriptFor(shellLine(rest), exitFile);
+  let dir;
+  try { dir = mkdtempSync(join(tmpdir(), "term-run.")); }
+  catch { return 70; }
+  const cmdfile = join(dir, "run.command");
+  const out = join(dir, "out.log");
+  const done = join(dir, "done");
   try {
-    const result = spawnSync("osascript", ["-e", script], { env, encoding: "utf8" });
-    if (result.error) { console.error(`trantor term-run: ${result.error.message}`); return 1; }
-    if (result.status !== 0) return result.status;
-    const code = (result.stdout || "").trim();
-    console.log(code || "0");
-    return Number(code) || 0;
+    writeFileSync(cmdfile, buildCommandFile({ command: rest, cwd: process.cwd(), out, done }));
+    chmodSync(cmdfile, 0o755);
+    const opened = spawnSync("open", ["-g", "-a", "Terminal", cmdfile], { env });
+    if (opened.error) { console.error(`trantor term-run: ${opened.error.message}`); return 1; }
+    const deadline = Date.now() + timeout * 1000;
+    for (;;) {
+      if (existsSync(done)) {
+        const code = Number(readFileSync(done, "utf8").trim()) || 0;
+        printOutput(out);
+        return code;
+      }
+      if (Date.now() >= deadline) {
+        spawnSync("osascript", ["-e", TIMEOUT_CLOSE], { env, stdio: "ignore" });
+        printOutput(out);
+        return 124;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  try { process.exitCode = main(); }
-  catch (error) { console.error(`trantor term-run: ${error.message}`); process.exitCode = 1; }
+  main().then(code => { process.exitCode = code; })
+    .catch(error => { console.error(`trantor term-run: ${error.message}`); process.exitCode = 1; });
 }
