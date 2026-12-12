@@ -9,6 +9,7 @@ import { asString } from "../../lib/decode.mjs";
 import { call, parseJsonOutput } from "./core.mjs";
 import { runnerRecord } from "./processes.mjs";
 import { busConfig, hubPeer, sshRoutes } from "./remote-down.mjs";
+import { syncLeakDeny } from "./leak-deny-sync.mjs";
 
 /** Set on the remote `trantor swap`: swap only a seat this machine runs, never hop again. */
 export const SWAP_HERE_ENV = "TRANTOR_SWAP_HERE";
@@ -36,12 +37,12 @@ function sshSwap(ctx, ssh, args) {
   return { ok: false, reason: err || `ssh ${ssh} exited ${r.status}` };
 }
 
-const defaults = { peer: hubPeer, ssh: sshSwap, pause: sleep, now: Date.now, registerTimeoutMs: REGISTER_TIMEOUT_MS };
+const defaults = { peer: hubPeer, ssh: sshSwap, sync: syncLeakDeny, pause: sleep, now: Date.now, registerTimeoutMs: REGISTER_TIMEOUT_MS };
 
 /** The old seat has no crew row and no process here. null = swap here (it is not live elsewhere),
  *  otherwise the swap result from the machine it runs on. */
 export async function swapElsewhere(ctx, options, deps = {}) {
-  const { peer, ssh, pause, now, registerTimeoutMs } = { ...defaults, ...deps };
+  const { peer, ssh, sync, pause, now, registerTimeoutMs } = { ...defaults, ...deps };
   const fail = reason => ({ ok: false, action: "swap", seat: options.from, to: options.agent, moved: [], reason });
   const args = remoteSwapArgs(options);
   if (![ctx.project, ...args].every(v => SAFE_ARG.test(String(v)))) return fail(`${options.from}: a swap argument is not safe to send to another machine; old seat unchanged`);
@@ -55,8 +56,10 @@ export async function swapElsewhere(ctx, options, deps = {}) {
   if (!routes.has(row.machine)) {
     return fail(`${options.from} runs on ${row.machine} and this machine has no ssh route to it: set machines.${row.machine}.ssh in ~/.agent-bus/config.json; old seat unchanged`);
   }
+  const route = routes.get(row.machine);
   console.log(`  ${options.from} runs on ${row.machine}: swapping it there`);
-  const result = ssh(ctx, routes.get(row.machine), args);
+  sync(route, { ctx, machine: row.machine });
+  const result = ssh(ctx, route, args);
   if (!result.ok) return { ...fail(""), ...result, machine: row.machine, reason: `${row.machine}: ${asString(result.reason) || "the remote swap gave no reason"}` };
   const to = asString(result.to);
   const deadline = now() + registerTimeoutMs;

@@ -94,14 +94,20 @@ try {
   const wrong = await placementMachines("trantor", { config, signer, get: async () => ({ ok: true, json: { machines: [] } }), probe: () => ({ ...snapshot, machine: "different" }), post: async () => assert.fail("wrong machine must not heartbeat") });
   check("a route to a different machine is unavailable", () => { assert.equal(wrong[0].available, false); assert.match(wrong[0].reason, /different machine/); });
   const context = { project: "trantor", hub: "https://hub.example", env: { AGENT_BUS_DIR: dir }, home: dir };
-  const deps = { signer, placements: async () => placements, run: (_command, args) => {
+  const syncCalls = [];
+  const deps = { signer, placements: async () => placements, sync: (route, opts) => { syncCalls.push([route, opts.machine]); return { status: "skipped", reason: "missing" }; }, run: (_command, args) => {
+    assert.equal(syncCalls.length, 1);
     assert.match(args.at(-1), /TRANTOR_EXPECT_MACHINE=Office-Mac-Studio/);
     assert.match(args.at(-1), /CREW_MUX=herdr/);
     assert.match(args.at(-1), /trantor up codex/);
     return JSON.stringify({ ok: true, seat: "codex-12" });
   }, get: async () => ({ ok: true, json: { peers: [{ session: "codex-12:trantor", online: true, machine: snapshot.machine }] } }) };
   const started = await upElsewhere(context, snapshot.machine, ["codex"], deps);
-  check("remote start verifies the resulting seat's machine", () => assert.equal(started.ok, true));
+  check("remote start syncs leak-deny before starting and verifies the resulting seat's machine", () => {
+    assert.equal(started.ok, true);
+    assert.deepEqual(syncCalls, [["julian@office-mac", snapshot.machine]]);
+  });
+  syncCalls.length = 0;
   const misplaced = await upElsewhere(context, snapshot.machine, ["codex"], { ...deps, get: async () => ({ ok: true, json: { peers: [] } }) });
   check("SSH success without bus registration is a failure", () => assert.equal(misplaced.ok, false));
   await assert.rejects(upElsewhere({ ...context, hub: "http://127.0.0.1:4477" }, snapshot.machine, ["codex"], deps), /reachable from both/);

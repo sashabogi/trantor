@@ -15,7 +15,7 @@ const config = { machineLabel: "mac", machines: { remotehost: { ssh: "remotehost
 const quiet = async fn => { const log = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = log; } };
 
 function world({ from = { online: true, machine: "remotehost" }, joinsOn = "remotehost", remote } = {}) {
-  const calls = { ssh: [] };
+  const calls = { ssh: [], sync: [] };
   let swapped = false;
   return {
     calls,
@@ -26,7 +26,12 @@ function world({ from = { online: true, machine: "remotehost" }, joinsOn = "remo
         if (persona === "glm-5") return swapped ? null : from && { session: "glm-5:trantor", ...from };
         return swapped && joinsOn ? { session: `${persona}:trantor`, online: true, machine: joinsOn } : null;
       },
+      sync: (route, opts) => {
+        calls.sync.push(`${route} ${opts.machine}`);
+        return { status: "skipped", reason: "missing" };
+      },
       ssh: (_ctx, dest, args) => {
+        assert.equal(calls.sync.length, 1);
         calls.ssh.push(`${dest} ${args.join(" ")}`);
         const result = remote ?? { ok: true, action: "swap", seat: "glm-5", to: "qwen-2", moved: [7] };
         if (result.ok) swapped = true;
@@ -42,6 +47,7 @@ try {
   {
     const w = world();
     const result = await quiet(() => swapElsewhere(ctx, swapOptions(["glm-5", "qwen"]), w.deps));
+    assert.deepEqual(w.calls.sync, ["remotehost remotehost"]);
     assert.deepEqual(w.calls.ssh, ["remotehost glm-5 qwen --task code --difficulty medium"]);
     assert.equal(result.ok, true);
     assert.equal(result.to, "qwen-2");
@@ -76,12 +82,14 @@ try {
     assert.equal(result.ok, false);
     assert.match(result.reason, /runs on studio and this machine has no ssh route.*machines\.studio\.ssh/);
     assert.deepEqual(w.calls.ssh, []);
+    assert.deepEqual(w.calls.sync, []);
     ok("a seat on a machine with no ssh route is refused before anything starts");
   }
   for (const [label, from] of [["offline", { online: false, machine: "remotehost" }], ["here", { online: true, machine: "mac" }], ["unlabelled", { online: true }], ["absent", null]]) {
     const w = world({ from });
     assert.equal(await quiet(() => swapElsewhere(ctx, swapOptions(["glm-5", "qwen"]), w.deps)), null);
     assert.deepEqual(w.calls.ssh, []);
+    assert.deepEqual(w.calls.sync, []);
     ok(`an old seat that is ${label} swaps on this machine`);
   }
   {
@@ -90,6 +98,7 @@ try {
     assert.equal(result.ok, false);
     assert.match(result.reason, /not safe to send/);
     assert.deepEqual(w.calls.ssh, []);
+    assert.deepEqual(w.calls.sync, []);
     ok("an argument with shell metacharacters never reaches ssh");
   }
   assert.deepEqual(remoteSwapArgs(swapOptions(["glm-5", "opencode:qwen/qwen3.8-flash", "--provider", "qwen", "--difficulty", "hard"])),
