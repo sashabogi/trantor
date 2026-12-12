@@ -8,6 +8,8 @@ import { Menu, MenuItem } from "../../ui/Menu";
 import { ErrorState } from "../../ui/ErrorState";
 import { Section } from "../../ui/Section";
 
+import { LocalMachineSettings } from "./OperatorSettings";
+
 function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
   const [devices, setDevices] = useState<TailnetDevice[]>([]);
   const [device, setDevice] = useState<TailnetDevice | null>(null);
@@ -52,7 +54,7 @@ function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
   </Dialog>;
 }
 
-export function MachinesPage() {
+export function MachinesPage({ query = "" }: { query?: string }) {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Machine | null>(null);
@@ -74,7 +76,7 @@ export function MachinesPage() {
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
-  return <Section title="Machines" sub="Name the computers where your seats run. Running seats report health automatically.">
+  return <><LocalMachineSettings query={query} /><Section title="Machines" sub="Name the computers where your seats run.">
     <div className="flex flex-col gap-3">
       <div><Button variant="primary" onClick={() => setAdding(true)}>Add a machine</Button></div>
       {loading && <p role="status">Reading machines…</p>}
@@ -84,5 +86,5 @@ export function MachinesPage() {
     </div>
     {adding && <AddMachine onClose={() => setAdding(false)} onAdded={() => { setAdding(false); changed(); }} />}
     {removing && <Dialog title={`Remove ${removing.name}?`} destructive onClose={() => { if (!busy) setRemoving(null); }} footer={<><Button disabledReason={busy ? "Removing the saved route" : null} onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger-confirm" busy={busy} onClick={() => void remove()}>Remove machine</Button></>}><p>This removes its saved SSH route from this app. Running seats keep running; their remote controls need the route. Stop those seats first if you no longer need them.</p>{error && <ErrorState title="Machine could not be removed" detail={error} />}</Dialog>}
-  </Section>;
+  </Section></>;
 }

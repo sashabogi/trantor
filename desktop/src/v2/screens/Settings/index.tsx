@@ -6,6 +6,8 @@ import { AutonomyPage } from "./AutonomyPage";
 import { AboutPage, GeneralPage, NotificationsPage } from "./GeneralPages";
 import { KeyboardPage } from "./KeyboardPage";
 import { AccountsPage, AgentsPage, HubPage, IdentityPage, PhoneCard } from "./SystemPages";
+import { PrivacyPage } from "./PrivacyPage";
+import { ResourceGuardianPage } from "./ResourceGuardianPage";
 import { MachinesPage } from "./MachinesPage";
 import { SeatsPage } from "./SeatsPage";
 import { SessionsPage } from "./SessionsPage";
@@ -66,7 +68,7 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
     case "general": return <GeneralPage query={query} />;
     case "notifications": return <NotificationsPage query={query} />;
     case "keyboard": return <KeyboardPage query={query} />;
-    case "accounts": return <AccountsPage project={props.project || data.projects[0] || ""} />;
+    case "accounts": return <AccountsPage project={props.project || data.projects[0] || ""} query={query} />;
     case "phone": return <PhoneCard hubBase={data.hubBase} />;
     case "agents": return <AgentsPage />;
     case "autonomy": return <AutonomyPage client={props.client} project={props.project} query={query} />;
@@ -79,9 +81,11 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
         <Button onClick={() => onNavigate("extensions")}>Open Extensions</Button>
       </div>
     );
-    case "machines": return <MachinesPage />;
+    case "machines": return <MachinesPage query={query} />;
     case "hub": return <HubPage onStartProject={props.onStartProject} />;
     case "identity": return <IdentityPage me={data.me} />;
+    case "privacy": return <PrivacyPage query={query} />;
+    case "guardian": return <ResourceGuardianPage query={query} />;
     case "about": return <AboutPage />;
   }
 }
