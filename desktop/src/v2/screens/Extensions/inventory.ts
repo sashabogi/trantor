@@ -2,6 +2,12 @@
 // Only the inventory fields shown by the screen are typed here.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  isTrantorCliCompatibilityMessage,
+  reportIfTrantorCliCompatibilityError,
+  reportTrantorCliCompatibilityFailure,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 
 export type Health = "ok" | "failed" | "needs-auth" | "unknown";
 
@@ -81,9 +87,15 @@ export function useInventory(project: string): InventoryState {
       if (!alive.current) return;
       setData(inv); setFailure(null);
     } catch (e) {
-      if (!alive.current) return;
       // SAFETY: extensions_inventory rejects with a serialized ExtensionsError, which always carries `kind`; anything else is a plain message.
-      setFailure(e instanceof Object && "kind" in e ? (e as InventoryFailure) : { kind: "failed", message: String(e) });
+      const nextFailure = e instanceof Object && "kind" in e ? (e as InventoryFailure) : { kind: "failed" as const, message: String(e) };
+      if (nextFailure.kind === "cli-too-old") {
+        reportTrantorCliCompatibilityFailure();
+      } else if (nextFailure.kind === "failed") {
+        reportIfTrantorCliCompatibilityError(nextFailure.message);
+      }
+      if (!alive.current) return;
+      setFailure(nextFailure);
     }
   }, [project]);
   useEffect(() => {
@@ -92,6 +104,16 @@ export function useInventory(project: string): InventoryState {
     void read(false).finally(() => { if (alive.current) setLoading(false); });
     return () => { alive.current = false; };
   }, [read]);
+  const hasCompatFailure = failure?.kind === "cli-too-old"
+    || (failure?.kind === "failed" && isTrantorCliCompatibilityMessage(failure.message));
+  const hasCompatResult = Boolean(result && !result.ok && isTrantorCliCompatibilityMessage(result.message));
+  useOnTrantorCliCompatible(hasCompatFailure || hasCompatResult, () => {
+    if (hasCompatResult) setResult(null);
+    if (hasCompatFailure) {
+      setFailure(null);
+      return read(false);
+    }
+  });
   const checkHealth = useCallback(() => {
     setChecking(true);
     void read(true).finally(() => { if (alive.current) setChecking(false); });
@@ -114,6 +136,11 @@ export function useInventory(project: string): InventoryState {
     } catch (e) {
       const message = e instanceof Object && "message" in e ? String(e.message)
         : e instanceof Object && "kind" in e && e.kind === "timeout" ? "The action timed out. Refresh the inventory to check its state." : String(e);
+      if (e instanceof Object && "kind" in e && e.kind === "cli-too-old") {
+        reportTrantorCliCompatibilityFailure();
+      } else {
+        reportIfTrantorCliCompatibilityError(message);
+      }
       if (alive.current) setResult({ ok: false, message });
       if (args.operation !== "login") await read(false);
       return false;

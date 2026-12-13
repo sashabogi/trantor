@@ -3,6 +3,10 @@ import { Check, RefreshCw } from "lucide-react";
 import { SettingsBoundary } from "../SettingsBoundary";
 import { AgentCatalogRow } from "./AgentCatalogRow";
 import { agentSettingsApi, type AgentSettingsApi, type AgentSettingsStatus } from "./agentSettings";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 
 type AgentsPaneProps = { api?: AgentSettingsApi };
 
@@ -26,6 +30,11 @@ function AgentsPaneContent({ api = agentSettingsApi }: AgentsPaneProps) {
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (catalog === null) return load();
+  });
 
   const change = async (id: string, action: () => Promise<AgentSettingsStatus>) => {
     setBusy(id); setError("");

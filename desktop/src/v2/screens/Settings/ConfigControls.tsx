@@ -1,6 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import * as config from "../../../shared/api/config";
 import type { ConfigEntry, ConfigValue } from "../../../shared/api/config";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 import { Button } from "../../ui/Button";
 import { Input, Textarea } from "../../ui/Input";
 import { DialRow } from "./DialRow";
@@ -26,6 +30,10 @@ function useConfigEntry(api: SettingsConfigApi, setting: string) {
     api.configGet(setting).then(value => { if (active) setEntry(value); }, e => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [api, setting, attempt]);
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (!entry) setAttempt(n => n + 1);
+  });
   const save = async (value: ConfigValue) => {
     setBusy(true); setError("");
     try { setEntry(await api.configSet(setting, value)); }

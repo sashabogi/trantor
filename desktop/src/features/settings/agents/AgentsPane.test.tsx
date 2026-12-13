@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsPane } from "./AgentsPane";
 import { createAgentSettingsApi, type AgentSettingsApi, type AgentSettingsStatus, type AgentStatus } from "./agentSettings";
+import { publishTrantorCliCompatibility } from "../../../shared/api/trantorCliCompatibility";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -130,7 +131,7 @@ describe("Settings Agents pane", () => {
     expect(invoked).not.toHaveBeenCalled();
   });
 
-  it("renders an action-time compatibility rejection in the Agents banner", async () => {
+  it("renders an action-time compatibility rejection in the Agents banner and clears it when compatibility passes", async () => {
     const api = apiFor({ default: null, agents: [agent("codex", true)] });
     api.setDefault = vi.fn(async () => {
       throw new Error("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
@@ -140,6 +141,34 @@ describe("Settings Agents pane", () => {
     await click("Codex", host.querySelector("section") ?? host);
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
+
+    await act(async () => {
+      publishTrantorCliCompatibility({ installed: "0.18.47", minimum: "0.18.47", compatible: true, reason: null });
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("clears an initial older-CLI error and loads agents once a compatibility check passes", async () => {
+    let compatible = false;
+    const api: AgentSettingsApi = {
+      status: vi.fn(async () => {
+        if (!compatible) throw new Error("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
+        return { default: null, agents: [agent("codex", true)] };
+      }),
+      setEnabled: vi.fn(),
+      setDefault: vi.fn(),
+    };
+    await mount(api);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("older than this app needs");
+
+    compatible = true;
+    await act(async () => {
+      publishTrantorCliCompatibility({ installed: "0.18.47", minimum: "0.18.47", compatible: true, reason: null });
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-agent="codex"]')).toBeTruthy();
   });
 
   it("expands an installed agent to its command details", async () => {

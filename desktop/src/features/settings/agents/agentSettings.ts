@@ -1,5 +1,9 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { trantorCliCompatibility, type TrantorCliCompatibility } from "../../../shared/api/client";
+import {
+  reportIfTrantorCliCompatibilityError,
+  reportTrantorCliCompatibilityFailure,
+} from "../../../shared/api/trantorCliCompatibility";
 
 export type AgentStatus = {
   id: string;
@@ -38,9 +42,15 @@ export function createAgentSettingsApi(
   const action = async (command: string, args?: InvokeArgs): Promise<AgentSettingsStatus> => {
     const result = await compatibility();
     if (!result.compatible) {
+      if (compatibility !== trantorCliCompatibility) reportTrantorCliCompatibilityFailure();
       throw new Error(result.reason ?? `trantor CLI ${result.installed ?? "unknown"} is incompatible`);
     }
-    return decode(await run<string>(command, args));
+    try {
+      return decode(await run<string>(command, args));
+    } catch (error) {
+      reportIfTrantorCliCompatibilityError(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   };
   return {
     status: () => action("agent_settings_status"),

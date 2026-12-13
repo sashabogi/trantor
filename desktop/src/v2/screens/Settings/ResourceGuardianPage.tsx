@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ConfigEntry } from "../../../shared/api/config";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
 import { ConfigNumber, ConfigRow, ConfigToggle, GuardianKeep, settingsConfigApi, type SettingsConfigApi } from "./ConfigControls";
@@ -30,6 +34,10 @@ function GuardianThresholds({ api, query }: { api: SettingsConfigApi; query: str
     api.configList().then(value => { if (active) setEntries(value.settings.filter(entry => entry.key.startsWith("resourceGuardian.") && !editable.has(entry.key))); }, e => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [api, attempt]);
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (!entries) setAttempt(value => value + 1);
+  });
   const hits = entries?.filter(entry => rowMatches(query, "Resource guardian thresholds read only System", entry.key, entry.doc));
   const shown = hits?.length ? hits : entries;
   return <Section title="Remaining thresholds" sub="Read-only here. Values come from this machine’s configuration." flush>

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsPane } from "./AccountsPane";
 import { createProviderAccountsApi, providerStatus, providerVerify, PROVIDER_STATES, type ProviderAccountsApi, type ProviderState, type ProviderStatus } from "./providerStatus";
+import { publishTrantorCliCompatibility } from "../../../shared/api/trantorCliCompatibility";
 import { stateLabel } from "./ProviderRow";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
@@ -175,6 +176,29 @@ describe("Settings Accounts pane", () => {
     await click(button("Add Account"));
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("trantor CLI 0.18.46 is older than this app needs (0.18.47)");
+
+    await act(async () => { publishTrantorCliCompatibility(compatibleCli); await Promise.resolve(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-provider="codex"]')).toBeTruthy();
+  });
+
+  it("clears the older-CLI status error and reloads as soon as a compatibility check passes", async () => {
+    let compatible = false;
+    const status = row("connected");
+    const api = {
+      ...apiFor([]),
+      status: vi.fn(async () => compatible
+        ? { available: true as const, providers: [status] }
+        : { available: false as const, reason: "trantor CLI 0.18.40 is older than this app needs (0.18.47); run: npm i -g trantor@0.18.47" }),
+    };
+    await mount(api);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("older than this app needs");
+
+    compatible = true;
+    await act(async () => { publishTrantorCliCompatibility(compatibleCli); await Promise.resolve(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-provider="codex"]')).toBeTruthy();
+    expect(api.status).toHaveBeenCalledTimes(2);
   });
 
   it("mirrors the Orca pane heading and provider section hierarchy", async () => {

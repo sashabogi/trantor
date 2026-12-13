@@ -1,6 +1,10 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { BalanceRow } from "../../fleet/balanceChips";
 import { trantorCliCompatibility, type TrantorCliCompatibility } from "../../../shared/api/client";
+import {
+  reportIfTrantorCliCompatibilityError,
+  reportTrantorCliCompatibilityFailure,
+} from "../../../shared/api/trantorCliCompatibility";
 
 export const PROVIDER_STATES = [
   "connected",
@@ -57,22 +61,21 @@ export async function providerStatus(commands: StatusCommands = statusCommands):
   try {
     compatibility = await commands.compatibility();
   } catch (error) {
-    return {
-      available: false,
-      reason: error instanceof Error && error.message ? error.message : String(error),
-    };
+    const reason = error instanceof Error && error.message ? error.message : String(error);
+    reportIfTrantorCliCompatibilityError(reason);
+    return { available: false, reason };
   }
   if (!compatibility.compatible) {
+    if (commands.compatibility !== trantorCliCompatibility) reportTrantorCliCompatibilityFailure();
     return { available: false, reason: compatibility.reason ?? `trantor CLI ${compatibility.installed ?? "unknown"} is incompatible` };
   }
   let raw: string;
   try {
     raw = await commands.status("provider_status");
   } catch (error) {
-    return {
-      available: false,
-      reason: error instanceof Error && error.message ? error.message : String(error),
-    };
+    const reason = error instanceof Error && error.message ? error.message : String(error);
+    reportIfTrantorCliCompatibilityError(reason);
+    return { available: false, reason };
   }
   try {
     const decoded = JSON.parse(raw);
@@ -90,7 +93,12 @@ type VerifyCommand = (command: "provider_verify", args: { name: string; key: str
 const runVerifyCommand: VerifyCommand = (command, args) => invoke<string>(command, args);
 
 export async function providerVerify(name: string, key: string, run: VerifyCommand = runVerifyCommand): Promise<ProviderStatus> {
-  return JSON.parse(await run("provider_verify", { name, key }));
+  try {
+    return JSON.parse(await run("provider_verify", { name, key }));
+  } catch (error) {
+    reportIfTrantorCliCompatibilityError(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 }
 
 type CompatibilityCommand = () => Promise<TrantorCliCompatibility>;
@@ -99,6 +107,7 @@ type AccountInvoke = <T>(command: string, args?: InvokeArgs) => Promise<T>;
 async function requireCompatibleCli(compatibility: CompatibilityCommand): Promise<void> {
   const result = await compatibility();
   if (!result.compatible) {
+    if (compatibility !== trantorCliCompatibility) reportTrantorCliCompatibilityFailure();
     throw new Error(result.reason ?? `trantor CLI ${result.installed ?? "unknown"} is incompatible`);
   }
 }
@@ -109,7 +118,12 @@ export function createProviderAccountsApi(
 ): ProviderAccountsApi {
   const action = async <T,>(command: string, args?: InvokeArgs): Promise<T> => {
     await requireCompatibleCli(compatibility);
-    return run<T>(command, args);
+    try {
+      return await run<T>(command, args);
+    } catch (error) {
+      reportIfTrantorCliCompatibilityError(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   };
   return {
     status: () => providerStatus({

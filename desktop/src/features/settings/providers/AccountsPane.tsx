@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ProviderAccountSection } from "./ProviderAccountSection";
 import { RemoveProviderSheet } from "./RemoveProviderSheet";
 import { providerAccountsApi, type ProviderAccountsApi, type ProviderStatus } from "./providerStatus";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 import { SettingsBoundary } from "../SettingsBoundary";
 
 type AccountsPaneProps = {
@@ -40,6 +44,11 @@ function AccountsPaneContent({ project, api = providerAccountsApi }: AccountsPan
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (providers === null) return load();
+  });
 
   return (
     <div className="relative">
