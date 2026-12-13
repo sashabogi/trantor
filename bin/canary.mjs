@@ -11,8 +11,8 @@ import { busDir, resolveHub, knownProjects, checkoutFor, readConfig } from "../l
 import { loadRegistry, validateRegistry, registryHash, attachProbes } from "../lib/canary/registry.mjs";
 import { PROBES } from "../lib/canary/probes.mjs";
 import {
-  runCanary, tally, advanceEpisodes, markDelivered, episodeMessage, readEpisodes, readLastRun, recordRun,
-  regressionBrief, defaultContext, canaryPlist, canaryLauncherBody, CANARY_LABEL,
+  runCanary, tally, advanceEpisodes, markDelivered, episodeMessage, readEpisodes, readLastRun, readRecovered,
+  mergeRecoveries, recordRun, regressionBrief, defaultContext, canaryPlist, canaryLauncherBody, CANARY_LABEL,
 } from "../lib/canary/canary.mjs";
 import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
 
@@ -139,7 +139,7 @@ if (DAILY) {
       console.error(`canary: could not post: ${error.message}`);
     }
   }
-  recordRun(bus, record, episodes);
+  recordRun(bus, record, episodes, mergeRecoveries(readRecovered(bus), step.recovered, run.ts));
 }
 
 if (JSON_MODE) {
