@@ -3,9 +3,9 @@
 // screens with the lens tabs.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { emit } from "@tauri-apps/api/event";
+import { emit, TauriEvent } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 import { ShellV2, LensScreenView } from "./ShellV2";
 import { ONBOARDING_REOPENED } from "../features/onboarding/onboardingApi";
 import { takeBoardCard } from "./shell/boardIntent";
@@ -280,6 +280,34 @@ describe("ShellV2", () => {
 
     overrides.set("trantor_cli_compatibility", { installed: "0.18.47", minimum: "0.18.47", compatible: true, reason: null });
     await act(async () => { window.dispatchEvent(new Event("focus")); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector("[data-trantor-cli-banner]")).toBeNull();
+    expect(host.querySelector('main [role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-provider="codex"]')).not.toBeNull();
+  });
+
+  it("clears the too-old CLI banner and per-page errors on Tauri window focus without a DOM focus event", async () => {
+    mockWindows("main");
+    overrides.set("onboarding_get", CLOSED);
+    overrides.set("trantor_cli_compatibility", { installed: "0.1.0", minimum: "0.18.47", compatible: false, reason: "trantor CLI 0.1.0 is older than this app needs (0.18.47)" });
+    overrides.set("provider_status", JSON.stringify([{
+      provider: "codex", label: "Codex", kind: "windows", connect: "cli-login",
+      binary: { name: "codex", installed: true, path: "/usr/bin/codex" },
+      auth: { artifact: null, present: true, mode: null },
+      state: "connected", reason: "", usage: null, actions: ["recheck"],
+    }]));
+    await mount();
+    await click('header button[aria-label="Settings"]');
+    await click('[data-section="accounts"]');
+    expect(host.querySelector("[data-trantor-cli-banner]")?.textContent).toContain("older than this app needs");
+    expect(host.querySelector('main [role="alert"]')?.textContent).toContain("older than this app needs");
+
+    overrides.set("trantor_cli_compatibility", { installed: "0.18.47", minimum: "0.18.47", compatible: true, reason: null });
+    await act(async () => {
+      await emit(TauriEvent.WINDOW_FOCUS);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(host.querySelector("[data-trantor-cli-banner]")).toBeNull();
     expect(host.querySelector('main [role="alert"]')).toBeNull();
     expect(host.querySelector('[data-provider="codex"]')).not.toBeNull();

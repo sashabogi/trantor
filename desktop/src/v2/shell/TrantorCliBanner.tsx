@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { trantorCliCompatibility, trantorCliUpdate, type TrantorCliCompatibility } from "../../shared/api/client";
 import {
   onTrantorCliCompatibility,
@@ -33,6 +34,13 @@ export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi
   useEffect(() => {
     let alive = true;
     let inFlight = false;
+    let stopWindowFocus: (() => void) | undefined;
+
+    const unlisten = (stop: () => void) => {
+      try {
+        void Promise.resolve(stop()).catch(() => {});
+      } catch {}
+    };
 
     const check = () => {
       if (!alive || running.current || inFlight) return;
@@ -61,6 +69,14 @@ export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi
     const timer = setInterval(check, TRANTOR_CLI_RECHECK_INTERVAL_MS);
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
+    try {
+      void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (focused) check();
+      }).then(stop => {
+        if (!alive) unlisten(stop);
+        else stopWindowFocus = stop;
+      }).catch(() => {});
+    } catch {}
     const stopCompat = onTrantorCliCompatibility(next => {
       if (alive && !running.current) applyCompat(next);
     });
@@ -71,6 +87,7 @@ export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi
       clearInterval(timer);
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
+      if (stopWindowFocus) unlisten(stopWindowFocus);
       stopCompat();
       stopFailure();
     };
