@@ -97,11 +97,11 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     installSystemdStub(bin);
     writeStubHerdr(bin);
     writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    writeFileSync(join(bus, "config.json"), JSON.stringify({ healthHeartbeat: false, seatMemory: { required: true, providers: { openai: "6G" } } }));
+    writeFileSync(join(bus, "config.json"), JSON.stringify({ machineLabel: "netcup", healthHeartbeat: false, seatMemory: { required: true, providers: { openai: "6G" } } }));
     writeFileSync(join(bin, "codex"), '#!/bin/sh\necho "The fixture deliberately ends its single turn for the memory failure test."\nexit 137\n', { mode: 0o755 });
     const sends = [], registrations = [];
-    const project = "tt-memory", session = `codex:${project}`;
-    if (scenario === "message-oom") writeFileSync(join(bus, `pending-codex-${project}.json`), JSON.stringify({
+    const project = "tt-memory", session = `codex-2:${project}`;
+    if (scenario === "message-oom") writeFileSync(join(bus, `pending-codex-2-${project}.json`), JSON.stringify({
       wake: [{ id: 901, from: `host:${project}`, to: session, project, text: "Please complete this fixture task." }], bcast: [],
     }));
     const hub = http.createServer((req, res) => {
@@ -120,7 +120,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     const log = join(work, "systemd.jsonl");
     const runner = spawnRunner(["bin/crew-runner.mjs", "codex", work], {
       cwd: root, stdio: "ignore", env: drillEnv({ HOME: home, PATH: `${bin}:${process.env.PATH}`,
-        RELAY_URL: `http://127.0.0.1:${hub.address().port}`, RELAY_PROJECT: project, RELAY_AGENT: "codex",
+        RELAY_URL: `http://127.0.0.1:${hub.address().port}`, RELAY_PROJECT: project, RELAY_AGENT: "codex", CREW_PERSONA: "codex-2",
         CREW_KICKOFF: "end the fixture turn", RUNNER_PULSE_MS: "100", FAKE_SYSTEMD_LOG: log,
         FAKE_SYSTEMD_OOM: scenario === "scope-refused" ? "0" : "1", FAKE_SYSTEMD_REFUSE: scenario === "scope-refused" ? "1" : "0",
       }),
@@ -129,8 +129,9 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     await waitFor(() => sends.some(m => /PARKED/.test(m.text)), "runner did not report its memory park");
     const reason = scenario === "scope-refused" ? "memory-isolation" : "out-of-memory";
     assert.match(sends.find(m => /PARKED/.test(m.text)).text, new RegExp(reason));
+    assert.match(sends.find(m => /PARKED/.test(m.text)).text, /trantor up --machine netcup --as codex-2 codex/);
     await waitFor(() => registrations.some(r => r.phase === "parked"), "runner did not publish parked presence");
-    const park = JSON.parse(readFileSync(join(bus, `park-codex-${project}.json`), "utf8"));
+    const park = JSON.parse(readFileSync(join(bus, `park-codex-2-${project}.json`), "utf8"));
     assert.equal(park.reason, reason);
     assert.equal(park.bounded, false);
     assert.equal(runner.exitCode, null, "runner must survive its child");
@@ -138,10 +139,10 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     assert.equal(records(log).filter(r => r.kind === "systemd-run").length, 1, "memory failure must not auto-retry");
     assert.equal(sends.filter(m => m.to === "all" && /PARKED/.test(m.text)).length, 1);
     if (scenario === "message-oom") {
-      const pending = JSON.parse(readFileSync(join(bus, `pending-codex-${project}.json`), "utf8"));
+      const pending = JSON.parse(readFileSync(join(bus, `pending-codex-2-${project}.json`), "utf8"));
       assert.equal(pending.wake[0].id, 901, "the failed wake stays owed");
     }
-    const rows = records(join(bus, "logs", `codex-${project}.jsonl`)).filter(r => r.trigger);
+    const rows = records(join(bus, "logs", `codex-2-${project}.jsonl`)).filter(r => r.trigger);
     assert.equal(rows[0].outcome, reason);
     assert.match(rows[0].verdict, new RegExp(reason));
     assert.equal(rows[0].memoryScope.max, "6G");

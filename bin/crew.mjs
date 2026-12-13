@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { checkAgentCliLaunch } from "../lib/agent-cli-compatibility.mjs";
-import { seatProcesses } from "./crew/processes.mjs";
+import { normalizeUpSeat, parkedSeat } from "../lib/seat-revival.mjs";
+import { seatProcesses, signalProcesses } from "./crew/processes.mjs";
 import { allocatePersona } from "../lib/persona.mjs";
 import { join } from "node:path";
 import { call, createContext, commandExists } from "./crew/core.mjs";
@@ -72,7 +73,11 @@ function parseUpArgs(args) {
 }
 
 function spawnCrew(options, skipped) {
-  const resolve = seat => { reapSeat(ctx, seat.persona); return seat; };
+  const resolve = seat => {
+    if (seat.revive && !ctx.dry) signalProcesses(seatProcesses(ctx, ctx.project, seat.persona), "SIGKILL");
+    reapSeat(ctx, seat.persona);
+    return seat;
+  };
   const pruneNow = () => prune(ctx, adapters);
   if (ctx.mux === "herdr") spawnHerdr(ctx, options.specs, resolve, pruneNow);
   else if (ctx.mux === "cmux") spawnCmux(ctx, options.specs, resolve, pruneNow);
@@ -86,7 +91,7 @@ function connect() {
 }
 
 async function runUp(args, verify = true) {
-  const options = parseUpArgs(args);
+  const options = normalizeUpSeat(parseUpArgs(args));
   const requested = resolveAgentLaunchSpecs(options.specs, readConfig());
   options.specs = requested.specs;
   if (options.persona && options.specs.length !== 1) throw new Error("--as requires exactly one agent");
@@ -150,9 +155,11 @@ async function runUp(args, verify = true) {
     const resolved = resolveSpec(ctx, spec, options.task, options.difficulty, skipped);
     if (!resolved) return null;
     if (seatProcesses(ctx, ctx.project, resolved.agent).length && !occupied.includes(resolved.agent)) occupied.push(resolved.agent);
-    const seat = allocatePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied, dry: ctx.dry });
+    const revive = parkedSeat(join(ctx.home, ".agent-bus"), ctx.project, options.persona);
+    const available = revive ? occupied.filter(name => name !== options.persona) : occupied;
+    const seat = allocatePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
     occupied.push(seat.persona);
-    return { ...resolved, ...seat };
+    return { ...resolved, ...seat, revive };
   }).filter(Boolean);
   resultSeat = options.specs.map(seat => seat.persona).join(",");
   if (!ctx.dry && options.specs.length) await preflightFirstSeat(ctx, options.specs[0].persona);
@@ -223,7 +230,7 @@ try {
     if (!guardCrossProjectUp(ctx)) code = 1;
     else {
       const placement = takeMachine(rawArgs);
-      if (placement.machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
+      if (placement.machine && placement.machine !== machineSelf().machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
       else code = await runUp(placement.args);
     }
   }
