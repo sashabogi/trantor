@@ -19,7 +19,7 @@
     "cli": "codex",
     "label": "Codex",
     "minimum": "0.157.0",
-    "verified_up_to": "0.157.0",
+    "verified_up_to": "0.177.3",
     "update_command": "codex update",
     "features": [],
     "minimum_feature": "Codex crew sessions"
@@ -28,7 +28,7 @@
     "cli": "opencode",
     "label": "opencode",
     "minimum": "1.16.2",
-    "verified_up_to": "1.16.2",
+    "verified_up_to": "1.19.6",
     "update_command": "opencode upgrade",
     "features": [],
     "minimum_feature": "opencode crew sessions"
