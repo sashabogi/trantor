@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emit, TauriEvent } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { TrantorCliBanner, TRANTOR_CLI_RECHECK_INTERVAL_MS } from "./TrantorCliBanner";
 import type { trantorCliCompatibility, trantorCliUpdate } from "../../shared/api/client";
 import { createConfigApi } from "../../shared/api/config";
@@ -19,8 +21,9 @@ beforeEach(() => {
   api.compatibility.mockResolvedValue(old);
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.useRealTimers(); });
 const mount = () => act(async () => root.render(<TrantorCliBanner api={api} />));
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 const click = () => act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
 const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); await Promise.resolve(); });
 
@@ -74,6 +77,63 @@ it("clears the banner after a passing recheck when the window regains focus", as
   expect(api.compatibility).toHaveBeenCalledTimes(2);
   expect(host.querySelector("[data-trantor-cli-banner]")).toBeNull();
   expect(host.textContent).toBe("");
+});
+it("rechecks on Tauri window focus change when focused becomes true, ignores blur, and unlistens on unmount", async () => {
+  mockWindows("main");
+  mockIPC(() => null, { shouldMockEvents: true });
+  await mount();
+  await flush();
+  expect(api.compatibility).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-trantor-cli-banner]")).not.toBeNull();
+
+  api.compatibility.mockResolvedValue(current);
+  await act(async () => { await emit(TauriEvent.WINDOW_BLUR); });
+  await flush();
+  expect(api.compatibility).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-trantor-cli-banner]")).not.toBeNull();
+
+  await act(async () => { await emit(TauriEvent.WINDOW_FOCUS); });
+  await flush();
+  expect(api.compatibility).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("[data-trantor-cli-banner]")).toBeNull();
+  expect(host.textContent).toBe("");
+
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await flush();
+  await act(async () => { await emit(TauriEvent.WINDOW_FOCUS); });
+  await flush();
+  expect(api.compatibility).toHaveBeenCalledTimes(2);
+});
+it("unlistens from Tauri window focus if unmounted before subscription resolves", async () => {
+  mockWindows("main");
+  const unlistenEvents: string[] = [];
+  let resolveListen!: () => void;
+  let listenCalls = 0;
+  mockIPC((cmd, args) => {
+    if (cmd === "plugin:event|listen") {
+      listenCalls += 1;
+      // SAFETY: plugin:event|listen receives { event, target, handler } from @tauri-apps/api/event.
+      const { handler } = (args ?? {}) as { handler: number };
+      if (listenCalls === 1) {
+        return new Promise<number>(resolve => { resolveListen = () => resolve(handler); });
+      }
+      return handler;
+    }
+    if (cmd === "plugin:event|unlisten") {
+      // SAFETY: plugin:event|unlisten receives { event, eventId } from @tauri-apps/api/event.
+      const { event } = (args ?? {}) as { event: string };
+      unlistenEvents.push(event);
+      return null;
+    }
+    return null;
+  });
+  await mount();
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => { resolveListen(); });
+  await flush();
+  expect(unlistenEvents).toEqual([TauriEvent.WINDOW_FOCUS, TauriEvent.WINDOW_BLUR]);
 });
 it("rechecks when returning to visible, not while hidden", async () => {
   let state: DocumentVisibilityState = "hidden";
