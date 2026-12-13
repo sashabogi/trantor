@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { reviveCommand } from "../../lib/seat-revival.mjs";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
@@ -49,6 +50,7 @@ function runnerContext(configuredLabel) {
     writeFileSync: (_path, value) => { context.stamp = JSON.parse(value); },
     createWorktreeStatusReporter: options => { context.worktreePayload = options; return {}; },
     hostId: () => "Workstation-A",
+    reviveCommand,
     HUB: "http://hub.test",
     identity: {},
     signedHeaders: () => ({}),

@@ -17,6 +17,7 @@ import * as fitness from "../../lib/fitness.mjs";
 import { codexSessionId, geminiSessionId } from "../../lib/herdr-integration.mjs";
 import { projectCommitAuthor, withEnvFiles } from "../../lib/project.mjs";
 import { redactKeys } from "../../lib/redact.mjs";
+import { reviveCommand } from "../../lib/seat-revival.mjs";
 import { ocCompactionLogLine, opencodeSeatProfileEnv } from "../../lib/seat-compaction.mjs";
 import { seatSignalPrefix } from "../../lib/seat-signal-guard.mjs";
 import { applySeatCommitAuthor } from "../../lib/seat-worktree.mjs";
@@ -744,6 +745,7 @@ export function runnerGlobals(
     join,
     randomUUID,
     redactKeys,
+    reviveCommand,
     parseTurnTokens,
     withEnvFiles,
     projectCommitAuthor,
