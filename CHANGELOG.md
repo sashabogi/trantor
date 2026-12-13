@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.195 (2026-12-13)
+
+- `trantor up`, `trantor open` and remote placement check each agent CLI's version before launching. A CLI below Trantor's minimum is refused with the version you have, the version needed, the feature that needs it and the command that updates it. A CLI newer than Trantor has verified gets one quiet line. `trantor doctor` and the desktop app read the same version table, so they can't disagree.
+- `trantor doctor` shows a feature canary in red only while it is still failing. A canary that failed and then recovered (after a hub restart or npm lag, for example) shows as a quiet note for a day instead of staying red.
+- The hub records every relay call a seat makes with its identity, including calls from seats running in code mode, so logs, costs and rate limits cover them too.
+- The hub's balances now report how old each usage window is and whether it's stale, so the footer and the phone can say "as of 12 min ago" instead of showing an old Claude usage number as current.
+- When Kimi is signed out on this machine, doctor, `trantor provider status` and `trantor up kimi` name the machine where it is signed in and the command that starts a seat there.
+
 ## CLI 0.18.194 (2026-12-13)
 
 - Seats now read the base a contract names wherever it appears, as in "Contract #12 (medium), base: 3e7c008d." Before, only a line starting with "base:" counted, so most contracts ran with no stated base and a seat could start on the wrong one.
