@@ -2425,26 +2425,37 @@ async function resolveWakeCard(messages, { session }) {
       savePending([], pendingBcast);
       return;
     }
+    let aligned = null;
     if (base && IN_SEAT_WORKTREE && card && alignForContract) {
-      const aligned = alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base });
-      if (!aligned.ok) {
-        const text = `cannot align seat worktree for #${card}: ${aligned.reason}`;
-        log(text);
-        await api("/task/update", { id: card, status: "blocked", note: text, by: SESSION }).catch(() => {});
-        const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
-        for (const to of (owed.length ? owed : ["all"]))
-          await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" }).catch(() => {});
-        pendingWake = [];
-        savePending([], pendingBcast);
-        return;
-      }
-      if (aligned.parked) {
-        const notice = `saved unharvested seat commits at ${aligned.parked} before aligning #${card} to ${base}`;
-        log(notice);
-        const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
-        for (const to of (owed.length ? owed : ["all"]))
-          await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
-      }
+      aligned = alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base });
+    }
+    // #15901: a stated base must be in HEAD before the CLI can discover it is stale.
+    const alignmentRefused = aligned && !aligned.ok;
+    const headLacksBase = statedBase && spawnSync("git", ["merge-base", "--is-ancestor", statedBase, "HEAD"],
+      { cwd: TURN_DIR, stdio: "ignore", timeout: 8000 }).status !== 0;
+    if (alignmentRefused || headLacksBase) {
+      const reason = alignmentRefused ? `alignment refused: ${aligned.reason}`
+        : !card ? "no card bound to this wake"
+        : !IN_SEAT_WORKTREE ? "not in its seat worktree"
+        : !alignForContract ? "alignForContract false"
+        : "aligned but HEAD still lacks the base";
+      const head = gitOut(["rev-parse", "HEAD"], TURN_DIR) || "(unresolved)";
+      const text = `cannot start turn for ${baseCard ? `#${baseCard}` : "(unbound card)"}: ${reason}; base ${base}; head ${head}; worktree ${TURN_DIR}`;
+      log(text);
+      if (baseCard) await api("/task/update", { id: baseCard, status: "blocked", note: text, by: SESSION }).catch(() => {});
+      const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
+      for (const to of (owed.length ? owed : ["all"]))
+        await api("/send", { from: SESSION, to, text, project: PROJ, kind: "alert" }).catch(() => {});
+      pendingWake = [];
+      savePending([], pendingBcast);
+      return;
+    }
+    if (aligned?.parked) {
+      const notice = `saved unharvested seat commits at ${aligned.parked} before aligning #${card} to ${base}`;
+      log(notice);
+      const owed = assigners.map(a => a.from).filter(f => f && f !== SESSION);
+      for (const to of (owed.length ? owed : ["all"]))
+        await api("/send", { from: SESSION, to, text: notice, project: PROJ, kind: "alert" }).catch(() => {});
     }
     const baseText = base ? `\n${baseLine(base)}\n` : "";
     // #6289: the session SHAPE (fresh vs resume) reads the served contract's raw citation — a wake
