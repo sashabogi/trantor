@@ -279,6 +279,8 @@ section("launch agents (com.trantor.*)");
   const REPORT_FAULT = (name, finding, fix) => {
     const message = finding.kind === "cellar"
       ? `pins a versioned Homebrew Cellar path — ${finding.path} (the next brew upgrade deletes it; launchd restarts the job into exit 126)`
+      : finding.kind === "worktree"
+      ? `pins a seat worktree path — ${finding.path} (the seat that wrote it was pruned; point it back at the installed CLI)`
       : `program path does not exist — ${finding.path} (a Homebrew node upgrade deletes versioned paths)`;
     warn(`${name}: ${message}`, fix);
   };
