@@ -28,6 +28,11 @@ console.log("\n## the base line");
   ok("a later message without a base does not erase an earlier one", contractBase([{ text: "base: aaaaaaa" }, { text: "thanks" }]) === "aaaaaaa");
   ok("a branch name is not a base", contractBase([{ text: "base: origin/main" }]) === "");
   ok("no wake, no base", contractBase([]) === "");
+  // #15901: the contract form orchestrators actually send names the base mid-line.
+  ok("a mid-line base in a contract is read", contractBase([{ text: "Contract #15898 (hard), slice S3, base: 3e7c008d (S1 and S2 merged). Read my notes." }]) === "3e7c008d");
+  ok("a bracketed base is read", contractBase([{ text: "take the card (base: abcdef1) and go" }]) === "abcdef1");
+  ok("rebase: is not a base", contractBase([{ text: "please rebase: abcdef1 first" }]) === "");
+  ok("database: is not a base", contractBase([{ text: "the database: abcdef1 table" }]) === "");
 }
 
 // ---- the repo: origin holds c0; local main holds c1 that origin has never seen -------------------

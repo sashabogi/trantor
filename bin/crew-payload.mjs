@@ -157,7 +157,9 @@ export function seatContract({ variant = "full", rules = "", override = false, l
 
 // ---- the integration head (#7754): one `base: <sha>` line on every contract. A seat starts its
 // branch at that sha, never at origin/main, which trails the orchestrator's unpushed integration.
-const BASE_LINE_RE = /^\s*base:\s*([0-9a-f]{7,40})\b/im;
+// #15901: contracts name the base mid-line ("Contract #N (medium), base: <sha>."), not only on its own line.
+// A word that merely ends in "base:" (rebase:, database:) is not a base.
+const BASE_LINE_RE = /(?:^|[\s,;(])base:\s*([0-9a-f]{7,40})\b/im;
 export const baseLine = (sha) => (sha ? `base: ${sha}` : "");
 // The newest wake message naming a base wins: an orchestrator's explicit head outranks local main.
 export function contractBase(wake) {
