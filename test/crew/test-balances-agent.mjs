@@ -50,11 +50,11 @@ test("balances plist keeps the scheduled collector alive through the stable node
 
 test("required publishing needs the project hub and uses config.url instead of hardcoded loopback", async () => {
   assert.deepEqual(
-    publishTargets({ projectHub: "http://100.64.0.1:4477", config: { url: "http://100.64.0.1:4477" } }),
+    publishTargets({ projectHub: "http://192.0.2.10:4477", config: { url: "http://192.0.2.10:4477" } }),
     ["/balances"],
   );
   assert.deepEqual(
-    publishTargets({ projectHub: "http://100.64.0.1:4477", config: {} }),
+    publishTargets({ projectHub: "http://192.0.2.10:4477", config: {} }),
     ["/balances"],
   );
   assert.deepEqual(
@@ -102,14 +102,14 @@ test("required publishing needs the project hub and uses config.url instead of h
   const retried = await publishBalanceSnapshot(snapshot, {
     required: true,
     targets: ["/balances"],
-    fallbackSession: "netcup-crew",
+    fallbackSession: "linuxbox-crew",
     post: async (_target, _body, opts) => {
       sessions.push(opts.session || "default");
-      return opts.session === "netcup-crew" ? { ok: true, status: 200 } : { ok: false, status: 401 };
+      return opts.session === "linuxbox-crew" ? { ok: true, status: 200 } : { ok: false, status: 401 };
     },
   });
   assert.equal(retried, true);
-  assert.deepEqual(sessions, ["default", "netcup-crew"]);
+  assert.deepEqual(sessions, ["default", "linuxbox-crew"]);
 });
 
 test("shared 401 and secondary 200 exits non-zero and logs one episode", () => {
@@ -381,7 +381,7 @@ test("linux systemd service installs, inspects, and uninstalls for root system a
   };
 
   const sysInstalled = installBalancesService({
-    context: { session: "netcup:trantor", project: "trantor", hub: "http://hub.example:4477" },
+    context: { session: "linuxbox:trantor", project: "trantor", hub: "http://hub.example:4477" },
     platform: "linux",
     bus,
     home,
@@ -396,7 +396,7 @@ test("linux systemd service installs, inspects, and uninstalls for root system a
   assert.match(sysUnit, /^Restart=always$/m);
   assert.match(sysUnit, /^RestartSec=30$/m);
   assert.match(sysUnit, /^WantedBy=multi-user\.target$/m);
-  assert.match(sysUnit, /Environment="RELAY_SESSION=netcup:trantor"/);
+  assert.match(sysUnit, /Environment="RELAY_SESSION=linuxbox:trantor"/);
   assert.match(sysUnit, /Environment="RELAY_PROJECT=trantor"/);
   assert.match(sysUnit, /Environment="RELAY_URL=http:\/\/hub\.example:4477"/);
   assert.match(sysUnit, new RegExp(`Environment="PATH=${join(home, ".local", "bin").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`));
@@ -425,7 +425,7 @@ test("linux systemd service installs, inspects, and uninstalls for root system a
 
   const userCalls = [];
   const userInstalled = installBalancesService({
-    context: { session: "netcup:trantor", project: "trantor" },
+    context: { session: "linuxbox:trantor", project: "trantor" },
     platform: "linux",
     bus,
     home,
@@ -446,7 +446,7 @@ test("linux systemd service installs, inspects, and uninstalls for root system a
   );
   assert.throws(
     () => installBalancesService({
-      context: { session: "netcup:trantor", project: "trantor" },
+      context: { session: "linuxbox:trantor", project: "trantor" },
       platform: "linux",
       bus,
       home,
@@ -464,7 +464,7 @@ test("duty up and balances up install systemd collector on Linux and down remove
   const bus = join(home, ".agent-bus");
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(bus, "keys"), { recursive: true });
-  writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { trantor: "http://localhost:54321" }, machineLabel: "netcup" }));
+  writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { trantor: "http://localhost:54321" }, machineLabel: "linuxbox" }));
   for (const file of ["cli.mjs", "wake-nudge.mjs", "balances-agent.mjs", "balances.mjs"]) {
     copyFileSync(join(root, "bin", file), join(bin, file));
   }
@@ -528,7 +528,7 @@ test("scheduledBudgetPublisher tags rows with configured machineLabel and respec
   const published = [];
   const tick = scheduledBudgetPublisher({
     bus,
-    machine: "netcup",
+    machine: "linuxbox",
     script,
     now: () => 2_000_000,
     get: async () => ({ ok: false }),
@@ -536,8 +536,8 @@ test("scheduledBudgetPublisher tags rows with configured machineLabel and respec
   });
   assert.equal(await tick(), true);
   assert.equal(published.length, 1);
-  assert.equal(published[0].machine, "netcup");
-  assert.equal(published[0].balances[0].machine, "netcup");
+  assert.equal(published[0].machine, "linuxbox");
+  assert.equal(published[0].balances[0].machine, "linuxbox");
 
   const optOutBus = join(dir, "optout-bus");
   mkdirSync(optOutBus, { recursive: true });
@@ -545,7 +545,7 @@ test("scheduledBudgetPublisher tags rows with configured machineLabel and respec
   const skipped = [];
   const optOutTick = scheduledBudgetPublisher({
     bus: optOutBus,
-    machine: "netcup",
+    machine: "linuxbox",
     script,
     now: () => 2_000_000,
     get: async () => ({ ok: false }),
@@ -555,7 +555,7 @@ test("scheduledBudgetPublisher tags rows with configured machineLabel and respec
   assert.equal(skipped.length, 0);
 });
 
-test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and trantor capacity --json lists netcup next to Mac", async (t) => {
+test("end-to-end drill: linuxbox publishes OAuth Kimi without profile.json and trantor capacity --json lists linuxbox next to Mac", async (t) => {
   const hubDir = mkdtempSync(join(dir, "drill-hub-"));
   const hub = await startTestHub({ dir: hubDir, env: { RELAY_AUTH: "off" } });
   t.after(() => hub.stop());
@@ -576,29 +576,29 @@ test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and tra
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      machine: "MacBook-Pro-M1",
+      machine: "studio-mac",
       ts: now - 1000,
-      by: "MacBook-Pro-M1:trantor",
+      by: "studio-mac:trantor",
       profile: { kimi: { plan: "coding-plan", tier: "capped-sub" } },
       balances: [
-        { provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, via: "oauth", machine: "MacBook-Pro-M1", error: "Kimi is signed out here" },
-        { provider: "claude", label: "Claude", kind: "windows", ok: true, via: "oauth", machine: "MacBook-Pro-M1", windows: [{ name: "5h", usedPct: 12 }] },
+        { provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, via: "oauth", machine: "studio-mac", error: "Kimi is signed out here" },
+        { provider: "claude", label: "Claude", kind: "windows", ok: true, via: "oauth", machine: "studio-mac", windows: [{ name: "5h", usedPct: 12 }] },
       ],
     }),
   });
 
-  const netcupHome = mkdtempSync(join(dir, "netcup-home-"));
-  const netcupBus = join(netcupHome, ".agent-bus");
-  const netcupBin = join(netcupHome, "bin");
-  mkdirSync(netcupBus, { recursive: true });
-  mkdirSync(netcupBin, { recursive: true });
-  mkdirSync(join(netcupHome, ".kimi-code", "credentials"), { recursive: true });
-  writeFileSync(join(netcupBus, "config.json"), JSON.stringify({ url: hub.base, machineLabel: "netcup" }));
-  writeFileSync(join(netcupBin, "kimi"), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(netcupBin, "kimi"), 0o755);
-  writeFileSync(join(netcupHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
-    access_token: "netcup-live-token",
-    refresh_token: "netcup-refresh-token",
+  const linuxboxHome = mkdtempSync(join(dir, "linuxbox-home-"));
+  const linuxboxBus = join(linuxboxHome, ".agent-bus");
+  const linuxboxBin = join(linuxboxHome, "bin");
+  mkdirSync(linuxboxBus, { recursive: true });
+  mkdirSync(linuxboxBin, { recursive: true });
+  mkdirSync(join(linuxboxHome, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(linuxboxBus, "config.json"), JSON.stringify({ url: hub.base, machineLabel: "linuxbox" }));
+  writeFileSync(join(linuxboxBin, "kimi"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(linuxboxBin, "kimi"), 0o755);
+  writeFileSync(join(linuxboxHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
+    access_token: "linuxbox-live-token",
+    refresh_token: "linuxbox-refresh-token",
     expires_at: Math.floor(Date.now() / 1000) + 3600,
   }));
 
@@ -611,10 +611,10 @@ test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and tra
     child.on("close", code => resolveRun({ code, stdout, stderr }));
   });
 
-  const netcupEnv = drillEnv({
-    HOME: netcupHome,
-    AGENT_BUS_DIR: netcupBus,
-    PATH: `${netcupBin}:/usr/bin:/bin`,
+  const linuxboxEnv = drillEnv({
+    HOME: linuxboxHome,
+    AGENT_BUS_DIR: linuxboxBus,
+    PATH: `${linuxboxBin}:/usr/bin:/bin`,
     RELAY_URL: hub.base,
     RELAY_PROJECT: "trantor",
     KIMI_CODE_BASE_URL: kimiBase,
@@ -622,29 +622,29 @@ test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and tra
     TRANTOR_SECRETS_BACKEND: "none",
     TRANTOR_NO_UPDATE_CHECK: "1",
   });
-  for (const key of Object.keys(netcupEnv)) {
-    if (key.endsWith("_API_KEY") || key.endsWith("_TOKEN")) delete netcupEnv[key];
+  for (const key of Object.keys(linuxboxEnv)) {
+    if (key.endsWith("_API_KEY") || key.endsWith("_TOKEN")) delete linuxboxEnv[key];
   }
 
-  const balRes = await runAsync("bin/balances.mjs", ["--json", "--require-push"], netcupEnv);
+  const balRes = await runAsync("bin/balances.mjs", ["--json", "--require-push"], linuxboxEnv);
   assert.equal(balRes.code, 0, balRes.stderr);
   const balJson = JSON.parse(balRes.stdout);
   assert.ok(balJson.balances.some(row => row.provider === "kimi" && row.ok === true && row.via === "oauth" && row.remainingPct === 82));
 
-  const capRes = await runAsync("bin/capacity.mjs", ["--json"], netcupEnv);
+  const capRes = await runAsync("bin/capacity.mjs", ["--json"], linuxboxEnv);
   assert.equal(capRes.code, 0, capRes.stderr);
   const ledger = JSON.parse(capRes.stdout);
   const kimiRows = (ledger.budgets?.providers || []).filter(row => row.provider === "kimi");
   assert.equal(kimiRows.length, 2, JSON.stringify(kimiRows));
-  const macKimi = kimiRows.find(row => row.machine === "MacBook-Pro-M1");
-  const netcupKimi = kimiRows.find(row => row.machine === "netcup");
+  const macKimi = kimiRows.find(row => row.machine === "studio-mac");
+  const linuxboxKimi = kimiRows.find(row => row.machine === "linuxbox");
   assert.ok(macKimi && macKimi.ok === false, JSON.stringify(macKimi));
-  assert.ok(netcupKimi && netcupKimi.ok === true && netcupKimi.via === "oauth" && netcupKimi.remainingPct === 82, JSON.stringify(netcupKimi));
-  assert.deepEqual(kimiMachinesFromCapacity(ledger, { exclude: ["MacBook-Pro-M1"] }), ["netcup"]);
+  assert.ok(linuxboxKimi && linuxboxKimi.ok === true && linuxboxKimi.via === "oauth" && linuxboxKimi.remainingPct === 82, JSON.stringify(linuxboxKimi));
+  assert.deepEqual(kimiMachinesFromCapacity(ledger, { exclude: ["studio-mac"] }), ["linuxbox"]);
 
-  const netcupBalances = await (await fetch(`${hub.base}/balances?machine=netcup`)).json();
-  assert.ok(netcupBalances.entries.some(row => row.provider === "kimi" && row.ok === true && row.remainingPct === 82));
-  const macCaseBalances = await (await fetch(`${hub.base}/balances?machine=macbook-pro-m1`)).json();
+  const linuxboxBalances = await (await fetch(`${hub.base}/balances?machine=linuxbox`)).json();
+  assert.ok(linuxboxBalances.entries.some(row => row.provider === "kimi" && row.ok === true && row.remainingPct === 82));
+  const macCaseBalances = await (await fetch(`${hub.base}/balances?machine=studio-mac`)).json();
   assert.ok(macCaseBalances.entries.some(row => row.provider === "claude"));
 });
 
@@ -664,22 +664,22 @@ test("enforce hub: balances up picks config.ownerIdentity when hostId:project is
     writeFileSync(join(busPath, "keys", `${safeName}.json`), JSON.stringify(key), { mode: 0o600 });
   };
 
-  const netcupOwner = makeKey("netcup-crew", "human");
-  const netcupUnenrolled = makeKey("v2202605357827458947:trantor", "agent");
+  const linuxboxOwner = makeKey("linuxbox-crew", "human");
+  const linuxboxUnenrolled = makeKey("v1000000000000000001:trantor", "agent");
   const macOwner = makeKey("mac-owner", "human");
-  const macEnrolled = makeKey("MacBook-Pro-M1:trantor", "agent");
+  const macEnrolled = makeKey("studio-mac:trantor", "agent");
 
-  const enrollNetcupOwner = await sfetchJson(`${hub.base}/enroll`, {
+  const enrollLinuxboxOwner = await sfetchJson(`${hub.base}/enroll`, {
     method: "POST",
-    identity: netcupOwner,
-    payload: { token: bootstrapToken, name: netcupOwner.name, kind: "human", pubkey: netcupOwner.pubkey },
+    identity: linuxboxOwner,
+    payload: { token: bootstrapToken, name: linuxboxOwner.name, kind: "human", pubkey: linuxboxOwner.pubkey },
   });
-  assert.equal(enrollNetcupOwner.status, 200, "netcup-crew enrolls via bootstrap token");
+  assert.equal(enrollLinuxboxOwner.status, 200, "linuxbox-crew enrolls via bootstrap token");
 
   const mintInvite = async (name, kind, scopes) => {
     const inv = await sfetchJson(`${hub.base}/invite`, {
       method: "POST",
-      identity: netcupOwner,
+      identity: linuxboxOwner,
       payload: { name, kind, scopes, ttlSec: 300 },
     });
     assert.equal(inv.status, 200);
@@ -707,49 +707,49 @@ test("enforce hub: balances up picks config.ownerIdentity when hostId:project is
     child.on("close", code => resolveRun({ code, stdout, stderr }));
   });
 
-  const netcupHome = mkdtempSync(join(dir, "enforce-netcup-"));
-  const netcupBus = join(netcupHome, ".agent-bus");
-  const netcupBin = join(netcupHome, "bin");
-  mkdirSync(netcupBus, { recursive: true });
-  mkdirSync(netcupBin, { recursive: true });
-  writeFileSync(join(netcupBus, "machine-id"), "v2202605357827458947");
-  writeFileSync(join(netcupBus, "config.json"), JSON.stringify({
+  const linuxboxHome = mkdtempSync(join(dir, "enforce-linuxbox-"));
+  const linuxboxBus = join(linuxboxHome, ".agent-bus");
+  const linuxboxBin = join(linuxboxHome, "bin");
+  mkdirSync(linuxboxBus, { recursive: true });
+  mkdirSync(linuxboxBin, { recursive: true });
+  writeFileSync(join(linuxboxBus, "machine-id"), "v1000000000000000001");
+  writeFileSync(join(linuxboxBus, "config.json"), JSON.stringify({
     url: hub.base,
     hubs: { trantor: hub.base },
-    machineLabel: "netcup",
-    ownerIdentity: "netcup-crew",
+    machineLabel: "linuxbox",
+    ownerIdentity: "linuxbox-crew",
   }));
-  writeKey(netcupBus, netcupOwner);
-  writeKey(netcupBus, netcupUnenrolled);
-  const linuxPatch = join(netcupHome, "as-linux.cjs");
+  writeKey(linuxboxBus, linuxboxOwner);
+  writeKey(linuxboxBus, linuxboxUnenrolled);
+  const linuxPatch = join(linuxboxHome, "as-linux.cjs");
   writeFileSync(linuxPatch, "Object.defineProperty(process, 'platform', { value: 'linux' });\nprocess.getuid = () => 501;\n");
-  const netcupCallsLog = join(netcupHome, "service-calls.jsonl");
-  writeFileSync(netcupCallsLog, "");
-  writeFileSync(join(netcupBin, "systemctl"), `#!${process.execPath}
+  const linuxboxCallsLog = join(linuxboxHome, "service-calls.jsonl");
+  writeFileSync(linuxboxCallsLog, "");
+  writeFileSync(join(linuxboxBin, "systemctl"), `#!${process.execPath}
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(["systemctl", ...process.argv.slice(2)]) + "\\n");
 `, { mode: 0o755 });
-  writeFileSync(join(netcupBin, "launchctl"), "#!/bin/sh\necho 'unexpected launchctl on linux' >&2\nexit 99\n", { mode: 0o755 });
-  const netcupUnit = join(netcupHome, "units", BALANCES_UNIT);
-  const netcupEnv = drillEnv({
-    HOME: netcupHome,
-    AGENT_BUS_DIR: netcupBus,
-    PATH: `${netcupBin}:/usr/bin:/bin`,
+  writeFileSync(join(linuxboxBin, "launchctl"), "#!/bin/sh\necho 'unexpected launchctl on linux' >&2\nexit 99\n", { mode: 0o755 });
+  const linuxboxUnit = join(linuxboxHome, "units", BALANCES_UNIT);
+  const linuxboxEnv = drillEnv({
+    HOME: linuxboxHome,
+    AGENT_BUS_DIR: linuxboxBus,
+    PATH: `${linuxboxBin}:/usr/bin:/bin`,
     NODE_OPTIONS: `--require ${linuxPatch}`,
-    BALANCES_TEST_LOG: netcupCallsLog,
-    TRANTOR_BALANCES_UNIT: netcupUnit,
+    BALANCES_TEST_LOG: linuxboxCallsLog,
+    TRANTOR_BALANCES_UNIT: linuxboxUnit,
     TRANTOR_NO_KEYCHAIN: "1",
     TRANTOR_SECRETS_BACKEND: "none",
     TRANTOR_NO_UPDATE_CHECK: "1",
   });
 
-  const netcupUp = await runAsync([join(root, "bin", "cli.mjs"), "balances", "up", "--project", "trantor"], netcupEnv, netcupHome);
-  assert.equal(netcupUp.code, 0, netcupUp.stderr);
-  assert.match(readFileSync(netcupUnit, "utf8"), /Environment="RELAY_SESSION=netcup-crew"/);
-  const netcupServiceCalls = calls(netcupCallsLog);
-  assert.ok(netcupServiceCalls.some(row => row.join(" ") === "systemctl --user daemon-reload"), JSON.stringify(netcupServiceCalls));
-  assert.ok(netcupServiceCalls.some(row => row.join(" ") === `systemctl --user enable --now ${BALANCES_UNIT}`), JSON.stringify(netcupServiceCalls));
-  assert.ok(netcupServiceCalls.every(row => row[0] === "systemctl"), JSON.stringify(netcupServiceCalls));
+  const linuxboxUp = await runAsync([join(root, "bin", "cli.mjs"), "balances", "up", "--project", "trantor"], linuxboxEnv, linuxboxHome);
+  assert.equal(linuxboxUp.code, 0, linuxboxUp.stderr);
+  assert.match(readFileSync(linuxboxUnit, "utf8"), /Environment="RELAY_SESSION=linuxbox-crew"/);
+  const linuxboxServiceCalls = calls(linuxboxCallsLog);
+  assert.ok(linuxboxServiceCalls.some(row => row.join(" ") === "systemctl --user daemon-reload"), JSON.stringify(linuxboxServiceCalls));
+  assert.ok(linuxboxServiceCalls.some(row => row.join(" ") === `systemctl --user enable --now ${BALANCES_UNIT}`), JSON.stringify(linuxboxServiceCalls));
+  assert.ok(linuxboxServiceCalls.every(row => row[0] === "systemctl"), JSON.stringify(linuxboxServiceCalls));
 
   const kimiApi = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
@@ -760,26 +760,26 @@ appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(["systemctl", ...pr
   });
   await new Promise(resolveListen => kimiApi.listen(0, "127.0.0.1", resolveListen));
   t.after(() => kimiApi.close());
-  mkdirSync(join(netcupHome, ".kimi-code", "credentials"), { recursive: true });
-  writeFileSync(join(netcupHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
+  mkdirSync(join(linuxboxHome, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(linuxboxHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
     access_token: "live-tok",
     refresh_token: "live-ref",
     expires_at: Math.floor(Date.now() / 1000) + 3600,
   }));
-  writeFileSync(join(netcupBin, "kimi"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(linuxboxBin, "kimi"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
   const manualRun = await runAsync([join(root, "bin", "balances.mjs"), "--json", "--require-push"], {
-    ...netcupEnv,
+    ...linuxboxEnv,
     RELAY_PROJECT: "trantor",
     KIMI_CODE_BASE_URL: `http://127.0.0.1:${kimiApi.address().port}`,
-  }, netcupHome);
+  }, linuxboxHome);
   assert.equal(manualRun.code, 0, manualRun.stderr);
 
-  const cap = await sfetchJson(`${hub.base}/capacity?project=trantor`, { method: "GET", identity: netcupOwner });
+  const cap = await sfetchJson(`${hub.base}/capacity?project=trantor`, { method: "GET", identity: linuxboxOwner });
   assert.equal(cap.status, 200);
   const capJson = await cap.json();
   assert.ok(
-    (capJson.budgets?.providers || []).some(row => row.provider === "kimi" && row.machine === "netcup" && row.ok === true && row.remainingPct === 91),
+    (capJson.budgets?.providers || []).some(row => row.provider === "kimi" && row.machine === "linuxbox" && row.ok === true && row.remainingPct === 91),
     JSON.stringify(capJson.budgets),
   );
 
@@ -788,7 +788,7 @@ appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(["systemctl", ...pr
   const macBin = join(macHome, "bin");
   mkdirSync(macBus, { recursive: true });
   mkdirSync(macBin, { recursive: true });
-  writeFileSync(join(macBus, "machine-id"), "MacBook-Pro-M1");
+  writeFileSync(join(macBus, "machine-id"), "studio-mac");
   writeFileSync(join(macBus, "config.json"), JSON.stringify({
     url: hub.base,
     hubs: { trantor: hub.base },
@@ -826,7 +826,7 @@ if (cmd === "list") console.log(state.loaded ? "7777\\t0\\tcom.trantor.balances"
   const macUp = await runAsync([join(root, "bin", "balances-agent.mjs"), "up", "--project", "trantor"], macEnv, macHome);
   assert.equal(macUp.code, 0, macUp.stderr);
   const macPlist = readFileSync(join(macHome, "Library", "LaunchAgents", "com.trantor.balances.plist"), "utf8");
-  assert.match(macPlist, /<key>RELAY_SESSION<\/key><string>MacBook-Pro-M1:trantor<\/string>/);
+  assert.match(macPlist, /<key>RELAY_SESSION<\/key><string>studio-mac:trantor<\/string>/);
   const macServiceCalls = calls(macCallsLog);
   assert.ok(macServiceCalls.some(row => row[0] === "launchctl" && row[1] === "bootstrap" && row[3] === join(macHome, "Library", "LaunchAgents", "com.trantor.balances.plist")), JSON.stringify(macServiceCalls));
   assert.ok(macServiceCalls.every(row => row[0] === "launchctl"), JSON.stringify(macServiceCalls));
@@ -835,9 +835,9 @@ if (cmd === "list") console.log(state.loaded ? "7777\\t0\\tcom.trantor.balances"
     session: "missing:trantor",
     project: "trantor",
     hub: hub.base,
-    config: { ownerIdentity: "netcup-crew" },
+    config: { ownerIdentity: "linuxbox-crew" },
     env: {},
-    loadKey: name => (name === "netcup-crew" ? netcupOwner : null),
+    loadKey: name => (name === "linuxbox-crew" ? linuxboxOwner : null),
   });
-  assert.equal(unitPicked, "netcup-crew");
+  assert.equal(unitPicked, "linuxbox-crew");
 });

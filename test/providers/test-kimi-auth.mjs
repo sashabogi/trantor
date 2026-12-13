@@ -154,18 +154,18 @@ test("providerStatus with fixture capacity snapshot: one machine signed in, none
     path: `${bin}:/usr/bin:/bin`,
     only: ["kimi"],
     fetchCapacity: async () => ({
-      machines: [{ id: "netcup", maxSeats: 4, activeSeats: 1 }],
+      machines: [{ id: "linuxbox", maxSeats: 4, activeSeats: 1 }],
       budgets: {
         snapshots: [
           { machine: "workstation-a", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
-          { machine: "netcup", providers: [{ provider: "kimi", ok: true, via: "oauth" }] },
+          { machine: "linuxbox", providers: [{ provider: "kimi", ok: true, via: "oauth" }] },
         ],
       },
     }),
   });
   assert.equal(oneSignedIn.state, "not_logged_in");
-  assert.match(oneSignedIn.reason, /signed in on netcup/);
-  assert.match(oneSignedIn.reason, /trantor up --machine netcup kimi/);
+  assert.match(oneSignedIn.reason, /signed in on linuxbox/);
+  assert.match(oneSignedIn.reason, /trantor up --machine linuxbox kimi/);
 
   const [noneSignedIn] = await providerStatus({
     home,
@@ -173,11 +173,11 @@ test("providerStatus with fixture capacity snapshot: one machine signed in, none
     path: `${bin}:/usr/bin:/bin`,
     only: ["kimi"],
     fetchCapacity: async () => ({
-      machines: [{ id: "netcup", maxSeats: 4, activeSeats: 1 }],
+      machines: [{ id: "linuxbox", maxSeats: 4, activeSeats: 1 }],
       budgets: {
         snapshots: [
           { machine: "workstation-a", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
-          { machine: "netcup", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
+          { machine: "linuxbox", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
         ],
       },
     }),
