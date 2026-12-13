@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #15745: starting the runner inside its seat worktree must still align a new contract.
+// #15745/#15901: align inside a seat worktree, including successive contracts on one card.
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -19,6 +19,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const root = mkdtempSync(join(tmpdir(), "seat-base-"));
 
 async function scenario(mode) {
+  const repeat = mode.startsWith("repeat");
   const home = join(root, mode), repo = join(home, "main");
   const project = "seat-base", seat = join(home, ".agent-bus", "worktrees", project, "codex");
   mkdirSync(repo, { recursive: true });
@@ -29,13 +30,16 @@ async function scenario(mode) {
   git(seat, "add", "seat.txt");
   git(seat, "commit", "-qm", "seat work #15745");
   const tip = git(seat, "rev-parse", "HEAD");
+  // Repeated contracts create their integration base after the first turn.
   if (mode === "merged") git(repo, "merge", "--no-ff", "-m", "integrate seat", "seat/codex");
-  else {
+  else if (!repeat) {
     writeFileSync(join(repo, "main.txt"), "independent integration\n");
     git(repo, "add", "main.txt");
     git(repo, "commit", "-qm", "independent integration");
   }
-  let base = git(repo, "rev-parse", "HEAD");
+  let base = repeat ? tip : git(repo, "rev-parse", "HEAD");
+  const firstBase = base;
+  let firstCommit = "";
   if (mode === "remote" || mode === "missing") {
     const origin = join(home, "origin");
     git(repo, "clone", "--no-local", repo, origin);
@@ -50,7 +54,20 @@ async function scenario(mode) {
   const log = join(home, "turn.log"), fakebin = join(home, "bin");
   mkdirSync(fakebin);
   writeFileSync(join(fakebin, "codex"), '#!/bin/sh\nif grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-codex-seat-base.txt"; then\n  git rev-parse HEAD >> "$ALIGN_TEST_LOG"\nfi\n', { mode: 0o755 });
-  let delivered = false;
+  if (repeat) writeFileSync(join(fakebin, "codex"), `#!/bin/sh
+set -e
+if grep -q "NEW BUS MESSAGE" "$HOME/.agent-bus/turn-codex-seat-base.txt"; then
+  git rev-parse HEAD >> "$ALIGN_TEST_LOG"
+  if [ ! -f "$ALIGN_TEST_LOG.commit" ]; then
+    echo "first slice" > slice.txt
+    git add slice.txt
+    git -c user.name=drill -c user.email=drill@example.test commit -qm "first slice #15745"
+    touch "$ALIGN_TEST_LOG.commit"
+  fi
+  echo "slice completed"
+fi
+`, { mode: 0o755 });
+  let delivered = 0;
   const moves = [], sends = [];
   const hub = http.createServer((req, res) => {
     let body = "";
@@ -64,8 +81,20 @@ async function scenario(mode) {
       if (path === "/task/update") moves.push(JSON.parse(body));
       if (path === "/send") sends.push(JSON.parse(body));
       if (path === "/poll") {
-        result = { messages: delivered ? [] : [{ id: 1, ts: Date.now(), from: "owner:seat-base", to: "codex:seat-base", text: `contract: card #15745\nbase: ${base}` }], cursor: 1 };
-        delivered = true;
+        let next = delivered === 0;
+        if (repeat && delivered === 1 && sends.some(send => send.kind === "receipt" && send.re === 1)) {
+          firstCommit = git(seat, "rev-parse", "HEAD");
+          if (mode === "repeat") git(repo, "merge", "--no-ff", "-m", "integrate first slice", firstCommit);
+          else {
+            writeFileSync(join(repo, "second.txt"), "independent second base\n");
+            git(repo, "add", "second.txt");
+            git(repo, "commit", "-qm", "independent second base");
+          }
+          base = git(repo, "rev-parse", "HEAD");
+          next = true;
+        }
+        if (next) delivered++;
+        result = { messages: next ? [{ id: delivered, ts: Date.now(), from: "owner:seat-base", to: "codex:seat-base", text: `contract: card #15745\nbase: ${base}` }] : [], cursor: delivered };
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(result));
@@ -80,9 +109,28 @@ async function scenario(mode) {
   runner.stdout.on("data", chunk => { output += chunk; });
   runner.stderr.on("data", chunk => { output += chunk; });
   try {
-    for (let i = 0; i < 150 && !read(log) && !moves.some(move => move.status === "blocked"); i++) await sleep(100);
+    for (let i = 0; i < 250; i++) {
+      const starts = read(log).trim().split(/\n/).filter(Boolean).length;
+      const refused = moves.some(move => move.status === "blocked")
+        && sends.some(send => send.to === "owner:seat-base" && send.kind === "alert");
+      if (starts >= (repeat ? 2 : 1) || refused) break;
+      await sleep(100);
+    }
     const blocked = moves.some(move => move.status === "blocked");
-    if (mode === "missing") {
+    if (repeat) {
+      const starts = read(log).trim().split(/\n/);
+      check(`${mode}: first contract starts at its base`, starts[0] === firstBase);
+      check(`${mode}: first contract produces a commit`, !!firstCommit && firstCommit !== firstBase);
+      check(`${mode}: second contract on same card starts at newer base`, starts.length === 2 && starts[1] === base && base !== firstBase);
+      check(`${mode}: seat advances and no card blocks`, git(seat, "rev-parse", "HEAD") === base && !blocked);
+      const refs = git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads/harvest");
+      if (mode === "repeat") check("repeat: integrated first slice needs no harvest ref", refs === "");
+      else {
+        check("repeat-diverged: first slice is preserved", !!firstCommit && refs.split(/\n/).includes(firstCommit));
+        check("repeat-diverged: assigner receives preservation notice", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("saved unharvested seat commits")));
+      }
+      if (starts.length !== 2) console.log(output);
+    } else if (mode === "missing") {
       check("missing: blocks before a model turn", blocked && !read(log));
       check("missing: refusal reports the fetch attempt", moves.some(move => move.status === "blocked" && move.note?.includes("git fetch origin was tried")));
       check("missing: assigner receives fetch refusal", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("git fetch origin was tried")));
@@ -110,6 +158,8 @@ async function scenario(mode) {
 }
 
 try {
+  await scenario("repeat");
+  await scenario("repeat-diverged");
   await scenario("merged");
   await scenario("diverged");
   await scenario("dirty");
