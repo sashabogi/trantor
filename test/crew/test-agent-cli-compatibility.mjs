@@ -20,6 +20,24 @@ function fixture() {
   return { dir, bin, env, cli, run, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+for (const [cli, minimum, installed, next] of [
+  ["codex", "0.157.0", "0.177.3", "0.177.4"],
+  ["opencode", "1.16.2", "1.19.6", "1.19.7"],
+]) {
+  test(`${cli}: deployed version is verified while the next patch still warns`, () => {
+    const f = fixture();
+    try {
+      const spec = AGENT_CLIS.find(row => row.cli === cli);
+      assert.equal(spec.minimum, minimum);
+      f.cli(cli, cli === "codex" ? `codex-cli ${installed}` : installed);
+      assert.equal(probeAgentCli(spec, f).state, "ok");
+      checkAgentCliLaunch([cli], { env: f.env, log: () => assert.fail("verified CLI must not warn") });
+      f.cli(cli, next);
+      assert.equal(probeAgentCli(spec, f).state, "newer_than_verified");
+    } finally { f.close(); }
+  });
+}
+
 for (const spec of AGENT_CLIS) {
   test(`${spec.cli}: fake CLI old, minimum, verified boundary and newer`, () => {
     const f = fixture();
