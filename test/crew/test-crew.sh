@@ -260,6 +260,21 @@ ok "unbadged shell (no TRANTOR_ORCH/TRANTOR_SEAT) proceeds" '[ "$RC20C" = "0" ]'
 OUT20D="$(TRANTOR_ORCH=example-project-f CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=example-project-f "${CREW[@]}" up codex </dev/null 2>&1)"; RC20D=$?
 ok "badge matching the target project is not cross-project" '[ "$RC20D" = "0" ]'
 
+# A parked named seat is restartable without allocating its next sibling.
+seed "testproj\ttmux\tcodex-2\tpark-pane\tcodex\n"
+cat > "$TMP/.agent-bus/park-codex-2-testproj.json" <<'EOF'
+{"persona":"codex-2","project":"testproj","reason":"oom","until":9007199254740991}
+EOF
+OUT21="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up codex-2 </dev/null 2>&1)"; RC21=$?
+ok "numbered parked seat resolves to its provider and restarts" '[ "$RC21" = "0" ]'
+ok "revival preserves codex-2 identity" 'echo "$OUT21" | grep -q "codex-2" && ! echo "$OUT21" | grep -q "unknown provider"'
+echo '{"machineLabel":"netcup"}' > "$TMP/.agent-bus/config.json"
+OUT22="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up --machine netcup --as codex-2 codex </dev/null 2>&1)"; RC22=$?
+ok "park notice --as command accepts occupied parked seat" '[ "$RC22" = "0" ]'
+rm "$TMP/.agent-bus/park-codex-2-testproj.json"
+OUT23="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up codex-2 </dev/null 2>&1)"; RC23=$?
+ok "active unparked seat is not replaced" '[ "$RC23" != "0" ] && echo "$OUT23" | grep -q "already active"'
+
 echo ""
 if [ "$FAIL" = "0" ]; then echo "ALL PASS ($PASS)"; else echo "$FAIL FAILED"; fi
 exit $([ "$FAIL" = "0" ] && echo 0 || echo 1)

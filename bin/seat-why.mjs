@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // trantor seat-why <agent> [--json] — explain why a crew seat is (not) working, straight from
-// local ~/.agent-bus evidence. No hub needed; works even when the whole fleet is down.
-import { seatWhy, fmtSpend, dur } from "../lib/seat-why.mjs";
+// the hub for remote seats, with local ~/.agent-bus evidence as the offline fallback.
+import { seatWhyWithHub } from "../lib/seat-why-hub.mjs";
+import { fmtSpend, dur } from "../lib/seat-why.mjs";
 import { resolveProject } from "../lib/project.mjs";
 
 const args = process.argv.slice(2);
@@ -17,7 +18,7 @@ if (!agent) {
   process.exit(2);
 }
 
-const out = await seatWhy(project, agent);
+const out = await seatWhyWithHub(project, agent);
 if (asJson) {
   console.log(JSON.stringify({ agent, project, ...out }, null, 2));
 } else {
@@ -29,6 +30,6 @@ if (asJson) {
     console.log(`turn:   ${t.phase} for ${dur(Date.now() - t.since)} (turn ${t.turn}${t.card ? `, card #${t.card}` : ""})`);
   }
   console.log(`why:    ${out.why}`);
-  console.log(`today:  ${fmtSpend(out.today)}`);
+  console.log(`today:  ${out.today ? fmtSpend(out.today) : "not available from remote runner"}`);
   console.log(`advice: ${out.advice}`);
 }

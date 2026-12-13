@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { reviveCommand, restartRetryAt } from "../lib/seat-revival.mjs";
 // trantor crew runner — keeps a crew agent alive without burning tokens: it long-polls the bus
 // (zero tokens) and resumes the CLI with each message. Usage: node crew-runner.mjs <agent> [dir]
 import { resolveKeys, parseEnvFile } from "../lib/provider-keys.mjs";
@@ -100,6 +101,7 @@ const PROJ = process.env.RELAY_PROJECT || runnerOption("project") || resolveProj
 let machineConfig = {};
 try { machineConfig = JSON.parse(readFileSync(join(process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus"), "config.json"), "utf8")); } catch {}
 const MACHINE_LABEL = machineLabel(machineConfig) || hostId();
+const REVIVE_COMMAND = reviveCommand(PERSONA, AGENT, MACHINE_LABEL);
 
 function gitOut(args, cwd = DIR) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 8000 });
@@ -671,7 +673,7 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
     // #7914: the notice carries its own evidence. A reader who has to open three logs to learn
     // which turns died and how is a reader who does not look, which is how 46 minutes passed.
     const why = evidence ? ` · ${evidence}` : "";
-    const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`trantor up ${AGENT}\``}${bounded ? " · a waking direct message ends the park now" : ""}${why}`);
+    const text = redactKeys(`⛔ ${SESSION} PARKED (${reason}${named}) — holding ${undelivered} message(s), redelivery stopped ${when ? `until ${when}` : `until \`${REVIVE_COMMAND}\``}${bounded ? " · a waking direct message ends the park now" : ""}${why}`);
     await api("/send", { from: SESSION, to: "all", text, project: PROJ, kind: "status" }).catch(() => {});
     const orch = await orchestratorTarget();
     if (orch && orch !== SESSION && !assigners.some(a => a.from === orch)) {
@@ -684,7 +686,7 @@ async function parkSeat(reason, undelivered, resetHint = 0, { evidence = "", ann
   // the operator can hear out of band — once per EPISODE (#13949): a window-lift retry that
   // re-parks is the same silence continuing, not a new one starting.
   if (!renewed) notifyOperator(`Trantor: ${SESSION} PARKED (${reason})`,
-    `${undelivered} message(s) held${when ? ` — retrying after ${when}` : ` — needs \`trantor up ${AGENT}\``}`);
+    `${undelivered} message(s) held${when ? ` — retrying after ${when}` : ` — needs \`${REVIVE_COMMAND}\``}`);
   // #7749: parked is a first-class phase — the file and the peer row both say so, so an
   // orchestrator stops confusing a quota-held seat with a working or a dead one.
   writeTurnState(PERSONA, PROJ, { phase: "parked", since: Date.now() });
@@ -1890,7 +1892,7 @@ async function resolveWakeCard(messages, { session }) {
   // #7914: a park belongs to the runner that made it. This process is starting fresh and will
   // re-park if the CLI is still cutting, so a record left by the runner before it is stale state —
   // and stale state in a health read is the same failure as no state at all.
-  if (!releaseState) { try { unlinkSync(PARKF); } catch {} }
+  if (!releaseState || restartRetryAt(releaseState.retryAt) === 0) { try { unlinkSync(PARKF); } catch {} }
   seenLedger = restored.seen;
   if (seenLedger.length) log(`\x1b[33m${seenLedger.length} consumed message id(s) restored from the pending file — the poll keeps standing down on them\x1b[0m`);
   if (restored.ask) {
@@ -1914,7 +1916,7 @@ async function resolveWakeCard(messages, { session }) {
     // disagreeing makes a health check lie.
     savePending(pendingWake, pendingBcast);
   }
-  let retryAt = releaseState?.retryAt || 0;            // 0 = deliver at the next opportunity
+  let retryAt = restartRetryAt(releaseState?.retryAt);            // 0 = deliver at the next opportunity
   let deliveryFails = releaseState?.deliveryFails || 0;      // consecutive failed attempts at the SAME pending batch
   let noDeliveryRetry = releaseState?.noDeliveryRetry || false;
   askReleased = releaseState?.askReleased || false;
@@ -2254,12 +2256,12 @@ async function resolveWakeCard(messages, { session }) {
         await unpark(`direct message from ${directWake[0].from || "?"}`, directWake);
         retryAt = 0; deliveryFails = 0; cutChain = [];
       } else {
-        log(`\x1b[33mparked (${parkState.reason}) — a direct message cannot clear this park; it holds until the reset or \`trantor up ${AGENT}\`\x1b[0m`);
+        log(`\x1b[33mparked (${parkState.reason}) — a direct message cannot clear this park; it holds until the reset or \`${REVIVE_COMMAND}\`\x1b[0m`);
       }
     }
     // Respect an active backoff: a new message during an outage joins the batch, it does not
     // reset the clock and hammer a CLI that is already failing.
-    if (Date.now() < retryAt) { log(queuedWording(retryAt, parkState?.reason, AGENT, pendingWake.length)); continue; }
+    if (Date.now() < retryAt) { log(queuedWording(retryAt, parkState?.reason, AGENT, pendingWake.length, Date.now(), REVIVE_COMMAND)); continue; }
     await deliverWake();
     log("parked — waiting for the next message");
   }

@@ -61,13 +61,13 @@ const server = createServer((req, res) => {
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 let output = "";
 let runner;
-const startRunner = () => {
+const startRunner = (releaseState) => {
   const child = spawn(process.execPath, [join(install, "bin/crew-runner.mjs"), "dsh", root], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"], detached: true,
     env: { HOME: home, PATH: `${fakebin}:/usr/bin:/bin`, RELAY_PROJECT: "release-drill", RELAY_AGENT: "dsh",
       RELAY_URL: `http://127.0.0.1:${server.address().port}`, CREW_KICKOFF: "fixture kickoff",
       TRANTOR_NO_KEYCHAIN: "1", TRANTOR_SECRETS_BACKEND: "file", TRANTOR_NO_DESKTOP_NOTIFY: "1",
-      TRANTOR_TURN_MAX_MS: "0" },
+      TRANTOR_TURN_MAX_MS: "0", CREW_RELEASE_STATE: releaseState ? JSON.stringify(releaseState) : "" },
   });
   child.stdout.on("data", c => { output += c; });
   child.stderr.on("data", c => { output += c; });
@@ -132,6 +132,20 @@ try {
   assert.ok(sends.slice(announcements).some(s => s.text?.includes("re-queued")), "recovery must be visible on the bus");
   await waitFor(() => rows().some(r => r.prompt.includes("DURING_RESTART")), "work arriving during restart delivered");
   assert.equal(inboxReads, 1, "cold restart of owed work retains saved cursor");
+  const beforeOomRestart = new Promise(r => runner.once("close", r));
+  process.kill(-runner.pid, "SIGKILL");
+  await beforeOomRestart;
+  const parkFile = join(home, ".agent-bus/park-dsh-release-drill.json");
+  writeFileSync(parkFile, JSON.stringify({ persona: "dsh", project: "release-drill", reason: "out-of-memory", until: Number.MAX_SAFE_INTEGER }));
+  const heldCursor = ++cursor;
+  writeFileSync(join(home, ".agent-bus/pending-dsh-release-drill.json"), JSON.stringify({
+    cursor: heldCursor, wake: [{ id: heldCursor, from: "orch:release-drill", to: "dsh:release-drill", text: "OOM_HELD implement fixture", ts: Date.now() }], bcast: [], seen: [],
+  }));
+  wake("AFTER_OOM_RESTART implement fixture");
+  runner = startRunner({ cursor: heldCursor, retryAt: Number.MAX_SAFE_INTEGER, turn: 5 });
+  await waitFor(() => rows().some(r => r.prompt.includes("OOM_HELD")), "release restart must retry the OOM-held message");
+  await waitFor(() => rows().some(r => r.prompt.includes("AFTER_OOM_RESTART")), "release restart must accept a new waking direct message");
+  assert.equal(existsSync(parkFile), false, "release restart clears the OOM park record");
   console.log("PASS runner release drill: held wake, cursor, stable PID, one exec per version, mid-turn deferral, interrupted contract recovery, saved cursor, bus and seat logs");
 } finally {
   try { process.kill(-runner.pid, "SIGKILL"); } catch {}
