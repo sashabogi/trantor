@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.194 (2026-12-13)
+
+- Seats now read the base a contract names wherever it appears, as in "Contract #12 (medium), base: 3e7c008d." Before, only a line starting with "base:" counted, so most contracts ran with no stated base and a seat could start on the wrong one.
+
 ## CLI 0.18.193 (2026-12-13)
 
 - A seat no longer starts work on the wrong base. When a contract names a base and the seat's branch still doesn't contain it after the runner's alignment step, the runner holds the turn, moves the card to blocked, and tells the orchestrator exactly why, with the base and the seat's head.
