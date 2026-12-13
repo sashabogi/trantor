@@ -4,7 +4,7 @@
 // is, and its fix line must name the one command that rewrites the launcher.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -34,7 +34,11 @@ test("resolveInstalledTrantorRoot resolves the global package and returns \"\" w
 
 test("installedRelayScript pins the installed CLI when the module root is a worktree", () => {
   const worktree = "/home/x/.agent-bus/worktrees/trantor/kimi-10";
-  const installed = "/usr/local/lib/node_modules/trantor";
+  // hermetic: a real temp install, since the resolver checks bin/relay.mjs exists
+  const installed = join(realpathSync(mkdtempSync(join(tmpdir(), "trantor-installed-"))), "trantor");
+  mkdirSync(join(installed, "bin"), { recursive: true });
+  writeFileSync(join(installed, "bin", "relay.mjs"), "");
+  writeFileSync(join(installed, "bin", "cli.mjs"), "");
   // a non-worktree root keeps its own bin/relay.mjs
   assert.equal(installedRelayScript({ HOME: "/home/x" }, installed), join(installed, "bin", "relay.mjs"));
   // a worktree root resolves the installed CLI through the `trantor` on PATH
