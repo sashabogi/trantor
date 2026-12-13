@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { trantorCliCompatibility, trantorCliUpdate, type TrantorCliCompatibility } from "../../shared/api/client";
+import {
+  onTrantorCliCompatibility,
+  onTrantorCliCompatibilityFailure,
+  publishTrantorCliCompatibility,
+  TRANTOR_CLI_RECHECK_INTERVAL_MS,
+} from "../../shared/api/trantorCliCompatibility";
 import { Button } from "../ui/Button";
+
+export { TRANTOR_CLI_RECHECK_INTERVAL_MS };
 
 const defaultApi = { compatibility: trantorCliCompatibility, update: trantorCliUpdate };
 
@@ -8,12 +16,66 @@ export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi
   const [compat, setCompat] = useState<TrantorCliCompatibility | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
+  const compatRef = useRef<TrantorCliCompatibility | null>(null);
   const running = useRef(false);
+
+  const applyCompat = useCallback((next: TrantorCliCompatibility) => {
+    const prev = compatRef.current;
+    compatRef.current = next;
+    setCompat(next);
+    if (!next.compatible) {
+      setOutcome(cur => (cur?.ok ? null : cur));
+    } else if (prev && !prev.compatible) {
+      setOutcome(cur => (cur?.ok === false ? null : cur));
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    void api.compatibility().then(c => { if (alive) setCompat(c); }).catch(() => {});
-    return () => { alive = false; };
-  }, [api]);
+    let inFlight = false;
+
+    const check = () => {
+      if (!alive || running.current || inFlight) return;
+      inFlight = true;
+      void (async () => {
+        let next: TrantorCliCompatibility | null = null;
+        try {
+          next = await api.compatibility();
+        } catch {
+          return;
+        } finally {
+          inFlight = false;
+        }
+        if (!alive || !next || running.current) return;
+        applyCompat(next);
+        if (api.compatibility !== trantorCliCompatibility) publishTrantorCliCompatibility(next);
+      })();
+    };
+
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      check();
+    };
+
+    check();
+    const timer = setInterval(check, TRANTOR_CLI_RECHECK_INTERVAL_MS);
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    const stopCompat = onTrantorCliCompatibility(next => {
+      if (alive && !running.current) applyCompat(next);
+    });
+    const stopFailure = onTrantorCliCompatibilityFailure(check);
+
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+      stopCompat();
+      stopFailure();
+    };
+  }, [api, applyCompat]);
+
   async function update() {
     if (running.current) return;
     running.current = true;
@@ -21,8 +83,10 @@ export function TrantorCliBanner({ api = defaultApi }: { api?: typeof defaultApi
     setOutcome(null);
     try {
       const result = await api.update();
+      compatRef.current = result.compatibility;
       setCompat(result.compatibility);
       setOutcome({ ok: result.ok, text: result.output });
+      if (api.update !== trantorCliUpdate) publishTrantorCliCompatibility(result.compatibility);
     } catch (e) {
       setOutcome({ ok: false, text: String(e) });
     } finally {

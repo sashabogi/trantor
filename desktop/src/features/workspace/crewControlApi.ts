@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { reportIfTrantorCliCompatibilityError } from "../../shared/api/trantorCliCompatibility";
 import type { AgentSettingsStatus, AgentStatus } from "../settings/agents/agentSettings";
 
 export type SeatWhy = { state: string; why: string; advice: string };
@@ -7,7 +8,14 @@ type CrewAction = "up" | "down" | "swap";
 export type Balance = { provider: string; ok: boolean; remaining?: number; remainingPct?: number; currency?: string; error?: string; resetTime?: string | number; windows?: { usedPct: number; resetsAt?: string | number; locked?: string | null; scoped?: boolean }[] };
 export type CrewCatalog = { agents: AgentStatus[]; balances: Balance[] };
 export type CliRunner = (project: string, args: string[]) => Promise<string>;
-const runCliJson: CliRunner = (project, args) => invoke<string>("workspace_cli", { project, args });
+const runCliJson: CliRunner = async (project, args) => {
+  try {
+    return await invoke<string>("workspace_cli", { project, args });
+  } catch (error) {
+    reportIfTrantorCliCompatibilityError(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+};
 
 // SAFETY: these are the installed CLI's JSON response contracts; malformed JSON rejects the call.
 const decode = <T,>(raw: string): T => JSON.parse(raw) as T;

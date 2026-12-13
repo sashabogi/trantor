@@ -4,6 +4,10 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubClient } from "../../../shared/api/client";
+import {
+  onTrantorCliCompatibilityFailure,
+  publishTrantorCliCompatibility,
+} from "../../../shared/api/trantorCliCompatibility";
 import { ExtensionsScreen } from ".";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { ActionArgs, Inventory, InventoryFailure } from "./inventory";
@@ -299,10 +303,26 @@ describe("Installed extensions (#14826)", () => {
     expect(detail?.textContent).toContain("Library docs");
   });
 
-  it("an old CLI says to update and names the version it needs", async () => {
-    inventoryReply = { fail: { kind: "cli-too-old", installed: "0.18.166", needs: "0.18.167" } };
-    await go("Skills");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Update the Trantor CLI to read installed extensions. This needs 0.18.167 or newer; 0.18.166 is installed.");
+  it("an old CLI says to update, triggers a compatibility recheck, and clears once compatible", async () => {
+    const failures = vi.fn();
+    const stop = onTrantorCliCompatibilityFailure(failures);
+    try {
+      inventoryReply = { fail: { kind: "cli-too-old", installed: "0.18.166", needs: "0.18.167" } };
+      await go("Skills");
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("Update the Trantor CLI to read installed extensions. This needs 0.18.167 or newer; 0.18.166 is installed.");
+      expect(failures).toHaveBeenCalledTimes(1);
+
+      inventoryReply = { ok: INVENTORY };
+      await act(async () => {
+        publishTrantorCliCompatibility({ installed: "0.18.167", minimum: "0.18.167", compatible: true, reason: null });
+        await Promise.resolve();
+      });
+      await flush();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.textContent).toContain("grilling");
+    } finally {
+      stop();
+    }
   });
 
   it("keys rows by kind plus id: repeated and cross-kind ids never bleed between pages (#14826)", async () => {

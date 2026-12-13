@@ -3,6 +3,7 @@
 // authenticate here; SSE is parsed from a streaming fetch instead. Signing and transport run in
 // Rust (key in ~/.agent-bus/keys/*.json) since macOS ATS blocks cleartext HTTP from the webview.
 import { describeTransportFailure } from "./transport-errors";
+import { publishTrantorCliCompatibility } from "./trantorCliCompatibility";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 type HubRequest = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
@@ -602,7 +603,9 @@ export type TrantorCliCompatibility = {
 };
 
 export async function trantorCliCompatibility(): Promise<TrantorCliCompatibility> {
-  return invoke<TrantorCliCompatibility>("trantor_cli_compatibility");
+  const result = await invoke<TrantorCliCompatibility>("trantor_cli_compatibility");
+  if (result) publishTrantorCliCompatibility(result);
+  return result;
 }
 
 export type TrantorCliUpdate = {
@@ -612,7 +615,9 @@ export type TrantorCliUpdate = {
 };
 
 export async function trantorCliUpdate(): Promise<TrantorCliUpdate> {
-  return invoke<TrantorCliUpdate>("trantor_cli_update");
+  const result = await invoke<TrantorCliUpdate>("trantor_cli_update");
+  if (result?.compatibility) publishTrantorCliCompatibility(result.compatibility);
+  return result;
 }
 
 export type LocalHubState = {

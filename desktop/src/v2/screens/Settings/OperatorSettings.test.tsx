@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createConfigApi, type ConfigEntry, type ConfigInvoke, type ConfigValue } from "../../../shared/api/config";
+import { publishTrantorCliCompatibility } from "../../../shared/api/trantorCliCompatibility";
 import { AccountUsageSettings, CliUpdateSettings, LocalMachineSettings } from "./OperatorSettings";
 import { PrivacyPage } from "./PrivacyPage";
 import { ResourceGuardianPage } from "./ResourceGuardianPage";
@@ -188,4 +189,19 @@ it("reloads saved settings and hides revealed names when Privacy is reopened", a
   expect(host.textContent).toContain("PrivateClient");
   await render(null); await render(<PrivacyPage api={api} />);
   expect(host.innerHTML).not.toContain("PrivateClient"); expect(calls[calls.length - 1]).toEqual(["deny", "list"]);
+});
+it("clears per-page older-CLI config errors and reloads when a compatibility check passes", async () => {
+  failure = "trantor CLI 0.18.190 is older than this app needs (0.18.191)";
+  await render(<><LocalMachineSettings api={api} /><PrivacyPage api={api} /></>);
+  expect(host.querySelectorAll('[role="alert"]').length).toBeGreaterThan(0);
+  expect(host.textContent).toContain("older than this app needs");
+
+  failure = "";
+  await act(async () => {
+    publishTrantorCliCompatibility({ installed: "0.18.191", minimum: "0.18.191", compatible: true, reason: null });
+    await Promise.resolve();
+  });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain("office-mac");
+  expect(host.textContent).toContain("1 entry");
 });

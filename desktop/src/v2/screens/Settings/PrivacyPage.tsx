@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import type { DenyList } from "../../../shared/api/config";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Section } from "../../ui/Section";
@@ -21,6 +25,10 @@ export function PrivacyPage({ query = "", api = settingsConfigApi }: { query?: s
     api.denyList(reveal).then(value => { if (active) setList(value); }, e => { if (active) setError(String(e)); }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [api, reveal, attempt]);
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (!list) setAttempt(value => value + 1);
+  });
   const change = async (id?: string) => {
     if (busy) return;
     setBusy(true); setError("");

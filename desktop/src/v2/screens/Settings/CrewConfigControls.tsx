@@ -1,5 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createConfigApi, type ConfigEntry, type ConfigValue } from "../../../shared/api/config";
+import {
+  isTrantorCliCompatibilityMessage,
+  useOnTrantorCliCompatible,
+} from "../../../shared/api/trantorCliCompatibility";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
 import { Input, Textarea } from "../../ui/Input";
@@ -24,6 +28,10 @@ export function ConfigField({ api, setting, title, description, children }: Fiel
     api.configGet(setting).then(value => { if (alive) setEntry(value); }, reason => { if (alive) setError(String(reason)); });
     return () => { alive = false; };
   }, [api, setting, attempt]);
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (!entry) setAttempt(n => n + 1);
+  });
   const save = async (value: ConfigValue | undefined) => {
     setBusy(true); setError(""); setSaved(false);
     try {
@@ -110,6 +118,10 @@ export function ReadConfig<T>({ load, title, children }: { load: () => Promise<T
     load().then(next => { if (alive) setValue(next); }, reason => { if (alive) setError(String(reason)); });
     return () => { alive = false; };
   }, [load, attempt]);
+  useOnTrantorCliCompatible(isTrantorCliCompatibilityMessage(error), () => {
+    setError("");
+    if (value === null) setAttempt(n => n + 1);
+  });
   return <>
     {value !== null && children(value)}
     {value === null && !error && <p role="status">Reading {title}…</p>}

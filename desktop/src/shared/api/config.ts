@@ -1,4 +1,5 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { reportIfTrantorCliCompatibilityError } from "./trantorCliCompatibility";
 
 export type CommitAuthor = { name: string; email: string };
 export type ConfigValue = string | number | boolean | string[] | CommitAuthor | null;
@@ -24,7 +25,13 @@ export type ConfigInvoke = <T>(command: string, args?: InvokeArgs) => Promise<T>
 
 export function createConfigApi(run: ConfigInvoke = invoke) {
   const command = async <T,>(args: string[]): Promise<T> => {
-    const raw = await run<string>("config_command", { args: ["--json", "--", ...args] });
+    let raw: string;
+    try {
+      raw = await run<string>("config_command", { args: ["--json", "--", ...args] });
+    } catch (error) {
+      reportIfTrantorCliCompatibilityError(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
     // SAFETY: config_command returns the schema-backed config CLI JSON; contract tests cover each result shape.
     return JSON.parse(raw) as T;
   };

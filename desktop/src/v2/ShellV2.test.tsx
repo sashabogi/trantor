@@ -263,10 +263,26 @@ describe("ShellV2", () => {
     expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("phone");
   });
 
-  it("shows the too-old CLI banner", async () => {
-    overrides.set("trantor_cli_compatibility", { installed: "0.1.0", minimum: "0.18.47", compatible: false, reason: "trantor CLI 0.1.0 is older than this app needs" });
+  it("shows the too-old CLI banner and clears both the banner and per-page errors after a passing focus recheck", async () => {
+    overrides.set("onboarding_get", CLOSED);
+    overrides.set("trantor_cli_compatibility", { installed: "0.1.0", minimum: "0.18.47", compatible: false, reason: "trantor CLI 0.1.0 is older than this app needs (0.18.47)" });
+    overrides.set("provider_status", JSON.stringify([{
+      provider: "codex", label: "Codex", kind: "windows", connect: "cli-login",
+      binary: { name: "codex", installed: true, path: "/usr/bin/codex" },
+      auth: { artifact: null, present: true, mode: null },
+      state: "connected", reason: "", usage: null, actions: ["recheck"],
+    }]));
     await mount();
+    await click('header button[aria-label="Settings"]');
+    await click('[data-section="accounts"]');
     expect(host.querySelector("[data-trantor-cli-banner]")?.textContent).toContain("older than this app needs");
+    expect(host.querySelector('main [role="alert"]')?.textContent).toContain("older than this app needs");
+
+    overrides.set("trantor_cli_compatibility", { installed: "0.18.47", minimum: "0.18.47", compatible: true, reason: null });
+    await act(async () => { window.dispatchEvent(new Event("focus")); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector("[data-trantor-cli-banner]")).toBeNull();
+    expect(host.querySelector('main [role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-provider="codex"]')).not.toBeNull();
   });
 
   it("starts the local hub once at mount and shows it running", async () => {
