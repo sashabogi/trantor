@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.196 (2026-12-13)
+
+- Codex up to 0.177.3 and opencode up to 1.19.6 count as verified, so doctor and launches stop calling them newer than tested.
+- The phone relay launcher always runs the installed CLI. Before, installing it from inside a seat's worktree pinned that worktree, and the launcher broke as soon as the seat was cleaned up. Doctor now calls out a launcher pinned to a seat worktree and names `trantor relay install` as the fix.
+
 ## Trantor 2.1.90 (2026-12-13)
 
 - The app stops saying the CLI is too old once you've updated it outside the app. It checks the CLI again when the window comes back into focus, every few minutes, and after a call fails, and the banner clears as soon as the CLI is new enough.
