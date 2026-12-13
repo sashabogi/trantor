@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.199 (2026-12-13)
+
+- A parked seat's notice now gives the command that revives that same seat, for example `trantor up --as codex-2 codex` (with `--machine` when it runs on another machine), instead of a command that starts a brand-new seat. `trantor up` also accepts a numbered seat name like `codex-2` and revives it.
+- A seat parked after running out of memory starts working again after a runner restart, and a direct message wakes it.
+- `trantor seat-why` reads a seat running on another machine from the hub instead of reporting an old local record.
+
 ## CLI 0.18.198 (2026-12-13)
 
 - `trantor balances up` on a Linux server now signs as the machine's enrolled identity when its default session isn't enrolled with the hub, so the collector's reports are accepted instead of failing with 401. If the hub refuses the session anyway, the collector retries as the machine identity, and it publishes to the hub URL in your config instead of a hardcoded local address.
