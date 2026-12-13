@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.200 (2026-12-13)
+
+- `trantor down` no longer deletes a stopped seat's worktree. Before, a clean worktree was removed along with untracked and ignored files inside it, such as research outputs a seat had written. Now every worktree and its files stay on disk, and down prints where each one was kept.
+
 ## CLI 0.18.199 (2026-12-13)
 
 - A parked seat's notice now gives the command that revives that same seat, for example `trantor up --as codex-2 codex` (with `--machine` when it runs on another machine), instead of a command that starts a brand-new seat. `trantor up` also accepts a numbered seat name like `codex-2` and revives it.
