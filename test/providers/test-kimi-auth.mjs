@@ -118,7 +118,7 @@ test("readKimiAuth: empty file, missing file, invalid JSON, legacy folder alone,
 test("kimiMachinesFromCapacity and kimiSignedOutMessage name only other OAuth-signed-in machines", () => {
   assert.equal(
     kimiSignedOutMessage(),
-    "Kimi is signed out here (no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
+    "Kimi is signed out here; not signed in on any known machine (no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
   );
   const capacity = {
     budgets: {
@@ -137,8 +137,65 @@ test("kimiMachinesFromCapacity and kimiSignedOutMessage name only other OAuth-si
   );
   assert.equal(
     kimiSignedOutMessage({ machines: ["remotehost"] }),
-    "Kimi is signed out here (signed in on remotehost; no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
+    "Kimi is signed out here (signed in on remotehost; start a seat there: trantor up --machine remotehost kimi; no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
   );
+});
+
+test("providerStatus with fixture capacity snapshot: one machine signed in, none signed in, hub unreachable", async (t) => {
+  const bin = mkStubBin(mkFixture(t), { kimi: "#!/bin/sh\nexit 0\n" });
+  const home = mkFixture(t);
+  writeKimiCreds(home, { access_token: "", refresh_token: "", expires_at: 0 });
+  mkdirSync(join(home, ".agent-bus"), { recursive: true });
+  writeFileSync(join(home, ".agent-bus", "config.json"), JSON.stringify({ machineLabel: "workstation-a" }));
+
+  const [oneSignedIn] = await providerStatus({
+    home,
+    env: { AGENT_BUS_DIR: join(home, ".agent-bus") },
+    path: `${bin}:/usr/bin:/bin`,
+    only: ["kimi"],
+    fetchCapacity: async () => ({
+      machines: [{ id: "netcup", maxSeats: 4, activeSeats: 1 }],
+      budgets: {
+        snapshots: [
+          { machine: "workstation-a", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
+          { machine: "netcup", providers: [{ provider: "kimi", ok: true, via: "oauth" }] },
+        ],
+      },
+    }),
+  });
+  assert.equal(oneSignedIn.state, "not_logged_in");
+  assert.match(oneSignedIn.reason, /signed in on netcup/);
+  assert.match(oneSignedIn.reason, /trantor up --machine netcup kimi/);
+
+  const [noneSignedIn] = await providerStatus({
+    home,
+    env: { AGENT_BUS_DIR: join(home, ".agent-bus") },
+    path: `${bin}:/usr/bin:/bin`,
+    only: ["kimi"],
+    fetchCapacity: async () => ({
+      machines: [{ id: "netcup", maxSeats: 4, activeSeats: 1 }],
+      budgets: {
+        snapshots: [
+          { machine: "workstation-a", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
+          { machine: "netcup", providers: [{ provider: "kimi", ok: false, via: "oauth" }] },
+        ],
+      },
+    }),
+  });
+  assert.equal(noneSignedIn.state, "not_logged_in");
+  assert.match(noneSignedIn.reason, /signed out here; not signed in on any known machine/);
+  assert.doesNotMatch(noneSignedIn.reason, /trantor up --machine/);
+
+  const [hubUnreachable] = await providerStatus({
+    home,
+    env: { AGENT_BUS_DIR: join(home, ".agent-bus") },
+    path: `${bin}:/usr/bin:/bin`,
+    only: ["kimi"],
+    fetchCapacity: async () => { throw new Error("ECONNREFUSED"); },
+  });
+  assert.equal(hubUnreachable.state, "not_logged_in");
+  assert.match(hubUnreachable.reason, /signed out here; not signed in on any known machine/);
+  assert.doesNotMatch(hubUnreachable.reason, /trantor up --machine/);
 });
 
 test("providerStatus: empty token, legacy folder, and ambient KIMI_API_KEY all report Kimi signed out", async (t) => {
