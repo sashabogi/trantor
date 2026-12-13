@@ -9,12 +9,22 @@ import { dictGet } from "../../shared/dict";
 // adapters spread the raw provider payload (usage/limit/resetTime/via/unlimited/windows) into
 // each entry before POSTing. The boundary cast widens once, here, never scattered through the
 // formatter; kind also widens since the frozen client type predates the Claude "windows" row.
-type BalanceWindow = {
+export type BalanceWindow = {
   name: string;
   usedPct?: number | null;
   resetsAt?: number | string | null;
   locked?: string | boolean | null;
-  scoped?: boolean; // a model-scoped window ("Fable") shows its scope name, never a countdown
+  scoped?: boolean;
+  observedAt?: number | null;
+  ageMs?: number | null;
+  stale?: boolean;
+};
+
+export type BalanceChipSegment = {
+  name: string;
+  text: string;
+  age: string | null;
+  stale: boolean;
 };
 
 // Claude Code's prompt_cache stats as the hub stores them (statusline sidechannel).
@@ -48,6 +58,7 @@ export type BalanceChip = {
   hue: string;    // brand hue — tints the mark
   fg: string;     // monogram text color (fallback rendering only)
   value: string;  // Orca segments: "8% used 4h 32m · 30% used 3d 2h · 37% used Fable"
+  segments?: BalanceChipSegment[];
   barPct: number | null; // micro progress bar fill (used%) — null hides the bar
   tone: ChipTone; // brightness/tint class: ok = full text brightness, warn/fail = status tint
   stale: boolean; // snapshot older than 30 min → dim the chip + "as of" in the tooltip
@@ -111,10 +122,10 @@ export function isExpired(w: { resetsAt?: number | string | null; scoped?: boole
 
 // Reset-time short form, mirrored from lib/balances.mjs fmtReset so chip and CLI agree: under
 // 48h → "5h", beyond → "3d", already past → "soon". Null when the row has no reset.
-function resetShort(t: number | string | null | undefined): string | null {
+function resetShort(t: number | string | null | undefined, now = Date.now()): string | null {
   const ms = epochMs(t);
   if (ms == null) return null;
-  const hrs = (ms - Date.now()) / 3600e3;
+  const hrs = (ms - now) / 3600e3;
   if (hrs < 0) return "soon";
   if (hrs < 48) return `${Math.round(hrs)}h`;
   return `${Math.round(hrs / 24)}d`;
@@ -152,40 +163,67 @@ export function promptCacheLine(pc: PromptCacheStats | null | undefined): string
   return `prompt cache ${Math.round(pc.hitRatio * 100)}% hit (${pc.warm ? "warm" : "cold"}${cause})`;
 }
 
+export function windowAgeMs(w: { observedAt?: number | null; ageMs?: number | null }, now = Date.now()): number | null {
+  if (w.observedAt != null && Number.isFinite(w.observedAt)) return Math.max(0, now - w.observedAt);
+  if (w.ageMs != null && Number.isFinite(w.ageMs)) return Math.max(0, w.ageMs);
+  return null;
+}
+
+export function isWindowStale(w: { observedAt?: number | null; ageMs?: number | null; stale?: boolean }, now = Date.now()): boolean {
+  if (w.observedAt != null && Number.isFinite(w.observedAt)) return Math.max(0, now - w.observedAt) > STALE_DIM_MS;
+  if (w.ageMs != null && Number.isFinite(w.ageMs)) return w.stale === true || Math.max(0, w.ageMs) > STALE_DIM_MS;
+  return w.stale === true;
+}
+
+export function windowAgeLabel(ms: number): string {
+  const clamped = Math.max(0, ms);
+  if (clamped < 60_000) return `${Math.floor(clamped / 1000)}s ago`;
+  return `${agoLabel(clamped)} ago`;
+}
+
 // A windows row reads as Orca's footer does: one segment per window, "N% used <time-left>",
 // and a model-SCOPED window shows its scope's name instead of a countdown ("37% used Fable" —
 // the time matches the weekly anyway). Tone from LOW (remaining < LOW_QUOTA_PCT) or locked.
-type WindowsInfo = { value: string; barPct: number | null; tone: ChipTone; tooltip: string };
+type WindowsInfo = { value: string; segments: BalanceChipSegment[]; barPct: number | null; tone: ChipTone; stale: boolean; tooltip: string };
 function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
   const all = (e.windows ?? []).filter(Boolean);
   // An expired window (reset already past) has rolled over; its old percent says nothing about
   // now, so it drops out of the chip. When every window has expired the chip says so plainly.
   const wins = all.filter(w => !isExpired(w, now));
-  const seg = (w: BalanceWindow) => {
+  const seg = (w: BalanceWindow): BalanceChipSegment | null => {
     if (w.usedPct == null) return null;
     const used = `${Math.round(w.usedPct)}% used`;
-    if (w.scoped || !dictGet(WINDOW_LABEL, w.name)) return `${used} ${w.name}`;
-    const t = untilLong(w.resetsAt, now);
-    return t ? `${used} ${t}` : used;
+    const base = (w.scoped || !dictGet(WINDOW_LABEL, w.name))
+      ? `${used} ${w.name}`
+      : (() => { const t = untilLong(w.resetsAt, now); return t ? `${used} ${t}` : used; })();
+    const ageMs = windowAgeMs(w, now);
+    const age = ageMs != null ? windowAgeLabel(ageMs) : null;
+    const stale = isWindowStale(w, now);
+    return { name: w.name, text: age ? `${base} · ${age}` : base, age, stale };
   };
-  const segs = wins.map(seg).filter((s): s is string => s != null);
-  const value = segs.length ? segs.join(" · ") : all.length && !wins.length ? "no active window" : "?";
+  const segments = wins.map(seg).filter((s): s is BalanceChipSegment => s != null);
+  const value = segments.length ? segments.map(s => s.text).join(" · ") : all.length && !wins.length ? "no active window" : "?";
   // The bar shows the BINDING window: the highest use among the live ones, not whichever came first.
   const binding = bindingWindow(wins);
   const barPct = binding ? Math.round(binding.usedPct ?? 0) : null;
   const locked = wins.some(w => w.locked);
   const low = !locked && wins.some(w => w.usedPct != null && (100 - w.usedPct) < LOW_QUOTA_PCT);
   const tone: ChipTone = locked ? "fail" : low ? "warn" : "ok";
+  const stale = segments.length > 0 && segments.every(s => s.stale);
   const parts = all.map(w => {
     const label = dictGet(WINDOW_LABEL, w.name) ?? `${w.name} window`;
     if (isExpired(w, now)) return `${label}: no active window`;
     const used = w.usedPct != null ? `${Math.round(w.usedPct)}% used` : "usage unknown";
-    const rs = w.resetsAt ? resetShort(w.resetsAt) : null;
+    const rs = w.resetsAt ? resetShort(w.resetsAt, now) : null;
     const rl = rs ? (rs === "soon" ? "resets soon" : `resets in ${rs}`) : "";
+    const ageMs = windowAgeMs(w, now);
+    const al = ageMs != null ? windowAgeLabel(ageMs) : "";
+    const st = isWindowStale(w, now) ? "stale" : "";
+    const meta = [rl, al, st].filter(Boolean).join(", ");
     const lk = w.locked ? " · LOCKED" : "";
-    return `${label} ${used}${rl ? `, ${rl}` : ""}${lk}`;
+    return `${label} ${used}${meta ? `, ${meta}` : ""}${lk}`;
   });
-  return { value, barPct, tone, tooltip: parts.join(" · ") || "windows unknown" };
+  return { value, segments, barPct, tone, stale, tooltip: parts.join(" · ") || "windows unknown" };
 }
 
 /** The window that binds first: highest used percent among windows that report one. */
@@ -235,8 +273,10 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
     ?? { label: name, mono: name.slice(0, 2).toUpperCase(), icon: null, hue: "#8A8A92", fg: "#1a1a1e" };
   const full = name;
   let value = "?";
+  let segments: BalanceChipSegment[] | undefined;
   let barPct: number | null = null;
   let tone: ChipTone = "ok";
+  let windowsStale = false;
   let detail: string;
 
   if (!e.ok) {
@@ -245,10 +285,12 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
   } else if (e.kind === "windows") {
     const w = windowsInfo(e, now);
     value = w.value; barPct = w.barPct; tone = w.tone; detail = w.tooltip;
+    if (w.segments.length) segments = w.segments;
+    windowsStale = w.stale;
     const pcLine = promptCacheLine(e.promptCache);
     if (pcLine) detail += ` · ${pcLine}`;
   } else if (e.kind === "quota") {
-    const rs = resetShort(e.resetTime);
+    const rs = resetShort(e.resetTime, now);
     if (e.remainingPct != null) {
       // The bar and the words agree with the windows rows: USED, counting up (Orca's read).
       const usedPct = Math.max(0, Math.min(100, 100 - Math.round(e.remainingPct)));
@@ -290,10 +332,13 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
   }
 
   const via = e.via ? ` · via ${e.via}` : "";
-  const stale = isStale(snap, now);
-  const staleLine = stale ? ` · as of ${agoLabel(now - snap)} ago` : "";
-  return {
+  const snapStale = isStale(snap, now);
+  const stale = snapStale || windowsStale;
+  const staleLine = snapStale ? ` · as of ${agoLabel(now - snap)} ago` : "";
+  const chip: BalanceChip = {
     key: e.provider, label: brand.label, mono: brand.mono, icon: brand.icon, hue: brand.hue, fg: brand.fg,
     value, barPct, tone, stale, tooltip: `${full} · ${detail}${via}${staleLine}`,
   };
+  if (segments) chip.segments = segments;
+  return chip;
 }

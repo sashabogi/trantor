@@ -30,8 +30,12 @@ const post = (p, b) => fetch(BASE + p, { method: "POST", headers: { "content-typ
 try {
 
   // A normal balances snapshot first — the sidechannel must PATCH it, not clobber it.
+  const oldObservedAt = Date.now() - 45 * 60_000;
   await post("/balances", { ts: Date.now(), by: "t", balances: [
-    { provider: "claude", label: "Claude", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 40, resetsAt: 1 }, { name: "Fable", usedPct: 57, resetsAt: 2 }] },
+    { provider: "claude", label: "Claude", kind: "windows", ok: true, windows: [
+      { name: "5h", usedPct: 40, resetsAt: 1, observedAt: oldObservedAt },
+      { name: "Fable", usedPct: 57, resetsAt: 2, scoped: true, observedAt: oldObservedAt },
+    ] },
     { provider: "codex", label: "Codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 7 }] },
   ] });
 
@@ -40,8 +44,12 @@ try {
   ok("a live post is accepted", r.status === 200, String(r.status));
   let bal = (await (await fetch(BASE + "/balances")).json());
   const claude = (bal.balances?.entries || bal.entries || []).find(e => e.provider === "claude");
-  ok("the 5h window is PATCHED live (40 → 45)", claude?.windows?.find(w => w.name === "5h")?.usedPct === 45, JSON.stringify(claude?.windows));
-  ok("a window the post lacked survives untouched (Fable keeps 57)", claude?.windows?.find(w => w.name === "Fable")?.usedPct === 57);
+  const fiveHour = claude?.windows?.find(w => w.name === "5h");
+  const fable = claude?.windows?.find(w => w.name === "Fable");
+  ok("the 5h window is PATCHED live (40 → 45)", fiveHour?.usedPct === 45, JSON.stringify(claude?.windows));
+  ok("a patched window refreshes its observedAt and clears stale", fiveHour?.observedAt > oldObservedAt && fiveHour?.stale === false, JSON.stringify(fiveHour));
+  ok("a window the post lacked survives untouched (Fable keeps 57)", fable?.usedPct === 57);
+  ok("an unpatched cached Fable keeps its original observedAt and stale flag", fable?.observedAt === oldObservedAt && fable?.stale === true && fable?.ageMs >= 45 * 60_000, JSON.stringify(fable));
   ok("the entry is stamped live (liveTs + source)", claude?.liveTs > 0 && claude?.liveSource === "statusline");
   const codex = (bal.balances?.entries || bal.entries || []).find(e => e.provider === "codex");
   ok("other providers are untouched", codex?.windows?.[0]?.usedPct === 7);

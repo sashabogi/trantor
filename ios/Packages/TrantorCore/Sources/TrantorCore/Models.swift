@@ -270,14 +270,25 @@ public struct BalanceWindow: Codable, Equatable, Sendable, Hashable {
     public var usedPct: Double?
     /// Unix milliseconds; nil when the provider reports no reset.
     public var resetsAt: Double?
-    public init(name: String = "", usedPct: Double? = nil, resetsAt: Double? = nil) {
+    /// When this window's reading was observed, in Unix milliseconds; nil when unknown.
+    public var observedAt: Double?
+    /// How old this window's reading was when the hub answered, in milliseconds; nil when unknown.
+    public var ageMs: Double?
+    /// True when this window's reading is older than the hub's staleness window.
+    public var stale: Bool
+    public init(name: String = "", usedPct: Double? = nil, resetsAt: Double? = nil,
+                observedAt: Double? = nil, ageMs: Double? = nil, stale: Bool = false) {
         self.name = name; self.usedPct = usedPct; self.resetsAt = resetsAt
+        self.observedAt = observedAt; self.ageMs = ageMs; self.stale = stale
     }
-    enum CodingKeys: String, CodingKey { case name, usedPct, resetsAt }
+    enum CodingKeys: String, CodingKey { case name, usedPct, resetsAt, observedAt, ageMs, stale }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = c.lenientString(.name); usedPct = c.lenient(Double.self, .usedPct)
         resetsAt = c.lenient(Double.self, .resetsAt)
+        observedAt = c.lenient(Double.self, .observedAt)
+        ageMs = c.lenient(Double.self, .ageMs)
+        stale = c.lenientBool(.stale)
     }
 }
 

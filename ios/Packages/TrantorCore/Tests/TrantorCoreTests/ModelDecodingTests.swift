@@ -137,18 +137,27 @@ final class ModelDecodingTests: XCTestCase {
     }
 
     func testBalanceResetAndWindowsAreOptional() throws {
-        let json = #"{"entries":[{"provider":"glm","kind":"quota","plan":"coding pro","ok":true,"remainingPct":0,"resetTime":1800000000000},{"provider":"claude","kind":"windows","ok":true,"windows":[{"name":"5h","usedPct":62,"resetsAt":1800000360000},{"name":"weekly","usedPct":40,"resetsAt":"2027-01-15T00:00:00Z"},{"name":"broken"}]},{"provider":"kimi","ok":true,"remaining":41.2,"resetTime":"tomorrow"}]}"#
+        let json = #"{"entries":[{"provider":"glm","kind":"quota","plan":"coding pro","ok":true,"remainingPct":0,"resetTime":1800000000000},{"provider":"claude","kind":"windows","ok":true,"windows":[{"name":"5h","usedPct":62,"resetsAt":1800000360000,"observedAt":1799999820000,"ageMs":180000,"stale":false},{"name":"weekly","usedPct":40,"resetsAt":"2027-01-15T00:00:00Z"},{"name":"Fable","usedPct":40,"resetsAt":1800000360000,"observedAt":1799997300000,"ageMs":2700000,"stale":true},{"name":"broken"}]},{"provider":"kimi","ok":true,"remaining":41.2,"resetTime":"tomorrow"}]}"#
         let entries = try JSONDecoder().decode(BalancesResponse.self, from: Data(json.utf8)).entries
         XCTAssertEqual(entries[0].resetTime, 1_800_000_000_000)
         XCTAssertTrue(entries[0].windows.isEmpty)
         XCTAssertNil(entries[1].resetTime)
-        XCTAssertEqual(entries[1].windows.map(\.name), ["5h", "weekly", "broken"])
+        XCTAssertEqual(entries[1].windows.map(\.name), ["5h", "weekly", "Fable", "broken"])
         XCTAssertEqual(entries[1].windows[0].usedPct, 62)
         XCTAssertEqual(entries[1].windows[0].resetsAt, 1_800_000_360_000)
+        XCTAssertEqual(entries[1].windows[0].observedAt, 1_799_999_820_000)
+        XCTAssertEqual(entries[1].windows[0].ageMs, 180_000)
+        XCTAssertFalse(entries[1].windows[0].stale)
         XCTAssertNil(entries[1].windows[1].resetsAt, "A reset sent as text is not guessed at")
-        XCTAssertNil(entries[1].windows[2].usedPct)
+        XCTAssertNil(entries[1].windows[1].observedAt)
+        XCTAssertNil(entries[1].windows[1].ageMs)
+        XCTAssertFalse(entries[1].windows[1].stale)
+        XCTAssertEqual(entries[1].windows[2].observedAt, 1_799_997_300_000)
+        XCTAssertEqual(entries[1].windows[2].ageMs, 2_700_000)
+        XCTAssertTrue(entries[1].windows[2].stale)
+        XCTAssertNil(entries[1].windows[3].usedPct)
         XCTAssertNil(entries[2].resetTime)
         let again = try JSONDecoder().decode(BalanceEntry.self, from: JSONEncoder().encode(entries[1]))
-        XCTAssertEqual(again, entries[1], "The cache keeps windows and resets")
+        XCTAssertEqual(again, entries[1], "The cache keeps windows, resets and per-window age")
     }
 }

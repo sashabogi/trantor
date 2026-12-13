@@ -1,4 +1,5 @@
 import { keyUsageSnapshot } from "../key-usage.mjs";
+import { refreshUsageWindowAges } from "../../lib/balances.mjs";
 import { checkoutKey, collisionIdentity, levelFor } from "../../lib/overseer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: These checks preserve the established request and provider-response compatibility boundary during a route-only extraction. */
 import { readFileSync } from "node:fs";
@@ -432,12 +433,18 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // Same-value posts inside 30s are dropped (the statusline ticks ~3x/sec while streaming).
       const sig = JSON.stringify([wins, pc]);
       if (wins.length && e._liveSig === sig && now() - (e.liveTs || 0) < 30_000) return json(res, 200, { ok: true, deduped: true });
+      const observedAt = now();
       for (const snap of patchSnaps) {
         const t = claudeEntry(snap);
-        for (const w of wins) { const cur = (t.windows ||= []).find(x => x.name === w.name); if (cur) Object.assign(cur, w); else t.windows.push({ ...w }); }
+        for (const w of wins) {
+          const patched = { ...w, observedAt, ageMs: 0, stale: false };
+          const cur = (t.windows ||= []).find(x => x.name === w.name);
+          if (cur) Object.assign(cur, patched);
+          else t.windows.push(patched);
+        }
         // Only live windows stamp liveTs: a cache-only post must not make the OAuth poller skip Claude.
-        if (wins.length) { t.ok = true; t.liveTs = now(); t._liveSig = sig; t.liveSource = "statusline"; }
-        if (pc) t.promptCache = { ...pc, ts: now() };
+        if (wins.length) { t.ok = true; t.liveTs = observedAt; t._liveSig = sig; t.liveSource = "statusline"; }
+        if (pc) t.promptCache = { ...pc, ts: observedAt };
       }
       markDirty();
       return json(res, 200, { ok: true, windows: wins.length });
@@ -464,11 +471,13 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       // missing quota declaration must not hide those machine-login rows from the bottom bar. A
       // prepaid entry that ERRORED but is a subscription per profile is really one (401 expected).
       const isSub = (t) => !!t && t !== "api";   // capped-sub / high-sub → a subscription (nothing to refill)
+      const nowMs = now();
       const entries = (snap?.entries || []).filter(e => detectedCli.has(e.provider) || profByCanon[canonP(e.provider)]).map(e => {
         const pv = profByCanon[canonP(e.provider)];
         if (!e.ok && isSub(pv?.tier)) return { provider: e.provider, label: e.label, kind: "subscription", plan: pv.plan, ok: true, remaining: null, low: false };
         const { subject: _subject, billingSubject: _billingSubject, ...entry } = e;
-        return { ...entry, low: lowOf(e) };
+        const aged = Array.isArray(entry.windows) ? refreshUsageWindowAges(entry, nowMs) : entry;
+        return { ...aged, low: lowOf(e) };
       });
       // List configured non-CLI subscriptions not already fetched. Claude/Codex may only come from
       // live registry detection above; a stale profile declaration cannot manufacture either row.
