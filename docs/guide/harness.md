@@ -36,7 +36,7 @@ Each seat works in a linked git worktree at `~/.agent-bus/worktrees/<project>/<s
 ```
 
   `link` symlinks sibling paths beside the worktree; `provision` links or stubs declared files (real credentials are never copied, and `operator` entries are printed for you); `preflight` runs once in the first fresh worktree (5-minute cap) and posts the outcome to the bus before contracts go out. On remote machines, missing JS dependencies in a worktree are installed in the background at startup.
-- **Cleanup and landing** — stopping a clean seat with `trantor down` removes its worktree while keeping its `seat/<seat>` branch. Uncommitted work in a seat worktree is saved as a WIP commit on `seat/<seat>` if a turn is cut or the seat parks. `trantor integrate`, `trantor harvest`, and `trantor sync` reconcile landed commits and realign seat branches.
+- **Cleanup and landing** — stopping a seat with `trantor down` keeps its worktree, its `seat/<seat>` branch, and all local files, including untracked and ignored outputs. Uncommitted work in a seat worktree is saved as a WIP commit on `seat/<seat>` if a turn is cut or the seat parks. `trantor integrate`, `trantor harvest`, and `trantor sync` reconcile landed commits and realign seat branches.
 
 ## Turns, sessions, and checklists
 

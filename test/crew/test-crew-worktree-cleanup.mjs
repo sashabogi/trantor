@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // #12269 seat cleanup drill — throwaway repos under a temp dir only: worktree removal at
-// down (branch and commits kept, dirty trees kept and named), and a re-upped seat name
+// explicit cleanup (branch and commits kept), preservation on down, and a re-upped seat name
 // reusing the freed worktree identity without losing unintegrated commits.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alignSeatWorktree, ensureSeatWorktree, removeSeatWorktree } from "../../lib/seat-worktree.mjs";
@@ -172,67 +172,52 @@ try {
     }
   }
 
-  // ---- down() removes worktrees via the seam ----
-  console.log("\ndown() removes each stopped seat's worktree and names kept ones:");
-  {
-    const home = join(root, "home-down");
-    const statePath = join(root, "crew-windows-down.txt");
-    const ctx = { project: "fixture", statePath, env: { CREW_NO_PROC_KILL: "1" }, dry: false, home };
-    const adapters = { herdr: { closePane: () => {}, closeWorkspace: () => {} } };
-    const unregister = async (_ctx, project, persona) => ({ removed: true });
-    writeFileSync(statePath, "fixture\therdr\tglm\tp1\nfixture\therdr\tcodex\tp2\n");
-
-    const seen = [];
-    const lines = [];
-    const realLog = console.log;
-    console.log = (l) => lines.push(l);
-    try {
-      await down(ctx, ["glm"], adapters, {
-        unregister,
-        removeWorktree: ({ project, agent }) => { seen.push(`${agent}:${project}`); return { status: "removed", path: `/wt/${project}/${agent}` }; },
-      });
-      ok("down removes the named seat's worktree", seen.join(",") === "glm:fixture", JSON.stringify(seen));
-      ok("the removal is named in the output", lines.some((l) => l.includes("worktree removed") && l.includes("seat/glm kept")), lines.join(" | "));
-
-      seen.length = 0; lines.length = 0;
-      await down(ctx, [], adapters, {
-        unregister,
-        removeWorktree: ({ project, agent }) => {
-          seen.push(`${agent}:${project}`);
-          return agent === "codex"
-            ? { status: "kept", path: `/wt/${project}/${agent}`, reason: "uncommitted changes" }
-            : { status: "removed", path: `/wt/${project}/${agent}` };
-        },
-      });
-      ok("whole-crew down removes the remaining seat's worktree", seen.join(",") === "codex:fixture", JSON.stringify(seen));
-      ok("a kept worktree is named with its reason", lines.some((l) => l.includes("worktree kept (uncommitted changes)") && l.includes("/wt/fixture/codex")), lines.join(" | "));
-
-      seen.length = 0; lines.length = 0;
-      await down({ ...ctx, dry: true }, ["glm"], adapters, {
-        unregister,
-        removeWorktree: ({ project, agent, dry }) => { seen.push(`${agent}:${project}:dry=${dry}`); return { status: "would-remove", path: `/wt/${project}/${agent}` }; },
-      });
-      ok("dry down passes dry through the seam", seen.join(",") === "glm:fixture:dry=true", JSON.stringify(seen));
-      ok("dry prints the would-remove line", lines.some((l) => l.includes("[dry] would remove worktree")), lines.join(" | "));
-
-      seen.length = 0; lines.length = 0;
-      await down(ctx, ["glm"], adapters, {
-        unregister, processes: () => [123],
-        removeWorktree: () => { seen.push("removed"); },
-      });
-      ok("a surviving process prevents removal after Stop", seen.length === 0
-        && lines.some(line => line.includes("crew row or process remains")));
-
-      seen.length = 0; lines.length = 0;
-      await down(ctx, ["glm"], adapters, {
-        unregister: async () => { writeFileSync(statePath, "fixture\therdr\tglm\tnew-pane\n"); return { removed: true }; },
-        // #14843: no crew row here, so the stop first asks whether the seat runs elsewhere; it does not.
-        processes: () => [], elsewhere: async () => null, removeWorktree: () => { seen.push("removed"); },
-      });
-      ok("a seat re-registered during Stop keeps its worktree", seen.length === 0
-        && lines.some(line => line.includes("crew row or process remains")));
-    } finally {
-      console.log = realLog;
+  // ---- down() preserves actual worktrees and local research outputs ----
+  console.log("\ndown() keeps clean, untracked, and ignored worktrees:");
+  for (const mode of ["clean", "untracked", "ignored"]) {
+    for (const scope of ["seat", "crew", "all", "stale", "dry"]) {
+      const home = join(root, `home-down-${mode}-${scope}`);
+      const repo = makeRepo(root, `repo-down-${mode}-${scope}`);
+      const wt = ensureSeatWorktree({ sourceDir: repo, project: "fixture", agent: "codex", home, log: silent });
+      const output = join(wt.dir, ".agent-bus-out", "research", "shard.txt");
+      if (mode === "ignored") {
+        writeFileSync(join(wt.dir, ".gitignore"), ".agent-bus-out/\n");
+        git(["add", ".gitignore"], wt.dir);
+        git(["commit", "-q", "-m", "ignore research output"], wt.dir);
+      }
+      if (mode !== "clean") {
+        mkdirSync(join(wt.dir, ".agent-bus-out", "research"), { recursive: true });
+        writeFileSync(output, "irreplaceable research\n");
+      }
+      const sha = git(["rev-parse", "HEAD"], wt.dir);
+      if (mode === "ignored") ok(`${scope}: ignored output is invisible to git status`, git(["status", "--porcelain"], wt.dir) === "");
+      const statePath = join(home, "crew-windows.txt");
+      if (scope !== "stale") writeFileSync(statePath, "fixture\therdr\tcodex\tp1\n");
+      const ctx = { project: "fixture", statePath, env: { CREW_NO_PROC_KILL: "1" }, dry: scope === "dry", home };
+      const lines = [];
+      const realLog = console.log;
+      let unregistered = 0;
+      let closed = 0;
+      let code;
+      console.log = line => lines.push(line);
+      try {
+        code = await down(ctx, scope === "crew" ? [] : scope === "all" ? ["--all", "--yes"] : ["codex"], {
+          herdr: { closePane: () => { closed++; }, closeWorkspace: () => {} },
+        }, {
+          unregister: async () => { unregistered++; return { removed: true }; },
+          processes: () => [], elsewhere: async () => null,
+          // Exercise the original destructive helper without the process-kill test guard.
+          removeWorktree: args => removeSeatWorktree({ ...args, env: {} }),
+        });
+      } finally { console.log = realLog; }
+      ok(`${mode}/${scope}: stop succeeds and unregisters unless dry`, code === 0 && unregistered === (scope === "dry" ? 0 : 1));
+      ok(`${mode}/${scope}: seat pane closes when selected`, closed === (scope === "seat" || scope === "dry" ? 1 : 0));
+      ok(`${mode}/${scope}: worktree and branch remain at the same commit`,
+        existsSync(wt.dir) && git(["rev-parse", "HEAD"], wt.dir) === sha
+        && git(["rev-parse", "seat/codex"], repo) === sha);
+      if (mode !== "clean") ok(`${mode}/${scope}: output contents survive`,
+        existsSync(output) && readFileSync(output, "utf8") === "irreplaceable research\n");
+      ok(`${mode}/${scope}: preservation is reported`, lines.some(line => line.includes("worktree kept") && line.includes(wt.dir)), lines.join(" | "));
     }
   }
 } finally {

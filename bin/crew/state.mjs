@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { seatProcesses, signalProcesses } from "./processes.mjs";
 import { call, listPids, run } from "./core.mjs";
 import { hostId } from "../../lib/project.mjs";
-import { removeSeatWorktree } from "../../lib/seat-worktree.mjs";
+import { seatWorktreeDir } from "../../lib/seat-worktree.mjs";
 import { DOWN_HERE_ENV, notRunningHere, stopElsewhere } from "./remote-down.mjs";
 import { signedPost } from "../../hooks/lib/api.mjs";
 import { statePathFor as dockerStatePathFor, sweep as dockerSweep } from "../../lib/docker-janitor.mjs";
@@ -85,7 +85,7 @@ function killTerminal(ctx, handle) {
 }
 
 function usage(project) {
-  console.log(`usage: trantor down [<agent>...] [--all] [--yes]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down EVERY project's crew on this machine (--yes required)`);
+  console.log(`usage: trantor down [<agent>...] [--all] [--yes]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down EVERY project's crew on this machine (--yes required)\n  Worktrees and all local files are kept when seats stop.`);
 }
 
 function parseDownArgs(ctx, args) {
@@ -152,7 +152,7 @@ function localProcess(ctx, processes, persona) {
   catch { return false; }
 }
 
-export async function down(ctx, args, adapters, { unregister = unregisterSeat, removeWorktree = removeSeatWorktree, processes = seatProcesses, elsewhere = stopElsewhere } = {}) {
+export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere } = {}) {
   const options = parseDownArgs(ctx, args);
   if (options.help) return 0;
   if (options.error) return 1;
@@ -208,26 +208,12 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, r
         `${JSON.stringify({ ts: Date.now(), agent: row.persona, project: row.project, stopped: true })}\n`);
     }
   }
-  // #12269: a stopped seat's worktree goes with it — `git worktree remove`, branch kept; a tree
-  // with uncommitted changes stays on disk and is named here so the operator can recover it.
+  // #16069: stopping a seat must preserve its local outputs, including ignored files
+  // that Git considers disposable when removing an otherwise clean worktree.
   for (const row of seats.values()) {
     if (!row.project) continue;
-    if (!ctx.dry) {
-      try {
-        const tracked = readRows(ctx).some(current => current.project === row.project && current.persona === row.persona);
-        if (tracked || processes(ctx, row.project, row.persona).length) {
-          console.log(`  worktree kept (crew row or process remains): ${row.persona}:${row.project}`);
-          continue;
-        }
-      } catch (error) {
-        console.log(`  worktree kept (crew liveness unknown: ${error.message}): ${row.persona}:${row.project}`);
-        continue;
-      }
-    }
-    const r = await removeWorktree({ project: row.project, agent: row.persona, home: ctx.home || undefined, env: ctx.env, dry: ctx.dry });
-    if (r.status === "removed") console.log(`  worktree removed: ${r.path} (branch seat/${row.persona} kept)`);
-    else if (r.status === "kept") console.log(`  worktree kept (${r.reason}): ${r.path}`);
-    else if (r.status === "would-remove") console.log(`  [dry] would remove worktree: ${r.path}`);
+    const path = seatWorktreeDir(row.project, row.persona, ctx.home || homedir());
+    if (existsSync(path)) console.log(`  ${ctx.dry ? "[dry] " : ""}worktree kept (stop preserves local files): ${path}`);
   }
   if (failures.length) {
     console.log(`— stop incomplete: ${failures.join("; ")}`);
