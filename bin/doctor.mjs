@@ -20,7 +20,7 @@ import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER, probeHerdrSigning } from "../
 import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
 import { plistPinnedPaths, scriptPinnedPaths, launcherPathFindings } from "../lib/launch-node.mjs";
-import { canaryDoctorRows, readLastRun, CANARY_LABEL } from "../lib/canary/canary.mjs";
+import { canaryDoctorRows, readLastRun, readEpisodes, readRecovered, CANARY_LABEL } from "../lib/canary/canary.mjs";
 import { diskTimerStatus } from "../lib/disk-schedule.mjs";
 import { slotCount } from "../lib/heavy-gate.mjs";
 import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
@@ -323,8 +323,11 @@ section("launch agents (com.trantor.*)");
 
 // #14655: the feature canary's last run, so a feature that went dark shows up here too.
 section("feature canary");
-for (const row of canaryDoctorRows({ lastRun: readLastRun(resolveBusDir()), installed: existsSync(join(H, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)) })) {
-  row.level === "ok" ? ok(row.message) : row.level === "note" ? note(row.message) : warn(row.message, row.fix);
+{
+  const canaryBus = resolveBusDir();
+  for (const row of canaryDoctorRows({ lastRun: readLastRun(canaryBus), episodes: readEpisodes(canaryBus), recovered: readRecovered(canaryBus), installed: existsSync(join(H, "Library", "LaunchAgents", `${CANARY_LABEL}.plist`)) })) {
+    row.level === "ok" ? ok(row.message) : row.level === "note" ? note(row.message) : warn(row.message, row.fix);
+  }
 }
 
 // One line per installed binary, including provider seats sharing opencode.

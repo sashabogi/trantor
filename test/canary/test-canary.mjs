@@ -9,7 +9,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadRegistry, parseRegistry, validateRegistry, registryHash, attachProbes, acceptanceGate } from "../../lib/canary/registry.mjs";
 import { PROBES, runbookReferences } from "../../lib/canary/probes.mjs";
-import { runCanary, advanceEpisodes, markDelivered, episodeMessage, canaryPlist, canaryDoctorRows, tally, CANARY_LABEL, probeReport, validateProbeReport, openRegressions, regressionBrief } from "../../lib/canary/canary.mjs";
+import { runCanary, advanceEpisodes, markDelivered, episodeMessage, canaryPlist, canaryDoctorRows, tally, CANARY_LABEL, probeReport, validateProbeReport, openRegressions, regressionBrief, mergeRecoveries, RECOVERED_WINDOW_MS } from "../../lib/canary/canary.mjs";
 import { plistPinnedPaths, launcherPathFindings } from "../../lib/launch-node.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -258,6 +258,24 @@ console.log("\n# doctor rows");
   ok("a failing feature is a warn row naming it", red.length === 1 && red[0].level === "warn" && /DUTY-TURNS \[duty-turns\] failed 1h ago/.test(red[0].message));
   ok("a stale run warns that the job stopped", canaryDoctorRows({ lastRun: { ts: NOW - 48 * H, results: [res("pass")] }, installed: true, now: NOW }).some((r) => r.level === "warn" && /stopped/.test(r.message)));
   ok("a run that could not post warns", canaryDoctorRows({ lastRun: { ts: NOW, results: [res("fail")], postError: "403" }, installed: true, now: NOW }).some((r) => /could not post its failures: 403/.test(r.message)));
+
+  // #15981: a failure is red only while it is still failing. A later run that passed closes the
+  // episode, so the probe drops out of red and shows one quiet recovery line; the line itself
+  // expires after a day.
+  const recovered = canaryDoctorRows({ lastRun: { ts: NOW - 20 * H, results: [res("fail", "duty-turns")] }, episodes: {}, recovered: [{ id: "duty-turns", feature: "DUTY-TURNS", recoveredAt: NOW - H }], installed: true, now: NOW });
+  ok("a failure closed by a later run is not red, it is one quiet recovered line",
+    recovered.length === 1 && recovered[0].level === "note" && /DUTY-TURNS \[duty-turns\] recovered 1h ago/.test(recovered[0].message), JSON.stringify(recovered));
+  const stillRed = canaryDoctorRows({ lastRun: { ts: NOW - H, results: [res("fail", "duty-turns")] }, episodes: { "duty-turns": { feature: "DUTY-TURNS", since: NOW - 2 * H } }, recovered: [], installed: true, now: NOW });
+  ok("a failure whose episode is still open stays red", stillRed.some((r) => r.level === "warn" && /DUTY-TURNS \[duty-turns\] failed 1h ago/.test(r.message)), JSON.stringify(stillRed));
+  const expired = canaryDoctorRows({ lastRun: { ts: NOW - H, results: [res("pass")] }, episodes: {}, recovered: [{ id: "duty-turns", feature: "DUTY-TURNS", recoveredAt: NOW - RECOVERED_WINDOW_MS - H }], installed: true, now: NOW });
+  ok("a recovery older than a day is no longer shown", expired.every((r) => r.level !== "note") && expired.some((r) => r.level === "ok"), JSON.stringify(expired));
+
+  const merged = mergeRecoveries(
+    [{ id: "a", feature: "A", recoveredAt: NOW - 2 * H }, { id: "stale", feature: "S", recoveredAt: NOW - RECOVERED_WINDOW_MS - H }],
+    [{ id: "b", feature: "B", recoveredAt: NOW - H }, { id: "a", feature: "A", recoveredAt: NOW }],
+    NOW);
+  ok("recoveries merge by id, oldest first, and the expired one is dropped",
+    merged.map((m) => m.id).join() === "b,a" && merged.find((m) => m.id === "a").recoveredAt === NOW, JSON.stringify(merged));
 }
 
 console.log("\n# bin/canary.mjs end to end (fake hub, temp bus)");
