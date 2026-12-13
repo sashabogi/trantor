@@ -162,7 +162,7 @@ test('a machine with PostgreSQL binaries that fails to start the cluster fails l
       await postgresConnection();
     });
   `;
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  const run = spawnSync(process.execPath, ['--test-reporter=tap', '--input-type=module', '-e', script], {
     env: childEnv,
     encoding: 'utf8',
   });
@@ -199,7 +199,7 @@ pgTest('fixture ignores ambient database URLs and cleans up cluster and socket d
       console.log('PG_FIXTURE_PATHS=' + JSON.stringify({ dataDir, socketDir }));
     });
   `;
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  const run = spawnSync(process.execPath, ['--test-reporter=tap', '--input-type=module', '-e', script], {
     env: childEnv,
     encoding: 'utf8',
   });
