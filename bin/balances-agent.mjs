@@ -6,7 +6,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stableNodeExec } from "../lib/launch-node.mjs";
 import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
-import { busDir, hostId, knownProjects, localProjectNames, readConfig, resolveProjectInfo } from "../lib/project.mjs";
+import { busDir, hostId, knownProjects, localProjectNames, readConfig, resolveHub, resolveProjectInfo } from "../lib/project.mjs";
+import { load } from "../lib/identity.mjs";
+import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { clearCollectorFailed, COLLECTOR_MARKER, markCollectorFailed } from "../lib/collector-health.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { sessionContext, signedGet } from "../hooks/lib/api.mjs";
@@ -143,6 +145,50 @@ export function installContext(argv = [], context = sessionContext(), env = proc
   return result;
 }
 
+async function probeEnrolled(hub, identity, { request = sfetchJson, timeoutMs = 3000 } = {}) {
+  if (!hub || !identity?.pubkey) return "missing";
+  try {
+    const response = await request(`${hub.replace(/\/+$/, "")}/peer?session=${encodeURIComponent(identity.name)}`, {
+      method: "GET",
+      identity,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response) return "unreachable";
+    return response.status === 401 || response.status === 403 ? "unenrolled" : "enrolled";
+  } catch {
+    return "unreachable";
+  }
+}
+
+export async function resolveCollectorSession({
+  session,
+  project,
+  hub = "",
+  config = readConfig(),
+  env = process.env,
+  loadKey = load,
+  probe = probeEnrolled,
+} = {}) {
+  const owner = String(env.RELAY_OWNER_IDENTITY || config?.ownerIdentity || "").trim();
+  if (!owner || owner === session) return session;
+  const ownerKey = loadKey(owner);
+  if (!ownerKey) return session;
+  const defaultKey = loadKey(session);
+  if (!defaultKey) return owner;
+  const targetHub = hub || resolveHub(project);
+  const defaultState = await probe(targetHub, defaultKey);
+  if (defaultState === "enrolled") return session;
+  if (defaultState === "unenrolled") {
+    const ownerState = await probe(targetHub, ownerKey);
+    if (ownerState === "enrolled") return owner;
+  }
+  return session;
+}
+
+function hasExplicitSession(argv = [], env = process.env) {
+  return flag(argv, "--duty") !== null || flag(argv, "--session") !== null || Boolean(String(env.RELAY_SESSION || "").trim());
+}
+
 function errorDetail(result) {
   const detail = String(result.error?.message || result.stderr || result.stdout || `balances exited with status ${result.status ?? "unknown"}`).trim();
   return detail.slice(0, 1000);
@@ -192,7 +238,13 @@ export function scheduledBudgetPublisher({
     now,
     log,
     hasWorkingSeat: async () => {
-      const response = await get("/peers", { timeoutMs: 2500 });
+      let response = await get("/peers", { timeoutMs: 2500 });
+      if (!response.ok && (response.status === 401 || response.status === 403)) {
+        const owner = String(process.env.RELAY_OWNER_IDENTITY || readConfig()?.ownerIdentity || "").trim();
+        if (owner && owner !== String(process.env.RELAY_SESSION || "").trim() && load(owner)) {
+          response = await get("/peers", { timeoutMs: 2500, session: owner });
+        }
+      }
       return response.ok && machineHasWorkingSeat({ peers: response.json?.peers, machine, now: now() });
     },
     probe: async () => {
@@ -327,7 +379,11 @@ async function main() {
   } else if (cmd === "once") {
     process.exitCode = runBalancesOnce({ bus });
   } else if (cmd === "up") {
-    const context = installContext(process.argv.slice(3));
+    const argv = process.argv.slice(3);
+    const context = installContext(argv);
+    if (!hasExplicitSession(argv)) {
+      context.session = await resolveCollectorSession({ session: context.session, project: context.project, hub: context.hub });
+    }
     const installed = installBalancesService({ context, bus });
     if (installed.platform === "darwin") {
       console.log(`${BALANCES_LABEL} installed${installed.pid ? ` (pid ${installed.pid})` : ""}; collecting every 10 minutes while seats work, 30 minutes when idle`);

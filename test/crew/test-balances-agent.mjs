@@ -12,6 +12,7 @@ import {
   balancesSystemdUnit,
   installBalancesService,
   installContext,
+  resolveCollectorSession,
   runBalancesOnce,
   scheduledBudgetPublisher,
   uninstallBalancesService,
@@ -19,7 +20,9 @@ import {
 import { collectorDoctorRow, COLLECTOR_MARKER } from "../../lib/collector-health.mjs";
 import { kimiMachinesFromCapacity } from "../../lib/kimi-auth.mjs";
 import { plistProgramArguments } from "../../lib/launch-node.mjs";
-import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
+import { publishBalanceSnapshot, publishTargets } from "../../lib/balance-publish.mjs";
+import { generate } from "../../lib/identity.mjs";
+import { sfetchJson } from "../../lib/signed-fetch.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -45,37 +48,82 @@ test("balances plist keeps the scheduled collector alive through the stable node
   assert.doesNotMatch(plist, /\/bin\/bash/);
 });
 
-test("required publishing needs the project hub even when the local hub accepts", async () => {
+test("required publishing needs the project hub and uses config.url instead of hardcoded loopback", async () => {
+  assert.deepEqual(
+    publishTargets({ projectHub: "http://100.64.0.1:4477", config: { url: "http://100.64.0.1:4477" } }),
+    ["/balances"],
+  );
+  assert.deepEqual(
+    publishTargets({ projectHub: "http://100.64.0.1:4477", config: {} }),
+    ["/balances"],
+  );
+  assert.deepEqual(
+    publishTargets({ projectHub: "http://hub-a.test:4477", config: { url: "http://hub-b.test:4477/" } }),
+    ["/balances", "http://hub-b.test:4477/balances"],
+  );
   const snapshot = { machine: "mac", balances: [] };
+  const bothTargets = publishTargets({ projectHub: "http://hub-a.test:4477", config: { url: "http://hub-b.test:4477" } });
   const targets = [];
   const accepted = await publishBalanceSnapshot(snapshot, {
     required: true,
+    targets: bothTargets,
+    fallbackSession: "",
     post: async target => { targets.push(target); return { ok: target === "/balances", status: target === "/balances" ? 200 : 503 }; },
   });
   assert.equal(accepted, true);
-  assert.deepEqual(targets, ["/balances", "http://127.0.0.1:4477/balances"]);
+  assert.deepEqual(targets, ["/balances", "http://hub-b.test:4477/balances"]);
   await assert.rejects(publishBalanceSnapshot(snapshot, {
     required: true,
+    targets: bothTargets,
+    fallbackSession: "",
     post: async target => ({ ok: target !== "/balances", status: target === "/balances" ? 401 : 200 }),
   }), /not accepted by the project hub.*401/);
   targets.length = 0;
-  await publishBalanceSnapshot(snapshot, { post: async target => { targets.push(target); return { ok: true, status: 200 }; } });
-  assert.equal(targets.length, 2, "manual publishing still updates project and local hubs");
+  await publishBalanceSnapshot(snapshot, {
+    targets: bothTargets,
+    fallbackSession: "",
+    post: async target => { targets.push(target); return { ok: true, status: 200 }; },
+  });
+  assert.equal(targets.length, 2, "manual publishing updates project hub and distinct config.url");
   await assert.rejects(publishBalanceSnapshot(snapshot, {
     required: true,
+    targets: ["/balances"],
+    fallbackSession: "",
     post: async () => ({ ok: false, status: 503 }),
   }), /not accepted by the project hub/);
-  const manual = await publishBalanceSnapshot(snapshot, { post: async () => { throw new Error("offline"); } });
+  const manual = await publishBalanceSnapshot(snapshot, {
+    targets: ["/balances"],
+    fallbackSession: "",
+    post: async () => { throw new Error("offline"); },
+  });
   assert.equal(manual, false);
+
+  const sessions = [];
+  const retried = await publishBalanceSnapshot(snapshot, {
+    required: true,
+    targets: ["/balances"],
+    fallbackSession: "netcup-crew",
+    post: async (_target, _body, opts) => {
+      sessions.push(opts.session || "default");
+      return opts.session === "netcup-crew" ? { ok: true, status: 200 } : { ok: false, status: 401 };
+    },
+  });
+  assert.equal(retried, true);
+  assert.deepEqual(sessions, ["default", "netcup-crew"]);
 });
 
-test("shared 401 and local 200 exits non-zero and logs one episode", () => {
+test("shared 401 and secondary 200 exits non-zero and logs one episode", () => {
   const bus = join(dir, "required-project-hub");
   const script = join(dir, "required-project-hub.mjs");
   const publisher = pathToFileURL(join(root, "lib", "balance-publish.mjs")).href;
   writeFileSync(script, `import { publishBalanceSnapshot } from ${JSON.stringify(publisher)};
 try {
-  await publishBalanceSnapshot({}, { required: true, post: async target => ({ ok: target !== "/balances", status: target === "/balances" ? 401 : 200 }) });
+  await publishBalanceSnapshot({}, {
+    required: true,
+    targets: ["/balances", "http://fallback.test:4477/balances"],
+    fallbackSession: "",
+    post: async target => ({ ok: target !== "/balances", status: target === "/balances" ? 401 : 200 }),
+  });
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
@@ -598,4 +646,198 @@ test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and tra
   assert.ok(netcupBalances.entries.some(row => row.provider === "kimi" && row.ok === true && row.remainingPct === 82));
   const macCaseBalances = await (await fetch(`${hub.base}/balances?machine=macbook-pro-m1`)).json();
   assert.ok(macCaseBalances.entries.some(row => row.provider === "claude"));
+});
+
+test("enforce hub: balances up picks config.ownerIdentity when hostId:project is unenrolled, keeps Mac session when enrolled, and runtime falls back on 401", async (t) => {
+  const hubDir = mkdtempSync(join(dir, "enforce-hub-"));
+  const bootstrapToken = "test-bootstrap-15986";
+  const hub = await startTestHub({
+    dir: hubDir,
+    env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "invite", RELAY_BOOTSTRAP_TOKEN: bootstrapToken },
+  });
+  t.after(() => hub.stop());
+
+  const makeKey = (name, kind) => ({ name, kind, ...generate(), createdAt: Date.now() });
+  const writeKey = (busPath, key) => {
+    const safeName = key.name.replace(/\.{2,}/g, "_").replace(/[^A-Za-z0-9_.-]/g, "_");
+    mkdirSync(join(busPath, "keys"), { recursive: true });
+    writeFileSync(join(busPath, "keys", `${safeName}.json`), JSON.stringify(key), { mode: 0o600 });
+  };
+
+  const netcupOwner = makeKey("netcup-crew", "human");
+  const netcupUnenrolled = makeKey("v2202605357827458947:trantor", "agent");
+  const macOwner = makeKey("mac-owner", "human");
+  const macEnrolled = makeKey("MacBook-Pro-M1:trantor", "agent");
+
+  const enrollNetcupOwner = await sfetchJson(`${hub.base}/enroll`, {
+    method: "POST",
+    identity: netcupOwner,
+    payload: { token: bootstrapToken, name: netcupOwner.name, kind: "human", pubkey: netcupOwner.pubkey },
+  });
+  assert.equal(enrollNetcupOwner.status, 200, "netcup-crew enrolls via bootstrap token");
+
+  const mintInvite = async (name, kind, scopes) => {
+    const inv = await sfetchJson(`${hub.base}/invite`, {
+      method: "POST",
+      identity: netcupOwner,
+      payload: { name, kind, scopes, ttlSec: 300 },
+    });
+    assert.equal(inv.status, 200);
+    return (await inv.json()).token;
+  };
+  for (const [identity, scopes] of [
+    [macOwner, [{ project: "*", role: "owner" }]],
+    [macEnrolled, [{ project: "trantor", role: "write" }]],
+  ]) {
+    const token = await mintInvite(identity.name, identity.kind, scopes);
+    const res = await sfetchJson(`${hub.base}/enroll`, {
+      method: "POST",
+      identity,
+      payload: { token, name: identity.name, kind: identity.kind, pubkey: identity.pubkey },
+    });
+    assert.equal(res.status, 200, `${identity.name} enrolls`);
+  }
+
+  const runAsync = (args, env, cwd = root) => new Promise(resolveRun => {
+    const child = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("close", code => resolveRun({ code, stdout, stderr }));
+  });
+
+  const netcupHome = mkdtempSync(join(dir, "enforce-netcup-"));
+  const netcupBus = join(netcupHome, ".agent-bus");
+  const netcupBin = join(netcupHome, "bin");
+  mkdirSync(netcupBus, { recursive: true });
+  mkdirSync(netcupBin, { recursive: true });
+  writeFileSync(join(netcupBus, "machine-id"), "v2202605357827458947");
+  writeFileSync(join(netcupBus, "config.json"), JSON.stringify({
+    url: hub.base,
+    hubs: { trantor: hub.base },
+    machineLabel: "netcup",
+    ownerIdentity: "netcup-crew",
+  }));
+  writeKey(netcupBus, netcupOwner);
+  writeKey(netcupBus, netcupUnenrolled);
+  const linuxPatch = join(netcupHome, "as-linux.cjs");
+  writeFileSync(linuxPatch, "Object.defineProperty(process, 'platform', { value: 'linux' });\nprocess.getuid = () => 501;\n");
+  const netcupCallsLog = join(netcupHome, "service-calls.jsonl");
+  writeFileSync(netcupCallsLog, "");
+  writeFileSync(join(netcupBin, "systemctl"), `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(["systemctl", ...process.argv.slice(2)]) + "\\n");
+`, { mode: 0o755 });
+  writeFileSync(join(netcupBin, "launchctl"), "#!/bin/sh\necho 'unexpected launchctl on linux' >&2\nexit 99\n", { mode: 0o755 });
+  const netcupUnit = join(netcupHome, "units", BALANCES_UNIT);
+  const netcupEnv = drillEnv({
+    HOME: netcupHome,
+    AGENT_BUS_DIR: netcupBus,
+    PATH: `${netcupBin}:/usr/bin:/bin`,
+    NODE_OPTIONS: `--require ${linuxPatch}`,
+    BALANCES_TEST_LOG: netcupCallsLog,
+    TRANTOR_BALANCES_UNIT: netcupUnit,
+    TRANTOR_NO_KEYCHAIN: "1",
+    TRANTOR_SECRETS_BACKEND: "none",
+    TRANTOR_NO_UPDATE_CHECK: "1",
+  });
+
+  const netcupUp = await runAsync([join(root, "bin", "cli.mjs"), "balances", "up", "--project", "trantor"], netcupEnv, netcupHome);
+  assert.equal(netcupUp.code, 0, netcupUp.stderr);
+  assert.match(readFileSync(netcupUnit, "utf8"), /Environment="RELAY_SESSION=netcup-crew"/);
+  const netcupServiceCalls = calls(netcupCallsLog);
+  assert.ok(netcupServiceCalls.some(row => row.join(" ") === "systemctl --user daemon-reload"), JSON.stringify(netcupServiceCalls));
+  assert.ok(netcupServiceCalls.some(row => row.join(" ") === `systemctl --user enable --now ${BALANCES_UNIT}`), JSON.stringify(netcupServiceCalls));
+  assert.ok(netcupServiceCalls.every(row => row[0] === "systemctl"), JSON.stringify(netcupServiceCalls));
+
+  const kimiApi = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      user: { membership: { level: "LEVEL_CODING" } },
+      limits: [{ window: { duration: 5, timeUnit: "hours" }, detail: { limit: 100, remaining: 91, resetTime: Date.now() + 3600e3 } }],
+    }));
+  });
+  await new Promise(resolveListen => kimiApi.listen(0, "127.0.0.1", resolveListen));
+  t.after(() => kimiApi.close());
+  mkdirSync(join(netcupHome, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(netcupHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
+    access_token: "live-tok",
+    refresh_token: "live-ref",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+  }));
+  writeFileSync(join(netcupBin, "kimi"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+  const manualRun = await runAsync([join(root, "bin", "balances.mjs"), "--json", "--require-push"], {
+    ...netcupEnv,
+    RELAY_PROJECT: "trantor",
+    KIMI_CODE_BASE_URL: `http://127.0.0.1:${kimiApi.address().port}`,
+  }, netcupHome);
+  assert.equal(manualRun.code, 0, manualRun.stderr);
+
+  const cap = await sfetchJson(`${hub.base}/capacity?project=trantor`, { method: "GET", identity: netcupOwner });
+  assert.equal(cap.status, 200);
+  const capJson = await cap.json();
+  assert.ok(
+    (capJson.budgets?.providers || []).some(row => row.provider === "kimi" && row.machine === "netcup" && row.ok === true && row.remainingPct === 91),
+    JSON.stringify(capJson.budgets),
+  );
+
+  const macHome = mkdtempSync(join(dir, "enforce-mac-"));
+  const macBus = join(macHome, ".agent-bus");
+  const macBin = join(macHome, "bin");
+  mkdirSync(macBus, { recursive: true });
+  mkdirSync(macBin, { recursive: true });
+  writeFileSync(join(macBus, "machine-id"), "MacBook-Pro-M1");
+  writeFileSync(join(macBus, "config.json"), JSON.stringify({
+    url: hub.base,
+    hubs: { trantor: hub.base },
+    ownerIdentity: "mac-owner",
+  }));
+  writeKey(macBus, macOwner);
+  writeKey(macBus, macEnrolled);
+  const darwinPatch = join(macHome, "as-darwin.cjs");
+  writeFileSync(darwinPatch, "Object.defineProperty(process, 'platform', { value: 'darwin' });\nprocess.getuid = () => 501;\n");
+  const macCallsLog = join(macHome, "service-calls.jsonl");
+  const macState = join(macHome, "launchd-state.json");
+  writeFileSync(macCallsLog, "");
+  writeFileSync(join(macBin, "launchctl"), `#!${process.execPath}
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(["launchctl", ...process.argv.slice(2)]) + "\\n");
+const state = existsSync(process.env.BALANCES_TEST_STATE) ? JSON.parse(readFileSync(process.env.BALANCES_TEST_STATE, "utf8")) : { loaded: false };
+const cmd = process.argv[2];
+if (cmd === "bootout") state.loaded = false;
+if (cmd === "bootstrap") state.loaded = true;
+writeFileSync(process.env.BALANCES_TEST_STATE, JSON.stringify(state));
+if (cmd === "list") console.log(state.loaded ? "7777\\t0\\tcom.trantor.balances" : "PID\\tStatus\\tLabel");
+`, { mode: 0o755 });
+  writeFileSync(join(macBin, "systemctl"), "#!/bin/sh\necho 'unexpected systemctl on darwin' >&2\nexit 99\n", { mode: 0o755 });
+  const macEnv = drillEnv({
+    HOME: macHome,
+    AGENT_BUS_DIR: macBus,
+    PATH: `${macBin}:/usr/bin:/bin`,
+    NODE_OPTIONS: `--require ${darwinPatch}`,
+    BALANCES_TEST_LOG: macCallsLog,
+    BALANCES_TEST_STATE: macState,
+    TRANTOR_NO_KEYCHAIN: "1",
+    TRANTOR_SECRETS_BACKEND: "none",
+    TRANTOR_NO_UPDATE_CHECK: "1",
+  });
+  const macUp = await runAsync([join(root, "bin", "balances-agent.mjs"), "up", "--project", "trantor"], macEnv, macHome);
+  assert.equal(macUp.code, 0, macUp.stderr);
+  const macPlist = readFileSync(join(macHome, "Library", "LaunchAgents", "com.trantor.balances.plist"), "utf8");
+  assert.match(macPlist, /<key>RELAY_SESSION<\/key><string>MacBook-Pro-M1:trantor<\/string>/);
+  const macServiceCalls = calls(macCallsLog);
+  assert.ok(macServiceCalls.some(row => row[0] === "launchctl" && row[1] === "bootstrap" && row[3] === join(macHome, "Library", "LaunchAgents", "com.trantor.balances.plist")), JSON.stringify(macServiceCalls));
+  assert.ok(macServiceCalls.every(row => row[0] === "launchctl"), JSON.stringify(macServiceCalls));
+
+  const unitPicked = await resolveCollectorSession({
+    session: "missing:trantor",
+    project: "trantor",
+    hub: hub.base,
+    config: { ownerIdentity: "netcup-crew" },
+    env: {},
+    loadKey: name => (name === "netcup-crew" ? netcupOwner : null),
+  });
+  assert.equal(unitPicked, "netcup-crew");
 });

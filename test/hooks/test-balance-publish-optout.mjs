@@ -91,36 +91,37 @@ console.log("# publishUsage:false — a seats-only machine publishes no /balance
 try {
   { // CLI, opted out: the report still prints, but NOTHING is pushed.
     const relay = counter(() => relayBalances), local = counter(() => localBalances);
-    const home = homeFor({ publishUsage: false });
+    const home = homeFor(localSink ? { publishUsage: false, url: "http://127.0.0.1:4477" } : { publishUsage: false });
     const r = await runCli(home);
     const out = (() => { try { return JSON.parse(r.stdout); } catch { return null; } })();
     ok("CLI opt-out: the balances report itself still prints", r.status === 0 && out?.balances?.some((b) => b.provider === "qwen" && b.ok), (r.stdout || r.stderr || ""));
     ok("CLI opt-out: ZERO /balances POSTs to the pinned hub", relay() === 0);
-    if (localSink) ok("CLI opt-out: ZERO /balances POSTs to the local hub", local() === 0);
+    if (localSink) ok("CLI opt-out: ZERO /balances POSTs to the configured fallback hub", local() === 0);
   }
   if (localSink) { // controls publish — skipped entirely when a real local hub owns :4477
     {
       const relay = counter(() => relayBalances), local = counter(() => localBalances);
-      await runCli(homeFor({ publishUsage: true }));
+      await runCli(homeFor({ publishUsage: true, url: "http://127.0.0.1:4477" }));
       ok("CLI publishUsage:true is not an opt-out: pinned hub still gets the snapshot", relay() >= 1);
-      ok("CLI control: the local-hub POST lands on the test sink", local() >= 1);
+      ok("CLI control: the configured config.url fallback POST lands on the test sink", local() >= 1);
     }
     {
-      const relay = counter(() => relayBalances);
-      await runCli(homeFor());   // no config.json at all → today's behavior
+      const relay = counter(() => relayBalances), local = counter(() => localBalances);
+      await runCli(homeFor());   // no config.json at all → publishes to pinned hub only (no hardcoded 127.0.0.1:4477 fallback)
       ok("CLI without config.json: still publishes (the opt-out is opt-in)", relay() >= 1);
+      ok("CLI without config.url: ZERO unconfigured POSTs to 127.0.0.1:4477", local() === 0);
     }
   } else console.log("  (control scenarios skipped — a real local hub owns 127.0.0.1:4477)");
 
   { // session-start hook, opted out: the check runs and refreshes its stamp, but NOTHING is pushed.
     const relay = counter(() => relayBalances), local = counter(() => localBalances);
-    const home = homeFor({ publishUsage: false });
+    const home = homeFor(localSink ? { publishUsage: false, url: "http://127.0.0.1:4477" } : { publishUsage: false });
     const r = await runHook(home);
     const res = hookResult(r);
     ok("hook opt-out: the check itself still runs (fresh low list, not a cached stamp)", r.status === 0 && res && Array.isArray(res.low) && res.cached !== true, (r.stdout || r.stderr || ""));
     ok("hook opt-out: the local TTL stamp still refreshes (only publishing is skipped)", existsSync(join(home, ".agent-bus", "balances-check.json")));
     ok("hook opt-out: ZERO /balances POSTs to the pinned hub", relay() === 0);
-    if (localSink) ok("hook opt-out: ZERO /balances POSTs to the local hub", local() === 0);
+    if (localSink) ok("hook opt-out: ZERO /balances POSTs to the configured fallback hub", local() === 0);
   }
   if (localSink) { // hook control: a config without the key keeps publishing
     const relay = counter(() => relayBalances);
