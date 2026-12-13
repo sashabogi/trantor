@@ -1,13 +1,27 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { balancesPlist, installContext, runBalancesOnce, scheduledBudgetPublisher } from "../../bin/balances-agent.mjs";
+import {
+  BALANCES_UNIT,
+  balancesPlist,
+  balancesServiceStatus,
+  balancesSystemdUnit,
+  installBalancesService,
+  installContext,
+  runBalancesOnce,
+  scheduledBudgetPublisher,
+  uninstallBalancesService,
+} from "../../bin/balances-agent.mjs";
 import { collectorDoctorRow, COLLECTOR_MARKER } from "../../lib/collector-health.mjs";
+import { kimiMachinesFromCapacity } from "../../lib/kimi-auth.mjs";
 import { plistProgramArguments } from "../../lib/launch-node.mjs";
 import { publishBalanceSnapshot } from "../../lib/balance-publish.mjs";
+import { drillEnv } from "../drill-env.mjs";
+import { startTestHub } from "../lib/test-hub.mjs";
 
 const root = resolve(".");
 const out = join(root, ".agent-bus-out");
@@ -303,4 +317,285 @@ test("trantor doctor prints the stale collector line from a scratch home", () =>
   assert.ok(issue, "doctor lists the collector failure");
   assert.match(issue.message, /failing for 2h — hub 401 for Workstation-A:exampleuser/);
   assert.match(issue.fix, /trantor duty up/);
+});
+
+test("linux systemd service installs, inspects, and uninstalls for root system and non-root user scopes", () => {
+  const fixture = join(dir, "linux-systemd");
+  const home = join(fixture, "home");
+  const bus = join(home, ".agent-bus");
+  const systemUnits = join(fixture, "etc-systemd");
+  mkdirSync(bus, { recursive: true });
+
+  const sysCalls = [];
+  const runner = (log, show = "ActiveState=active\nSubState=running\nMainPID=4242\n") => (cmd, args) => {
+    log.push([cmd, ...args]);
+    return { status: 0, stdout: args.includes("show") ? show : "", stderr: "" };
+  };
+
+  const sysInstalled = installBalancesService({
+    context: { session: "netcup:trantor", project: "trantor", hub: "http://hub.example:4477" },
+    platform: "linux",
+    bus,
+    home,
+    uid: 0,
+    unitDir: systemUnits,
+    runner: runner(sysCalls),
+  });
+  assert.equal(sysInstalled.system, true);
+  assert.equal(sysInstalled.unit, join(systemUnits, BALANCES_UNIT));
+  const sysUnit = readFileSync(sysInstalled.unit, "utf8");
+  assert.match(sysUnit, /^Type=simple$/m);
+  assert.match(sysUnit, /^Restart=always$/m);
+  assert.match(sysUnit, /^RestartSec=30$/m);
+  assert.match(sysUnit, /^WantedBy=multi-user\.target$/m);
+  assert.match(sysUnit, /Environment="RELAY_SESSION=netcup:trantor"/);
+  assert.match(sysUnit, /Environment="RELAY_PROJECT=trantor"/);
+  assert.match(sysUnit, /Environment="RELAY_URL=http:\/\/hub\.example:4477"/);
+  assert.match(sysUnit, new RegExp(`Environment="PATH=${join(home, ".local", "bin").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`));
+  assert.match(readFileSync(sysInstalled.launcher, "utf8"), /exec "\$NODE_BIN" '[^']*\/bin\/balances-agent\.mjs' 'run'/);
+  assert.deepEqual(sysCalls, [
+    ["systemctl", "daemon-reload"],
+    ["systemctl", "enable", "--now", BALANCES_UNIT],
+  ]);
+
+  const sysStatus = balancesServiceStatus({
+    platform: "linux",
+    home,
+    uid: 0,
+    unitDir: systemUnits,
+    runner: runner([]),
+  });
+  assert.match(sysStatus, /trantor-balances\.service \(active\/running, pid 4242\)/);
+
+  const sysDownCalls = [];
+  uninstallBalancesService({ platform: "linux", bus, home, uid: 0, unitDir: systemUnits, runner: runner(sysDownCalls) });
+  assert.equal(existsSync(sysInstalled.unit), false);
+  assert.deepEqual(sysDownCalls, [
+    ["systemctl", "disable", "--now", BALANCES_UNIT],
+    ["systemctl", "daemon-reload"],
+  ]);
+
+  const userCalls = [];
+  const userInstalled = installBalancesService({
+    context: { session: "netcup:trantor", project: "trantor" },
+    platform: "linux",
+    bus,
+    home,
+    uid: 501,
+    runner: runner(userCalls),
+  });
+  assert.equal(userInstalled.system, false);
+  assert.equal(userInstalled.unit, join(home, ".config", "systemd", "user", BALANCES_UNIT));
+  assert.match(readFileSync(userInstalled.unit, "utf8"), /^WantedBy=default\.target$/m);
+  assert.deepEqual(userCalls, [
+    ["systemctl", "--user", "daemon-reload"],
+    ["systemctl", "--user", "enable", "--now", BALANCES_UNIT],
+  ]);
+
+  assert.throws(
+    () => balancesSystemdUnit({ bus: "bad\npath", home, context: { session: "a:b", project: "b" } }),
+    /invalid systemd value/,
+  );
+  assert.throws(
+    () => installBalancesService({
+      context: { session: "netcup:trantor", project: "trantor" },
+      platform: "linux",
+      bus,
+      home,
+      uid: 501,
+      runner: () => ({ status: 1, stdout: "", stderr: "Failed to connect to bus" }),
+    }),
+    /systemctl --user daemon-reload failed: Failed to connect to bus/,
+  );
+});
+
+test("duty up and balances up install systemd collector on Linux and down removes it", () => {
+  const fixture = join(dir, "linux-duty");
+  const bin = join(fixture, "bin");
+  const home = join(fixture, "home");
+  const bus = join(home, ".agent-bus");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(bus, "keys"), { recursive: true });
+  writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { trantor: "http://localhost:54321" }, machineLabel: "netcup" }));
+  for (const file of ["cli.mjs", "wake-nudge.mjs", "balances-agent.mjs", "balances.mjs"]) {
+    copyFileSync(join(root, "bin", file), join(bin, file));
+  }
+  for (const folder of ["lib", "hooks"]) symlinkSync(join(root, folder), join(fixture, folder));
+  const patch = join(fixture, "as-linux-user.cjs");
+  writeFileSync(patch, "Object.defineProperty(process, 'platform', { value: 'linux' });\nprocess.getuid = () => 501;\n");
+  const log = join(fixture, "calls.jsonl");
+  writeFileSync(log, "");
+  writeFileSync(join(bin, "duty.mjs"), `import {appendFileSync} from 'node:fs';
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(['duty',...process.argv.slice(2)])+'\\n');
+console.log('duty '+(process.argv[2]||'status'));
+process.exit(0);`);
+  writeFileSync(join(bin, "systemctl"), `#!${process.execPath}
+import {appendFileSync} from 'node:fs';
+appendFileSync(process.env.BALANCES_TEST_LOG, JSON.stringify(['systemctl',...process.argv.slice(2)])+'\\n');
+if (process.argv.includes('show')) console.log('ActiveState=active\\nSubState=running\\nMainPID=5150');
+`, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    HOME: home,
+    AGENT_BUS_DIR: bus,
+    PATH: `${bin}:${process.env.PATH}`,
+    NODE_OPTIONS: `--require ${patch}`,
+    BALANCES_TEST_LOG: log,
+  };
+  delete env.RELAY_SESSION; delete env.RELAY_PROJECT; delete env.RELAY_AGENT; delete env.CLAUDE_PROJECT_DIR;
+  const invoke = (args) => execFileSync(process.execPath, [join(bin, "cli.mjs"), ...args], {
+    cwd: home,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  const dutyUp = invoke(["duty", "up", "--hub", "http://localhost:54321"]);
+  assert.match(dutyUp, /trantor-balances\.service installed \(systemd user service/);
+  const unitPath = join(home, ".config", "systemd", "user", BALANCES_UNIT);
+  assert.equal(existsSync(unitPath), true);
+  const unitBody = readFileSync(unitPath, "utf8");
+  assert.match(unitBody, /Environment="RELAY_SESSION=claude:trantor-duty"/);
+  assert.match(unitBody, /Environment="RELAY_PROJECT=trantor-duty"/);
+  assert.match(unitBody, /Environment="RELAY_URL=http:\/\/localhost:54321"/);
+  assert.ok(calls(log).some(row => row.join(" ") === `systemctl --user enable --now ${BALANCES_UNIT}`));
+  assert.match(invoke(["duty", "status"]), /trantor-balances\.service \(active\/running, pid 5150\)/);
+  invoke(["duty", "down"]);
+  assert.equal(existsSync(unitPath), false);
+
+  const directUp = invoke(["balances", "up", "--project", "trantor"]);
+  assert.match(directUp, /trantor-balances\.service installed/);
+  assert.equal(existsSync(unitPath), true);
+  assert.match(readFileSync(unitPath, "utf8"), /Environment="RELAY_PROJECT=trantor"/);
+  assert.match(invoke(["balances", "status"]), /trantor-balances\.service \(active\/running, pid 5150\)/);
+  invoke(["balances", "down"]);
+  assert.equal(existsSync(unitPath), false);
+});
+
+test("scheduledBudgetPublisher tags rows with configured machineLabel and respects publishUsage:false", async () => {
+  const bus = join(dir, "machine-tag-bus");
+  mkdirSync(bus, { recursive: true });
+  const script = join(dir, "mock-balances.mjs");
+  writeFileSync(script, `console.log(JSON.stringify({ balances: [{ provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 77 }] }));\n`);
+  const published = [];
+  const tick = scheduledBudgetPublisher({
+    bus,
+    machine: "netcup",
+    script,
+    now: () => 2_000_000,
+    get: async () => ({ ok: false }),
+    publish: async snapshot => { published.push(snapshot); },
+  });
+  assert.equal(await tick(), true);
+  assert.equal(published.length, 1);
+  assert.equal(published[0].machine, "netcup");
+  assert.equal(published[0].balances[0].machine, "netcup");
+
+  const optOutBus = join(dir, "optout-bus");
+  mkdirSync(optOutBus, { recursive: true });
+  writeFileSync(join(optOutBus, "config.json"), JSON.stringify({ publishUsage: false }));
+  const skipped = [];
+  const optOutTick = scheduledBudgetPublisher({
+    bus: optOutBus,
+    machine: "netcup",
+    script,
+    now: () => 2_000_000,
+    get: async () => ({ ok: false }),
+    publish: async snapshot => { skipped.push(snapshot); },
+  });
+  assert.equal(await optOutTick(), true);
+  assert.equal(skipped.length, 0);
+});
+
+test("end-to-end drill: netcup publishes OAuth Kimi without profile.json and trantor capacity --json lists netcup next to Mac", async (t) => {
+  const hubDir = mkdtempSync(join(dir, "drill-hub-"));
+  const hub = await startTestHub({ dir: hubDir, env: { RELAY_AUTH: "off" } });
+  t.after(() => hub.stop());
+
+  const kimiApi = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      user: { membership: { level: "LEVEL_CODING" } },
+      limits: [{ window: { duration: 5, timeUnit: "hours" }, detail: { limit: 100, remaining: 82, resetTime: Date.now() + 3600e3 } }],
+    }));
+  });
+  await new Promise(resolveListen => kimiApi.listen(0, "127.0.0.1", resolveListen));
+  t.after(() => kimiApi.close());
+  const kimiBase = `http://127.0.0.1:${kimiApi.address().port}`;
+
+  const now = Date.now();
+  await fetch(`${hub.base}/balances`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      machine: "MacBook-Pro-M1",
+      ts: now - 1000,
+      by: "MacBook-Pro-M1:trantor",
+      profile: { kimi: { plan: "coding-plan", tier: "capped-sub" } },
+      balances: [
+        { provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, via: "oauth", machine: "MacBook-Pro-M1", error: "Kimi is signed out here" },
+        { provider: "claude", label: "Claude", kind: "windows", ok: true, via: "oauth", machine: "MacBook-Pro-M1", windows: [{ name: "5h", usedPct: 12 }] },
+      ],
+    }),
+  });
+
+  const netcupHome = mkdtempSync(join(dir, "netcup-home-"));
+  const netcupBus = join(netcupHome, ".agent-bus");
+  const netcupBin = join(netcupHome, "bin");
+  mkdirSync(netcupBus, { recursive: true });
+  mkdirSync(netcupBin, { recursive: true });
+  mkdirSync(join(netcupHome, ".kimi-code", "credentials"), { recursive: true });
+  writeFileSync(join(netcupBus, "config.json"), JSON.stringify({ url: hub.base, machineLabel: "netcup" }));
+  writeFileSync(join(netcupBin, "kimi"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(netcupBin, "kimi"), 0o755);
+  writeFileSync(join(netcupHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({
+    access_token: "netcup-live-token",
+    refresh_token: "netcup-refresh-token",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+  }));
+
+  const runAsync = (script, args, env) => new Promise(resolveRun => {
+    const child = spawn(process.execPath, [join(root, script), ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("close", code => resolveRun({ code, stdout, stderr }));
+  });
+
+  const netcupEnv = drillEnv({
+    HOME: netcupHome,
+    AGENT_BUS_DIR: netcupBus,
+    PATH: `${netcupBin}:/usr/bin:/bin`,
+    RELAY_URL: hub.base,
+    RELAY_PROJECT: "trantor",
+    KIMI_CODE_BASE_URL: kimiBase,
+    TRANTOR_NO_KEYCHAIN: "1",
+    TRANTOR_SECRETS_BACKEND: "none",
+    TRANTOR_NO_UPDATE_CHECK: "1",
+  });
+  for (const key of Object.keys(netcupEnv)) {
+    if (key.endsWith("_API_KEY") || key.endsWith("_TOKEN")) delete netcupEnv[key];
+  }
+
+  const balRes = await runAsync("bin/balances.mjs", ["--json", "--require-push"], netcupEnv);
+  assert.equal(balRes.code, 0, balRes.stderr);
+  const balJson = JSON.parse(balRes.stdout);
+  assert.ok(balJson.balances.some(row => row.provider === "kimi" && row.ok === true && row.via === "oauth" && row.remainingPct === 82));
+
+  const capRes = await runAsync("bin/capacity.mjs", ["--json"], netcupEnv);
+  assert.equal(capRes.code, 0, capRes.stderr);
+  const ledger = JSON.parse(capRes.stdout);
+  const kimiRows = (ledger.budgets?.providers || []).filter(row => row.provider === "kimi");
+  assert.equal(kimiRows.length, 2, JSON.stringify(kimiRows));
+  const macKimi = kimiRows.find(row => row.machine === "MacBook-Pro-M1");
+  const netcupKimi = kimiRows.find(row => row.machine === "netcup");
+  assert.ok(macKimi && macKimi.ok === false, JSON.stringify(macKimi));
+  assert.ok(netcupKimi && netcupKimi.ok === true && netcupKimi.via === "oauth" && netcupKimi.remainingPct === 82, JSON.stringify(netcupKimi));
+  assert.deepEqual(kimiMachinesFromCapacity(ledger, { exclude: ["MacBook-Pro-M1"] }), ["netcup"]);
+
+  const netcupBalances = await (await fetch(`${hub.base}/balances?machine=netcup`)).json();
+  assert.ok(netcupBalances.entries.some(row => row.provider === "kimi" && row.ok === true && row.remainingPct === 82));
+  const macCaseBalances = await (await fetch(`${hub.base}/balances?machine=macbook-pro-m1`)).json();
+  assert.ok(macCaseBalances.entries.some(row => row.provider === "claude"));
 });

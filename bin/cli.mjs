@@ -71,7 +71,7 @@ const WRITERS = {
   "term-run": "trantor term-run [--timeout N] -- <command…>",
   seats: "trantor seats [status|add|remove|adopt|up|login] [--agent=NAME] [--yes] [--dry-run] [--force] [--now]",
   "seat-record": "trantor seat-record [--project P] [--reset <seat>] [--json]",
-  balances: "trantor balances [--json] [--no-push] [--require-push]",
+  balances: "trantor balances [--json] [--no-push] [--require-push] | up [--project <name>] [--duty <session> --hub <url>] | down | status | run | once",
 };
 const command = { providers: "provider", proposal: "proposals", seat: "seats", balance: "balances", credits: "balances" }[cmd] || cmd;
 const usage = WRITERS[command];
@@ -227,7 +227,16 @@ switch (cmd) {
   case "init-hooks": run("bin/init-hooks.mjs"); break;
   case "new": run("bin/new.mjs"); break;
   case "genesis-kickoff": run("bin/genesis-kickoff.mjs"); break;
-  case "balances": case "balance": case "credits": run("bin/balances.mjs"); break;
+  case "balances": case "balance": case "credits": {
+    if (["up", "down", "status", "run", "once", "install", "uninstall"].includes(args[0])) {
+      if (args[0] === "install") args[0] = "up";
+      else if (args[0] === "uninstall") args[0] = "down";
+      run("bin/balances-agent.mjs");
+    } else {
+      run("bin/balances.mjs");
+    }
+    break;
+  }
   case "capacity": run("bin/capacity.mjs"); break;
   case "recost": run("bin/recost.mjs"); break;
   case "handoff": run("bin/baton.mjs"); break;

@@ -314,7 +314,7 @@ export async function runDuty(args) {
   });
   const wakeArgs = [cmd, "--hub", fleetHub(args)];
   const supported = ["up", "down", "status"].includes(cmd) && process.platform === "darwin";
-  const guardianSupported = ["up", "down", "status"].includes(cmd) && ["darwin", "linux"].includes(process.platform);
+  const hostServicesSupported = ["up", "down", "status"].includes(cmd) && ["darwin", "linux"].includes(process.platform);
   const agentAt = args.indexOf("--agent");
   const dutySession = `${agentAt >= 0 && args[agentAt + 1] ? args[agentAt + 1] : "claude"}:trantor-duty`;
   const guardianOptions = { hub: fleetHub(args), duty: dutySession };
@@ -323,19 +323,21 @@ export async function runDuty(args) {
     try { return guardianService(cmd, guardianOptions); }
     catch (error) { console.error(error.message); return 1; }
   };
-  if (guardianSupported && cmd === "down") guardianCode = manageGuardian();
+  if (hostServicesSupported && cmd === "down") guardianCode = manageGuardian();
   const wakeCode = supported && cmd === "down" ? await execute("wake-nudge.mjs", wakeArgs) : 0;
-  const balancesStopCode = supported && cmd === "down" ? await execute("balances-agent.mjs", [cmd]) : 0;
+  const balancesStopCode = hostServicesSupported && cmd === "down" ? await execute("balances-agent.mjs", [cmd]) : 0;
   const dutyCode = await execute("duty.mjs", args);
-  if (supported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) {
-    const wakeServiceCode = await execute("wake-nudge.mjs", wakeArgs);
-    // #15136: the collector signs as the duty seat on the fleet hub, never as the folder duty up ran in.
-    const balancesServiceCode = await execute("balances-agent.mjs", cmd === "up" ? [cmd, "--duty", dutySession, "--hub", fleetHub(args)] : [cmd]);
-    guardianCode = manageGuardian();
-    return wakeServiceCode || balancesServiceCode || dutyCode || guardianCode;
+  let wakeServiceCode = 0;
+  let balancesServiceCode = 0;
+  if (cmd === "status" || (cmd === "up" && dutyCode === 0)) {
+    if (supported) wakeServiceCode = await execute("wake-nudge.mjs", wakeArgs);
+    if (hostServicesSupported) {
+      // #15136: the collector signs as the duty seat on the fleet hub, never as the folder duty up ran in.
+      balancesServiceCode = await execute("balances-agent.mjs", cmd === "up" ? [cmd, "--duty", dutySession, "--hub", fleetHub(args)] : [cmd]);
+      guardianCode = manageGuardian();
+    }
   }
-  if (guardianSupported && (cmd === "status" || (cmd === "up" && dutyCode === 0))) guardianCode = manageGuardian();
-  return dutyCode || wakeCode || balancesStopCode || guardianCode;
+  return wakeServiceCode || balancesServiceCode || dutyCode || wakeCode || balancesStopCode || guardianCode;
 }
 
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);

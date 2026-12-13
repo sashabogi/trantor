@@ -53,12 +53,16 @@ try {
   await post(base, "/register", { session: "glm-5:proj", status: "working", project: "proj", machine: "remotehost", model: "glm-5.3", llm: "glm", kind: "agent" });
   await post(base, "/register", { session: "host:proj", status: "idle", project: "proj", machine: "macbook", model: "", kind: "genesis" });
   await post(base, "/telemetry/turns", { rows: [{ id: "0".repeat(31) + "1", v: 1, ts: now - 2000, persona: "glm-5", agent: "glm", project: "proj", machine: "remotehost", turn: 1, trigger: "contract", card: 14653, model: "glm-5.3", duration_ms: 1250, tokens: 4200, exit: 0, effExit: 0, outcome: "completed", verdict: "done" }] });
-  await post(base, "/balances", { machine: "remotehost", ts: now, by: "cli", balances: [
+  await post(base, "/balances", { machine: "remotehost", ts: now - 1000, by: "cli", balances: [
     { provider: "claude", label: "Claude", kind: "windows", ok: true, windows: [
       { name: "5h", usedPct: 40, resetsAt: now + 2 * 3600e3, observedAt: now - 60_000 },
       { name: "Fable", usedPct: 40, observedAt: now - 31 * 60_000, scoped: true },
     ] },
     { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, remaining: 13.2, currency: "USD" },
+    { provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 82, plan: "coding" },
+  ] });
+  await post(base, "/balances", { machine: "macbook", ts: now, by: "mac", balances: [
+    { provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, via: "oauth", error: "Kimi is signed out here" },
   ] });
 
   const env = { HOME: home, AGENT_BUS_DIR: join(home, ".agent-bus"), RELAY_URL: base, CLAUDE_PROJECT_DIR: projectDir };
@@ -83,6 +87,11 @@ try {
   const fable = ledger.budgets?.providers?.find(p => p.provider === "claude")?.windows?.find(w => w.name === "Fable");
   ok(fable?.observedAt === now - 31 * 60_000 && fable.ageMs >= 31 * 60_000 && fable.stale === true && fable.scoped === true,
     "the capacity record carries each window's observation time, age, stale flag and scope");
+  const kimiRows = (ledger.budgets?.providers || []).filter((p) => p.provider === "kimi");
+  ok(kimiRows.length === 2
+    && kimiRows.some((p) => p.machine === "remotehost" && p.ok === true && p.remainingPct === 82)
+    && kimiRows.some((p) => p.machine === "macbook" && p.ok === false),
+    "the capacity record lists per-machine kimi rows side by side");
   ok(ledger.seats?.some((s) => s.session === "glm-5:proj" && s.lastTurn?.model === "glm-5.3"), "the JSON carries the seat and its last turn");
 
   const dead = await runCli({ HOME: home, AGENT_BUS_DIR: join(home, ".agent-bus"), RELAY_URL: "http://127.0.0.1:1", CLAUDE_PROJECT_DIR: projectDir });

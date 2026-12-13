@@ -6,7 +6,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { fetchBalances, isLow, fmtBalance, snapshotPayload, DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../../lib/balances.mjs";
-import { hostId } from "../../lib/project.mjs";
+import { busDir, hostId, readConfig } from "../../lib/project.mjs";
+import { machineLabel } from "../../lib/machine-label.mjs";
 import { loadProfile } from "../../bin/profile.mjs";
 import { resolveKeys } from "../../lib/provider-keys.mjs";
 import { publishBudgetSnapshot } from "../../lib/balance-publish.mjs";
@@ -26,7 +27,7 @@ function thresholds() {
 // #13919: a seats-only machine opts out of publishing usage — "publishUsage": false in
 // ~/.agent-bus/config.json skips every /balances push (this hook + the `trantor balances` CLI).
 // Only the literal boolean false opts out; a missing/corrupt config or any other value publishes.
-export function publishUsageEnabled(configPath = join(homedir(), ".agent-bus", "config.json")) {
+export function publishUsageEnabled(configPath = join(busDir(), "config.json")) {
   try {
     const c = JSON.parse(readFileSync(configPath, "utf8"));
     if (c.publishUsage === false) return false;
@@ -52,7 +53,8 @@ export async function maybeCheckBalances() {
   // push the fresh snapshot to the hub for the dashboard + other sessions (best-effort, signed).
   // #13919: "publishUsage": false in config.json — a seats-only machine publishes nothing, so BOTH
   // pushes skip; the stamp below still refreshes (it is local-only).
-  const snap = snapshotPayload(balances, { machine: hostId(), profile: loadProfile().providers, by: process.env.TRANTOR_SESSION || "" });
+  const machine = machineLabel(readConfig()) || hostId();
+  const snap = snapshotPayload(balances, { machine, profile: loadProfile().providers, by: process.env.TRANTOR_SESSION || "" });
   if (publishUsageEnabled()) {
     await publishBudgetSnapshot(snap, { timeoutMs: 2000 });
   }

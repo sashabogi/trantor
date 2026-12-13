@@ -392,7 +392,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const machine = String(b.machine || "").trim().slice(0, 60);
       if (machine) {
         const byM = (state.balancesByMachine ||= {});
-        if (ts >= (byM[machine]?.ts || 0)) {
+        const priorKey = Object.keys(byM).find(k => k.toLowerCase() === machine.toLowerCase());
+        const priorTs = priorKey ? (byM[priorKey]?.ts || 0) : 0;
+        if (ts >= priorTs) {
+          if (priorKey && priorKey !== machine) delete byM[priorKey];
           const prof = (b.profile && typeof b.profile === "object" && !Array.isArray(b.profile)) ? Object.fromEntries(Object.entries(b.profile).slice(0, 30)) : {};
           byM[machine] = { ts, by, entries, profile: prof };
           const keys = Object.keys(byM);
@@ -423,7 +426,11 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (!wins.length && !pc) return json(res, 400, { error: "no usable windows" });
       const patchSnaps = [(state.balances ||= { ts: 0, by: "", entries: [] })];
       const machine = String(b.machine || "").trim().slice(0, 60);
-      if (machine) patchSnaps.push(((state.balancesByMachine ||= {})[machine] ||= { ts: now(), by: "", entries: [], profile: {} }));
+      if (machine) {
+        const byM = (state.balancesByMachine ||= {});
+        const key = Object.keys(byM).find(k => k.toLowerCase() === machine.toLowerCase()) || machine;
+        patchSnaps.push((byM[key] ||= { ts: now(), by: "", entries: [], profile: {} }));
+      }
       const claudeEntry = (snap) => {
         let c = snap.entries.find(x => x.provider === "claude");
         if (!c) { c = { provider: "claude", label: "Claude", kind: "windows", ok: true, windows: [] }; snap.entries.push(c); }
@@ -459,20 +466,25 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const ALIAS = { kimi: "moonshot", moonshot: "moonshot", glm: "zhipu", zai: "zhipu", zhipu: "zhipu" };
       const canonP = p => ALIAS[p] || p;
       // ?machine=X serves that machine's own snapshot and profile; otherwise the legacy latest.
-      const mSnap = q.machine ? state.balancesByMachine?.[String(q.machine).trim().slice(0, 60)] : null;
+      const reqMachine = q.machine ? String(q.machine).trim().slice(0, 60) : "";
+      const byM = state.balancesByMachine || {};
+      const mSnap = reqMachine
+        ? (byM[reqMachine] || Object.entries(byM).find(([k]) => k.toLowerCase() === reqMachine.toLowerCase())?.[1] || null)
+        : null;
       const snap = mSnap || state.balances;
       let prof = {};
       if (mSnap?.profile && Object.keys(mSnap.profile).length) prof = mSnap.profile;
       else { try { prof = JSON.parse(readFileSync(join(homedir(), ".agent-bus", "profile.json"), "utf8")).providers || {}; } catch {} }
       const profByCanon = {}; for (const [p, v] of Object.entries(prof)) profByCanon[canonP(p)] = v;
       const detectedCli = new Set(["claude", "codex"]);
+      const detectedRow = e => detectedCli.has(e.provider) || (e.provider === "kimi" && e.via === "oauth");
       // API-key rows remain profile-scoped so a stray ambient key never appears. Claude and Codex
       // arrive only after the client registry detects their binary, auth artifact and probe — a
       // missing quota declaration must not hide those machine-login rows from the bottom bar. A
       // prepaid entry that ERRORED but is a subscription per profile is really one (401 expected).
       const isSub = (t) => !!t && t !== "api";   // capped-sub / high-sub → a subscription (nothing to refill)
       const nowMs = now();
-      const entries = (snap?.entries || []).filter(e => detectedCli.has(e.provider) || profByCanon[canonP(e.provider)]).map(e => {
+      const entries = (snap?.entries || []).filter(e => detectedRow(e) || profByCanon[canonP(e.provider)]).map(e => {
         const pv = profByCanon[canonP(e.provider)];
         if (!e.ok && isSub(pv?.tier)) return { provider: e.provider, label: e.label, kind: "subscription", plan: pv.plan, ok: true, remaining: null, low: false };
         const { subject: _subject, billingSubject: _billingSubject, ...entry } = e;
