@@ -217,6 +217,22 @@ function requestHandler(runtime, ctx, gate = null) {
         : await runtime.authenticate(req, runtime.authPath(u)));
       if (runtime.handleInvite({ req, res, P, auth, b0 })) return;
       if (!auth.ok) return runtime.json(res, auth.code || 401, { error: auth.error || "unauthorized" });
+      // #15466: a code-mode seat can fire many relay calls in one turn; the hub meters + records
+      // each one here (the main listener only — the phone's public gate has its own limits).
+      if (!gate) {
+        const tool = toolFor(req.method, P);
+        const seat = seatOf(auth, q, b0);
+        if (seat && !skipHuman(auth)) {
+          const card = cardOf(P, q, b0);
+          const project = runtime.projectFromRequest(P, q, b0, req.method);
+          const admission = ctx.relayMeter.admit(seat);
+          if (!admission.ok) {
+            ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P, refused: true });
+            return runtime.json(res, admission.code, { error: admission.error, retryAfter: admission.retryAfter });
+          }
+          ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P });
+        }
+      }
       const authorization = runtime.authorize(auth, req.method, P, runtime.projectFromRequest(P, q, b0, req.method));
       if (!authorization.ok) return runtime.json(res, authorization.code || 403, { error: authorization.error || "forbidden" });
       if (gate && P === "/stream" && !gate.openStream(req, res)) return;
@@ -228,22 +244,6 @@ function requestHandler(runtime, ctx, gate = null) {
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
-      // #15466: a code-mode seat can fire many relay calls in one turn; the hub meters + records
-      // each one here (the main listener only — the phone's public gate has its own limits).
-      if (!gate) {
-        const tool = toolFor(req.method, P);
-        if (tool && !skipHuman(auth)) {
-          const seat = seatOf(auth, q, b0);
-          const card = cardOf(P, q, b0);
-          const project = runtime.projectFromRequest(P, q, b0, req.method);
-          const admission = ctx.relayMeter.admit(seat);
-          if (!admission.ok) {
-            ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P, refused: true });
-            return runtime.json(res, admission.code, { error: admission.error, retryAfter: admission.retryAfter });
-          }
-          ctx.relayMeter.record({ seat, tool, card, project, method: req.method, path: P });
-        }
-      }
       for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
       runtime.json(res, 404, { error: "not found" });
     } catch (error) {

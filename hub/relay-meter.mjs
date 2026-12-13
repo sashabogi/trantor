@@ -5,9 +5,8 @@
 const LIMIT = Math.max(1, Number(process.env.RELAY_BURST_LIMIT || 120));
 const WINDOW_MS = Math.max(1000, Number(process.env.RELAY_BURST_WINDOW_MS || 60000));
 
-// One hub endpoint backs several tools (e.g. /send is relay_send, relay_ask and relay_handoff);
-// the map keeps the PRIMARY tool for attribution. Reads that the desktop polls continuously
-// (/tasks, /peers, /inbox, /poll) stay OUT so the audit is never swamped by the operator's UI.
+// Keep known tool names where the endpoint is unambiguous. Shared and new endpoints
+// use their method/path so aliases are not falsely attributed to a primary tool.
 const TOOL_BY_ENDPOINT = new Map([
   ["GET /contracts", "relay_contracts"],
   ["POST /task", "relay_task_add"],
@@ -19,7 +18,6 @@ const TOOL_BY_ENDPOINT = new Map([
   ["POST /verify-gate", "relay_verify_gate"],
   ["POST /propose", "relay_propose"],
   ["POST /proposal/withdraw", "relay_withdraw_proposal"],
-  ["POST /send", "relay_send"],
   ["POST /duty/failure", "relay_duty_failure"],
   ["POST /status", "relay_status"],
   ["POST /handoff", "relay_handoff"],
@@ -28,8 +26,7 @@ const TOOL_BY_ENDPOINT = new Map([
 export function toolFor(method, path) {
   const key = `${method} ${path}`;
   if (TOOL_BY_ENDPOINT.has(key)) return TOOL_BY_ENDPOINT.get(key);
-  if (path === "/dispatch" || path.startsWith("/dispatch/")) return "relay_dispatch";
-  return null;
+  return key;
 }
 
 export function cardOf(path, q, b) {
@@ -37,7 +34,8 @@ export function cardOf(path, q, b) {
     const n = Number(b?.id ?? q?.id);
     return Number.isInteger(n) && n > 0 ? n : null;
   }
-  return null;
+  const n = Number(b?.card ?? q?.card);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 export function seatOf(auth, q, b) {
@@ -46,7 +44,7 @@ export function seatOf(auth, q, b) {
 }
 
 // The operator's desktop (a "human" identity) polls /tasks & /peers on a timer; its traffic is
-// not relay-tool use. Off/warn mode carries no identity, so those requests are metered instead.
+// not relay-tool use. In off/warn mode, only requests carrying a seat name are metered.
 export function skipHuman(auth) {
   return !!auth?.identity && auth.identity.kind === "human";
 }
