@@ -9,9 +9,9 @@ import { seatWhyWithHub } from "../../lib/seat-why-hub.mjs";
 import { queuedWording } from "../../lib/turn-policy.mjs";
 
 test("park recovery command targets the exact persona and machine", () => {
-  assert.equal(reviveCommand("codex-2", "codex", "netcup"), "trantor up --machine netcup --as codex-2 codex");
+  assert.equal(reviveCommand("codex-2", "codex", "linuxbox"), "trantor up --machine linuxbox --as codex-2 codex");
   assert.equal(reviveCommand("codex-2", "codex"), "trantor up --as codex-2 codex");
-  assert.match(queuedWording(Number.MAX_SAFE_INTEGER, "oom", "codex", 1, Date.now(), reviveCommand("codex-2", "codex", "netcup")), /--machine netcup --as codex-2 codex/);
+  assert.match(queuedWording(Number.MAX_SAFE_INTEGER, "oom", "codex", 1, Date.now(), reviveCommand("codex-2", "codex", "linuxbox")), /--machine linuxbox --as codex-2 codex/);
 });
 test("numbered agents resolve before routing; provider pins survive", () => {
   assert.deepEqual(normalizeUpSeat({ specs: ["codex-2"] }), { specs: ["codex"], persona: "codex-2" });
@@ -38,7 +38,7 @@ test("restart clears the unbounded park deadline; finite backoff stays paced", (
   assert.equal(restartRetryAt(undefined), 0);
   assert.equal(restartRetryAt(1800000000000), 1800000000000);
 });
-const peer = { session: "codex-2:trantor", machine: "netcup", online: true, phase: "working", phaseSince: Date.now(), card: 16068, agent: "codex" };
+const peer = { session: "codex-2:trantor", machine: "linuxbox", online: true, phase: "working", phaseSince: Date.now(), card: 16068, agent: "codex" };
 const get = row => async () => ({ ok: true, json: { peers: [row] } });
 test("remote hub runner wins over stale local auth failure and card", async () => {
   const out = await seatWhyWithHub("trantor", "codex-2", { machine: "laptop", get: get(peer), local: () => { throw new Error("must not read stale local evidence"); } });
@@ -50,7 +50,7 @@ test("remote hub runner wins over stale local auth failure and card", async () =
 test("remote park and offline status retain the machine-specific revival command", async () => {
   for (const row of [{ ...peer, phase: "parked", status: "parked (oom)" }, { ...peer, online: false }]) {
     const out = await seatWhyWithHub("trantor", "codex-2", { machine: "laptop", get: get(row) });
-    assert.match(out.advice, /trantor up --machine netcup --as codex-2 codex/);
+    assert.match(out.advice, /trantor up --machine linuxbox --as codex-2 codex/);
   }
 });
 test("hub failure and local peers preserve offline diagnostics", async () => {

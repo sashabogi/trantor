@@ -268,8 +268,8 @@ EOF
 OUT21="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up codex-2 </dev/null 2>&1)"; RC21=$?
 ok "numbered parked seat resolves to its provider and restarts" '[ "$RC21" = "0" ]'
 ok "revival preserves codex-2 identity" 'echo "$OUT21" | grep -q "codex-2" && ! echo "$OUT21" | grep -q "unknown provider"'
-echo '{"machineLabel":"netcup"}' > "$TMP/.agent-bus/config.json"
-OUT22="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up --machine netcup --as codex-2 codex </dev/null 2>&1)"; RC22=$?
+echo '{"machineLabel":"linuxbox"}' > "$TMP/.agent-bus/config.json"
+OUT22="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up --machine linuxbox --as codex-2 codex </dev/null 2>&1)"; RC22=$?
 ok "park notice --as command accepts occupied parked seat" '[ "$RC22" = "0" ]'
 rm "$TMP/.agent-bus/park-codex-2-testproj.json"
 OUT23="$(CREW_MUX=tmux CREW_DRY_RUN=1 HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj "${CREW[@]}" up codex-2 </dev/null 2>&1)"; RC23=$?

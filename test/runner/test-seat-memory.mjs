@@ -97,7 +97,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     installSystemdStub(bin);
     writeStubHerdr(bin);
     writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    writeFileSync(join(bus, "config.json"), JSON.stringify({ machineLabel: "netcup", healthHeartbeat: false, seatMemory: { required: true, providers: { openai: "6G" } } }));
+    writeFileSync(join(bus, "config.json"), JSON.stringify({ machineLabel: "linuxbox", healthHeartbeat: false, seatMemory: { required: true, providers: { openai: "6G" } } }));
     writeFileSync(join(bin, "codex"), '#!/bin/sh\necho "The fixture deliberately ends its single turn for the memory failure test."\nexit 137\n', { mode: 0o755 });
     const sends = [], registrations = [];
     const project = "tt-memory", session = `codex-2:${project}`;
@@ -129,7 +129,7 @@ for (const scenario of ["kickoff-oom", "message-oom", "scope-refused"]) {
     await waitFor(() => sends.some(m => /PARKED/.test(m.text)), "runner did not report its memory park");
     const reason = scenario === "scope-refused" ? "memory-isolation" : "out-of-memory";
     assert.match(sends.find(m => /PARKED/.test(m.text)).text, new RegExp(reason));
-    assert.match(sends.find(m => /PARKED/.test(m.text)).text, /trantor up --machine netcup --as codex-2 codex/);
+    assert.match(sends.find(m => /PARKED/.test(m.text)).text, /trantor up --machine linuxbox --as codex-2 codex/);
     await waitFor(() => registrations.some(r => r.phase === "parked"), "runner did not publish parked presence");
     const park = JSON.parse(readFileSync(join(bus, `park-codex-2-${project}.json`), "utf8"));
     assert.equal(park.reason, reason);
