@@ -2,7 +2,7 @@
 // the pure helper. Pure inputs, pure assertions — no window. Reset short-forms are asserted
 // against Date.now()-relative timestamps so they cannot decay.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { chipFrom, isStale, isZombie, epochMs, promptCacheLine, sortRows, toneClass, untilLong, type BalanceRow } from "./balanceChips";
+import { chipFrom, isStale, isWindowStale, isZombie, epochMs, promptCacheLine, sortRows, toneClass, untilLong, windowAgeLabel, windowAgeMs, type BalanceRow } from "./balanceChips";
 
 // Rows are built from Date.now() and formatted a moment later: on a slow CI runner "2h" became
 // "1h 59m" and failed the v0.18.136 release. One frozen clock for the file.
@@ -350,5 +350,40 @@ describe("Claude windows from real-shaped rows (#13919)", () => {
       { name: "7d", usedPct: 61, resetsAt: now + 3 * 86400e3, locked: null },
     ]))!;
     expect(c.barPct).toBe(61);
+  });
+
+  it("shows per-window age and marks only windows older than 30 minutes stale (#15114)", () => {
+    const c = chipFrom(claude([
+      { name: "7d", usedPct: 49, resetsAt: now + 5 * 86400e3, locked: null, observedAt: now - 3 * 60_000 },
+      { name: "Fable", usedPct: 40, resetsAt: now + 5 * 86400e3, locked: null, scoped: true, observedAt: now - 45 * 60_000 },
+    ]), { now, snapshotTs: now })!;
+    expect(c.value).toBe("49% used 5d · 3m ago · 40% used Fable · 45m ago");
+    expect(c.segments).toEqual([
+      { name: "7d", text: "49% used 5d · 3m ago", age: "3m ago", stale: false },
+      { name: "Fable", text: "40% used Fable · 45m ago", age: "45m ago", stale: true },
+    ]);
+    expect(c.stale).toBe(false);
+    expect(c.tooltip).toContain("weekly 49% used, resets in 5d, 3m ago");
+    expect(c.tooltip).toContain("Fable window 40% used, resets in 5d, 45m ago, stale");
+  });
+
+  it("marks the chip stale when every active window is older than 30 minutes even on a fresh snapshot", () => {
+    const c = chipFrom(claude([
+      { name: "7d", usedPct: 49, resetsAt: now + 5 * 86400e3, observedAt: now - 31 * 60_000 },
+      { name: "Fable", usedPct: 40, scoped: true, ageMs: 40 * 60_000 },
+    ]), { now, snapshotTs: now })!;
+    expect(c.stale).toBe(true);
+    expect(c.segments?.every(s => s.stale)).toBe(true);
+    expect(c.tooltip).not.toContain("as of 0m ago");
+  });
+
+  it("uses 30 minutes as the per-window stale threshold and formats sub-minute ages in seconds", () => {
+    expect(windowAgeMs({ observedAt: now - 12_000 }, now)).toBe(12_000);
+    expect(windowAgeLabel(12_000)).toBe("12s ago");
+    expect(windowAgeLabel(3 * 60_000)).toBe("3m ago");
+    expect(isWindowStale({ observedAt: now - 30 * 60_000 }, now)).toBe(false);
+    expect(isWindowStale({ observedAt: now - (30 * 60_000 + 1) }, now)).toBe(true);
+    expect(isWindowStale({ ageMs: 31 * 60_000 }, now)).toBe(true);
+    expect(isWindowStale({}, now)).toBe(false);
   });
 });

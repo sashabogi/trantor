@@ -153,6 +153,65 @@ describe("PlansBar", () => {
     expect(chips?.contains(readout)).toBe(false);
   });
 
+  it("renders per-window age on Claude chips and greys only windows older than 30 minutes (#15114)", () => {
+    const now = Date.now();
+    const claudeReport = {
+      ts: now,
+      lowCount: 0,
+      stale: false,
+      entries: [
+        {
+          provider: "claude",
+          label: "Claude",
+          kind: "windows" as const,
+          ok: true,
+          low: false,
+          windows: [
+            { name: "7d", usedPct: 49, resetsAt: now + 5 * 86400e3 + 30_000, observedAt: now - 3 * 60_000 },
+            { name: "Fable", usedPct: 40, resetsAt: now + 5 * 86400e3 + 30_000, scoped: true, observedAt: now - 45 * 60_000 },
+          ],
+        },
+        { provider: "deepseek", label: "DeepSeek", kind: "prepaid" as const, ok: true, low: false, remaining: 14 },
+      ],
+    };
+    act(() => root.render(<PlansBar report={claudeReport} failure={null} refreshError={null} machines={null} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
+    const claudeChip = host.querySelector<HTMLButtonElement>('[data-chip="claude"]');
+    const weekly = claudeChip?.querySelector<HTMLElement>('[data-window="7d"]');
+    const fable = claudeChip?.querySelector<HTMLElement>('[data-window="Fable"]');
+    expect(weekly?.textContent).toBe("49% used 5d · 3m ago");
+    expect(weekly?.hasAttribute("data-stale")).toBe(false);
+    expect(weekly?.style.opacity).toBe("");
+    expect(fable?.textContent).toBe("40% used Fable · 45m ago");
+    expect(fable?.getAttribute("data-stale")).toBe("true");
+    expect(fable?.style.opacity).toBe("0.55");
+    expect(fable?.style.color).toBe("var(--v2-faint)");
+    expect(claudeChip?.hasAttribute("data-stale")).toBe(false);
+    expect(claudeChip?.getAttribute("title")).toContain("45m ago, stale");
+    expect(host.querySelector<HTMLElement>("[data-bar-chips]")?.style.opacity).toBe("");
+
+    const allStaleReport = {
+      ...claudeReport,
+      entries: [
+        {
+          provider: "claude",
+          label: "Claude",
+          kind: "windows" as const,
+          ok: true,
+          low: false,
+          windows: [
+            { name: "7d", usedPct: 49, resetsAt: now + 5 * 86400e3 + 30_000, observedAt: now - 35 * 60_000 },
+            { name: "Fable", usedPct: 40, scoped: true, observedAt: now - 45 * 60_000 },
+          ],
+        },
+      ],
+    };
+    act(() => root.render(<PlansBar report={allStaleReport} failure={null} refreshError={null} machines={null} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
+    const staleChip = host.querySelector<HTMLButtonElement>('[data-chip="claude"]');
+    expect(staleChip?.getAttribute("data-stale")).toBe("true");
+    expect(staleChip?.querySelector('[data-window="7d"]')?.getAttribute("data-stale")).toBe("true");
+    expect(staleChip?.querySelector('[data-window="Fable"]')?.getAttribute("data-stale")).toBe("true");
+  });
+
   it("has a labelled refresh control", () => {
     const onRefresh = vi.fn();
     act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={null} spinning={false} onRefresh={onRefresh} onOpenUsage={() => {}} />));

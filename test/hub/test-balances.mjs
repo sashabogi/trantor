@@ -178,6 +178,15 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
     "Claude OAuth: stale marking also covers an old status-line window");
   ok(fmtBalance(stale).includes("Fable 40% used · 36m old · STALE"), "fmtBalance: cached windows display their age and stale state");
 
+  writeLive(now - 2 * 60_000, 25, 53);
+  const split = await read();
+  const splitSevenDay = split.windows.find(w => w.name === "7d");
+  const splitFable = split.windows.find(w => w.name === "Fable");
+  ok(splitSevenDay?.usedPct === 53 && splitSevenDay.ageMs === 2 * 60_000 && splitSevenDay.stale === false,
+    "Claude OAuth: fresh status-line weekly window stays unstale while OAuth is throttled");
+  ok(splitFable?.usedPct === 40 && splitFable.observedAt === started && splitFable.ageMs === 36 * 60_000 && splitFable.stale === true,
+    "Claude OAuth: cached Fable keeps its own stale age alongside fresh status-line windows");
+
   const cachePath = join(home, ".agent-bus", "usage-claude-oauth.json");
   const cache = readFileSync(cachePath, "utf8");
   const published = JSON.stringify(snapshotPayload([stale], { machine: "mac", profile: {}, ts: now }));
@@ -378,6 +387,32 @@ const gU = await get("/balances?machine=Nobody");
 ok(gU.by === "mac:b", "machine: an unknown machine falls back to the legacy snapshot");
 await post("/balances", { ts: 100, machine: "MacBook", balances: [] });
 ok((await get("/balances?machine=MacBook")).ts === 3000, "machine: an older push for a machine is rejected");
+
+// #15114: GET /balances refreshes per-window ageMs and stale from observedAt at read time.
+{
+  const readNow = Date.now();
+  await post("/balances", {
+    ts: readNow,
+    by: "mac:age",
+    machine: "AgeMac",
+    profile: { claude: { plan: "max", tier: "capped-sub" } },
+    balances: [{
+      provider: "claude", label: "Claude", kind: "windows", ok: true,
+      windows: [
+        { name: "7d", usedPct: 49, resetsAt: readNow + 5 * 86400e3, observedAt: readNow - 3 * 60_000, ageMs: 0, stale: false },
+        { name: "Fable", usedPct: 40, resetsAt: readNow + 5 * 86400e3, scoped: true, observedAt: readNow - 45 * 60_000, ageMs: 0, stale: false },
+      ],
+    }],
+  });
+  const gAge = await get("/balances?machine=AgeMac");
+  const cAge = gAge.entries.find(e => e.provider === "claude");
+  const w7d = cAge?.windows?.find(w => w.name === "7d");
+  const wFable = cAge?.windows?.find(w => w.name === "Fable");
+  ok(w7d?.observedAt === readNow - 3 * 60_000 && w7d.ageMs >= 3 * 60_000 && w7d.stale === false,
+    "hub: GET /balances refreshes fresh window ageMs from observedAt");
+  ok(wFable?.observedAt === readNow - 45 * 60_000 && wFable.ageMs >= 45 * 60_000 && wFable.stale === true,
+    "hub: GET /balances marks a 45m-old cached Fable window stale at read time");
+}
 
 // per-machine snapshots survive a hub restart (JSON store whitelist)
 await new Promise(r => setTimeout(r, 1500));   // let the 1s persist tick flush

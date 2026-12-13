@@ -24,10 +24,11 @@ export async function readBalances(client: HubClient): Promise<BalancesReport> {
   return isLocal ? client.balances(machine) : client.balances(machine).catch(() => new HubClient(LOCAL_HUB).balances(machine));
 }
 
+export type PlansReport = Omit<BalancesReport, "entries"> & { entries: readonly BalanceRow[] };
+
 /** The rows the bottom bar draws a chip for, in its order. */
-export function visibleBalanceRows(report: BalancesReport | null): BalanceRow[] {
-  // SAFETY: /balances entries carry provider fields the narrow BalanceEntry type omits; classic decodes the same way.
-  const rows = (report?.entries ?? []) as BalanceRow[];
+export function visibleBalanceRows(report: PlansReport | null): BalanceRow[] {
+  const rows = [...(report?.entries ?? [])];
   const ts = report?.ts ?? 0;
   return sortRows(rows.filter(e => !isZombie(e, ts))).filter(e => chipFrom(e, { snapshotTs: ts }) != null);
 }

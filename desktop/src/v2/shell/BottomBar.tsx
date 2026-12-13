@@ -2,14 +2,14 @@
 // balanceChips so the two bars can never disagree (#v2-F).
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { RefreshCw, Server } from "lucide-react";
-import type { BalancesReport, HubClient, MachineHealthRow, MachinesHealthReport } from "../../shared/api/client";
+import type { HubClient, MachineHealthRow, MachinesHealthReport } from "../../shared/api/client";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { BrandMark } from "../../features/fleet/BrandMark";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
 import { Ring } from "../ui/Ring";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
-import { useBalances, visibleBalanceRows } from "./useBalances";
+import { useBalances, visibleBalanceRows, type PlansReport } from "./useBalances";
 import type { LocalHub } from "./useLocalHub";
 
 const CHIP_TONE = {
@@ -18,7 +18,7 @@ const CHIP_TONE = {
   fail: { bg: "var(--v2-bad-soft)", border: "var(--v2-bad-edge)", value: "var(--v2-bad)", bar: "var(--v2-bad)" },
 } as const;
 
-function balanceChips(report: BalancesReport | null): BalanceChip[] {
+function balanceChips(report: PlansReport | null): BalanceChip[] {
   const ts = report?.ts ?? 0;
   return visibleBalanceRows(report)
     .map(e => chipFrom(e, { snapshotTs: ts }))
@@ -30,13 +30,31 @@ function PlanChip({ chip, onOpen, compact }: { chip: BalanceChip; onOpen: () => 
   const t = CHIP_TONE[chip.tone];
   return (
     <button type="button" onClick={onOpen} title={`${chip.tooltip}. Open Usage and costs`} data-chip={chip.key}
+      data-stale={chip.stale || undefined}
       aria-label={compact ? `${chip.label} ${chip.value}` : undefined}
       className="inline-flex shrink-0 items-center gap-[7px] rounded-lg px-[9px] py-1 text-v2-body font-medium text-[var(--v2-text)]"
       style={{ background: t.bg, border: `1px solid ${t.border}` }}>
       <BrandMark icon={chip.icon} mono={chip.mono} hue={chip.hue} fg={chip.fg} />
       {!compact && chip.label}
       <Ring pct={chip.barPct} label={`${chip.label} plan usage`} size={24} title={chip.tooltip} />
-      <span className="v2-mono whitespace-nowrap" style={{ color: t.value }}>{chip.value}</span>
+      {chip.segments?.length ? (
+        <span className="v2-mono whitespace-nowrap">
+          {chip.segments.map((seg, i) => (
+            <span key={`${seg.name}-${i}`}>
+              {i > 0 && <span aria-hidden style={{ color: "var(--v2-faint)" }}>{" · "}</span>}
+              <span
+                data-window={seg.name}
+                data-stale={seg.stale || undefined}
+                style={seg.stale ? { color: "var(--v2-faint)", opacity: 0.55 } : { color: t.value }}
+              >
+                {seg.text}
+              </span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="v2-mono whitespace-nowrap" style={{ color: t.value }}>{chip.value}</span>
+      )}
     </button>
   );
 }
@@ -84,7 +102,7 @@ function clipLine(s: string): string {
 }
 
 export type PlansBarProps = {
-  report: BalancesReport | null;
+  report: PlansReport | null;
   failure: string | null;
   refreshError: string | null;
   machines: MachinesHealthReport | null;
