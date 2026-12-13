@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.90 (2026-12-13)
+
+- The app stops saying the CLI is too old once you've updated it outside the app. It checks the CLI again when the window comes back into focus, every few minutes, and after a call fails, and the banner clears as soon as the CLI is new enough.
+- The footer shows how old each Claude usage number is and marks a stale one as stale, instead of showing an old number as if it were current.
+- The agent CLI rows in Settings read the same version table the CLI uses, so the app and `trantor doctor` always agree on what's supported.
+- Codex up to 0.177.3 and opencode up to 1.19.6 now count as verified, so Settings stops marking them as newer than tested.
+
 ## CLI 0.18.195 (2026-12-13)
 
 - `trantor up`, `trantor open` and remote placement check each agent CLI's version before launching. A CLI below Trantor's minimum is refused with the version you have, the version needed, the feature that needs it and the command that updates it. A CLI newer than Trantor has verified gets one quiet line. `trantor doctor` and the desktop app read the same version table, so they can't disagree.
