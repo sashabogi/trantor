@@ -118,7 +118,7 @@ test("readKimiAuth: empty file, missing file, invalid JSON, legacy folder alone,
 test("kimiMachinesFromCapacity and kimiSignedOutMessage name only other OAuth-signed-in machines", () => {
   assert.equal(
     kimiSignedOutMessage(),
-    "Kimi is signed out here; not signed in on any known machine (no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
+    "Kimi is signed out here; no other machine has reported Kimi signed in (no token in ~/.kimi-code/credentials/kimi-code.json) — run: kimi login",
   );
   const capacity = {
     budgets: {
@@ -183,7 +183,7 @@ test("providerStatus with fixture capacity snapshot: one machine signed in, none
     }),
   });
   assert.equal(noneSignedIn.state, "not_logged_in");
-  assert.match(noneSignedIn.reason, /signed out here; not signed in on any known machine/);
+  assert.match(noneSignedIn.reason, /signed out here; no other machine has reported Kimi signed in/);
   assert.doesNotMatch(noneSignedIn.reason, /trantor up --machine/);
 
   const [hubUnreachable] = await providerStatus({
@@ -194,7 +194,7 @@ test("providerStatus with fixture capacity snapshot: one machine signed in, none
     fetchCapacity: async () => { throw new Error("ECONNREFUSED"); },
   });
   assert.equal(hubUnreachable.state, "not_logged_in");
-  assert.match(hubUnreachable.reason, /signed out here; not signed in on any known machine/);
+  assert.match(hubUnreachable.reason, /signed out here; no other machine has reported Kimi signed in/);
   assert.doesNotMatch(hubUnreachable.reason, /trantor up --machine/);
 });
 
