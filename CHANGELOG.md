@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.197 (2026-12-13)
+
+- Every machine that runs seats now reports its own provider sign-ins and quotas to the hub, not only the Mac. On Linux, `trantor balances up` installs a systemd service for the collector (launchd stays on the Mac), and each row carries the machine's name. `trantor capacity` lists each provider once per machine, so Trantor can tell you which machine Kimi is signed in on when it's signed out on this one.
+
 ## CLI 0.18.196 (2026-12-13)
 
 - Codex up to 0.177.3 and opencode up to 1.19.6 count as verified, so doctor and launches stop calling them newer than tested.
