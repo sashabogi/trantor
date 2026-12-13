@@ -1,13 +1,14 @@
-//! Agent CLI compatibility (#14030): one Rust-owned row per agent CLI — minimum, verified up to,
+//! Agent CLI compatibility (#14030): one shared row per agent CLI — minimum, verified up to,
 //! and per feature the verified range plus one line of why.
 //! Below the minimum is one banner; newer than verified is a quiet line; fine is nothing.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+#[derive(Deserialize)]
 pub(crate) struct FeatureSpec {
     pub(crate) name: &'static str,
     pub(crate) verified_from: &'static str,
@@ -15,6 +16,8 @@ pub(crate) struct FeatureSpec {
     pub(crate) why: &'static str,
 }
 
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub(crate) struct AgentCliSpec {
     /// The binary name as it is probed (`claude --version`).
     pub(crate) cli: &'static str,
@@ -27,49 +30,15 @@ pub(crate) struct AgentCliSpec {
     /// means the command could not be confirmed for an install method — the UI then says "update
     /// it the way you installed it" instead of guessing.
     pub(crate) update_command: Option<&'static str>,
-    pub(crate) features: &'static [FeatureSpec],
+    pub(crate) features: Vec<FeatureSpec>,
 }
 
-// #15787: Codex/Kimi bounds are observed working versions, not an audit; opencode's floor was measured in #15737.
-pub(crate) const AGENT_CLIS: &[AgentCliSpec] = &[
-    AgentCliSpec {
-        cli: "claude",
-        label: "Claude Code",
-        minimum: "2.1.215",
-        verified_up_to: "2.1.341",
-        update_command: Some("claude update"),
-        features: &[FeatureSpec {
-            name: "Mode menu",
-            verified_from: "2.1.326",
-            verified_to: "2.1.331",
-            why: "reads the mode line Claude Code prints under its input box",
-        }],
-    },
-    AgentCliSpec {
-        cli: "codex",
-        label: "Codex",
-        minimum: "0.157.0",
-        verified_up_to: "0.157.0",
-        update_command: Some("codex update"),
-        features: &[],
-    },
-    AgentCliSpec {
-        cli: "opencode",
-        label: "opencode",
-        minimum: "1.16.2",
-        verified_up_to: "1.16.2",
-        update_command: Some("opencode upgrade"),
-        features: &[],
-    },
-    AgentCliSpec {
-        cli: "kimi",
-        label: "Kimi",
-        minimum: "2.7.2",
-        verified_up_to: "2.10.0",
-        update_command: Some("kimi upgrade --yes"),
-        features: &[],
-    },
-];
+// Shared with crew launch and doctor; included at build time for the desktop.
+// Codex/Kimi bounds are observed working versions; opencode's floor was measured in #15737.
+pub(crate) static AGENT_CLIS: std::sync::LazyLock<Vec<AgentCliSpec>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../lib/agent-cli-versions.json"))
+        .expect("valid bundled agent CLI compatibility table")
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
@@ -236,7 +205,7 @@ async fn installed_version(cli: &str) -> Option<String> {
 #[tauri::command]
 pub(crate) async fn agent_cli_compatibility() -> Vec<AgentCliCompatibility> {
     let mut out = Vec::new();
-    for spec in AGENT_CLIS {
+    for spec in AGENT_CLIS.iter() {
         let raw = installed_version(spec.cli).await;
         out.push(compatibility(spec, raw.as_deref()));
     }
@@ -250,7 +219,7 @@ const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
 /// Updater output is captured for the failure line, not for an archive: bounded, tail-kept.
 const OUTPUT_CAP: usize = 8 * 1024;
 
-/// The update command as argv, straight from the Rust-owned table — never a shell, never a CLI
+/// The update command as argv, straight from the shared table — never a shell, never a CLI
 /// whose command could not be confirmed (#14030).
 pub(crate) fn update_argv(spec: &AgentCliSpec) -> Result<Vec<String>, String> {
     let Some(command) = spec.update_command else {

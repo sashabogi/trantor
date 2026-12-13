@@ -4,7 +4,7 @@
 // updater ever runs from a test.
 use super::*;
 
-const SPEC: &AgentCliSpec = &AGENT_CLIS[0];
+
 
 fn claude() -> &'static AgentCliSpec {
     AGENT_CLIS.iter().find(|s| s.cli == "claude").expect("claude row")
@@ -23,10 +23,10 @@ fn version_parse_accepts_the_claude_code_suffix_and_rejects_non_versions() {
 
 #[test]
 fn the_table_only_declares_versions_that_parse() {
-    for spec in AGENT_CLIS {
+    for spec in AGENT_CLIS.iter() {
         assert!(release_version_parts(spec.minimum).is_some(), "{} minimum", spec.cli);
         assert!(release_version_parts(spec.verified_up_to).is_some(), "{} verified_up_to", spec.cli);
-        for f in spec.features {
+        for f in &spec.features {
             assert!(release_version_parts(f.verified_from).is_some(), "{} {}", spec.cli, f.name);
             assert!(release_version_parts(f.verified_to).is_some(), "{} {}", spec.cli, f.name);
         }
@@ -34,31 +34,31 @@ fn the_table_only_declares_versions_that_parse() {
 }
 
 #[test]
-fn each_state_classifies_against_the_rust_owned_table() {
-    let below = compatibility(SPEC, Some("2.1.100 (Claude Code)"));
+fn each_state_classifies_against_the_shared_table() {
+    let below = compatibility(claude(), Some("2.1.100 (Claude Code)"));
     assert_eq!(below.state, "below_minimum");
     assert_eq!(below.installed.as_deref(), Some("2.1.100"));
     let reason = below.reason.expect("below minimum carries a reason");
     assert!(reason.contains("Mode menu needs 2.1.326"), "{reason}");
     assert!(reason.contains("reads the mode line"), "{reason}");
 
-    assert_eq!(compatibility(SPEC, Some("2.1.215")).state, "ok");
-    assert_eq!(compatibility(SPEC, Some("2.1.331 (Claude Code)")).state, "ok");
-    assert_eq!(compatibility(SPEC, Some("2.1.331 (Claude Code)")).reason, None);
+    assert_eq!(compatibility(claude(), Some("2.1.215")).state, "ok");
+    assert_eq!(compatibility(claude(), Some("2.1.331 (Claude Code)")).state, "ok");
+    assert_eq!(compatibility(claude(), Some("2.1.331 (Claude Code)")).reason, None);
 
-    let newer = compatibility(SPEC, Some("2.1.400"));
+    let newer = compatibility(claude(), Some("2.1.400"));
     assert_eq!(newer.state, "newer_than_verified");
     let reason = newer.reason.expect("newer than verified carries the quiet line");
     assert!(reason.contains("newer than the newest release Trantor has verified (2.1.341)"), "{reason}");
     assert!(reason.contains("Mode menu was verified on 2.1.326..2.1.331"), "{reason}");
 
-    assert_eq!(compatibility(SPEC, None).state, "not_installed");
-    assert_eq!(compatibility(SPEC, None).installed, None);
+    assert_eq!(compatibility(claude(), None).state, "not_installed");
+    assert_eq!(compatibility(claude(), None).installed, None);
 }
 
 #[test]
 fn an_unreadable_version_never_fires_the_banner_but_shows_the_raw_output() {
-    let unreadable = compatibility(SPEC, Some("something went wrong"));
+    let unreadable = compatibility(claude(), Some("something went wrong"));
     assert_eq!(unreadable.state, "not_installed");
     assert_eq!(unreadable.installed.as_deref(), Some("something went wrong"));
     let reason = unreadable.reason.expect("the raw output is named");
@@ -68,20 +68,20 @@ fn an_unreadable_version_never_fires_the_banner_but_shows_the_raw_output() {
 
 #[test]
 fn a_feature_is_in_range_only_inside_its_verified_range() {
-    let in_range = compatibility(SPEC, Some("2.1.331"));
+    let in_range = compatibility(claude(), Some("2.1.331"));
     assert_eq!(in_range.features.len(), 1);
     assert!(in_range.features[0].in_range);
-    assert!(compatibility(SPEC, Some("2.1.326")).features[0].in_range);
+    assert!(compatibility(claude(), Some("2.1.326")).features[0].in_range);
 
     // Inside the app's range but outside the feature's: the CLI reads ok, the feature says so.
-    let below_feature = compatibility(SPEC, Some("2.1.220"));
+    let below_feature = compatibility(claude(), Some("2.1.220"));
     assert_eq!(below_feature.state, "ok");
     assert!(!below_feature.features[0].in_range);
     assert!(below_feature.reason.is_none());
 
-    let above_feature = compatibility(SPEC, Some("2.1.400"));
+    let above_feature = compatibility(claude(), Some("2.1.400"));
     assert!(!above_feature.features[0].in_range);
-    assert_eq!(compatibility(SPEC, None).features[0].in_range, false);
+    assert_eq!(compatibility(claude(), None).features[0].in_range, false);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn update_refuses_a_cli_without_a_command() {
         minimum: "1.0.0",
         verified_up_to: "1.0.0",
         update_command: None,
-        features: &[],
+        features: vec![],
     };
     let err = update_argv(&spec).expect_err("a None command must refuse");
     assert!(err.contains("no confirmed update command"), "{err}");

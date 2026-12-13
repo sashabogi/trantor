@@ -1,0 +1,45 @@
+[
+  {
+    "cli": "claude",
+    "label": "Claude Code",
+    "minimum": "2.1.215",
+    "verified_up_to": "2.1.341",
+    "update_command": "claude update",
+    "features": [
+      {
+        "name": "Mode menu",
+        "verified_from": "2.1.326",
+        "verified_to": "2.1.331",
+        "why": "reads the mode line Claude Code prints under its input box"
+      }
+    ],
+    "minimum_feature": "Mode menu"
+  },
+  {
+    "cli": "codex",
+    "label": "Codex",
+    "minimum": "0.157.0",
+    "verified_up_to": "0.157.0",
+    "update_command": "codex update",
+    "features": [],
+    "minimum_feature": "Codex crew sessions"
+  },
+  {
+    "cli": "opencode",
+    "label": "opencode",
+    "minimum": "1.16.2",
+    "verified_up_to": "1.16.2",
+    "update_command": "opencode upgrade",
+    "features": [],
+    "minimum_feature": "opencode crew sessions"
+  },
+  {
+    "cli": "kimi",
+    "label": "Kimi",
+    "minimum": "2.7.2",
+    "verified_up_to": "2.10.0",
+    "update_command": "kimi upgrade --yes",
+    "features": [],
+    "minimum_feature": "Kimi crew sessions"
+  }
+]

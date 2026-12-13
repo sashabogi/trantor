@@ -18,6 +18,8 @@ function runRemote(command, args, env) {
   if (env) options.env = env;
   const result = spawnSync(command, args, options);
   if (result.error) throw result.error;
+  // Launch compatibility notes are stderr; stdout remains the remote JSON protocol.
+  if (result.stderr?.trim()) console.error(result.stderr.trim());
   if (!result.stdout?.trim()) throw new Error(result.stderr?.trim() || `SSH exited ${result.status}`);
   return result.stdout.trim();
 }
