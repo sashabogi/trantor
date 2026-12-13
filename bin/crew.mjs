@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { checkAgentCliLaunch } from "../lib/agent-cli-compatibility.mjs";
 import { seatProcesses } from "./crew/processes.mjs";
 import { allocatePersona } from "../lib/persona.mjs";
 import { join } from "node:path";
@@ -103,6 +104,7 @@ async function runUp(args, verify = true) {
     const missing = agents
       .map(agent => seatCliProblem(agent, cli => commandExists(cli, ctx.env))).filter(Boolean);
     if (missing.length) { for (const line of missing) console.error(line); return 1; }
+    checkAgentCliLaunch(agents, { env: ctx.env });
     const config = readConfig();
     const localNames = localMachineIds({ config, env: ctx.env, home: ctx.home });
     const capacity = await fetchHubCapacity({ hub: ctx.hub, home: ctx.home, env: ctx.env, project: ctx.project });

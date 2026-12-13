@@ -1,3 +1,4 @@
+import { checkAgentCliLaunch } from "../../lib/agent-cli-compatibility.mjs";
 import { offerRestore } from "./restore.mjs";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -191,6 +192,7 @@ function reattach(ctx, workspace, pane, id) {
   const renamed = herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   if (!renamed.ok) { dropState(ctx, ctx.project, "orch"); return false; }
   if (!paneHasAgent(ctx, pane)) {
+    checkAgentCliLaunch(["claude"], ctx);
     const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
     reportOrchestrator(ctx, pane, id);
@@ -318,6 +320,7 @@ export async function openOrchestrator(ctx, args) {
     const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
     const prior = tracked(ctx, live);
     if (reattach(ctx, prior.workspace, prior.pane, id)) { await offerRestore(ctx); return 0; }
+    checkAgentCliLaunch(["claude"], ctx);
     const chosen = chooseWorkspace(ctx, live, prior.workspace);
     // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
     // The appended duplicate made the next `up` close the "stale" copy of the live workspace.

@@ -342,45 +342,37 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   fh.close();
 }
 
-// 5. Claude Code version states (#14030): below the audited minimum warns with the CLI's own
-// updater as the fix, newer than verified is a quiet note, in range is ok — and the parse
-// accepts the "(Claude Code)" suffix `claude --version` really prints.
+// #14030: the same shared bounds as desktop/startup, once per installed binary.
 {
-  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { AGENT_CLIS } = await import("../../lib/agent-cli-compatibility.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const mkClaude = (version) => {
-    const d = mkdtempSync(join(tmpdir(), "trantor-claude-"));
-    writeFileSync(join(d, "claude"), `#!/bin/sh\necho "${version}"\n`);
-    chmodSync(join(d, "claude"), 0o755);
-    return d;
-  };
-  const runClaude = (binDir) => {
-    const opts = { encoding: "utf8", env: { HOME: homedir(), PATH: `${binDir}:/usr/bin:/bin` }, maxBuffer: 8 * 1024 * 1024 };
-    try { return JSON.parse(execFileSync(process.execPath, [join(HERE, "bin", "doctor.mjs"), "--json"], opts)); }
-    catch (e) { return JSON.parse(e.stdout); }
-  };
-
-  // (a) below the audited minimum — the one loud state, with claude update as the fix
-  let r = runClaude(mkClaude("2.1.100 (Claude Code)"));
-  let sec = [...r.ok, ...r.issues, ...r.notes].filter(e => String(e.section || "").startsWith("claude"));
-  ok("below the audited minimum warns with installed, needed and the feature that needs it",
-    sec.some(e => /claude 2\.1\.100 \(Claude Code\) is older than Trantor has audited \(2\.1\.215\)/.test(e.message) && /Mode menu needs 2\.1\.326/.test(e.message)),
-    sec.map(e => e.message).join(" | "));
-  ok("…and the fix is Claude Code's own updater, never a guess",
-    sec.some(e => (e.fix || "").startsWith("claude update")), sec.map(e => e.fix).join(" | "));
-
-  // (b) in range — ok, and the "(Claude Code)" suffix parses
-  r = runClaude(mkClaude("2.1.331 (Claude Code)"));
-  ok("the suffix claude --version really prints parses, and in range reads ok",
-    r.ok.some(e => /claude 2\.1\.331 \(Claude Code\) within the verified range \(2\.1\.215–2\.1\.331\)/.test(e.message)),
-    r.ok.filter(e => String(e.section || "").startsWith("claude")).map(e => e.message).join(" | "));
-
-  // (c) newer than verified — a quiet note, never a warning
-  r = runClaude(mkClaude("2.1.400 (Claude Code)"));
-  const asNote = r.notes.some(e => /claude 2\.1\.400 \(Claude Code\) is newer than the releases Trantor has verified \(up to 2\.1\.331\)/.test(e.message));
-  const asIssue = r.issues.some(e => /is newer than the releases Trantor has verified/.test(e.message));
-  ok("newer than the verified range is a quiet note, never a warning", asNote && !asIssue,
-    r.notes.filter(e => String(e.section || "").startsWith("claude")).map(e => e.message).join(" | "));
+  const home = mkdtempSync(join(tmpdir(), "trantor-doctor-versions-"));
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  try {
+    for (const state of ["old", "ok", "newer"]) {
+      for (const spec of AGENT_CLIS) {
+        const version = state === "old" ? "0.0.1" : state === "newer" ? "99.0.0" : spec.verified_up_to;
+        const raw = spec.cli === "codex" ? `codex-cli ${version}` : `${version} (CLI)`;
+        writeFileSync(join(bin, spec.cli), `#!/bin/sh\necho '${raw}'\n`, { mode: 0o755 });
+      }
+      const opts = { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, maxBuffer: 8 * 1024 * 1024 };
+      let r;
+      try { r = JSON.parse(execFileSync(process.execPath, [join(HERE, "bin/doctor.mjs"), "--json"], opts)); }
+      catch (e) { r = JSON.parse(e.stdout); }
+      const section = entries => entries.filter(e => e.section === "agent CLI versions");
+      const rows = section([...r.ok, ...r.issues, ...r.notes]);
+      ok(`${state}: exactly one version line per installed CLI`, rows.length === AGENT_CLIS.length, JSON.stringify(rows));
+      for (const spec of AGENT_CLIS) {
+        const expected = section(state === "old" ? r.issues : state === "ok" ? r.ok : r.notes);
+        const row = expected.find(e => e.message.startsWith(`${spec.cli} `));
+        ok(`${spec.cli} ${state}: correct severity and version bounds`, !!row && (state === "old"
+          ? ["0.0.1", spec.minimum, spec.minimum_feature, spec.update_command].every(text => row.message.includes(text)) && row.fix === spec.update_command
+          : row.message.includes(spec.verified_up_to) && (state !== "newer" || row.message.includes("newer than verified"))), JSON.stringify(row));
+      }
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
