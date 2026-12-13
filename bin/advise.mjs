@@ -260,7 +260,7 @@ async function hubAdvice(input, argv) {
 
 // ---- CLI ---- is-main guard via an ENCODED file URL: a hand-built `file://${argv[1]}` no-ops when the
 // install path holds a URL-reserved char (a SPACE in ".../Application Support/..."). See profile.mjs.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input;
   const argv = process.argv.slice(2);
   if (!argv.includes("--demo")) {

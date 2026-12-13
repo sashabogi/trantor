@@ -17,7 +17,6 @@ pub(crate) struct FeatureSpec {
 }
 
 #[derive(Deserialize)]
-#[serde(bound(deserialize = "'de: 'static"))]
 pub(crate) struct AgentCliSpec {
     /// The binary name as it is probed (`claude --version`).
     pub(crate) cli: &'static str,

@@ -505,7 +505,7 @@ process.exit(0);
   rmSync(join(home, ".kimi-code", "credentials", "kimi-code.json"), { force: true });
   const kimiHubDown = await runAsync("bin/crew.mjs", ["up", "kimi"], { env: makeEnv({ RELAY_URL: "http://127.0.0.1:1" }), cwd: repo });
   assert.equal(kimiHubDown.status, 1);
-  assert.match(kimiHubDown.stderr, /Kimi is signed out here \(no token in/);
+  assert.match(kimiHubDown.stderr, /Kimi is signed out here[;(].*no token in/);
   assert.equal(kimiHubDown.stdout.trim(), "");
 
   capMode = "error";
