@@ -124,13 +124,15 @@ test("published records retain provider, plan, kind, usage, reset, machine and o
     cachePath: join(dir, "publish-cache.json"),
     now: () => 5_000,
     required: true,
+    targets: ["/balances"],
+    fallbackSession: "",
     post: async (target, body) => {
       writes.push({ target, body });
       return { ok: true, status: 200 };
     },
   });
   assert.equal(accepted, true);
-  assert.equal(writes.length, 2);
+  assert.equal(writes.length, 1);
   const row = writes[0].body.balances[0];
   assert.equal(row.provider, "kimi");
   assert.equal(row.plan, "coding");
