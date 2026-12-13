@@ -469,21 +469,30 @@ public final class ChatStore {
     }
 
     private var transcriptMatches: [UUID: Int] {
-        var used = Set<Int>()
+        // turn index -> how many sent messages it already accounts for
+        var used: [Int: Int] = [:]
         var matches: [UUID: Int] = [:]
         // A cancelled message was never typed, so a later turn with the same words is not its echo.
         for prompt in outgoing where prompt.session == snapshot.session && prompt.delivery != .cancelled {
             if let seenIndex = prompt.seenIndex {
-                used.insert(seenIndex); matches[prompt.id] = seenIndex
+                used[seenIndex, default: 0] += 1; matches[prompt.id] = seenIndex
                 continue
             }
+            // Messages sent while the session works arrive as ONE user turn, so a resent duplicate
+            // shows up twice inside a single turn. A turn clears as many messages as it holds copies.
             if let turn = turns.first(where: {
-                $0.role == "user" && $0.idx >= prompt.firstEligibleIndex && !used.contains($0.idx) && $0.text.contains(prompt.text)
+                $0.role == "user" && $0.idx >= prompt.firstEligibleIndex
+                    && used[$0.idx, default: 0] < Self.copies(of: prompt.text, in: $0.text)
             }) {
-                matches[prompt.id] = turn.idx; used.insert(turn.idx)
+                matches[prompt.id] = turn.idx; used[turn.idx, default: 0] += 1
             }
         }
         return matches
+    }
+
+    static func copies(of text: String, in turnText: String) -> Int {
+        guard !text.isEmpty else { return 0 }
+        return turnText.components(separatedBy: text).count - 1
     }
 
     public var unmirroredOutgoing: [OutgoingPrompt] {

@@ -113,6 +113,17 @@ final class ChatStoreTests: XCTestCase {
         XCTAssertEqual(store.outgoing.map(\.delivery), [.seen, .seen])
     }
 
+    /// #16043: a resend while the session works lands in the SAME user turn as the original
+    /// (Claude Code merges queued messages), so one turn must clear both rows, never strand one.
+    func testResentDuplicateMergedIntoOneTurnClearsBothRows() async {
+        let store = store(StubHub())
+        _ = await store.send("it works as intended")
+        _ = await store.send("it works as intended")
+        store.merge(snapshot([turn(0, "it works as intended\n\nit works as intended", role: "user")]))
+        XCTAssertEqual(store.outgoing.map(\.delivery), [.seen, .seen])
+        XCTAssertTrue(store.unmirroredOutgoing.isEmpty)
+    }
+
     /// #13913: "sent" is the Mac relaying herdr's answer — text and Enter landed, the session
     /// has not picked them up. The phone keeps it queued (never failed, nothing re-sent) until
     /// the transcript echo marks it seen.
