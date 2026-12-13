@@ -48,7 +48,10 @@ if (!response.ok) {
   const configured = Object.keys(profileProviders);
   const env = resolveKeys(process.env);
   const detected = await detectedCliBalanceRows({ env });
-  const profileScoped = await fetchBalances(env, { only: configured.filter((p) => p !== "claude" && p !== "codex") });
+  const detectedProviders = new Set(detected.map((row) => row.provider));
+  const profileScoped = await fetchBalances(env, {
+    only: configured.filter((p) => !detectedProviders.has(p) && p !== "claude" && p !== "codex"),
+  });
   const balances = [...detected, ...profileScoped];
   const reason = response.reason || "unreachable";
   if (asJson) {

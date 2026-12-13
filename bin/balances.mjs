@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { fetchBalances, isLow, fmtBalance, snapshotPayload, DEFAULT_LOW, DEFAULT_LOW_QUOTA_PCT } from "../lib/balances.mjs";
-import { hostId } from "../lib/project.mjs";
+import { busDir, hostId, readConfig } from "../lib/project.mjs";
+import { machineLabel } from "../lib/machine-label.mjs";
 import { detectedCliBalanceRows } from "../lib/providers.mjs";
 import { loadProfile } from "./profile.mjs";
 import { resolveKeys } from "../lib/provider-keys.mjs";
@@ -32,7 +33,10 @@ function thresholds() {
 
 const env = resolveKeys(process.env);
 const detected = await detectedCliBalanceRows({ env });
-const profileScoped = await fetchBalances(env, { only: configured.filter((provider) => provider !== "claude" && provider !== "codex") });
+const detectedProviders = new Set(detected.map((row) => row.provider));
+const profileScoped = await fetchBalances(env, {
+  only: configured.filter((provider) => !detectedProviders.has(provider) && provider !== "claude" && provider !== "codex"),
+});
 const balances = [...detected, ...profileScoped];
 const low = thresholds();
 
@@ -40,8 +44,9 @@ const low = thresholds();
 // --require-push makes the scheduled collector fail unless the project hub accepts the snapshot.
 // "publishUsage": false means a seats-only machine: skip both pushes but still print the report.
 let publishFailed = false;
-if (!noPush && publishUsageEnabled()) {
-  const snap = snapshotPayload(balances, { machine: hostId(), profile: profileProviders });
+if (!noPush && publishUsageEnabled(join(busDir(), "config.json"))) {
+  const machine = machineLabel(readConfig()) || hostId();
+  const snap = snapshotPayload(balances, { machine, profile: profileProviders });
   try { await publishBudgetSnapshot(snap, { required: requirePush }); }
   catch (error) { publishFailed = true; console.error(`balances: ${error.message}`); }
 }

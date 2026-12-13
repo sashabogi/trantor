@@ -35,7 +35,7 @@ ok(fmtBalance({ ok: true, kind: "quota", label: "Kimi Code", plan: "intermediate
 // #12010 — the pushed snapshot carries the machine key and the provider profile.
 {
   const snap = snapshotPayload([{ provider: "deepseek" }], { machine: "MacBook", profile: { deepseek: { plan: "api", tier: "api" } }, ts: 5 });
-  ok(snap.machine === "MacBook" && snap.ts === 5 && snap.balances.length === 1, "snapshotPayload: carries machine, ts and balances");
+  ok(snap.machine === "MacBook" && snap.ts === 5 && snap.balances.length === 1 && snap.balances[0].machine === "MacBook", "snapshotPayload: carries machine on snapshot and rows, ts and balances");
   ok(snap.profile.deepseek?.tier === "api", "snapshotPayload: carries the provider profile");
   ok(snapshotPayload([], { machine: "m", profile: null }).profile && Object.keys(snapshotPayload([], { machine: "m", profile: null }).profile).length === 0, "snapshotPayload: a missing profile becomes {}");
   ok(snapshotPayload([], { machine: "m", profile: {}, by: "s" }).by === "s" && !("by" in snapshotPayload([], { machine: "m", profile: {} })), "snapshotPayload: by only when given");
@@ -308,21 +308,29 @@ ok(noKey.length === 0, "fetchBalances: provider configured but no key in env →
 const detectedHome = mkdtempSync(join(tmpdir(), "trantor-bal-detected-"));
 const detectedBin = join(detectedHome, "bin");
 mkdirSync(join(detectedHome, ".codex"), { recursive: true });
+mkdirSync(join(detectedHome, ".kimi-code", "credentials"), { recursive: true });
 mkdirSync(detectedBin, { recursive: true });
 writeFileSync(join(detectedBin, "codex"), "#!/bin/sh\nexit 0\n");
 chmodSync(join(detectedBin, "codex"), 0o755);
+writeFileSync(join(detectedBin, "kimi"), "#!/bin/sh\nexit 0\n");
+chmodSync(join(detectedBin, "kimi"), 0o755);
 writeFileSync(join(detectedHome, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "fake-token" } }));
+writeFileSync(join(detectedHome, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify({ access_token: "fake-kimi", refresh_token: "fake-ref" }));
 const detectedRows = await detectedCliBalanceRows({
   home: detectedHome,
   path: `${detectedBin}:/usr/bin:/bin`,
   env: {},
   probe: async (provider) => provider === "codex"
     ? { provider: "codex", label: "Codex", kind: "windows", ok: true, windows: [{ name: "5h", usedPct: 12 }] }
-    : null,
+    : provider === "kimi"
+      ? { provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 84 }
+      : null,
 });
 ok(!existsSync(join(detectedHome, ".agent-bus", "profile.json")), "registry balance detection: fixture has no quota profile entry");
 ok(detectedRows.some((entry) => entry.provider === "codex" && entry.ok),
   "registry balance detection: logged-in Codex produces a row without a profile entry");
+ok(detectedRows.some((entry) => entry.provider === "kimi" && entry.ok && entry.remainingPct === 84),
+  "registry balance detection: logged-in Kimi produces a row without a profile entry");
 
 // --- hub POST/GET /balances round-trip ---
 const dir = mkdtempSync(join(tmpdir(), "trantor-bal-"));
