@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.193 (2026-12-13)
+
+- A seat no longer starts work on the wrong base. When a contract names a base and the seat's branch still doesn't contain it after the runner's alignment step, the runner holds the turn, moves the card to blocked, and tells the orchestrator exactly why, with the base and the seat's head.
+
 ## CLI 0.18.192 (2026-12-12)
 
 - The hub keeps its dispatcher tables to a bounded size. Each kind of record has a retention window and a cap, the newest record for every key is always kept, and governance records (policy activations, rollout drills and approvals) are never removed. Pruning runs hourly in batches. It starts in dry-run mode, which only logs what it would delete, until you set `RELAY_DISPATCHER_PRUNE=on` on the hub.
