@@ -288,8 +288,13 @@ ok("every surviving brand came from a real seat line", bareBrands.every(b => /^[
   writeFileSync(join(h, "Library", "LaunchAgents", "com.trantor.duty.plist"),
     `<plist version="1.0"><dict><key>Label</key><string>com.trantor.duty</string><key>ProgramArguments</key><array><string>/bin/bash</string><string>${join(h, ".agent-bus", "duty-launch.sh")}</string></array></dict></plist>`);
   mkdirSync(join(h, ".agent-bus", "trantor-duty"), { recursive: true });
+  // A healthy launcher points at the INSTALLED CLI, never a seat worktree (#15982) — so the
+  // fixture's program is a fake installed copy, not the checkout under test (which may BE a
+  // worktree on a crew seat).
+  const crewRunner = join(h, "fake-install", "bin", "crew-runner.mjs");
+  mkdirSync(dirname(crewRunner), { recursive: true }); writeFileSync(crewRunner, "");
   writeFileSync(join(h, ".agent-bus", "duty-launch.sh"),
-    `#!/bin/bash\nexport PATH='/usr/bin:/bin'\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${JSON.stringify(join(HERE, "bin", "crew-runner.mjs"))} 'claude' ${JSON.stringify(join(h, ".agent-bus", "trantor-duty"))}\n`);
+    `#!/bin/bash\nexport PATH='/usr/bin:/bin'\n${nodeResolverSnippet()}\nexec "$NODE_BIN" ${JSON.stringify(crewRunner)} 'claude' ${JSON.stringify(join(h, ".agent-bus", "trantor-duty"))}\n`);
   let r = await runHome(h);
   ok("healthy modern launchers (exec-time node) read as ok, with no agent flagged",
     agentsOks(r).some(e => /every com\.trantor\.\* launch agent's program path exists \(2 agents\)/.test(e.message))
