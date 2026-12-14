@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.96 (2026-12-14)
+
+- Full auto hands a session off when its context fills up even when that project's chat isn't open in the app, for example when you're looking at another project or the session was handed off from your phone. It still hands off only once per session, and only when an agent is live in the pane.
+
+## CLI 0.18.204 (2026-12-14)
+
+- Trantor sees a Kimi login again after `kimi login`. Kimi 2.10 saves the login to a per-environment file, so doctor, `trantor provider status`, `trantor up kimi` and the usage numbers all said Kimi was signed out right after signing in.
+- `trantor machine list` fills in the versions for a machine that was added without them, such as a Linux server, and shows "herdr missing" instead of a blank line when a machine has no herdr.
+
 ## CLI 0.18.203 (2026-12-14)
 
 - Running out of usage now really does move the card. Before, other machines report their usage every 10 to 30 minutes, so 0.18.202 treated their numbers as stale and never found headroom. Usage readings now count for up to 45 minutes (set `quotaHeadroomMaxAgeMs` to change it), and older readings only count when there's clear room left.
