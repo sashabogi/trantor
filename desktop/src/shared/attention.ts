@@ -1,8 +1,11 @@
 import type { Card, FileHold, Message, Peer, Proposal } from "./api/client";
 import { BUSY_MS, ONLINE_MS } from "./presence";
-import { hasAnswered, hasSeen } from "./seen";
+import { hasSeen } from "./seen";
 import { hubActivity } from "../features/workspace/seatActivity";
-import { stalenessOf } from "../features/inbox/staleness";
+import {
+  inboxItemSession, isDeliveryMessage, makeInboxItems, needsYouItems, questionWaits,
+  type HoldItem, type InboxItem, type MessageItem, type ProposalItem,
+} from "../features/inbox/needsYou";
 import { isHostSession, seatLabel } from "../v2/ui/identity";
 
 /**
@@ -109,13 +112,14 @@ export type RankedSeat = {
   status?: string;
   card?: Card;
   lastSeen?: number;
+  /** The open Inbox item that put this seat in needs-you: a held edit, a proposal, or a question. */
+  needsYouItem?: InboxItem;
 };
 
 const SEEN_SEATS_KEY = "trantor.attention.seenSeats";
 const SEEN_SEATS_CAP = 500;
 const DONE_CARD_WINDOW_MS = 24 * 60 * 60 * 1000;
 const EPOCH_MS_FLOOR = 1_000_000_000_000;
-const NO_ACTION = /\bno (?:action|reply|response|answer|decision) (?:is )?(?:needed|required)\b|\bnothing to (?:do|decide)\b/i;
 
 const fallbackSeen = new Map<string, number>();
 const seenListeners = new Set<() => void>();
@@ -263,9 +267,8 @@ export function attentionOf(input: AttentionInput): Attention {
 }
 
 /**
- * Comparator implementing the single attention order everywhere:
- * rank (`needs-you` < `done` < `working` < `idle`), then most recent first (`ts` descending).
- * Returns `0` on equal rank and timestamp so `Array.prototype.sort` stays stable.
+ * The single attention order everywhere: rank (`needs-you` < `done` < `working` < `idle`), then most
+ * recent first (`ts` descending); `0` on a tie, so `Array.prototype.sort` stays stable.
  */
 export function compareAttention(
   a: Pick<Attention, "rank" | "ts">,
@@ -328,21 +331,15 @@ export function latestCardForSeat(
 }
 
 /**
- * True when a bus message to the operator is a live, unanswered blocking ask rather than a
- * completion delivery, status note, dry-run alert, or stale question.
+ * True when a bus message to the operator is a live Inbox question. It is the Inbox's own rule
+ * ({@link questionWaits}) minus completion deliveries, so no screen keeps a second copy of it.
  */
 export function isPendingAskMessage(
   message: Message,
   allMessages: readonly Message[],
   cards: readonly Card[],
 ): boolean {
-  if (hasAnswered(message.id)) return false;
-  if (NO_ACTION.test(message.text)) return false;
-  const kind = norm(message.kind);
-  if (kind === "delivery" || kind === "status") return false;
-  const asks = kind === "ask" || message.text.includes("?");
-  if (!asks) return false;
-  return !stalenessOf(message, [...allMessages], [], [...cards]).stale;
+  return !isDeliveryMessage(message) && questionWaits(message, allMessages, cards);
 }
 
 function projectOf(session: string, explicit?: string): string {
@@ -359,8 +356,8 @@ function peerOnline(peer: Peer, now: number): boolean {
 }
 
 /**
- * Rank every seat across the fleet into one ordered list (`needs-you` > `done` > `working` > `idle`,
- * most recent first within each rank). Shared by BottomBar and the Cmd-J jump palette.
+ * Rank every seat across the fleet (`needs-you` > `done` > `working` > `idle`, most recent first
+ * within a rank) for BottomBar and Cmd-J; an open Inbox needs-you item ranks the seat needs-you (#16267).
  */
 export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
   const now = input.now ?? Date.now();
@@ -371,28 +368,26 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
   const orchStates = input.orchestratorStates ?? {};
   const seenAt = input.seenAt;
 
-  const holdTs = new Map<string, number>();
-  for (const h of holds) {
-    if (h.status !== "pending") continue;
-    holdTs.set(h.session, Math.max(holdTs.get(h.session) ?? 0, h.ts));
+  const inboxNeedsYou = needsYouItems(makeInboxItems({ peers: input.peers, holds, proposals, messages, cards }));
+  const heldEdits = new Map<string, HoldItem>();
+  const pendingProposals = new Map<string, ProposalItem>();
+  const questions = new Map<string, MessageItem>();
+  const newest = <T extends InboxItem>(by: Map<string, T>, session: string, item: T) => {
+    const prev = by.get(session);
+    if (!prev || item.ts >= prev.ts) by.set(session, item);
+  };
+  for (const item of inboxNeedsYou) {
+    if (item.kind === "collision") newest(heldEdits, item.hold.session, item);
+    else if (item.kind === "proposal") newest(pendingProposals, item.proposal.session, item);
+    else if (!isDeliveryMessage(item.message)) newest(questions, item.from, item);
   }
 
-  const proposalTs = new Map<string, number>();
-  for (const p of proposals) {
-    if (p.status !== "pending") continue;
-    proposalTs.set(p.session, Math.max(proposalTs.get(p.session) ?? 0, p.ts));
-  }
-
-  const askTs = new Map<string, number>();
   const deliveryTs = new Map<string, { ts: number; unseen: boolean }>();
   for (const m of messages) {
-    if (isPendingAskMessage(m, messages, cards)) {
-      askTs.set(m.from, Math.max(askTs.get(m.from) ?? 0, m.ts));
-    } else if (norm(m.kind) === "delivery") {
-      const prev = deliveryTs.get(m.from);
-      if (!prev || m.ts >= prev.ts) {
-        deliveryTs.set(m.from, { ts: m.ts, unseen: !hasSeen(m.id) });
-      }
+    if (!isDeliveryMessage(m)) continue;
+    const prev = deliveryTs.get(m.from);
+    if (!prev || m.ts >= prev.ts) {
+      deliveryTs.set(m.from, { ts: m.ts, unseen: !hasSeen(m.id) });
     }
   }
 
@@ -416,11 +411,14 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
     const orchStatus = isOrch && project ? orchStates[project] : undefined;
     const orchTs = isOrch && project ? (input.orchestratorLastSeen?.[project] ?? 0) : 0;
     const effectiveStatus = orchStatus || peer?.status;
+    const heldEdit = heldEdits.get(session);
+    const pendingProposal = pendingProposals.get(session);
+    const question = questions.get(session);
     const delivery = deliveryTs.get(session);
     const ts = Math.max(
-      holdTs.get(session) ?? 0,
-      proposalTs.get(session) ?? 0,
-      askTs.get(session) ?? 0,
+      heldEdit?.ts ?? 0,
+      pendingProposal?.ts ?? 0,
+      question?.ts ?? 0,
       delivery?.ts ?? 0,
       card?.updated ?? card?.ts ?? 0,
       peer?.lastSeen ?? 0,
@@ -430,9 +428,9 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
     const attention = attentionOf({
       status: effectiveStatus,
       online,
-      pendingHold: holdTs.has(session),
-      pendingProposal: proposalTs.has(session),
-      pendingAsk: askTs.has(session),
+      pendingHold: Boolean(heldEdit),
+      pendingProposal: Boolean(pendingProposal),
+      pendingAsk: Boolean(question),
       permissionPrompt: orchStatus === "blocked",
       cardStatus: card?.status,
       turnState: delivery?.unseen ? "done" : undefined,
@@ -442,6 +440,9 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
       lastSeen: peer?.lastSeen ?? (orchTs > 0 ? orchTs : undefined),
       now,
     });
+    const needsYouItem = attention.reason === "pending-hold" ? heldEdit
+      : attention.reason === "pending-proposal" ? pendingProposal
+      : attention.reason === "pending-ask" ? question : undefined;
 
     byKey.set(dedupeKey, {
       session,
@@ -455,6 +456,7 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
       status: effectiveStatus?.trim() || undefined,
       card,
       lastSeen: peer?.lastSeen ?? (orchTs > 0 ? orchTs : undefined),
+      needsYouItem,
     });
   };
 
@@ -475,17 +477,10 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
     register(`__orchestrator__:${project}`, project, true);
   }
 
-  for (const h of holds) {
-    if (h.status !== "pending") continue;
-    register(h.session, projectOf(h.session, h.project), true);
-  }
-  for (const p of proposals) {
-    if (p.status !== "pending") continue;
-    register(p.session, projectOf(p.session, p.project), true);
-  }
-  for (const m of messages) {
-    if (!isPendingAskMessage(m, messages, cards)) continue;
-    register(m.from, projectOf(m.from, m.project), true);
+  for (const item of inboxNeedsYou) {
+    if (item.kind === "question" && isDeliveryMessage(item.message)) continue;
+    const session = inboxItemSession(item);
+    register(session, projectOf(session, item.project), true);
   }
 
   return sortByAttention([...byKey.values()], seat => seat.attention);

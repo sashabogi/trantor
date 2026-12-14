@@ -275,14 +275,18 @@ export function JumpPalette({
                     {row.machine}
                   </span>
                 )}
-                <span className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]" title={row.doing}>
+                <span
+                  className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]"
+                  title={row.reason && row.detail ? `${row.reason} — ${row.detail}` : row.reason ?? row.doing}
+                >
+                  {row.reason && <span data-jump-reason className="text-[var(--v2-warn)]">{row.reason}</span>}
                   {row.cardNumber != null && row.cardTitle ? (
-                    <>
+                    <span className={row.reason ? "ml-2" : undefined}>
                       <span className="v2-mono mr-1.5 text-[var(--v2-text-2)]">#{row.cardNumber}</span>
                       <span>{row.cardTitle}</span>
-                    </>
+                    </span>
                   ) : (
-                    row.doing
+                    row.reason ? null : row.doing
                   )}
                 </span>
                 {row.prNumbers.length > 0 && (

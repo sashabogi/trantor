@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
 import type { Card, FileHold, HubClient, MachinesHealthReport, Message, Peer, Proposal } from "../../shared/api/client";
 import { rankFleetSeats } from "../../shared/attention";
-import { makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
+import { inboxItemSession, makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
 import { onSeenChange } from "../../shared/seen";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
@@ -436,7 +436,7 @@ export function BottomBar({
       const items = needsYouItems(makeInboxItems({ peers, holds, proposals, messages, cards }));
       const seats = rankFleetSeats({ peers, orchestratorStates, ownMachine });
       return rankInboxItems(items, "ranked", peers, cards).map(item => {
-        const session = item.kind === "collision" ? item.hold.session : item.from;
+        const session = inboxItemSession(item);
         const seat = seats.find(candidate => candidate.session === session
           && (!item.project || candidate.project === item.project));
         return { label: seat?.label ?? item.from, project: item.project || seat?.project || "",

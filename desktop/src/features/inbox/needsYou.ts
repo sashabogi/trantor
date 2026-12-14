@@ -1,0 +1,125 @@
+// The Inbox's items and its ONE rule for "needs you" (#14060, #16266). A leaf on purpose: the Inbox,
+// the bottom bar, the Dashboard queue and the fleet seat ranking (shared/attention) all read it, so
+// none of them can grow a second copy of the rule.
+import type { Card, FileHold, Message, Peer, Proposal } from "../../shared/api/client";
+import { hasAnswered } from "../../shared/seen";
+import { stalenessOf, type Staleness } from "./staleness";
+
+export type ItemBase = {
+  key: string;
+  ts: number;
+  project: string;
+  from: string;
+  title: string;
+  unblocks: number;
+  unblockLabel: string;
+};
+
+export type MessageItem = ItemBase & {
+  kind: "question";
+  message: Message;
+  stale: Staleness;
+};
+export type HoldItem = ItemBase & { kind: "collision"; hold: FileHold };
+export type ProposalItem = ItemBase & { kind: "proposal"; proposal: Proposal };
+export type InboxItem = MessageItem | HoldItem | ProposalItem;
+
+export type InboxModelInput = {
+  messages: readonly Message[];
+  proposals: readonly Proposal[];
+  holds: readonly FileHold[];
+  peers: readonly Peer[];
+  cards: readonly Card[];
+};
+
+const CLOSED = new Set(["done", "failed", "stale", "cancelled"]);
+const openRefs = (message: Message, cards: readonly Card[]) =>
+  (message.refs ?? []).filter(id => cards.some(card => card.id === id && !CLOSED.has(card.status)));
+
+function messageItem(message: Message, input: InboxModelInput): MessageItem {
+  const refs = openRefs(message, input.cards);
+  return {
+    key: `message-${message.id}`, kind: "question", message, ts: message.ts,
+    project: message.project ?? "", from: message.from, title: message.text,
+    unblocks: refs.length,
+    unblockLabel: refs.length ? `Unblocks ${refs.map(id => `#${id}`).join(" and ")}` : "Waiting on your answer",
+    stale: stalenessOf(message, input.messages, input.peers, input.cards),
+  };
+}
+
+function holdItem(hold: FileHold): HoldItem {
+  const seats = new Set([hold.session, hold.other]);
+  return {
+    key: `hold-${hold.project}-${hold.id}`, kind: "collision", hold, ts: hold.ts,
+    project: hold.project, from: `${hold.session} and ${hold.other}`,
+    title: `Both want ${hold.file}: held for your go`, unblocks: seats.size,
+    unblockLabel: `Holding ${seats.size} ${seats.size === 1 ? "seat" : "seats"} until you pick`,
+  };
+}
+
+function proposalItem(proposal: Proposal): ProposalItem {
+  return {
+    key: `proposal-${proposal.project}-${proposal.id}`, kind: "proposal", proposal, ts: proposal.ts,
+    project: proposal.project, from: proposal.session, title: `Proposal #${proposal.id}: ${proposal.scope}`,
+    unblocks: 1, unblockLabel: "A standing grant; you set the bound",
+  };
+}
+
+// #15751: a message is a Question only when it actually asks something. A notice that says no
+// action is needed, or an alert/status that asks nothing, never gets quick-answer buttons.
+const NOTICE_KINDS = new Set(["alert", "status"]);
+const NO_ACTION = /\bno (?:action|reply|response|answer|decision) (?:is )?(?:needed|required)\b|\bnothing to (?:do|decide)\b/i;
+
+export function asksSomething(message: Pick<Message, "text" | "kind">): boolean {
+  if (NO_ACTION.test(message.text)) return false;
+  if (message.kind && NOTICE_KINDS.has(message.kind)) return message.text.includes("?");
+  return true;
+}
+
+/** A completion notice (kind "delivery") files as a question but asks nothing: it ranks done, never needs-you. */
+export function isDeliveryMessage(message: Pick<Message, "kind">): boolean {
+  return (message.kind ?? "").trim().toLowerCase() === "delivery";
+}
+
+export function makeInboxItems(input: InboxModelInput): InboxItem[] {
+  return [
+    ...input.messages.filter(asksSomething).map(message => messageItem(message, input)),
+    ...input.holds.map(holdItem),
+    ...input.proposals.map(proposalItem),
+  ];
+}
+
+/** The seat an Inbox item waits on: the seat whose edit is held, the proposer, or the asker. */
+export function inboxItemSession(item: InboxItem): string {
+  return item.kind === "collision" ? item.hold.session : item.from;
+}
+
+export function splitStaleItems(items: readonly InboxItem[]) {
+  return {
+    live: items.filter(item => item.kind !== "question" || !item.stale.stale),
+    stale: items.filter((item): item is MessageItem => item.kind === "question" && item.stale.stale),
+  };
+}
+
+export function isStale(item: InboxItem): boolean {
+  return item.kind === "question" && item.stale.stale;
+}
+
+export const isAnswered = (item: InboxItem): boolean => item.kind === "question" && hasAnswered(item.message.id);
+
+/** #14060: the ONE rule for "needs you". The Inbox header, the Dashboard queue, the rail badge and
+ *  the bell all count with it: a stale question (its cards closed, or asked again) or one the
+ *  operator already answered never counts. */
+export function waitsOnYou(item: InboxItem, settled: ReadonlySet<string> = new Set()): boolean {
+  return !settled.has(item.key) && !isStale(item) && !isAnswered(item);
+}
+
+/** Shared fleet-wide Needs you selection for the Inbox, the bottom bar and every seat ranking. */
+export function needsYouItems(items: readonly InboxItem[], settled: ReadonlySet<string> = new Set()): InboxItem[] {
+  return items.filter(item => waitsOnYou(item, settled));
+}
+
+/** The same rule for a bare question, for screens that do not build Inbox items. */
+export function questionWaits(message: Message, all: readonly Message[], cards: readonly Card[]): boolean {
+  return asksSomething(message) && !hasAnswered(message.id) && !stalenessOf(message, all, [], cards).stale;
+}

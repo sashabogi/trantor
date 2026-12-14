@@ -11,9 +11,9 @@ export type Staleness = { stale: true; reason: string } | { stale: false };
 
 export function stalenessOf(
   msg: Message,
-  all: Message[],
-  _peers: Peer[],
-  cards: Card[],
+  all: readonly Message[],
+  _peers: readonly Peer[],
+  cards: readonly Card[],
   _now = Date.now(),
 ): Staleness {
   // 2. Asked again. Checked first because it is the most specific: if the same seat has spoken
