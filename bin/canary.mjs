@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // trantor canary — run every lib/canary/registry-data.json probe (#14655).
-//   trantor canary [--json] [--daily]   probes only; --daily also records the run and posts new failures
+//   trantor canary [--json] [--daily]   probes and records the run; --daily also posts new failures
 //   trantor canary install | uninstall | plist | check | attach <path…> | brief   (#14670: lib/canary/registry-data.json)
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -123,24 +123,25 @@ if (!valid.ok) {
 }
 const t = tally(run.results);
 
-if (DAILY) {
-  const step = advanceEpisodes(readEpisodes(bus), run);
-  const text = episodeMessage(step, run);
-  const record = { ...run, posted: [], registryHash: registryHash(rows) };
-  const ids = step.announce.map((r) => r.id);
-  let episodes = step.episodes;
-  if (text) {
-    try { await post(text); record.posted = ids; episodes = markDelivered(episodes, ids, true); }
-    catch (error) {
-      // #14670: the episode stays open marked undelivered, so the next run announces it again and the
-      // brief shows the alert never landed, instead of the failure going quiet.
-      episodes = markDelivered(episodes, ids, false, error.message);
-      record.postError = error.message;
-      console.error(`canary: could not post: ${error.message}`);
-    }
+// #15981: every run records for the doctor and closes what passes again; only --daily posts, so
+// dailyTs carries the scheduled job's own clock across a run by hand.
+const previous = readLastRun(bus);
+const step = advanceEpisodes(readEpisodes(bus), run, { posts: DAILY });
+const text = DAILY ? episodeMessage(step, run) : "";
+const record = { ...run, posted: [], registryHash: registryHash(rows), dailyTs: DAILY ? run.ts : previous?.dailyTs ?? previous?.ts ?? 0 };
+const ids = step.announce.map((r) => r.id);
+let episodes = step.episodes;
+if (text) {
+  try { await post(text); record.posted = ids; episodes = markDelivered(episodes, ids, true); }
+  catch (error) {
+    // #14670: the episode stays open marked undelivered, so the next run announces it again and the
+    // brief shows the alert never landed, instead of the failure going quiet.
+    episodes = markDelivered(episodes, ids, false, error.message);
+    record.postError = error.message;
+    console.error(`canary: could not post: ${error.message}`);
   }
-  recordRun(bus, record, episodes, mergeRecoveries(readRecovered(bus), step.recovered, run.ts));
 }
+recordRun(bus, record, episodes, mergeRecoveries(readRecovered(bus), step.recovered, run.ts));
 
 if (JSON_MODE) {
   console.log(JSON.stringify({ ...run, ...t }, null, 2));

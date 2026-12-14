@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // #14655: the feature canary. Registry and probes stay in step, every probe's verdicts are driven
-// through a fake ctx, episodes announce once, and --daily posts while a plain run writes nothing.
+// through a fake ctx, episodes announce once, and --daily posts while a plain run only records.
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -270,6 +270,19 @@ console.log("\n# doctor rows");
   const expired = canaryDoctorRows({ lastRun: { ts: NOW - H, results: [res("pass")] }, episodes: {}, recovered: [{ id: "duty-turns", feature: "DUTY-TURNS", recoveredAt: NOW - RECOVERED_WINDOW_MS - H }], installed: true, now: NOW });
   ok("a recovery older than a day is no longer shown", expired.every((r) => r.level !== "note") && expired.some((r) => r.level === "ok"), JSON.stringify(expired));
 
+  // #15981: a run by hand refreshes the results but not the daily job's clock, and an alert that never
+  // landed stays a warning until a later run delivers it or the probe passes again.
+  const byHand = canaryDoctorRows({ lastRun: { ts: NOW - H, dailyTs: NOW - 48 * H, results: [res("pass")] }, installed: true, now: NOW });
+  ok("a run by hand does not refresh the daily job's clock", byHand[0]?.level === "warn" && /last daily run 2d ago, the daily job has stopped running/.test(byHand[0].message) && /last run 1h ago, 1 pass, 0 skip/.test(byHand.at(-1).message), JSON.stringify(byHand));
+  const firstByHand = canaryDoctorRows({ lastRun: { ts: NOW - H, dailyTs: 0, results: [res("pass")] }, installed: true, now: NOW });
+  ok("runs by hand before the daily job's first run are a note, not a stopped job", firstByHand.length === 2 && firstByHand[0].level === "note" && /has not run yet/.test(firstByHand[0].message), JSON.stringify(firstByHand));
+  const pending = canaryDoctorRows({ lastRun: { ts: NOW - H, dailyTs: NOW - 2 * H, results: [res("fail", "duty-turns")] }, episodes: { "duty-turns": { feature: "DUTY-TURNS", since: NOW - 2 * H, delivered: false } }, installed: true, now: NOW });
+  ok("an open episode whose alert never landed stays red after a run that posted nothing",
+    pending.filter((r) => r.level === "warn").length === 2 && pending.some((r) => /alert for 1 failing feature never landed: it was not posted/.test(r.message)) && pending.some((r) => /DUTY-TURNS \[duty-turns\] failed 1h ago/.test(r.message)), JSON.stringify(pending));
+  ok("two undelivered alerts are counted", /alert for 2 failing features never landed: HTTP 500/.test(canaryDoctorRows({ lastRun: { ts: NOW - H, results: [res("fail", "a"), res("fail", "b")] }, episodes: { a: { delivered: false, deliveryError: "HTTP 500" }, b: { delivered: false, deliveryError: "timeout" } }, installed: true, now: NOW }).find((r) => /never landed/.test(r.message))?.message || ""));
+  const closed = canaryDoctorRows({ lastRun: { ts: NOW - H, dailyTs: NOW - 6 * H, results: [res("pass"), res("pass", "y")] }, episodes: {}, recovered: [{ id: "duty-turns", feature: "DUTY-TURNS", recoveredAt: NOW - H }], installed: true, now: NOW });
+  ok("a passing run after an undelivered failure leaves no warn row", closed.every((r) => r.level !== "warn") && closed.some((r) => r.level === "ok"), JSON.stringify(closed));
+
   const merged = mergeRecoveries(
     [{ id: "a", feature: "A", recoveredAt: NOW - 2 * H }, { id: "stale", feature: "S", recoveredAt: NOW - RECOVERED_WINDOW_MS - H }],
     [{ id: "b", feature: "B", recoveredAt: NOW - H }, { id: "a", feature: "A", recoveredAt: NOW }],
@@ -296,16 +309,23 @@ console.log("\n# bin/canary.mjs end to end (fake hub, temp bus)");
   const features = join(TMP, "custom-registry.md");
   writeFileSync(features, "## Registry\n| id | feature | reads | origin |\n|---|---|---|---|\n| `ghost-probe` | A feature with no probe | nothing | #0 |\n");
   const bus = (name) => { const d = join(TMP, name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "config.json"), JSON.stringify({ ownerIdentity: "canary-owner" })); return d; };
-  const runBin = (busDir, extra) => new Promise((resolve) => {
-    execFile(process.execPath, [join(ROOT, "bin", "canary.mjs"), ...extra], { env: { ...process.env, AGENT_BUS_DIR: busDir, RELAY_URL: hub, TRANTOR_FEATURES_PATH: features }, encoding: "utf8" },
+  const runBin = (busDir, extra, registry = features) => new Promise((resolve) => {
+    execFile(process.execPath, [join(ROOT, "bin", "canary.mjs"), ...extra], { env: { ...process.env, AGENT_BUS_DIR: busDir, RELAY_URL: hub, TRANTOR_FEATURES_PATH: registry }, encoding: "utf8" },
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
   });
+  const recorded = (busDir, name) => JSON.parse(readFileSync(join(busDir, "canary", name), "utf8"));
+  const doctor = (busDir) => canaryDoctorRows({ lastRun: recorded(busDir, "last-run.json"), episodes: recorded(busDir, "episodes.json"), recovered: recorded(busDir, "recovered.json"), installed: true });
 
   const plainBus = bus("plain");
   const plain = await runBin(plainBus, ["--json"]);
   ok("a plain run exits 1 on a failing feature", plain.code === 1, `${plain.code} ${plain.stderr}`);
   ok("a plain run prints the verdict as JSON", (() => { try { return JSON.parse(plain.stdout).results[0].status === "fail"; } catch { return false; } })(), plain.stdout.slice(0, 200));
-  ok("a plain run writes nothing and posts nothing", !existsSync(join(plainBus, "canary")) && sends.length === 0);
+  // #15981: every run records for the doctor; only --daily posts.
+  const hand = recorded(plainBus, "last-run.json");
+  ok("a plain run records its run and the episode, and posts nothing",
+    hand.results[0].status === "fail" && hand.posted.length === 0 && !hand.postError && hand.dailyTs === 0
+    && recorded(plainBus, "episodes.json")["ghost-probe"]?.delivered === false && !("deliveryError" in recorded(plainBus, "episodes.json")["ghost-probe"]) && sends.length === 0,
+    JSON.stringify(hand).slice(0, 200) + JSON.stringify(recorded(plainBus, "episodes.json")));
 
   const dailyBus = bus("daily");
   const first = await runBin(dailyBus, ["--daily"]);
@@ -337,6 +357,40 @@ console.log("\n# bin/canary.mjs end to end (fake hub, temp bus)");
   ok("the delivered retry is the same episode, now delivered, two runs long", retried?.delivered === true && retried.failures === 2 && !("deliveryError" in retried), JSON.stringify(retried));
   await runBin(refusedBus, ["--daily"]);
   ok("once delivered, the next failing run stays quiet", sends.length === before + 2);
+
+  // #15981: the daily run announces what a run by hand found.
+  const announced = sends.length;
+  await runBin(plainBus, ["--daily"]);
+  ok("the daily run announces what a run by hand found", sends.length === announced + 2 && recorded(plainBus, "episodes.json")["ghost-probe"]?.delivered === true, `${sends.length - announced} new sends`);
+
+  // #15981: a blip fails probes and the alert cannot post. A passing run by hand closes the episode,
+  // records the run and leaves the doctor nothing red; a run by hand that still fails keeps it red.
+  const blip = join(TMP, "blip-registry.md");
+  writeFileSync(blip, "## Registry\n| id | feature | reads | origin |\n|---|---|---|---|\n| `bus-delivery` | Hub bus | /health | #0 |\n");
+  status = 500;
+  const blipBus = bus("blip");
+  await runBin(blipBus, ["--daily"], blip);
+  ok("the blip leaves a failed run whose alert did not land", doctor(blipBus).filter((r) => r.level === "warn").length === 2 && Object.keys(recorded(blipBus, "episodes.json")).join() === "bus-delivery", JSON.stringify(doctor(blipBus)));
+  const quiet = sends.length;
+  status = 200;
+  const passed = await runBin(blipBus, ["--json"], blip);
+  ok("a passing run by hand exits 0 and posts nothing", passed.code === 0 && sends.length === quiet, `${passed.code} ${passed.stderr}`);
+  ok("it closes the episode and records the run and the recovery for the doctor",
+    JSON.stringify(recorded(blipBus, "episodes.json")) === "{}" && recorded(blipBus, "recovered.json").map((r) => r.id).join() === "bus-delivery"
+    && !recorded(blipBus, "last-run.json").postError && doctor(blipBus).some((r) => r.level === "ok" && /1 pass, 0 skip/.test(r.message)) && doctor(blipBus).some((r) => r.level === "note" && /Hub bus \[bus-delivery\] recovered/.test(r.message)),
+    JSON.stringify(doctor(blipBus)));
+  ok("the doctor shows no canary red after the passing run by hand", doctor(blipBus).every((r) => r.level !== "warn"), JSON.stringify(doctor(blipBus)));
+
+  status = 500;
+  const stuckBus = bus("stuck");
+  await runBin(stuckBus, ["--daily"]);
+  status = 200;
+  await runBin(stuckBus, ["--json"]);
+  ok("a run by hand that still fails keeps the failure and its undelivered alert red",
+    doctor(stuckBus).some((r) => /never landed: hub refused/.test(r.message)) && doctor(stuckBus).some((r) => /\[ghost-probe\] failed/.test(r.message)), JSON.stringify(doctor(stuckBus)));
+  await runBin(stuckBus, ["--daily"]);
+  ok("a later run that posts clears the alert warning, not the failure",
+    doctor(stuckBus).filter((r) => r.level === "warn").length === 1 && doctor(stuckBus).some((r) => /\[ghost-probe\] failed/.test(r.message)), JSON.stringify(doctor(stuckBus)));
   server.close();
 }
 
@@ -451,12 +505,16 @@ console.log("\n# probe reports, episodes and the brief (B9b)");
   const d3 = advanceEpisodes(undelivered, { ts: NOW + 2 * H, results: [r("a", "fail")] });
   ok("an undelivered episode is announced again on the next failing run", d3.announce.map((x) => x.id).join() === "a" && d3.episodes.a.since === NOW + H);
   ok("delivering clears the error", markDelivered(undelivered, ["a"], true).a.delivered === true && !("deliveryError" in markDelivered(undelivered, ["a"], true).a));
+  const found = advanceEpisodes({}, { ts: NOW, results: [r("c", "fail")] }, { posts: false });
+  ok("a run that posts nothing leaves its new episode's announcement pending for the next run", found.episodes.c.delivered === false && !("deliveryError" in found.episodes.c) && found.announce.length === 1, JSON.stringify(found.episodes));
   ok("open regressions sort by first failure, then id", openRegressions({ z: { since: 5 }, a: { since: 5 }, m: { since: 1 } }).map((e) => e.id).join() === "m,a,z");
   const brief = regressionBrief({ episodes: undelivered, lastRun: { ts: NOW + H, results: [] }, now: NOW + 3 * H });
   ok("the brief lists open regressions oldest first", brief.length === 2 && /^REGRESSION B \[b\] failing 3h, 2 runs: b worse$/.test(brief[0]) && /^REGRESSION A \[a\].*alert not delivered \(HTTP 500\)/.test(brief[1]), brief.join(" | "));
   ok("a fresh daily run with nothing open renders nothing", regressionBrief({ episodes: {}, lastRun: { ts: NOW }, now: NOW + H }).length === 0);
   ok("a daily run older than 36h is an incident", /INCIDENT .*last ran 2d ago/.test(regressionBrief({ episodes: {}, lastRun: { ts: NOW }, now: NOW + 37 * H }).join()));
   ok("no recorded daily run is an incident", /INCIDENT .*no recorded daily run/.test(regressionBrief({ episodes: {}, lastRun: null, now: NOW }).join()));
+  ok("a run by hand is no daily run", /INCIDENT .*no recorded daily run/.test(regressionBrief({ episodes: {}, lastRun: { ts: NOW - H, dailyTs: 0 }, now: NOW }).join()));
+  ok("the stale-daily incident ignores runs by hand", /INCIDENT .*last ran 2d ago/.test(regressionBrief({ episodes: {}, lastRun: { ts: NOW - H, dailyTs: NOW - 48 * H }, now: NOW }).join()));
   ok("the brief carries no em or en dashes", !/[–—]/.test(brief.join("\n")));
 }
 
