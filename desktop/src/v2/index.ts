@@ -21,4 +21,4 @@ export { Select } from "./ui/Select";
 export { Ring } from "./ui/Ring";
 export { mountAppearance, useAppearance, setAppearance, getAppearance, subscribeAppearance, observeMotionVisibility } from "./ui/appearance";
 export type { Appearance, AppearancePreferences, Density, Vitality } from "./ui/appearance";
-export type { ButtonProps, ButtonVariant, ControlSize } from "./ui/Button";
+export type { ButtonProps, ButtonVariant, ControlSize, DisabledReasonPlacement } from "./ui/Button";

@@ -79,8 +79,33 @@ describe("Button", () => {
     const b = host.querySelector("button");
     expect(b?.disabled).toBe(true);
     expect(b?.title).toBe("after the extension-host spike");
+    expect(host.querySelector(".v2-disabled-reason")?.textContent).toBe("after the extension-host spike");
     act(() => b?.click());
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("can keep the disabled reason out of inline layout while preserving title and aria-describedby", () => {
+    const onClick = vi.fn();
+    render(
+      <div data-row>
+        <Button disabledReason="Nothing to push" disabledReasonPlacement="tooltip" onClick={onClick} title="Push">Push</Button>
+      </div>,
+    );
+    const row = host.querySelector("[data-row]")!;
+    const b = row.querySelector("button")!;
+    expect(row.children).toHaveLength(1);
+    expect(host.querySelector(".v2-disabled-reason")).toBeNull();
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe("Nothing to push");
+    const reasonId = b.getAttribute("aria-describedby") ?? "";
+    const reason = document.getElementById(reasonId);
+    expect(reason?.textContent).toBe("Nothing to push");
+    expect(reason?.className).toContain("sr-only");
+    expect(b.contains(reason)).toBe(false);
+    act(() => b.click());
+    expect(onClick).not.toHaveBeenCalled();
+    render(<div data-row><Button disabledReason={null} disabledReasonPlacement="tooltip" title="Push">Push</Button></div>);
+    expect(document.getElementById(reasonId)).toBeNull();
   });
 });
 
