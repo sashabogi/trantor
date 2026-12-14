@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { loggedInvoke } from "./ui/BottomPanel/gitLog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../shared/api/client";
 import type { Mode } from "./shell/shellMode";
-import { effectivePolicy, parseGitPolicy, parsePolicyOverrides, POLICY_DEFAULTS, putGitPolicyMode, useGitPolicy, writeGitOverride, type GitPolicyState, type PolicyOverrides } from "./gitPolicy";
+import { refreshGitPolicy, effectivePolicy, parseGitPolicy, parsePolicyOverrides, POLICY_DEFAULTS, putGitPolicyMode, useGitPolicy, writeGitOverride, type GitPolicyState, type PolicyOverrides } from "./gitPolicy";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 type Transport = Pick<HubClient, "gitPolicy" | "gitPolicyPut">;
@@ -111,6 +113,36 @@ describe("useGitPolicy", () => {
     expect(seen?.overrides).toEqual({ mixed: { land: "auto" } });
     await act(async () => { await writeGitOverride(client, project, "developer", "push", "autonomy"); });
     expect(seen?.overrides).toEqual({ mixed: { land: "auto" }, developer: { push: "autonomy" } });
+  });
+
+  it("refreshes at 60 seconds and immediately after a refusal", async () => {
+    vi.useFakeTimers();
+    try {
+      let mode: Mode = "orchestrator";
+      let revision = 1;
+      const client: Transport = {
+        gitPolicy: vi.fn(async () => envelope(mode, {}, revision)),
+        gitPolicyPut: vi.fn(),
+      };
+      const project = "refresh-policy";
+      await act(async () => { root.render(<Probe client={client} project={project} />); });
+      mode = "developer"; revision++;
+      await act(async () => { vi.advanceTimersByTime(59_999); });
+      expect(seen?.mode).toBe("orchestrator");
+      await act(async () => { vi.advanceTimersByTime(1); });
+      expect(seen?.mode).toBe("developer");
+      mode = "mixed"; revision++;
+      mockIPC(() => { throw new Error("Mixed mode: land requires every hunk approved"); });
+      await act(async () => { await expect(loggedInvoke("git_branch_merge", { project })).rejects.toThrow("Mixed mode:"); });
+      expect(seen?.mode).toBe("mixed");
+      expect(client.gitPolicy).toHaveBeenCalledTimes(3);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      window.dispatchEvent(new Event("focus"));
+      refreshGitPolicy(project);
+      vi.advanceTimersByTime(60_000);
+      expect(client.gitPolicy).toHaveBeenCalledTimes(3);
+    } finally { clearMocks(); vi.useRealTimers(); }
   });
 
   it("falls back to strict Developer policy when the hub is unreachable", async () => {

@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 import { ShellV2, LensScreenView } from "./ShellV2";
 import { ONBOARDING_REOPENED } from "../features/onboarding/onboardingApi";
+import { POLICY_DEFAULTS } from "./gitPolicy";
+import type { Mode } from "./shell/shellMode";
 import { takeBoardCard } from "./shell/boardIntent";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -21,7 +23,10 @@ const ipc: { command: string; args: unknown }[] = [];
 let host: HTMLDivElement;
 let root: Root;
 let mem: Map<string, string>;
+let hubMode: Mode;
+let revision = 0;
 beforeEach(() => {
+  hubMode = "orchestrator"; revision += 100;
   overrides.clear(); calls.length = 0; ipc.length = 0;
   // #14589: the rail lists the open projects; these tests open both known ones.
   mem = new Map([["trantor.v2.rail.open", JSON.stringify(["example-project-c", "trantor"])]]);
@@ -42,6 +47,13 @@ beforeEach(() => {
     // #13987 drill: the chat column now always mounts Chat, which polls handoff state.
     if (command === "handoff_states") return [];
     if (command === "local_sessions") return [{ project: "trantor", status: "working" }];
+    if (command === "hub_request" && args && "path" in args && String(args.path).endsWith("/git-policy")) {
+      if (args.method === "PUT") {
+        hubMode = JSON.parse(String(args.body)).mode;
+        revision++;
+      }
+      return { status: 200, body: JSON.stringify({ mode: hubMode, overrides: {}, revision, effective: POLICY_DEFAULTS[hubMode] }) };
+    }
     if (command === "hub_request") return { status: 200, body: EMPTY };
     if (command === "plugin:event|listen") return 1;
     return null;
@@ -58,6 +70,32 @@ const click = (sel: string) => act(async () => { host.querySelector<HTMLElement>
 const heading = () => host.querySelector("main h1")?.textContent;
 
 describe("ShellV2", () => {
+  it("uses the hub mode over local state and refreshes on focus", async () => {
+    mockWindows("main");
+    hubMode = "developer";
+    await mount();
+    await click('nav button[aria-label="trantor"]');
+    const selected = () => host.querySelector('[aria-label="Mode"] button[aria-pressed="true"]')?.textContent;
+    expect(selected()).toBe("Developer");
+    hubMode = "mixed"; revision++;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(selected()).toBe("Mixed");
+    hubMode = "orchestrator"; revision++;
+    await act(async () => { await emit(TauriEvent.WINDOW_FOCUS); });
+    expect(selected()).toBe("Orchestrator");
+  });
+
+  it("writes a selected mode when the hub changed behind the app", async () => {
+    await mount();
+    await click('nav button[aria-label="trantor"]');
+    expect(host.querySelector('[aria-label="Mode"] button[aria-pressed="true"]')?.textContent).toBe("Orchestrator");
+    hubMode = "developer"; revision++;
+    const before = revision;
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Mode"] button')].find(b => b.textContent === "Orchestrator")!.click(); });
+    expect(hubMode).toBe("orchestrator");
+    expect(revision).toBe(before + 1);
+  });
+
   it("opens on the dashboard with the full rail and the plans bar", async () => {
     await mount();
     expect(heading()).toBe("Dashboard");

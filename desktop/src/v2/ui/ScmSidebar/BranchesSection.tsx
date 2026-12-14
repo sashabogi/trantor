@@ -1,3 +1,4 @@
+import { refreshGitPolicy } from "../../gitPolicy";
 // The Branches and seats section of the source control sidebar (#14047): the main checkout first,
 // then one row per seat from screens/Code/useSeats with its branch, unlanded count and presence.
 // Live hub snapshots add remote worktrees and changed-file counts; both local and remote rows select their seat.
@@ -103,11 +104,12 @@ export function BranchesSection(p: BranchesSectionProps) {
     setOutcome(null);
     landSeat({ project: p.project, seat: seat.seat, branch, seen: seenOf(main), client: land.client })
       .then(r => {
-        if (!r.landed) { setOutcome({ ok: false, text: r.reason }); return; }
+        if (!r.landed) { refreshGitPolicy(p.project); setOutcome({ ok: false, text: r.reason }); return; }
+        if (r.result.status !== "done") refreshGitPolicy(p.project);
         setOutcome({ ok: r.result.status === "done", text: r.result.status === "done" ? `Landed ${branch}` : r.result.reason });
         land.onLanded();
       })
-      .catch(e => setOutcome({ ok: false, text: e instanceof Error ? e.message : String(e) }))
+      .catch(e => { refreshGitPolicy(p.project); setOutcome({ ok: false, text: e instanceof Error ? e.message : String(e) }); })
       .finally(() => setLanding(null));
   };
   const filesId = useId();
