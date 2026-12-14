@@ -51,7 +51,7 @@ try {
     const devices = tailnetDevices((command, args) => {
       assert.equal(command, "tailscale"); assert.deepEqual(args, ["status", "--json"]);
       return JSON.stringify({ BackendState: "Running", Self: { ID: "self" }, Peer: { a: { ID: "a", HostName: "office", DNSName: "office.tail.test.", TailscaleIPs: ["fd7a::1", "100.64.0.45"], Online: true, OS: "macOS" }, b: { ID: "b", HostName: "laptop", TailscaleIPs: ["100.64.1.2"], Online: false } } });
-    });
+    }, { sshConfig: join(dir, "no-ssh-config") });
     assert.equal(devices.length, 2); assert.equal(devices[0].ssh, "100.64.0.45"); assert.equal(devices[0].dns, "office.tail.test"); assert.equal(devices[1].online, false);
     assert.throws(() => tailnetDevices(() => '{"BackendState":"Stopped"}'), /Connect Tailscale/);
   });
@@ -63,7 +63,7 @@ try {
       ["Permission denied (publickey)", /set up an SSH key/],
     ]) {
       let attempts = 0;
-      assert.throws(() => addMachine({ name: "Broken", ssh: "studio" }, { path, run: () => { attempts++; throw new Error(detail); } }), advice);
+      assert.throws(() => addMachine({ name: "Broken", ssh: "studio" }, { path, sshConfig: join(dir, "no-ssh-config"), run: (_command, args) => { if (!args.includes("-G")) attempts++; throw new Error(detail); } }), advice);
       assert.equal(attempts, 1);
       assert.equal(readFileSync(path, "utf8"), before);
     }

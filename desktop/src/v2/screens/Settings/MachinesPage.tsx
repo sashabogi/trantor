@@ -39,14 +39,16 @@ function AddMachine({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
       {loading && <p role="status">Reading your tailnet…</p>}
       {!loading && !devices.length && !error && <p>No other devices found. Connect the other machine to the same Tailscale network, then refresh.</p>}
       <div><Button aria-haspopup="menu" aria-expanded={menu} disabledReason={busy || loading ? "Wait for the current check" : null} onClick={() => setMenu(!menu)}>{device?.host ?? "Choose a device"}</Button>
-        <Menu label="Tailnet devices" open={menu} onClose={() => setMenu(false)}>{devices.map(row => <MenuItem key={row.id} checked={device?.id === row.id} kind="radio" disabledReason={row.online ? null : "Device is offline"} onSelect={() => { setDevice(row); setSsh(row.ssh); }}>{row.host} · {row.os}</MenuItem>)}</Menu>
+        <Menu label="Tailnet devices" open={menu} onClose={() => setMenu(false)}>{devices.map(row => <MenuItem key={row.id} checked={device?.id === row.id} kind="radio" disabledReason={row.online ? null : "Device is offline"} onSelect={() => { setDevice(row); setSsh(row.sshConfigHost || row.ssh); }}>{row.host} · {row.os}</MenuItem>)}</Menu>
       </div>
       <Button variant="quiet" disabledReason={busy || loading ? "Wait for the current check" : null} onClick={() => void discover()}>Refresh devices</Button>
       <Input label="Machine name" placeholder="Office Mac Studio" value={name} maxLength={80} disabled={busy} onChange={e => setName(e.target.value)} />
       <Input label="SSH destination" description="Use your login name if needed, for example alex@office-mac. SSH must already work without a password prompt." value={ssh} disabled={busy} onChange={e => setSsh(e.target.value)} />
-      {device?.dns && device.dns !== device.ssh && <div className="flex gap-2">
+      {device?.sshConfigHost && ssh === device.sshConfigHost && <p className="text-v2-body text-[var(--v2-muted)]">Using Host {device.sshConfigHost} from your SSH config (~/.ssh/config).</p>}
+      {device && <div className="flex gap-2">
         <Button variant="quiet" disabledReason={busy ? "Checking the machine" : null} onClick={() => setSsh(device.ssh)}>Use Tailscale IP</Button>
-        <Button variant="quiet" disabledReason={busy ? "Checking the machine" : null} onClick={() => setSsh(device.dns!)}>Use DNS name ({device.dns})</Button>
+        {device.dns && device.dns !== device.ssh && <Button variant="quiet" disabledReason={busy ? "Checking the machine" : null} onClick={() => setSsh(device.dns!)}>Use DNS name ({device.dns})</Button>}
+        {device.sshConfigHost && ssh !== device.sshConfigHost && <Button variant="quiet" disabledReason={busy ? "Checking the machine" : null} onClick={() => setSsh(device.sshConfigHost!)}>Use SSH config Host ({device.sshConfigHost})</Button>}
       </div>}
       <p className="text-v2-body text-[var(--v2-muted)]">The check verifies Node, Trantor and herdr on this device. Install them and sign in to your agent CLI there before starting a seat.</p>
       {error && <ErrorState title="Machine could not be added" detail={error} />}
