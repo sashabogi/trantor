@@ -107,6 +107,7 @@ async function drill(mode, { failCard = false, persona = "codex", until } = {}) 
   const REPO = join(root, "repo");
   const BUS = join(HOME, ".agent-bus");
   mkdirSync(BUS, { recursive: true });
+  writeFileSync(join(BUS, "config.json"), JSON.stringify({ machineLabel: "fixture-host" }));
   mkdirSync(REPO, { recursive: true });
   const g = (args) => execSync(`git ${args}`, { cwd: REPO, stdio: "ignore" });
   g("init -q -b main");
@@ -144,16 +145,21 @@ echo "tokens used: 1,337"
 exit 0
 `);
   chmodSync(join(fakebin, "codex"), 0o755);
-  const PENDF = join(BUS, `pending-codex-${PROJ}.json`);
+  const PENDF = join(BUS, `pending-${persona}-${PROJ}.json`);
   const JSONL = join(BUS, "logs", `${persona}-${PROJ}.jsonl`);   // telemetry is PERSONA-keyed (#11551)
-  const runnerEnv = drillEnv({ TRANTOR_NO_DESKTOP_NOTIFY: "1" });
+  // HOME must go through drillEnv so AGENT_BUS_DIR follows this scenario, not the suite home.
+  const runnerEnv = drillEnv({ HOME, RELAY_HOST_ID: "fixture-host", TRANTOR_NO_DESKTOP_NOTIFY: "1" });
   if (persona !== "codex") runnerEnv.CREW_PERSONA = persona;   // the #11551 label/persona split
   const runner = spawnRunner(["bin/crew-runner.mjs", "codex", REPO], {
-    cwd: process.cwd(), stdio: "ignore",
+    cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"],
     env: { ...runnerEnv, HOME, PATH: `${fakebin}:${process.env.PATH}`,
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: followup ? "60000" : "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
+  let runnerOutput = "";
+  const capture = chunk => { runnerOutput = (runnerOutput + chunk).slice(-16000); };
+  runner.stdout.on("data", capture);
+  runner.stderr.on("data", capture);
   const observe = () => {
     const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
     const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
@@ -165,13 +171,29 @@ exit 0
   };
   // #14794: each scenario names its terminal evidence; a loaded runner gets the full deadline.
   const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline && !until(observe())) await sleep(50);
-  await sleep(500);
-  await killRunner(runner); await sleep(150);
+  try {
+    while (!until(observe())) {
+      if (runner.exitCode !== null || runner.signalCode !== null) {
+        throw new Error(`${mode}: runner exited before terminal evidence (exit=${runner.exitCode}, signal=${runner.signalCode})\n${runnerOutput}`);
+      }
+      if (Date.now() >= deadline) {
+        const r = observe();
+        throw new Error(`${mode}: timed out waiting for terminal evidence: ${JSON.stringify({ wakeTurns: r.wakeTurns.length, handed: r.handed, pendingLeft: r.pendingLeft, rows: directRows(r) })}\n${runnerOutput}`);
+      }
+      await sleep(50);
+    }
+    await sleep(500);
+  } catch (error) {
+    hub.close();
+    throw error;
+  } finally {
+    await killRunner(runner);
+  }
+  await sleep(150);
   return observe();
 }
 
-const directRows = r => r.rows.filter(x => x.trigger === "direct message");
+const directRows = r => r.rows.filter(x => /^direct message(?: \(redelivery\))?$/.test(x.trigger));
 const completed = r => r.wakeTurns.length === 1 && !r.pendingLeft
   && r.sends.some(s => s.to === "owner@laptop" && /✅ done on/.test(s.text || ""))
   && directRows(r).length === 1 && directRows(r)[0].outcome === "completed";

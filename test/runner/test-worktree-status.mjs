@@ -31,6 +31,25 @@ async function gitAsync(cwd, args) {
   return stdout;
 }
 
+test("background snapshots never refresh the index beside an agent commit (#16072)", async t => {
+  const cwd = fs.mkdtempSync(join(outputDir, "worktree-status-readonly-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  git(cwd, "init", "-b", "main");
+  git(cwd, "config", "user.email", "seat@example.test");
+  git(cwd, "config", "user.name", "Seat Test");
+  const path = join(cwd, "tracked.txt");
+  fs.writeFileSync(path, "unchanged contents\n");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "-m", "initial");
+  const index = join(cwd, ".git", "index");
+  const before = fs.readFileSync(index);
+  // A stat-only change makes ordinary git status refresh (and lock) the index.
+  fs.utimesSync(path, new Date(0), new Date(0));
+  const status = await worktreeSnapshot({ cwd, seat: "codex", project: "fixture", machine: "fixture-host", sequence: 1 });
+  assert.equal(status.fileCount, 0);
+  assert.deepEqual(fs.readFileSync(index), before, "a background snapshot must leave the index untouched");
+});
+
 test("an edit burst produces one debounced worktree report", async t => {
   assert.equal(WORKTREE_SCAN_MS, 3000);
   const cwd = fs.mkdtempSync(join(outputDir, "worktree-status-"));
