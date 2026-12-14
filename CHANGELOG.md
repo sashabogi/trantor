@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.92 (2026-12-13)
+
+- The bottom bar is one short line again, in the style of the first version. Each provider shows its mark, a thin usage bar and its numbers. All your machines are a single "hosts" item, so adding a machine no longer crowds the bar, and a warning appears only when a machine is busy or offline.
+- Click the usage to see every agent, worst first. Each row opens to show its windows, plan, where it's signed in and when it was last read.
+- Click the hosts item to see each machine, busiest first. Each row opens to show its recent load, memory and the seats running on it.
+
 ## Trantor 2.1.91 (2026-12-13)
 
 - The git bar in Developer mode is laid out as two aligned pairs, Pull and Push, then New branch and Switch branch, with icons. Pull and Push show how many commits are waiting in a small count and turn primary when there's something to sync. A disabled button explains itself in a tooltip instead of pushing the row out of line.
