@@ -735,6 +735,8 @@ export function runnerGlobals(
     spawnSeat: (shell, options) => globals.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION,
     chooseQuotaContinuation,
+    loadQuotaCapabilities: () => ({}),
+    machineConfig: {},
     mayAct: () => false,
     runCrewCommand: async () => { throw new Error("crew command not stubbed"); },
     continueExhaustedCard: async () => null,

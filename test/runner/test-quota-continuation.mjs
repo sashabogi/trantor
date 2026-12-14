@@ -36,14 +36,14 @@ test('different verified accounts may have equal allowances; API credit is not C
 });
 test('another provider meets the difficulty fitness floor', () => {
   assert.equal(choose([quota('studio-mac', 'zai')]).branch, 'provider');
-  for (const probability of [.79, null]) {
+  for (const probability of [.79]) {
     assert.equal(choose([quota('studio-mac', 'zai')], { fitness: { rows: [fitness.rows[0], { ...fitness.rows[1], probability }] } }).branch, 'none');
   }
-  assert.equal(choose([quota('studio-mac', 'zai')], { fitness: { rows: [] } }).branch, 'none');
+  assert.equal(choose([quota('studio-mac', 'zai')], { fitness: { rows: [] } }).branch, 'provider');
 });
 test('stale, unknown, signed-out, zero and expired window evidence never admits', () => {
-  for (const extra of [{ ageMs: 400000 }, { ageMs: null }, { stale: true }, { ok: false }, { remainingPct: 0 },
-    { remainingPct: null }, { windows: [{ usedPct: 1, stale: true }] }, { windows: [{ usedPct: 1, resetsAt: now - 1 }] }]) {
+  for (const extra of [{ ageMs: 2700001 }, { ageMs: null }, { ok: false }, { remainingPct: 0 },
+    { remainingPct: null }, { windows: [{ usedPct: 1, ageMs: 2700001 }] }, { windows: [{ usedPct: 1, resetsAt: now - 1 }] }]) {
     assert.equal(choose([quota('linuxbox', 'kimi', extra)]).branch, 'none', JSON.stringify(extra));
   }
   assert.equal(choose([quota('linuxbox')], { nowMs: now + 400000 }).branch, 'none');
@@ -132,4 +132,52 @@ test('runner upgrades retain an exhaustion decision and deadline without changin
     assert.equal(runInContext('retryAt', context), reason === 'exhausted' ? Number.MAX_SAFE_INTEGER : 0);
     assert.equal(runInContext('parkState?.continuation?.status', context), reason === 'exhausted' ? 'suggested' : undefined);
   }
+});
+
+test('quota freshness follows collector cadence while heartbeat stays at 90 seconds', () => {
+  for (const ageMs of [90001, 17 * 60000, 45 * 60000]) {
+    const cap = { ...capacity([quota('linuxbox', 'kimi', { ageMs, stale: true, remainingPct: 20 })]), staleAfterMs: 90000 };
+    assert.equal(choose([], { capacity: cap }).branch, 'machine');
+    cap.machines = [{ ...machines[1], ageMs: 90001 }];
+    assert.equal(choose([], { capacity: cap }).branch, 'none');
+  }
+  for (const [ageMs, remainingPct, expected] of [[299999, 1, 'machine'], [300000, 19, 'none'], [300000, 20, 'machine'], [2700001, 100, 'none']]) {
+    assert.equal(choose([quota('linuxbox', 'kimi', { ageMs, remainingPct })]).branch, expected);
+  }
+  assert.equal(choose([quota('linuxbox', 'kimi', { ageMs: 600001 })], { config: { quotaHeadroomMaxAgeMs: 600000 } }).branch, 'none');
+  assert.equal(choose([quota('linuxbox', 'kimi', { ageMs: 1001 })], { config: { quotaHeadroomMaxAgeMs: 1000 } }).branch, 'none');
+});
+test('older windows require clear room and a future reset, with seconds normalized', () => {
+  const row = extra => quota('linuxbox', 'kimi', { ageMs: 17 * 60000, windows: [{ usedPct: 80, resetsAt: (now + 60000) / 1000, ...extra }] });
+  assert.equal(choose([row({})]).branch, 'machine');
+  for (const extra of [{ usedPct: 81 }, { resetsAt: null }, { resetsAt: now - 1 }, { locked: true }, { ageMs: 2700001 }]) {
+    assert.equal(choose([row(extra)]).branch, 'none');
+  }
+  assert.equal(choose([quota('linuxbox', 'kimi', { ageMs: 600000, remainingPct: null, remaining: 100 })]).branch, 'none');
+});
+test('catalog capability scores compare models and enforce difficulty; unknown only permits easy/medium', () => {
+  const capabilities = { catalog: { models: { 'kimi-k2': { aliases: ['kimi'] }, 'zai-coding-plan/glm-5': {} } },
+    caps: { 'kimi-k2': { coding: 60 }, 'zai-coding-plan/glm-5': { coding: 65 } } };
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    const d = choose([quota('studio-mac', 'zai')], { fitness: {}, capabilities, seat: { ...seat, difficulty } });
+    assert.equal(d.branch, 'provider');
+    assert.match(d.reason, /capability catalog scores/);
+    assert.equal(d.model, 'zai-coding-plan/glm-5');
+  }
+  capabilities.caps['zai-coding-plan/glm-5'].coding = 59;
+  assert.equal(choose([quota('studio-mac', 'zai')], { fitness: {}, capabilities }).branch, 'none');
+  for (const difficulty of ['easy', 'medium', 'hard', undefined]) {
+    const d = choose([quota('studio-mac', 'zai')], { fitness: {}, seat: { ...seat, difficulty } });
+    assert.equal(d.branch, ['easy', 'medium'].includes(difficulty) ? 'provider' : 'none');
+    if (d.branch === 'provider') assert.match(d.reason, /capability unknown.*fallback allowed/);
+  }
+});
+
+test('native catalog models yield native launch IDs, not API provider paths', () => {
+  const capabilities = { catalog: { models: { 'codex/frontier': { aliases: ['codex'] }, 'kimi-code/default': { aliases: ['kimi'] } } } };
+  const d = choose([quota('studio-mac', 'codex')], { fitness: {}, capabilities });
+  assert.match(d.command, /codex:frontier /);
+  const k = choose([quota('linuxbox')], { fitness: {}, capabilities, seat: { ...seat, agent: 'codex', provider: 'codex' } });
+  assert.match(k.command, /kimi --keep-parked/);
+  assert.equal(k.model, '');
 });

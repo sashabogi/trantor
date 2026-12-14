@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chooseQuotaContinuation } from "../lib/quota-continuation.mjs";
+import { chooseQuotaContinuation, loadQuotaCapabilities } from "../lib/quota-continuation.mjs";
 import { mayAct } from "../lib/autonomy.mjs";
 import { aggregateFitness } from "../lib/fitness.mjs";
 import { runCrewCommand } from "./crew/continue.mjs";
@@ -718,7 +718,7 @@ async function continueExhaustedCard(messages) {
     decision = chooseQuotaContinuation({ seat: { persona: PERSONA, agent: AGENT, provider: cachedAccountIdentity.provider,
       subject: cachedAccountIdentity.subject, model: MODEL, machine: MACHINE_LABEL, project: PROJ,
       difficulty: bound.task.difficulty, taskKind: bound.task.taskKind }, capacity,
-      fitness: aggregateFitness(telemetry.attempts || []) });
+      fitness: aggregateFitness(telemetry.attempts || []), config: machineConfig, capabilities: loadQuotaCapabilities() });
   } catch (error) { decision.reason += ` (capacity unavailable: ${redactKeys(error.message)})`; }
   const record = { ...decision, card, status: "planned", at: Date.now() };
   const persist = () => {
