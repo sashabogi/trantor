@@ -26,7 +26,7 @@ function soonestReset(ms: UsageMetric[], now: number): string | null {
   return best;
 }
 
-function rowSummary(e: BalanceRow, state: ReturnType<typeof rowState>, ms: UsageMetric[], now: number): { text: string; color: string } {
+function rowSummary(e: BalanceRow, state: ReturnType<typeof rowState>, ms: UsageMetric[], now: number) {
   if (state !== "usage") {
     return {
       text: ROSTER_COPY[state],
@@ -106,13 +106,13 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
         className="fixed bottom-8 left-3 z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-surface-card)] text-[var(--v2-text)] shadow-[var(--v2-shadow-menu-up)]"
       >
         <div className="flex items-center gap-2 px-3 pb-1.5 pt-3">
-          <span className="text-[12px] font-semibold">Usage</span>
-          <span className="text-[11px] text-[var(--v2-muted)]">all agents · worst first</span>
+          <span className="text-v2-body font-semibold">Usage</span>
+          <span className="text-v2-small text-[var(--v2-muted)]">all agents · worst first</span>
           <span className="flex-1" />
           <button
             type="button"
             onClick={() => { onClose(); onOpenUsage(); }}
-            className="border-0 bg-transparent text-[11px] text-[var(--v2-link)] hover:text-[var(--v2-accent-hi)]"
+            className="border-0 bg-transparent text-v2-small text-[var(--v2-link)] hover:text-[var(--v2-accent-hi)]"
           >
             Usage and costs
           </button>
@@ -120,13 +120,13 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
             type="button"
             onClick={onClose}
             aria-label="Close usage"
-            className="border-0 bg-transparent text-[11px] text-[var(--v2-muted)] hover:text-[var(--v2-text)]"
+            className="border-0 bg-transparent text-v2-small text-[var(--v2-muted)] hover:text-[var(--v2-text)]"
           >
             Close
           </button>
         </div>
         {!ordered.length && (
-          <div className="px-3 py-3 text-[11.5px] text-[var(--v2-muted)]">
+          <div className="px-3 py-3 text-v2-body text-[var(--v2-muted)]">
             {fresh ? "No plans reported yet." : "Waiting for the first snapshot."}
           </div>
         )}
@@ -144,9 +144,9 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
                   type="button"
                   aria-expanded={open}
                   onClick={() => toggle(e.provider)}
-                  className="flex w-full items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left text-[12.5px] font-medium text-[var(--v2-text)] hover:bg-[var(--v2-row-hover)]"
+                  className="flex w-full items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left text-v2-base font-medium text-[var(--v2-text)] hover:bg-[var(--v2-row-hover)]"
                 >
-                  <span aria-hidden className="w-3 text-[10px] text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
+                  <span aria-hidden className="w-3 text-v2-micro text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
                   <BrandMark
                     icon={c?.icon ?? null}
                     mono={c?.mono ?? e.provider.slice(0, 2).toUpperCase()}
@@ -155,16 +155,16 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
                   />
                   <span className="min-w-0 truncate">{e.label ?? e.provider}</span>
                   <span className="flex-1" />
-                  <span className="v2-mono shrink-0 text-[11px] font-medium" style={{ color: summary.color }}>
+                  <span className="v2-mono shrink-0 text-v2-small font-medium" style={{ color: summary.color }}>
                     {summary.text}
                   </span>
                 </button>
                 {open && (
-                  <div data-usage-detail={e.provider} className="flex flex-col gap-1.5 pb-2.5 pl-[38px] pr-3 pt-0.5 text-[11.5px] text-[var(--v2-muted)]">
+                  <div data-usage-detail={e.provider} className="flex flex-col gap-1.5 pb-2.5 pl-[38px] pr-3 pt-0.5 text-v2-body text-[var(--v2-muted)]">
                     {details.map((d, i) => (
                       <div key={`${d.k}-${i}`} className="flex justify-between gap-3">
                         <span>{d.k}</span>
-                        <b className="v2-mono text-[11px] font-medium" style={{ color: d.color ?? "var(--v2-text)" }}>{d.v}</b>
+                        <b className="v2-mono text-v2-small font-medium" style={{ color: d.color ?? "var(--v2-text)" }}>{d.v}</b>
                       </div>
                     ))}
                   </div>

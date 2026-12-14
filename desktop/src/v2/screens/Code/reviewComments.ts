@@ -1,3 +1,4 @@
+import type { JsonValue } from "../../../shared/api/client";
 import type { DiffHunk, DiffLine } from "./diff";
 
 export type ReviewAnchor = {
@@ -59,16 +60,33 @@ export function composeReviewPrompt(comments: ReviewComment[]): string {
   })].join("\n\n");
 }
 const key = (project: string) => `trantor.diff-review.v1:${project}`;
+type ReviewJson = { [key: string]: JsonValue };
+const isRecord = (value: JsonValue | undefined): value is ReviewJson => value instanceof Object && !Array.isArray(value);
+const isText = (value: JsonValue | undefined): value is string => !(value instanceof Object) && String(value) === value;
+const isInteger = (value: JsonValue | undefined): value is number => Number.isInteger(value);
+const isTexts = (value: JsonValue | undefined): value is string[] => Array.isArray(value) && value.every(isText);
+
+// Decode local storage before comments enter the review state; retain valid rows independently.
+function parseReview(value: JsonValue, project: string): ReviewComment | null {
+  if (!isRecord(value) || value.project !== project || !isText(value.id) || !isText(value.path)
+    || !(value.scope === null || isText(value.scope)) || !isText(value.text)
+    || !(value.resolved === true || value.resolved === false) || !(value.outdated === true || value.outdated === false)) return null;
+  const a = value.anchor;
+  if (!isRecord(a) || !isInteger(a.start) || !isInteger(a.end) || !(a.side === "old" || a.side === "new")
+    || !isText(a.excerpt) || !isText(a.hash) || !isTexts(a.before) || !isTexts(a.after)) return null;
+  return {
+    id: value.id, project, scope: value.scope, path: value.path, text: value.text, resolved: value.resolved, outdated: value.outdated,
+    anchor: { start: a.start, end: a.end, side: a.side, excerpt: a.excerpt, hash: a.hash, before: a.before, after: a.after },
+  };
+}
 export function loadReview(project: string): ReviewComment[] {
   try {
-    const rows: unknown = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
+    const rows: JsonValue = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
     if (!Array.isArray(rows)) return [];
-    return rows.filter((c): c is ReviewComment => c && c.project === project && typeof c.id === "string" && typeof c.path === "string"
-      && (c.scope === null || typeof c.scope === "string") && typeof c.text === "string" && typeof c.resolved === "boolean"
-      && typeof c.outdated === "boolean" && c.anchor && Number.isInteger(c.anchor.start) && Number.isInteger(c.anchor.end)
-      && ["old", "new"].includes(c.anchor.side) && typeof c.anchor.excerpt === "string" && typeof c.anchor.hash === "string"
-      && Array.isArray(c.anchor.before) && c.anchor.before.every((s: unknown) => typeof s === "string")
-      && Array.isArray(c.anchor.after) && c.anchor.after.every((s: unknown) => typeof s === "string"));
+    return rows.flatMap(row => {
+      const comment = parseReview(row, project);
+      return comment ? [comment] : [];
+    });
   } catch { return []; }
 }
 export function saveReview(project: string, comments: ReviewComment[]): void {

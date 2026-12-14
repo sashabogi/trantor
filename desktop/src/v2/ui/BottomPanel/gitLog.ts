@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 
 /** The argument shapes the Code screen sends its git commands. */
-export type GitArgs = { [key: string]: string | number | boolean | string[] | null | undefined };
+export type GitArgs = { project?: string; [key: string]: string | number | boolean | string[] | null | undefined };
 
 export type GitLogEntry = {
   id: number; at: number; command: string; ok: boolean; output: string;
@@ -76,7 +76,7 @@ export async function loggedInvoke<T>(name: string, args: GitArgs = {}): Promise
     if (!QUIET.has(name)) recordGit(commandLabel(name, args), true, text.startsWith("{") || text.startsWith("[") ? "" : text, started, { ms });
     return result;
   } catch (reason) {
-    if (typeof args.project === "string" && !QUIET.has(name)) refreshGitPolicy(args.project);
+    if (args.project !== undefined && !QUIET.has(name)) refreshGitPolicy(args.project);
     const failure = parseExit(reason instanceof Error ? reason.message : String(reason));
     recordGit(commandLabel(name, args), false, failure.text, started, { code: failure.code, ms: Date.now() - started });
     throw reason;

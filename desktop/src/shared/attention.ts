@@ -1,4 +1,5 @@
-import type { Card, FileHold, Message, Peer, Proposal } from "./api/client";
+import { dictGet } from "./dict";
+import type { JsonValue, Card, FileHold, Message, Peer, Proposal } from "./api/client";
 import { BUSY_MS, ONLINE_MS } from "./presence";
 import { hasAnswered, hasSeen } from "./seen";
 import { hubActivity } from "../features/workspace/seatActivity";
@@ -12,12 +13,12 @@ import { isHostSession, seatLabel } from "../v2/ui/identity";
 export type AttentionRank = "needs-you" | "done" | "working" | "idle";
 
 /** Numeric priority for each attention rank (lower sorts first). */
-export const ATTENTION_ORDER: Readonly<Record<AttentionRank, number>> = {
+export const ATTENTION_ORDER = {
   "needs-you": 0,
   done: 1,
   working: 2,
   idle: 3,
-};
+} satisfies Record<AttentionRank, number>;
 
 /** Machine-readable cause behind an {@link Attention} classification. */
 export type AttentionReason =
@@ -124,10 +125,10 @@ function readSeenMap(): Map<string, number> {
   try {
     const raw = localStorage.getItem(SEEN_SEATS_KEY);
     if (!raw) return new Map();
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
+    const parsed: JsonValue = JSON.parse(raw);
+    if (!(parsed instanceof Object) || Array.isArray(parsed)) return new Map();
     const out = new Map<string, number>();
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(parsed)) {
       const n = Number(v);
       if (k && Number.isFinite(n) && n > 0) out.set(k, n);
     }
@@ -265,7 +266,6 @@ export function attentionOf(input: AttentionInput): Attention {
 /**
  * Comparator implementing the single attention order everywhere:
  * rank (`needs-you` < `done` < `working` < `idle`), then most recent first (`ts` descending).
- * Returns `0` on equal rank and timestamp so `Array.prototype.sort` stays stable.
  */
 export function compareAttention(
   a: Pick<Attention, "rank" | "ts">,
@@ -285,7 +285,7 @@ export function sortByAttention<T>(
     .map(entry => entry.item);
 }
 
-const CARD_PRIORITY: Readonly<Record<string, number>> = {
+const CARD_PRIORITY = {
   blocked: 0,
   failed: 1,
   doing: 2,
@@ -322,7 +322,7 @@ export function latestCardForSeat(
   candidates.sort((a, b) => {
     const dt = (b.updated ?? b.ts ?? 0) - (a.updated ?? a.ts ?? 0);
     if (dt !== 0) return dt;
-    return (CARD_PRIORITY[a.status] ?? 9) - (CARD_PRIORITY[b.status] ?? 9) || b.id - a.id;
+    return (dictGet(CARD_PRIORITY, a.status) ?? 9) - (dictGet(CARD_PRIORITY, b.status) ?? 9) || b.id - a.id;
   });
   return candidates[0];
 }

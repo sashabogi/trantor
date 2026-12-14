@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { HubClient, Peer } from "../../../shared/api/client";
 import { readFile, readFileAtHead } from "../../../features/code/fileApi";
+import { Select } from "../../ui/Select";
 import { isHostSession, seatLabel } from "../../ui/identity";
 import { useOwnMachineId } from "../../ui/useMachineId";
 import { watchFiles } from "./fileWatch";
@@ -10,14 +11,20 @@ type Review = { scope: string | null; comments: ReviewComment[]; add: (path: str
 const Context = createContext<Review | null>(null);
 export const useDiffReview = () => useContext(Context);
 
-export function DiffReview({ project, client, scope, visible, children }: {
+export type ReviewFiles = {
+  read: typeof readFile;
+  readAtHead: typeof readFileAtHead;
+  watch: typeof watchFiles;
+};
+const reviewFiles: ReviewFiles = { read: readFile, readAtHead: readFileAtHead, watch: watchFiles };
+type DiffReviewProps = {
   project: string; client: HubClient; scope: string | null; visible: boolean; children: ReactNode;
-}) {
-  return <ReviewSession key={project} project={project} client={client} scope={scope} visible={visible}>{children}</ReviewSession>;
+  files?: ReviewFiles;
+};
+export function DiffReview({ files = reviewFiles, ...props }: DiffReviewProps) {
+  return <ReviewSession key={props.project} {...props} files={files} />;
 }
-function ReviewSession({ project, client, scope, visible, children }: {
-  project: string; client: HubClient; scope: string | null; visible: boolean; children: ReactNode;
-}) {
+function ReviewSession({ project, client, scope, visible, children, files = reviewFiles }: DiffReviewProps) {
   const [comments, setComments] = useState(() => loadReview(project));
   const current = useRef(comments);
   current.current = comments;
@@ -58,13 +65,12 @@ function ReviewSession({ project, client, scope, visible, children }: {
       const refresh = async () => {
         const version = ++generation;
         const rows = current.current.filter(c => !c.resolved && c.scope === checkout);
-        const keys = [...new Set(rows.map(c => JSON.stringify([c.path, c.anchor.side])))];
-        const results = await Promise.all(keys.map(async key => {
-          const [path, side] = JSON.parse(key) as [string, "old" | "new"];
+        const keys = [...new Map(rows.map(c => [JSON.stringify([c.path, c.anchor.side]), { path: c.path, side: c.anchor.side }])).values()];
+        const results = await Promise.all(keys.map(async ({ path, side }) => {
           try {
-            const body = side === "old" ? { text: await readFileAtHead(project, path, checkout ?? undefined), truncated: false }
-              : await readFile(project, path, checkout ?? undefined);
-            if (!body || typeof body.text !== "string" || body.truncated) return null;
+            const body = side === "old" ? { text: await files.readAtHead(project, path, checkout ?? undefined), truncated: false }
+              : await files.read(project, path, checkout ?? undefined);
+            if (!body || body.truncated) return null;
             return { path, side, lines: body.text.split("\n").map((text, i) => ({ number: i + 1, text })) };
           } catch (cause) {
             // Native read_file identifies an absent path separately from permission or transport errors.
@@ -82,10 +88,10 @@ function ReviewSession({ project, client, scope, visible, children }: {
         }));
       };
       void refresh();
-      return watchFiles(project, checkout, () => { void refresh(); }, message => { if (alive) setError(`Review anchors could not refresh: ${message}`); });
+      return files.watch(project, checkout, () => { void refresh(); }, message => { if (alive) setError(`Review anchors could not refresh: ${message}`); });
     });
     return () => { alive = false; stops.forEach(stop => stop()); };
-  }, [project, watched, update]);
+  }, [project, watched, update, files]);
   const add: Review["add"] = (path, checkout, anchor, text) => update(rows => [...rows, {
     id: crypto.randomUUID(), project, scope: checkout, path, anchor, text: text.trim(), resolved: false, outdated: false,
   }]);
@@ -105,10 +111,10 @@ function ReviewSession({ project, client, scope, visible, children }: {
     {visible && <section aria-label="Code review" className="max-h-64 shrink-0 overflow-auto border-t border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-3 text-v2-body text-[var(--v2-text)]">
       <div className="flex flex-wrap items-center gap-2">
         <strong>Review · {open.length} open</strong>
-        <select aria-label="Review target" value={picked} onChange={e => setTarget(e.target.value)} className="bg-[var(--v2-panel)]">
+        <Select aria-label="Review target" value={picked} onChange={e => setTarget(e.target.value)} className="bg-[var(--v2-panel)]">
           {!peers.length && <option value="">No agent available</option>}
           {peers.map(p => <option key={p.session} value={p.session}>{isHostSession(p.session, machine) ? "Orchestrator chat" : seatLabel(p.session)}</option>)}
-        </select>
+        </Select>
         <button type="button" className="rounded border border-[var(--v2-edge)] px-2 py-1 hover:bg-[var(--v2-raised)] disabled:opacity-40" disabled={!picked || !open.length || sending} onClick={() => void send()}>{sending ? "Sending…" : "Send to agent"}</button>
         {sent && <span role="status">Review sent. Comments stay open until resolved.</span>}
       </div>
