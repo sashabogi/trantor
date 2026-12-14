@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { addMachine, knownMachines, machineSelf, readMachinesConfig, removeMachine, tailnetDevices } from "../lib/machines.mjs";
+import { addMachine, knownMachines, machineSelf, readMachinesConfig, refreshVersions, removeMachine, tailnetDevices } from "../lib/machines.mjs";
 import { placementMachines } from "../lib/machine-placement.mjs";
 
 const [action = "list", ...args] = process.argv.slice(2);
@@ -19,6 +19,7 @@ try {
         if (!project) throw new Error("Placement requires --project.");
         machines = await placementMachines(project, { config });
       }
+      machines = refreshVersions(machines);
       result = { machines, local: machineSelf(config).machine };
     }
   } else throw new Error("usage: trantor machine add --name <name> --ssh <destination> | list [--tailnet] | remove <label>");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -75,6 +75,18 @@ try {
       for (const tool of ["node", "trantor", "herdr"]) assert.match(error.message, new RegExp(`${tool} is missing from the remote login shell`));
       return true;
     });
+  });
+  check("a real login shell without herdr shows it missing beside the versions it has", () => {
+    writeFileSync(startup, `if shopt -q login_shell; then export PATH='${bin}'; else export PATH=/nonexistent; fi\n`);
+    const herdr = join(bin, "herdr");
+    const script = readFileSync(herdr, "utf8");
+    rmSync(herdr);
+    try {
+      const report = probeMachine("studio-mini", executeRemote, { optional: ["herdr"] });
+      assert.equal(report.machine, "studio-mini");
+      assert.equal(report.versions, "node fixture · trantor fixture · herdr missing");
+      assert.throws(() => probeMachine("studio-mini", executeRemote), /herdr is missing from the remote login shell.*Install herdr/);
+    } finally { writeFileSync(herdr, script, { mode: 0o755 }); }
   });
 } finally { rmSync(dir, { recursive: true, force: true }); }
 console.log(`${checks} SSH config and login-shell checks passed`);

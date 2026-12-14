@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { addMachine, removeMachine, tailnetDevices, knownMachines, probeMachine, freshHealth, remoteUpCommand } from "../../lib/machines.mjs";
+import { addMachine, removeMachine, tailnetDevices, knownMachines, probeMachine, refreshVersions, freshHealth, remoteUpCommand, VERSIONS_RETRY_MS } from "../../lib/machines.mjs";
 import { placementMachines } from "../../lib/machine-placement.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "../../bin/crew/remote-up.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -80,6 +80,58 @@ try {
       assert.equal(attempts, 2);
     }
   });
+  const blank = (checkedAt = Date.now() - 2 * VERSIONS_RETRY_MS) => ({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true }, machines: { [snapshot.machine]: { name: "Julian's Mac Studio", ssh: "julian@office-mac", versions: "", checkedAt } } });
+  const blankRow = { label: snapshot.machine, name: "Julian's Mac Studio", ssh: "julian@office-mac", versions: "" };
+  const savedEntry = () => JSON.parse(readFileSync(path)).machines[snapshot.machine];
+  check("a machine saved without its versions is asked again and keeps the answer", () => {
+    try {
+      writeFileSync(path, JSON.stringify(blank()));
+      const asks = sshCalls.length;
+      const [row] = refreshVersions(knownMachines(blank()), { path, run });
+      assert.deepEqual(row, { ...blankRow, versions: "v22.1.0 · 0.18.175 · herdr 1.0" });
+      assert.equal(sshCalls.length - asks, 2);
+      assert.equal(savedEntry().versions, row.versions);
+      assert.equal(savedEntry().checkedAt > blank().machines[snapshot.machine].checkedAt, true);
+      assert.equal(savedEntry().name, blankRow.name);
+      assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
+      assert.deepEqual(refreshVersions(knownMachines(JSON.parse(readFileSync(path))), { path, run }), [row]);
+      assert.equal(sshCalls.length - asks, 2);
+    } finally { writeFileSync(path, before); }
+  });
+  check("an unanswered ask leaves the entry as it is and is not repeated within the hour", () => {
+    try {
+      writeFileSync(path, JSON.stringify(blank()));
+      const now = Date.now();
+      let asks = 0;
+      const offline = () => { asks++; throw new Error("ssh: connect to host 100.64.0.45 port 22: Connection refused"); };
+      assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: offline, now }), [blankRow]);
+      assert.equal(asks, 1);
+      assert.equal(savedEntry().versions, "");
+      assert.equal(savedEntry().checkedAt, now);
+      assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: () => assert.fail("asked again too soon"), now: now + VERSIONS_RETRY_MS - 1 }), [blankRow]);
+      assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: offline, now: now + VERSIONS_RETRY_MS }), [blankRow]);
+      assert.equal(asks, 2);
+    } finally { writeFileSync(path, before); }
+  });
+  check("another machine's answer is not saved under this route", () => {
+    try {
+      writeFileSync(path, JSON.stringify(blank()));
+      const elsewhere = `v22.1.0\n0.18.175\nherdr 1.0\n${JSON.stringify({ machine: "Other-Mac", health: { machine: "Other-Mac", memTotal: 1000 } })}`;
+      assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: () => elsewhere }), [blankRow]);
+      assert.equal(savedEntry().versions, "");
+    } finally { writeFileSync(path, before); }
+  });
+  check("a machine without herdr shows it missing beside the versions it has", () => {
+    const partial = `v22.1.0\n0.18.175\nherdr missing\n${JSON.stringify(snapshot)}`;
+    const commands = [];
+    const remote = (_command, args) => { commands.push(args.at(-1)); return partial; };
+    assert.equal(probeMachine("studio", remote, { optional: ["herdr"] }).versions, "v22.1.0 · 0.18.175 · herdr missing");
+    assert.match(commands[1], /command -v herdr >\/dev\/null 2>&1 && herdr --version \|\| echo "herdr missing"/);
+    assert.doesNotMatch(commands[1], /TRANTOR_MISSING_herdr/);
+    assert.equal(probeMachine("studio", remote).versions, "v22.1.0 · 0.18.175 · herdr missing");
+    assert.match(commands[3], /TRANTOR_MISSING_herdr/);
+    assert.doesNotMatch(commands[3], /herdr missing/);
+  });
   const config = JSON.parse(before);
   let beats = 0;
   const signer = async () => ({ name: "operator" });
@@ -134,6 +186,13 @@ try {
     const result = cli(["add", "--name", "Office computer", "--ssh", "julian@office-mac"]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(JSON.parse(result.stdout).name, "Office computer");
+  });
+  check("public CLI list fills in the versions of a machine saved without them", () => {
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path)), machines: blank().machines }));
+    const listed = JSON.parse(cli(["list"]).stdout);
+    assert.equal(listed.machines[0].versions, "v22.1.0 · 0.18.175 · herdr 1.0");
+    assert.equal(savedEntry().versions, listed.machines[0].versions);
+    assert.equal(JSON.parse(cli(["list"]).stdout).machines[0].name, blankRow.name);
   });
   check("remove does not call SSH or stop seats", () => { removeMachine(snapshot.machine, path); assert.deepEqual(knownMachines(JSON.parse(readFileSync(path))), []); });
   const hubDir = join(dir, "hub"); mkdirSync(hubDir);
