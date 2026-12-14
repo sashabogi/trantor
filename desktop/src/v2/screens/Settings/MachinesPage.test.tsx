@@ -19,6 +19,7 @@ let root: Root;
 let calls: string[][];
 let rows: Machine[];
 let failure: string;
+let sshConfigHost: string | undefined;
 const machine = { label: "Office-Mac", name: "Julian's Studio", ssh: "julian@studio", versions: "node 22 · trantor 0.18.175 · herdr 1" };
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent === name)!;
@@ -31,7 +32,7 @@ function input(label: string, value: string) {
 }
 beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  calls = []; rows = []; failure = "";
+  calls = []; rows = []; failure = ""; sshConfigHost = undefined;
   mockIPC((command, payload) => {
     // SAFETY: these args are passed by machineCommand/crewApi in this test's Tauri boundary.
     const args = (payload as { args: string[] }).args;
@@ -42,7 +43,7 @@ beforeEach(() => {
     }
     calls.push(args);
     if (command === "workspace_cli") return JSON.stringify({ ok: true });
-    if (args[1] === "list" && args.includes("--tailnet")) return JSON.stringify({ ok: true, devices: [{ id: "device-1", host: "studio", ssh: "100.64.0.45", dns: "studio.tail.test", online: true, os: "macOS" }, { id: "device-2", host: "laptop", ssh: "laptop.tail.test", online: false, os: "linux" }] });
+    if (args[1] === "list" && args.includes("--tailnet")) return JSON.stringify({ ok: true, devices: [{ id: "device-1", host: "studio", sshConfigHost, ssh: "192.0.2.45", dns: "studio.tail.test", online: true, os: "macOS" }, { id: "device-2", host: "laptop", ssh: "laptop.tail.test", online: false, os: "linux" }] });
     if (args[1] === "list") return JSON.stringify({ ok: true, machines: rows, local: "my-laptop" });
     if (args[1] === "add") { if (failure) return JSON.stringify({ ok: false, reason: failure }); rows = [{ ...machine, name: args[3], ssh: args[5] }]; return JSON.stringify({ ok: true, ...rows[0] }); }
     if (args[1] === "remove") { rows = []; return JSON.stringify({ ok: true }); }
@@ -69,12 +70,25 @@ describe("machine setup", () => {
   it("defaults to the Tailscale IPv4 and keeps DNS available", async () => {
     await act(async () => root.render(<MachinesPage />)); await flush();
     await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
-    const destination = () => [...host.querySelectorAll<HTMLInputElement>("input")].find(field => field.value === "100.64.0.45" || field.value === "studio.tail.test")?.value;
-    expect(destination()).toBe("100.64.0.45");
+    const destination = () => [...host.querySelectorAll<HTMLInputElement>("input")].find(field => field.value === "192.0.2.45" || field.value === "studio.tail.test")?.value;
+    expect(destination()).toBe("192.0.2.45");
     await click("Use DNS name (studio.tail.test)"); expect(destination()).toBe("studio.tail.test");
-    await click("Use Tailscale IP"); expect(destination()).toBe("100.64.0.45");
+    await click("Use Tailscale IP"); expect(destination()).toBe("192.0.2.45");
     input("Machine name", "Mini"); await click("Check and add");
-    expect(calls).toContainEqual(["machine", "add", "--name", "Mini", "--ssh", "100.64.0.45", "--device", "device-1", "--json"]);
+    expect(calls).toContainEqual(["machine", "add", "--name", "Mini", "--ssh", "192.0.2.45", "--device", "device-1", "--json"]);
+  });
+  it("prefers the matching SSH config alias and keeps IP and DNS alternatives", async () => {
+    sshConfigHost = "studio-mini";
+    await act(async () => root.render(<MachinesPage />)); await flush();
+    await click("Add a machine"); await click("Choose a device"); await click("studio · macOS");
+    expect(host.textContent).toContain("Using Host studio-mini from your SSH config");
+    expect([...host.querySelectorAll("input")].some(field => field.value === "studio-mini")).toBe(true);
+    await click("Use Tailscale IP");
+    expect(host.textContent).not.toContain("Using Host studio-mini");
+    await click("Use DNS name (studio.tail.test)");
+    await click("Use SSH config Host (studio-mini)");
+    input("Machine name", "Mini"); await click("Check and add");
+    expect(calls).toContainEqual(["machine", "add", "--name", "Mini", "--ssh", "studio-mini", "--device", "device-1", "--json"]);
   });
   it("retains inputs and exposes probe failures for retry without inventing success", async () => {
     await openAdd(); failure = "SSH permission denied"; await click("Check and add");
