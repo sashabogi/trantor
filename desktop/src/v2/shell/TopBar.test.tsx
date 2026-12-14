@@ -194,34 +194,47 @@ describe("truthful shell metrics", () => {
   const now = Date.now();
   const renderBar = (overrides: Partial<PlansBarProps> = {}) => act(() => root.render(<PlansBar report={null} failure={null} refreshError={null} machines={null}
     spinning={false} onRefresh={vi.fn()} onOpenUsage={vi.fn()} {...overrides} />));
-  const machine = (ts: number, cpuPct = 23, memTotal = 16 * 2 ** 30) => ({ machine: "workstation", ts, cpuPct, memUsed: 8 * 2 ** 30, memTotal });
-  it("labels absent telemetry without drawing invented history or a memory bar", () => {
-    renderBar(); expect(host.textContent).toContain("Machine telemetry unavailable");
-    expect(host.querySelector("polyline, meter")).toBeNull();
+  const machine = (ts: number, cpuPct = 23, memTotal = 16 * 2 ** 30) => ({ machine: "linuxbox", ts, cpuPct, memUsed: 8 * 2 ** 30, memTotal });
+  const openMachines = () => {
+    if (!host.querySelector('[data-popover="machines"]')) act(() => { host.querySelector<HTMLButtonElement>("[data-bar-hosts]")?.click(); });
+  };
+  const expandMachine = (name: string) => {
+    const btn = host.querySelector<HTMLButtonElement>(`[data-machine-row="${name}"] button`);
+    if (btn && btn.getAttribute("aria-expanded") !== "true") act(() => { btn.click(); });
+  };
+  it("labels absent telemetry without drawing invented history", () => {
+    renderBar();
+    openMachines();
+    expect(host.querySelector('[data-popover="machines"]')?.textContent).toContain("Machine telemetry unavailable");
+    expect(host.querySelector("polyline")).toBeNull();
     renderBar({ machines: { machines: [machine(now, Number.NaN, 0)], staleAfterMs: 90000 } });
-    expect(host.textContent).toContain("Load unavailable · Memory unavailable");
-    expect(host.querySelector("polyline, meter")).toBeNull();
+    expect(host.querySelector('[data-machine-row="linuxbox"]')?.textContent).toContain("unavailable load · mem unavailable");
+    expect(host.querySelector("polyline")).toBeNull();
   });
   it("graphs only distinct timestamped heartbeats, preserves overload and labels memory in GiB", () => {
     renderBar({ machines: { machines: [machine(now)], staleAfterMs: 90000 } });
+    openMachines();
+    expandMachine("linuxbox");
     expect(host.textContent).toContain("History unavailable");
-    expect(host.textContent).toContain("Memory 8.0/16.0 GiB");
-    expect(host.querySelector("meter")?.getAttribute("value")).toBe("50");
-    expect(host.querySelector("meter")?.getAttribute("aria-valuetext")).toBe("8.0/16.0 GiB");
+    expect(host.textContent).toContain("8.0 of 16.0 GiB");
     renderBar({ machines: { machines: [machine(now)], staleAfterMs: 90000 } });
     expect(host.querySelector("polyline")).toBeNull();
     renderBar({ machines: { machines: [machine(now + 30000, 140)], staleAfterMs: 90000 } });
-    expect(host.textContent).toContain("Load 140%");
+    expect(host.textContent).toContain("140% load");
     expect(host.querySelector('svg[aria-label*="load history"]')?.getAttribute("aria-label")).toContain("23%, 140%");
     expect(host.querySelector("polyline")?.getAttribute("points")?.split(" ")).toHaveLength(2);
   });
-  it("retains stale values as stale rather than manufacturing a fresh sample", () => {
+  it("retains stale values as offline rather than manufacturing a fresh sample", () => {
     renderBar({ machines: { machines: [machine(now - 120000)], staleAfterMs: 90000 } });
-    expect(host.textContent).toContain("stale"); expect(host.querySelector("polyline")).toBeNull();
+    expect(host.querySelector("[data-bar-warning]")?.textContent).toContain("linuxbox offline");
+    openMachines();
+    expandMachine("linuxbox");
+    expect(host.querySelector("polyline")).toBeNull();
   });
-  it("uses the provider's actual used percentage for its ring", () => {
+  it("uses the provider's actual used percentage for its bar", () => {
     renderBar({ report: { ts: now, stale: false, lowCount: 0, entries: [{ provider: "codex", kind: "quota", ok: true, low: false, remainingPct: 80 }] } });
-    expect(host.querySelector('svg[aria-label="Codex plan usage 20 percent used"]')).not.toBeNull();
+    const fill = host.querySelector<HTMLElement>('[data-bar-meter="codex"] > span');
+    expect(fill?.style.width).toBe("20%");
   });
   it("keeps project hues stable, excludes status hues and preserves overrides", () => {
     expect(shellProjectHue("trantor")).toBe("var(--v2-project-hue-10)");

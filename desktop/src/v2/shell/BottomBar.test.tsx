@@ -1,21 +1,36 @@
 // @vitest-environment happy-dom
-// #v2-F: the 2.0 footer shows the classic chip data, machine health, and the hub state; the wired
-// version reads the real /balances and /machines/health endpoints.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
-import { HubClient, type BalancesReport } from "../../shared/api/client";
-import { BottomBar, PlansBar } from "./BottomBar";
+import { HubClient, type BalancesReport, type MachinesHealthReport, type Peer } from "../../shared/api/client";
+import type { Machine } from "../../features/machines/api";
+import { BottomBar, MACHINE_LOAD_WARN_PCT, MACHINE_MEM_WARN_PCT, machineWarning, PlansBar } from "./BottomBar";
 import { balancesReadLine } from "./useBalances";
-// SAFETY: React's test-only flag enables act warnings for this DOM fixture.
+
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const GiB = 2 ** 30;
-const report = (): BalancesReport => ({ ts: Date.now(), lowCount: 0, stale: false, entries: [
-  { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, low: false, remaining: 14 },
-] });
-const machines = () => ({ machines: [{ machine: "remotehost", cpuPct: 8, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() }], staleAfterMs: 90_000 });
+const report = (): BalancesReport => ({
+  ts: Date.now(),
+  lowCount: 0,
+  stale: false,
+  entries: [
+    { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, low: false, remaining: 14 },
+  ],
+});
+const oneMachine = (): MachinesHealthReport => ({
+  machines: [{ machine: "linuxbox", cpuPct: 8, memUsed: 35 * GiB, memTotal: 63 * GiB, ts: Date.now() }],
+  staleAfterMs: 90_000,
+});
+const threeMachines = (now = Date.now()): MachinesHealthReport => ({
+  machines: [
+    { machine: "studio-mac", cpuPct: 18, memUsed: 14 * GiB, memTotal: 32 * GiB, ts: now },
+    { machine: "linuxbox", cpuPct: 13, memUsed: 38 * GiB, memTotal: 64 * GiB, ts: now },
+    { machine: "mini-box", cpuPct: 4, memUsed: 6 * GiB, memTotal: 16 * GiB, ts: now },
+  ],
+  staleAfterMs: 90_000,
+});
 
 let host: HTMLDivElement;
 let root: Root;
@@ -23,87 +38,239 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
 
 describe("PlansBar", () => {
-  // #14516 follow-up (2.1.65 drill at 1200 wide): the bar clipped after DeepSeek. Chips compact to their
-  // mark and value before the lane clips, and a wider window brings the names back.
-  it("compacts chips to mark and value when they do not fit, and restores names when there is room", async () => {
-    let footerWidth = 800;
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.tagName === "FOOTER" ? footerWidth : 0;
-    });
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute("data-bar-chips") ? 900 : 0;
-    });
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
-    await act(async () => { root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines()} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />); });
-    const chip = () => host.querySelector<HTMLButtonElement>("[data-chip]");
-    expect(host.querySelector("footer")?.hasAttribute("data-compact")).toBe(true);
-    // The ring's SVG <title> carries the name for assistive tech; the visible text is the value alone.
-    const visible = (el: HTMLElement | null | undefined) => [...(el?.childNodes ?? [])].filter(node => !(node instanceof Element && node.tagName.toLowerCase() === "svg")).map(node => node.textContent).join("");
-    expect(visible(chip())).not.toContain("DeepSeek");
-    expect(visible(chip())).toContain("$14");
-    expect(chip()?.getAttribute("aria-label")).toMatch(/^DeepSeek \$14/);
-    footerWidth = 1400;
-    await act(async () => { window.dispatchEvent(new Event("resize")); });
-    expect(host.querySelector("footer")?.hasAttribute("data-compact")).toBe(false);
-    expect(chip()?.textContent).toContain("DeepSeek");
-  });
-
-  it("keeps seven chips and two machines on one row at 1280px, shortening details only after chips", async () => {
-    let footerWidth = 1280;
-    const detailWidths = new Map([["meter", 40], ["memory", 150], ["history", 100]]);
-    const machineWidth = (element: HTMLElement) => 500 + [...element.querySelectorAll<HTMLElement>("[data-machine-detail]")]
-      .reduce((width, detail) => width + (detail.style.display === "none" ? 0 : detailWidths.get(detail.dataset.machineDetail ?? "") ?? 0), 0);
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.tagName === "FOOTER" ? footerWidth : 0;
-    });
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute("data-bar-machines") ? machineWidth(this) : 1500;
-    });
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute("data-bar-machines") ? Math.min(machineWidth(this), parseFloat(this.style.maxWidth)) : 24;
-    });
-    const balances = { ...report(), entries: ["deepseek", "openai", "anthropic", "kimi", "minimax", "openrouter", "groq"]
-      .map(provider => ({ provider, label: provider, kind: "prepaid" as const, ok: true, low: false, remaining: 14 })) };
-    const health = { ...machines(), machines: [...machines().machines, { machine: "MacBook-Example", cpuPct: 1746, memUsed: 31.4 * GiB, memTotal: 32 * GiB, ts: Date.now() }] };
-    await act(async () => root.render(<PlansBar report={balances} failure={null} refreshError={null} machines={health} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
-    const footer = host.querySelector("footer");
-    const readout = host.querySelector<HTMLElement>("[data-bar-machines]");
-    expect(host.querySelectorAll("[data-chip]")).toHaveLength(7);
-    expect(host.querySelectorAll("[data-machine]")).toHaveLength(2);
-    expect(readout?.textContent).toContain("Load 1746%");
-    expect(footer?.className).toContain("flex-nowrap");
-    expect(footer?.classList.contains("flex-wrap")).toBe(false);
-    expect(readout?.className).toContain("flex-nowrap");
-    expect(readout?.className).toContain("shrink-0");
-    expect(readout?.className).toContain("ml-auto");
-    expect(readout?.parentElement).toBe(footer);
-    expect(host.querySelector<HTMLElement>("[data-bar-chips]")?.style.overflowX).toBe("auto");
-    const hidden = (kind: string) => [...host.querySelectorAll<HTMLElement>(`[data-machine-detail="${kind}"]`)].every(detail => detail.style.display === "none");
-    for (const [width, meter, memory, history] of [
-      [1280, false, false, false], [1050, true, false, false],
-      [900, true, true, false], [650, true, true, true], [1280, false, false, false],
-    ] as const) {
-      footerWidth = width;
-      await act(async () => window.dispatchEvent(new Event("resize")));
-      expect(hidden("meter")).toBe(meter);
-      expect(hidden("memory")).toBe(memory);
-      expect(hidden("history")).toBe(history);
-    }
-    expect(readout?.textContent).toContain("Memory 31.4/32.0 GiB");
-  });
-
-  it("renders a plan chip, the machine line and hub connected", () => {
-    const onOpenUsage = vi.fn();
-    act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines()} spinning={false} onRefresh={() => {}} onOpenUsage={onOpenUsage} />));
-    const footer = host.querySelector('footer[aria-label="Plans and balances"]');
+  it("fits 3 machines on one 26px line with a single hosts item and no per-machine rows or provider names in the bar", () => {
+    const now = Date.now();
+    const multi: BalancesReport = {
+      ts: now,
+      lowCount: 0,
+      stale: false,
+      entries: [
+        {
+          provider: "claude",
+          label: "Claude",
+          kind: "windows" as never,
+          ok: true,
+          low: false,
+          windows: [
+            { name: "7d", usedPct: 33, resetsAt: now + 3 * 86400e3 },
+            { name: "Fable", usedPct: 16, scoped: true },
+          ],
+        } as never,
+        { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, low: false, remaining: 9.5 },
+      ],
+    };
+    act(() => root.render(
+      <PlansBar
+        report={multi}
+        failure={null}
+        refreshError={null}
+        machines={threeMachines(now)}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={() => {}}
+      />,
+    ));
+    const footer = host.querySelector<HTMLElement>('footer[aria-label="Plans and balances"]');
     expect(footer).not.toBeNull();
-    const chip = host.querySelector<HTMLButtonElement>("[data-chip]");
-    expect(chip?.textContent).toContain("DeepSeek");
-    expect(chip?.textContent).toContain("$14");
-    act(() => chip?.click());
+    expect(footer?.className).toContain("h-[26px]");
+    expect(footer?.className).toContain("flex-nowrap");
+    expect(footer?.querySelector("[data-machine]")).toBeNull();
+    expect(footer?.querySelector("[data-bar-hosts]")?.textContent).toContain("3 hosts");
+    expect(footer?.querySelector("[data-bar-warning]")).toBeNull();
+    expect(footer?.querySelector('[data-bar-meter="claude"]')).not.toBeNull();
+    expect(footer?.querySelector('[data-bar-meter="deepseek"]')).toBeNull();
+    expect(footer?.textContent).not.toContain("Claude");
+    expect(footer?.textContent).not.toContain("DeepSeek");
+    expect(footer?.textContent).toContain("$9.5");
+    expect(footer?.querySelector('[data-chip="deepseek"]')?.getAttribute("title")).toContain("DeepSeek");
+    expect(footer?.querySelector("[data-bar-hub]")?.textContent).toBe("hub");
+  });
+
+  it("enforces warning item thresholds for load, memory, offline and multiple busy hosts", () => {
+    const now = Date.now();
+    expect(MACHINE_LOAD_WARN_PCT).toBe(100);
+    expect(MACHINE_MEM_WARN_PCT).toBe(85);
+
+    expect(machineWarning(threeMachines(now), now)).toBeNull();
+
+    const highLoad: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "studio-mac", cpuPct: 142, memUsed: 10 * GiB, memTotal: 32 * GiB, ts: now },
+        { machine: "linuxbox", cpuPct: 12, memUsed: 20 * GiB, memTotal: 64 * GiB, ts: now },
+      ],
+    };
+    expect(machineWarning(highLoad, now)?.label).toBe("studio-mac 142%");
+
+    const highMem: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "linuxbox", cpuPct: 20, memUsed: 58 * GiB, memTotal: 64 * GiB, ts: now },
+      ],
+    };
+    expect(machineWarning(highMem, now)?.label).toBe("linuxbox 91% mem");
+
+    const offline: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "linuxbox", cpuPct: 10, memUsed: 10 * GiB, memTotal: 64 * GiB, ts: now - 120_000 },
+      ],
+    };
+    expect(machineWarning(offline, now)?.label).toBe("linuxbox offline");
+
+    const multiBusy: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "studio-mac", cpuPct: 210, memUsed: 10 * GiB, memTotal: 32 * GiB, ts: now },
+        { machine: "linuxbox", cpuPct: 10, memUsed: 60 * GiB, memTotal: 64 * GiB, ts: now },
+      ],
+    };
+    expect(machineWarning(multiBusy, now)?.label).toBe("2 busy");
+
+    act(() => root.render(
+      <PlansBar
+        report={report()}
+        failure={null}
+        refreshError={null}
+        machines={highLoad}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={() => {}}
+      />,
+    ));
+    expect(host.querySelector("[data-bar-warning]")?.textContent).toContain("studio-mac 142%");
+  });
+
+  it("opens Usage popover worst-first, expands/collapses rows, links to Usage and costs, and closes on Escape/outside click", () => {
+    const now = Date.now();
+    const onOpenUsage = vi.fn();
+    const multi: BalancesReport = {
+      ts: now - 120_000,
+      lowCount: 0,
+      stale: false,
+      entries: [
+        { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, low: false, remaining: 9.5 },
+        {
+          provider: "claude",
+          label: "Claude",
+          kind: "windows" as never,
+          ok: true,
+          low: false,
+          plan: "Max",
+          via: "studio-mac",
+          windows: [
+            { name: "7d", usedPct: 33, resetsAt: now + 3 * 86400e3 },
+            { name: "Fable", usedPct: 16, scoped: true },
+          ],
+        } as never,
+      ],
+    };
+    act(() => root.render(
+      <PlansBar
+        report={multi}
+        failure={null}
+        refreshError={null}
+        machines={oneMachine()}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={onOpenUsage}
+      />,
+    ));
+    const trigger = host.querySelector<HTMLButtonElement>("[data-bar-chips]");
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    act(() => trigger?.click());
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+
+    const pop = host.querySelector('[data-popover="usage"]');
+    expect(pop).not.toBeNull();
+    const rowIds = [...pop!.querySelectorAll("[data-usage-row]")].map(el => el.getAttribute("data-usage-row"));
+    expect(rowIds).toEqual(["claude", "deepseek"]);
+
+    const claudeBtn = pop!.querySelector<HTMLButtonElement>('[data-usage-row="claude"] button');
+    expect(claudeBtn?.getAttribute("aria-expanded")).toBe("false");
+    act(() => claudeBtn?.click());
+    expect(claudeBtn?.getAttribute("aria-expanded")).toBe("true");
+    const detail = pop!.querySelector('[data-usage-detail="claude"]');
+    expect(detail?.textContent).toContain("33% used");
+    expect(detail?.textContent).toContain("16% used");
+    expect(detail?.textContent).toContain("Max");
+    expect(detail?.textContent).toContain("studio-mac");
+
+    act(() => claudeBtn?.click());
+    expect(claudeBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(pop!.querySelector('[data-usage-detail="claude"]')).toBeNull();
+
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(host.querySelector('[data-popover="usage"]')).toBeNull();
+
+    act(() => trigger?.click());
+    const link = [...host.querySelectorAll<HTMLButtonElement>('[data-popover="usage"] button')].find(b => b.textContent === "Usage and costs");
+    act(() => link?.click());
     expect(onOpenUsage).toHaveBeenCalledOnce();
-    expect(host.querySelector('[data-machine="remotehost"]')?.textContent).toContain("Load 8% · Memory 35.0/63.0 GiB");
-    expect(host.textContent).toContain("hub connected");
+    expect(host.querySelector('[data-popover="usage"]')).toBeNull();
+
+    act(() => trigger?.click());
+    act(() => host.querySelector<HTMLElement>('[data-popover-backdrop="usage"]')?.click());
+    expect(host.querySelector('[data-popover="usage"]')).toBeNull();
+  });
+
+  it("opens Machines popover busiest-first, expands rows with sparkline, memory, seats and versions, and closes on Escape/outside click", () => {
+    const now = Date.now();
+    const peers: Peer[] = [
+      { session: "codex-9", machine: "linuxbox", kind: "agent" },
+      { session: "glm-7", machine: "linuxbox", kind: "agent" },
+    ];
+    const machineList: Machine[] = [
+      { label: "linuxbox", name: "linuxbox", ssh: "dev@linuxbox", versions: "trantor 0.18.201 · herdr 0.9.5" },
+    ];
+    const first: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "studio-mac", cpuPct: 12, memUsed: 10 * GiB, memTotal: 32 * GiB, ts: now },
+        { machine: "linuxbox", cpuPct: 45, memUsed: 38 * GiB, memTotal: 64 * GiB, ts: now },
+      ],
+    };
+    const second: MachinesHealthReport = {
+      staleAfterMs: 90_000,
+      machines: [
+        { machine: "studio-mac", cpuPct: 14, memUsed: 10 * GiB, memTotal: 32 * GiB, ts: now + 30_000 },
+        { machine: "linuxbox", cpuPct: 140, memUsed: 38 * GiB, memTotal: 64 * GiB, ts: now + 30_000 },
+      ],
+    };
+    act(() => root.render(
+      <PlansBar report={report()} failure={null} refreshError={null} machines={first} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} peers={peers} machineList={machineList} />,
+    ));
+    act(() => root.render(
+      <PlansBar report={report()} failure={null} refreshError={null} machines={second} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} peers={peers} machineList={machineList} />,
+    ));
+
+    const hostsBtn = host.querySelector<HTMLButtonElement>("[data-bar-hosts]");
+    act(() => hostsBtn?.click());
+    const pop = host.querySelector('[data-popover="machines"]');
+    expect(pop).not.toBeNull();
+    const rowIds = [...pop!.querySelectorAll("[data-machine-row]")].map(el => el.getAttribute("data-machine-row"));
+    expect(rowIds).toEqual(["linuxbox", "studio-mac"]);
+
+    const linuxBtn = pop!.querySelector<HTMLButtonElement>('[data-machine-row="linuxbox"] button');
+    expect(linuxBtn?.getAttribute("aria-expanded")).toBe("false");
+    act(() => linuxBtn?.click());
+    expect(linuxBtn?.getAttribute("aria-expanded")).toBe("true");
+    const detail = pop!.querySelector('[data-machine-detail="linuxbox"]');
+    expect(detail?.querySelector("polyline")?.getAttribute("points")?.split(" ")).toHaveLength(2);
+    expect(detail?.textContent).toContain("38.0 of 64.0 GiB");
+    expect(detail?.textContent).toContain("codex-9, glm-7");
+    expect(detail?.textContent).toContain("trantor 0.18.201 · herdr 0.9.5");
+
+    act(() => linuxBtn?.click());
+    expect(linuxBtn?.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(host.querySelector('[data-popover="machines"]')).toBeNull();
+
+    act(() => host.querySelector<HTMLButtonElement>("[data-bar-warning]")?.click());
+    expect(host.querySelector('[data-popover="machines"]')).not.toBeNull();
+    act(() => host.querySelector<HTMLElement>('[data-popover-backdrop="machines"]')?.click());
+    expect(host.querySelector('[data-popover="machines"]')).toBeNull();
   });
 
   it("says when usage is unavailable instead of inventing numbers", () => {
@@ -119,7 +286,7 @@ describe("PlansBar", () => {
     const why = host.querySelector<HTMLElement>("[data-bar-why]");
     expect(why?.textContent).toBe("as of 35m ago");
     expect(why?.getAttribute("title")).toContain("as of 35m ago");
-    expect(host.querySelector<HTMLButtonElement>("[data-chip]")?.getAttribute("title")).toContain("as of 35m ago");
+    expect(host.querySelector<HTMLElement>("[data-chip]")?.getAttribute("title")).toContain("as of 35m ago");
     expect(host.querySelector<HTMLElement>("[data-bar-chips]")?.style.opacity).toBe("0.55");
   });
 
@@ -139,21 +306,7 @@ describe("PlansBar", () => {
     expect(why?.getAttribute("title")).toContain("xxx");
   });
 
-  it("keeps the chips in their own scrolling lane and the machine readout non-shrinking (#13984 drill)", () => {
-    act(() => root.render(<PlansBar report={report()} failure={null} refreshError={null} machines={machines()} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
-    const chips = host.querySelector<HTMLElement>("[data-bar-chips]");
-    const readout = host.querySelector<HTMLElement>("[data-bar-machines]");
-    expect(chips?.style.minWidth).toMatch(/^0(px)?$/);
-    expect(chips?.style.overflowX).toBe("auto");
-    expect(chips?.style.flexWrap).toBe("nowrap");
-    // The readout stays on the footer row while the chip lane gives up width.
-    expect(readout?.className).toContain("flex-nowrap");
-    expect(host.querySelector("footer")?.className).toContain("flex-nowrap");
-    expect(readout?.className).toContain("ml-auto");
-    expect(chips?.contains(readout)).toBe(false);
-  });
-
-  it("renders per-window age on Claude chips and greys only windows older than 30 minutes (#15114)", () => {
+  it("greys only windows older than 30 minutes on Claude (#15114)", () => {
     const now = Date.now();
     const claudeReport = {
       ts: now,
@@ -175,41 +328,15 @@ describe("PlansBar", () => {
       ],
     };
     act(() => root.render(<PlansBar report={claudeReport} failure={null} refreshError={null} machines={null} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
-    const claudeChip = host.querySelector<HTMLButtonElement>('[data-chip="claude"]');
+    const claudeChip = host.querySelector<HTMLElement>('[data-chip="claude"]');
     const weekly = claudeChip?.querySelector<HTMLElement>('[data-window="7d"]');
     const fable = claudeChip?.querySelector<HTMLElement>('[data-window="Fable"]');
-    expect(weekly?.textContent).toBe("49% used 5d · 3m ago");
+    expect(weekly?.textContent).toBe("49% 5d");
     expect(weekly?.hasAttribute("data-stale")).toBe(false);
-    expect(weekly?.style.opacity).toBe("");
-    expect(fable?.textContent).toBe("40% used Fable · 45m ago");
+    expect(fable?.textContent).toBe("40% Fable");
     expect(fable?.getAttribute("data-stale")).toBe("true");
     expect(fable?.style.opacity).toBe("0.55");
-    expect(fable?.style.color).toBe("var(--v2-faint)");
-    expect(claudeChip?.hasAttribute("data-stale")).toBe(false);
     expect(claudeChip?.getAttribute("title")).toContain("45m ago, stale");
-    expect(host.querySelector<HTMLElement>("[data-bar-chips]")?.style.opacity).toBe("");
-
-    const allStaleReport = {
-      ...claudeReport,
-      entries: [
-        {
-          provider: "claude",
-          label: "Claude",
-          kind: "windows" as const,
-          ok: true,
-          low: false,
-          windows: [
-            { name: "7d", usedPct: 49, resetsAt: now + 5 * 86400e3 + 30_000, observedAt: now - 35 * 60_000 },
-            { name: "Fable", usedPct: 40, scoped: true, observedAt: now - 45 * 60_000 },
-          ],
-        },
-      ],
-    };
-    act(() => root.render(<PlansBar report={allStaleReport} failure={null} refreshError={null} machines={null} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
-    const staleChip = host.querySelector<HTMLButtonElement>('[data-chip="claude"]');
-    expect(staleChip?.getAttribute("data-stale")).toBe("true");
-    expect(staleChip?.querySelector('[data-window="7d"]')?.getAttribute("data-stale")).toBe("true");
-    expect(staleChip?.querySelector('[data-window="Fable"]')?.getAttribute("data-stale")).toBe("true");
   });
 
   it("has a labelled refresh control", () => {
@@ -226,46 +353,41 @@ describe("BottomBar wiring", () => {
   it("reads balances by machine id and machine health from the hub", async () => {
     const paths: string[] = [];
     mockIPC((command, args) => {
-      if (command === "machine_id") return "MacBook-Test";
+      if (command === "machine_id") return "studio-mac";
       if (command !== "hub_request") return null;
-      // SAFETY: hub_request args are { base, method, path, body } by the client's own transport.
       const { path } = args as { path: string };
       paths.push(path);
-      if (path === "/machines/health") return { status: 200, body: JSON.stringify(machines()) };
+      if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
+      if (path === "/peers") return { status: 200, body: JSON.stringify({ peers: [] }) };
       return { status: 200, body: JSON.stringify(report()) };
     });
     await act(async () => { root.render(<BottomBar client={new HubClient("http://127.0.0.1:4477")} onOpenUsage={() => {}} />); });
-    expect(paths).toContain("/balances?machine=MacBook-Test");
+    expect(paths).toContain("/balances?machine=studio-mac");
     expect(paths).toContain("/machines/health");
-    expect(host.querySelector("[data-chip]")?.textContent).toContain("DeepSeek");
-    expect(host.querySelector('[data-machine="remotehost"]')).not.toBeNull();
+    expect(host.querySelector('[data-chip="deepseek"]')?.textContent).toContain("$14");
+    expect(host.querySelector("[data-bar-hosts]")?.textContent).toContain("1 host");
   });
 
-  // #14055 — a snapshot over 10 minutes old triggers the CLI refetch on mount; when that refresh
-  // FAILS, the error is kept (never swallowed) and the bar says so beside the chips.
   it("keeps the balances_refresh failure and shows it when the mount refetch fails", async () => {
     const staleOnArrival = { ...report(), ts: Date.now() - 20 * 60 * 1000 };
     mockIPC((command, args) => {
-      if (command === "machine_id") return "MacBook-Test";
+      if (command === "machine_id") return "studio-mac";
       if (command === "balances_refresh") throw new Error("trantor balances: Kimi 401 unauthorized");
       if (command === "hub_request") {
-        // SAFETY: hub_request args are { base, method, path, body } by the client's own transport.
         const { path } = args as { path: string };
-        return { status: 200, body: JSON.stringify(path === "/machines/health" ? machines() : staleOnArrival) };
+        if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
+        if (path === "/peers") return { status: 200, body: JSON.stringify({ peers: [] }) };
+        return { status: 200, body: JSON.stringify(staleOnArrival) };
       }
       return null;
     });
     await act(async () => { root.render(<BottomBar client={new HubClient("http://127.0.0.1:4477")} onOpenUsage={() => {}} />); });
     const why = host.querySelector<HTMLElement>("[data-bar-why]");
     expect(why?.textContent).toContain("refresh failed: trantor balances: Kimi 401 unauthorized");
-    // 20 minutes old is past the refetch threshold but under the 30-minute dim: no fake "as of".
     expect(why?.textContent).not.toContain("as of");
-    expect(host.querySelector("[data-chip]")?.textContent).toContain("DeepSeek");
   });
 });
 
-// #14055 — since 2.1.62 app-trace.log had no "balances refresh" line: the Rust trace only runs on
-// the CLI refetch, which a fresh remotehost snapshot never triggers. Every read now traces its result.
 describe("balances refresh trace (#14055)", () => {
   const now = 1_800_000_000_000;
   it("names a fresh read, a stale read and a failed read on one bounded line", () => {
@@ -279,29 +401,29 @@ describe("balances refresh trace (#14055)", () => {
   async function tracedLines(hub: (path: string) => { status: number; body: string }, refresh?: () => null) {
     const lines: string[] = [];
     mockIPC((command, args) => {
-      if (command === "machine_id") return "MacBook-Test";
+      if (command === "machine_id") return "studio-mac";
       if (command === "app_log") {
-        // SAFETY: app_log args are { line } by the hook's own call.
         lines.push((args as { line: string }).line);
         return null;
       }
       if (command === "balances_refresh") return refresh?.() ?? null;
       if (command !== "hub_request") return null;
-      // SAFETY: hub_request args are { base, method, path, body } by the client's own transport.
-      return hub((args as { path: string }).path);
+      const { path } = args as { path: string };
+      if (path === "/peers") return { status: 200, body: JSON.stringify({ peers: [] }) };
+      return hub(path);
     });
     await act(async () => { root.render(<BottomBar client={new HubClient("http://127.0.0.1:4477")} onOpenUsage={() => {}} />); });
     return lines.filter(l => l.startsWith("balances refresh:"));
   }
 
   it("writes one line per read even when the snapshot is fresh and no CLI refetch runs", async () => {
-    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? machines() : report()) }));
+    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? oneMachine() : report()) }));
     expect(lines).toEqual(["balances refresh: read ok age=0m entries=1"]);
   });
 
   it("traces a stale read and shows how old the numbers are beside the chips and in the tooltip", async () => {
     const old = { ...report(), ts: Date.now() - 45 * 60_000 };
-    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? machines() : old) }),
+    const lines = await tracedLines(path => ({ status: 200, body: JSON.stringify(path === "/machines/health" ? oneMachine() : old) }),
       () => { throw new Error("trantor balances: Kimi 401 unauthorized"); });
     expect(lines[0]).toBe("balances refresh: read stale age=45m entries=1");
     const why = host.querySelector<HTMLElement>("[data-bar-why]");
@@ -312,7 +434,7 @@ describe("balances refresh trace (#14055)", () => {
 
   it("traces a failed read and the bar names the error", async () => {
     const lines = await tracedLines(path => path === "/machines/health"
-      ? { status: 200, body: JSON.stringify(machines()) }
+      ? { status: 200, body: JSON.stringify(oneMachine()) }
       : { status: 503, body: JSON.stringify({ error: "snapshot unavailable" }) });
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^balances refresh: read error: /);

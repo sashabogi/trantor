@@ -95,7 +95,7 @@ const BRAND = {
 
 // Shared with the Usage popover (usageRoster.ts) so the chip and the drill-in can never
 // disagree about what a window is called.
-const WINDOW_LABEL = { "5h": "5-hour window", "7d": "weekly" } satisfies Record<string, string>;
+export const WINDOW_LABEL = { "5h": "5-hour window", "7d": "weekly" } satisfies Record<string, string>;
 
 const SYMBOL = { USD: "$", CNY: "¥", EUR: "€" } satisfies Record<string, string>;
 
