@@ -115,6 +115,22 @@ test("readKimiAuth: empty file, missing file, invalid JSON, legacy folder alone,
   assert.equal(readKimiAuth(filled).signedIn, true);
 });
 
+test("readKimiAuth: kimi 2.10 per-environment login file counts when kimi-code.json is empty", (t) => {
+  // #15203: `kimi login` on kimi 2.10.0 wrote kimi-code-env-<hash>.json and left kimi-code.json empty.
+  const home = mkFixture(t);
+  writeKimiCreds(home, { access_token: "", refresh_token: "", expires_at: 0 });
+  assert.equal(readKimiAuth(home).signedIn, false);
+  const envFile = join(home, ".kimi-code", "credentials", "kimi-code-env-0e4f99c69cc27850.json");
+  writeFileSync(envFile, JSON.stringify({ access_token: "env-access", refresh_token: "env-refresh", expires_at: 100 }));
+  const auth = readKimiAuth(home);
+  assert.equal(auth.signedIn, true);
+  assert.equal(auth.path, envFile);
+  assert.equal(auth.artifact, "~/.kimi-code/credentials/kimi-code-env-0e4f99c69cc27850.json");
+  const unrelated = join(home, ".kimi-code", "credentials", "kimi-code-env-0e4f99c69cc27850.json.bak");
+  writeFileSync(unrelated, JSON.stringify({ access_token: "stale" }));
+  assert.equal(readKimiAuth(home).path, envFile);
+});
+
 test("kimiMachinesFromCapacity and kimiSignedOutMessage name only other OAuth-signed-in machines", () => {
   assert.equal(
     kimiSignedOutMessage(),

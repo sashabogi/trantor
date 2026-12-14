@@ -33,7 +33,7 @@ import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
 import { dutyEpisodeRows, dormantLine, goneQueues, goneSeatLine, liveProjects, orphanLine, pausedProjects, queueSeat, registeredSeats, runnerAlive, seatEnd, worktreeSeats } from "../lib/doctor-standing.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
-import { fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
+import { fetchKimiSignedInMachines, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const H = homedir();
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -414,7 +414,7 @@ const CLIS = [
   { name: "kimi",   bin: "kimi",
     wired: () => !!read(join(H, ".kimi-code", "mcp.json"))?.mcpServers?.relay || !!read(join(H, ".kimi", "mcp.json"))?.mcpServers?.relay,
     auth: () => kimiAuth.signedIn,
-    authedMsg: `kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`,
+    authedMsg: `kimi: signed in (${kimiAuth.artifact})`,
     unauthedMsg: () => `kimi: ${kimiSignedOutMessage({ machines: kimiMachines || [] })}`,
     login: KIMI_LOGIN_CMD },
   { name: "deepseek (via opencode)", bin: "opencode", wired: () => !!read(join(H, ".config", "opencode", "opencode.json"))?.mcp?.relay, auth: () => !!process.env.DEEPSEEK_API_KEY || (existsSync(join(H, ".agent-bus", ".env")) && readFileSync(join(H, ".agent-bus", ".env"), "utf8").includes("DEEPSEEK_API_KEY")) || !!read(join(H, ".local", "share", "opencode", "auth.json")), login: `get a key at platform.deepseek.com, then: echo 'DEEPSEEK_API_KEY=sk-…' >> ~/.agent-bus/.env` },

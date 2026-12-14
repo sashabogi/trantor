@@ -24,7 +24,7 @@ import { machineSelf } from "../lib/machines.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "./crew/remote-up.mjs";
 import { readConfig, checkoutFor } from "../lib/project.mjs";
 import { formatAlternativeHint, localProviderIssue, remoteAlternatives } from "../lib/capacity-inventory.mjs";
-import { fetchHubCapacity, fetchKimiSignedInMachines, KIMI_CREDENTIAL_ARTIFACT, kimiMachinesFromCapacity, kimiSignedOutMessage, localMachineIds, readKimiAuth } from "../lib/kimi-auth.mjs";
+import { fetchHubCapacity, fetchKimiSignedInMachines, kimiMachinesFromCapacity, kimiSignedOutMessage, localMachineIds, readKimiAuth } from "../lib/kimi-auth.mjs";
 
 const [command = "up", ...inputArgs] = process.argv.slice(2);
 const jsonMode = inputArgs.includes("--json");
@@ -128,7 +128,7 @@ async function runUp(args, verify = true) {
         if (alternatives.length) err.alternatives = alternatives;
         throw err;
       }
-      console.log(`[crew] kimi: signed in (${KIMI_CREDENTIAL_ARTIFACT})`);
+      console.log(`[crew] kimi: signed in (${kimi.artifact})`);
     }
     for (const spec of options.specs) {
       const issue = await localProviderIssue(spec, { capacity, localNames, home: ctx.home, env: ctx.env });
