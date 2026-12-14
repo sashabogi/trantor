@@ -1,4 +1,5 @@
 // Per-mode git landing policy.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useSyncExternalStore } from "react";
 import type { GitPolicyOverrides, HubClient, JsonValue } from "../shared/api/client";
 import type { Mode } from "./shell/shellMode";
@@ -81,10 +82,20 @@ export function parseGitPolicy(raw: JsonValue): GitPolicyState | null {
 }
 
 type Client = Pick<HubClient, "gitPolicy" | "gitPolicyPut">;
+const refreshListeners = new Set<(project: string) => void>();
+/** A refusal may be the first sign that another client changed the policy. */
+export function refreshGitPolicy(project: string) {
+  for (const refresh of refreshListeners) refresh(project);
+}
 const cache = new Map<string, GitPolicyState>();
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
-const store = (project: string, state: GitPolicyState) => { cache.set(project, state); emit(); };
+const store = (project: string, state: GitPolicyState) => {
+  const current = cache.get(project);
+  if (current?.source === "hub" && state.source === "hub" && current.revision > state.revision) return;
+  cache.set(project, state);
+  emit();
+};
 const subscribe = (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; };
 const snapshot = (project: string): GitPolicyState => {
   if (!cache.has(project)) cache.set(project, STRICT_POLICY);
@@ -110,10 +121,29 @@ export function useGitPolicy(project: string, client?: Client): GitPolicyState {
   useEffect(() => {
     if (!client || !project) return;
     let alive = true;
-    void read(client, project)
-      .then(next => { if (alive) store(project, next); })
-      .catch(() => { if (alive) store(project, STRICT_POLICY); });
-    return () => { alive = false; };
+    const refresh = () => {
+      if (!alive) return;
+      void read(client, project)
+        .then(next => { if (alive) store(project, next); })
+        .catch(() => { /* Keep the last confirmed policy; initial reads use strict defaults. */ });
+    };
+    const refused = (target: string) => { if (target === project) refresh(); };
+    let stopFocus: (() => void) | undefined;
+    try {
+      void getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) refresh(); })
+        .then(stop => { if (alive) stopFocus = stop; else stop(); }).catch(() => {});
+    } catch { /* Browser preview has no native window. */ }
+    refresh();
+    const interval = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    refreshListeners.add(refused);
+    return () => {
+      alive = false;
+      stopFocus?.();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      refreshListeners.delete(refused);
+    };
   }, [client, project]);
   return state;
 }
@@ -133,6 +163,7 @@ export async function writeGitOverride(client: Client, project: string, mode: Mo
 export async function putGitPolicyMode(client: Client, project: string, mode: Mode): Promise<boolean> {
   try {
     const current = await read(client, project);
+    store(project, current);
     await write(client, project, mode, current.overrides, current.revision);
     return true;
   } catch (e) {

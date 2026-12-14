@@ -145,8 +145,12 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     void projectLensGet(data.active).then(apply);
     return () => { alive = false; };
   }, [restored, data.projects.length, data.active]);
-  const mode = useShellMode();
+  const localMode = useShellMode();
   const gitPolicy = useGitPolicy(data.active, data.client);
+  const mode = data.active ? gitPolicy.mode : localMode;
+  useEffect(() => {
+    if (data.active && gitPolicy.source === "hub") saveMode(gitPolicy.mode);
+  }, [data.active, gitPolicy]);
   const landing = MODE_CONFIG[mode].landing;
   const [palette, setPalette] = useState<PaletteScope | null>(null);
   const onNavigate: Navigate = useCallback((next, project) => {
@@ -159,9 +163,10 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   // so a review elsewhere is not pulled away. Both modes land on the Workspace when a project opens.
   // #14731: every switch also PUTs the mode to the hub's git-policy route for the CLI and runner.
   const onMode = (next: Mode) => {
-    if (next === mode || MODE_CONFIG[next].unavailable) return;
-    saveMode(next);
+    if (MODE_CONFIG[next].unavailable) return;
+    // Re-read even a selected choice: another client may have changed the hub since our last refresh.
     if (data.active) void putGitPolicyMode(data.client, data.active, next);
+    else saveMode(next);
   };
   const { close: closeOnboardingGate } = onboarding;
   const closeOnboarding = useCallback((targetProject?: string) => {

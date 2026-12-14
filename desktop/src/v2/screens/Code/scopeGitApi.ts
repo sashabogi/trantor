@@ -1,6 +1,7 @@
 // The Code screen's git bridge for either checkout (#13988 drill): a seat's worktree by agent, or the
 // project's main checkout (agent null → scope "project"). Developer mode alone enables push/discard there.
 // #14268: every call goes through the logged invoke so the Output tab can list the git commands this screen ran.
+import { refreshGitPolicy } from "../../gitPolicy";
 import { loggedInvoke as invoke } from "../../ui/BottomPanel/gitLog";
 import type { GitPanelSnapshot } from "../../../features/code/gitApi";
 import { MODE_CONFIG, readMode, type Mode } from "../../shell/shellMode";
@@ -56,7 +57,9 @@ export async function scopeApplyPatch(project: string, agent: GitScopeArg, path:
 
 // #14268: sync failures show one useful line without git's command or severity prefixes.
 export function syncError(raw: string): string {
-  const line = raw.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? "";
+  const lines = raw.split(/\r?\n/).map(part => part.trim());
+  // Git may prepend its command failure; retain the guard's actionable mode refusal.
+  const line = lines.find(part => /(?:Orchestrator|Mixed|Developer) mode:/i.test(part)) ?? lines.find(Boolean) ?? "";
   return line.replace(/^git\s+.+?\s+failed:\s*/i, "").replace(/^(?:(?:fatal|error):\s*)+/i, "").trim() || "Git sync failed";
 }
 
@@ -209,7 +212,7 @@ export function checkoutMutationRefusal(agent: GitScopeArg, mode: Mode = readMod
 
 export async function scopePush(project: string, agent: GitScopeArg): Promise<string> {
   const refusal = checkoutMutationRefusal(agent);
-  if (refusal) throw new Error(refusal);
+  if (refusal) { refreshGitPolicy(project); throw new Error(refusal); }
   return syncInvoke<string>("git_push", { project, ...scopeArgs(agent) });
 }
 

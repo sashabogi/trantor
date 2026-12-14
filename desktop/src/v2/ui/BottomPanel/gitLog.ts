@@ -1,4 +1,5 @@
 // #14268: an in-memory log of the git commands the Code screen ran, read by the Output tab's Git channel.
+import { refreshGitPolicy } from "../../gitPolicy";
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 
@@ -75,6 +76,7 @@ export async function loggedInvoke<T>(name: string, args: GitArgs = {}): Promise
     if (!QUIET.has(name)) recordGit(commandLabel(name, args), true, text.startsWith("{") || text.startsWith("[") ? "" : text, started, { ms });
     return result;
   } catch (reason) {
+    if (typeof args.project === "string" && !QUIET.has(name)) refreshGitPolicy(args.project);
     const failure = parseExit(reason instanceof Error ? reason.message : String(reason));
     recordGit(commandLabel(name, args), false, failure.text, started, { code: failure.code, ms: Date.now() - started });
     throw reason;

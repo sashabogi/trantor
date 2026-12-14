@@ -98,6 +98,18 @@ describe("the Developer git bar", () => {
     expect(mutated).toBe(1);
   });
 
+  it("shows the guard's mode refusal beside Push even after a git failure prefix", async () => {
+    mockIPC(command => {
+      if (command === "git_panel") return JSON.stringify(panel);
+      if (command === "git_push") throw new Error("git push failed: rejected\nDeveloper mode: land from the sidebar (push)");
+      return null;
+    });
+    render();
+    click('[data-git-action="push"]');
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Developer mode: land from the sidebar (push)");
+  });
+
   it("push goes through when the checkout is still what was shown", async () => {
     render();
     click('[data-git-action="push"]');
