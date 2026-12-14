@@ -14,6 +14,7 @@ export type ShellCommandContext = {
   onSearch: () => void;
   onQuickOpen: () => void;
   onPalette: () => void;
+  onJump?: () => void;
 };
 
 const FLEET_TITLE = {
@@ -52,8 +53,7 @@ function panelCommands(c: ShellCommandContext): Command[] {
     { id: "view.panelLeft", title: "Toggle source control column", group: "View", shortcut: "Mod+B",
       unavailableReason: "Open a project Workspace to restore this column.",
       when: () => onProjectScreen(c), run: () => { togglePanel("left"); } },
-    // ⌘J joins the panel's own Ctrl+`, which the mounted bottom panel keeps handling itself.
-    { id: "view.panelBottom", title: "Toggle bottom panel", group: "View", shortcut: "Mod+J",
+    { id: "view.panelBottom", title: "Toggle bottom panel", group: "View", shortcut: "Ctrl+`",
       unavailableReason: "Open a project Workspace in Developer mode.",
       when: () => c.screen === "workspace" && c.mode === "developer" && !!c.project, run: () => { togglePanel("bottom"); } },
     { id: "view.panelRight", title: "Toggle chat column", group: "View", shortcut: "Mod+Alt+B",
@@ -65,6 +65,7 @@ function panelCommands(c: ShellCommandContext): Command[] {
 function toolCommands(c: ShellCommandContext): Command[] {
   return [
     { id: "search.everywhere", title: "Search and commands", group: "Search", shortcut: "Mod+K", run: c.onSearch },
+    ...(c.onJump ? [{ id: "jump.seats", title: "Jump to seat or session", group: "Go to", shortcut: "Mod+J", ignoreInTextInputs: true, run: c.onJump }] : []),
     { id: "go.file", title: "Go to file", group: "Go to", shortcut: "Mod+P", run: c.onQuickOpen },
     { id: "commands.palette", title: "Search and commands", group: "Commands", shortcut: "Mod+Shift+P", run: c.onPalette },
   ];

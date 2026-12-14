@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { appChordFromTerminal, formatShortcut, inTerminal, isTerminalClear, matchesShortcut } from "./shortcuts";
+import { appChordFromTerminal, formatShortcut, inTerminal, isBlockedByTextInput, isJumpPaletteInput, isTerminalClear, isTextInput, jumpDigitOf, matchesShortcut } from "./shortcuts";
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
 
@@ -58,5 +58,47 @@ describe("terminal keys (#14268)", () => {
     expect(isTerminalClear(key({ key: "K", metaKey: true, shiftKey: true }))).toBe(false);
     expect(isTerminalClear(key({ key: "k", ctrlKey: true }))).toBe(false);
     expect(isTerminalClear(new KeyboardEvent("keyup", { key: "k", metaKey: true }))).toBe(false);
+  });
+});
+
+describe("text input guard and jump digits", () => {
+  it("recognizes text inputs and exempts the jump palette's own input", () => {
+    const text = document.createElement("input");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    const area = document.createElement("textarea");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    const own = document.createElement("input");
+    own.setAttribute("data-jump-palette-input", "");
+    document.body.append(text, check, area, editable, own);
+    try {
+      expect(isTextInput(text)).toBe(true);
+      expect(isTextInput(check)).toBe(false);
+      expect(isTextInput(area)).toBe(true);
+      expect(isTextInput(editable)).toBe(true);
+      expect(isJumpPaletteInput(own)).toBe(true);
+      expect(isJumpPaletteInput(text)).toBe(false);
+
+      const blocked = new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true });
+      Object.defineProperty(blocked, "target", { value: text });
+      expect(isBlockedByTextInput(blocked)).toBe(true);
+
+      const allowed = new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true });
+      Object.defineProperty(allowed, "target", { value: own });
+      expect(isBlockedByTextInput(allowed)).toBe(false);
+    } finally {
+      text.remove(); check.remove(); area.remove(); editable.remove(); own.remove();
+    }
+  });
+
+  it("extracts Cmd-1..6 and Ctrl-1..6 digits and ignores others", () => {
+    expect(jumpDigitOf(key({ key: "1", metaKey: true }))).toBe(1);
+    expect(jumpDigitOf(key({ key: "6", ctrlKey: true }))).toBe(6);
+    expect(jumpDigitOf(key({ key: "é", code: "Digit2", metaKey: true }))).toBe(2);
+    expect(jumpDigitOf(key({ key: "7", metaKey: true }))).toBeNull();
+    expect(jumpDigitOf(key({ key: "1" }))).toBeNull();
+    expect(jumpDigitOf(key({ key: "1", metaKey: true, shiftKey: true }))).toBeNull();
+    expect(jumpDigitOf(key({ key: "1", metaKey: true, altKey: true }))).toBeNull();
   });
 });

@@ -732,3 +732,34 @@ describe("new file (#14633)", () => {
     expect(nameInput()).not.toBeNull();
   });
 });
+
+it("openWorkspaceSeat focuses the orchestrator chat when jumping to __orchestrator__ (#16259)", async () => {
+  localPanes = [{ surface: "pane-0", project: "trantor", agent: "claude", kind: "orch", status: "idle" }];
+  mem.set("trantor.v2.workspace.chatOpen", "false");
+  const panes: WorkspacePanes = {
+    ...DEFAULT_PANES,
+    TerminalPane: ({ agent }) => <div data-testid="terminal" data-agent={agent} />,
+    RightPanel: () => (
+      <div data-v2-chat>
+        <textarea aria-label="Message the orchestrator" />
+      </div>
+    ),
+  };
+  await act(async () => {
+    root.render(
+      <WorkspacePanesContext.Provider value={panes}>
+        <WorkspaceScreen client={fakeClient([])} project="trantor" onNavigate={() => {}} />
+      </WorkspacePanesContext.Provider>,
+    );
+  });
+  await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+  expect(host.querySelector("[data-v2-chat] textarea")).toBeNull();
+
+  await act(async () => { openWorkspaceSeat("trantor", "__orchestrator__"); });
+  await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+
+  const chatBox = host.querySelector<HTMLTextAreaElement>("[data-v2-chat] textarea");
+  expect(chatBox).not.toBeNull();
+  expect(document.activeElement).toBe(chatBox);
+  takeWorkspaceSeat("trantor");
+});

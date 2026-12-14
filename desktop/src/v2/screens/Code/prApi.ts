@@ -28,12 +28,27 @@ export type PrStatus = {
 
 export type CheckLog = { log: string; truncated: boolean };
 
+const prCache = new Map<string, PullRequest | null>();
+const cacheKey = (project: string, agent: GitScopeArg) => `${project}\u0000${agent || "__orchestrator__"}`;
+
+export function cachedPr(project: string, agent: GitScopeArg): PullRequest | null {
+  return prCache.get(cacheKey(project, agent)) ?? null;
+}
+
+export function clearPrCache(): void {
+  prCache.clear();
+}
+
 export async function prStatus(project: string, agent: GitScopeArg): Promise<PrStatus> {
-  return JSON.parse(await invoke<string>("gh_pr_status", { project, ...scopeArgs(agent) }));
+  const parsed: PrStatus = JSON.parse(await invoke<string>("gh_pr_status", { project, ...scopeArgs(agent) }));
+  prCache.set(cacheKey(project, agent), parsed.pr ?? null);
+  return parsed;
 }
 
 export async function prCreate(project: string, agent: GitScopeArg, title: string, body?: string): Promise<PullRequest> {
-  return JSON.parse(await invoke<string>("gh_pr_create", { project, ...scopeArgs(agent), title, body: body ?? null }));
+  const created: PullRequest = JSON.parse(await invoke<string>("gh_pr_create", { project, ...scopeArgs(agent), title, body: body ?? null }));
+  prCache.set(cacheKey(project, agent), created);
+  return created;
 }
 
 export async function prCheckLog(project: string, agent: GitScopeArg, databaseId: number): Promise<CheckLog> {
