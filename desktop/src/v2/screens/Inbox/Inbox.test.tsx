@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { HubClient, type Card, type HubEvent, type Message, type Peer } from "../../../shared/api/client";
+import { HubClient, type Card, type HubEvent, type Message, type Peer, type Proposal } from "../../../shared/api/client";
 import { hasSeen } from "../../../shared/seen";
 import { openInboxItem, takeInboxItem } from "../../shell/inboxIntent";
 import { takeMessagesFocus } from "../../shell/messagesFocus";
@@ -158,7 +158,7 @@ describe("InboxScreen", () => {
     expect(host.textContent).toContain("Nothing waiting on you.");
   });
   const keyOn = (el: Element | null, k: string) => act(async () => { (el ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
-  const stub = (client: HubClient, over: { messages?: Message[]; proposals?: Parameters<typeof makeInboxItems>[0]["proposals"] }) => {
+    const stub = (client: HubClient, over: { messages?: Message[]; proposals?: Proposal[] }) => {
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: over.messages ?? [], cursor: 1 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
     vi.spyOn(client, "peers").mockResolvedValue([]);

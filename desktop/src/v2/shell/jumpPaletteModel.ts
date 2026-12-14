@@ -1,5 +1,6 @@
-import type { Card, FileHold, Message, Proposal } from "../../shared/api/client";
+import type { Card, Message } from "../../shared/api/client";
 import { rankFleetSeats, type Attention, type FleetAttentionInput, type RankedSeat } from "../../shared/attention";
+import type { InboxItem } from "../../features/inbox/needsYou";
 import { cachedPr } from "../screens/Code/prApi";
 
 export type JumpModelInput = FleetAttentionInput & {
@@ -22,20 +23,27 @@ export type JumpSeatRow = {
   cardTitle?: string;
   status?: string;
   doing: string;
+  /** Why the seat needs the operator (its open Inbox item), e.g. "question waiting 13h". */
+  reason?: string;
+  /** What the reason refers to: the question's first line, the held file, or a proposal's bound. */
+  detail?: string;
   prNumbers: number[];
   ts: number;
 };
 
+/** A span of seconds as "35s", "7m", "3h" or "3d". */
+function spanLabel(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  return hr < 48 ? `${hr}h` : `${Math.floor(hr / 24)}d`;
+}
+
 export function formatJumpAge(ts: number, now: number = Date.now()): string {
   if (!Number.isFinite(ts) || ts <= 0) return "";
   const sec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (sec < 5) return "just now";
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 48) return `${hr}h ago`;
-  return `${Math.floor(hr / 24)}d ago`;
+  return sec < 5 ? "just now" : `${spanLabel(sec)} ago`;
 }
 
 export function extractPrNumbersFromText(text: string | undefined): number[] {
@@ -99,53 +107,44 @@ function resolvePrNumbers(
   return [...found];
 }
 
-function buildDoingText(
-  seat: RankedSeat,
-  card: Card | undefined,
-  cardNumber: number | undefined,
-  holds: readonly FileHold[],
-  proposals: readonly Proposal[],
-  messages: readonly Message[],
-): string {
+function buildDoingText(seat: RankedSeat, card: Card | undefined, cardNumber: number | undefined): string {
   if (card) return `#${card.id} ${card.title}`;
-  if (seat.attention.reason === "pending-hold") {
-    const hold = holds.find(h => h.status === "pending" && h.session === seat.session);
-    if (hold) {
-      const file = hold.file.split("/").pop() || hold.file;
-      return `needs you: approve edit ${file}`;
-    }
-  }
-  if (seat.attention.reason === "pending-proposal") {
-    const proposal = proposals.find(p => p.status === "pending" && p.session === seat.session);
-    if (proposal) return `needs you: approve ${proposal.scope}`;
-  }
-  if (seat.attention.reason === "pending-ask") {
-    let newest: Message | undefined;
-    for (const m of messages) {
-      if (m.from === seat.session && m.text.trim() && (!newest || m.ts >= newest.ts)) newest = m;
-    }
-    if (newest) {
-      const firstLine = newest.text.trim().split("\n")[0]?.trim();
-      if (firstLine) return firstLine;
-    }
-  }
   if (seat.status) return seat.status;
   if (cardNumber != null) return `#${cardNumber}`;
   return seat.online ? "idle" : "offline";
 }
 
+/** The row's needs-you reason: the phrasing shown on the row and the subject it refers to. */
+type NeedsYouReason = { reason: string; detail?: string };
+
+/** The reason from the open Inbox item that ranks the seat needs-you. */
+function needsYouReason(item: InboxItem, now: number): NeedsYouReason {
+  if (item.kind === "collision") {
+    const file = item.hold.file.split("/").pop() || item.hold.file;
+    return { reason: `needs you: approve edit ${file}`, detail: item.hold.file };
+  }
+  if (item.kind === "proposal") {
+    return { reason: `needs you: approve ${item.proposal.scope}`, detail: `${item.proposal.condition}; excludes ${item.proposal.exclusions}` };
+  }
+  const sec = Math.max(0, Math.floor((now - item.ts) / 1000));
+  return {
+    reason: sec < 5 ? "question just asked" : `question waiting ${spanLabel(sec)}`,
+    detail: item.message.text.trim().split("\n")[0]?.trim() || undefined,
+  };
+}
+
 export function buildJumpRows(input: JumpModelInput): JumpSeatRow[] {
   const ranked = rankFleetSeats(input);
   const cards = input.cards ?? [];
-  const holds = input.holds ?? [];
-  const proposals = input.proposals ?? [];
   const messages = input.messages ?? [];
+  const now = input.now ?? Date.now();
   return ranked.map(seat => {
     const { card, cardNumber } = resolveCard(seat, cards);
     const prNumbers = resolvePrNumbers(seat, card, messages, input.prNumbers);
     const machineRaw = seat.machine;
     const machine = machineRaw ? (input.machineName ? input.machineName(machineRaw) : machineRaw) : undefined;
-    const doing = buildDoingText(seat, card, cardNumber, holds, proposals, messages);
+    const needs = seat.needsYouItem ? needsYouReason(seat.needsYouItem, now) : undefined;
+    const doing = buildDoingText(seat, card, cardNumber);
     return {
       key: `${seat.project}\u0000${seat.seatKey}`,
       session: seat.session,
@@ -161,6 +160,8 @@ export function buildJumpRows(input: JumpModelInput): JumpSeatRow[] {
       cardTitle: card?.title,
       status: seat.status,
       doing,
+      reason: needs?.reason,
+      detail: needs?.detail,
       prNumbers,
       ts: seat.attention.ts || seat.lastSeen || 0,
     };

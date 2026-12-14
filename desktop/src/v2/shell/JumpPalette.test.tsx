@@ -156,6 +156,41 @@ describe("jumpPaletteModel", () => {
     expect(formatJumpAge(NOW - 3 * 3600_000, NOW)).toBe("3h ago");
     expect(formatJumpAge(NOW - 72 * 3600_000, NOW)).toBe("3d ago");
   });
+
+  it("lists a seat with an Inbox question first with its waiting reason, and leaves rows without one alone (#16267)", () => {
+    const peers: Peer[] = [
+      { session: "kimi-3:proj-a", project: "proj-a", online: true, lastSeen: NOW - 4 * 60_000, status: "idle", machine: "host-a", kind: "agent" },
+      { session: "glm-7:proj-a", project: "proj-a", online: true, lastSeen: NOW - 2 * 60_000, status: "working · card 16259", machine: "host-b", kind: "agent" },
+      { session: "trantor-duty:proj-b", project: "proj-b", online: true, lastSeen: NOW - 60_000, status: "idle", machine: "host-c", kind: "agent" },
+    ];
+    const question: Message = {
+      id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "operator", project: "proj-b",
+      text: "Please choose the next step\nIt has waited since the last drill.",
+    };
+    const rows = buildJumpRows({ peers, messages: [question], now: NOW });
+    expect(rows.map(r => `${r.label}:${r.attention.rank}`)).toEqual(["trantor-duty:needs-you", "glm-7:working", "kimi-3:idle"]);
+    expect(rows[0]).toMatchObject({ reason: "question waiting 13h", detail: "Please choose the next step" });
+    expect(rows.slice(1).every(r => r.reason === undefined)).toBe(true);
+
+    // The card a question is about stays on the row next to the reason.
+    const cards: Card[] = [{ id: 16267, project: "proj-b", title: "Rank questions first", status: "blocked", assignee: "trantor-duty:proj-b", updated: NOW - 13 * 3600_000 }];
+    expect(buildJumpRows({ peers, messages: [question], cards, now: NOW })[0]).toMatchObject({ cardNumber: 16267, reason: "question waiting 13h" });
+
+    // No open Inbox item: same seats, same order, no reason.
+    const plain = buildJumpRows({ peers, now: NOW });
+    expect(plain.map(r => r.label)).toEqual(["glm-7", "trantor-duty", "kimi-3"]);
+    expect(plain.every(r => r.reason === undefined && r.doing !== "")).toBe(true);
+  });
+
+  it("carries the Inbox reason for held edits and proposals too", () => {
+    const rows = sampleRows();
+    const codex = rows.find(r => r.label === "codex-9");
+    expect(codex).toMatchObject({ reason: "needs you: approve edit auth.ts", detail: "src/auth.ts" });
+
+    const proposal: Proposal = { id: 7, project: "proj-c", session: "qwen-4:proj-c", scope: "push", condition: "green", exclusions: "force", status: "pending", ts: NOW - 90_000 };
+    const proposed = buildJumpRows({ peers: [], proposals: [proposal], now: NOW });
+    expect(proposed[0]).toMatchObject({ session: "qwen-4:proj-c", reason: "needs you: approve push", attention: { rank: "needs-you", reason: "pending-proposal" } });
+  });
 });
 
 describe("JumpPalette component", () => {
@@ -322,5 +357,40 @@ describe("JumpPalette component", () => {
     // Marking the done seat seen demotes it from done to idle immediately.
     await act(async () => { markSeatSeen("glm-7:proj-a", NOW); });
     expect(options()[1]?.getAttribute("data-attention-rank")).toBe("idle");
+  });
+
+  it("shows a seat with an Inbox question first, needs-you, with the reason on the row (#16267)", async () => {
+    const peers: Peer[] = [
+      { session: "kimi-1:proj-a", project: "proj-a", online: true, lastSeen: NOW - 10_000, status: "idle", machine: "host-a", kind: "agent" },
+      { session: "codex-9:proj-b", project: "proj-b", online: true, lastSeen: NOW - 15_000, status: "working · card 16259", machine: "host-b", kind: "agent" },
+      { session: "trantor-duty:proj-c", project: "proj-c", online: true, lastSeen: NOW - 5_000, status: "idle", machine: "host-c", kind: "agent" },
+    ];
+    const cards: Card[] = [
+      { id: 16267, project: "proj-c", title: "Rank questions first", status: "blocked", assignee: "trantor-duty:proj-c", updated: NOW - 13 * 3600_000 },
+    ];
+    const client = new HubClient("http://127.0.0.1:4477", async ({ path }) => {
+      if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
+      if (path.startsWith("/holds")) return { status: 200, body: JSON.stringify({ holds: [] }) };
+      if (path.startsWith("/proposals")) return { status: 200, body: JSON.stringify({ proposals: [], pendingCount: 0 }) };
+      if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks: cards }) };
+      if (path.startsWith("/inbox")) {
+        return { status: 200, body: JSON.stringify({ messages: [
+          { id: 162661, from: "trantor-duty:proj-c", to: "operator", project: "proj-c", text: "Please choose the next step", ts: NOW - 13 * 3600_000 },
+        ], cursor: 0 }) };
+      }
+      return { status: 200, body: "{}" };
+    });
+
+    await mountPalette({ client, onClose: vi.fn(), now: NOW });
+
+    const rendered = options();
+    expect(rendered.map(el => el.getAttribute("data-jump-row"))).toEqual(["trantor-duty:proj-c", "codex-9:proj-b", "kimi-1:proj-a"]);
+    const duty = rendered[0];
+    expect(duty?.getAttribute("data-attention-rank")).toBe("needs-you");
+    expect(duty?.querySelector('[data-attention-dot="needs-you"]')).not.toBeNull();
+    expect(duty?.querySelector("[data-jump-reason]")?.textContent).toBe("question waiting 13h");
+    expect(duty?.textContent).toContain("#16267");
+    expect(duty?.querySelector("[data-jump-reason]")?.parentElement?.getAttribute("title")).toBe("question waiting 13h — Please choose the next step");
+    expect(rendered[1]?.querySelector("[data-jump-reason]")).toBeNull();
   });
 });

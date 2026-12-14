@@ -15,6 +15,7 @@ import {
   waitingSeats,
 } from "./attention";
 import { markAnswered, markSeen } from "./seen";
+import { makeInboxItems, needsYouItems } from "../v2/screens/Inbox/model";
 
 const NOW = 1_800_000_000_000;
 
@@ -128,6 +129,21 @@ describe("latestCardForSeat and isPendingAskMessage", () => {
     markAnswered(9002);
     expect(isPendingAskMessage(question, all, [])).toBe(false);
   });
+
+  it("treats a question as pending by the Inbox's own rule, question mark or not (#16267)", () => {
+    const plain: Message = { id: 9005, ts: 500, from: "trantor-duty:trantor", to: "operator", project: "trantor", text: "Please choose the next step" };
+    const statusQuestion: Message = { id: 9006, ts: 600, from: "codex-8:trantor", to: "operator", project: "trantor", kind: "status", text: "Rebased onto main. Ship it?" };
+    const superseded: Message = { id: 9007, ts: 700, from: "kimi-9:trantor", to: "operator", project: "trantor", text: "Use the old token" };
+    const again: Message = { id: 9008, ts: 800, from: "kimi-9:trantor", to: "operator", project: "trantor", text: "Never mind, use the new token" };
+    const all = [plain, statusQuestion, superseded, again];
+    expect(isPendingAskMessage(plain, all, [])).toBe(true);
+    expect(isPendingAskMessage(statusQuestion, all, [])).toBe(true);
+    expect(isPendingAskMessage(superseded, all, [])).toBe(false);
+    expect(isPendingAskMessage(again, all, [])).toBe(true);
+    // The Inbox's Needs you selection names exactly the same messages.
+    const inbox = needsYouItems(makeInboxItems({ messages: all, proposals: [], holds: [], peers: [], cards: [] }));
+    expect(inbox.map(item => item.key)).toEqual(all.filter(m => isPendingAskMessage(m, all, [])).map(m => `message-${m.id}`));
+  });
 });
 
 describe("rankFleetSeats and waitingSeats", () => {
@@ -173,6 +189,51 @@ describe("rankFleetSeats and waitingSeats", () => {
     expect(rankFleetSeats({ peers, messages: [msg], now: NOW })[0]?.attention.rank).toBe("done");
     markSeen(9100);
     expect(rankFleetSeats({ peers, messages: [msg], now: NOW })[0]?.attention.rank).toBe("idle");
+  });
+
+  it("ranks a seat with an Inbox needs-you item first, even when its status says idle (#16267)", () => {
+    const peers: Peer[] = [
+      { session: "kimi-3:proj-a", project: "proj-a", online: true, lastSeen: NOW - 4 * 60_000, status: "idle", kind: "agent" },
+      { session: "glm-7:proj-a", project: "proj-a", online: true, lastSeen: NOW - 2 * 60_000, status: "working · card 16259", kind: "agent" },
+      { session: "trantor-duty:proj-b", project: "proj-b", online: true, lastSeen: NOW - 60_000, status: "idle", kind: "agent" },
+    ];
+    const question: Message = { id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "operator", project: "proj-b", text: "Please choose the next step" };
+    const plainOrder = ["glm-7", "trantor-duty", "kimi-3"];
+
+    const ranked = rankFleetSeats({ peers, messages: [question], now: NOW });
+    expect(ranked.map(s => `${s.label}:${s.attention.rank}`)).toEqual(["trantor-duty:needs-you", "glm-7:working", "kimi-3:idle"]);
+    // ts stays the seat's newest signal (its heartbeat); the question's own age is on the item.
+    expect(ranked[0]).toMatchObject({
+      attention: { reason: "pending-ask", ts: NOW - 60_000 },
+      needsYouItem: { key: "message-162661", ts: NOW - 13 * 3600_000, message: { text: "Please choose the next step" } },
+    });
+    expect(waitingSeats({ peers, messages: [question], now: NOW }).map(s => s.session)).toEqual(["trantor-duty:proj-b"]);
+    // A seat known only from its question is still a seat.
+    expect(rankFleetSeats({ peers: [], messages: [question], now: NOW })[0]).toMatchObject({ session: "trantor-duty:proj-b", project: "proj-b", online: true });
+
+    // No open Inbox item, or one the operator already answered: the attention order is unchanged.
+    expect(rankFleetSeats({ peers, now: NOW }).map(s => s.label)).toEqual(plainOrder);
+    markAnswered(162661);
+    const answered = rankFleetSeats({ peers, messages: [question], now: NOW });
+    expect(answered.map(s => s.label)).toEqual(plainOrder);
+    expect(answered.every(s => s.attention.rank !== "needs-you" && s.needsYouItem === undefined)).toBe(true);
+  });
+
+  it("keeps holds and proposals on the Inbox's needs-you selection and exposes the item behind the rank", () => {
+    const holds: FileHold[] = [
+      { id: 1, project: "proj-b", file: "src/app.ts", session: "codex-8:proj-b", other: "glm-5:proj-b", status: "pending", ts: NOW - 4_000 },
+      { id: 2, project: "proj-b", file: "src/old.ts", session: "kimi-9:proj-b", other: "glm-5:proj-b", status: "pending", ts: NOW - 9_000 },
+    ];
+    const proposals: Proposal[] = [
+      { id: 3, project: "proj-b", session: "kimi-9:proj-b", scope: "push", condition: "green", exclusions: "force", status: "pending", ts: NOW - 1_500 },
+    ];
+    const ranked = rankFleetSeats({ peers: [], holds, proposals, now: NOW });
+    // Both rank needs-you, most recent signal first: kimi-9's proposal is newer than codex-8's hold.
+    expect(ranked.map(s => `${s.session}:${s.attention.reason}`)).toEqual(["kimi-9:proj-b:pending-hold", "codex-8:proj-b:pending-hold"]);
+    // A seat with both a held edit and a proposal reports the held edit, the reason it ranks by.
+    expect(ranked[0]?.needsYouItem).toMatchObject({ kind: "collision", hold: { id: 2 } });
+    expect(ranked[0]?.attention.ts).toBe(NOW - 1_500);
+    expect(ranked[1]?.needsYouItem).toMatchObject({ kind: "collision", hold: { id: 1 } });
   });
 
   it("keeps bare-agent cards scoped to their project and uses orchestratorLastSeen timestamps", () => {
