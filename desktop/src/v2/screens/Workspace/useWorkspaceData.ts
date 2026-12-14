@@ -2,7 +2,9 @@
 import { useOwnMachineId } from "../../ui/useMachineId";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Card, FileHold, HubClient, Peer } from "../../../shared/api/client";
+import type { Card, FileHold, HubClient, Message, Peer, Proposal } from "../../../shared/api/client";
+import { isPendingAskMessage } from "../../../shared/attention";
+import { onSeenChange } from "../../../shared/seen";
 import { useTasks } from "../../../shared/tasks";
 import { usePendingHolds } from "../../../shared/FileHolds";
 import { herdrSeats, type HerdrSeat } from "../../../features/workspace/herdr";
@@ -11,6 +13,7 @@ import { hostPeer, seatPeers, seatViews, type SeatView, type SubagentInfo } from
 import { coalesce, keepSame } from "../../../shared/keepSame";
 
 const POLL_MS = 12_000;
+const SIGNALS_POLL_MS = 60_000;
 /** #14997: every seat's heartbeat is a presence event; a working crew sends several a second. They are read as one. */
 const PRESENCE_READ_MS = 1_000;
 
@@ -20,6 +23,8 @@ export type WorkspaceData = {
   error: string | null;
   cards: Card[];
   holds: FileHold[];
+  proposals: Proposal[];
+  pendingAsks: Message[];
   refresh: () => void;
 };
 
@@ -86,6 +91,44 @@ function useSubagents(project: string): SubagentInfo[] {
   return owned.project === project ? owned.rows : [];
 }
 
+function useProjectSignals(client: HubClient, project: string) {
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [seenTick, setSeenTick] = useState(0);
+  useEffect(() => onSeenChange(() => setSeenTick(n => n + 1)), []);
+  useEffect(() => {
+    let alive = true;
+    let me = "";
+    const loadProposals = () => {
+      client.proposals({ project, status: "pending" })
+        .then(r => { if (alive) setProposals(prev => keepSame(prev, r.proposals ?? [])); })
+        .catch(() => {});
+    };
+    const loadMessages = async () => {
+      try {
+        const identity = me || await invoke<string>("identity_name", { base: client.baseUrl });
+        if (!alive || !identity?.trim()) return;
+        me = identity;
+        const mail = await client.inbox(me);
+        if (!alive) return;
+        const mine = (mail.messages ?? []).filter(m => m.to === me && (!m.project || m.project === project));
+        setMessages(prev => keepSame(prev, mine));
+      } catch {
+        // Keep last known messages while offline or when identity is unavailable.
+      }
+    };
+    loadProposals();
+    void loadMessages();
+    const timer = setInterval(() => { loadProposals(); void loadMessages(); }, SIGNALS_POLL_MS);
+    const off = client.streamEvents(ev => {
+      if (ev.type.startsWith("proposal.")) loadProposals();
+      else if (ev.type === "message") void loadMessages();
+    });
+    return () => { alive = false; clearInterval(timer); off?.(); };
+  }, [client, project]);
+  return { proposals, messages, seenTick };
+}
+
 export function useWorkspaceData(client: HubClient, project: string): WorkspaceData {
   const machineId = useOwnMachineId();
   const { peers, error, refresh: refreshPeers } = usePeerList(client);
@@ -95,6 +138,12 @@ export function useWorkspaceData(client: HubClient, project: string): WorkspaceD
   const cards = useTasks(client, project);
   const allHolds = usePendingHolds(client);
   const holds = useMemo(() => allHolds.filter(h => h.project === project), [allHolds, project]);
+  const { proposals, messages, seenTick } = useProjectSignals(client, project);
+  const pendingAsks = useMemo(
+    () => messages.filter(m => isPendingAskMessage(m, messages, cards)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seenTick re-evaluates answered questions
+    [messages, cards, seenTick],
+  );
   const built = useMemo(() => {
     if (!peers && !rows.length) return null;
     const orch = rows.find(r => r.kind === "orch") ?? null;
@@ -105,7 +154,7 @@ export function useWorkspaceData(client: HubClient, project: string): WorkspaceD
   const kept = useRef<SeatView[] | null>(null);
   const seats = keepSame(kept.current, built);
   useEffect(() => { kept.current = seats; }, [seats]);
-  return { seats, error, cards, holds, refresh };
+  return { seats, error, cards, holds, proposals, pendingAsks, refresh };
 }
 
 export type MayDo = { label: string; title: string } | null;

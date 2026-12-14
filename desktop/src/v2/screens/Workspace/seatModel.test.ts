@@ -1,6 +1,6 @@
 // #14365: what the hub status of a seat that cannot work becomes in the seat view.
 import { describe, expect, it } from "vitest";
-import { agentStatusLine, benchedWords, duration, elapsed, isCollapsedAgent, seatViews, showsPlaces, type SubagentInfo } from "./seatModel";
+import { agentStatusLine, benchedWords, duration, elapsed, isCollapsedAgent, matchSeatKey, orderSeatTabs, seatViews, showsPlaces, type SubagentInfo } from "./seatModel";
 import { placeOf, THIS_MAC } from "../../ui/identity";
 import type { PaneTarget } from "../../../features/workspace/paneTargets";
 
@@ -73,5 +73,41 @@ describe("sub-agent status lines", () => {
     expect(seat.words).toBe("failed");
     expect(isCollapsedAgent(seat, 11 * 60_000)).toBe(true);
     expect(isCollapsedAgent(seat, 11 * 60_000, seat.key)).toBe(false);
+  });
+});
+
+describe("orderSeatTabs and matchSeatKey (#16258)", () => {
+  const mk = (key: string, status: string, lastSeen: number, isOrchestrator = false): PaneTarget => ({
+    key: isOrchestrator ? "__orchestrator__" : `${key}:trantor`,
+    label: isOrchestrator ? "orchestrator" : key,
+    agent: key,
+    brand: key,
+    session: isOrchestrator ? "MacBook-Example:trantor" : `${key}:trantor`,
+    online: true,
+    status,
+    lastSeen,
+    isOrchestrator,
+  });
+
+  it("pins orchestrator first, then sorts crew seats needs-you > done > working > idle, most recent first", () => {
+    const seats = seatViews([
+      mk("kimi-9", "idle", 500),
+      mk("deepseek-2", "working · card 1", 400),
+      mk("glm-5", "done", 300),
+      mk("orch", "idle", 100, true),
+      mk("codex-8", "blocked: asking", 200),
+    ], []);
+    expect(orderSeatTabs(seats).map(s => s.label)).toEqual([
+      "orchestrator", "codex-8", "glm-5", "deepseek-2", "kimi-9",
+    ]);
+  });
+
+  it("resolves seat keys by tab key, session id, agent name, or orchestrator alias", () => {
+    const seats = seatViews([mk("orch", "idle", 100, true), mk("codex-8", "idle", 200)], []);
+    expect(matchSeatKey(seats, "codex-8:trantor")).toBe("codex-8:trantor");
+    expect(matchSeatKey(seats, "codex-8")).toBe("codex-8:trantor");
+    expect(matchSeatKey(seats, "__orchestrator__")).toBe("__orchestrator__");
+    expect(matchSeatKey(seats, "MacBook-Example:trantor")).toBe("__orchestrator__");
+    expect(matchSeatKey(seats, "missing")).toBeNull();
   });
 });

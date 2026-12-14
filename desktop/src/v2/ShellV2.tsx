@@ -15,6 +15,7 @@ import { setOpenIntent } from "./shell/openIntent";
 import type { PaletteScope } from "../features/search/Palette";
 import { CommandPalette as Palette } from "./ui/QuickOpen/CommandPalette";
 import { openBoardCard } from "./shell/boardIntent";
+import { openWorkspaceSeat } from "./shell/seatIntent";
 import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
 import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
@@ -155,6 +156,10 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     rememberScreen(next, project ?? data.active);
     setScreen(next);
   }, [setActive, data.active]);
+  const focusWorkspaceSeat = useCallback((project: string, seat: string) => {
+    if (project && seat) openWorkspaceSeat(project, seat);
+    onNavigate("workspace", project || undefined);
+  }, [onNavigate]);
   // #14619: a mode rearranges the Workspace and never navigates; on another page it is only recorded,
   // so a review elsewhere is not pulled away. Both modes land on the Workspace when a project opens.
   // #14731: every switch also PUTs the mode to the hub's git-policy route for the CLI and runner.
@@ -208,7 +213,8 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
             : <FleetScreenView screen={screen} props={props} projects={data.projects} live={data.live} me={data.me} />}
         </main>
       </div>
-      <BottomBar client={data.client} onOpenUsage={() => onNavigate("usage")} localHub={localHub} onSetup={onboarding.open} />
+      <BottomBar client={data.client} onOpenUsage={() => onNavigate("usage")} localHub={localHub} onSetup={onboarding.open}
+        orchestratorStates={data.states} onFocusSeat={focusWorkspaceSeat} />
       {start.open && (
         <StartProjectSheet devRoot={start.devRoot} deps={start.deps} onClose={start.close} onMade={start.onMade} onCreated={start.onCreated} />
       )}
@@ -219,7 +225,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
           onClose={() => setPalette(null)}
           onOpenFile={(p, path) => { setOpenIntent(p, { kind: "file", path }); onNavigate("workspace", p); }}
           onJumpProject={p => { setPalette(null); onNavigate(landing, p); }}
-          onJumpSeat={p => { setPalette(null); onNavigate("workspace", p); }}
+          onJumpSeat={(p, seat) => { setPalette(null); focusWorkspaceSeat(p, seat); }}
           onOpenCard={(p, id) => { setPalette(null); openBoardCard(p, id); onNavigate("board", p); }} />
       )}
       {onboarding.show && (

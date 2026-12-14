@@ -1,6 +1,7 @@
 import { EmptyState } from "../../ui/EmptyState";
 import { Check, CircleHelp, ListOrdered, Search, Shield, TriangleAlert } from "lucide-react";
-import type { Peer } from "../../../shared/api/client";
+import type { Card, Peer } from "../../../shared/api/client";
+import { seatSeenAt } from "../../../shared/attention";
 import { arrowNav } from "../../ui/arrowNav";
 import { Avatar, Button, ProjectTile, seatLabel } from "../../index";
 import { hasSeen } from "../../../shared/seen";
@@ -59,7 +60,7 @@ function StaleRow({ item, selected, onSelect }: { item: MessageItem; selected: b
   );
 }
 
-export function InboxList({ items, filter, selected, search, sort, peers, onSearch, onSort, onSelect, onClearStale, filtered = false, onClearFilters }: {
+export function InboxList({ items, filter, selected, search, sort, peers, cards = [], onSearch, onSort, onSelect, onClearStale, filtered = false, onClearFilters }: {
   filtered?: boolean;
   onClearFilters?: () => void;
   items: InboxItem[];
@@ -67,16 +68,17 @@ export function InboxList({ items, filter, selected, search, sort, peers, onSear
   selected: string | null;
   search: string;
   sort: InboxSort;
-  /** Presence for the ranked order: a question from a live seat outranks one from a gone seat (#14053). */
+  /** Presence for the shared attention order (`needs-you` > `done` > `working` > `idle`). */
   peers: Peer[];
+  cards?: Card[];
   onSearch: (search: string) => void;
   onSort: () => void;
   onSelect: (key: string) => void;
   onClearStale: (items: MessageItem[]) => void;
 }) {
   const groups = splitStaleItems(items);
-  const live = rankInboxItems(filter === "answered" ? items : groups.live, sort, peers);
-  const stale = rankInboxItems(filter === "answered" ? [] : groups.stale, sort, peers);
+  const live = rankInboxItems(filter === "answered" ? items : groups.live, sort, peers, cards, { seenAt: seatSeenAt });
+  const stale = rankInboxItems(filter === "answered" ? [] : groups.stale, sort, peers, cards, { seenAt: seatSeenAt });
   const sortLabel = sort === "ranked" ? "Ranked" : sort === "newest" ? "Newest" : "By project";
   return (
     <section aria-label="Needs you" className="flex w-[470px] shrink-0 flex-col border-r border-[var(--v2-edge)]">
@@ -88,10 +90,10 @@ export function InboxList({ items, filter, selected, search, sort, peers, onSear
             onKeyDown={event => { if (event.key === "Escape" && search) { event.stopPropagation(); onSearch(""); } }}
             placeholder="Search: text, @seat, #card, project:" className="min-w-0 flex-1 border-0 bg-transparent py-1.5 text-v2-body text-[var(--v2-text)] outline-none" />
         </div>
-        <Button icon={<ListOrdered size={12} aria-hidden />} title="Ranked by what each one unblocks; or Newest, or By project" onClick={onSort}>{sortLabel}</Button>
+        <Button icon={<ListOrdered size={12} aria-hidden />} title="Needs you, then done, then working, then idle; or Newest, or By project" onClick={onSort}>{sortLabel}</Button>
       </div>
       <div onKeyDown={arrowNav} className="min-h-0 flex-1 overflow-y-auto">
-        {sort === "ranked" && live.length > 0 && <div className="px-3.5 pt-2 pb-1.5 text-v2-small text-[var(--v2-muted)]">Ranked by what an answer unblocks</div>}
+        {sort === "ranked" && live.length > 0 && <div className="px-3.5 pt-2 pb-1.5 text-v2-small text-[var(--v2-muted)]">Sorted: needs you, done, working, idle</div>}
         {live.map(item => <InboxRow key={item.key} item={item} selected={selected === item.key} onSelect={onSelect} />)}
         {stale.length > 0 && (
           <>

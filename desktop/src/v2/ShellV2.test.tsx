@@ -428,4 +428,46 @@ describe("ShellV2 reopen state", () => {
     await click('nav button[aria-label="Inbox"]');
     expect(mem.get("trantor.v2.screen")).toBe("inbox");
   });
+
+  it("clicking '1 waiting' in the bottom bar opens the seat's project Workspace and focuses its tab (#16258)", async () => {
+    const now = Date.now();
+    const peers = [
+      { session: "kimi-9:trantor", project: "trantor", online: true, lastSeen: now - 1_000, status: "idle", kind: "agent", llm: "kimi" },
+      { session: "glm-5:trantor", project: "trantor", online: true, lastSeen: now - 2_000, status: "done", kind: "agent", llm: "glm" },
+      { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now - 3_000, status: "blocked: needs approval", kind: "agent", llm: "codex" },
+    ];
+    mockIPC((command, args) => {
+      if (command === "orchestrator_states") return {};
+      if (command === "known_projects") return ["example-project-c", "trantor"];
+      if (command === "hub_for_project") return "http://127.0.0.1:4477";
+      if (command === "identity_name") return "operator";
+      if (command === "machine_id") return "workstation";
+      if (command === "handoff_states") return [];
+      if (command === "herdr_seats") return "[]";
+      if (command === "subagents_list") return "[]";
+      if (command === "local_sessions") return [];
+      if (command === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", push: false, commit: true } });
+      if (command === "workspace_cli") return JSON.stringify({ agents: [], balances: [] });
+      if (command === "plugin:event|listen") return 1;
+      if (command === "hub_request") {
+        const path = String((args as { path?: string })?.path ?? "");
+        if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
+        return { status: 200, body: EMPTY };
+      }
+      return null;
+    }, { shouldMockEvents: true });
+
+    await mount();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("dashboard");
+    const waitingBtn = host.querySelector<HTMLButtonElement>("[data-bar-waiting]");
+    expect(waitingBtn?.textContent).toBe("1 waiting");
+
+    await act(async () => { waitingBtn?.click(); });
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+    const seatTabs = [...host.querySelectorAll<HTMLElement>('[role="tablist"][aria-label="Seats"] [role="tab"]')];
+    expect(seatTabs.map(t => (t.getAttribute("aria-label") ?? "").split(",")[0])).toEqual(["codex-8", "glm-5", "kimi-9"]);
+    expect(seatTabs[0]?.getAttribute("aria-selected")).toBe("true");
+  });
 });

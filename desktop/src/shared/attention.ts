@@ -1,0 +1,483 @@
+import type { Card, FileHold, Message, Peer, Proposal } from "./api/client";
+import { BUSY_MS, ONLINE_MS } from "./presence";
+import { hasAnswered, hasSeen } from "./seen";
+import { hubActivity } from "../features/workspace/seatActivity";
+import { stalenessOf } from "../features/inbox/staleness";
+import { isHostSession, seatLabel } from "../v2/ui/identity";
+
+/**
+ * Shared attention rank used everywhere (Workspace seat tabs, Inbox, Agents, BottomBar, Cmd-J jump palette):
+ * `needs-you` > `done` > `working` > `idle`.
+ */
+export type AttentionRank = "needs-you" | "done" | "working" | "idle";
+
+/** Numeric priority for each attention rank (lower sorts first). */
+export const ATTENTION_ORDER: Readonly<Record<AttentionRank, number>> = {
+  "needs-you": 0,
+  done: 1,
+  working: 2,
+  idle: 3,
+};
+
+/** Machine-readable cause behind an {@link Attention} classification. */
+export type AttentionReason =
+  | "pending-hold"
+  | "pending-proposal"
+  | "pending-approval"
+  | "pending-ask"
+  | "permission-prompt"
+  | "card-blocked"
+  | "failed-turn"
+  | "unseen-done"
+  | "working"
+  | "idle";
+
+/** Ranked attention result for one session, seat, or inbox item. */
+export type Attention = {
+  rank: AttentionRank;
+  order: number;
+  reason: AttentionReason;
+  /** Activity timestamp (epoch ms) used for most-recent-first ordering within a rank. */
+  ts: number;
+};
+
+/**
+ * Normalized signals derived from existing app state (peer/herdr/chat status, Inbox decisions, cards).
+ * All fields are optional so every surface can pass only what it already holds.
+ */
+export type AttentionInput = {
+  /** Raw hub, herdr, or chat status string (e.g. `"working · card 1"`, `"blocked: asking"`, `"done"`, `"errored: …"`, `"idle"`). */
+  status?: string | null;
+  /** Pre-computed workspace or roster presence when available. */
+  presence?: "working" | "needs-you" | "ready" | "offline";
+  /** Online liveness flag from a Peer or PaneTarget. Explicit `false` marks the session offline. */
+  online?: boolean;
+  /** Session is held on a pending file edit collision awaiting operator Go/No-go. */
+  pendingHold?: boolean;
+  /** Session has a pending permission proposal awaiting operator decision. */
+  pendingProposal?: boolean;
+  /** Generic pending approval or decision waiting on the operator. */
+  pendingApproval?: boolean;
+  /** Session has an unanswered, non-stale blocking ask waiting on the operator. */
+  pendingAsk?: boolean;
+  /** Session pane is blocked on a TUI permission prompt or AskUserQuestion picker. */
+  permissionPrompt?: boolean;
+  /** Status of the seat's relevant card (`"blocked"`, `"failed"`, `"testing"`, `"done"`, `"doing"`, …). */
+  cardStatus?: string | null;
+  /** Turn or sub-agent lifecycle outcome when known. */
+  turnState?: "running" | "done" | "failed" | null;
+  /** Explicit flag indicating finished output not yet viewed by the operator. */
+  unseenOutput?: boolean;
+  /** Timestamp (epoch ms) when the operator last viewed this session's output. */
+  seenAt?: number | null;
+  /** Timestamp (epoch ms) of the triggering event, card update, or heartbeat for tie-breaking. */
+  ts?: number | null;
+  /** Heartbeat timestamp (epoch ms) used to infer `working` vs `idle` when `status` is absent. */
+  lastSeen?: number | null;
+  /** Reference clock (epoch ms) for heartbeat freshness checks; defaults to `Date.now()`. */
+  now?: number;
+};
+
+/** Fleet-wide inputs for {@link rankFleetSeats} and {@link waitingSeats} (reused by BottomBar and Cmd-J). */
+export type FleetAttentionInput = {
+  peers: readonly Peer[];
+  holds?: readonly FileHold[];
+  proposals?: readonly Proposal[];
+  messages?: readonly Message[];
+  cards?: readonly Card[];
+  /** Local orchestrator pane states by project (`"working" | "blocked" | "idle" | "done"`). */
+  orchestratorStates?: Readonly<Record<string, string>>;
+  ownMachine?: string;
+  /** Optional seen-at lookup per session id for clearing `"done"` once viewed. */
+  seenAt?: (session: string) => number | null;
+  now?: number;
+};
+
+/** One ranked seat across the fleet, ready to render or focus in its project's Workspace. */
+export type RankedSeat = {
+  session: string;
+  /** Workspace tab key (`"__orchestrator__"` for host sessions, else the session id). */
+  seatKey: string;
+  label: string;
+  project: string;
+  attention: Attention;
+  online: boolean;
+  isOrchestrator: boolean;
+};
+
+const SEEN_SEATS_KEY = "trantor.attention.seenSeats";
+const SEEN_SEATS_CAP = 500;
+const DONE_CARD_WINDOW_MS = 24 * 60 * 60 * 1000;
+const EPOCH_MS_FLOOR = 1_000_000_000_000;
+const NO_ACTION = /\bno (?:action|reply|response|answer|decision) (?:is )?(?:needed|required)\b|\bnothing to (?:do|decide)\b/i;
+
+const fallbackSeen = new Map<string, number>();
+const seenListeners = new Set<() => void>();
+
+function readSeenMap(): Map<string, number> {
+  try {
+    const raw = localStorage.getItem(SEEN_SEATS_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
+    const out = new Map<string, number>();
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const n = Number(v);
+      if (k && Number.isFinite(n) && n > 0) out.set(k, n);
+    }
+    return out;
+  } catch {
+    return new Map(fallbackSeen);
+  }
+}
+
+function writeSeenMap(map: Map<string, number>): void {
+  const entries = [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, SEEN_SEATS_CAP);
+  try {
+    localStorage.setItem(SEEN_SEATS_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    fallbackSeen.clear();
+    for (const [k, v] of entries) fallbackSeen.set(k, v);
+  }
+}
+
+/** Timestamp (epoch ms) when the operator last viewed `session`, or `null` if never recorded. */
+export function seatSeenAt(session: string): number | null {
+  if (!session) return null;
+  return readSeenMap().get(session) ?? null;
+}
+
+/** Record that the operator viewed `session`'s output at `at` (defaults to `Date.now()`). */
+export function markSeatSeen(session: string, at: number = Date.now()): void {
+  if (!session || !Number.isFinite(at) || at <= 0) return;
+  const map = readSeenMap();
+  if ((map.get(session) ?? 0) >= at) return;
+  map.set(session, at);
+  writeSeenMap(map);
+  for (const fn of seenListeners) fn();
+}
+
+/** Subscribe to seat-seen updates so Workspace, Agents, and jump palettes re-rank immediately. */
+export function onAttentionSeenChange(fn: () => void): () => void {
+  seenListeners.add(fn);
+  return () => { seenListeners.delete(fn); };
+}
+
+/** Clear recorded seat-seen timestamps (for tests). */
+export function resetSeenSeats(): void {
+  fallbackSeen.clear();
+  try { localStorage.removeItem(SEEN_SEATS_KEY); } catch {}
+}
+
+function make(rank: AttentionRank, reason: AttentionReason, ts: number): Attention {
+  return { rank, order: ATTENTION_ORDER[rank], reason, ts };
+}
+
+function norm(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase();
+}
+
+function isBlockedStatus(status: string | null | undefined): boolean {
+  const s = norm(status);
+  if (!s) return false;
+  if (s === "blocked" || hubActivity(s) === "blocked") return true;
+  if (s.startsWith("working")) return false;
+  return /\b(?:permission|approval)\b|waiting on (?:you|operator)/i.test(s);
+}
+
+function isFailedStatus(status: string | null | undefined): boolean {
+  const s = norm(status);
+  return s.startsWith("errored") || s.startsWith("failed");
+}
+
+function isWorkingStatus(status: string | null | undefined): boolean {
+  const s = norm(status);
+  return s === "busy" || hubActivity(s) === "working";
+}
+
+function isDoneStatus(status: string | null | undefined): boolean {
+  const s = norm(status);
+  return s === "done" || s === "finished" || s.startsWith("done ") || s.startsWith("done:") || s.startsWith("done ·")
+    || s.startsWith("finished ") || s.startsWith("finished:") || s.startsWith("finished ·");
+}
+
+function isExplicitIdleStatus(status: string | null | undefined): boolean {
+  const s = norm(status);
+  return s === "idle" || s === "ready" || s.startsWith("parked") || s.startsWith("stalled") || s.startsWith("cut at") || s.startsWith("down");
+}
+
+/**
+ * Rank a single session or seat into `needs-you` > `done` > `working` > `idle`.
+ * Pure: reads only `input` (never touches `localStorage`).
+ */
+export function attentionOf(input: AttentionInput): Attention {
+  const now = input.now ?? Date.now();
+  const ts = input.ts ?? input.lastSeen ?? 0;
+  const offline = input.online === false || input.presence === "offline";
+  const card = norm(input.cardStatus);
+
+  if (input.pendingHold) return make("needs-you", "pending-hold", ts);
+  if (input.pendingProposal) return make("needs-you", "pending-proposal", ts);
+  if (input.pendingApproval) return make("needs-you", "pending-approval", ts);
+  if (input.pendingAsk) return make("needs-you", "pending-ask", ts);
+  if (!offline && (input.permissionPrompt || input.presence === "needs-you" || isBlockedStatus(input.status))) {
+    return make("needs-you", "permission-prompt", ts);
+  }
+  if (card === "blocked") return make("needs-you", "card-blocked", ts);
+  if (input.turnState === "failed" || card === "failed" || (!offline && isFailedStatus(input.status))) {
+    return make("needs-you", "failed-turn", ts);
+  }
+
+  if (offline) return make("idle", "idle", ts);
+
+  if (input.turnState === "running" || isWorkingStatus(input.status)) {
+    return make("working", "working", ts);
+  }
+
+  const finished = input.unseenOutput === true
+    || input.turnState === "done"
+    || isDoneStatus(input.status)
+    || card === "testing"
+    || card === "done";
+  if (finished) {
+    const alreadySeen = input.unseenOutput === false
+      || (input.seenAt != null && (ts > 0 ? input.seenAt >= ts : input.seenAt > 0));
+    if (!alreadySeen) return make("done", "unseen-done", ts);
+  }
+
+  const explicitStatus = norm(input.status) !== "";
+  if (input.presence === "working" && !isExplicitIdleStatus(input.status) && !isDoneStatus(input.status)) {
+    return make("working", "working", ts);
+  }
+  if (!explicitStatus && input.lastSeen != null && now - input.lastSeen < BUSY_MS) {
+    return make("working", "working", ts);
+  }
+
+  return make("idle", "idle", ts);
+}
+
+/**
+ * Comparator implementing the single attention order everywhere:
+ * rank (`needs-you` < `done` < `working` < `idle`), then most recent first (`ts` descending).
+ * Returns `0` on equal rank and timestamp so `Array.prototype.sort` stays stable.
+ */
+export function compareAttention(
+  a: Pick<Attention, "rank" | "ts">,
+  b: Pick<Attention, "rank" | "ts">,
+): number {
+  return ATTENTION_ORDER[a.rank] - ATTENTION_ORDER[b.rank] || b.ts - a.ts;
+}
+
+/** Return a new array stably sorted by {@link compareAttention}. */
+export function sortByAttention<T>(
+  items: readonly T[],
+  get: (item: T) => Pick<Attention, "rank" | "ts">,
+): T[] {
+  return items
+    .map((item, index) => ({ item, index, att: get(item) }))
+    .sort((a, b) => compareAttention(a.att, b.att) || a.index - b.index)
+    .map(entry => entry.item);
+}
+
+const CARD_PRIORITY: Readonly<Record<string, number>> = {
+  blocked: 0,
+  failed: 1,
+  doing: 2,
+  testing: 3,
+  done: 4,
+};
+
+function matchesSeat(assignee: string | undefined, session: string, agent?: string): boolean {
+  if (!assignee) return false;
+  if (assignee === session) return true;
+  if (agent && assignee === agent) return true;
+  return false;
+}
+
+/**
+ * Most recently updated relevant card for `session` (matching `assignee` or `workedBy`).
+ * Ignores `todo`, `stale`, `cancelled`, and real-clock `done` cards older than 24 hours.
+ */
+export function latestCardForSeat(
+  cards: readonly Card[],
+  session: string,
+  opts: { agent?: string; now?: number } = {},
+): Card | undefined {
+  const now = opts.now ?? Date.now();
+  const candidates: Card[] = [];
+  for (const c of cards) {
+    if (!(c.status in CARD_PRIORITY)) continue;
+    if (!matchesSeat(c.assignee, session, opts.agent) && !matchesSeat(c.workedBy, session, opts.agent)) continue;
+    const stamp = c.updated ?? c.ts ?? 0;
+    if (c.status === "done" && stamp >= EPOCH_MS_FLOOR && now - stamp > DONE_CARD_WINDOW_MS) continue;
+    candidates.push(c);
+  }
+  candidates.sort((a, b) => {
+    const dt = (b.updated ?? b.ts ?? 0) - (a.updated ?? a.ts ?? 0);
+    if (dt !== 0) return dt;
+    return (CARD_PRIORITY[a.status] ?? 9) - (CARD_PRIORITY[b.status] ?? 9) || b.id - a.id;
+  });
+  return candidates[0];
+}
+
+/**
+ * True when a bus message to the operator is a live, unanswered blocking ask rather than a
+ * completion delivery, status note, dry-run alert, or stale question.
+ */
+export function isPendingAskMessage(
+  message: Message,
+  allMessages: readonly Message[],
+  cards: readonly Card[],
+): boolean {
+  if (hasAnswered(message.id)) return false;
+  if (NO_ACTION.test(message.text)) return false;
+  const kind = norm(message.kind);
+  if (kind === "delivery" || kind === "status") return false;
+  const asks = kind === "ask" || message.text.includes("?");
+  if (!asks) return false;
+  return !stalenessOf(message, [...allMessages], [], [...cards]).stale;
+}
+
+function projectOf(session: string, explicit?: string): string {
+  if (explicit) return explicit;
+  const i = session.indexOf(":");
+  return i >= 0 ? session.slice(i + 1) : "";
+}
+
+function peerOnline(peer: Peer, now: number): boolean {
+  if (peer.online === false) return false;
+  if (peer.online === true) return true;
+  if (peer.lastSeen != null) return now - peer.lastSeen <= ONLINE_MS;
+  return false;
+}
+
+/**
+ * Rank every seat across the fleet into one ordered list (`needs-you` > `done` > `working` > `idle`,
+ * most recent first within each rank). Shared by BottomBar and the Cmd-J jump palette.
+ */
+export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
+  const now = input.now ?? Date.now();
+  const holds = input.holds ?? [];
+  const proposals = input.proposals ?? [];
+  const messages = input.messages ?? [];
+  const cards = input.cards ?? [];
+  const orchStates = input.orchestratorStates ?? {};
+  const seenAt = input.seenAt;
+
+  const holdTs = new Map<string, number>();
+  for (const h of holds) {
+    if (h.status !== "pending") continue;
+    holdTs.set(h.session, Math.max(holdTs.get(h.session) ?? 0, h.ts));
+  }
+
+  const proposalTs = new Map<string, number>();
+  for (const p of proposals) {
+    if (p.status !== "pending") continue;
+    proposalTs.set(p.session, Math.max(proposalTs.get(p.session) ?? 0, p.ts));
+  }
+
+  const askTs = new Map<string, number>();
+  const deliveryTs = new Map<string, { ts: number; unseen: boolean }>();
+  for (const m of messages) {
+    if (isPendingAskMessage(m, messages, cards)) {
+      askTs.set(m.from, Math.max(askTs.get(m.from) ?? 0, m.ts));
+    } else if (norm(m.kind) === "delivery") {
+      const prev = deliveryTs.get(m.from);
+      if (!prev || m.ts >= prev.ts) {
+        deliveryTs.set(m.from, { ts: m.ts, unseen: !hasSeen(m.id) });
+      }
+    }
+  }
+
+  const byKey = new Map<string, RankedSeat>();
+  const orchProjects = new Set<string>();
+
+  const register = (
+    session: string,
+    project: string,
+    online: boolean,
+    peer?: Peer,
+  ) => {
+    const isOrch = session === "__orchestrator__" || session.startsWith("__orchestrator__:") || isHostSession(session, input.ownMachine);
+    const seatKey = isOrch ? "__orchestrator__" : session;
+    const dedupeKey = `${project}\u0000${seatKey}`;
+    if (byKey.has(dedupeKey)) return;
+    if (isOrch && project) orchProjects.add(project);
+
+    const agent = isOrch ? undefined : session.split(":")[0];
+    const card = latestCardForSeat(cards, session, { agent, now });
+    const orchStatus = isOrch && project ? orchStates[project] : undefined;
+    const effectiveStatus = orchStatus || peer?.status;
+    const delivery = deliveryTs.get(session);
+    const ts = Math.max(
+      holdTs.get(session) ?? 0,
+      proposalTs.get(session) ?? 0,
+      askTs.get(session) ?? 0,
+      delivery?.ts ?? 0,
+      card?.updated ?? card?.ts ?? 0,
+      peer?.lastSeen ?? 0,
+    );
+
+    const attention = attentionOf({
+      status: effectiveStatus,
+      online,
+      pendingHold: holdTs.has(session),
+      pendingProposal: proposalTs.has(session),
+      pendingAsk: askTs.has(session),
+      permissionPrompt: orchStatus === "blocked",
+      cardStatus: card?.status,
+      turnState: delivery?.unseen ? "done" : undefined,
+      unseenOutput: delivery?.unseen ? true : undefined,
+      seenAt: seenAt?.(session) ?? seenAt?.(seatKey) ?? null,
+      ts,
+      lastSeen: peer?.lastSeen,
+      now,
+    });
+
+    byKey.set(dedupeKey, {
+      session,
+      seatKey,
+      label: isOrch ? "orchestrator" : seatLabel(session, input.ownMachine),
+      project,
+      attention,
+      online,
+      isOrchestrator: isOrch,
+    });
+  };
+
+  const latestPeers = new Map<string, Peer>();
+  for (const peer of input.peers) {
+    if (peer.kind === "tool") continue;
+    const prev = latestPeers.get(peer.session);
+    if (!prev || (peer.lastSeen ?? 0) >= (prev.lastSeen ?? 0)) latestPeers.set(peer.session, peer);
+  }
+  for (const peer of latestPeers.values()) {
+    const project = projectOf(peer.session, peer.project);
+    register(peer.session, project, peerOnline(peer, now), peer);
+  }
+
+  for (const project of Object.keys(orchStates)) {
+    if (!project || orchProjects.has(project)) continue;
+    register(`__orchestrator__:${project}`, project, true);
+  }
+
+  for (const h of holds) {
+    if (h.status !== "pending") continue;
+    register(h.session, projectOf(h.session, h.project), true);
+  }
+  for (const p of proposals) {
+    if (p.status !== "pending") continue;
+    register(p.session, projectOf(p.session, p.project), true);
+  }
+  for (const m of messages) {
+    if (!isPendingAskMessage(m, messages, cards)) continue;
+    register(m.from, projectOf(m.from, m.project), true);
+  }
+
+  return sortByAttention([...byKey.values()], seat => seat.attention);
+}
+
+/** Only the fleet seats currently needing the operator, most urgent first. */
+export function waitingSeats(input: FleetAttentionInput): RankedSeat[] {
+  return rankFleetSeats(input).filter(seat => seat.attention.rank === "needs-you");
+}

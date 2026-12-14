@@ -1,7 +1,8 @@
 import type { Card, FileHold, Message, Peer, Proposal } from "../../../shared/api/client";
-import { stateOf } from "../../../shared/presence";
+import { attentionOf, latestCardForSeat, sortByAttention, type Attention } from "../../../shared/attention";
+import { ONLINE_MS } from "../../../shared/presence";
 import { stalenessOf, type Staleness } from "../../../features/inbox/staleness";
-import { hasAnswered } from "../../../shared/seen";
+import { hasAnswered, hasSeen } from "../../../shared/seen";
 
 export type InboxFilter = "needs" | "questions" | "proposals" | "collisions" | "stale" | "answered";
 export type InboxSort = "ranked" | "newest" | "project";
@@ -85,22 +86,84 @@ export function makeInboxItems(input: InboxModelInput): InboxItem[] {
   ];
 }
 
-// #13990/#14053: an answer's value is what it releases, not the row's age. The ranked order is
-// collision gates, then proposals, then live seats' questions, then other questions. Inside a
-// group the one that releases more comes first, then the oldest. Liveness uses presence's one rule (stateOf); staleness is untouched.
-function rankGroup(item: InboxItem, live: ReadonlySet<string>): number {
-  if (item.kind === "collision") return 0;
-  if (item.kind === "proposal") return 1;
-  return live.has(item.from) ? 2 : 3;
+function peerOnline(peer: Peer | undefined, now: number): boolean {
+  if (!peer) return false;
+  if (peer.online === false) return false;
+  if (peer.online === true) return true;
+  if (peer.lastSeen != null) return now - peer.lastSeen <= ONLINE_MS;
+  return false;
 }
 
-export function rankInboxItems<T extends InboxItem>(items: T[], sort: InboxSort = "ranked", peers: Peer[] = []): T[] {
-  const live = new Set(peers.filter(p => stateOf(p) !== "offline").map(p => p.session));
-  return [...items].sort((a, b) => {
-    if (sort === "newest") return b.ts - a.ts;
-    if (sort === "project") return a.project.localeCompare(b.project) || b.ts - a.ts;
-    return rankGroup(a, live) - rankGroup(b, live) || b.unblocks - a.unblocks || a.ts - b.ts || a.key.localeCompare(b.key);
+function citedCardStatus(message: Message, cards: readonly Card[]): string | undefined {
+  const refs = message.refs ?? [];
+  if (!refs.length) return undefined;
+  const cited = cards.filter(c => refs.includes(c.id));
+  if (!cited.length) return undefined;
+  const urgent = cited.find(c => c.status === "blocked" || c.status === "failed");
+  if (urgent) return urgent.status;
+  if (cited.some(c => c.status === "doing")) return "doing";
+  const finished = cited.find(c => c.status === "testing" || c.status === "done");
+  return finished?.status;
+}
+
+export type InboxRankOptions = {
+  seenAt?: (session: string) => number | null;
+  now?: number;
+};
+
+/** Classify an Inbox item using the shared attention rank (`needs-you` > `done` > `working` > `idle`). */
+export function inboxItemAttention(
+  item: InboxItem,
+  peers: readonly Peer[] = [],
+  cards: readonly Card[] = [],
+  opts: InboxRankOptions = {},
+): Attention {
+  const now = opts.now ?? Date.now();
+  if (item.kind === "collision") {
+    return attentionOf({ pendingHold: true, ts: item.ts, now });
+  }
+  if (item.kind === "proposal") {
+    return attentionOf({ pendingProposal: true, ts: item.ts, now });
+  }
+  const peer = peers.reduce<Peer | undefined>((best, p) => {
+    if (p.session !== item.from) return best;
+    return !best || (p.lastSeen ?? 0) >= (best.lastSeen ?? 0) ? p : best;
+  }, undefined);
+  const online = peerOnline(peer, now);
+  const msgKind = (item.message.kind ?? "").trim().toLowerCase();
+  const isDelivery = msgKind === "delivery";
+  const pendingAsk = !item.stale.stale
+    && !hasAnswered(item.message.id)
+    && !isDelivery
+    && msgKind !== "status"
+    && (msgKind === "ask" || (item.message.text.includes("?") && asksSomething(item.message)));
+  const cardStatus = citedCardStatus(item.message, cards)
+    ?? latestCardForSeat(cards, item.from, { agent: item.from.split(":")[0], now })?.status;
+  return attentionOf({
+    status: peer?.status,
+    online,
+    pendingAsk,
+    cardStatus,
+    turnState: isDelivery ? "done" : undefined,
+    unseenOutput: isDelivery ? !hasSeen(item.message.id) : undefined,
+    seenAt: opts.seenAt?.(item.from) ?? null,
+    ts: item.ts,
+    lastSeen: peer?.lastSeen,
+    now,
   });
+}
+
+/** Order Inbox items using the shared attention order (`needs-you` > `done` > `working` > `idle`), most recent first inside a rank. */
+export function rankInboxItems<T extends InboxItem>(
+  items: T[],
+  sort: InboxSort = "ranked",
+  peers: Peer[] = [],
+  cards: Card[] = [],
+  opts: InboxRankOptions = {},
+): T[] {
+  if (sort === "newest") return [...items].sort((a, b) => b.ts - a.ts);
+  if (sort === "project") return [...items].sort((a, b) => a.project.localeCompare(b.project) || b.ts - a.ts);
+  return sortByAttention(items, item => inboxItemAttention(item, peers, cards, opts));
 }
 
 export function splitStaleItems(items: InboxItem[]) {

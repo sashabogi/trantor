@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport, type MachinesHealthReport, type Peer } from "../../shared/api/client";
+import type { RankedSeat } from "../../shared/attention";
 import type { Machine } from "../../features/machines/api";
 import { BottomBar, MACHINE_LOAD_WARN_PCT, MACHINE_MEM_WARN_PCT, machineWarning, PlansBar } from "./BottomBar";
 import { balancesReadLine } from "./useBalances";
@@ -483,5 +484,92 @@ describe("local hub line (#14322)", () => {
     expect(line()?.textContent).toContain("needs the trantor CLI");
     act(() => line()?.querySelector("button")?.click());
     expect(onSetup).toHaveBeenCalledOnce();
+  });
+});
+
+describe("waiting item in bottom bar (#16258)", () => {
+  const seat = (project: string, label: string, ts: number, isOrchestrator = false): RankedSeat => ({
+    session: isOrchestrator ? `workstation:${project}` : `${label}:${project}`,
+    seatKey: isOrchestrator ? "__orchestrator__" : `${label}:${project}`,
+    label,
+    project,
+    online: true,
+    isOrchestrator,
+    attention: { rank: "needs-you", order: 0, reason: "pending-ask", ts },
+  });
+
+  it("hides the waiting item when no seat needs the operator", () => {
+    act(() => root.render(
+      <PlansBar
+        report={report()}
+        failure={null}
+        refreshError={null}
+        machines={oneMachine()}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={() => {}}
+        waiting={[]}
+      />,
+    ));
+    expect(host.querySelector("[data-bar-waiting]")).toBeNull();
+  });
+
+  it("shows 'N waiting' in amber with an icon before hosts and focuses the most urgent seat on click", () => {
+    const onFocusSeat = vi.fn();
+    const waiting = [seat("proj-b", "codex-8", 200), seat("proj-a", "glm-5", 100)];
+    act(() => root.render(
+      <PlansBar
+        report={report()}
+        failure={null}
+        refreshError={null}
+        machines={oneMachine()}
+        spinning={false}
+        onRefresh={() => {}}
+        onOpenUsage={() => {}}
+        waiting={waiting}
+        onFocusSeat={onFocusSeat}
+      />,
+    ));
+    const btn = host.querySelector<HTMLButtonElement>("[data-bar-waiting]");
+    const hosts = host.querySelector<HTMLButtonElement>("[data-bar-hosts]");
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toBe("2 waiting");
+    expect(btn?.querySelector("svg")).not.toBeNull();
+    expect(btn?.style.color).toBe("var(--v2-warn)");
+    expect(hosts).not.toBeNull();
+    expect(Boolean(btn && hosts && (btn.compareDocumentPosition(hosts) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+    act(() => btn?.click());
+    expect(onFocusSeat).toHaveBeenCalledWith("proj-b", "codex-8:proj-b");
+  });
+
+  it("counts only waiting seats in wired BottomBar and focuses that seat on click", async () => {
+    const now = Date.now();
+    const onFocusSeat = vi.fn();
+    const peers: Peer[] = [
+      { session: "kimi-9:proj-a", project: "proj-a", online: true, lastSeen: now - 1_000, status: "idle", kind: "agent" },
+      { session: "glm-5:proj-a", project: "proj-a", online: true, lastSeen: now - 2_000, status: "done", kind: "agent" },
+      { session: "codex-8:proj-b", project: "proj-b", online: true, lastSeen: now - 3_000, status: "blocked: needs approval", kind: "agent" },
+    ];
+    mockIPC((command, args) => {
+      if (command === "machine_id") return "studio-mac";
+      if (command === "identity_name") return "operator";
+      if (command !== "hub_request") return null;
+      const { path } = args as { path: string };
+      if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
+      if (path === "/peers") return { status: 200, body: JSON.stringify({ peers }) };
+      if (path.startsWith("/holds")) return { status: 200, body: JSON.stringify({ holds: [] }) };
+      if (path.startsWith("/proposals")) return { status: 200, body: JSON.stringify({ proposals: [] }) };
+      if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks: [] }) };
+      if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [], cursor: 0 }) };
+      return { status: 200, body: JSON.stringify(report()) };
+    });
+    await act(async () => {
+      root.render(<BottomBar client={new HubClient("http://127.0.0.1:4477")} onOpenUsage={() => {}} onFocusSeat={onFocusSeat} />);
+    });
+    const btn = host.querySelector<HTMLButtonElement>("[data-bar-waiting]");
+    expect(btn?.textContent).toBe("1 waiting");
+    act(() => btn?.click());
+    expect(onFocusSeat).toHaveBeenCalledWith("proj-b", "codex-8:proj-b");
   });
 });

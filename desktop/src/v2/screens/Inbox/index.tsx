@@ -6,7 +6,8 @@ import { takeInboxProject } from "../../shell/inboxIntent";
 import { useTasks } from "../../../shared/tasks";
 import { hasSeen, markSeen, onSeenChange } from "../../../shared/seen";
 import { useInboxData } from "./useInboxData";
-import { itemMatches, makeInboxItems, searchInboxItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
+import { itemMatches, makeInboxItems, rankInboxItems, searchInboxItems, splitStaleItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
+import { seatSeenAt } from "../../../shared/attention";
 import { InboxFilters } from "./Filters";
 import { InboxList } from "./InboxList";
 import { EmptyInboxDetail, InboxDetail } from "./Detail";
@@ -31,12 +32,18 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
   const visible = useMemo(() => searchInboxItems(
     items.filter(item => itemMatches(item, filter, settled)), search, project,
   ), [items, filter, settled, search, project]);
+  const firstRankedKey = useMemo(() => {
+    const groups = splitStaleItems(visible);
+    const live = rankInboxItems(filter === "answered" ? visible : groups.live, sort, data.peers, cards, { seenAt: seatSeenAt });
+    const stale = rankInboxItems(filter === "answered" ? [] : groups.stale, sort, data.peers, cards, { seenAt: seatSeenAt });
+    return live[0]?.key ?? stale[0]?.key ?? null;
+  }, [visible, filter, sort, data.peers, cards]);
   const selected = visible.find(item => item.key === selectedKey) ?? null;
 
   useEffect(() => {
     if (selected || (selectedKey && visible.some(item => item.key === selectedKey))) return;
-    setSelectedKey(visible[0]?.key ?? null);
-  }, [selected, selectedKey, visible]);
+    setSelectedKey(firstRankedKey);
+  }, [selected, selectedKey, visible, firstRankedKey]);
   useEffect(() => {
     if (selected?.kind !== "question" || hasSeen(selected.message.id)) return;
     markSeen(selected.message.id);
@@ -63,7 +70,7 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
         <InboxFilters items={items} settled={settled} filter={filter} project={project}
           onFilter={next => { setFilter(next); setProject(""); }} onProject={setProject}
           onMessages={() => onNavigate("messages")} />
-        <InboxList items={visible} filter={filter} selected={selectedKey} search={search} sort={sort} peers={data.peers}
+        <InboxList items={visible} filter={filter} selected={selectedKey} search={search} sort={sort} peers={data.peers} cards={cards}
           onSearch={setSearch} onSort={() => setSort(NEXT_SORT[sort])} onSelect={setSelectedKey} onClearStale={clearStale} filtered={!!project || filter !== "needs"} onClearFilters={() => { setProject(""); setFilter("needs"); setSearch(""); }} />
         {selected ? (
           <InboxDetail key={selected.key} client={client} item={selected} cards={cards} peers={data.peers}

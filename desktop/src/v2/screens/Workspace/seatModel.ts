@@ -1,6 +1,7 @@
 // Pure seat model for the 2.0 Workspace: peers and hub holds in, chip and inspector facts out (#13987).
 import type { HerdrSeat } from "../../../features/workspace/herdr";
-import type { FileHold, Peer } from "../../../shared/api/client";
+import type { Card, FileHold, Message, Peer, Proposal } from "../../../shared/api/client";
+import { attentionOf, latestCardForSeat, sortByAttention, type Attention } from "../../../shared/attention";
 import { hubActivity } from "../../../features/workspace/seatActivity";
 import { isAgentPeer, type PaneTarget } from "../../../features/workspace/paneTargets";
 import { ago } from "../../../shared/time";
@@ -170,3 +171,77 @@ export function visibleSeats(layout: Layout, live: SeatView[], selected: SeatVie
 
 /** #14254: the orchestrator is spoken to in the chat panel, so only crew seats get the one-line message box. */
 export const takesSeatMessage = (seat: Pick<SeatView, "isOrchestrator" | "isHelper" | "agentInfo">): boolean => !seat.isOrchestrator && !seat.isHelper && !seat.agentInfo;
+
+export type SeatOrderContext = {
+  cards?: readonly Card[];
+  needs?: Readonly<Record<string, string>>;
+  proposals?: readonly Proposal[];
+  pendingAsks?: readonly Message[];
+  seenAt?: (session: string) => number | null;
+  now?: number;
+};
+
+/** Classify one Workspace seat tab with the shared attention ranking (`needs-you` > `done` > `working` > `idle`). */
+export function seatAttention(seat: SeatView, ctx: SeatOrderContext = {}): Attention {
+  if (seat.agentInfo) {
+    return attentionOf({
+      turnState: seat.agentInfo.state,
+      ts: seat.agentInfo.lastActivityMs,
+      seenAt: ctx.seenAt?.(seat.key) ?? null,
+      now: ctx.now,
+    });
+  }
+  if (seat.isHelper) {
+    return attentionOf({
+      status: seat.target.status,
+      online: seat.presence !== "offline",
+      seenAt: ctx.seenAt?.(seat.key) ?? null,
+      now: ctx.now,
+    });
+  }
+  const card = ctx.cards ? latestCardForSeat(ctx.cards, seat.session, { agent: seat.agent, now: ctx.now }) : undefined;
+  const proposal = ctx.proposals?.find(p => p.status === "pending" && p.session === seat.session);
+  const ask = ctx.pendingAsks?.find(m => m.from === seat.session);
+  const hasNeed = Boolean(ctx.needs?.[seat.key]);
+  const ts = Math.max(
+    proposal?.ts ?? 0,
+    ask?.ts ?? 0,
+    card?.updated ?? card?.ts ?? 0,
+    seat.lastSeen ?? 0,
+  );
+  return attentionOf({
+    status: seat.target.status,
+    presence: seat.presence,
+    online: seat.target.online,
+    pendingApproval: hasNeed || undefined,
+    pendingProposal: proposal ? true : undefined,
+    pendingAsk: ask ? true : undefined,
+    cardStatus: card?.status,
+    seenAt: ctx.seenAt?.(seat.session) ?? ctx.seenAt?.(seat.key) ?? null,
+    ts,
+    lastSeen: seat.lastSeen,
+    now: ctx.now,
+  });
+}
+
+/** Order Workspace seat tabs with the orchestrator pinned first, then crew, helpers, and sub-agents by shared attention rank. */
+export function orderSeatTabs(seats: readonly SeatView[], ctx: SeatOrderContext = {}): SeatView[] {
+  const orch = seats.filter(s => s.isOrchestrator);
+  const crew = sortByAttention(
+    seats.filter(s => !s.isOrchestrator && !s.isHelper && !s.agentInfo),
+    s => seatAttention(s, ctx),
+  );
+  const helpers = sortByAttention(seats.filter(s => s.isHelper), s => seatAttention(s, ctx));
+  const agents = sortByAttention(seats.filter(s => s.agentInfo), s => seatAttention(s, ctx));
+  return [...orch, ...crew, ...helpers, ...agents];
+}
+
+/** Resolve a seat focus target (tab key, session id, agent name, or `"__orchestrator__"`) to a SeatView key. */
+export function matchSeatKey(seats: readonly SeatView[], target: string): string | null {
+  const exact = seats.find(s => s.key === target || s.session === target || s.agent === target || s.label === target);
+  if (exact) return exact.key;
+  if (target === "__orchestrator__" || target === "orchestrator") {
+    return seats.find(s => s.isOrchestrator)?.key ?? null;
+  }
+  return null;
+}

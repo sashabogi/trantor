@@ -37,7 +37,9 @@ import { SeatPaneHosts } from "./SeatPane";
 import { SeatActivity } from "./SeatActivity";
 import { SeatGrid } from "./SeatGrid";
 import { SeatStrip } from "./SeatStrip";
-import { liveSeats, tileSeats, visibleSeats, type Layout, type SeatView } from "./seatModel";
+import { liveSeats, matchSeatKey, tileSeats, visibleSeats, type Layout, type SeatView } from "./seatModel";
+import { markSeatSeen, onAttentionSeenChange, seatSeenAt } from "../../../shared/attention";
+import { peekWorkspaceSeat, takeWorkspaceSeat, watchWorkspaceSeat } from "../../shell/seatIntent";
 import { useCrew } from "./useCrew";
 import { useSeatDiff } from "./useSeatDiff";
 import { browserHasPage, readStoredTab, restoredTab, storeTab } from "./tabState";
@@ -104,10 +106,19 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   const settling = useLayoutSettle(dev);
   const data = useWorkspaceData(client, project);
   const [selKey, setSelKeyState] = useState<string | null>(() => readSeat(project));
+  const lastProject = useRef(project);
+  useEffect(() => {
+    if (lastProject.current === project) return;
+    lastProject.current = project;
+    setSelKeyState(readSeat(project));
+  }, [project]);
   const setSelKey = useCallback((key: string) => {
     setSelKeyState(key);
     try { localStorage.setItem(seatKey(project), key); } catch { /* storage blocked: the choice lasts the session */ }
   }, [project]);
+  const [seenTick, setSeenTick] = useState(0);
+  useEffect(() => onAttentionSeenChange(() => setSeenTick(n => n + 1)), []);
+  const seenAt = useCallback((session: string) => seatSeenAt(session), [seenTick]);
   const [layout, setLayout] = useState<Layout>(readLayout);
   const [tab, setTab] = useState<WorkTab>("terminal");
   // #14513: the picked tab is where this project's Workspace reopens.
@@ -145,7 +156,7 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* storage blocked: the layout lasts the session */ }
   }, []);
 
-  return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, layout, tab, setTab,
+  return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, seenAt, layout, tab, setTab,
     pickTab, browserMax, setBrowserMax, messageRef, workspaceRef, filesCol, chatCol, showFiles, showChat, mayDo,
     crew, previews, seats, selected, pane, diff, pickLayout };
 }
@@ -210,11 +221,27 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
 
   const focusSeat = (key: string) => {
     setSelKey(key);
+    const target = seats.find(seat => seat.key === key);
+    if (target) markSeatSeen(target.session);
+    markSeatSeen(key);
     // #14621: picking a seat in Mixed brings its review back to the front.
     if (mixed) setDocFront(false);
     if (dev) sendBottomPanel("show-agent");
     else selectView("terminal");
   };
+  const applySeatIntent = useLatest(() => {
+    if (!s.data.seats) return;
+    const pending = peekWorkspaceSeat(project);
+    if (!pending) return;
+    const matched = matchSeatKey(seats, pending);
+    if (!matched) return;
+    takeWorkspaceSeat(project);
+    focusSeat(matched);
+  });
+  useEffect(() => {
+    applySeatIntent();
+    return watchWorkspaceSeat(project, applySeatIntent);
+  }, [project, seats, s.data.seats, applySeatIntent]);
   // #14505: maximized, the browser is the Workspace: the side columns and the seat strip fold away.
   const browserFull = !dev && !docFront && browserMax && layout === "focus" && tab === "browser";
   // #14621: Mixed uses the Developer layout, but its centre is the seat's review until a document is fronted.
@@ -307,10 +334,14 @@ function useWorkspaceModel(props: ScreenProps) {
     const out: Record<string, string> = {};
     for (const s of seats) {
       const hold = data.holds.find(h => h.session === s.session);
-      if (hold) out[s.key] = `approve edit ${hold.file.split("/").pop()}`;
+      if (hold) { out[s.key] = `approve edit ${hold.file.split("/").pop()}`; continue; }
+      const proposal = data.proposals.find(p => p.status === "pending" && p.session === s.session);
+      if (proposal) { out[s.key] = `approve ${proposal.scope}`; continue; }
+      const ask = data.pendingAsks.find(m => m.from === s.session);
+      if (ask) out[s.key] = "answer question";
     }
     return out;
-  }, [seats, data.holds]);
+  }, [seats, data.holds, data.proposals, data.pendingAsks]);
 
   const messageDraft = seatDraft && selected?.agent === seatDraft.seat ? seatDraft : undefined;
   const selectedHolds = selected ? data.holds.filter(h => h.session === selected.session) : [];
@@ -351,7 +382,7 @@ function WorkspaceCenter(s: WorkspaceModel) {
     <div {...pane} data-ws-column className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--v2-panel)]">
       {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
       {!browserFull && <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
-        crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} />}
+        crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />}
       {orchestratorLive === false && wake && !browserFull && (
         <div className="m-5"><StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /></div>
       )}
