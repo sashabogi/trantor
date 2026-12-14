@@ -15,6 +15,7 @@ import { setOpenIntent } from "./shell/openIntent";
 import type { PaletteScope } from "../features/search/Palette";
 import { CommandPalette as Palette } from "./ui/QuickOpen/CommandPalette";
 import { openBoardCard } from "./shell/boardIntent";
+import { openInboxItem } from "./shell/inboxIntent";
 import { openWorkspaceSeat } from "./shell/seatIntent";
 import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
 import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
@@ -219,7 +220,8 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         </main>
       </div>
       <BottomBar client={data.client} onOpenUsage={() => onNavigate("usage")} localHub={localHub} onSetup={onboarding.open}
-        orchestratorStates={data.states} onFocusSeat={focusWorkspaceSeat} />
+        orchestratorStates={data.states} onFocusSeat={focusWorkspaceSeat}
+        onOpenInbox={key => { openInboxItem(key); onNavigate("inbox"); }} />
       {start.open && (
         <StartProjectSheet devRoot={start.devRoot} deps={start.deps} onClose={start.close} onMade={start.onMade} onCreated={start.onCreated} />
       )}

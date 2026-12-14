@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient, type Card, type HubEvent, type Message, type Peer } from "../../../shared/api/client";
 import { hasSeen } from "../../../shared/seen";
+import { openInboxItem, takeInboxItem } from "../../shell/inboxIntent";
 import { takeMessagesFocus } from "../../shell/messagesFocus";
 import { InboxScreen } from "./index";
 import { asksSomething, makeInboxItems, questionWaits, rankInboxItems, splitStaleItems } from "./model";
@@ -96,6 +97,24 @@ describe("InboxScreen", () => {
     clearMocks();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("opens the requested item after loading and retargets an already mounted Inbox", async () => {
+    const client = new HubClient("http://test");
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [message(162664, "first"), message(162665, "second")], cursor: 0 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    const delivered = vi.spyOn(client, "delivered").mockResolvedValue();
+    openInboxItem("message-162664");
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(delivered).toHaveBeenCalledWith(162664);
+    expect(delivered).not.toHaveBeenCalledWith(162665);
+    await act(async () => openInboxItem("message-162665"));
+    expect(delivered).toHaveBeenCalledWith(162665);
+    expect(takeInboxItem()).toBeNull();
   });
 
   it("sends a quick answer, acknowledges the message, and removes it from Needs you", async () => {

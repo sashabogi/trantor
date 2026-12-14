@@ -11,3 +11,23 @@ export function takeInboxProject(): string | null {
   pending = null;
   return project;
 }
+
+let pendingItem: string | null = null;
+const itemWatchers = new Set<() => void>();
+
+export function openInboxItem(key: string): void {
+  pending = "";
+  pendingItem = key;
+  itemWatchers.forEach(wake => wake());
+}
+
+export function takeInboxItem(): string | null {
+  const key = pendingItem;
+  pendingItem = null;
+  return key;
+}
+
+export function watchInboxItem(wake: () => void): () => void {
+  itemWatchers.add(wake);
+  return () => { itemWatchers.delete(wake); };
+}

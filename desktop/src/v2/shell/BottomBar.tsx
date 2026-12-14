@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
 import type { Card, FileHold, HubClient, MachinesHealthReport, Message, Peer, Proposal } from "../../shared/api/client";
-import { waitingSeats, type RankedSeat } from "../../shared/attention";
+import { rankFleetSeats } from "../../shared/attention";
+import { makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
 import { onSeenChange } from "../../shared/seen";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
@@ -92,7 +93,9 @@ function barFillColor(tone: BalanceChip["tone"]): string {
   return "var(--v2-text-2)";
 }
 
-function waitingTitle(waiting: readonly RankedSeat[]): string {
+type WaitingItem = { label: string; project: string; seatKey?: string; inboxKey?: string };
+
+function waitingTitle(waiting: readonly WaitingItem[]): string {
   const top = waiting[0];
   if (!top) return "";
   const where = top.project ? `${top.label} in ${top.project}` : top.label;
@@ -113,8 +116,9 @@ export type PlansBarProps = {
   onSetup?: () => void;
   peers?: Peer[];
   machineList?: Machine[];
-  waiting?: RankedSeat[];
+  waiting?: WaitingItem[];
   onFocusSeat?: (project: string, seat: string) => void;
+  onOpenInbox?: (key: string) => void;
 };
 
 export function PlansBar({
@@ -131,6 +135,7 @@ export function PlansBar({
   machineList = [],
   waiting = [],
   onFocusSeat,
+  onOpenInbox,
 }: PlansBarProps) {
   const [open, setOpen] = useState<"" | "usage" | "machines">("");
   const [history, setHistory] = useState<Record<string, LoadSample[]>>({});
@@ -301,7 +306,8 @@ export function PlansBar({
               title={waitingTitle(waiting)}
               onClick={() => {
                 const top = waiting[0];
-                if (top) onFocusSeat?.(top.project, top.seatKey);
+                if (top?.project && top.seatKey) onFocusSeat?.(top.project, top.seatKey);
+                else if (top?.inboxKey) onOpenInbox?.(top.inboxKey);
               }}
               className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit hover:bg-[var(--v2-row-hover)]"
               style={{ color: "var(--v2-warn)" }}
@@ -376,6 +382,7 @@ export function BottomBar({
   onSetup,
   orchestratorStates,
   onFocusSeat,
+  onOpenInbox,
 }: {
   client: HubClient;
   onOpenUsage: () => void;
@@ -383,6 +390,7 @@ export function BottomBar({
   onSetup?: () => void;
   orchestratorStates?: Readonly<Record<string, OrchestratorState>>;
   onFocusSeat?: (project: string, seat: string) => void;
+  onOpenInbox?: (key: string) => void;
 }) {
   const { report, failure, refreshError, spinning, refetch } = useBalances(client);
   const machines = useMachinesHealth(client);
@@ -424,7 +432,17 @@ export function BottomBar({
   }, [client]);
 
   const waiting = useMemo(
-    () => waitingSeats({ peers, holds, proposals, messages, cards, orchestratorStates, ownMachine }),
+    () => {
+      const items = needsYouItems(makeInboxItems({ peers, holds, proposals, messages, cards }));
+      const seats = rankFleetSeats({ peers, orchestratorStates, ownMachine });
+      return rankInboxItems(items, "ranked", peers, cards).map(item => {
+        const session = item.kind === "collision" ? item.hold.session : item.from;
+        const seat = seats.find(candidate => candidate.session === session
+          && (!item.project || candidate.project === item.project));
+        return { label: seat?.label ?? item.from, project: item.project || seat?.project || "",
+          seatKey: seat?.seatKey, inboxKey: item.key };
+      });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seenTick re-evaluates answered questions
     [peers, holds, proposals, messages, cards, orchestratorStates, ownMachine, seenTick],
   );
@@ -444,6 +462,7 @@ export function BottomBar({
       machineList={machineList}
       waiting={waiting}
       onFocusSeat={onFocusSeat}
+      onOpenInbox={onOpenInbox}
     />
   );
 }
