@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.203 (2026-12-14)
+
+- Running out of usage now really does move the card. Before, other machines report their usage every 10 to 30 minutes, so 0.18.202 treated their numbers as stale and never found headroom. Usage readings now count for up to 45 minutes (set `quotaHeadroomMaxAgeMs` to change it), and older readings only count when there's clear room left.
+- When there's no measured history for another provider, Trantor uses the model capability scores to judge whether it's good enough. For hard tasks without that evidence it doesn't switch providers.
+
 ## Trantor 2.1.95 (2026-12-14)
 
 - The jump palette (Cmd-J) puts a seat first when something of its is waiting on you in the Inbox, such as a question, and says why on the row ("question waiting 13h").
