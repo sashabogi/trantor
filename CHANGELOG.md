@@ -8,7 +8,12 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 - Full auto hands a session off when its context fills up even when that project's chat isn't open in the app, for example when you're looking at another project or the session was handed off from your phone. It still hands off only once per session, and only when an agent is live in the pane.
 
-## CLI 0.18.204 (2026-12-14)
+## CLI 0.18.205 (2026-12-14)
+
+- A `trantor canary` you run by hand now updates what `trantor doctor` shows. Before, a run by hand only printed its results, so a failure that had already recovered stayed red in doctor until the next daily run.
+
+0.18.204 was tagged but never published, so its changes ship here:
+
 
 - Trantor sees a Kimi login again after `kimi login`. Kimi 2.10 saves the login to a per-environment file, so doctor, `trantor provider status`, `trantor up kimi` and the usage numbers all said Kimi was signed out right after signing in.
 - `trantor machine list` fills in the versions for a machine that was added without them, such as a Linux server, and shows "herdr missing" instead of a blank line when a machine has no herdr.
