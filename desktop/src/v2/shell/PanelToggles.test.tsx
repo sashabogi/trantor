@@ -105,7 +105,7 @@ describe("the cluster", () => {
     expect(left().getAttribute("aria-pressed")).toBe("false");
     expect(left().title).toBe("Show source control ⌘B");
     expect(right().title).toBe("Show chat ⌥⌘B");
-    expect(bottom().title).toBe("Show the bottom panel ⌘J");
+    expect(bottom().title).toBe("Show the bottom panel ⌃`");
     await act(async () => { left().click(); });
     expect(left().getAttribute("aria-pressed")).toBe("true");
     expect(left().title).toBe("Hide source control ⌘B");
@@ -124,14 +124,14 @@ describe("the cluster", () => {
 });
 
 describe("the chords", () => {
-  it("⌘B, ⌥⌘B and ⌘J toggle the registered panels on the project screens", async () => {
+  it("⌘B, ⌥⌘B and ⌃` toggle the registered panels on the project screens", async () => {
     await mount(<Probe />, "workspace", "developer");
     await press({ key: "b", metaKey: true });
     expect(left().getAttribute("aria-pressed")).toBe("true");
     await press({ key: "b", metaKey: true, altKey: true });
     expect(right().getAttribute("aria-pressed")).toBe("true");
     expect(left().getAttribute("aria-pressed")).toBe("true");
-    await press({ key: "j", metaKey: true });
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(bottom().getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -141,13 +141,13 @@ describe("the chords", () => {
     expect(left().getAttribute("aria-pressed")).toBe("false");
     await press({ key: "b", metaKey: true, altKey: true });
     expect(right().getAttribute("aria-pressed")).toBe("false");
-    await press({ key: "j", metaKey: true });
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(bottom().getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("alt separates ⌥⌘B from ⌘B, and ⌘J is the bottom panel's alone", async () => {
+  it("alt separates ⌥⌘B from ⌘B, and ⌃` is the bottom panel's alone", async () => {
     await mount(<Probe />, "workspace", "developer");
-    await press({ key: "j", metaKey: true, altKey: true });
+    await press({ key: "`", code: "Backquote", ctrlKey: true, altKey: true });
     expect(bottom().getAttribute("aria-pressed")).toBe("false");
     expect(left().getAttribute("aria-pressed")).toBe("false");
     expect(right().getAttribute("aria-pressed")).toBe("false");

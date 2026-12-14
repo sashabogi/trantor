@@ -87,6 +87,8 @@ export type FleetAttentionInput = {
   cards?: readonly Card[];
   /** Local orchestrator pane states by project (`"working" | "blocked" | "idle" | "done"`). */
   orchestratorStates?: Readonly<Record<string, string>>;
+  /** Optional local orchestrator last-activity timestamps (epoch ms) by project. */
+  orchestratorLastSeen?: Readonly<Record<string, number>>;
   ownMachine?: string;
   /** Optional seen-at lookup per session id for clearing `"done"` once viewed. */
   seenAt?: (session: string) => number | null;
@@ -103,6 +105,10 @@ export type RankedSeat = {
   attention: Attention;
   online: boolean;
   isOrchestrator: boolean;
+  machine?: string;
+  status?: string;
+  card?: Card;
+  lastSeen?: number;
 };
 
 const SEEN_SEATS_KEY = "trantor.attention.seenSeats";
@@ -301,12 +307,13 @@ function matchesSeat(assignee: string | undefined, session: string, agent?: stri
 export function latestCardForSeat(
   cards: readonly Card[],
   session: string,
-  opts: { agent?: string; now?: number } = {},
+  opts: { agent?: string; project?: string; now?: number } = {},
 ): Card | undefined {
   const now = opts.now ?? Date.now();
   const candidates: Card[] = [];
   for (const c of cards) {
     if (!(c.status in CARD_PRIORITY)) continue;
+    if (opts.project && c.project && c.project !== opts.project) continue;
     if (!matchesSeat(c.assignee, session, opts.agent) && !matchesSeat(c.workedBy, session, opts.agent)) continue;
     const stamp = c.updated ?? c.ts ?? 0;
     if (c.status === "done" && stamp >= EPOCH_MS_FLOOR && now - stamp > DONE_CARD_WINDOW_MS) continue;
@@ -405,8 +412,9 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
     if (isOrch && project) orchProjects.add(project);
 
     const agent = isOrch ? undefined : session.split(":")[0];
-    const card = latestCardForSeat(cards, session, { agent, now });
+    const card = latestCardForSeat(cards, session, { agent, project, now });
     const orchStatus = isOrch && project ? orchStates[project] : undefined;
+    const orchTs = isOrch && project ? (input.orchestratorLastSeen?.[project] ?? 0) : 0;
     const effectiveStatus = orchStatus || peer?.status;
     const delivery = deliveryTs.get(session);
     const ts = Math.max(
@@ -416,6 +424,7 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
       delivery?.ts ?? 0,
       card?.updated ?? card?.ts ?? 0,
       peer?.lastSeen ?? 0,
+      orchTs,
     );
 
     const attention = attentionOf({
@@ -430,7 +439,7 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
       unseenOutput: delivery?.unseen ? true : undefined,
       seenAt: seenAt?.(session) ?? seenAt?.(seatKey) ?? null,
       ts,
-      lastSeen: peer?.lastSeen,
+      lastSeen: peer?.lastSeen ?? (orchTs > 0 ? orchTs : undefined),
       now,
     });
 
@@ -442,6 +451,10 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
       attention,
       online,
       isOrchestrator: isOrch,
+      machine: peer?.machine?.trim() || (isOrch ? input.ownMachine?.trim() || undefined : undefined),
+      status: effectiveStatus?.trim() || undefined,
+      card,
+      lastSeen: peer?.lastSeen ?? (orchTs > 0 ? orchTs : undefined),
     });
   };
 
@@ -451,7 +464,8 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
     const prev = latestPeers.get(peer.session);
     if (!prev || (peer.lastSeen ?? 0) >= (prev.lastSeen ?? 0)) latestPeers.set(peer.session, peer);
   }
-  for (const peer of latestPeers.values()) {
+  const orderedPeers = [...latestPeers.values()].sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0));
+  for (const peer of orderedPeers) {
     const project = projectOf(peer.session, peer.project);
     register(peer.session, project, peerOnline(peer, now), peer);
   }

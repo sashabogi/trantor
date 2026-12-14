@@ -12,6 +12,8 @@ export type Command = {
   unavailableReason?: string;
   /** The key is handled by its owner; the registry only lists it. */
   listOnly?: boolean;
+  /** Skip this shortcut when focus is inside a text input (except the jump palette's own field). */
+  ignoreInTextInputs?: boolean;
   run: () => void;
   /** Absent means always available. */
   when?: () => boolean;

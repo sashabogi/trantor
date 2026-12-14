@@ -8,7 +8,7 @@ import { togglePanel, usePanelSlots, type PanelSide } from "./panelSlots";
 type PanelMeta = { noun: string; key: string; gone: string };
 const PANELS = {
   left: { noun: "source control", key: "⌘B", gone: "No source control column on this screen" },
-  bottom: { noun: "the bottom panel", key: "⌘J", gone: "No bottom panel on this screen" },
+  bottom: { noun: "the bottom panel", key: "⌃`", gone: "No bottom panel on this screen" },
   right: { noun: "chat", key: "⌥⌘B", gone: "No chat column on this screen" },
 } satisfies Record<PanelSide, PanelMeta>;
 

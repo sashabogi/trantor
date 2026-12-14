@@ -24,7 +24,6 @@ export function BottomPanel({ project, terminal, agent, output, problems }: { pr
     { id: "output", label: "Output", body: output },
     { id: "problems", label: "Problems", body: problems },
   ] satisfies PanelTab[]).filter(tab => tab.body !== undefined && tab.body !== null);
-  // #14512: the shell's bottom toggle and ⌘J drive this panel through its slot.
   usePanelSlot("bottom", tabs.length ? { open: state.open, toggle: state.toggleOpen } : null);
   const [visited, setVisited] = useState<Set<BottomPanelTab>>(() => new Set());
   const selected = tabs.find(tab => tab.id === state.activeTab) ?? tabs[0];
@@ -46,6 +45,7 @@ export function BottomPanel({ project, terminal, agent, output, problems }: { pr
   useEffect(() => {
     if (!tabs.length) return;
     const key = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (!event.ctrlKey || event.altKey || event.metaKey || (event.code !== "Backquote" && event.key !== "`")) return;
       event.preventDefault();
       state.toggleOpen();

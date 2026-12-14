@@ -51,3 +51,61 @@ export function appChordFromTerminal(event: KeyboardEvent): boolean {
 export function isTerminalClear(event: KeyboardEvent): boolean {
   return event.type === "keydown" && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
 }
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
+]);
+
+function elementOf(target: EventTarget | null): HTMLElement | null {
+  if (target instanceof HTMLElement) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
+export function isTextInput(target: EventTarget | null): boolean {
+  const el = elementOf(target);
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const editableAncestor = el.closest("[contenteditable]");
+  if (editableAncestor) {
+    const val = editableAncestor.getAttribute("contenteditable")?.toLowerCase();
+    if (val === "" || val === "true" || val === "plaintext-only") return true;
+  }
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName === "INPUT") {
+    const type = (el.getAttribute("type") ?? "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return el.getAttribute("role") === "textbox";
+}
+
+export function isJumpPaletteInput(target: EventTarget | null): boolean {
+  const el = elementOf(target);
+  return Boolean(el?.closest("[data-jump-palette-input]"));
+}
+
+export function isBlockedByTextInput(event: KeyboardEvent): boolean {
+  const target = event.target;
+  if (isJumpPaletteInput(target)) return false;
+  if (isTextInput(target)) {
+    if (inTerminal(event) && appChordFromTerminal(event)) return false;
+    return true;
+  }
+  const el = elementOf(target);
+  if (!el || el === document.body || el === document.documentElement) {
+    const active = document.activeElement;
+    if (isJumpPaletteInput(active)) return false;
+    if (isTextInput(active)) {
+      if (active instanceof Element && active.closest(".xterm") !== null && appChordFromTerminal(event)) return false;
+      return true;
+    }
+  }
+  return false;
+}
+
+export function jumpDigitOf(event: KeyboardEvent): number | null {
+  if (event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return null;
+  if (/^[1-6]$/.test(event.key)) return Number(event.key);
+  const match = /^Digit([1-6])$/.exec(event.code);
+  return match ? Number(match[1]) : null;
+}

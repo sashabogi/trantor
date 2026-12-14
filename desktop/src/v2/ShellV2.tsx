@@ -31,6 +31,7 @@ import { Rail } from "./shell/Rail";
 import { useDecisionsFor } from "./shell/decisionsAdapter";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
+import { JumpPalette } from "./shell/JumpPalette";
 import { ProjectFrame, shellProjectStyle } from "./shell/ProjectFrame";
 import { AllProjects, ClassicLens, MessagesLens } from "./shell/ClassicLenses";
 import { DashboardScreen } from "./screens/Dashboard";
@@ -155,6 +156,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   }, [data.active, gitPolicy]);
   const landing = MODE_CONFIG[mode].landing;
   const [palette, setPalette] = useState<PaletteScope | null>(null);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const onNavigate: Navigate = useCallback((next, project) => {
     if (project) setActive(project);
     // #14513: every navigation is where a relaunch must land.
@@ -185,7 +187,14 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     openSettingsAt(section);
     onNavigate("settings");
   }, [closeOnboardingGate, onNavigate]);
-  const togglePalette = useCallback(() => setPalette(cur => (cur ? null : data.active ? { kind: "project", project: data.active } : { kind: "global" })), [data.active]);
+  const togglePalette = useCallback(() => {
+    setJumpOpen(false);
+    setPalette(cur => (cur ? null : data.active ? { kind: "project", project: data.active } : { kind: "global" }));
+  }, [data.active]);
+  const toggleJump = useCallback(() => {
+    setPalette(null);
+    setJumpOpen(cur => !cur);
+  }, []);
   useEffect(() => mountAppearance(), []);
   useAppNavigate(onNavigate);
   const start = useStartProject({ addProject: data.addProject, onNavigate, deps: startDeps });
@@ -203,7 +212,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     <div className="v2-root v2-shell flex flex-col" style={shellProjectStyle(data.active)} {...start.rootProps}>
       <TopBar projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
         mode={mode} policy={gitPolicy} onMode={onMode}
-        onSearch={() => setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" })}
+        onSearch={() => { setJumpOpen(false); setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" }); }}
         needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
         updateVersion={updatePending(data.update) ? data.update.latest : null} />
@@ -235,6 +244,14 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
           onJumpSeat={(p, seat) => { setPalette(null); focusWorkspaceSeat(p, seat); }}
           onOpenCard={(p, id) => { setPalette(null); openBoardCard(p, id); onNavigate("board", p); }} />
       )}
+      {jumpOpen && (
+        <JumpPalette
+          client={data.client}
+          orchestratorStates={data.states}
+          onJump={row => { if (row.project) onNavigate("workspace", row.project); }}
+          onClose={() => setJumpOpen(false)}
+        />
+      )}
       {onboarding.show && (
         <OnboardingFlow
           me={data.me}
@@ -248,7 +265,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         />
       )}
       <CardSheet client={data.client} />
-      <ShortcutLayer project={data.active} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={togglePalette} />
+      <ShortcutLayer project={data.active} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={togglePalette} onJump={toggleJump} />
     </div>
   );
 }

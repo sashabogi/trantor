@@ -17,10 +17,11 @@ let root: Root;
 const onNavigate = vi.fn();
 const onMode = vi.fn();
 const onSearch = vi.fn();
+const onJump = vi.fn();
 
 type Setup = { project?: string; screen?: Screen; mode?: Mode };
 function mount({ project = "demo", screen = "dashboard", mode = "orchestrator" }: Setup = {}) {
-  act(() => root.render(<ShortcutLayer project={project} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={onSearch} />));
+  act(() => root.render(<ShortcutLayer project={project} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={onSearch} onJump={onJump} />));
 }
 const press = (init: KeyboardEventInit, target: Element | Window = window) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -36,7 +37,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   mockIPC(command => (command === "search_files" ? JSON.stringify(["src/app/main.ts", "src/lib/util.ts"]) : null));
-  onNavigate.mockClear(); onMode.mockClear(); onSearch.mockClear();
+  onNavigate.mockClear(); onMode.mockClear(); onSearch.mockClear(); onJump.mockClear();
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); });
 
@@ -140,7 +141,48 @@ it("restores each hidden Workspace pane by its registered keyboard chord", () =>
   const clean = [setPanelSlot("left", { open: false, toggle: left }), setPanelSlot("right", { open: false, toggle: right }), setPanelSlot("bottom", { open: false, toggle: bottom })];
   try {
     mount({ screen: "workspace", mode: "developer" });
-    press({ key: "b", metaKey: true }); press({ key: "b", metaKey: true, altKey: true }); press({ key: "j", metaKey: true });
+    press({ key: "b", metaKey: true }); press({ key: "b", metaKey: true, altKey: true }); press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(left).toHaveBeenCalledOnce(); expect(right).toHaveBeenCalledOnce(); expect(bottom).toHaveBeenCalledOnce();
   } finally { clean.forEach(stop => stop()); }
+});
+
+describe("jump palette shortcut (Cmd-J / Ctrl-J)", () => {
+  it("fires on Cmd-J and Ctrl-J outside text inputs, and inside the jump palette's own field", () => {
+    mount();
+    press({ key: "j", metaKey: true });
+    press({ key: "j", ctrlKey: true });
+    expect(onJump).toHaveBeenCalledTimes(2);
+
+    const own = document.createElement("input");
+    own.setAttribute("data-jump-palette-input", "");
+    host.append(own);
+    own.focus();
+    press({ key: "j", metaKey: true }, own);
+    press({ key: "j", ctrlKey: true }, window);
+    expect(onJump).toHaveBeenCalledTimes(4);
+    own.remove();
+  });
+
+  it("does not fire inside text inputs, textareas, or contenteditable regions", () => {
+    mount();
+    const input = document.createElement("input");
+    const area = document.createElement("textarea");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    host.append(input, area, editable);
+
+    press({ key: "j", metaKey: true }, input);
+    press({ key: "j", ctrlKey: true }, input);
+    input.focus();
+    press({ key: "j", metaKey: true }, window);
+
+    press({ key: "j", metaKey: true }, area);
+    area.focus();
+    press({ key: "j", ctrlKey: true }, window);
+
+    press({ key: "j", metaKey: true }, editable);
+    expect(onJump).not.toHaveBeenCalled();
+
+    input.remove(); area.remove(); editable.remove();
+  });
 });

@@ -174,6 +174,29 @@ describe("rankFleetSeats and waitingSeats", () => {
     markSeen(9100);
     expect(rankFleetSeats({ peers, messages: [msg], now: NOW })[0]?.attention.rank).toBe("idle");
   });
+
+  it("keeps bare-agent cards scoped to their project and uses orchestratorLastSeen timestamps", () => {
+    const peers: Peer[] = [
+      { session: "codex-8:proj-a", project: "proj-a", online: true, lastSeen: NOW - 5_000, status: "working", machine: "host-a", kind: "agent" },
+    ];
+    const cards: Card[] = [
+      { id: 101, project: "proj-b", title: "Other project card", status: "blocked", assignee: "codex-8", updated: NOW - 1_000 },
+      { id: 102, project: "proj-a", title: "Matching project card", status: "doing", assignee: "codex-8", updated: NOW - 2_000 },
+    ];
+    const ranked = rankFleetSeats({
+      peers,
+      cards,
+      orchestratorStates: { "proj-c": "idle" },
+      orchestratorLastSeen: { "proj-c": NOW - 3_000 },
+      ownMachine: "host-a",
+      now: NOW,
+    });
+    expect(ranked[0]).toMatchObject({ session: "codex-8:proj-a", machine: "host-a" });
+    expect(ranked[0]?.card?.id).toBe(102);
+    expect(ranked[0]?.attention.rank).toBe("working");
+    expect(ranked[1]).toMatchObject({ project: "proj-c", isOrchestrator: true, machine: "host-a" });
+    expect(ranked[1]?.attention.ts).toBe(NOW - 3_000);
+  });
 });
 
 describe("seat seen tracking", () => {

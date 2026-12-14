@@ -520,4 +520,100 @@ describe("ShellV2 reopen state", () => {
     expect(seatTabs.map(t => (t.getAttribute("aria-label") ?? "").split(",")[0])).toEqual(["codex-8", "glm-5", "kimi-9"]);
     expect(seatTabs[0]?.getAttribute("aria-selected")).toBe("true");
   });
+
+  it("Cmd-J opens the jump palette across projects, filters, jumps via Cmd-2, ignores text inputs, and closes on Escape (#16259)", async () => {
+    const now = Date.now();
+    const peers = [
+      { session: "kimi-9:trantor", project: "trantor", online: true, lastSeen: now - 1_000, status: "idle", machine: "host-a", kind: "agent", llm: "kimi" },
+      { session: "glm-7:trantor", project: "trantor", online: true, lastSeen: now - 2_000, status: "done", machine: "host-b", kind: "agent", llm: "glm" },
+      { session: "codex-9:example-project-c", project: "example-project-c", online: true, lastSeen: now - 3_000, status: "blocked: needs approval", machine: "host-b", kind: "agent", llm: "codex" },
+    ];
+    const tasks = [
+      { id: 16259, project: "trantor", title: "Jump palette (Cmd-J)", status: "testing", assignee: "glm-7:trantor", updated: now - 2_000 },
+    ];
+    mockIPC((command, args) => {
+      if (command === "orchestrator_states") return {};
+      if (command === "known_projects") return ["example-project-c", "trantor"];
+      if (command === "hub_for_project") return "http://127.0.0.1:4477";
+      if (command === "identity_name") return "operator";
+      if (command === "machine_id") return "host-a";
+      if (command === "machine_list") return JSON.stringify({ machines: [] });
+      if (command === "handoff_states") return [];
+      if (command === "herdr_seats") return "[]";
+      if (command === "subagents_list") return "[]";
+      if (command === "local_sessions") return [];
+      if (command === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", push: false, commit: true } });
+      if (command === "workspace_cli") return JSON.stringify({ agents: [], balances: [] });
+      if (command === "plugin:event|listen") return 1;
+      if (command === "hub_request") {
+        const path = String((args as { path?: string })?.path ?? "");
+        if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
+        if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks }) };
+        return { status: 200, body: EMPTY };
+      }
+      return null;
+    }, { shouldMockEvents: true });
+
+    await mount();
+
+    // Must not fire inside an ordinary text input.
+    const ordinary = document.createElement("input");
+    host.append(ordinary);
+    ordinary.focus();
+    await act(async () => {
+      ordinary.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector("[data-jump-palette]")).toBeNull();
+    ordinary.remove();
+
+    // Cmd-J opens the palette ordered needs-you > done > idle across projects.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(document.querySelector("[data-jump-palette]")).not.toBeNull();
+    const rows = () => [...document.querySelectorAll<HTMLElement>("[data-jump-row]")];
+    expect(rows().map(r => r.getAttribute("data-jump-row"))).toEqual([
+      "codex-9:example-project-c",
+      "glm-7:trantor",
+      "kimi-9:trantor",
+    ]);
+
+    // Typing #16259 filters to glm-7; clearing restores full list.
+    const input = document.querySelector<HTMLInputElement>("input[data-jump-palette-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "#16259");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(rows().map(r => r.getAttribute("data-jump-row"))).toEqual(["glm-7:trantor"]);
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(rows()).toHaveLength(3);
+
+    // Cmd-2 jumps to the second seat (glm-7 in trantor) and focuses its tab in Workspace.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "2", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+    expect(document.querySelector("[data-jump-palette]")).toBeNull();
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("workspace");
+    const selectedTab = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Seats"] [role="tab"][aria-selected="true"]');
+    expect(selectedTab?.getAttribute("aria-label")).toContain("glm-7");
+
+    // Ctrl-J also opens the palette and Escape closes it.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    expect(document.querySelector("[data-jump-palette]")).not.toBeNull();
+    await act(async () => {
+      document.querySelector<HTMLInputElement>("input[data-jump-palette-input]")?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.querySelector("[data-jump-palette]")).toBeNull();
+  });
 });

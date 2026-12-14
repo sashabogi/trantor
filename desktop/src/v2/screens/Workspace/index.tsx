@@ -219,6 +219,24 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const openConflict = (path: string) => { setOpenedPath(path); bench.openConflict(path, leftScope); };
   const openCommit = (sha: string, file?: string) => { bench.openHistory(leftScope, sha, file); };
 
+  const [chatFocusTick, setChatFocusTick] = useState(0);
+  useEffect(() => {
+    if (!chatFocusTick || !s.chatCol.shown) return;
+    const focusBox = () => {
+      const box = s.workspaceRef.current?.querySelector<HTMLTextAreaElement>("[data-v2-chat] textarea");
+      if (!box) return false;
+      box.focus();
+      return true;
+    };
+    focusBox();
+    const raf = requestAnimationFrame(() => { focusBox(); });
+    return () => cancelAnimationFrame(raf);
+  }, [chatFocusTick, s.chatCol.shown, s.workspaceRef]);
+  const focusOrchestratorChat = useLatest(() => {
+    s.setBrowserMax(false);
+    s.showChat(true);
+    setChatFocusTick(n => n + 1);
+  });
   const focusSeat = (key: string) => {
     setSelKey(key);
     const target = seats.find(seat => seat.key === key);
@@ -233,10 +251,21 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     if (!s.data.seats) return;
     const pending = peekWorkspaceSeat(project);
     if (!pending) return;
+    const isOrchTarget = pending === "__orchestrator__" || pending === "orchestrator";
     const matched = matchSeatKey(seats, pending);
-    if (!matched) return;
-    takeWorkspaceSeat(project);
-    focusSeat(matched);
+    if (matched) {
+      takeWorkspaceSeat(project);
+      focusSeat(matched);
+      if (isOrchTarget || seats.find(seat => seat.key === matched)?.isOrchestrator) {
+        focusOrchestratorChat();
+      }
+      return;
+    }
+    if (isOrchTarget) {
+      takeWorkspaceSeat(project);
+      markSeatSeen("__orchestrator__");
+      focusOrchestratorChat();
+    }
   });
   useEffect(() => {
     applySeatIntent();
