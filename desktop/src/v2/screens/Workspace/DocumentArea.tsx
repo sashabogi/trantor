@@ -17,6 +17,7 @@ import type { SeatInfo } from "../Code/model";
 import { NotWiredBlock } from "../Code/parts";
 import { RemoteSeatCode } from "../Code/RemoteSeatCode";
 import { branchMutationRefusal } from "../Code/scopeGitApi";
+import { DiffReview } from "../Code/DiffReview";
 import { DiffDocument, HistoryDocument, type ChatActs } from "../Code/SourceDocuments";
 import type { CodeTab } from "../Code/TabBar";
 import { useScopeGit, type ScopeGit, type ScopeSnapshot } from "../Code/useScopeGit";
@@ -161,13 +162,15 @@ export function DocumentArea(p: DocumentAreaProps) {
         </div>
       )}
       {notice && <button type="button" role="alert" onClick={() => setNotice(null)} title="Dismiss" className="border-0 border-b border-[var(--v2-edge)] bg-[var(--v2-bad-soft)] px-4 py-1.5 text-left text-v2-body text-[var(--v2-bad)]">{notice}</button>}
-      <div data-testid="document-body" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-        {active
-          ? <Body key={active.id} tab={active} p={p} acts={acts} picker={picker} onError={setNotice} />
-          : <div className="m-5 rounded-xl border border-dashed border-[var(--v2-edge-2)] p-6 text-center text-v2-base leading-relaxed text-[var(--v2-muted)]">
-            Open a file from Files, a change from Changes or a match from Search. It opens here as a tab.
-          </div>}
-      </div>
+      <DiffReview project={p.project} client={p.client} scope={scope} visible={!!active && ["diff", "history"].includes(active.kind)}>
+        <div data-testid="document-body" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+          {active
+            ? <Body key={active.id} tab={active} p={p} acts={acts} picker={picker} onError={setNotice} />
+            : <div className="m-5 rounded-xl border border-dashed border-[var(--v2-edge-2)] p-6 text-center text-v2-base leading-relaxed text-[var(--v2-muted)]">
+              Open a file from Files, a change from Changes or a match from Search. It opens here as a tab.
+            </div>}
+        </div>
+      </DiffReview>
     </section>
   );
 }
