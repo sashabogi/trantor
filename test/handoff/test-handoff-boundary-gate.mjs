@@ -1,25 +1,6 @@
 #!/usr/bin/env node
-// trantor — the #6528 boundary gate: a handoff request during an IN-FLIGHT turn arms the baton
-// and writes nothing; only the session's Stop (with no sub-agent still running) fires it.
-//
-// Witnessed 2026-09-05: handoff trantor-1788661956 (trigger manual-cli) was written at 22:32:36
-// while the orchestrator was mid-turn with subagent orca-onboarding-map in flight. bin/baton.mjs
-// consulted nothing — the banner's fire went straight to writeHandoff+spawn. The successor took
-// over a half-described session, its STATE section elided to "[…]".
-//
-// This suite drills the REAL CLI path (bin/baton.mjs, the one every banner fire rides) and the
-// REAL Stop hook (stop-inbox.mjs, the one fire point a boundary gives us), on a synthetic world:
-//   1. a fire during a synthetic in-flight turn ARMS, writes no record;
-//   2. re-firing does not slide the arm's timestamp (the hard cap must stay honest);
-//   3. a Stop with a sub-agent still active keeps the arm (and says so);
-//   4. the next Stop — turn complete, sub-agents quiet — writes the record and clears the arm;
-//   5. --force (the hard-cap leg) writes immediately even mid-turn;
-//   6. an idle session still fires immediately (no regression for the operator's typed baton);
-//   7. lastRowMidTurn reads the transcript tail the way the gate consumes it;
-//   8. a trailing plain user prompt is mid-turn;
-//   9. (#6668) a lone relay_wait tail is a boundary — the CLI writes, never arms;
-//  10. (#6668) a transcript whose session has no live process (~/.claude/sessions) writes at once;
-//  11. (#6668) a live session mid-turn still arms, and a registry that says nothing changes nothing.
+// #6528 boundary gate: a handoff asked for mid-turn arms the baton and writes nothing; only the
+// session's Stop with no sub-agent running fires it. Drills the real bin/baton.mjs and Stop hook.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync, readdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,6 +12,9 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// The Stop hook fires the baton in the background; under a loaded runner a fixed sleep raced it
+// (#16300). Wait for the outcome.
+async function waitFor(cond, ms = 20000) { const end = Date.now() + ms; while (!cond() && Date.now() < end) await sleep(200); return cond(); }
 
 console.log("# trantor handoff boundary-gate drill (#6528)");
 
@@ -137,7 +121,7 @@ console.log("\n4. The next Stop — turn complete, sub-agents quiet — fires th
   utimesSync(join(W1.transcript, "..", "t", "subagents", "agent-orca.jsonl"), new Date(Date.now() - 10 * 60000), new Date(Date.now() - 10 * 60000));
   appendFileSync(W1.transcript, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "turn complete — handing off" }] } }) + "\n");
   await runScript("hooks/stop-inbox.mjs", W1, [], JSON.stringify({ session_id: SID, cwd: W1.proj, stop_hook_active: false }));
-  await sleep(3000);
+  await waitFor(() => handoffs(W1).length >= 1 && !readArm(W1));
   ok("the record exists at the boundary", handoffs(W1).length === 1, handoffs(W1).join(", "));
   ok("…carrying the armed trigger", (() => { try { return JSON.parse(readFileSync(join(W1.BUS, "handoffs", handoffs(W1)[0]), "utf8")).trigger === "unattended"; } catch { return false; } })());
   ok("…and the arming is cleared", !readArm(W1), armFile(W1));
