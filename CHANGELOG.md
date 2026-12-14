@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.93 (2026-12-13)
+
+- Review a seat's changes right in the diff. Hover a line and choose +, or press c, to leave a comment; shift-click or drag to comment on a range. Comments stay on the same code after the agent revises it, and a comment whose code is gone is kept as outdated instead of disappearing.
+- Send to agent puts every open comment, with its file, lines and code, into one message to the orchestrator or a seat. Resolve a comment once it's handled.
+
 ## Trantor 2.1.92 (2026-12-13)
 
 - The bottom bar is one short line again, in the style of the first version. Each provider shows its mark, a thin usage bar and its numbers. All your machines are a single "hosts" item, so adding a machine no longer crowds the bar, and a warning appears only when a machine is busy or offline.
