@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## CLI 0.18.201 (2026-12-13)
+
+- Adding a machine uses your SSH config. When the Tailscale device you pick matches a `Host` in `~/.ssh/config` (same IP or DNS name), Trantor suggests that host, with its user and key, instead of the bare IP. If SSH sign-in fails, the error names the user and keys that were tried and the matching config host. The tool check reports every missing tool (Node, Trantor, herdr) at once.
+- Background worktree scans no longer lock git's index while a seat stages or commits, which could make a seat's commit fail at random.
+
 ## CLI 0.18.200 (2026-12-13)
 
 - `trantor down` no longer deletes a stopped seat's worktree. Before, a clean worktree was removed along with untracked and ignored files inside it, such as research outputs a seat had written. Now every worktree and its files stay on disk, and down prints where each one was kept.
