@@ -41,7 +41,7 @@ export function clearPrCache(): void {
 
 export async function prStatus(project: string, agent: GitScopeArg): Promise<PrStatus> {
   const parsed: PrStatus = JSON.parse(await invoke<string>("gh_pr_status", { project, ...scopeArgs(agent) }));
-  prCache.set(cacheKey(project, agent), parsed.pr ?? null);
+  prCache.set(cacheKey(project, agent), parsed?.pr ?? null);
   return parsed;
 }
 
