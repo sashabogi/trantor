@@ -215,4 +215,33 @@ describe("AgentsScreen", () => {
     await act(async () => { tabs()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
     expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
   });
+
+  it("renders roster cards in shared attention order: needs-you, done, working, idle (#16258)", async () => {
+    const customPeers = { peers: [
+      { session: "kimi-9:trantor", project: "trantor", lastSeen: now - 1_000, status: "idle" },
+      { session: "deepseek-2:trantor", project: "trantor", lastSeen: now - 2_000, status: "working · card 2" },
+      { session: "glm-5:trantor", project: "trantor", lastSeen: now - 3_000, status: "done" },
+      { session: "codex-8:trantor", project: "trantor", lastSeen: now - 4_000, status: "blocked: needs approval" },
+    ] };
+    mockIPC((command, args) => {
+      if (command === "hub_request") {
+        const path = String((args as { path: string }).path).split("?")[0];
+        if (path === "/peers") return { status: 200, body: JSON.stringify(customPeers) };
+        if (path === "/overseer/status") return { status: 200, body: JSON.stringify(OVERSEER) };
+        return { status: 200, body: JSON.stringify(EMPTY) };
+      }
+      if (command === "workspace_cli") {
+        const argv = (args as { args: string[] }).args;
+        if (argv[0] === "agent-settings") return SETTINGS;
+        if (argv[0] === "balances") return BALANCES;
+        return JSON.stringify({ ok: true });
+      }
+      if (command === "plugin:event|listen") return 1;
+      return null;
+    });
+    await mount();
+    expect([...host.querySelectorAll("article")].map(a => a.getAttribute("aria-label"))).toEqual([
+      "codex-8", "glm-5", "deepseek-2", "kimi-9",
+    ]);
+  });
 });

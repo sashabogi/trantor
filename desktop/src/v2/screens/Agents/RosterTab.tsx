@@ -31,7 +31,7 @@ export function RosterTab({ client, project, data, ov, crew, onNavigate }: Roste
         <InteractiveChip selected={state === "needs-you"} onClick={() => toggle("needs-you")}>Needs you</InteractiveChip>
         <InteractiveChip selected={state === "idle"} onClick={() => toggle("idle")}>Idle</InteractiveChip>
         <span className="flex-1" />
-        <span className="text-v2-small text-[var(--v2-muted)]">sorted: needs you, working, ready</span>
+        <span className="text-v2-small text-[var(--v2-muted)]">sorted: needs you, done, working, idle</span>
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-2.5">
         {shown.map(v => (

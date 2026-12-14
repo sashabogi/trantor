@@ -1,10 +1,12 @@
 // Pure roster logic for the Agents screen: presence, vendor, sort, filters, current card (#13992).
 import type { BalanceEntry, BalancesReport, Card, Peer } from "../../../shared/api/client";
+import { attentionOf, compareAttention, latestCardForSeat, type Attention } from "../../../shared/attention";
 import { chipFrom, type BalanceChip } from "../../../features/fleet/balanceChips";
+import { hubActivity } from "../../../features/workspace/seatActivity";
 import { BUSY_MS, ONLINE_MS } from "../../../shared/presence";
 import { seatLabel, type Presence } from "../../ui/identity";
 
-export type SeatView = { peer: Peer; presence: Presence; vendor: string; project: string };
+export type SeatView = { peer: Peer; presence: Presence; vendor: string; project: string; attention?: Attention };
 export type StateFilter = "all" | "working" | "needs-you" | "idle";
 export type Scope = "project" | "all";
 
@@ -12,7 +14,8 @@ export type Scope = "project" | "all";
 export function presenceOf(p: Peer, needsYou: ReadonlySet<string>, now = Date.now()): Presence {
   const age = now - (p.lastSeen ?? 0);
   if (age > ONLINE_MS) return "offline";
-  if (needsYou.has(p.session)) return "needs-you";
+  if (needsYou.has(p.session) || hubActivity(p.status) === "blocked") return "needs-you";
+  if ((p.status ?? "").trim().toLowerCase() === "idle") return "ready";
   return age < BUSY_MS ? "working" : "ready";
 }
 
@@ -32,18 +35,56 @@ export function vendorOf(p: Peer): string {
   return p.llm || "agent";
 }
 
-export function toSeatViews(peers: Peer[], needsYou: ReadonlySet<string>, now = Date.now()): SeatView[] {
-  return peers.filter(p => p.kind !== "tool").map(peer => ({
-    peer, presence: presenceOf(peer, needsYou, now), vendor: vendorOf(peer),
-    project: peer.project || (peer.session.includes(":") ? peer.session.split(":").slice(1).join(":") : ""),
-  }));
+export function toSeatViews(
+  peers: Peer[],
+  needsYou: ReadonlySet<string>,
+  now = Date.now(),
+  cards: readonly Card[] = [],
+  seenAt?: (session: string) => number | null,
+): SeatView[] {
+  return peers.filter(p => p.kind !== "tool").map(peer => {
+    const presence = presenceOf(peer, needsYou, now);
+    const card = latestCardForSeat(cards, peer.session, { agent: peer.session.split(":")[0], now });
+    const ts = Math.max(card?.updated ?? card?.ts ?? 0, peer.lastSeen ?? 0);
+    const attention = attentionOf({
+      status: peer.status,
+      presence,
+      online: presence !== "offline",
+      pendingApproval: needsYou.has(peer.session) && presence !== "offline" ? true : undefined,
+      cardStatus: card?.status,
+      seenAt: seenAt?.(peer.session) ?? null,
+      ts,
+      lastSeen: peer.lastSeen,
+      now,
+    });
+    return {
+      peer, presence, vendor: vendorOf(peer),
+      project: peer.project || (peer.session.includes(":") ? peer.session.split(":").slice(1).join(":") : ""),
+      attention,
+    };
+  });
 }
 
-const ORDER = { "needs-you": 0, working: 1, ready: 2, offline: 3 } as const satisfies Record<Presence, number>;
+function fallbackAttention(v: SeatView): Attention {
+  return attentionOf({
+    status: v.peer.status,
+    presence: v.presence,
+    online: v.presence !== "offline",
+    ts: v.peer.lastSeen ?? 0,
+    lastSeen: v.peer.lastSeen,
+  });
+}
 
-/** Needs you first, then working, then ready; most recently seen first inside a state. */
+/** Shared attention order: needs you, then done, then working, then idle (offline last); most recent first inside a rank. */
 export function rosterSort(views: SeatView[]): SeatView[] {
-  return [...views].sort((a, b) => ORDER[a.presence] - ORDER[b.presence] || (b.peer.lastSeen ?? 0) - (a.peer.lastSeen ?? 0));
+  return views
+    .map((view, index) => ({ view, index, att: view.attention ?? fallbackAttention(view) }))
+    .sort((a, b) => {
+      const aOff = a.view.presence === "offline" && a.att.rank !== "needs-you" ? 1 : 0;
+      const bOff = b.view.presence === "offline" && b.att.rank !== "needs-you" ? 1 : 0;
+      return aOff - bOff || compareAttention(a.att, b.att) || a.index - b.index;
+    })
+    .map(entry => entry.view);
 }
 
 export function applyFilters(views: SeatView[], scope: Scope, project: string, state: StateFilter): SeatView[] {
@@ -82,10 +123,15 @@ export function currentCard(session: string, cards: Card[]): Card | null {
   return mine[0] ?? null;
 }
 
-export function sessionsNeedingYou(proposals: { session: string }[], holds: { session: string; other: string }[]): Set<string> {
+export function sessionsNeedingYou(
+  proposals: { session: string }[],
+  holds: { session: string; other: string }[],
+  asks: { from: string }[] = [],
+): Set<string> {
   const s = new Set<string>();
   for (const p of proposals) s.add(p.session);
   for (const h of holds) { s.add(h.session); s.add(h.other); }
+  for (const a of asks) s.add(a.from);
   return s;
 }
 

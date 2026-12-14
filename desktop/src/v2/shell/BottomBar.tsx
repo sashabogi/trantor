@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw, Server } from "lucide-react";
-import type { HubClient, MachinesHealthReport, Peer } from "../../shared/api/client";
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
+import type { Card, FileHold, HubClient, MachinesHealthReport, Message, Peer, Proposal } from "../../shared/api/client";
+import { waitingSeats, type RankedSeat } from "../../shared/attention";
+import { onSeenChange } from "../../shared/seen";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
 import { machineApi, type Machine } from "../../features/machines/api";
 import { Button } from "../ui/Button";
+import { useOwnMachineId } from "../ui/useMachineId";
 import { useBalances, visibleBalanceRows, type PlansReport } from "./useBalances";
 import type { LocalHub } from "./useLocalHub";
+import type { OrchestratorState } from "./useShellData";
 import { UsagePopover } from "./UsagePopover";
 import { MachinesPopover, type LoadSample } from "./MachinesPopover";
 
@@ -87,6 +92,15 @@ function barFillColor(tone: BalanceChip["tone"]): string {
   return "var(--v2-text-2)";
 }
 
+function waitingTitle(waiting: readonly RankedSeat[]): string {
+  const top = waiting[0];
+  if (!top) return "";
+  const where = top.project ? `${top.label} in ${top.project}` : top.label;
+  return waiting.length === 1
+    ? `${where} waiting on you — click to focus`
+    : `${where} (+${waiting.length - 1} more) waiting on you — click to focus`;
+}
+
 export type PlansBarProps = {
   report: PlansReport | null;
   failure: string | null;
@@ -99,6 +113,8 @@ export type PlansBarProps = {
   onSetup?: () => void;
   peers?: Peer[];
   machineList?: Machine[];
+  waiting?: RankedSeat[];
+  onFocusSeat?: (project: string, seat: string) => void;
 };
 
 export function PlansBar({
@@ -113,6 +129,8 @@ export function PlansBar({
   onSetup,
   peers = [],
   machineList = [],
+  waiting = [],
+  onFocusSeat,
 }: PlansBarProps) {
   const [open, setOpen] = useState<"" | "usage" | "machines">("");
   const [history, setHistory] = useState<Record<string, LoadSample[]>>({});
@@ -276,6 +294,23 @@ export function PlansBar({
         <span className="flex-1" />
 
         <span data-bar-machines className="flex shrink-0 flex-nowrap items-center gap-[18px] whitespace-nowrap">
+          {waiting.length > 0 && (
+            <button
+              type="button"
+              data-bar-waiting
+              title={waitingTitle(waiting)}
+              onClick={() => {
+                const top = waiting[0];
+                if (top) onFocusSeat?.(top.project, top.seatKey);
+              }}
+              className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit hover:bg-[var(--v2-row-hover)]"
+              style={{ color: "var(--v2-warn)" }}
+            >
+              <Bell size={11} aria-hidden />
+              {waiting.length} waiting
+            </button>
+          )}
+
           {warning != null && (
             <button
               type="button"
@@ -339,27 +374,60 @@ export function BottomBar({
   onOpenUsage,
   localHub,
   onSetup,
+  orchestratorStates,
+  onFocusSeat,
 }: {
   client: HubClient;
   onOpenUsage: () => void;
   localHub?: LocalHub;
   onSetup?: () => void;
+  orchestratorStates?: Readonly<Record<string, OrchestratorState>>;
+  onFocusSeat?: (project: string, seat: string) => void;
 }) {
   const { report, failure, refreshError, spinning, refetch } = useBalances(client);
   const machines = useMachinesHealth(client);
+  const ownMachine = useOwnMachineId();
   const [peers, setPeers] = useState<Peer[]>([]);
+  const [holds, setHolds] = useState<FileHold[]>([]);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [cards, setCards] = useState<Card[]>([]);
   const [machineList, setMachineList] = useState<Machine[]>([]);
+  const [seenTick, setSeenTick] = useState(0);
+
+  useEffect(() => onSeenChange(() => setSeenTick(n => n + 1)), []);
 
   useEffect(() => {
     let alive = true;
-    const pullPeers = () => {
+    let me = "";
+    const pullAttention = () => {
       client.peers().then(p => { if (alive) setPeers(p); }).catch(() => {});
+      client.holds().then(r => { if (alive) setHolds(r.holds ?? []); }).catch(() => {});
+      client.proposals({ status: "pending" }).then(r => { if (alive) setProposals(r.proposals ?? []); }).catch(() => {});
+      client.tasks().then(t => { if (alive) setCards(t); }).catch(() => {});
+      void (async () => {
+        try {
+          const identity = me || await invoke<string>("identity_name", { base: client.baseUrl });
+          if (!alive || !identity?.trim()) return;
+          me = identity;
+          const mail = await client.inbox(me);
+          if (alive) setMessages((mail.messages ?? []).filter(m => m.to === me));
+        } catch {
+          // Keep existing messages if identity or inbox is unavailable.
+        }
+      })();
     };
-    pullPeers();
+    pullAttention();
     machineApi.list().then(r => { if (alive && r?.machines) setMachineList(r.machines); }).catch(() => {});
-    const t = setInterval(pullPeers, 30_000);
+    const t = setInterval(pullAttention, 15_000);
     return () => { alive = false; clearInterval(t); };
   }, [client]);
+
+  const waiting = useMemo(
+    () => waitingSeats({ peers, holds, proposals, messages, cards, orchestratorStates, ownMachine }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seenTick re-evaluates answered questions
+    [peers, holds, proposals, messages, cards, orchestratorStates, ownMachine, seenTick],
+  );
 
   return (
     <PlansBar
@@ -374,6 +442,8 @@ export function BottomBar({
       onSetup={onSetup}
       peers={peers}
       machineList={machineList}
+      waiting={waiting}
+      onFocusSeat={onFocusSeat}
     />
   );
 }

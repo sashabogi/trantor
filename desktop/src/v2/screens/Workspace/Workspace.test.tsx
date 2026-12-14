@@ -11,6 +11,7 @@ import { surfaceFor, type HerdrSeat } from "../../../features/workspace/herdr";
 import type { PaneTarget } from "../../../features/workspace/paneTargets";
 import { closeCardSheet, currentCardSheet } from "../../shell/cardIntent";
 import { takeOpenIntent } from "../../shell/openIntent";
+import { openWorkspaceSeat, takeWorkspaceSeat } from "../../shell/seatIntent";
 import { getCommands } from "../../shell/commands";
 import { ShortcutLayer } from "../../shell/ShortcutLayer";
 import { WorkspaceScreen } from "./index";
@@ -171,6 +172,32 @@ describe("seat strip", () => {
     expect(host.textContent).toContain("+1 offline");
     expect(host.querySelector('button[aria-label="Add a seat"]')).not.toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Layout"]')).not.toBeNull();
+  });
+
+  it("orders seat tabs with orchestrator pinned first, then waiting, finished, working, idle (#16258)", async () => {
+    localPanes = [{ project: "trantor", agent: "orch", surface: "s1", kind: "orch", status: "idle" }];
+    const peers: Peer[] = [
+      { session: "kimi-9:trantor", project: "trantor", online: true, lastSeen: now - 1_000, status: "idle", kind: "agent", llm: "kimi" },
+      { session: "deepseek-2:trantor", project: "trantor", online: true, lastSeen: now - 2_000, status: "working · card 2", kind: "agent", llm: "deepseek" },
+      { session: "glm-5:trantor", project: "trantor", online: true, lastSeen: now - 3_000, status: "done", kind: "agent", llm: "glm" },
+      { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now - 4_000, status: "blocked: needs approval", kind: "agent", llm: "codex" },
+      { session: "MacBook-Example:trantor", project: "trantor", online: true, lastSeen: now - 5_000 },
+    ];
+    await mountScreen(fakeClient([], [], peers));
+    const names = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')]
+      .map(t => (t.getAttribute("aria-label") ?? "").split(",")[0]);
+    expect(names).toEqual(["orchestrator", "codex-8", "glm-5", "deepseek-2", "kimi-9"]);
+  });
+
+  it("focuses the requested seat tab when a workspace seat intent arrives (#16258)", async () => {
+    openWorkspaceSeat("trantor", "glm-5:trantor");
+    await mountScreen(fakeClient([]));
+    expect(chipFor("glm-5")?.getAttribute("aria-selected")).toBe("true");
+    expect(terminalAgents()).toEqual(["glm-5"]);
+    expect(takeWorkspaceSeat("trantor")).toBeNull();
+    await act(async () => { openWorkspaceSeat("trantor", "codex-8:trantor"); });
+    expect(chipFor("codex-8")?.getAttribute("aria-selected")).toBe("true");
+    expect(terminalAgents()).toEqual(["codex-8"]);
   });
 });
 

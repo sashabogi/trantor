@@ -4,7 +4,7 @@ import { useMachineNames } from "../../../features/machines/MachineName";
 // #14365: a crew seat tab is just its compact astronaut; the name and what it is doing live in the aria-label, the hover card and the seat bar.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Clapperboard, Columns2, Ellipsis, Grid2x2, Plus, Square } from "lucide-react";
-import type { Card } from "../../../shared/api/client";
+import type { Card, Message, Proposal } from "../../../shared/api/client";
 import { ago } from "../../../shared/time";
 import { activityLine, seatState, type SeatState } from "../../ui/identity";
 import { IconButton } from "../../ui/IconButton";
@@ -19,7 +19,7 @@ import { ActionMenu, PointMenu } from "./ActionMenu";
 import { seatMenuItems } from "./SeatBar";
 import { PopMenu } from "./PopMenu";
 import { SeatHoverCard } from "./SeatHoverCard";
-import { agentStatusLine, elapsed, isCollapsedAgent, liveSeats, offlineNote, offlineSeats, showsPlaces, type Layout, type SeatView } from "./seatModel";
+import { agentStatusLine, elapsed, isCollapsedAgent, liveSeats, offlineNote, offlineSeats, orderSeatTabs, showsPlaces, type Layout, type SeatView } from "./seatModel";
 import type { Crew } from "./useCrew";
 import { cardOf, type MayDo } from "./useWorkspaceData";
 
@@ -188,7 +188,7 @@ function SeatMotion({ state, pulse }: { state: SeatState; pulse: boolean }) {
 /** A sub-agent has no presence of its own: running reads as working, finished as ready, failed as idle. */
 const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : s.agentInfo?.state === "failed" ? "idle" : "ready");
 
-export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, previews = [], compact = false }: {
+export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false }: {
   previews?: SeatPreview[];
   /** #14619: Developer's 36px strip: a small mark and short name per seat, no Focus / Split / Grid. */
   compact?: boolean;
@@ -197,6 +197,9 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   cards: Card[]; mayDo: MayDo;
   /** What each seat is waiting on you for, by seat key: "approve edit a.ts". */
   needs: Record<string, string>;
+  proposals?: Proposal[];
+  pendingAsks?: Message[];
+  seenAt?: (session: string) => number | null;
 }) {
   const offline = offlineSeats(seats);
   const now = useNow(seats.some(s => s.agentInfo || helperRunning(s)), seats.some(s => s.agentInfo?.state === "running" || helperRunning(s)));
@@ -212,12 +215,13 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   // #14365: every tab is an astronaut now, crew seats, helpers and Claude sub-agents alike (a sub-agent
   // wears Claude's mark). The name rides on the aria-label and the hover card.
   const places = showsPlaces(seats);
-  const ordered = [...shown.filter(s => !s.isHelper && !s.agentInfo), ...shown.filter(s => s.isHelper), ...shown.filter(s => s.agentInfo)];
+  const ordered = orderSeatTabs(shown, { cards, needs, proposals, pendingAsks, seenAt });
   const wrap = useRef<HTMLDivElement | null>(null);
   const fitted = useFittedTabs(wrap, ordered.map(s => s.key), selectedKey);
   const hidden = ordered.filter(s => !fitted.includes(s.key));
   const allTabs: TabSpec[] = ordered.map((s, i) => {
-    const live: SeatState = s.agentInfo ? agentState(s) : seatState(s);
+    const baseLive: SeatState = s.agentInfo ? agentState(s) : seatState(s);
+    const live: SeatState = !s.agentInfo && !s.isHelper && s.presence !== "offline" && needs[s.key] ? "needs" : baseLive;
     const state = preview.step === null ? live : previewState(preview.step, i);
     const pulse = preview.step === null && !s.agentInfo && needsPulse(s.key, live === "needs" ? needs[s.key] ?? "needs you" : null);
     const vendor = s.agentInfo ? "claude" : s.brand;
@@ -311,7 +315,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
               ? { id: "preview", label: "Preview seat states", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.start }
               : { id: "preview", label: "Stop the state preview", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.stop },
             { id: "all", label: "All seats", sub: { heading: "All seats", empty: "No seats yet",
-              items: seats.map(s => ({ id: s.key, label: s.label, onPick: () => onSelect(s.key) })) } },
+              items: orderSeatTabs(seats, { cards, needs, proposals, pendingAsks, seenAt }).map(s => ({ id: s.key, label: s.label, onPick: () => onSelect(s.key) })) } },
           ]}
           trigger={p => (
             <IconButton {...p} label="More strip actions" title="More" size="sm">

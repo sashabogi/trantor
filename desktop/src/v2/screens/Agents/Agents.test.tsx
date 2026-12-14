@@ -51,6 +51,16 @@ describe("roster", () => {
   it("sorts needs you, then working, then ready, then offline", () => {
     expect(rosterSort(views).map(v => v.peer.session)).toEqual(["needs-1", "working-2", "working-1", "ready-1", "gone"]);
   });
+  it("places done seats between needs-you and working using the shared attention helper (#16258)", () => {
+    const mixed = toSeatViews([
+      peer("idle-1", 2 * 60_000, { status: "idle" }),
+      peer("working-1", 1_000, { status: "working · card 1" }),
+      peer("done-old", 30_000, { status: "done" }),
+      peer("needs-1", 40_000, { status: "blocked: asking" }),
+      peer("done-new", 5_000, { status: "finished" }),
+    ], new Set(), NOW);
+    expect(rosterSort(mixed).map(v => v.peer.session)).toEqual(["needs-1", "done-new", "done-old", "working-1", "idle-1"]);
+  });
   it("counts the header from the same views", () => {
     expect(headerCounts(views)).toMatchObject({ live: 4, working: 2, needsYou: 1, offline: 1 });
     expect(headerCounts(views).offlineNames).toEqual(["gone in trantor"]);

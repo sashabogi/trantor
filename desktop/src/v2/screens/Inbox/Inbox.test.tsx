@@ -19,23 +19,28 @@ const message = (id: number, from: string, refs: number[] = [], ts = id * 1000):
 const card = (id: number, status: string): Card => ({ id, status, project: "trantor", title: `Card ${id}` });
 
 describe("Inbox model", () => {
-  it("ranks gates, then proposals, then live seats' questions, then other questions; oldest first in each group", () => {
+  it("ranks using the shared attention order (needs-you > done > working > idle), most recent first inside each rank (#16258)", () => {
     const now = Date.now();
     const online: Peer = { session: "codex-8", project: "trantor", lastSeen: now };
+    const finished: Peer = { session: "deepseek-2", project: "trantor", status: "done", online: true, lastSeen: now - 2_000 };
     const offline: Peer = { session: "glm-5", project: "trantor", lastSeen: now - 600_000 };
     const items = makeInboxItems({
-      messages: [message(1, "codex-8", [11], 100), message(2, "glm-5", [11, 12], 50)],
+      messages: [
+        message(1, "codex-8", [11], 100),
+        message(2, "glm-5", [11, 12], 50),
+        message(5, "deepseek-2", [], 75),
+      ],
       proposals: [{ id: 3, session: "kimi-9", project: "trantor", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: 300 }],
       holds: [{ id: 4, project: "trantor", file: "src/a.ts", session: "codex-8", other: "glm-5", status: "pending", ts: 200 }],
       peers: [], cards: [card(11, "doing"), card(12, "todo"), card(13, "done")],
     });
-    // No presence: both questions come from gone seats, so age decides — message-2 (ts 50) is older.
+    // Without peers: holds and proposals are needs-you (most recent first), then plain messages (most recent first).
     expect(rankInboxItems(items).map(item => item.key)).toEqual([
-      "hold-trantor-4", "proposal-trantor-3", "message-2", "message-1",
+      "proposal-trantor-3", "hold-trantor-4", "message-1", "message-5", "message-2",
     ]);
-    // codex-8 online: its question outranks glm-5's even though it is the newer one.
-    expect(rankInboxItems(items, "ranked", [offline, online]).map(item => item.key)).toEqual([
-      "hold-trantor-4", "proposal-trantor-3", "message-1", "message-2",
+    // With peers: needs-you (proposal, hold), then done (deepseek-2), then working (codex-8), then idle (glm-5).
+    expect(rankInboxItems(items, "ranked", [offline, online, finished]).map(item => item.key)).toEqual([
+      "proposal-trantor-3", "hold-trantor-4", "message-5", "message-1", "message-2",
     ]);
     expect(rankInboxItems(items, "newest")[0]?.key).toBe("proposal-trantor-3");
   });
@@ -298,5 +303,28 @@ describe("InboxScreen", () => {
     expect(takeMessagesFocus()).toBe("codex-8:trantor");
     expect(gone).toEqual(["messages"]);
     takeMessagesFocus();
+  });
+
+  it("renders waiting seat first, then finished seat, then idle seat regardless of arrival order (#16258)", async () => {
+    const client = new HubClient("http://test");
+    const now = Date.now();
+    const idleMsg: Message = { ...message(8001, "kimi-9:trantor", [], now - 1_000), text: "Idle seat note" };
+    const doneMsg: Message = { ...message(8002, "glm-5:trantor", [], now - 2_000), text: "Finished card report" };
+    const waitMsg: Message = { ...message(8003, "codex-8:trantor", [], now - 3_000), kind: "ask", text: "Approve deploy?" };
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [idleMsg, doneMsg, waitMsg], cursor: 8003 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([
+      { session: "kimi-9:trantor", project: "trantor", online: true, status: "idle", lastSeen: now - 1_000 },
+      { session: "glm-5:trantor", project: "trantor", online: true, status: "done", lastSeen: now - 2_000 },
+      { session: "codex-8:trantor", project: "trantor", online: true, status: "blocked: asking", lastSeen: now - 3_000 },
+    ]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "delivered").mockResolvedValue();
+
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    const keys = [...host.querySelectorAll<HTMLElement>("[data-inbox-key]")].map(el => el.getAttribute("data-inbox-key"));
+    expect(keys).toEqual(["message-8003", "message-8002", "message-8001"]);
   });
 });
