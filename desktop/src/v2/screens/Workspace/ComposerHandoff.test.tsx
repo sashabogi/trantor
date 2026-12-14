@@ -84,11 +84,11 @@ async function pick(label: string) {
 const handoffs = () => calls.filter(c => c.command === "handoff_now");
 const permission = () => host.querySelector('[data-group="agent"] button')?.getAttribute("aria-label");
 
-it("selecting Full auto reaches Chat's unattended handoff and reload restores the project setting", async () => {
+it("selecting Full auto persists the watcher settings without a chat-owned handoff, including after remount", async () => {
   await mount();
   expect(handoffs()).toEqual([]);
   await pick("Full auto");
-  expect(handoffs()).toEqual([{ command: "handoff_now", args: { project: "p", reason: "unattended" } }]);
+  expect(handoffs()).toEqual([]);
   expect(permission()).toContain("permission: Full auto");
   expect(settings.get("p")).toEqual({ harness: "bypass", baton: "auto" });
   await act(async () => root.unmount());
@@ -96,7 +96,7 @@ it("selecting Full auto reaches Chat's unattended handoff and reload restores th
   calls = [];
   await mount();
   expect(permission()).toContain("permission: Full auto");
-  expect(handoffs()).toEqual([{ command: "handoff_now", args: { project: "p", reason: "unattended" } }]);
+  expect(handoffs()).toEqual([]);
 });
 
 it("restores each project's setting without carrying Full auto into another project", async () => {
@@ -107,7 +107,7 @@ it("restores each project's setting without carrying Full auto into another proj
   expect(handoffs().some(c => JSON.stringify(c.args).includes("other"))).toBe(false);
 });
 
-it("mixed dials and a failed baton write never enable Chat's unattended handoff", async () => {
+it("mixed dials and a failed baton write never report Full auto", async () => {
   settings.set("p", { harness: "bypass", baton: "ask" });
   await mount();
   expect(permission()).toContain("permission: Act without asking");

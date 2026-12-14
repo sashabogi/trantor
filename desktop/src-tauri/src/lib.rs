@@ -21,6 +21,7 @@ mod project_model;
 mod ghost;
 mod handoff_drill;
 mod handoff_state;
+mod unattended;
 mod identity_env;
 mod key_drill;
 mod onboarding;

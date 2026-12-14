@@ -1334,11 +1334,11 @@ describe("the handoff offer needs a live agent in the pane (#6668)", () => {
     expect(handoffs(invokes)).toEqual(["countdown"]);
   });
 
-  it("a live agent in full auto fires the unattended handoff exactly as before", async () => {
+  it("a live agent in full auto leaves unattended handoff to the app watcher", async () => {
     const { deps, invokes } = makeOverDeps("working", true);
     act(() => { root.render(<Chat project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush(); await flush(); await flush();
-    expect(handoffs(invokes)).toEqual(["unattended"]);
+    expect(handoffs(invokes)).toEqual([]);
   });
 });
 
