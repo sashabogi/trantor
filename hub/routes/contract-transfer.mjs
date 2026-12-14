@@ -25,7 +25,9 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
     return ctx.json(res, 403, { error: "swap must be requested from its project" });
   }
   // Human crew controllers retain swaps inside their write scope; kind alone grants no access.
-  if (signer && !owner && !humanWriter && ctx.state.peers[signer]?.kind !== "orch") {
+  const selfRescue = signer === from && b.redeliver === true && b.readySession === to
+    && /parked.*exhausted/i.test(ctx.state.peers[from]?.status || "");
+  if (signer && !owner && !humanWriter && ctx.state.peers[signer]?.kind !== "orch" && !selfRescue) {
     return ctx.json(res, 403, { error: "only the project's orchestrator or a human with write scope can swap seats" });
   }
   const messages = heldMessages(ctx, from, project, b.pendingIds || []);
@@ -33,11 +35,17 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
   if (!ctx.state.peers[b.readySession]?.lastSeen || ctx.state.peers[b.readySession].project !== project) {
     return ctx.json(res, 409, { error: "replacement has not registered on this project's bus" });
   }
+  if (b.redeliver && (from === to || ctx.state.peers[to]?.phase !== "idle" || ctx.state.peers[to]?.card
+    || ctx.state.tasks.some(t => t.project === project && t.assignee === to && ["todo", "doing", "testing", "blocked"].includes(t.status)))) {
+    return ctx.json(res, 409, { error: "replacement must be idle without a card" });
+  }
+  if (b.redeliver && !messages.length) return ctx.json(res, 409, { error: "no transferable contract; source remains parked, send its card a new contract" });
   // IDs and original senders survive the move, so replies settle the assigner's original ledger.
   for (let i = 0; i < messages.length; i++) {
     const message = ctx.copyMessage(messages[i]);
     messages[i] = message;
     message.to = to;
+    if (b.redeliver) message.transferSeq = ++ctx.state.seq;
   }
   const ids = new Set(messages.map(m => m.id));
   for (const [index, original] of ctx.state.messages.entries()) {

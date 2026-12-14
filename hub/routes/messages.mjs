@@ -62,8 +62,8 @@ function routeDelivery({ req, res, q, P, auth, ctx }) {
       if (!canUseInboxSession(auth, q.session)) return json(res, 403, { error: "forbidden" });
       touch(q.session, undefined, undefined, undefined, auth); const window = inboxWindow(q.since);
       const { since, rewound } = window;
-      const msgs = state.messages.filter(m => m.id > since && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
-      const cursor = msgs.length ? msgs[msgs.length - 1].id : since;
+      const msgs = state.messages.filter(m => (m.id > since || (m.transferSeq || 0) > since) && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
+      const cursor = msgs.length ? Math.max(...msgs.map(m => Math.max(m.id, m.transferSeq || 0))) : since;
       const prevDelivered = Number(state.peers[q.session]?.deliveredUpTo || 0);
       // peek=1 -> LOOK without claiming delivery. The Stop hook has to ask "is anything waiting?" before
       // it knows whether it will surface it (it may be on its second pass, where it must let the stop
@@ -92,8 +92,8 @@ function routeDelivery({ req, res, q, P, auth, ctx }) {
           return;
         }
         if (now() - touchedAt >= POLL_TOUCH_MS) { touchedAt = now(); touch(q.session, undefined, undefined, undefined, auth); }
-        const msgs = state.messages.filter(m => m.id > since && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
-        if (msgs.length || now() >= deadline) { settled = true; touch(q.session, undefined, undefined, undefined, auth); const cursor = msgs.length ? msgs[msgs.length - 1].id : since; markDelivered(q.session, cursor); return json(res, 200, inboxResponse(auth, msgs, cursor)); }
+        const msgs = state.messages.filter(m => (m.id > since || (m.transferSeq || 0) > since) && deliverable(m, q.session) && inboxReadable(auth, m, q.session));
+        if (msgs.length || now() >= deadline) { settled = true; touch(q.session, undefined, undefined, undefined, auth); const cursor = msgs.length ? Math.max(...msgs.map(m => Math.max(m.id, m.transferSeq || 0))) : since; markDelivered(q.session, cursor); return json(res, 200, inboxResponse(auth, msgs, cursor)); }
         setTimeout(tick, 300);
       };
       tick();

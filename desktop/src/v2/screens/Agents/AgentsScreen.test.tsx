@@ -225,12 +225,14 @@ describe("AgentsScreen", () => {
     ] };
     mockIPC((command, args) => {
       if (command === "hub_request") {
+        // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
         const path = String((args as { path: string }).path).split("?")[0];
         if (path === "/peers") return { status: 200, body: JSON.stringify(customPeers) };
         if (path === "/overseer/status") return { status: 200, body: JSON.stringify(OVERSEER) };
         return { status: 200, body: JSON.stringify(EMPTY) };
       }
       if (command === "workspace_cli") {
+        // SAFETY: the workspace_cli branch receives the API wrapper’s string argument vector.
         const argv = (args as { args: string[] }).args;
         if (argv[0] === "agent-settings") return SETTINGS;
         if (argv[0] === "balances") return BALANCES;

@@ -7,8 +7,9 @@ import { HubClient, type BalancesReport, type MachinesHealthReport, type Peer } 
 import type { RankedSeat } from "../../shared/attention";
 import type { Machine } from "../../features/machines/api";
 import { BottomBar, MACHINE_LOAD_WARN_PCT, MACHINE_MEM_WARN_PCT, machineWarning, PlansBar } from "./BottomBar";
-import { balancesReadLine } from "./useBalances";
+import { balancesReadLine, type PlansReport } from "./useBalances";
 
+// SAFETY: React reads this optional test-environment flag on the global object.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const GiB = 2 ** 30;
@@ -41,7 +42,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.res
 describe("PlansBar", () => {
   it("fits 3 machines on one 26px line with a single hosts item and no per-machine rows or provider names in the bar", () => {
     const now = Date.now();
-    const multi: BalancesReport = {
+    const multi: PlansReport = {
       ts: now,
       lowCount: 0,
       stale: false,
@@ -49,14 +50,14 @@ describe("PlansBar", () => {
         {
           provider: "claude",
           label: "Claude",
-          kind: "windows" as never,
+          kind: "windows",
           ok: true,
           low: false,
           windows: [
             { name: "7d", usedPct: 33, resetsAt: now + 3 * 86400e3 },
             { name: "Fable", usedPct: 16, scoped: true },
           ],
-        } as never,
+        },
         { provider: "deepseek", label: "DeepSeek", kind: "prepaid", ok: true, low: false, remaining: 9.5 },
       ],
     };
@@ -145,7 +146,7 @@ describe("PlansBar", () => {
   it("opens Usage popover worst-first, expands/collapses rows, links to Usage and costs, and closes on Escape/outside click", () => {
     const now = Date.now();
     const onOpenUsage = vi.fn();
-    const multi: BalancesReport = {
+    const multi: PlansReport = {
       ts: now - 120_000,
       lowCount: 0,
       stale: false,
@@ -154,7 +155,7 @@ describe("PlansBar", () => {
         {
           provider: "claude",
           label: "Claude",
-          kind: "windows" as never,
+          kind: "windows",
           ok: true,
           low: false,
           plan: "Max",
@@ -163,7 +164,7 @@ describe("PlansBar", () => {
             { name: "7d", usedPct: 33, resetsAt: now + 3 * 86400e3 },
             { name: "Fable", usedPct: 16, scoped: true },
           ],
-        } as never,
+        },
       ],
     };
     act(() => root.render(
@@ -356,6 +357,7 @@ describe("BottomBar wiring", () => {
     mockIPC((command, args) => {
       if (command === "machine_id") return "studio-mac";
       if (command !== "hub_request") return null;
+      // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
       const { path } = args as { path: string };
       paths.push(path);
       if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
@@ -375,6 +377,7 @@ describe("BottomBar wiring", () => {
       if (command === "machine_id") return "studio-mac";
       if (command === "balances_refresh") throw new Error("trantor balances: Kimi 401 unauthorized");
       if (command === "hub_request") {
+        // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
         const { path } = args as { path: string };
         if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
         if (path === "/peers") return { status: 200, body: JSON.stringify({ peers: [] }) };
@@ -404,11 +407,13 @@ describe("balances refresh trace (#14055)", () => {
     mockIPC((command, args) => {
       if (command === "machine_id") return "studio-mac";
       if (command === "app_log") {
+        // SAFETY: the app_log branch receives balances logging calls, which always supply a string line.
         lines.push((args as { line: string }).line);
         return null;
       }
       if (command === "balances_refresh") return refresh?.() ?? null;
       if (command !== "hub_request") return null;
+      // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
       const { path } = args as { path: string };
       if (path === "/peers") return { status: 200, body: JSON.stringify({ peers: [] }) };
       return hub(path);
@@ -555,6 +560,7 @@ describe("waiting item in bottom bar (#16258)", () => {
       if (command === "machine_id") return "studio-mac";
       if (command === "identity_name") return "operator";
       if (command !== "hub_request") return null;
+      // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
       const { path } = args as { path: string };
       if (path === "/machines/health") return { status: 200, body: JSON.stringify(oneMachine()) };
       if (path === "/peers") return { status: 200, body: JSON.stringify({ peers }) };

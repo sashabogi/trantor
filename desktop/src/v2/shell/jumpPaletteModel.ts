@@ -60,7 +60,8 @@ function extractCardNumberFromStatus(status: string | undefined): number | undef
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
-function resolveCard(seat: RankedSeat, cards: readonly Card[]): { card?: Card; cardNumber?: number } {
+type ResolvedCard = { card?: Card; cardNumber?: number };
+function resolveCard(seat: RankedSeat, cards: readonly Card[]): ResolvedCard {
   if (seat.card) return { card: seat.card, cardNumber: seat.card.id };
   const mentioned = extractCardNumberFromStatus(seat.status);
   if (mentioned == null) return {};

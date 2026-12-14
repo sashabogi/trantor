@@ -3,7 +3,8 @@
 //
 // The app will grow a settings pane for this, but the CLI has to work on its own: crew.mjs asks
 // this for the harness dial every time it starts your session, and a headless machine has no app.
-import { resolveAutonomy, setAutonomy, loadAutonomy, AUTONOMY_PATH } from "../lib/autonomy.mjs";
+import { resolveAutonomy as resolveWithMode, setAutonomy as setWithMode, loadAutonomy, AUTONOMY_PATH } from "../lib/autonomy.mjs";
+import { signedGet } from "../hooks/lib/api.mjs";
 import { resolveProject } from "../lib/project.mjs";
 
 const D = "\x1b[2m", B = "\x1b[1m", R = "\x1b[0m";
@@ -17,7 +18,15 @@ function projectFlag() {
   return resolveProject(process.cwd());
 }
 
-const BOOLS = ["commit", "push", "deploy", "swapDeadSeat", "retryFailedTurn"];
+// The mode lives on the hub; absence never turns automatic spending on.
+const selectedProject = projectFlag();
+const policy = selectedProject ? await signedGet(`/projects/${encodeURIComponent(selectedProject)}/git-policy`,
+  { project: selectedProject, timeoutMs: 1500 }) : null;
+const mode = policy?.ok ? policy.json?.mode : "developer";
+const resolveAutonomy = (project, cfg = loadAutonomy()) => resolveWithMode(project, cfg, { mode: project ? mode : "developer" });
+const setAutonomy = (project, patch) => setWithMode(project, patch, { mode });
+
+const BOOLS = ["commit", "push", "deploy", "swapDeadSeat", "retryFailedTurn", "autoSwap"];
 const ENUMS = { harness: ["prompt", "bypass"], baton: ["ask", "auto"] };
 
 if (cmd === "get") {

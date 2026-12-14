@@ -209,7 +209,7 @@ export function PlansBar({
       )}
       <footer
         aria-label="Plans and balances"
-        className="v2-mono flex h-[26px] shrink-0 flex-nowrap items-center gap-[18px] overflow-hidden whitespace-nowrap border-t border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-[14px] text-[11px] text-[var(--v2-text-2)]"
+        className="v2-mono flex h-[26px] shrink-0 flex-nowrap items-center gap-[18px] overflow-hidden whitespace-nowrap border-t border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-[14px] text-v2-small text-[var(--v2-text-2)]"
       >
         <button
           type="button"
@@ -235,14 +235,14 @@ export function PlansBar({
             >
               <span
                 aria-hidden
-                className="inline-block h-[11px] w-[11px] shrink-0 rounded-[3px]"
+                className="inline-block h-[11px] w-[11px] shrink-0 rounded-sm"
                 style={{ background: chip.hue }}
               />
               {chip.barPct != null && (
                 <span
                   aria-hidden
                   data-bar-meter={chip.key}
-                  className="block h-[3px] w-12 shrink-0 overflow-hidden rounded-[2px] bg-[var(--v2-track)]"
+                  className="block h-[3px] w-12 shrink-0 overflow-hidden rounded-sm bg-[var(--v2-track)]"
                 >
                   <span
                     className="block h-full"

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { composeReviewPrompt, contentHash, makeAnchor, reanchor, sideLines, type ReviewComment } from "./reviewComments";
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it } from "vitest";
+import { composeReviewPrompt, contentHash, loadReview, saveReview, makeAnchor, reanchor, sideLines, type ReviewComment } from "./reviewComments";
 import { parseUnifiedDiff } from "./diff";
 const lines = (text: string) => text.split("\n").map((text, i) => ({ number: i + 1, text }));
 const anchor = makeAnchor(lines("before\nalpha\nbeta\nafter"), 2, 3, "new");
@@ -35,5 +36,31 @@ describe("review prompt", () => {
   });
   it("uses a longer fence when the excerpt contains backticks", () => {
     expect(composeReviewPrompt([{ ...comment, anchor: { ...anchor, excerpt: "```js" } }])).toContain("\n````\n```js\n````\n");
+  });
+});
+
+describe("stored review boundary", () => {
+  afterEach(() => localStorage.clear());
+  it("round-trips every comment field and isolates projects", () => {
+    saveReview("project-a", [comment]);
+    expect(loadReview("project-a")).toEqual([comment]);
+    expect(loadReview("project-b")).toEqual([]);
+  });
+  it("keeps valid comments beside malformed rows", () => {
+    const invalid = [
+      null, [], "comment", { ...comment, project: "project-b" },
+      { ...comment, id: 123 }, { ...comment, scope: 12 }, { ...comment, resolved: "false" },
+      { ...comment, text: { toString: null } }, { ...comment, anchor: null },
+      { ...comment, anchor: { ...anchor, start: "2" } },
+      { ...comment, anchor: { ...anchor, side: "both" } },
+      { ...comment, anchor: { ...anchor, before: [1] } },
+      { ...comment, anchor: { ...anchor, after: {} } },
+    ];
+    localStorage.setItem("trantor.diff-review.v1:project-a", JSON.stringify([...invalid, comment]));
+    expect(loadReview("project-a")).toEqual([comment]);
+  });
+  it.each(["{", "null", "{}", "42"])("ignores corrupt or non-array storage: %s", raw => {
+    localStorage.setItem("trantor.diff-review.v1:project-a", raw);
+    expect(loadReview("project-a")).toEqual([]);
   });
 });

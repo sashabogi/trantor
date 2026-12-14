@@ -499,6 +499,7 @@ describe("ShellV2 reopen state", () => {
       if (command === "workspace_cli") return JSON.stringify({ agents: [], balances: [] });
       if (command === "plugin:event|listen") return 1;
       if (command === "hub_request") {
+        // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
         const path = String((args as { path?: string })?.path ?? "");
         if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
         if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162666, from: "codex-8:trantor", to: "operator", project: "trantor", text: "Approval required", ts: now }], cursor: 0 }) };
@@ -546,6 +547,7 @@ describe("ShellV2 reopen state", () => {
       if (command === "workspace_cli") return JSON.stringify({ agents: [], balances: [] });
       if (command === "plugin:event|listen") return 1;
       if (command === "hub_request") {
+        // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
         const path = String((args as { path?: string })?.path ?? "");
         if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
         if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks }) };

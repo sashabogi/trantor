@@ -80,8 +80,8 @@ export function MachinesPopover({
         className="fixed bottom-8 right-3 z-50 w-[440px] max-w-[calc(100vw-24px)] rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-surface-card)] text-[var(--v2-text)] shadow-[var(--v2-shadow-menu-up)]"
       >
         <div className="flex items-center gap-2 px-3 pb-1.5 pt-3">
-          <span className="text-[12px] font-semibold">Machines</span>
-          <span className="text-[11px] text-[var(--v2-muted)]">
+          <span className="text-v2-body font-semibold">Machines</span>
+          <span className="text-v2-small text-[var(--v2-muted)]">
             {rows.length} {rows.length === 1 ? "host" : "hosts"} · busiest first
           </span>
           <span className="flex-1" />
@@ -89,13 +89,13 @@ export function MachinesPopover({
             type="button"
             onClick={onClose}
             aria-label="Close machines"
-            className="border-0 bg-transparent text-[11px] text-[var(--v2-muted)] hover:text-[var(--v2-text)]"
+            className="border-0 bg-transparent text-v2-small text-[var(--v2-muted)] hover:text-[var(--v2-text)]"
           >
             Close
           </button>
         </div>
         {!rows.length && (
-          <div className="px-3 py-3 text-[11.5px] text-[var(--v2-muted)]">
+          <div className="px-3 py-3 text-v2-body text-[var(--v2-muted)]">
             Machine telemetry unavailable
           </div>
         )}
@@ -122,18 +122,18 @@ export function MachinesPopover({
                   type="button"
                   aria-expanded={open}
                   onClick={() => toggle(m.machine)}
-                  className="flex w-full items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left text-[12.5px] font-medium text-[var(--v2-text)] hover:bg-[var(--v2-row-hover)]"
+                  className="flex w-full items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left text-v2-base font-medium text-[var(--v2-text)] hover:bg-[var(--v2-row-hover)]"
                 >
-                  <span aria-hidden className="w-3 text-[10px] text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
+                  <span aria-hidden className="w-3 text-v2-micro text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
                   <span aria-hidden className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: dotColor }} />
                   <span className="min-w-0 truncate">{m.machine}</span>
                   <span className="flex-1" />
-                  <span className="v2-mono shrink-0 text-[11px] font-medium" style={{ color: valColor }}>
+                  <span className="v2-mono shrink-0 text-v2-small font-medium" style={{ color: valColor }}>
                     {stale ? "offline" : `${loadText} load · ${memShort}`}
                   </span>
                 </button>
                 {open && (
-                  <div data-machine-detail={m.machine} className="flex flex-col gap-1.5 pb-2.5 pl-[38px] pr-3 pt-0.5 text-[11.5px] text-[var(--v2-muted)]">
+                  <div data-machine-detail={m.machine} className="flex flex-col gap-1.5 pb-2.5 pl-[38px] pr-3 pt-0.5 text-v2-body text-[var(--v2-muted)]">
                     <div className="flex items-center justify-between gap-3">
                       <span>Load over the last minutes</span>
                       {samples.length > 1 ? (
@@ -147,21 +147,21 @@ export function MachinesPopover({
                           <polyline points={points} fill="none" stroke="var(--v2-accent-text)" strokeWidth="1.5" />
                         </svg>
                       ) : (
-                        <b className="v2-mono text-[11px] font-medium text-[var(--v2-muted)]">History unavailable</b>
+                        <b className="v2-mono text-v2-small font-medium text-[var(--v2-muted)]">History unavailable</b>
                       )}
                     </div>
                     <div className="flex justify-between gap-3">
                       <span>Memory</span>
-                      <b className="v2-mono text-[11px] font-medium text-[var(--v2-text)]">{memDetail}</b>
+                      <b className="v2-mono text-v2-small font-medium text-[var(--v2-text)]">{memDetail}</b>
                     </div>
                     <div className="flex justify-between gap-3">
                       <span>Seats on it</span>
-                      <b className="v2-mono text-[11px] font-medium text-[var(--v2-text)]">{seatsFor(m.machine)}</b>
+                      <b className="v2-mono text-v2-small font-medium text-[var(--v2-text)]">{seatsFor(m.machine)}</b>
                     </div>
                     {versions && (
                       <div className="flex justify-between gap-3">
                         <span>Versions</span>
-                        <b className="v2-mono text-[11px] font-medium text-[var(--v2-text)]">{versions}</b>
+                        <b className="v2-mono text-v2-small font-medium text-[var(--v2-text)]">{versions}</b>
                       </div>
                     )}
                   </div>

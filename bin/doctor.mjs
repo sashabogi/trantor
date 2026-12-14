@@ -223,6 +223,11 @@ section("duty seat (the fleet watcher)");
   } else {
     const st = await hubGet("/overseer/status");
     const peers = await hubGet("/peers");
+    for (const peer of peers?.peers || []) {
+      if (peer.online && peer.machine !== machineLabel(cfg) && /^parked \(exhausted\) ·/.test(peer.status || "")) {
+        note(`${peer.session} on ${peer.machine || "remote machine"}: ${peer.status}`);
+      }
+    }
     const dutySession = st?.dutySession || "";
     const beat = dutySession ? (peers?.sessions || []).find((p) => p.session === dutySession)?.lastSeen || 0 : 0;
     const ageMin = beat ? Math.floor((Date.now() - beat) / 60000) : null;
@@ -670,6 +675,12 @@ note(seatRetirementDescription(seatRetirementPolicy(readConfig(), resolveProject
     if (!stuck) ok("no live seat is sitting on undelivered mail");
   } catch { note(`no bus directory at ${busDir} yet — nothing has run`); }
 
+  for (const file of (existsSync(busDir) ? readdirSync(busDir) : []).filter(name => /^park-.*\.json$/.test(name))) {
+    try {
+      const park = JSON.parse(readFileSync(join(busDir, file), "utf8"));
+      if (park.reason === "exhausted" && park.continuation?.summary) note(park.continuation.summary);
+    } catch {}
+  }
   // 2. Park alerts. notifyOperator appends one line per park, so a park that happened while nobody
   //    was at the machine is still visible here afterwards — the point of writing it to disk.
   try {

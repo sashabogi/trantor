@@ -2,22 +2,27 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
-import { DiffReview } from "./DiffReview";
+import { DiffReview, type ReviewFiles } from "./DiffReview";
 import { DiffView, type DiffLayout } from "./DiffView";
 import { parseUnifiedDiff } from "./diff";
 import { composeReviewPrompt, loadReview } from "./reviewComments";
-const mocks = vi.hoisted(() => ({ watch: null as null | ((paths: string[]) => void), read: vi.fn(), send: vi.fn(), apply: vi.fn() }));
-vi.mock("./fileWatch", () => ({ watchFiles: (_project: string, _scope: string | null, changed: (paths: string[]) => void) => { mocks.watch = changed; return () => { mocks.watch = null; }; } }));
-vi.mock("../../../features/code/fileApi", () => ({ readFile: (...args: unknown[]) => mocks.read(...args), readFileAtHead: async () => "first\nold\nlast" }));
-vi.mock("../../ui/useMachineId", () => ({ useOwnMachineId: () => "test-host" }));
-vi.mock("./HistoryView", () => ({ FileHistoryControl: () => null }));
+let watch: ((paths: string[]) => void) | null = null;
+const mocks = { read: vi.fn<ReviewFiles["read"]>(), send: vi.fn<HubClient["send"]>(), apply: vi.fn() };
+const reviewFiles: ReviewFiles = {
+  read: mocks.read,
+  readAtHead: async () => "first\nold\nlast",
+  watch: (_project, _scope, changed) => { watch = changed; return () => { watch = null; }; },
+};
+// SAFETY: React reads this optional test-environment flag on the global object.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const files = parseUnifiedDiff("diff --git a/a.ts b/a.ts\n@@ -1,3 +1,4 @@\n first\n-old\n+new\n+extra\n last");
 let root: Root, host: HTMLDivElement, client: HubClient;
 beforeEach(() => {
   localStorage.clear();
-  mocks.read.mockReset().mockResolvedValue({ text: "first\nnew\nextra\nlast", truncated: false });
+  mockIPC(command => { if (command === "machine_id") return "test-host"; throw new Error(`Unexpected command: ${command}`); });
+  mocks.read.mockReset().mockResolvedValue({ text: "first\nnew\nextra\nlast", truncated: false, bytes: 0 });
   mocks.send.mockReset().mockResolvedValue({ ok: true, id: 1 });
   mocks.apply.mockReset().mockResolvedValue(undefined);
   client = new HubClient("http://hub.test");
@@ -25,9 +30,9 @@ beforeEach(() => {
   vi.spyOn(client, "send").mockImplementation(mocks.send);
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); clearMocks(); });
 const mount = (layout: DiffLayout = "combined", scope: string | null = null, project = "project-a", shown = files) => act(async () => {
-  root.render(<DiffReview project={project} client={client} scope={scope} visible><DiffView files={shown} layout={layout} onLayout={() => {}} onAddToChat={() => {}} onApply={mocks.apply} /></DiffReview>);
+  root.render(<DiffReview project={project} client={client} scope={scope} visible files={reviewFiles}><DiffView files={shown} layout={layout} onLayout={() => {}} onAddToChat={() => {}} onApply={mocks.apply} /></DiffReview>);
 });
 const click = (el: Element | null | undefined, shiftKey = false) => act(async () => { if (!el) throw new Error("Missing element"); el.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey })); });
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text);
@@ -76,14 +81,14 @@ describe("diff review loop", () => {
   });
   it("reanchors after a revision and retains missing code as outdated", async () => {
     await mount(); await add(2, "Follow this code.");
-    mocks.read.mockResolvedValue({ text: "inserted\nfirst\nnew\nextra\nlast", truncated: false });
-    await act(async () => { mocks.watch?.(["a.ts"]); });
+    mocks.read.mockResolvedValue({ text: "inserted\nfirst\nnew\nextra\nlast", truncated: false, bytes: 0 });
+    await act(async () => { watch?.(["a.ts"]); });
     expect(loadReview("project-a")[0].anchor.start).toBe(3);
     const revised = parseUnifiedDiff("diff --git a/a.ts b/a.ts\n@@ -1,3 +1,5 @@\n+inserted\n first\n-old\n+new\n+extra\n last");
     await mount("combined", null, "project-a", revised);
     expect(gutter(3)?.closest(".group")?.textContent).toContain("Follow this code.");
-    mocks.read.mockResolvedValue({ text: "first\nreplacement\nlast", truncated: false });
-    await act(async () => { mocks.watch?.(["a.ts"]); });
+    mocks.read.mockResolvedValue({ text: "first\nreplacement\nlast", truncated: false, bytes: 0 });
+    await act(async () => { watch?.(["a.ts"]); });
     expect(host.querySelector("article")?.textContent).toContain("outdated");
     expect(loadReview("project-a")[0].anchor.excerpt).toBe("new");
     await click(button("Send to agent"));
@@ -102,14 +107,14 @@ describe("diff review loop", () => {
   });
   it("does not invalidate on partial or failed reads, but marks a deleted file outdated", async () => {
     await mount(); await add(2, "Keep this note");
-    mocks.read.mockResolvedValue({ text: "partial", truncated: true });
-    await act(async () => { mocks.watch?.(["a.ts"]); });
+    mocks.read.mockResolvedValue({ text: "partial", truncated: true, bytes: 0 });
+    await act(async () => { watch?.(["a.ts"]); });
     expect(loadReview("project-a")[0].outdated).toBe(false);
     mocks.read.mockRejectedValue(new Error("permission denied"));
-    await act(async () => { mocks.watch?.(["a.ts"]); });
+    await act(async () => { watch?.(["a.ts"]); });
     expect(loadReview("project-a")[0].outdated).toBe(false);
     mocks.read.mockRejectedValue("cannot read a.ts: No such file or directory (os error 2)");
-    await act(async () => { mocks.watch?.(["a.ts"]); });
+    await act(async () => { watch?.(["a.ts"]); });
     expect(loadReview("project-a")[0].outdated).toBe(true);
   });
   it("never resends resolved comments after reopening the project", async () => {

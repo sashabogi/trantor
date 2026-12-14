@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Search } from "lucide-react";
 import { localSessions, type Card, type FileHold, type HubClient, type Message, type Peer, type Proposal } from "../../shared/api/client";
@@ -14,14 +14,14 @@ import { buildJumpRows, filterJumpRows, formatJumpAge, type JumpSeatRow } from "
 import { openWorkspaceSeat } from "./seatIntent";
 import { formatShortcut, isJumpPaletteInput, isTextInput, jumpDigitOf } from "./shortcuts";
 
-const ATTENTION_LABEL: Readonly<Record<Attention["rank"], string>> = {
+const ATTENTION_LABEL = {
   "needs-you": "Needs you",
   done: "Done",
   working: "Working",
   idle: "Idle",
-};
+} satisfies Record<Attention["rank"], string>;
 
-function attentionDotStyle(attention: Attention): { className: string; style: CSSProperties } {
+function attentionDotStyle(attention: Attention) {
   if (attention.rank === "needs-you") {
     const color = attention.reason === "failed-turn" ? "var(--v2-bad)" : "var(--v2-warn)";
     return { className: "", style: { background: color } };
@@ -108,19 +108,19 @@ export function JumpPalette({
     setLoading(true);
     void (async () => {
       const [peers, holds, proposals, cards, sessions, messages] = await Promise.all([
-        client.peers().catch(() => [] as Peer[]),
-        client.holds().then(r => r.holds ?? []).catch(() => [] as FileHold[]),
-        client.proposals({ status: "pending" }).then(r => r.proposals ?? []).catch(() => [] as Proposal[]),
-        client.tasks().catch(() => [] as Card[]),
+        client.peers().catch(() => []),
+        client.holds().then(r => r.holds ?? []).catch(() => []),
+        client.proposals({ status: "pending" }).then(r => r.proposals ?? []).catch(() => []),
+        client.tasks().catch(() => []),
         localSessions().catch(() => []),
         (async () => {
           try {
             const me = await invoke<string>("identity_name", { base: client.baseUrl });
-            if (!me?.trim()) return [] as Message[];
+            if (!me?.trim()) return [];
             const mail = await client.inbox(me);
             return (mail.messages ?? []).filter(m => m.to === me);
           } catch {
-            return [] as Message[];
+            return [];
           }
         })(),
       ]);

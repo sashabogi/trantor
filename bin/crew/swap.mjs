@@ -22,17 +22,19 @@ export function swapOptions(args) {
   const positional = [];
   const options = { task: "code", difficulty: "medium", provider: "", model: "" };
   for (let i = 0; i < args.length; i++) {
-    const key = { "--task": "task", "--difficulty": "difficulty", "--diff": "difficulty", "--provider": "provider", "--model": "model" }[args[i]];
+    const key = { "--task": "task", "--difficulty": "difficulty", "--diff": "difficulty", "--provider": "provider", "--model": "model", "--machine": "machine", "--to-seat": "toSeat" }[args[i]];
     if (key) {
       if (!args[i + 1] || args[i + 1].startsWith("--")) throw new Error(`missing value for ${args[i]}`);
       options[key] = args[++i];
-    } else if (args[i].startsWith("--")) throw new Error(`unknown swap flag ${args[i]}`);
+    } else if (args[i] === "--keep-parked") options.keepParked = true;
+    else if (args[i].startsWith("--")) throw new Error(`unknown swap flag ${args[i]}`);
     else positional.push(args[i]);
   }
   const [from, replacement = options.provider ? from : ""] = positional;
-  if (!from || !replacement || positional.length > 2) throw new Error("usage: trantor swap <old> [new[:provider/model]] [--provider P] [--model M] [--json]");
+  if (!from || !replacement || positional.length > 2) throw new Error("usage: trantor swap <old> [new[:provider/model]] [--provider P] [--model M] [--keep-parked [--machine M | --to-seat S]] [--json]");
   const agent = replacement.split(":")[0];
   if (![from, agent].every(value => /^[A-Za-z0-9_-]+$/.test(value))) throw new Error("invalid seat name");
+  if ((options.machine || options.toSeat) && !options.keepParked) throw new Error("--machine/--to-seat requires --keep-parked");
   return { ...options, from, replacement, agent };
 }
 
@@ -68,7 +70,7 @@ export async function validateReplacement(ctx, options, status = providerStatus)
 
 export function pendingPath(ctx, agent) { return join(ctx.home, ".agent-bus", `pending-${agent}-${ctx.project}.json`); }
 
-function readPending(ctx, agent) {
+export function readPending(ctx, agent) {
   const file = pendingPath(ctx, agent);
   if (!existsSync(file)) return { wake: [], bcast: [], seen: [], ask: 0, askTo: "" };
   return JSON.parse(readFileSync(file, "utf8"));

@@ -1,3 +1,4 @@
+import { chooseQuotaContinuation } from "../../lib/quota-continuation.mjs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -24,7 +25,7 @@ import { applySeatCommitAuthor } from "../../lib/seat-worktree.mjs";
 import { shadowEnv, withSecretExports } from "../../lib/secrets.mjs";
 import { costLine } from "../../lib/state/cost.mjs";
 import { describeTurn, parseEnvelope } from "../../lib/state/driver.mjs";
-import { parseTurnTokens, reasonWithBalances } from "../../lib/turn-policy.mjs";
+import { cardRefs, parseTurnTokens, reasonWithBalances } from "../../lib/turn-policy.mjs";
 import * as usage from "../../lib/turn-usage.mjs";
 import { writeTurnState } from "../../lib/turnstate.mjs";
 
@@ -733,6 +734,10 @@ export function runnerGlobals(
   const globals = {
     spawnSeat: (shell, options) => globals.spawnSync("/bin/bash", ["-c", shell], options),
     CREW_ADAPTER_VERSION,
+    chooseQuotaContinuation,
+    mayAct: () => false,
+    runCrewCommand: async () => { throw new Error("crew command not stubbed"); },
+    continueExhaustedCard: async () => null,
     SEAT_ENV_FILE: "/nonexistent/seat-env/test.env",
     IN_SEAT_WORKTREE: false,
     balanceRows: async () => [],
@@ -747,6 +752,7 @@ export function runnerGlobals(
     redactKeys,
     reviveCommand,
     parseTurnTokens,
+    cardRefs,
     withEnvFiles,
     projectCommitAuthor,
     applySeatCommitAuthor,

@@ -145,7 +145,7 @@ describe("jumpPaletteModel", () => {
     });
     expect(rows[0]?.prNumbers).toEqual([314]);
     expect(filterJumpRows(rows, "314")).toHaveLength(1);
-    expect(filterJumpRows(rows, "PR #314")).toHaveLength(1);
+    expect(filterJumpRows(rows, `PR #${rows[0].prNumbers[0]}`)).toHaveLength(1);
   });
 
   it("formats relative age honestly", () => {
