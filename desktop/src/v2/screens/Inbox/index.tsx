@@ -2,7 +2,7 @@ import { ErrorState } from "../../ui/ErrorState";
 import { useEffect, useMemo, useState } from "react";
 import type { ScreenProps } from "../../index";
 import { openMessagesWith } from "../../shell/messagesFocus";
-import { takeInboxProject } from "../../shell/inboxIntent";
+import { takeInboxProject, takeInboxItem, watchInboxItem } from "../../shell/inboxIntent";
 import { useTasks } from "../../../shared/tasks";
 import { hasSeen, markSeen, onSeenChange } from "../../../shared/seen";
 import { useInboxData } from "./useInboxData";
@@ -22,8 +22,18 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
   const [project, setProject] = useState(() => takeInboxProject() ?? "");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<InboxSort>("ranked");
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(() => takeInboxItem());
   const [, setSeenVersion] = useState(0);
+
+  useEffect(() => watchInboxItem(() => {
+    const key = takeInboxItem();
+    if (!key) return;
+    takeInboxProject();
+    setProject("");
+    setFilter("needs");
+    setSearch("");
+    setSelectedKey(key);
+  }), []);
 
   useEffect(() => onSeenChange(() => setSeenVersion(version => version + 1)), []);
   const items = useMemo(() => makeInboxItems({
@@ -41,9 +51,10 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
   const selected = visible.find(item => item.key === selectedKey) ?? null;
 
   useEffect(() => {
+    if (!data.loaded) return;
     if (selected || (selectedKey && visible.some(item => item.key === selectedKey))) return;
     setSelectedKey(firstRankedKey);
-  }, [selected, selectedKey, visible, firstRankedKey]);
+  }, [data.loaded, selected, selectedKey, visible, firstRankedKey]);
   useEffect(() => {
     if (selected?.kind !== "question" || hasSeen(selected.message.id)) return;
     markSeen(selected.message.id);

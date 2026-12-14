@@ -543,7 +543,7 @@ describe("waiting item in bottom bar (#16258)", () => {
     expect(onFocusSeat).toHaveBeenCalledWith("proj-b", "codex-8:proj-b");
   });
 
-  it("counts only waiting seats in wired BottomBar and focuses that seat on click", async () => {
+  it("counts Inbox needs-you items and focuses a known blocked seat on click", async () => {
     const now = Date.now();
     const onFocusSeat = vi.fn();
     const peers: Peer[] = [
@@ -561,7 +561,7 @@ describe("waiting item in bottom bar (#16258)", () => {
       if (path.startsWith("/holds")) return { status: 200, body: JSON.stringify({ holds: [] }) };
       if (path.startsWith("/proposals")) return { status: 200, body: JSON.stringify({ proposals: [] }) };
       if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks: [] }) };
-      if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [], cursor: 0 }) };
+      if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162660, from: "codex-8:proj-b", to: "operator", project: "proj-b", text: "Approval required", ts: now }], cursor: 0 }) };
       return { status: 200, body: JSON.stringify(report()) };
     });
     await act(async () => {
@@ -571,5 +571,32 @@ describe("waiting item in bottom bar (#16258)", () => {
     expect(btn?.textContent).toBe("1 waiting");
     act(() => btn?.click());
     expect(onFocusSeat).toHaveBeenCalledWith("proj-b", "codex-8:proj-b");
+  });
+});
+
+
+describe("fleet Inbox waiting source (#16266)", () => {
+  it.each(["question", "proposal"])("counts an inbox-only %s across projects and opens its Inbox item", async kind => {
+    const now = Date.now();
+    const onOpenInbox = vi.fn();
+    const onFocusSeat = vi.fn();
+    const client = new HubClient("http://test");
+    mockIPC((command) => command === "identity_name" ? "operator" : command === "machine_id" ? "studio-mac" : null);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: kind === "question" ? [
+      { id: 162661, from: "trantor-duty", to: "operator", project: "trantor-duty", text: "Please choose the next step", ts: now - 13 * 3600_000 },
+      { id: 162662, from: "other", to: "someone-else", project: "other", text: "Not your question", ts: now },
+    ] : [], cursor: 0 });
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: kind === "proposal" ? [
+      { id: 162663, session: "external-tool", project: "other-project", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: now },
+    ] : [], pendingCount: kind === "proposal" ? 1 : 0 });
+    await act(async () => root.render(<BottomBar client={client} onOpenUsage={() => {}} onOpenInbox={onOpenInbox} onFocusSeat={onFocusSeat} />));
+    const button = host.querySelector<HTMLButtonElement>("[data-bar-waiting]");
+    expect(button?.textContent).toBe("1 waiting");
+    act(() => button?.click());
+    expect(onFocusSeat).not.toHaveBeenCalled();
+    expect(onOpenInbox).toHaveBeenCalledWith(kind === "question" ? "message-162661" : "proposal-other-project-162663");
   });
 });

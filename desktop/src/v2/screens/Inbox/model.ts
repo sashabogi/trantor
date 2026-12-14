@@ -186,6 +186,11 @@ export function waitsOnYou(item: InboxItem, settled: ReadonlySet<string> = new S
   return !settled.has(item.key) && !isStale(item) && !isAnswered(item);
 }
 
+/** Shared fleet-wide Needs you selection for the Inbox and bottom bar. */
+export function needsYouItems(items: InboxItem[], settled: ReadonlySet<string> = new Set()): InboxItem[] {
+  return items.filter(item => waitsOnYou(item, settled));
+}
+
 /** The same rule for a bare question, for screens that do not build Inbox items. */
 export function questionWaits(message: Message, all: Message[], cards: Card[]): boolean {
   return asksSomething(message) && !hasAnswered(message.id) && !stalenessOf(message, all, [], cards).stale;

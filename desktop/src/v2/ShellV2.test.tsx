@@ -467,6 +467,17 @@ describe("ShellV2 reopen state", () => {
     expect(mem.get("trantor.v2.screen")).toBe("inbox");
   });
 
+  it("clicking an inbox-only waiting item opens that item in Inbox (#16266)", async () => {
+    const messages = [{ id: 162667, from: "trantor-duty", to: "operator", project: "trantor-duty", text: "Choose the next step", ts: Date.now() - 13 * 3600_000 }];
+    overrides.set("hub_request", { status: 200, body: JSON.stringify({ ...JSON.parse(EMPTY), messages }) });
+    await mount();
+    expect(host.querySelector("[data-bar-waiting]")?.textContent).toBe("1 waiting");
+    await click("[data-bar-waiting]");
+    expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("inbox");
+    expect(host.querySelector("main")?.textContent).toContain("1 need you");
+    expect(host.querySelector("main")?.textContent).toContain("Choose the next step");
+  });
+
   it("clicking '1 waiting' in the bottom bar opens the seat's project Workspace and focuses its tab (#16258)", async () => {
     const now = Date.now();
     const peers = [
@@ -490,6 +501,7 @@ describe("ShellV2 reopen state", () => {
       if (command === "hub_request") {
         const path = String((args as { path?: string })?.path ?? "");
         if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
+        if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162666, from: "codex-8:trantor", to: "operator", project: "trantor", text: "Approval required", ts: now }], cursor: 0 }) };
         return { status: 200, body: EMPTY };
       }
       return null;
