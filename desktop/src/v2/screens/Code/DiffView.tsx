@@ -1,5 +1,6 @@
 // Combined lines scroll within their hunk; split lines wrap in equal columns with shared row heights.
 import { useEffect, useState, type MouseEvent } from "react";
+import { ReviewHunk, ReviewLine } from "./ReviewLine";
 import { FileText, History } from "lucide-react";
 import { Seg } from "../../ui/Seg";
 import { IconButton } from "../../ui/IconButton";
@@ -131,15 +132,15 @@ function HunkBlock({ file, hunk, layout, busy, onAddToChat, onApply, blame, side
       {blame?.error && <div role="alert" className="px-3 py-1 text-v2-small text-[var(--v2-bad)]">{blame.error}</div>}
       {error && <ErrorState title={error} />}
       {layout === "combined"
-        ? <div className="min-w-0 overflow-x-auto">{hunk.lines.map((l, i) => <CombinedLine key={i} l={l} index={i} selected={selected.has(i)} onSelect={onApply ? select : undefined} blame={blame?.lines} />)}</div>
+        ? <div className="min-w-0 overflow-x-auto">{hunk.lines.map((l, i) => <ReviewLine key={i} file={file} hunk={hunk} line={l}><CombinedLine l={l} index={i} selected={selected.has(i)} onSelect={onApply ? select : undefined} blame={blame?.lines} /></ReviewLine>)}</div>
         : <div className="min-w-0">{pairHunk(hunk).map((r, i) => {
           const left = r.left ? hunk.lines.indexOf(r.left) : undefined;
           const right = r.right ? hunk.lines.indexOf(r.right) : undefined;
           return <div key={i} data-diff-row className="flex min-w-0">
             {blame === undefined ? null : <BlameCell line={blame?.lines?.get(r.left?.oldNo ?? -1) ?? null} uncommitted={!!blame.lines && !r.left && !!r.right} />}
             <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-[var(--v2-edge)]">
-              <SplitCell l={r.left} side="left" index={left} selected={left !== undefined && selected.has(left)} onSelect={onApply ? select : undefined} />
-              <SplitCell l={r.right} side="right" index={right} selected={right !== undefined && selected.has(right)} onSelect={onApply ? select : undefined} />
+              <ReviewLine file={file} hunk={hunk} line={r.left} side="old"><SplitCell l={r.left} side="left" index={left} selected={left !== undefined && selected.has(left)} onSelect={onApply ? select : undefined} /></ReviewLine>
+              <ReviewLine file={file} hunk={hunk} line={r.right} side="new"><SplitCell l={r.right} side="right" index={right} selected={right !== undefined && selected.has(right)} onSelect={onApply ? select : undefined} /></ReviewLine>
             </div>
           </div>;
         })}</div>}
@@ -170,7 +171,7 @@ function DiffBody({ file, layout, busy, onAddToChat, apply, blame, side }: {
   return (
     <div className="min-w-0">
       {file.binary && <div className="px-4 py-3 text-v2-body text-[var(--v2-muted)]">Binary file: git shows no text diff.</div>}
-      {file.hunks.map(h => <HunkBlock key={h.header} file={file} hunk={h} layout={layout} busy={busy} onAddToChat={onAddToChat} onApply={apply} blame={blame} side={side} />)}
+      {file.hunks.map(h => <ReviewHunk key={h.header}><HunkBlock file={file} hunk={h} layout={layout} busy={busy} onAddToChat={onAddToChat} onApply={apply} blame={blame} side={side} /></ReviewHunk>)}
     </div>
   );
 }
