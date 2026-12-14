@@ -211,7 +211,7 @@ pub(crate) struct HandoffProgress {
 }
 
 /// Which projects have a handoff chain in flight right now. Two projects can hand off at once;
-/// the frontend busy-gates its click per project, so one project never runs two chains. Queried
+/// admission is atomic across the watcher and webview commands. Queried
 /// on lens mount as well — an event alone would race a lens switch mid-chain.
 #[derive(Default)]
 pub(crate) struct HandoffChains(pub(crate) std::sync::Mutex<Vec<String>>);
@@ -225,14 +225,15 @@ pub(crate) struct HandoffChainGuard {
 }
 
 impl HandoffChainGuard {
-    pub(crate) fn begin(app: tauri::AppHandle, project: &str) -> Self {
+    pub(crate) fn begin(app: tauri::AppHandle, project: &str) -> Result<Self, String> {
         use tauri::{Emitter, Manager};
         {
             let chains = app.state::<HandoffChains>();
             let mut v = lock_or_recover(&chains.0);
-            if !v.iter().any(|p| p == project) {
-                v.push(project.to_string());
+            if v.iter().any(|p| p == project) {
+                return Err(format!("a handoff is already running for {project}"));
             }
+            v.push(project.to_string());
         }
         let _ = app.emit(
             HANDOFF_PROGRESS_EVENT,
@@ -241,10 +242,10 @@ impl HandoffChainGuard {
                 active: true,
             },
         );
-        Self {
+        Ok(Self {
             app,
             project: project.to_string(),
-        }
+        })
     }
 }
 
@@ -279,15 +280,16 @@ pub(crate) async fn handoff_now(
     project: String,
     reason: Option<String>,
 ) -> Result<String, String> {
+    let _chain = HandoffChainGuard::begin(app, project.trim())?;
     crate::handoff_state::chain_begin(project.trim());
-    let result = run_handoff(app, project.clone(), reason).await;
+    let result = run_handoff(project.clone(), reason).await;
     if let Err(error) = &result {
         crate::handoff_state::chain_stage(project.trim(), "FAILED", Some(error.clone()));
     }
     result
 }
 
-async fn run_handoff(app: tauri::AppHandle, project: String, reason: Option<String>) -> Result<String, String> {
+async fn run_handoff(project: String, reason: Option<String>) -> Result<String, String> {
     let project = project.trim().to_string();
     if project.is_empty() {
         return Err("project is required".into());
@@ -323,9 +325,6 @@ async fn run_handoff(app: tauri::AppHandle, project: String, reason: Option<Stri
         return Err(why);
     }
 
-    // Mark the pane for the whole chain — summarize (~50s), idle gate, kill, reopen, kickoff —
-    // so the Workspace tab says the session is doomed before anyone types into it (#6081).
-    let _chain = HandoffChainGuard::begin(app, &project);
     // #6528: the chain is now traceable. Tonight's fire left app-trace.log empty because this
     // command never traced a single step — an undiagnosable incident is its own bug.
     app_trace(&format!("handoff[{project}]: chain started (reason {reason})"));

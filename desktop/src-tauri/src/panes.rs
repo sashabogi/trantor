@@ -76,7 +76,7 @@ fn has_foreground_agent(reply: &serde_json::Value) -> bool {
         }))
 }
 
-fn read_orchestrator_states() -> Result<std::collections::HashMap<String, String>, String> {
+pub(crate) fn read_orchestrator_states() -> Result<std::collections::HashMap<String, String>, String> {
     let rows = std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt"))
         .unwrap_or_default();
     let out = identity_env::command("herdr")

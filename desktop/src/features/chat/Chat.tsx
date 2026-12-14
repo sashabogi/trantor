@@ -1116,12 +1116,11 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   // "unattended") — the rust side REJECTS anything else, so a rename here is a broken banner,
   // not a cosmetic choice. Caught live at integration: the seats shipped "button"/"long-run"
   // and every hand-off would have errored at the seam.
-  const startHandoff = useCallback((reason: "clicked" | "countdown" | "unattended") => {
+  const startHandoff = useCallback((reason: "clicked" | "countdown") => {
     if (handoffBusy) return;
     setHandoffBusy(true);
     setHandoffError(null);
     if (reason === "countdown") addDivider("handoff countdown expired - handing off now");
-    if (reason === "unattended") addDivider("full auto reached the handoff threshold - handing off now");
     invokeFn<string>("handoff_now", { project, reason })
       .catch(e => setHandoffError(String(e)))
       .finally(() => setHandoffBusy(false));
@@ -1161,13 +1160,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     autoHandoffKey.current = key;
     startHandoff("countdown");
   }, [bannerArmedAt, countdown.expired, project, startHandoff]);
-  useEffect(() => {
-    if (!bannerOffered || !longRun) return;
-    const key = `${project}:long-run:${chat.meta.context.frac ?? 0}`;
-    if (autoHandoffKey.current === key) return;
-    autoHandoffKey.current = key;
-    startHandoff("unattended");
-  }, [bannerOffered, chat.meta.context.frac, longRun, project, startHandoff]);
+  // Unattended handoffs are owned by the Rust app watcher, including off-screen projects.
 
   // CSS custom properties have no key in React's CSSProperties, so the variable is declared as
   // part of the object's own type — an intersection, not an assertion: every key is checked.
