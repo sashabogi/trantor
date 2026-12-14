@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.91 (2026-12-13)
+
+- The git bar in Developer mode is laid out as two aligned pairs, Pull and Push, then New branch and Switch branch, with icons. Pull and Push show how many commits are waiting in a small count and turn primary when there's something to sync. A disabled button explains itself in a tooltip instead of pushing the row out of line.
+- Add a machine fills in the matching host from your SSH config when you pick a Tailscale device, so a machine you already reach over SSH works without retyping its user and key.
+
 ## CLI 0.18.201 (2026-12-13)
 
 - Adding a machine uses your SSH config. When the Tailscale device you pick matches a `Host` in `~/.ssh/config` (same IP or DNS name), Trantor suggests that host, with its user and key, instead of the bare IP. If SSH sign-in fails, the error names the user and keys that were tried and the matching config host. The tool check reports every missing tool (Node, Trantor, herdr) at once.
