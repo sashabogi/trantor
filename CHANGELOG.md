@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.95 (2026-12-14)
+
+- The jump palette (Cmd-J) puts a seat first when something of its is waiting on you in the Inbox, such as a question, and says why on the row ("question waiting 13h").
+
+## CLI 0.18.202 (2026-12-14)
+
+- When a seat runs out of usage while it holds a card, Trantor keeps the card moving. It looks at live capacity and picks, in order: another signed-in account for the same provider, the same provider on a machine that still has headroom, or another provider that is at least as good at that kind of task. In orchestrator mode it moves the card there itself and tells the orchestrator what it did; otherwise it tells the orchestrator the exact command. Usage numbers that are stale never count as headroom. If there is no headroom anywhere, the seat waits and picks up again at its reset, as before.
+- `trantor seat-why` and `trantor doctor` show what was decided for a seat that ran out.
+- A per-project autonomy switch, auto-swap, controls this. It follows the project's mode unless you set it.
+
 ## Trantor 2.1.94 (2026-12-13)
 
 - Press Cmd-J to jump to any seat or session across all your projects and machines. The ones that need you come first, then the ones that finished, then the rest. Cmd-1 to Cmd-6 jump straight to the first six, and you can filter by seat, project, machine, card number or PR.
