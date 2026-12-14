@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.94 (2026-12-13)
+
+- Press Cmd-J to jump to any seat or session across all your projects and machines. The ones that need you come first, then the ones that finished, then the rest. Cmd-1 to Cmd-6 jump straight to the first six, and you can filter by seat, project, machine, card number or PR.
+- Seat tabs, the Inbox and the Agents list now share one order: needs you, done, working, idle.
+- When anything is waiting on you, in any project, the bottom bar shows "N waiting". Click it to go straight to it.
+- The mode switcher now always shows the mode the hub actually has, and clicking a mode always takes effect. Before, it could show Orchestrator while landing was still blocked as Developer.
+
 ## Trantor 2.1.93 (2026-12-13)
 
 - Review a seat's changes right in the diff. Hover a line and choose +, or press c, to leave a comment; shift-click or drag to comment on a range. Comments stay on the same code after the agent revises it, and a comment whose code is gone is kept as outdated instead of disappearing.
