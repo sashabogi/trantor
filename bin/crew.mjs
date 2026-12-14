@@ -10,6 +10,7 @@ import { createHerdrAdapter, spawnHerdr } from "./crew/herdr.mjs";
 import { resolveSpec, reportSkipped } from "./crew/models.mjs";
 import { openOrchestrator } from "./crew/open.mjs";
 import { restoreOrchestrators } from "./crew/restore.mjs";
+import { continueParkedSeat } from "./crew/continue.mjs";
 import { performSwap, swapOptions, swapRuntime, swapSigner } from "./crew/swap.mjs";
 import { SWAP_HERE_ENV, seatDirHere, swapElsewhere } from "./crew/remote-swap.mjs";
 import { redactKeys } from "../lib/redact.mjs";
@@ -62,7 +63,8 @@ function parseUpArgs(args) {
   const result = { task: "code", difficulty: "medium", specs: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--task") result.task = args[++index] || "code";
+    if (arg === "--await-contract") ctx.awaitContract = true;
+    else if (arg === "--task") result.task = args[++index] || "code";
     else if (arg === "--difficulty" || arg === "--diff") result.difficulty = args[++index] || "medium";
     else if (arg === "--as") {
       result.persona = args[++index];
@@ -203,6 +205,7 @@ async function swap(args) {
   if (resolveAgentLaunchSpecs([options.replacement], readConfig()).disabled.length) throw new Error(`replacement ${options.agent} is disabled in agent settings`);
   if (!guardCrossProjectUp(ctx)) throw new Error("cross-project swap refused");
   if (ctx.dry) throw new Error("swap requires a live bus; dry-run cannot verify a handoff");
+  if (options.keepParked) return continueParkedSeat(ctx, options);
   // #14850: the replacement goes where the old seat runs. Not here: swap it on its own machine.
   const here = readRows(ctx).some(row => row.project === ctx.project && row.persona === options.from)
     || seatProcesses(ctx, ctx.project, options.from).length > 0;

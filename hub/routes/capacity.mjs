@@ -54,7 +54,9 @@ export async function routeCapacity({ req, res, P, auth, ctx }) {
   const lastRows = turnTelemetry.readRows({ since: nowMs - 7 * 86400e3 });
   const { low, pct } = lowThresholds();
   const seats = seatsView({ peers: state.peers, lastRows, messages: state.messages, nowMs, onlineMs: ONLINE_MS });
-  const visibleSeats = filterReadable(auth, seats, (s) => s.project);
+  const visibleSeats = filterReadable(auth, seats, (s) => s.project).map(seat => ({ ...seat,
+    card: state.tasks.find(t => t.project === seat.project && t.assignee === seat.session
+      && ["todo", "doing", "testing", "blocked"].includes(t.status))?.id || 0 }));
   const seatKey = (s) => `${s.persona}\u0000${s.project}`;
   const visibleKeys = new Set(visibleSeats.map(seatKey));
   // One-shot receipts have no presence seat: their visibility is project-readability of the

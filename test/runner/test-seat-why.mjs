@@ -155,5 +155,15 @@ console.log("\nToday's spend (#6134):");
     !!seatWhy("ttwhy", "codex", { dir: env().dir, pidCheck: noPids }).today);
 }
 
+{
+  const { dir, put } = env();
+  const summary = "#42 moved to kimi-2 on linuxbox: same provider has fresh headroom";
+  put("park-codex-ttwhy.json", JSON.stringify({ reason: "exhausted", until: now + 60000,
+    ts: now - 1000, held: 0, bounded: false, continuation: { summary } }));
+  const r = seatWhy("ttwhy", "codex", { dir, now, pidCheck: () => pid(4242) });
+  ok("exhausted seat explains the recorded continuation", r.state === "parked" && r.why.includes(summary), r.why);
+  ok("known quota reset says it resumes itself without promising a direct wake", /resumes itself/.test(r.advice) && !/direct message/.test(r.advice), r.advice);
+}
+
 console.log(`\nseat-why drills: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
