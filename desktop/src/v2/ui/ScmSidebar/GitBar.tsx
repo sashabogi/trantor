@@ -2,6 +2,7 @@
 // Every action first re-reads the checkout and refuses when the branch, HEAD or the changed files moved
 // since the operator looked, so a click never acts on a checkout the operator has not seen.
 import { useState } from "react";
+import { ArrowDown, ArrowUp, GitBranch as GitBranchIcon, GitBranchPlus } from "lucide-react";
 import { Button } from "../Button";
 import { Dialog } from "../Dialog";
 import { Input } from "../Input";
@@ -40,6 +41,19 @@ export async function stillTrue(project: string, scope: GitScopeArg, seen: SeenC
 }
 
 type Dirty = { name: string; reason: string };
+
+function CountChip({ count, tone, onAccent = false }: { count: number; tone: "warn" | "accent"; onAccent?: boolean }) {
+  const style = onAccent
+    ? "bg-[var(--v2-on-accent)]/20 text-[var(--v2-on-accent)]"
+    : tone === "warn"
+      ? "bg-[var(--v2-warn-soft)] text-[var(--v2-warn)]"
+      : "bg-[var(--v2-accent-soft)] text-[var(--v2-accent-text)]";
+  return (
+    <span data-count={count} className={`v2-mono inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-v2-micro font-semibold tabular-nums leading-none ${style}`}>
+      {count}
+    </span>
+  );
+}
 
 export function GitBar({ project, scope, snap, onMutated }: {
   project: string; scope: GitScopeArg; snap: CheckoutRead; onMutated: () => void;
@@ -87,34 +101,71 @@ export function GitBar({ project, scope, snap, onMutated }: {
     if (result.status !== "done") throw new Error(result.reason);
   });
   const openSwitch = () => {
+    if (branches !== null) { setBranches(null); return; }
     setError(null);
+    setCreating(false);
     void scopeBranches(project, scope).then(list => setBranches(list.branches.filter(b => !b.remote && !b.current))).catch(e => setError(e instanceof Error ? e.message : String(e)));
   };
 
+  const behind = snap.behind ?? 0;
+  const ahead = snap.ahead ?? 0;
   const working = busy ? "Working" : null;
-  const pushReason = working ?? (snap.upstream && snap.ahead === 0 ? "Nothing to push" : null);
+  const pushReason = working ?? (snap.upstream && ahead === 0 ? "Nothing to push" : null);
   const pullReason = working ?? (!snap.upstream ? "This branch has no upstream to pull from" : null);
   const nameReason = working ?? (!name.trim() ? "Name the branch first" : /\s/.test(name.trim()) ? "A branch name has no spaces" : null);
+  const pullPrimary = !pullReason && behind > 0;
+  const pushPrimary = !pushReason && !pullPrimary && (ahead > 0 || !snap.upstream);
+  const branchTone = behind > 0 ? "text-[var(--v2-warn)]" : ahead > 0 ? "text-[var(--v2-accent-text)]" : "text-[var(--v2-ok)]";
+  const actionClass = "w-full min-w-0 whitespace-nowrap !gap-1 !px-1.5 !text-v2-small";
+  const activeBranchClass = "!border-[var(--v2-accent-text)] !bg-[var(--v2-accent-soft)] !text-[var(--v2-text)]";
   return (
-    <div data-git-bar className="flex flex-col gap-1.5 px-3 pb-2">
-      <div className="flex flex-wrap gap-1.5">
-        <Button data-git-action="pull" disabledReason={pullReason} title="Pull, fast-forward only" onClick={pull}>Pull{snap.behind ? ` ↓${snap.behind}` : ""}</Button>
-        <Button data-git-action="push" disabledReason={pushReason} title="Push to the upstream" onClick={push}>Push{snap.ahead ? ` ↑${snap.ahead}` : ""}</Button>
-        <Button data-git-action="new-branch" disabledReason={working} onClick={() => setCreating(c => !c)}>New branch</Button>
-        <Button data-git-action="switch" disabledReason={working} onClick={openSwitch}>Switch branch</Button>
+    <div data-git-bar className="flex flex-col gap-1.5 border-b border-[var(--v2-edge-soft)] px-3 py-2">
+      <div data-git-actions className="grid grid-cols-2 auto-rows-fr gap-1.5">
+        <Button data-git-action="pull" variant={pullPrimary ? "primary" : "secondary"} disabledReason={pullReason} disabledReasonPlacement="tooltip"
+          aria-label={behind > 0 ? `Pull (${behind} behind)` : undefined}
+          title={behind > 0 ? `Pull ${behind} ${behind === 1 ? "commit" : "commits"}, fast-forward only` : "Pull, fast-forward only"}
+          icon={<ArrowDown size={13} aria-hidden className={pullPrimary ? undefined : behind > 0 ? "text-[var(--v2-warn)]" : "text-[var(--v2-accent-text)]"} />}
+          onClick={pull} className={actionClass}>
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+            <span className="truncate">Pull</span>
+            {behind > 0 && <CountChip count={behind} tone="warn" onAccent={pullPrimary} />}
+          </span>
+        </Button>
+        <Button data-git-action="push" variant={pushPrimary ? "primary" : "secondary"} disabledReason={pushReason} disabledReasonPlacement="tooltip"
+          aria-label={ahead > 0 ? `Push (${ahead} ahead)` : undefined}
+          title={ahead > 0 ? `Push ${ahead} ${ahead === 1 ? "commit" : "commits"} to ${snap.upstream ?? "upstream"}` : "Push to the upstream"}
+          icon={<ArrowUp size={13} aria-hidden className={pushPrimary ? undefined : "text-[var(--v2-accent-text)]"} />}
+          onClick={push} className={actionClass}>
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+            <span className="truncate">Push</span>
+            {ahead > 0 && <CountChip count={ahead} tone="accent" onAccent={pushPrimary} />}
+          </span>
+        </Button>
+        <Button data-git-action="new-branch" variant={creating ? "secondary" : "quiet"} aria-expanded={creating} disabledReason={working} disabledReasonPlacement="tooltip"
+          title="Create a new branch from the current checkout"
+          icon={<GitBranchPlus size={13} aria-hidden className="text-[var(--v2-accent-text)]" />}
+          onClick={() => { setBranches(null); setCreating(c => !c); }} className={`${actionClass} ${creating ? activeBranchClass : ""}`}>
+          <span className="block truncate">New branch</span>
+        </Button>
+        <Button data-git-action="switch" variant={branches !== null ? "secondary" : "quiet"} aria-expanded={branches !== null} disabledReason={working} disabledReasonPlacement="tooltip"
+          title="Switch to another local branch"
+          icon={<GitBranchIcon size={13} aria-hidden className={branchTone} />}
+          onClick={openSwitch} className={`${actionClass} ${branches !== null ? activeBranchClass : ""}`}>
+          <span className="block truncate">Switch branch</span>
+        </Button>
       </div>
       {creating && (
-        <div className="flex items-center gap-1.5">
-          <div className="min-w-0 flex-1"><Input id="v2-new-branch" label="New branch name" value={name} onChange={e => setName(e.target.value)} placeholder={`from ${snap.branch || "HEAD"}`}
-            onKeyDown={e => { if (e.key === "Enter" && !nameReason) create(); if (e.key === "Escape") setCreating(false); }} className="v2-mono" /></div>
-          <Button data-git-action="create" variant="primary" disabledReason={nameReason} onClick={create}>Create and switch</Button>
+        <div className="flex flex-col gap-1.5">
+          <Input id="v2-new-branch" label="New branch name" value={name} onChange={e => setName(e.target.value)} placeholder={`from ${snap.branch || "HEAD"}`}
+            onKeyDown={e => { if (e.key === "Enter" && !nameReason) create(); if (e.key === "Escape") setCreating(false); }} className="v2-mono" />
+          <Button data-git-action="create" variant="primary" disabledReason={nameReason} disabledReasonPlacement="tooltip" onClick={create} className="w-full">Create and switch</Button>
         </div>
       )}
       {branches && (
         <div data-branch-list className="flex flex-col">
           {branches.length === 0 && <div className="text-v2-body text-[var(--v2-muted)]">No other local branch.</div>}
           {branches.map(b => (
-            <Button key={b.name} variant="quiet" data-switch-to={b.name} disabledReason={working} title={b.worktree ? `Checked out in ${b.worktree}` : `Switch to ${b.name}`}
+            <Button key={b.name} variant="quiet" data-switch-to={b.name} disabledReason={working} disabledReasonPlacement="tooltip" title={b.worktree ? `Checked out in ${b.worktree}` : `Switch to ${b.name}`}
               onClick={() => { setBranches(null); switchTo(b.name, "ask"); }} className="v2-mono justify-start">{b.name}</Button>
           ))}
         </div>
