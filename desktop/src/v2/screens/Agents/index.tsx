@@ -7,6 +7,7 @@ import { seatName } from "../../../features/workspace/paneTargets";
 import { Button, IconButton, type ScreenProps } from "../../index";
 import { Tabs } from "../../ui/Tabs";
 import { ErrorState } from "../../ui/ErrorState";
+import { PageHeader } from "../../ui/PageHeader";
 import { useCrew } from "../Workspace/useCrew";
 import { RosterTab } from "./RosterTab";
 import { OverseerColumn } from "./OverseerColumn";
@@ -25,19 +26,15 @@ type TabId = (typeof TABS)[number]["id"];
 function Header({ project, data, crew }: { project: string; data: ReturnType<typeof useAgentsData>; crew: ReturnType<typeof useCrew> }) {
   const c = headerCounts(data.views);
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <h1 className="m-0 text-v2-heading font-[650]">Agents</h1>
-        <div className="text-v2-body text-[var(--v2-muted)]">
-          {project || "no project"} · {c.live} live · {c.working} working
-          {c.needsYou > 0 && <> · <span className="text-[var(--v2-warn)]">{c.needsYou} needs you</span></>}
-          {c.offline > 0 && <> · {c.offline} offline ({c.offlineNames.join(", ")})</>}
-        </div>
-      </div>
+    <PageHeader title="Agents" subtitle={<>
+      {project || "no project"} · {c.live} live · {c.working} working
+      {c.needsYou > 0 && <> · <span className="text-[var(--v2-warn)]">{c.needsYou} needs you</span></>}
+      {c.offline > 0 && <> · {c.offline} offline ({c.offlineNames.join(", ")})</>}
+    </>} actions={
       <SeatPicker crew={crew} trigger={p => (
         <Button variant="primary" {...p} icon={<Plus size={13} />}>Add seat</Button>
       )} />
-    </div>
+    } />
   );
 }
 

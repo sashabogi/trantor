@@ -5,7 +5,7 @@
 import type * as monacoTypes from "monaco-editor";
 
 export const V2_MONACO_THEME = "trantor-v2";
-const LINE_HEIGHT_RATIO = 1.65; // .v2-composer-field in v2/theme.css, the only v2 line-height
+const LINE_HEIGHT_RATIO = 1.65; // .v2-composer-field in v2/theme.css
 
 /** Token key → [CSS custom property, fallback mirroring v2/theme.css]. */
 export const V2_TOKENS = {

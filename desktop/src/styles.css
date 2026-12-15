@@ -10,15 +10,24 @@
    The old --color-tr-* names keep working (every view references them); their VALUES moved to
    the neutral system. Status hues are unchanged — they match the cmux sidebar and crew-runner. */
 @theme {
-  /* #14208: the 2.0 type scale. The 2.0 shell may use only these sizes (text-v2-micro … text-v2-display)
+  /* #14208: the 2.0 type scale. The 2.0 shell may use only these roles (text-v2-micro … text-v2-display)
      and the radii rounded-sm, -md, -lg, -xl and -full (4, 6, 8, 12 px); the lint gate refuses anything else. */
-  --text-v2-micro: 10px;
-  --text-v2-small: 11px;
-  --text-v2-body: 12px;
-  --text-v2-base: 13px;
-  --text-v2-title: 15px;
-  --text-v2-heading: 20px;
-  --text-v2-display: 26px;
+  --text-v2-micro: var(--v2-type-micro);
+  --text-v2-micro--line-height: var(--v2-type-micro-line);
+  --text-v2-small: var(--v2-type-small);
+  --text-v2-small--line-height: var(--v2-type-small-line);
+  --text-v2-body: var(--v2-type-body);
+  --text-v2-body--line-height: var(--v2-type-body-line);
+  --text-v2-base: var(--v2-type-base);
+  --text-v2-base--line-height: var(--v2-type-base-line);
+  --text-v2-reading: var(--v2-type-reading);
+  --text-v2-reading--line-height: var(--v2-type-reading-line);
+  --text-v2-title: var(--v2-type-title);
+  --text-v2-title--line-height: var(--v2-type-title-line);
+  --text-v2-heading: var(--v2-type-heading);
+  --text-v2-heading--line-height: var(--v2-type-heading-line);
+  --text-v2-display: var(--v2-type-display);
+  --text-v2-display--line-height: var(--v2-type-display-line);
   --color-tr-bg:      #131316;   /* window backdrop the panel floats on */
   --color-tr-panel:   #1e1e22;   /* cards / raised surfaces */
   --color-tr-edge:    #2a2a30;   /* hairline borders */

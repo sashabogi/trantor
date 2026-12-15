@@ -108,6 +108,22 @@
   --v2-composer-shadow: inset 0 1px rgba(255,255,255,.04), 0 10px 28px -16px rgba(0,0,0,.55);
   --v2-font: Inter, system-ui, -apple-system, "Helvetica Neue", sans-serif;
   --v2-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --v2-type-micro: 11px;
+  --v2-type-micro-line: 14px;
+  --v2-type-small: 11px;
+  --v2-type-small-line: 14px;
+  --v2-type-body: 12px;
+  --v2-type-body-line: 16px;
+  --v2-type-base: 13px;
+  --v2-type-base-line: 18px;
+  --v2-type-reading: 14px;
+  --v2-type-reading-line: 20px;
+  --v2-type-title: 15px;
+  --v2-type-title-line: 20px;
+  --v2-type-heading: 20px;
+  --v2-type-heading-line: 26px;
+  --v2-type-display: 26px;
+  --v2-type-display-line: 32px;
 }
 
 .v2-root {
@@ -125,6 +141,14 @@
 .v2-root :focus-visible { outline: 1px solid var(--v2-accent); outline-offset: 1px; }
 .v2-root ::selection { background: rgba(155, 161, 255, 0.28); }
 .v2-mono { font-family: var(--v2-mono); }
+.v2-section-label {
+  font-size: var(--v2-type-micro);
+  line-height: var(--v2-type-micro-line);
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--v2-muted);
+}
 .v2-hover:hover:not(:disabled) { background: var(--v2-raised); color: var(--v2-text); }
 
 /* #14512: the PanelToggle primitive. Shaded means

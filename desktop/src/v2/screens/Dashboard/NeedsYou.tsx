@@ -74,14 +74,14 @@ export function NeedsYou({ items, d, onNavigate }: { items: QueueItem[]; d: Deci
     <section aria-labelledby={heading} className="rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-panel)]">
       <div className="flex items-center gap-2 border-b border-[var(--v2-edge)] px-[14px] py-[10px]">
         <AlertTriangle size={15} aria-hidden className="text-[var(--v2-warn)]" />
-        <h2 id={heading} className="m-0 text-v2-base font-semibold">Needs you <span className="v2-mono text-[var(--v2-warn)]">{actionable.length}</span></h2>
+        <h2 id={heading} className="m-0 text-v2-base font-semibold">Needs you <span className="tabular-nums text-[var(--v2-warn)]">{actionable.length}</span></h2>
       </div>
       {d.error && <ErrorState title="Decision could not be saved" detail={d.error} />}
       {actionable.length === 0 && <EmptyState inline title="Nothing needs an answer." />}
       {shownActionable.map(item => <QueueRow key={item.key} item={item} d={d} onNavigate={onNavigate} />)}
       {drills.length > 0 && (
         <div className="border-y border-[var(--v2-edge)] px-[14px] pb-1 pt-2">
-          <h3 title="Cards in testing that wait for a verification run on the built thing" className="m-0 text-v2-small font-semibold uppercase tracking-[0.08em] text-[var(--v2-muted)]">Waiting for a drill <span className="v2-mono">{drillCount}</span></h3>
+          <h3 title="Cards in testing that wait for a verification run on the built thing" className="v2-section-label m-0">Waiting for a drill <span className="tabular-nums">{drillCount}</span></h3>
         </div>
       )}
       {shownDrills.map(item => <QueueRow key={item.key} item={item} d={d} onNavigate={onNavigate} />)}

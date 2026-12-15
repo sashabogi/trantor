@@ -111,6 +111,8 @@ describe("PlansBar", () => {
     expect(footer).not.toBeNull();
     expect(footer?.className).toContain("h-[26px]");
     expect(footer?.className).toContain("flex-nowrap");
+    expect(footer?.className).not.toContain("v2-mono");
+    expect(footer?.querySelector('[data-chip="claude"] .tabular-nums')).not.toBeNull();
     expect(footer?.querySelector("[data-machine]")).toBeNull();
     expect(footer?.querySelector("[data-bar-hosts]")?.textContent).toContain("3 hosts");
     expect(footer?.querySelector("[data-bar-warning]")).toBeNull();

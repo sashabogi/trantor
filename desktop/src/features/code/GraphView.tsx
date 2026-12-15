@@ -312,23 +312,23 @@ export function GraphView({ project, seat, onOpen, api = graphApi }: {
           ))}
         </div>
         {lens === "hotspots" && hottest && hottest.heat > 0 && (
-          <span className="tr-mono text-[11px] text-tr-muted" data-testid="graph-hottest">
+          <span className="text-[11px] tabular-nums text-tr-muted" data-testid="graph-hottest">
             hottest: {hottest.id} · complexity {hottest.complexity} · churn {hottest.churn}
           </span>
         )}
         {graph && derived && (
-          <span className="tr-mono text-[11px] text-tr-muted" data-testid="graph-meta">
+          <span className="text-[11px] tabular-nums text-tr-muted" data-testid="graph-meta">
             {graph.meta.files} files · {graph.meta.edges} edges · {derived.clusters.length} clusters
             {graph.meta.cycles > 0 ? ` · ${graph.meta.cycles} cycles` : ""}
             {graph.meta.externalTargets > 0 ? ` · ${graph.meta.externalTargets} external` : ""}
           </span>
         )}
         {rebuilding && (
-          <span className="tr-mono text-[11px] text-tr-muted" data-testid="graph-rebuilding">rebuilding…</span>
+          <span className="text-[11px] text-tr-muted" data-testid="graph-rebuilding">rebuilding…</span>
         )}
         {lens === "unread" && (
           <>
-            <span className="tr-mono text-[11px] text-tr-muted" data-testid="graph-unread-count">
+            <span className="text-[11px] tabular-nums text-tr-muted" data-testid="graph-unread-count">
               {unreadCount(unread)} unread
             </span>
             <span className="flex items-center gap-2.5 text-[11px] text-tr-muted" data-testid="graph-legend">

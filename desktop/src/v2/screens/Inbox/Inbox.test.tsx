@@ -131,6 +131,8 @@ describe("InboxScreen", () => {
 
     await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
     expect(inbox).toHaveBeenCalledWith("operator");
+    expect(host.querySelector("[data-page-header] h1")?.textContent).toBe("Inbox");
+    expect(host.querySelector("[data-page-header] p")?.textContent).toBe("1 needs you");
     const answer = [...host.querySelectorAll("button")].find(button => button.textContent === "Go ahead");
     expect(answer).toBeDefined();
     await act(async () => { answer?.click(); });

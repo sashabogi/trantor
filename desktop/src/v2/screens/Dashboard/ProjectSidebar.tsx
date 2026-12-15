@@ -98,7 +98,7 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
             <div className="flex items-center gap-1.5">
               <GripVertical size={12} aria-hidden className="cursor-grab text-[var(--v2-muted)]" />
               <span className="min-w-0 flex-1 truncate">{r.project}</span>
-              <span className="v2-mono text-v2-small text-[var(--v2-muted)]" title={weightTitle(r.weight)} data-weight-ppm={r.weight.weightPpm}>×{formatPpm(r.weight.weightPpm)}</span>
+              <span className="text-v2-small tabular-nums text-[var(--v2-muted)]" title={weightTitle(r.weight)} data-weight-ppm={r.weight.weightPpm}>×{formatPpm(r.weight.weightPpm)}</span>
             </div>
             <div className="flex items-center gap-1.5 pl-[18px] text-v2-small text-[var(--v2-muted)]">
               {editing === r.project ? (
@@ -125,8 +125,8 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
 
 function Heading({ label, count, action }: { label: string; count?: number; action?: ReactNode }) {
   return (
-    <div className="flex items-center gap-1.5 px-2 pb-1 pt-3 text-v2-micro font-semibold uppercase tracking-[0.12em] text-[var(--v2-muted)]">
-      <span>{label}</span>{count !== undefined && <span className="v2-mono font-normal">{count}</span>}
+    <div className="v2-section-label flex items-center gap-1.5 px-2 pb-1 pt-3">
+      <span>{label}</span>{count !== undefined && <span className="font-normal tabular-nums">{count}</span>}
       {action && <span className="ml-auto">{action}</span>}
     </div>
   );
@@ -212,7 +212,7 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
         </button>
       )}
       <details className="mt-2">
-        <summary className="cursor-pointer px-2 pb-1 pt-2 text-v2-micro font-semibold uppercase tracking-[0.12em] text-[var(--v2-muted)]">Dispatcher</summary>
+        <summary className="v2-section-label cursor-pointer px-2 pb-1 pt-2">Dispatcher</summary>
         <DispatchControls project="" kill={dispatch.kill} asks={dispatch.asks} nowMs={nowMs} client={dispatch.control} />
         <PacingAlerts nowMs={nowMs} />
         <CapacityPanel snapshot={dispatch.snapshot} nowMs={nowMs} />

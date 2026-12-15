@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScreenProps } from "../../routes";
 import { Button } from "../../ui/Button";
+import { PageHeader } from "../../ui/PageHeader";
 import { AutonomyPage } from "./AutonomyPage";
 import { AboutPage, GeneralPage, NotificationsPage } from "./GeneralPages";
 import { KeyboardPage } from "./KeyboardPage";
@@ -43,11 +44,7 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
       <SettingsNav sections={matches} active={active} query={query} onQuery={setQuery} onPick={setActive} />
       <div className="min-w-0 flex-1 overflow-auto px-6 py-5">
         <div className="mx-auto flex max-w-[860px] flex-col gap-4">
-          <header>
-            <div className="text-v2-small text-[var(--v2-muted)]">{def?.group}</div>
-            <h2 className="m-0 text-v2-heading font-[650]">{def?.label}</h2>
-            <p className="mt-1 text-v2-base text-[var(--v2-muted)]">{def?.desc}</p>
-          </header>
+          <PageHeader title={def?.label ?? "Settings"} subtitle={def?.desc ?? ""} />
           {matches.length ? <Page id={active} props={{ client, project, onStartProject }} data={data} query={query} onNavigate={onNavigate} /> : <p className="text-v2-base text-[var(--v2-muted)]">Try another setting name.</p>}
         </div>
       </div>

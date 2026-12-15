@@ -57,9 +57,12 @@ afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.res
 const render = () => act(async () => { root.render(<SettingsScreen client={client} project="trantor" onNavigate={vi.fn()} />); });
 const pick = (id: string) => act(async () => { host.querySelector<HTMLButtonElement>(`[data-section="${id}"]`)!.click(); });
 
-it("opens Settings on General", async () => {
+it("opens Settings on General with the shared page header", async () => {
   await render();
   expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("general");
+  const header = host.querySelector("[data-page-header]");
+  expect(header?.querySelector("h1")?.textContent).toBe("General");
+  expect(header?.querySelectorAll("p")).toHaveLength(1);
 });
 
 it("renders Phone once on its own page and never under Autonomy", async () => {

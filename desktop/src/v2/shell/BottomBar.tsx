@@ -210,7 +210,7 @@ export function PlansBar({
       )}
       <footer
         aria-label="Plans and balances"
-        className="v2-mono flex h-[26px] shrink-0 flex-nowrap items-center gap-[18px] overflow-hidden whitespace-nowrap border-t border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-[14px] text-v2-small text-[var(--v2-text-2)]"
+        className="flex h-[26px] shrink-0 flex-nowrap items-center gap-[18px] overflow-hidden whitespace-nowrap border-t border-[var(--v2-edge)] bg-[var(--v2-sunken)] px-[14px] text-v2-small text-[var(--v2-text-2)]"
       >
         <button
           type="button"
@@ -248,7 +248,7 @@ export function PlansBar({
                 </span>
               )}
               {chip.segments?.length ? (
-                <span className="whitespace-nowrap">
+                <span className="whitespace-nowrap tabular-nums">
                   {chip.segments.map((seg, i) => (
                     <span key={`${seg.name}-${i}`}>
                       {i > 0 && <span aria-hidden style={{ color: "var(--v2-faint)" }}>{" · "}</span>}
@@ -263,7 +263,7 @@ export function PlansBar({
                   ))}
                 </span>
               ) : (
-                <span className="whitespace-nowrap" style={chip.tone === "warn" ? { color: "var(--v2-warn)" } : chip.tone === "fail" ? { color: "var(--v2-bad)" } : undefined}>
+                <span className="whitespace-nowrap tabular-nums" style={chip.tone === "warn" ? { color: "var(--v2-warn)" } : chip.tone === "fail" ? { color: "var(--v2-bad)" } : undefined}>
                   {compactText(chip.value)}
                 </span>
               )}

@@ -40,7 +40,7 @@ export const noRawV2StylesRule = defineRule({
     messages: {
       rawControl: "Use a v2/ui control primitive instead of a raw {{control}}.",
       rawColor: "Use a semantic --v2-* token: accent-solid/on-accent for actions, accent-text for links, control-edge for interactive outlines, and status/vendor roles for identity; no raw hex, rgb or Tailwind palette colour.",
-      offScale: "Use the 2.0 scale: text-v2-micro, -small, -body, -base, -title, -heading, -display, and rounded-sm, -md, -lg, -xl or -full.",
+      offScale: "Use the 2.0 scale: text-v2-micro, -small, -body, -base, -reading, -title, -heading, -display, and rounded-sm, -md, -lg, -xl or -full.",
     },
   },
   create(context) {

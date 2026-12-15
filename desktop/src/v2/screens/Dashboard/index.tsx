@@ -6,6 +6,7 @@ import type { ScreenProps } from "../../routes";
 import { ErrorState } from "../../ui/ErrorState";
 import { Skeleton } from "../../ui/Skeleton";
 import { Seg } from "../../ui/Seg";
+import { PageHeader } from "../../ui/PageHeader";
 import { actionableCount, buildQueue, dashboardGroups, liveSeats } from "./model";
 import { DutyDarkNote } from "./DutyDark";
 import { NeedsYou } from "./NeedsYou";
@@ -73,15 +74,9 @@ export function DashboardScreen({ client, onNavigate, onStartProject }: ScreenPr
       <main className="min-w-0 flex-1 overflow-y-auto px-5 py-4">
         {failure}
         <DutyDarkNote client={client} />
-        <div className="mb-4 flex items-end gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="m-0 text-v2-small font-semibold uppercase tracking-[0.12em] text-[var(--v2-muted)]">Dashboard</h1>
-            <p className="m-0 mt-1 text-v2-heading font-[650] text-[var(--v2-text)]">
-              {actionable === 0 ? "Nothing needs you." : `${plural(actionable, "thing needs", "things need")} you.`} {plural(working, "agent is", "agents are")} moving.
-            </p>
-          </div>
-          <Seg label="Dashboard layout" value={layout} onChange={chooseLayout} options={LAYOUTS} />
-        </div>
+        <PageHeader className="mb-4" title="Dashboard"
+          subtitle={<>{actionable === 0 ? "Nothing needs you." : `${plural(actionable, "thing needs", "things need")} you.`} {plural(working, "agent is", "agents are")} moving.</>}
+          actions={<Seg label="Dashboard layout" value={layout} onChange={chooseLayout} options={LAYOUTS} />} />
         <div className="flex flex-col gap-4">
           {/* #14823: the same list All projects counts; a project known only from hub cards has no repo here. */}
           <StatTiles econ={data.econ} projects={knownSorted.length} cards={data.cards.length} live={seats.length} />

@@ -114,8 +114,10 @@ describe("Dashboard", () => {
   it("counts only actionable work in the headline and never prints raw session ids", async () => {
     await mount();
     expect(host.querySelector("main p")?.textContent).toContain("3 things need you. 2 agents are moving.");
+    expect(host.querySelector("[data-page-header] h1")?.textContent).toBe("Dashboard");
     expect(byText("h2", "Needs you")?.textContent).toBe("Needs you 3");
     expect(host.querySelector("h3")?.textContent).toBe("Waiting for a drill 1");
+    expect(host.querySelector("h3")?.className).toContain("v2-section-label");
     expect(host.textContent).not.toContain("kimi-9:trantor");
     expect(host.textContent).not.toContain("codex-2:example-project-c");
   });

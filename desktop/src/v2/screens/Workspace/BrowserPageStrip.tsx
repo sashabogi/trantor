@@ -23,7 +23,7 @@ export function BrowserPageStrip({ pages, activePage, onSelect, onClose, onNew }
             <button type="button" role="tab" aria-selected={on} title={p.title || p.url || label}
               onClick={() => onSelect(p.id)}
               className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent px-2.5 text-left text-v2-small">
-              <span className={`v2-mono truncate ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{label}</span>
+              <span className={`truncate ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{label}</span>
               {p.driver && <span className="truncate text-[var(--v2-accent)]">· {p.driver.label}</span>}
             </button>
             <IconButton label={`Close ${label}`} title={`Close ${label}`} size={16} onClick={() => onClose(p.id)}>

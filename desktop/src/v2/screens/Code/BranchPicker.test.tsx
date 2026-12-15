@@ -103,6 +103,12 @@ describe("BranchPicker", () => {
     expect(host.textContent).toContain("↑2");
     expect(host.textContent).toContain("↓1");
     expect(host.querySelector('[role="img"]')).not.toBeNull();
+    const counts = [...host.querySelectorAll("span")].filter(span => ["↑1", "↑2 ↓1"].includes(span.textContent ?? ""));
+    expect(counts.length).toBeGreaterThanOrEqual(2);
+    for (const count of counts) {
+      expect(count.className).not.toContain("v2-mono");
+      expect(count.className).toContain("tabular-nums");
+    }
     await click(button("Create branch…"));
     await input("feature/new");
     await click([...host.querySelectorAll("button")].find(item => item.textContent === "Create branch"));
