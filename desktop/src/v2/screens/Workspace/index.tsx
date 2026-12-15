@@ -31,7 +31,7 @@ import { useCodeCommands } from "../Code/useCodeCommands";
 import { usePanes } from "./panes";
 import { useSeats } from "../Code/useSeats";
 import { CenterTabs } from "./CenterTabs";
-import { CrewNotice } from "./SeatBar";
+import { CrewNotice, SeatBar } from "./SeatBar";
 import { DocumentArea } from "./DocumentArea";
 import { SeatPaneHosts } from "./SeatPane";
 import { SeatActivity } from "./SeatActivity";
@@ -120,12 +120,11 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
     setSelKeyState(readSeat(project));
     setReviewKey(null);
   }, [project]);
-  const setSelKey = useCallback((key: string, retainReview: string | null = null, preserveTarget = false) => {
+  const setSelKey = useCallback((key: string, retainReview: string | null = null) => {
     setReviewKey(retainReview);
-    if (!retainReview && !preserveTarget) reviews.closeAll();
     setSelKeyState(key);
     try { localStorage.setItem(seatKey(project), key); } catch { /* storage blocked: the choice lasts the session */ }
-  }, [project, reviews.closeAll]);
+  }, [project]);
   const [seenTick, setSeenTick] = useState(0);
   useEffect(() => onAttentionSeenChange(() => setSeenTick(n => n + 1)), []);
   const seenAt = useCallback((session: string) => seatSeenAt(session), [seenTick]);
@@ -158,12 +157,11 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
     }
   }, [project, seats, data.seats]);
   const selected = pickSeat(seats, selKey);
+  const tiles = dev || layout === "focus" ? null : visibleSeats(layout, tileSeats(seats), selected);
   const tab = selected?.isOrchestrator && storedTab === "changes" ? "terminal" : storedTab;
   const orchestrator = seats.find(seat => seat.isOrchestrator);
-  const reviewSeat = reviewTarget
-    ? reviewTarget.scope === null ? orchestrator : seats.find(seat => seat.agent === reviewTarget.scope)
-    : seats.find(seat => seat.key === reviewKey) ?? selected;
-  const diff = useSeatDiff(project, reviewSeat, !reviewTarget && !mixed);
+  // Review tabs carry their own scope. The Changes overview follows the seat.
+  const reviewSeat = seats.find(seat => seat.key === reviewKey) ?? selected;
   const pickLayout = useCallback((l: Layout) => {
     setLayout(l);
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* storage blocked: the layout lasts the session */ }
@@ -171,7 +169,7 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
 
   return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, seenAt, layout, tab, setTab,
     pickTab, browserMax, setBrowserMax, messageRef, workspaceRef, filesCol, chatCol, showFiles, face, setFace, orchestrator, mayDo,
-    crew, previews, seats, selected, reviewSeat, reviewTarget, reviews, tabsEnabled, diff, pickLayout };
+    crew, previews, seats, selected, tiles, reviewSeat, reviewTarget, reviews, tabsEnabled, pickLayout };
 }
 
 function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
@@ -185,9 +183,8 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     s.chatCol.show(true);
   });
   const selectView = (view: WorkTab) => {
-    setFront("overview");
     if (view === "terminal") showSession();
-    else { pickLayout("focus"); pickTab(view); }
+    else { setFront("overview"); pickLayout("focus"); pickTab(view); }
   };
   const [scmView, setScmViewState] = useState<ScmView>(readScmView);
   const setScmView = useCallback((v: ScmView) => { setScmViewState(v); writeScmView(v); }, []);
@@ -277,7 +274,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     showSession();
     s.setFace("chat");
     if (s.orchestrator) {
-      setSelKey(s.orchestrator.key, retainReview ? s.reviewSeat?.key ?? null : null, retainReview);
+      setSelKey(s.orchestrator.key, retainReview ? s.reviewSeat?.key ?? null : null);
       markSeatSeen(s.orchestrator.session);
     }
     setChatFocusTick(n => n + 1);
@@ -287,8 +284,6 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     const target = seats.find(seat => seat.key === key);
     if (target) markSeatSeen(target.session);
     markSeatSeen(key);
-    // #14621: picking a seat in Mixed brings its review back to the front.
-    if (mixed) setFront("overview");
     showSession();
   };
   const applySeatIntent = useLatest(() => {
@@ -323,9 +318,10 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const openedPath = active?.scope === leftScope ? active.path ?? null : null;
   const browserShown = !dev && !docsShown && !reviewShown && layout === "focus" && tab === "browser";
   const browserFull = browserShown && browserMax;
+  const diff = useSeatDiff(project, s.reviewSeat, !mixed && !reviewShown);
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
-  return { ...s, setFront, revealCenter, showSession, browserLoading, setBrowserLoading, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
+  return { ...s, diff, setFront, revealCenter, showSession, browserLoading, setBrowserLoading, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
     openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, docsShown, reviewShown, askSeats };
 }
@@ -431,48 +427,57 @@ function MixedCenter(s: WorkspaceModel & { selected: NonNullable<WorkspaceModel[
 }
 
 function WorkspaceBody(s: WorkspaceModel) {
-  const { data, selected, project, layout, client, selectedHolds, messageRef, messageDraft, seats, focusSeat, needs, dev } = s;
+  const { data, selected, project, layout, client, selectedHolds, messageRef, messageDraft, tiles, focusSeat, needs } = s;
   if (data.error && data.seats === null) return <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>;
   if (data.seats === null) return <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div>;
   if (!selected) return <EmptyCrew />;
-  if (dev || layout === "focus") {
+  if (!tiles) {
     return <SeatActivity client={client} project={project} seat={selected} holds={selectedHolds} onDecided={data.refresh}
       messageRef={messageRef} draft={messageDraft} />;
   }
-  return <SeatGrid project={project} seats={visibleSeats(layout, tileSeats(seats), selected)} layout={layout}
+  return <SeatGrid project={project} seats={tiles} layout={layout}
     selectedKey={selected.key} onFocus={focusSeat} needs={needs} />;
+}
+
+function WorkspaceSession(s: WorkspaceModel) {
+  const { data, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo, needs,
+    orchestratorLive, wake, onNavigate, tab, selectView, diff, message, browserLoading, chatCol } = s;
+  return (
+    <SessionColumn frame={chatCol.frame} working={!s.tiles && selected?.presence === "working"}>
+      <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
+        crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />
+      {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
+      {orchestratorLive === false && wake && (
+        <div className="m-5 flex items-center gap-2">
+          <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} />
+          {!s.orchestrator && <OfflineSessions key={project} project={project} />}
+        </div>
+      )}
+      <CrewNotice crew={crew} />
+      {!dev && selected && !selected.agentInfo && <SeatBar project={project} seat={selected} card={cardOf(data.cards, selected)}
+        crew={crew} tab={tab} onTab={selectView} changed={diff.diff?.files.length ?? 0}
+        onNavigate={onNavigate} onMessage={message} browserLoading={tab === "browser" && browserLoading} />}
+      <WorkspaceBody {...s} />
+    </SessionColumn>
+  );
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
   const [omnibox, setOmnibox] = useState(false);
   useEffect(() => setOmnibox(false), [s.project]);
   const pane = useActivePane();
-  const { client, data, browserFull, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo,
-    needs, orchestratorLive, wake, onNavigate, bench, docsShown, reviewShown, reviews, reviewTarget, tab, selectView, diff,
-    message, browserLoading, seatInfos, askSeats, addToChat, messageSeat, mixed } = s;
+  const { client, data, browserFull, previews, project, seats, selected, focusSeat, onNavigate, bench, docsShown,
+    reviewShown, reviews, reviewTarget, diff, seatInfos, askSeats, addToChat, messageSeat, mixed } = s;
   const onDocument = (id: string) => { bench.docs.activate(id); s.revealCenter("document"); };
   return (
     <div {...pane} data-ws-column className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--v2-panel)]">
-      {data.error && data.seats !== null && <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>}
-      {!browserFull && <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
-        crew={crew} cards={data.cards} mayDo={mayDo} needs={needs} proposals={data.proposals} pendingAsks={data.pendingAsks} seenAt={s.seenAt} />}
-      {orchestratorLive === false && wake && !browserFull && (
-        <div className="m-5 flex items-center gap-2">
-          <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} />
-          {!s.orchestrator && <OfflineSessions key={project} project={project} />}
-        </div>
-      )}
       {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={onDocument} onSearch={() => setOmnibox(true)}
         onReview={mixed ? () => s.setFront("overview") : undefined}
         reviewShown={reviewShown} reviews={reviewTarget && <ReviewTabs tabs={reviews.tabs} activeId={reviewShown ? reviews.activeId : null}
           onActivate={id => { reviews.activate(id); s.revealCenter("review"); }} onPin={reviews.pin} onClose={reviews.close}
-          onCloseOthers={reviews.closeOthers} onCloseAll={reviews.closeAll} />}
-        seatBar={!dev && selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
-          tab, onTab: selectView, changed: diff.diff?.files.length ?? 0,
-          onNavigate, onMessage: message, browserLoading: tab === "browser" && browserLoading } : undefined} />}
+          onCloseOthers={reviews.closeOthers} onCloseAll={reviews.closeAll} />} />}
       {omnibox && <Omnibox key={project} project={project} bench={bench} seats={seats} data={data}
         onDocument={onDocument} onSeat={focusSeat} onClose={() => setOmnibox(false)} />}
-      {!browserFull && <CrewNotice crew={crew} />}
       {/* #14619: the document slot never unmounts across modes, so open buffers, undo and scroll survive. */}
       {/* Keep the settling fade off the transcript's ancestors in WebKit (#14733). */}
       <div data-slot="documents" data-settling={s.settling || undefined} inert={!docsShown} className={docsShown ? "v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
@@ -502,13 +507,14 @@ export function WorkspaceScreen(props: ScreenProps) {
   const { project, onNavigate, workspaceRef, dev, orchestrator, browserFull, filesCol, scope, reviewMessage, seats,
     seatInfos, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
     explorerKey, client, selected, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
+  const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
     <SeatPaneHosts key={project} project={project} seats={seats} client={client}
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
       face: s.face, onFace: s.setFace,
-      chat: <SessionChat chatVisible={s.face === "chat" && chatCol.shown && !browserFull} reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
+      chat: <SessionChat chatVisible={!!orchestratorShown && s.face === "chat" && chatCol.shown && !browserFull} reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
         onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => s.setFace("terminal")} />,
     }}>
     <div ref={workspaceRef} data-workspace data-layout={dev ? "developer" : "orchestrator"}
@@ -527,9 +533,7 @@ export function WorkspaceScreen(props: ScreenProps) {
           onShowAgent={s.showSession}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
-      {!browserFull && <SessionColumn frame={chatCol.frame} working={(dev || s.layout === "focus") && selected?.presence === "working"}>
-        <WorkspaceBody {...s} />
-      </SessionColumn>}
+      {!browserFull && <WorkspaceSession {...s} />}
     </div>
     </SeatPaneHosts>
     </ChatLinks>

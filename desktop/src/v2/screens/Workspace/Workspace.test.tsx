@@ -331,19 +331,12 @@ describe("selection and inspector", () => {
     expect(go).toHaveBeenCalledWith("workspace");
     expect(takeOpenIntent("trantor")).toBeUndefined();
     expect(host.querySelector('[role="tab"][id="doc-tab-history:codex-8"]')).not.toBeNull();
-    // #14636: with a document in front the seat views hide; the pinned agent tab is the way back.
-    expect(host.querySelector('[aria-label="Seat views"]')).toBeNull();
-    const back = host.querySelector('[role="tab"][aria-label$="agent tab"]');
-    expect(back).not.toBeNull();
-    expect(back?.closest('[data-variant="documents"]')).not.toBeNull();
-    expect(back?.closest('[aria-label="Pinned view"]')).not.toBeNull();
-    expect(back?.getAttribute("aria-selected")).toBe("false");
-    await click(back ?? null);
-    expect(back?.getAttribute("aria-selected")).toBe("true");
-    expect(back?.parentElement?.getAttribute("data-active")).toBe("true");
-    expect(back?.className).not.toContain("--v2-accent-solid");
-    expect(back?.parentElement?.style.background).toBe("var(--v2-bg)");
-    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
+    expect(host.querySelector('[aria-label="Session column"] [aria-label="Seat views"]')).toBeTruthy();
+    expect(host.querySelector('[role="tab"][aria-label$="agent tab"]')).toBeNull();
+    await click(chipFor("glm-5"));
+    expect(terminalAgents()).toEqual(["glm-5"]);
+    expect(host.querySelector('[id="doc-tab-history:codex-8"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);
   });
 
   it("Swap on a seat offers every agent but its own: no GLM row on glm-5, and the CLI swaps the seat (#14062)", async () => {

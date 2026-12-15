@@ -269,7 +269,7 @@ describe("panes as panels (#14250)", () => {
     expect(handle()?.className).toContain("-right-[6px]");
   });
 
-  it("the center holds the seat strip and the right column holds the work area", async () => {
+  it("the right column holds the seat strip above the work area", async () => {
     // SAFETY: a seat needs a hub peer, so this mount answers /peers with one live orchestrator.
     const seated = () => new HubClient("http://hub.test", async ({ path }) => {
       const peers = [{ session: "orchestrator:trantor", project: "trantor", online: true, kind: "agent", llm: "claude" }];
@@ -289,6 +289,8 @@ describe("panes as panels (#14250)", () => {
     expect(centre?.querySelector('[data-testid="terminal"]')).toBeNull();
     const session = region?.nextElementSibling;
     expect(session?.getAttribute("aria-label")).toBe("Session column");
+    expect(centre?.querySelector("[data-ws-seats]")).toBeNull();
+    expect(session?.querySelector("[data-ws-seats]")).toBeTruthy();
     const frame = session?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
     expect(frame?.className).toContain("border");
     // The terminal frame, the seat tool bar and the tab row are full-width siblings of the one column: no horizontal inset or own radius.
