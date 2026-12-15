@@ -1,3 +1,6 @@
+import { Button } from "../../v2/ui/Button";
+import { useChatContextEnabled } from "../../v2/ui/chatContextSettings";
+import { addSelectionToChat, selectionContext } from "../../v2/screens/Workspace/selectionDraft";
 // The seat's live terminal: a client pty attached to herdr, so xterm sees raw bytes and its
 // onData goes straight back to Rust.
 // HONESTY RULE: without a local herdr surface, an online hub peer gets a stated remote-live
@@ -48,6 +51,8 @@ export type PaneDragDropEvent =
 // The three xterm objects collapse into ONE session because they share a lifetime: terminal, fit
 // addon and webgl addon are used together and disposed as a unit.
 export type PaneSession = {
+  getSelection?(): string;
+  onSelectionChange?(cb: () => void): { dispose(): void };
   onData(cb: (data: string) => void): { dispose(): void };
   write(bytes: Uint8Array): void;
   writeln(text: string): void;
@@ -110,6 +115,8 @@ function createXtermSession(host: HTMLElement): PaneSession {
   term.open(host);
   try { fit.fit(); } catch { /* host not laid out yet; the ResizeObserver fits again shortly. */ }
   return {
+    getSelection: () => term.getSelection(),
+    onSelectionChange: cb => term.onSelectionChange(cb),
     onData: cb => term.onData(cb),
     write: bytes => term.write(bytes),
     writeln: text => term.writeln(text),
@@ -177,6 +184,8 @@ function SeatTerminal({
   }, [interactive]);
   const subRef = useRef<number | null>(null);
   const lastInputAtRef = useRef<number | null>(null);
+  const selectionEnabled = useChatContextEnabled("selection");
+  const [selectedText, setSelectedText] = useState("");
   const [surface, setSurface] = useState<string | null | undefined>(undefined);
   const [surfaceMachine, setSurfaceMachine] = useState<string | null>(null);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -246,6 +255,8 @@ function SeatTerminal({
     if (!surface || !hostRef.current) return;
     subRef.current = null;
     const session = deps.createSession(hostRef.current);
+    setSelectedText("");
+    const selectionSub = session.onSelectionChange?.(() => setSelectedText(session.getSelection?.() ?? ""));
 
     let alive = true;
     // Dictation and paste arrive as a drip of small onData fragments, and each raw write became a
@@ -346,6 +357,7 @@ function SeatTerminal({
       alive = false;
       ro.disconnect();
       if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
+      selectionSub?.dispose();
       onData.dispose();
       const sub = subRef.current;
       subRef.current = null;
@@ -489,6 +501,9 @@ function SeatTerminal({
       data-interactive={interactive}
       data-echo-ms={latencyMs ?? undefined}
     >
+      {selectionEnabled && selectedText && <div className="absolute right-2 top-2 z-10">
+        <Button onPointerDown={event => event.preventDefault()} onClick={() => addSelectionToChat(project, selectionContext(`Terminal ${agent} · pane ${surface}${surfaceMachine ? ` · ${surfaceMachine}` : ""}`, selectedText))}>Add to chat</Button>
+      </div>}
       <div ref={hostRef} className="h-full min-h-0 px-2 pt-1" />
       {latencyMs !== null && latencyMs >= SLOW_ECHO_MS && (
         <div className="v2-mono absolute right-2 top-1 text-v2-micro text-[var(--v2-faint,#90929A)]">

@@ -1,3 +1,4 @@
+import { setChatContextEnabled, useChatContextEnabled } from "../../ui/chatContextSettings";
 // General, Notifications and About: the classic behaviour behind each control, in 2.0 chrome (#13994).
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
@@ -126,6 +127,7 @@ function OnboardingRow() {
 
 const GENERAL_WORDS = {
   fleet: FLEET_SETTINGS_WORDS,
+  context: "add to chat selection file terminal diff screenshot numbered pins",
   omnibox: "omnibox new tab search sources open tabs project files URLs agents",
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
@@ -139,6 +141,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
   return (
     <Section title="General" sub="App behaviour on this machine." flush>
       {keep.has("fleet") && <FleetSettings />}
+      {keep.has("context") && <ChatContextRows />}
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
@@ -217,4 +220,17 @@ export function AboutPage() {
       </Row>
     </Section>
   );
+}
+
+export function ChatContextRows() {
+  const selection = useChatContextEnabled("selection");
+  const pins = useChatContextEnabled("pins");
+  return <>
+    <Row title="Add selection to chat" body="Offer Add to chat for selected file, terminal and diff text.">
+      <Toggle label="Add selection to chat" on={selection} onToggle={() => setChatContextEnabled("selection", !selection)} />
+    </Row>
+    <Row title="Screenshot pins" body="Annotate attached screenshots with numbered pins and a legend.">
+      <Toggle label="Screenshot pins" on={pins} onToggle={() => setChatContextEnabled("pins", !pins)} />
+    </Row>
+  </>;
 }
