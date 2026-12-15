@@ -25,7 +25,7 @@ beforeEach(() => {
       // SAFETY: config API supplies a string argv envelope to this fake Tauri boundary.
       const args = (payload as { args: string[] }).args.slice(2);
       if (args[0] === "deny") return JSON.stringify({ path: "/bus/leak-deny.txt", count: 0, entries: [] });
-      if (args[0] === "list") return JSON.stringify({ path: "/bus/config.json", settings: [], schema: [], seatEnvFiles: [], runnerLimits: [] });
+      if (args[0] === "list") return JSON.stringify({ path: "/bus/config.json", settings: [], schema: [{ key: "publishUsage", type: "boolean", default: true, doc: "Synchronize billing telemetry with hubs." }], seatEnvFiles: [], runnerLimits: [] });
       if (args[0] === "probes") return JSON.stringify({ project: args[1], path: `/bus/handoff-probes/${args[1]}.json`, probes: [] });
       const key = args[1];
       const crewDefaults = new Map<string, ConfigValue>([
@@ -121,4 +121,17 @@ it("keeps both slices in their groups and routes every new page", async () => {
   expect(host.textContent).toContain("/bus/handoff-probes/trantor.json");
   await pick("privacy"); expect(host.textContent).toContain("Reveal entries");
   await pick("guardian"); expect(host.textContent).toContain("Per-tree memory cap (GiB)");
+});
+
+it("lands a schema search hit on the matching control and highlights it briefly", async () => {
+  await render();
+  const search = host.querySelector<HTMLInputElement>("#settings-search")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "billing telemetry");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const control = host.querySelector<HTMLElement>('[data-dial="Publish usage"]')!;
+  expect(host.querySelector('[aria-current="page"]')?.getAttribute("data-section")).toBe("accounts");
+  expect(host.querySelector('[data-settings-control="Low balance (USD)"]')).toBeNull();
+  expect(control.classList.contains("ring-2")).toBe(true);
 });

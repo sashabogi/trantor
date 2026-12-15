@@ -8,6 +8,7 @@ export type DialChoice = { value: string; label: string; title?: string };
 export type DialRowProps = {
   label: string;
   why: string;
+  configKey?: string;
   choices: readonly DialChoice[];
   value: string;
   changed: boolean;
@@ -22,10 +23,10 @@ export type DialRowProps = {
 /** An off/on pair is a boolean dial: it gets a real switch, not a segmented pick (#13984 drill). */
 const isBoolean = (choices: readonly DialChoice[]) => choices.length === 2 && choices[0]?.value === "off" && choices[1]?.value === "on";
 
-export function DialRow({ label, why, choices, value, changed, blockedNote, provenance, note, busy, onPick }: DialRowProps) {
+export function DialRow({ label, why, configKey, choices, value, changed, blockedNote, provenance, note, busy, onPick }: DialRowProps) {
   const locked = !!blockedNote;
   return (
-    <div data-dial={label} className="flex flex-wrap items-start gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
+    <div data-dial={label} data-settings-control={label} data-settings-key={configKey} className="flex flex-wrap items-start gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="text-v2-base font-medium text-[var(--v2-text)]">{label}</span>

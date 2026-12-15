@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient, type Card, type FileHold, type Message, type Peer, type Proposal } from "../../shared/api/client";
 import { markSeatSeen, resetSeenSeats } from "../../shared/attention";
+import { writeSavedPrompts } from "../../features/chat/savedPrompts";
 import { clearPrCache, prStatus } from "../screens/Code/prApi";
 import { formatShortcut } from "./shortcuts";
 import * as seatIntent from "./seatIntent";
@@ -24,6 +25,7 @@ beforeEach(() => {
   root = createRoot(host);
   clearPrCache();
   resetSeenSeats();
+  writeSavedPrompts([]);
   mockIPC(command => {
     if (command === "machine_id") return "host-a";
     if (command === "machine_list") return JSON.stringify({ machines: [{ label: "host-b", name: "Builder Box" }] });
@@ -322,6 +324,20 @@ describe("JumpPalette component", () => {
     press({ key: "Escape" }, inputEl()!);
     expect(onClose).toHaveBeenCalledOnce();
     expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("finds and runs a saved prompt from Cmd-J", async () => {
+    const prompt = { id: "review", name: "Review diff", text: "Review the current diff." };
+    writeSavedPrompts([prompt]);
+    const onRunPrompt = vi.fn();
+    const onClose = vi.fn();
+    await mountPalette({ rows: [], activeProject: "proj-a", onRunPrompt, onClose, now: NOW });
+    typeInto(inputEl()!, "review");
+    expect(options()).toHaveLength(1);
+    expect(options()[0].getAttribute("data-saved-prompt")).toBe("review");
+    press({ key: "Enter" }, inputEl()!);
+    expect(onRunPrompt).toHaveBeenCalledWith(prompt);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("loads live fleet data from HubClient and ranks via the shared attention helper", async () => {

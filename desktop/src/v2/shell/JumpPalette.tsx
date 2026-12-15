@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Search } from "lucide-react";
+import { Search, Sparkles } from "lucide-react";
+import { filterSavedPrompts, useSavedPrompts, type SavedPrompt } from "../../features/chat/savedPrompts";
 import { localSessions, type Card, type FileHold, type HubClient, type Message, type Peer, type Proposal } from "../../shared/api/client";
 import { onAttentionSeenChange, seatSeenAt, type Attention } from "../../shared/attention";
 import { onSeenChange } from "../../shared/seen";
@@ -38,7 +39,9 @@ function attentionDotStyle(attention: Attention) {
 export type JumpPaletteProps = {
   client?: HubClient;
   orchestratorStates?: Readonly<Record<string, string>>;
+  activeProject?: string;
   onJump?: (row: JumpSeatRow) => void;
+  onRunPrompt?: (prompt: SavedPrompt) => void;
   onClose: () => void;
   rows?: readonly JumpSeatRow[];
   prNumbers?: Readonly<Record<string, number>>;
@@ -54,6 +57,8 @@ type FleetSnapshot = {
   orchestratorLastSeen: Record<string, number>;
 };
 
+type PaletteEntry = { kind: "seat"; row: JumpSeatRow } | { kind: "prompt"; prompt: SavedPrompt };
+
 const EMPTY_SNAPSHOT: FleetSnapshot = {
   peers: [],
   holds: [],
@@ -66,7 +71,9 @@ const EMPTY_SNAPSHOT: FleetSnapshot = {
 export function JumpPalette({
   client,
   orchestratorStates,
+  activeProject,
   onJump,
+  onRunPrompt,
   onClose,
   rows: overrideRows,
   prNumbers,
@@ -83,6 +90,7 @@ export function JumpPalette({
   const [seenTick, setSeenTick] = useState(0);
   const [liveNow, setLiveNow] = useState(() => fixedNow ?? Date.now());
   const clockNow = fixedNow ?? liveNow;
+  const savedPrompts = useSavedPrompts();
 
   useTypeAhead(inputRef);
 
@@ -156,24 +164,31 @@ export function JumpPalette({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seenTick re-evaluates seen state
   }, [overrideRows, snapshot, orchestratorStates, ownMachine, machineName, prNumbers, clockNow, seenTick]);
 
-  const filtered = useMemo(() => filterJumpRows(allRows, query), [allRows, query]);
-  const selected = Math.min(sel, Math.max(0, filtered.length - 1));
+  const filteredSeats = useMemo(() => filterJumpRows(allRows, query), [allRows, query]);
+  const filteredPrompts = useMemo(() => activeProject && onRunPrompt ? filterSavedPrompts(savedPrompts, query) : [], [activeProject, onRunPrompt, savedPrompts, query]);
+  const entries = useMemo<readonly PaletteEntry[]>(() => [
+    ...filteredPrompts.map(prompt => ({ kind: "prompt", prompt }) as const),
+    ...filteredSeats.map(row => ({ kind: "seat", row }) as const),
+  ], [filteredPrompts, filteredSeats]);
+  const selected = Math.min(sel, Math.max(0, entries.length - 1));
 
   useEffect(() => { setSel(0); }, [query]);
   useEffect(() => {
     document.getElementById(`${listId}-${selected}`)?.scrollIntoView?.({ block: "nearest" });
   }, [listId, selected]);
 
-  const jumpTo = useCallback((row: JumpSeatRow) => {
+  const activate = useCallback((entry: PaletteEntry) => {
     onClose();
+    if (entry.kind === "prompt") { onRunPrompt?.(entry.prompt); return; }
+    const { row } = entry;
     if (row.project && row.seatKey) openWorkspaceSeat(row.project, row.seatKey);
     onJump?.(row);
-  }, [onClose, onJump]);
+  }, [onClose, onJump, onRunPrompt]);
 
-  const filteredRef = useRef(filtered);
-  filteredRef.current = filtered;
-  const jumpToRef = useRef(jumpTo);
-  jumpToRef.current = jumpTo;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -183,8 +198,8 @@ export function JumpPalette({
       if (digit == null) return;
       e.preventDefault();
       e.stopPropagation();
-      const target = filteredRef.current[digit - 1];
-      if (target) jumpToRef.current(target);
+      const target = entriesRef.current[digit - 1];
+      if (target) activateRef.current(target);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -193,14 +208,14 @@ export function JumpPalette({
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (filtered.length > 0) setSel(s => Math.min(s + 1, filtered.length - 1));
+      if (entries.length > 0) setSel(s => Math.min(s + 1, entries.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (filtered.length > 0) setSel(s => Math.max(s - 1, 0));
+      if (entries.length > 0) setSel(s => Math.max(s - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const picked = filtered[selected];
-      if (picked) jumpTo(picked);
+      const picked = entries[selected];
+      if (picked) activate(picked);
     } else if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -208,10 +223,10 @@ export function JumpPalette({
   };
 
   return (
-    <Dialog title="Jump to seat" size="wide" onClose={onClose} initialFocusRef={inputRef} data-jump-palette>
+    <Dialog title="Jump or run a prompt" size="wide" onClose={onClose} initialFocusRef={inputRef} data-jump-palette>
       <label className="flex items-center gap-2 rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel)] px-3 py-2">
         <Search size={15} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
-        <span className="sr-only">Filter seats and sessions</span>
+        <span className="sr-only">Filter seats, sessions and saved prompts</span>
         <input
           ref={inputRef}
           data-jump-palette-input
@@ -220,90 +235,62 @@ export function JumpPalette({
           onChange={e => setQuery(e.target.value)}
           onKeyDown={onInputKeyDown}
           role="combobox"
-          aria-label="Jump to seat"
+          aria-label="Jump to seat or run a saved prompt"
           aria-expanded="true"
           aria-controls={listId}
-          aria-activedescendant={filtered.length ? `${listId}-${selected}` : undefined}
+          aria-activedescendant={entries.length ? `${listId}-${selected}` : undefined}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          placeholder="Jump by seat, project, machine, #card or PR"
+          placeholder="Seat, project, #card, PR or saved prompt"
           className="min-w-0 flex-1 border-0 bg-transparent text-v2-base text-[var(--v2-text)] outline-none placeholder:text-[var(--v2-muted)]"
         />
         <Kbd>esc</Kbd>
       </label>
-      <div id={listId} role="listbox" aria-label="Seats and sessions" className="mt-2 max-h-[52vh] overflow-y-auto py-1">
+      <div id={listId} role="listbox" aria-label="Seats, sessions and saved prompts" className="mt-2 max-h-[52vh] overflow-y-auto py-1">
         {loading && allRows.length === 0 ? (
           <div role="status" className={NOTE}>Reading seats…</div>
-        ) : filtered.length === 0 ? (
-          <div role="status" data-jump-empty className={NOTE}>No seat matches</div>
+        ) : entries.length === 0 ? (
+          <div role="status" data-jump-empty className={NOTE}>{savedPrompts.length ? "No seat or saved prompt matches" : "No seat matches"}</div>
         ) : (
-          filtered.map((row, i) => {
+          entries.map((entry, i) => {
+            if (entry.kind === "prompt") return (
+              <button key={entry.prompt.id} id={`${listId}-${i}`} type="button" role="option" tabIndex={-1}
+                aria-selected={i === selected} data-saved-prompt={entry.prompt.id}
+                onClick={() => activate(entry)} onMouseEnter={() => setSel(i)} className={`${ROW} ${rowTone(i === selected)} rounded-md`}>
+                <Sparkles size={15} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />
+                <span className="shrink-0 font-medium text-[var(--v2-text)]">{entry.prompt.name}</span>
+                <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-small text-[var(--v2-text-2)]">Run in {activeProject}</span>
+                <span className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]">{entry.prompt.text}</span>
+                {i < 6 && <span data-jump-shortcut={i + 1} className="shrink-0"><Kbd>{formatShortcut(`Mod+${i + 1}`)}</Kbd></span>}
+              </button>
+            );
+            const { row } = entry;
             const age = formatJumpAge(row.ts, clockNow);
             const dot = attentionDotStyle(row.attention);
             return (
-              <button
-                key={row.key}
-                id={`${listId}-${i}`}
-                type="button"
-                role="option"
-                tabIndex={-1}
-                aria-selected={i === selected}
-                data-jump-row={row.session}
-                data-attention-rank={row.attention.rank}
-                onClick={() => jumpTo(row)}
-                onMouseEnter={() => setSel(i)}
-                className={`${ROW} ${rowTone(i === selected)} rounded-md`}
-              >
-                <span
-                  role="img"
-                  aria-label={ATTENTION_LABEL[row.attention.rank]}
-                  title={ATTENTION_LABEL[row.attention.rank]}
-                  data-attention-dot={row.attention.rank}
-                  className={`inline-block size-2 shrink-0 rounded-full ${dot.className}`}
-                  style={dot.style}
-                />
+              <button key={row.key} id={`${listId}-${i}`} type="button" role="option" tabIndex={-1}
+                aria-selected={i === selected} data-jump-row={row.session} data-attention-rank={row.attention.rank}
+                onClick={() => activate(entry)} onMouseEnter={() => setSel(i)} className={`${ROW} ${rowTone(i === selected)} rounded-md`}>
+                <span role="img" aria-label={ATTENTION_LABEL[row.attention.rank]} title={ATTENTION_LABEL[row.attention.rank]}
+                  data-attention-dot={row.attention.rank} className={`inline-block size-2 shrink-0 rounded-full ${dot.className}`} style={dot.style} />
                 <span className="shrink-0 font-medium text-[var(--v2-text)]">{row.label}</span>
-                {row.project && (
-                  <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-small text-[var(--v2-text-2)]">
-                    {row.project}
-                  </span>
-                )}
-                {row.machine && (
-                  <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">
-                    {row.machine}
-                  </span>
-                )}
-                <span
-                  className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]"
-                  title={row.reason && row.detail ? `${row.reason} — ${row.detail}` : row.reason ?? row.doing}
-                >
+                {row.project && <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-small text-[var(--v2-text-2)]">{row.project}</span>}
+                {row.machine && <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">{row.machine}</span>}
+                <span className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]"
+                  title={row.reason && row.detail ? `${row.reason} — ${row.detail}` : row.reason ?? row.doing}>
                   {row.reason && <span data-jump-reason className="text-[var(--v2-warn)]">{row.reason}</span>}
                   {row.cardNumber != null && row.cardTitle ? (
                     <span className={row.reason ? "ml-2" : undefined}>
                       <span className="v2-mono mr-1.5 text-[var(--v2-text-2)]">#{row.cardNumber}</span>
                       <span>{row.cardTitle}</span>
                     </span>
-                  ) : (
-                    row.reason ? null : row.doing
-                  )}
+                  ) : row.reason ? null : row.doing}
                 </span>
-                {row.prNumbers.length > 0 && (
-                  <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-micro text-[var(--v2-accent-text)]">
-                    PR #{row.prNumbers[0]}
-                  </span>
-                )}
-                {age && (
-                  <span data-jump-age className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">
-                    {age}
-                  </span>
-                )}
-                {i < 6 && (
-                  <span data-jump-shortcut={i + 1} className="shrink-0">
-                    <Kbd>{formatShortcut(`Mod+${i + 1}`)}</Kbd>
-                  </span>
-                )}
+                {row.prNumbers.length > 0 && <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-micro text-[var(--v2-accent-text)]">PR #{row.prNumbers[0]}</span>}
+                {age && <span data-jump-age className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">{age}</span>}
+                {i < 6 && <span data-jump-shortcut={i + 1} className="shrink-0"><Kbd>{formatShortcut(`Mod+${i + 1}`)}</Kbd></span>}
               </button>
             );
           })

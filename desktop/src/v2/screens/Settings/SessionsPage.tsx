@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
-import { keptRows } from "./sections";
+import { useKeptRows } from "./sections";
 
 export const SESSION_WORDS = {
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
@@ -20,7 +20,7 @@ export const SESSION_WORDS = {
 };
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
-  const keep = keptRows(query, "Sessions and handoffs", SESSION_WORDS);
+  const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
   return <div className="flex flex-col gap-4">

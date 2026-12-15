@@ -40,7 +40,7 @@ export function ConfigField({ api, setting, title, description, children }: Fiel
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
-  return <Section title={title} sub={description}>
+  return <div data-settings-control={title} data-settings-key={setting}><Section title={title} sub={description}>
     {entry ? <div key={`${setting}:${JSON.stringify(entry.value)}:${entry.configured}`}>
       {children(entry, busy, value => void save(value), () => void save(undefined))}
     </div> : !error && <p role="status">Reading {title.toLowerCase()}…</p>}
@@ -48,7 +48,7 @@ export function ConfigField({ api, setting, title, description, children }: Fiel
     {saved && <p role="status">{title} saved.</p>}
     {error && <p role="alert">{error}</p>}
     {!entry && error && <Button onClick={() => setAttempt(n => n + 1)}>Retry {title.toLowerCase()}</Button>}
-  </Section>;
+  </Section></div>;
 }
 
 export function SaveButtons({ title, busy, configured, reset }: { title: string; busy: boolean; configured: boolean; reset: () => void }) {
@@ -83,7 +83,7 @@ function NumberForm({ title, entry, busy, write, reset, min, max, integer, scale
 
 export function ToggleSetting(props: FieldProps) {
   return <ConfigField {...props}>{(entry, busy, write, reset) => <>
-    <DialRow label={props.title} why={props.description} choices={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
+    <DialRow label={props.title} why={props.description} configKey={props.setting} choices={[{ value: "off", label: "Off" }, { value: "on", label: "On" }]}
       value={entry.value === true ? "on" : "off"} changed={entry.configured} busy={busy} onPick={value => write(value === "on")} />
     {entry.configured && <Button variant="quiet" onClick={reset} disabledReason={busy ? "Saving" : null}>Reset {props.title.toLowerCase()}</Button>}
   </>}</ConfigField>;

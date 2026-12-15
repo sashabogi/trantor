@@ -9,6 +9,8 @@ import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
 import { sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
+import { useSavedPrompts } from "../../../features/chat/savedPrompts";
+import { takeSavedPrompt, watchSavedPrompt } from "../../shell/savedPromptIntent";
 import { normalizeAttachments, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
 import { parseAutonomy } from "./useWorkspaceData";
 import { useAttachments } from "../../ui/useAttachments";
@@ -135,6 +137,7 @@ export function ComposerAdapter(p: ClassicProps) {
   // honest unavailable row; above it the closed-loop read stays the guard.
   const mode = useAgentMode(p.target, p.working, featureRange(useAgentCliCompatibility(), "Mode menu"));
   const attachments = useAttachments();
+  const savedPrompts = useSavedPrompts();
   const fileSearch = useCallback((query: string) => searchFiles(p.project, query), [p.project]);
   const disabledReason = !p.live ? p.liveWhy : !p.target ? "There is no pane to send to" : null;
   // Chips are born in the attachments hook (drop, paste, pick); the draft mirrors them so the slot
@@ -189,6 +192,15 @@ export function ComposerAdapter(p: ClassicProps) {
     setNote(null);
   };
   useEffect(() => {
+    const run = () => {
+      if (!p.target || disabledReason) return;
+      const prompt = takeSavedPrompt(p.project);
+      if (prompt) send(prompt.text);
+    };
+    run();
+    return watchSavedPrompt(run);
+  });
+  useEffect(() => {
     if (!p.suggestion || !p.target || disabledReason) return;
     const text = normalizeAttachments(p.suggestion.trim());
     if (!text) return;
@@ -234,6 +246,7 @@ export function ComposerAdapter(p: ClassicProps) {
           effort={claude ? effort : undefined} effortChoices={EFFORT_CHOICES} onEffortChange={pickEffort}
           permission={harness.permission} permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.set}
           contextPct={frac == null ? null : Math.round(frac * 100)} attachments={attachments} disabledReason={disabledReason}
+          savedPrompts={savedPrompts} onRunSavedPrompt={prompt => send(prompt.text)}
           onStop={stoppable ? stop : undefined} />
       </div>
     </div>

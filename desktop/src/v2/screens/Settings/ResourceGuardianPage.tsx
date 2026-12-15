@@ -7,7 +7,7 @@ import {
 import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
 import { ConfigNumber, ConfigRow, ConfigToggle, GuardianKeep, settingsConfigApi, type SettingsConfigApi } from "./ConfigControls";
-import { keptRows, rowMatches } from "./sections";
+import { rowMatches, useKeptRows } from "./sections";
 
 export const GUARDIAN_WORDS = {
   dryRun: "guardian mode dry run report only (dry run) stop runaway workers resourceGuardian.dryRun",
@@ -43,11 +43,11 @@ function GuardianThresholds({ api, query }: { api: SettingsConfigApi; query: str
   return <Section title="Remaining thresholds" sub="Read-only here. Values come from this machine’s configuration." flush>
     {!entries && !error && <p role="status" className="p-3">Reading thresholds…</p>}
     {error && <div className="p-3"><p role="alert">{error}</p><Button onClick={() => setAttempt(value => value + 1)}>Retry thresholds</Button></div>}
-    {shown?.map(entry => <ConfigRow key={entry.key} title={entry.key.slice("resourceGuardian.".length)} doc={entry.doc}><span>{thresholdValue(entry)}</span></ConfigRow>)}
+    {shown?.map(entry => <ConfigRow key={entry.key} configKey={entry.key} title={entry.key.slice("resourceGuardian.".length)} doc={entry.doc}><span>{thresholdValue(entry)}</span></ConfigRow>)}
   </Section>;
 }
 export function ResourceGuardianPage({ query = "", api = settingsConfigApi }: { query?: string; api?: SettingsConfigApi }) {
-  const keep = keptRows(query, "Resource guardian System", GUARDIAN_WORDS);
+  const keep = useKeptRows(query, "Resource guardian System", GUARDIAN_WORDS);
   return <>
     {(keep.has("dryRun") || keep.has("tree") || keep.has("keep")) && <Section title="Resource guardian" sub="Control how this machine handles runaway workers." flush>
       {keep.has("dryRun") && <ConfigToggle api={api} setting="resourceGuardian.dryRun" title="Guardian mode" choices={[{ value: "on", label: "Report only (dry run)" }, { value: "off", label: "Stop runaway workers" }]} />}
