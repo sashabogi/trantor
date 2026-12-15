@@ -2,6 +2,7 @@
 // #14733: the operator's 2.1.53 recording showed the chat column blank (header and composer, no turns) after
 // Developer, Mixed, then Orchestrator. The real chat is mounted here; fakes sit at the Tauri IPC and the hub only.
 import { act } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -76,11 +77,9 @@ const mount = async () => {
   });
 };
 const setMode = async (mode: Mode) => { await act(async () => { saveMode(mode); }); };
-const settleMode = async (mode: Mode) => {
-  await act(async () => {
-    saveMode(mode);
-    await vi.advanceTimersByTimeAsync(180);
-  });
+const settleMode = (mode: Mode) => {
+  flushSync(() => saveMode(mode));
+  vi.advanceTimersByTime(180);
 };
 const panel = () => host.querySelector('section[aria-label="Project panel"]');
 const transcriptText = () => panel()?.querySelector('[data-testid="transcript"]')?.textContent ?? "";
@@ -103,12 +102,14 @@ describe("the chat column across mode switches (#14733)", () => {
     await mount();
     expectChatShown();
     const transcript = panel()?.querySelector('[data-testid="transcript"]');
-    for (let round = 0; round < 10; round++) {
-      for (const mode of ["developer", "mixed", "orchestrator"] as const) {
-        await settleMode(mode);
-        expectChatShown();
+    act(() => {
+      for (let round = 0; round < 10; round++) {
+        for (const mode of ["developer", "mixed", "orchestrator"] as const) {
+          settleMode(mode);
+          expectChatShown();
+        }
       }
-    }
+    });
     expect(panel()?.querySelector('[data-testid="transcript"]')).toBe(transcript);
     expect(watches).toBe(1);
   });
@@ -134,10 +135,12 @@ describe("the chat column across mode switches (#14733)", () => {
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 1800 });
     Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 400 });
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
-    for (const mode of ["developer", "mixed", "orchestrator"] as const) {
-      top = 0;
-      await settleMode(mode);
-      if (mode !== "mixed") expect(top).toBe(1800);
-    }
+    act(() => {
+      for (const mode of ["developer", "mixed", "orchestrator"] as const) {
+        top = 0;
+        settleMode(mode);
+        if (mode !== "mixed") expect(top).toBe(1800);
+      }
+    });
   });
 });
