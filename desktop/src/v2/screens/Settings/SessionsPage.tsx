@@ -5,11 +5,11 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
-import { rememberProjectEnabled, reviewPreviewsEnabled, reviewsRightEnabled, saveRememberProject, saveReviewPreviews, saveReviewsRight, watchSessionPreferences } from "../Workspace/chatColumnState";
+import { rememberProjectEnabled, reviewPreviewsEnabled, reviewTabsEnabled, saveRememberProject, saveReviewPreviews, saveReviewTabsEnabled, watchSessionPreferences } from "../Workspace/chatColumnState";
 
 export const SESSION_WORDS = {
   terminal: "terminal prompts in chat questions permissions elicitations",
-  review: "open reviews in the right column preview tab changes history commit file diff",
+  review: "use review tabs for changes and commits center preview history file diff",
   memory: "remember per project session face chat terminal review target restore",
   system: "show system messages all compact hide chat envelopes harness raw",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
@@ -28,7 +28,7 @@ export const SESSION_WORDS = {
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
   const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
-  const reviewsRight = useSyncExternalStore(watchSessionPreferences, reviewsRightEnabled);
+  const tabsEnabled = useSyncExternalStore(watchSessionPreferences, reviewTabsEnabled);
   const reviewPreviews = useSyncExternalStore(watchSessionPreferences, reviewPreviewsEnabled);
   const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
   const systemMessages = useSyncExternalStore(watchSystemMessageMode, systemMessageMode);
@@ -39,11 +39,11 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
     {keep.has("terminal") && <Section title="Terminal prompts in Chat" sub="Show questions, permission requests and redacted previews. When off, open Terminal to respond.">
       <Toggle label="Show terminal prompts in Chat" on={prompts} onToggle={() => saveTerminalPrompts(!prompts)} />
     </Section>}
-    {keep.has("review") && <Section title="Review location" sub="Changed files and landed commits open beside the source list whenever the right column is showing.">
-      <Toggle label="Open reviews in the right column" on={reviewsRight} onToggle={() => saveReviewsRight(!reviewsRight)} />
+    {keep.has("review") && <Section title="Review tabs" sub="Open changes and commits in the center beside the file list. Turn this off to use regular document tabs.">
+      <Toggle label="Use review tabs for changes and commits" on={tabsEnabled} onToggle={() => saveReviewTabsEnabled(!tabsEnabled)} />
       <Toggle label="Open reviews as a preview tab" on={reviewPreviews} onToggle={() => saveReviewPreviews(!reviewPreviews)} />
     </Section>}
-    {keep.has("memory") && <Section title="Per-project session memory" sub="Restore each project's Chat or Terminal face and review target. Defaults are Chat for the orchestrator, Terminal for seats, and the current Changes review.">
+    {keep.has("memory") && <Section title="Per-project session memory" sub="Restore each project's Chat or Terminal face and review target. New sessions start in Chat for the orchestrator and Terminal for other seats. Developer starts in Terminal.">
       <Toggle label="Remember per project" on={rememberProject} onToggle={() => saveRememberProject(!rememberProject)} />
     </Section>}
     {keep.has("system") && <Section title="System messages" sub="All opens the raw envelope details, Compact keeps one-line rows, and Hide removes harness updates from Chat.">

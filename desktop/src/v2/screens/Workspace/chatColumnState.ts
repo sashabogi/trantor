@@ -28,10 +28,10 @@ function writeBoolean(key: string, value: boolean) {
 
 const preferenceListeners = new Set<() => void>();
 const notifyPreferences = () => preferenceListeners.forEach(listener => listener());
-export const reviewsRightEnabled = () => readBoolean(REVIEWS_RIGHT_KEY);
+export const reviewTabsEnabled = () => readBoolean(REVIEWS_RIGHT_KEY);
 export const reviewPreviewsEnabled = () => readBoolean(REVIEW_PREVIEWS_KEY);
 export const rememberProjectEnabled = () => readBoolean(REMEMBER_PROJECT_KEY);
-export function saveReviewsRight(enabled: boolean) { writeBoolean(REVIEWS_RIGHT_KEY, enabled); notifyPreferences(); }
+export function saveReviewTabsEnabled(enabled: boolean) { writeBoolean(REVIEWS_RIGHT_KEY, enabled); notifyPreferences(); }
 export function saveReviewPreviews(enabled: boolean) { writeBoolean(REVIEW_PREVIEWS_KEY, enabled); notifyPreferences(); }
 export function saveRememberProject(enabled: boolean) { writeBoolean(REMEMBER_PROJECT_KEY, enabled); notifyPreferences(); }
 export function watchSessionPreferences(listener: () => void) {
@@ -39,13 +39,16 @@ export function watchSessionPreferences(listener: () => void) {
   window.addEventListener("storage", listener);
   return () => { preferenceListeners.delete(listener); window.removeEventListener("storage", listener); };
 }
-export const useReviewsRight = () => useSyncExternalStore(watchSessionPreferences, reviewsRightEnabled);
+export const useReviewTabsEnabled = () => useSyncExternalStore(watchSessionPreferences, reviewTabsEnabled);
 export const useRememberProject = () => useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
 
 export function readSessionFace(project: string): SessionFace {
-  if (!rememberProjectEnabled()) return "chat";
-  try { return localStorage.getItem(sessionFaceKey(project)) === "terminal" ? "terminal" : "chat"; }
-  catch { return "chat"; }
+  const fallback = readMode() === "developer" ? "terminal" : "chat";
+  if (!rememberProjectEnabled()) return fallback;
+  try {
+    const saved = localStorage.getItem(sessionFaceKey(project));
+    return saved === "terminal" || saved === "chat" ? saved : fallback;
+  } catch { return fallback; }
 }
 
 function storedString(value: JsonValue | undefined): string | null {

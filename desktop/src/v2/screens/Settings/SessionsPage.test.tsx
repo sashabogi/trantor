@@ -24,7 +24,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 const render = (query = "") => act(async () => root.render(<SessionsPage query={query} project="alpha" projects={["alpha", "beta"]} api={fixture.api} />));
 
 it.each([
-  ["review", "Open reviews in the right column", REVIEWS_RIGHT_KEY],
+  ["review", "Use review tabs for changes and commits", REVIEWS_RIGHT_KEY],
   ["preview", "Open reviews as a preview tab", REVIEW_PREVIEWS_KEY],
   ["memory", "Remember per project", REMEMBER_PROJECT_KEY],
 ])("shows and saves the %s session preference", async (query, label, key) => {

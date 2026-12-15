@@ -78,3 +78,11 @@
 [data-workspace] [data-v2-pane][data-working]:not([data-ws-column]) { animation: none; }
 /* Columns use the stronger edge so the sidebar reads as a box like its neighbours; the active column keeps its accent edge. */
 [data-workspace] [data-ws-column]:not([data-active]) { border-color: var(--v2-edge-2); }
+
+/* Narrow review and session columns still need room for the tab picker and composer actions. */
+[data-center-tabs] select { max-width: 96px; }
+[data-slot="seat"] [data-v2-composer] > :has(> [data-group="model"]) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+[data-slot="seat"] [data-v2-composer] [data-group="model"] { max-width: 100%; }

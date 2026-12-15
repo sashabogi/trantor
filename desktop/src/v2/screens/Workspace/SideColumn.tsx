@@ -18,10 +18,10 @@ export type ColumnFrame = {
 
 export type SideColumnLabels = { rail: string; column: string; drawer: string; resize: string; expand: string; expandTitle: string };
 
-type Props = { frame: ColumnFrame; side: "left" | "right"; railWidth: number; icon: ReactNode; labels: SideColumnLabels; children: ReactNode };
+type Props = { frame: ColumnFrame; side: "left" | "right"; railWidth: number; working?: boolean; icon: ReactNode; labels: SideColumnLabels; children: ReactNode };
 
-export function SideColumn({ frame, side, railWidth, icon, labels, children }: Props) {
-  const pane = useActivePane();
+export function SideColumn({ frame, side, railWidth, working, icon, labels, children }: Props) {
+  const pane = useActivePane(working);
   const splitter = (
     <Splitter orientation="columns" edge={side === "left" ? "right" : "left"} label={labels.resize} title="Drag to resize, double-click to reset"
       value={frame.width} min={frame.min} max={frame.max} onChange={frame.onLive} onCommit={frame.onCommit} onReset={frame.onReset} />

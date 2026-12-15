@@ -52,7 +52,7 @@ export function usePeerList(client: HubClient) {
 }
 
 export function useLocalPanes(project: string) {
-  const [owned, setOwned] = useState<{ project: string; rows: HerdrSeat[] }>({ project, rows: [] });
+  const [owned, setOwned] = useState<{ project: string; rows: HerdrSeat[] } | null>(null);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   useEffect(() => {
@@ -61,13 +61,15 @@ export function useLocalPanes(project: string) {
       herdrSeats().then(rows => {
         const mine = { project, rows: rows.filter(r => r.project === project) };
         if (alive) setOwned(prev => keepSame(prev, mine));
-      }).catch(() => {});
+      }).catch(() => {
+        if (alive) setOwned(prev => prev?.project === project ? prev : { project, rows: [] });
+      });
     };
     look();
     const iv = setInterval(look, POLL_MS);
     return () => { alive = false; clearInterval(iv); };
   }, [project, version]);
-  return { rows: owned.project === project ? owned.rows : [], refresh };
+  return { rows: owned?.project === project ? owned.rows : null, refresh };
 }
 
 /** #14265: the orchestrator session's sub-agents, read from their transcript folder on the same cadence as the panes. */
@@ -145,7 +147,8 @@ export function useWorkspaceData(client: HubClient, project: string): WorkspaceD
     [messages, cards, seenTick],
   );
   const built = useMemo(() => {
-    if (!peers && !rows.length) return null;
+    // The local orchestrator wins the initial selection. Avoid attaching a provisional crew terminal first.
+    if (!rows || (!peers && !rows.length)) return null;
     const orch = rows.find(r => r.kind === "orch") ?? null;
     const targets = paneTargets(seatPeers(peers ?? [], project, machineId), orch, hostPeer(peers ?? [], project, machineId), project);
     return seatViews(targets, holds, rows.filter(r => r.kind === "helper"), subagents, machineId);

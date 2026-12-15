@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // #13987/#14044 drill: the left column is a source control sidebar that folds to a rail, resizes,
-// remembers itself, opens files, and routes changes and commits to the right review or the center fallback. Fakes sit at the
+// remembers itself, opens files, and routes changes and commits to review or document tabs. Fakes sit at the
 // Tauri IPC and the hub transport only; the terminal is injected through panes.tsx like Workspace.test does.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -266,7 +266,7 @@ describe("panes as panels (#14250)", () => {
     expect(handle()?.className).toContain("-right-[6px]");
   });
 
-  it("the centre column is one panel holding the seat strip and the work area", async () => {
+  it("the center holds the seat strip and the right column holds the work area", async () => {
     // SAFETY: a seat needs a hub peer, so this mount answers /peers with one live orchestrator.
     const seated = () => new HubClient("http://hub.test", async ({ path }) => {
       const peers = [{ session: "orchestrator:trantor", project: "trantor", online: true, kind: "agent", llm: "claude" }];
@@ -283,17 +283,17 @@ describe("panes as panels (#14250)", () => {
     expect(centre?.className).not.toContain("border-[var(--v2-edge)]");
     expect(centre?.className).toContain("bg-[var(--v2-panel)]");
     expect(centre?.className).toContain("overflow-hidden");
-    expect(centre?.querySelector('[data-testid="terminal"]')).not.toBeNull();
-    // SAFETY: closest walks up from the terminal; the work area root is the nearest min-h-0 column.
-    // #14554: the seat's view sits in one inset frame (artboard 24); the work area around it has none.
-    const frame = centre?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
+    expect(centre?.querySelector('[data-testid="terminal"]')).toBeNull();
+    const session = region?.nextElementSibling;
+    expect(session?.getAttribute("aria-label")).toBe("Session column");
+    const frame = session?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
     expect(frame?.className).toContain("border");
     // The terminal frame, the seat tool bar and the tab row are full-width siblings of the one column: no horizontal inset or own radius.
     expect(frame?.className).not.toMatch(/(^|\s)(m[xlr]|p[xlr])-/);
     expect(frame?.style.margin).toBe("");
     expect(frame?.style.borderRadius).toBe("");
     expect(centre?.querySelector("[data-center-tabs]")?.parentElement).toBe(centre);
-    expect(frame?.closest("[data-slot=\"seat\"]")?.parentElement).toBe(centre);
+    expect(frame?.closest("[data-slot=\"seat\"]")?.parentElement).toBe(session?.firstElementChild);
     const work = frame?.parentElement;
     expect(work?.className).not.toContain("rounded-xl");
     expect(work?.className).not.toContain("border");
@@ -312,7 +312,7 @@ describe("panes as panels (#14250)", () => {
     expect(bodies.length).toBeGreaterThanOrEqual(3);
     for (const body of bodies) expect(body.className).toContain("rounded-lg");
     const grips = [...host.querySelectorAll<HTMLElement>('[data-workspace] [role="separator"]')];
-    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize changes"]));
+    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize session"]));
     for (const grip of grips) {
       expect(grip.className).toContain("cursor-col-resize");
       expect(grip.querySelector("[data-grip-track]")).not.toBeNull();
@@ -349,18 +349,18 @@ describe("the source control sidebar (#14044)", () => {
     expect(col?.querySelector('[data-section-body="commits"]')).toBeNull();
   });
 
-  it("clicking a changed file opens its diff in the right review, not a center document", async () => {
+  it("clicking a changed file opens its diff in the center review tab", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(navigated).toEqual([]);
     expect(docTabs()).toEqual([]);
     expect(docsShown()).toBe(false);
     expect(host.querySelector('[data-review-target="diff:"]')).not.toBeNull();
-    expect(host.querySelector('aside[aria-label="Changes column"] h2')?.textContent).toContain("bin/a.mjs");
+    expect(host.querySelector('[data-region="center"] [data-review-tab] [role="tab"]')?.getAttribute("title")).toContain("bin/a.mjs");
     expect(JSON.parse(localStorage.getItem(reviewTargetKey("trantor")) ?? "null")).toEqual({ kind: "diff", scope: null, path: "bin/a.mjs" });
   });
 
-  it("clicking a commit opens its diff in the right review", async () => {
+  it("clicking a commit opens its diff in the center review", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[data-section-toggle="commits"]') ?? null);
     await click(column()?.querySelector('[data-sha="abc1234"]') ?? null);
@@ -368,13 +368,13 @@ describe("the source control sidebar (#14044)", () => {
     expect(navigated).toEqual([]);
     expect(docTabs()).toEqual([]);
     expect(host.querySelector('[data-review-target="commit:"]')).not.toBeNull();
-    expect(host.querySelector('aside[aria-label="Changes column"]')?.textContent).toContain("Land the checkout panel");
+    expect(host.querySelector('[data-region="center"]')?.textContent).toContain("Land the checkout panel");
     expect(host.querySelector('[data-testid="history-document"]')).toBeNull();
-    await click(host.querySelector('aside[aria-label="Changes column"] button[title="bin/a.mjs"]') ?? null);
+    await click(host.querySelector('[data-region="center"] button[title="bin/a.mjs"]') ?? null);
     expect(JSON.parse(localStorage.getItem(reviewTargetKey("trantor")) ?? "null")).toEqual({ kind: "commit", scope: null, sha: "abc1234", path: "bin/a.mjs" });
   });
 
-  it("opens the center diff when right reviews are off", async () => {
+  it("opens a diff document when review tabs are off", async () => {
     localStorage.setItem(REVIEWS_RIGHT_KEY, "false");
     await mountScreen();
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
@@ -383,16 +383,17 @@ describe("the source control sidebar (#14044)", () => {
     expect(host.querySelector("[data-review-target]")).toBeNull();
   });
 
-  it("opens center History when the right column is closed", async () => {
+  it("opens a center review even when the session is closed", async () => {
     localStorage.setItem(OPEN_KEY, "false");
     await mountScreen();
     await click(column()?.querySelector('button[data-section-toggle="commits"]') ?? null);
     await click(column()?.querySelector('[data-sha="abc1234"]') ?? null);
-    expect(docTabs()).toEqual(["history:"]);
-    expect(host.querySelector('[data-testid="history-document"]')).not.toBeNull();
+    expect(docTabs()).toEqual([]);
+    expect(host.querySelector('[data-region="center"] [data-review-target="commit:"]')).toBeTruthy();
+    expect(host.querySelector('[aria-label="Session rail"]')).toBeTruthy();
   });
 
-  it("a landed commit picked inside center History moves its review to the right", async () => {
+  it("a landed commit picked inside center History opens a review beside its document tab", async () => {
     setOpenIntent("trantor", { kind: "commit", sha: "abc1234" });
     await mountScreen();
     expect(docTabs()).toEqual(["history:"]);
@@ -406,7 +407,7 @@ describe("the source control sidebar (#14044)", () => {
     localStorage.setItem(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: null, path: "src/staged.ts" }));
     await mountScreen();
     expect(host.querySelector('[data-review-target="diff:"]')).not.toBeNull();
-    expect(host.querySelector('aside[aria-label="Changes column"] h2')?.textContent).toContain("src/staged.ts");
+    expect(host.querySelector('[data-region="center"] [data-review-tab] [role="tab"]')?.getAttribute("title")).toContain("src/staged.ts");
     expect(docTabs()).toEqual([]);
   });
 
@@ -453,6 +454,22 @@ describe("Workspace parity with the Code screen (#14344)", () => {
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(column()?.querySelector('[data-change="bin/a.mjs"]')?.getAttribute("data-selected")).toBe("true");
     expect(column()?.querySelector('[data-change="src/staged.ts"]')?.hasAttribute("data-selected")).toBe(false);
+  });
+
+  it("follows the active review when switching tabs and closing the last one", async () => {
+    await mountScreen();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    const first = host.querySelector('[data-review-tab] [role="tab"]');
+    await act(async () => { first?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await click(column()?.querySelector('button[title="Show the diff for src/staged.ts"]') ?? null);
+    const selected = () => column()?.querySelector("[data-change][data-selected]")?.getAttribute("data-change");
+    expect(selected()).toBe("src/staged.ts");
+    await click(first);
+    expect(selected()).toBe("bin/a.mjs");
+    await click(host.querySelector('[aria-label="Close a.mjs"]'));
+    expect(selected()).toBe("src/staged.ts");
+    await click(host.querySelector('[aria-label="Close staged.ts"]'));
+    expect(selected()).toBeUndefined();
   });
 
   it("a file opened from the tree keeps its row selected there too", async () => {
@@ -529,7 +546,7 @@ describe("Branches and seats (#14047)", () => {
 
   // #13938 drill, the leg 2.1.62 failed: a remote seat's changed-file row opens its diff vs base,
   // read over machines.remotehost.ssh, rendered by the local diff view.
-  it("clicking a remotehost seat's changed file opens its diff in the right review", async () => {
+  it("clicking a remotehost seat's changed file opens its diff in the center review", async () => {
     remoteSeat = true;
     worktreeStatusReply = JSON.stringify({
       statuses: [{
@@ -571,14 +588,13 @@ describe("worktree review messaging", () => {
     herdrSeatsReply = JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
     worktreesReply = JSON.stringify([{ path: "/repo/agent-abcdef123", branch: "wt", kind: "agent", head: "abc", locked: false, last_activity: 0, changed: 2, ahead: 1 }]);
     await mountScreen();
-    expect(host.querySelector('[aria-label="Changes rail"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Session rail"]')).not.toBeNull();
     await click([...host.querySelectorAll("button")].find(b => b.textContent === "Review") ?? null);
     await settle();
     const ask = [...host.querySelectorAll("button")].find(b => b.textContent === "Ask the orchestrator");
     expect(ask?.disabled).toBe(false);
-    await click(host.querySelector('[aria-label="Session view"] button:last-child'));
     await click(ask ?? null);
-    expect(host.querySelector('[aria-label="Changes rail"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Session column"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Project panel"]')?.closest("[inert]")).toBeNull();
     expect(host.querySelector('[aria-label="Project panel"]')?.textContent).toBe("About agent abcdef1's worktree (2 files): ");
   });

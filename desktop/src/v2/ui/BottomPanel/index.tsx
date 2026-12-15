@@ -14,7 +14,7 @@ import { Tabs } from "../Tabs";
 type PanelTab = { id: BottomPanelTab; label: string; body: ReactNode };
 
 /** #14619: Agent is the selected seat's own session view, a different target from an operator shell. */
-export function BottomPanel({ project, terminal, agent, output, problems }: { project: string; terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
+export function BottomPanel({ project, terminal, agent, output, problems, onShowAgent }: { project: string; onShowAgent?: () => void; terminal?: ReactNode; agent?: ReactNode; output?: ReactNode; problems?: ReactNode }) {
   const pane = useActivePane();
   const mode = useShellMode();
   const state = useBottomPanelState(mode, project);
@@ -27,7 +27,9 @@ export function BottomPanel({ project, terminal, agent, output, problems }: { pr
   ] satisfies PanelTab[]).filter(tab => tab.body !== undefined && tab.body !== null);
   usePanelSlot("bottom", tabs.length ? { open: state.open, toggle: state.toggleOpen } : null);
   const [visited, setVisited] = useState<Set<BottomPanelTab>>(() => new Set());
-  const selected = tabs.find(tab => tab.id === state.activeTab) ?? tabs[0];
+  // A relocated Agent tab should not start an operator shell just by opening Workspace.
+  const selected = tabs.find(tab => tab.id === state.activeTab)
+    ?? (onShowAgent && tabs.find(tab => tab.id === "output")) ?? tabs[0];
   useEffect(() => {
     if (selected) setVisited(tabs => tabs.has(selected.id) ? tabs : new Set([...tabs, selected.id]));
   }, [selected?.id]);
@@ -61,11 +63,12 @@ export function BottomPanel({ project, terminal, agent, output, problems }: { pr
       if (!(event instanceof CustomEvent)) return;
       if (event.detail === "toggle") state.toggleOpen();
       else if (event.detail === "show-terminal") { state.setOpen(true); state.setActiveTab("terminal"); }
+      else if (event.detail === "show-agent" && onShowAgent) onShowAgent();
       else if (event.detail === "show-agent") { state.setOpen(true); state.setActiveTab("agent"); }
     };
     window.addEventListener(BOTTOM_PANEL_EVENT, onAction);
     return () => window.removeEventListener(BOTTOM_PANEL_EVENT, onAction);
-  }, [tabs.length, state.toggleOpen, state.setOpen, state.setActiveTab]);
+  }, [tabs.length, state.toggleOpen, state.setOpen, state.setActiveTab, onShowAgent]);
 
   if (!tabs.length) return null;
   if (!state.open) return null;

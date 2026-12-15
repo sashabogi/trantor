@@ -66,7 +66,7 @@ export function OfflineSessions({ project }: { project: string }) {
   </>;
 }
 
-export type RightReviewProps = {
+export type ReviewContentProps = {
   target: ReviewTarget; client: HubClient; project: string; seats: SeatInfo[];
   onAddToChat: (text: string) => void;
   onOpenFile: (path: string, scope: string | null) => void;
@@ -78,7 +78,7 @@ function ReviewNotice({ children }: { children: ReactNode }) {
   return <div className="p-4 text-v2-base text-[var(--v2-muted)]">{children}</div>;
 }
 
-function ChangeReview({ target, ...p }: RightReviewProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "diff" }> }) {
+function ChangeReview({ target, ...p }: ReviewContentProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "diff" }> }) {
   const git = useScopeGit(p.project, target.scope);
   if (git.state.kind === "error") return <ReviewNotice>{git.state.reason}</ReviewNotice>;
   if (git.state.kind === "loading") return <ReviewNotice>Reading the change</ReviewNotice>;
@@ -86,7 +86,7 @@ function ChangeReview({ target, ...p }: RightReviewProps & { acts: ChatActs; tar
     onOpenFile={path => p.onOpenFile(path, target.scope)} onMutated={git.refresh} />;
 }
 
-function CommitReview({ target, ...p }: RightReviewProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "commit" }> }) {
+function CommitReview({ target, ...p }: ReviewContentProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "commit" }> }) {
   const cards = useTasks(p.client, p.project);
   const git = useScopeGit(p.project, target.scope);
   const [notice, setNotice] = useState<string | null>(null);
@@ -99,7 +99,7 @@ function CommitReview({ target, ...p }: RightReviewProps & { acts: ChatActs; tar
   </div>;
 }
 
-export function RightReview(p: RightReviewProps) {
+export function ReviewContent(p: ReviewContentProps) {
   const mode = useShellMode();
   const working = p.seats.find(seat => seat.seat === p.target.scope)?.presence === "working";
   const acts: ChatActs = {

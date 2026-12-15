@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { TerminalPane, DEFAULT_TERMINAL_DEPS } from "../../../features/workspace/TerminalPane";
 import { makeTerminalDouble } from "../../../features/workspace/terminalDouble";
+import { togglePanel } from "../../shell/panelSlots";
 import { sendBottomPanel } from "../../ui/BottomPanel/state";
 import { HubClient, type Peer } from "../../../shared/api/client";
 import { LENS_SCREENS, screenOf } from "../../routes";
@@ -42,6 +43,7 @@ const PEERS: Peer[] = [
   { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now, status: "working", kind: "agent", llm: "codex" },
 ];
 const client = () => new HubClient("http://hub.test", async ({ path }) => {
+  if (path.startsWith("/review?")) return { status: 404, body: JSON.stringify({ error: "no review" }) };
   if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
   return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
 });
@@ -135,23 +137,53 @@ describe("lenses without Code", () => {
 });
 
 describe("the Developer layout", () => {
+  it.each(["orchestrator", "developer", "mixed"] as const)("in %s opens a review next to Changes and keeps one session on the right", async mode => {
+    mem.set(MODE_KEY, mode);
+    await mount();
+    const center = column()?.nextElementSibling;
+    const session = center?.nextElementSibling;
+    expect(center?.getAttribute("data-region")).toBe("center");
+    expect(session?.getAttribute("aria-label")).toBe("Session column");
+    const face = session?.querySelector('[aria-label="Session view"] button[aria-pressed="true"]');
+    expect(face?.textContent).toBe(mode === "developer" ? "Terminal" : "Chat");
+    const terminal = session?.querySelector('[data-testid="terminal"]');
+    expect(terminal).toBeTruthy();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(center?.querySelector('[data-review-target="diff:"]')?.textContent).toContain("new");
+    const preview = center?.querySelector('[data-review-tab][data-preview] [role="tab"]');
+    expect(preview?.getAttribute("aria-selected")).toBe("true");
+    await act(async () => { preview?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(center?.querySelector("[data-review-tab][data-preview]")).toBeNull();
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
+    await flush();
+    expect(activeDoc()).toBe("file::README.md");
+    expect(preview?.getAttribute("aria-selected")).toBe("false");
+    await click(preview ?? null);
+    expect(activeDoc()).toBeNull();
+    expect(center?.querySelector("[data-review-target]")).toBeTruthy();
+    await click(center?.querySelector('[aria-label="Close a.mjs"]') ?? null);
+    expect(center?.querySelector("[data-review-target]")).toBeNull();
+    expect(activeDoc()).toBe("file::README.md");
+    expect(session?.querySelector('[data-testid="terminal"]')).toBe(terminal);
+    expect(host.querySelectorAll('[data-agent-slot="__orchestrator__"]')).toHaveLength(1);
+  });
+
   it("renders the left column, the centre with a compact seat strip and documents, the bottom tools and the chat", async () => {
     await mount();
     const ws = host.querySelector('[data-layout="developer"]');
     expect(ws).not.toBeNull();
     expect(column()).not.toBeNull();
     const centre = ws?.querySelector('[data-region="center"]');
-    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')?.parentElement?.className ?? "").toBeDefined();
+    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')).toBeTruthy();
     expect(centre?.querySelector('[role="tablist"][aria-label="Open documents"]')).not.toBeNull();
     expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
     expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
     expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
-      .toEqual(["Agent", "Terminal", "Output", "Problems"]);
-    expect(host.querySelector('#bottom-panel-agent section[aria-label="Project panel"]')).not.toBeNull();
-    const changes = host.querySelector('aside[aria-label="Changes column"]');
-    expect(changes?.textContent).toContain("bin/a.mjs");
-    expect(changes?.textContent).toContain("new");
-    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+      .toEqual(["Terminal", "Output", "Problems"]);
+    expect(host.querySelector('[aria-label="Session column"] section[aria-label="Project panel"]')).not.toBeNull();
+    expect(centre?.textContent).toContain("bin/a.mjs");
+    expect(centre?.textContent).toContain("new");
+    expect(host.querySelector('[data-region="center"] [data-slot="seat"]')).toBeNull();
   });
 
   it("opens documents in the centre from the changes, the tree and a search match", async () => {
@@ -171,14 +203,14 @@ describe("the Developer layout", () => {
 
   it("Agent shows one interactive terminal, follows the strip and leaves the center for documents", async () => {
     await mount();
-    await click(host.querySelector('[role="tab"][id="bottom-panel-tab-agent"]'));
+    expect(host.querySelector("#bottom-panel-tab-agent")).toBeNull();
     const activity = () => host.querySelector('[data-testid="seat-agent"]');
 
     expect(activity()?.getAttribute("data-seat")).toBe("__orchestrator__");
     const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
     await click(codex ?? null);
     expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
-    expect(host.querySelector('[data-slot="seat"]')).toBeNull();
+    expect(host.querySelector('[data-region="center"] [data-slot="seat"]')).toBeNull();
     expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-agent")).toBe("codex-8");
     expect(activity()?.querySelector('[data-testid="terminal"]')?.getAttribute("data-interactive")).toBe("true");
     expect(host.querySelector('[data-center-tabs] [aria-label$="agent tab"]')).toBeNull();
@@ -198,17 +230,17 @@ describe("the Developer layout", () => {
     }));
     const panes: WorkspacePanes = { ...PANES, TerminalPane: props => <TerminalPane {...props} deps={doubles.get(props.agent)?.deps} /> };
     await mount(undefined, panes);
-    expect(host.querySelector('[data-interactive="false"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="seat"] [data-interactive]')?.getAttribute("data-interactive")).toBe(String(initialMode === "developer"));
     await click(button("Terminal", host.querySelector('[aria-label="Session view"]') ?? host));
     const terminal = host.querySelector('[data-interactive="true"]');
     expect(terminal).not.toBeNull();
     expect(attached).toEqual(["pane-orchestrator"]);
     await setMode("developer");
-    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
-    for (const tab of ["terminal", "output", "agent", "problems", "agent"]) {
+    expect(host.querySelector('[aria-label="Session column"] [data-interactive="true"]')).toBe(terminal);
+    for (const tab of ["terminal", "output", "problems", "output"]) {
       await click(host.querySelector(`#bottom-panel-tab-${tab}`));
-      expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
-      expect(host.querySelector('#bottom-panel-agent')?.hasAttribute("hidden")).toBe(tab !== "agent");
+      expect(host.querySelector('[aria-label="Session column"] [data-interactive="true"]')).toBe(terminal);
+      expect(terminal?.closest("[hidden], [inert]")).toBeNull();
     }
     await setMode("orchestrator");
     expect(host.querySelector('[data-slot="seat"] [data-interactive="true"]')).toBe(terminal);
@@ -219,9 +251,11 @@ describe("the Developer layout", () => {
     expect(written).toEqual([]);
     await setMode("developer");
     await click(host.querySelector('[aria-label="Close bottom panel"]'));
+    await act(async () => { togglePanel("right"); });
+    expect(terminal?.closest("[data-agent-parking]")).toBeTruthy();
     await act(async () => { sendBottomPanel("show-agent"); });
     await flush();
-    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    expect(host.querySelector('[aria-label="Session column"] [data-interactive="true"]')).toBe(terminal);
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
     await flush();
     const editor = host.querySelector('textarea[aria-label="Editor README.md"]');
@@ -231,7 +265,7 @@ describe("the Developer layout", () => {
     await click(seat("orchestrator"));
     expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
     expect(host.querySelector('[data-slot="documents"]')?.hasAttribute("inert")).toBe(false);
-    expect(host.querySelector('#bottom-panel-agent [data-interactive="true"]')).toBe(terminal);
+    expect(host.querySelector('[aria-label="Session column"] [data-interactive="true"]')).toBe(terminal);
     await act(async () => { doubles.get("orchestrator")?.emitData("x"); });
     expect(written).toEqual([{ sub: 1, data: "x" }]);
     expect(attached).toEqual(["pane-orchestrator", "pane-codex-8"]);
@@ -379,15 +413,15 @@ describe("switching modes keeps work", () => {
     const selected = avatars.find(t => t.getAttribute("aria-selected") === "true");
     expect(selected?.getAttribute("aria-label")).toContain("orchestrator");
     await click(selected ?? null);
-    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(mode === "orchestrator");
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);
     await click(host.querySelector('[id="doc-tab-file::README.md"]'));
     const codex = avatars.find(t => t.getAttribute("aria-label")?.startsWith("codex-8"));
     await click(codex ?? null);
     expect(codex?.getAttribute("aria-selected")).toBe("true");
-    const slot = mode === "developer" ? "#bottom-panel-agent" : '[data-slot="seat"]';
+    const slot = '[aria-label="Session column"] [data-slot="seat"]';
     expect(host.querySelector(`${slot} [data-testid="terminal"]`)?.getAttribute("data-agent")).toBe("codex-8");
-    if (mode === "orchestrator") expect(host.querySelector('[aria-label="Seat views"] button[aria-pressed="true"]')?.textContent).toBe("Terminal");
-    else expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(activeDoc()).toBe("file::README.md");
     expect(docTabs()).toEqual(["file::README.md"]);
     await click(host.querySelector('[id="doc-tab-file::README.md"]'));
     expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);

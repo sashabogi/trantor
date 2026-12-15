@@ -36,7 +36,7 @@ function TabText({ tab }: { tab: ReviewTab }) {
 
 function Measurement({ tabs, measureRef }: { tabs: ReviewTab[]; measureRef: RefObject<HTMLDivElement | null> }) {
   return <div ref={measureRef} aria-hidden data-review-measure className="pointer-events-none invisible absolute left-0 top-0 flex h-0 w-max overflow-hidden">
-    {tabs.map(tab => <div key={tab.id} className="flex h-12 w-40 shrink-0 items-center gap-1.5 px-2.5"><TabText tab={tab} /><span className="w-6 shrink-0" /></div>)}
+    {tabs.map(tab => <div key={tab.id} className="flex h-9 w-40 shrink-0 items-center gap-1.5 px-2.5"><TabText tab={tab} /><span className="w-6 shrink-0" /></div>)}
   </div>;
 }
 
@@ -51,13 +51,13 @@ function ReviewTabButton({ tab, active, expanded, onActivate, onPin, onClose, on
   return <div data-review-tab={tab.id} data-preview={!tab.pinned || undefined} data-active={active || undefined}
     onAuxClick={event => { if (event.button === 1) { event.preventDefault(); onClose(tab.id); } }}
     onContextMenu={event => onMenu(tab, event)}
-    className={`group relative flex h-12 min-w-0 items-center border-r border-[var(--v2-edge)] ${expanded ? "flex-1" : "w-40 shrink-0"} ${active ? "bg-[var(--v2-panel)]" : "bg-[var(--v2-chrome)] hover:bg-[var(--v2-row-hover)]"}`}>
+    className={`group relative flex h-9 min-w-0 items-center border-r border-[var(--v2-edge)] ${expanded ? "flex-1" : "w-40 shrink-0"} ${active ? "bg-[var(--v2-panel)]" : "bg-[var(--v2-chrome)] hover:bg-[var(--v2-row-hover)]"}`}>
     <button type="button" role="tab" aria-selected={active} aria-label={`${label}, ${reviewFolder(tab.target)}${tab.pinned ? "" : ", preview"}`}
       title={reviewTitle(tab.target)} onClick={() => onActivate(tab.id)} onDoubleClick={() => onPin(tab.id)}
       className="v2-control flex h-full min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent py-1 pl-2.5 pr-8 text-left text-[var(--v2-text)]">
       <TabText tab={tab} />
     </button>
-    <IconButton label={`Close ${label}`} title={`Close ${label}`} size={24} tabIndex={-1} onClick={() => onClose(tab.id)} className="absolute right-1 top-3">
+    <IconButton label={`Close ${label}`} title={`Close ${label}`} size={24} tabIndex={-1} onClick={() => onClose(tab.id)} className="absolute right-1 top-1.5">
       <UIIcon icon={X} size={14} aria-hidden />
     </IconButton>
   </div>;
@@ -127,10 +127,10 @@ export function ReviewTabs({ tabs, activeId, onActivate, onPin, onClose, onClose
   return <div ref={bar} data-review-tab-bar className="relative flex min-w-0 shrink-0 items-stretch border-b border-[var(--v2-edge)] bg-[var(--v2-chrome)]">
     <Measurement tabs={tabs} measureRef={full} />
     <div role="tablist" aria-label="Open reviews" className="flex min-w-0 flex-1 overflow-hidden">
-      {shown.map(tab => <ReviewTabButton key={tab.id} tab={tab} active={tab.id === active?.id} expanded={overflow}
+      {shown.map(tab => <ReviewTabButton key={tab.id} tab={tab} active={tab.id === activeId} expanded={overflow}
         onActivate={onActivate} onPin={onPin} onClose={onClose} onMenu={openMenu} />)}
     </div>
-    {overflow && <OverflowMenu tabs={tabs} activeId={active?.id ?? null} onActivate={onActivate} onClose={onClose} />}
+    {overflow && <OverflowMenu tabs={tabs} activeId={activeId} onActivate={onActivate} onClose={onClose} />}
     {menu && menuTab && <PointMenu at={menu} label={`Actions for ${reviewLabel(menuTab.target)}`} onClose={() => setMenu(null)} items={[
       { id: "pin", label: "Pin review", disabledReason: menuTab.pinned ? "Already pinned" : null, onPick: () => onPin(menuTab.id) },
       { id: "close", label: "Close", onPick: () => onClose(menuTab.id) },
