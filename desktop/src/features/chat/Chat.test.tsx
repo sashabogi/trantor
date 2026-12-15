@@ -1901,12 +1901,14 @@ describe("terminal prompts before transcript flush (#16346)", () => {
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
   const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]")) => {
     const { deps, handlers } = makeDeps();
+    const logs: string[] = [];
     const original = deps.invoke;
     const answer = vi.fn<ChatDeps["answerAtSession"]>(async () => {});
     deps.answerAtSession = answer;
     deps.orchestratorOf = async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" });
     deps.Composer = ({ live }) => <button disabled={!live}>Send message</button>;
     deps.invoke = async <T,>(cmd: string, args?: InvokeArgs) => {
+      if (cmd === "app_log" && args && "line" in args) logs.push(String(args.line));
       if (cmd === "ask_target") {
         // SAFETY: this command returns the resolved pane id as a string.
         return "surf1" as T;
@@ -1923,7 +1925,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     };
     await act(async () => { root.render(<Chat project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     const status = (value: string) => fire("orch-status", { project: "p", generation: 1, pane: "surf1", status: value });
-    return { fire, status, answer };
+    return { fire, status, answer, logs };
   };
 
   it("keeps only the replacement, ignores late closes and unlocks Send on unblock", async () => {
@@ -2007,7 +2009,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
   });
 
   it("drops a queued click when the prompt changes before the input queue drains", async () => {
-    const { fire, status, answer } = await mount();
+    const { fire, status, answer, logs } = await mount();
     await status("blocked");
     await fire("orch-ask", permission);
     let finish!: () => void;
@@ -2021,6 +2023,11 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     await fire("orch-ask", { ...question, tool_use_id: "third" });
     await act(async () => { finish(); });
     expect(answer).toHaveBeenCalledOnce();
+    const stale = logs.filter(line => line.startsWith("ask stale "));
+    expect(stale).toHaveLength(1);
+    expect(stale[0]).toContain("reason=chat-offer stage=input-queue session=s1 tool=first");
+    expect(stale[0]).toContain("current_tool=third offer_changed=true status=blocked visible=true");
+    expect(stale[0]).not.toContain("Ship it?");
   });
 
   it("lets Settings hide previews and choices while keeping the Send lock and terminal link", async () => {

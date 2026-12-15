@@ -1197,6 +1197,16 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     try {
       await input.run(() => {
         if (currentOffer.current !== ask || watchRef.current !== active) {
+          const current = currentOffer.current;
+          const watch = watchRef.current;
+          const reason = watch !== active ? "chat-watch" : "chat-offer";
+          void invokeFn("app_log", {
+            line: `ask stale reason=${reason} stage=input-queue session=${ask.session_id} tool=${ask.tool_use_id}` +
+              ` generation=${active.generation} current_generation=${watch?.generation ?? "none"}` +
+              ` request_ts=${ask.ts} current_ts=${current?.ts ?? "none"} current_tool=${current?.tool_use_id ?? "none"}` +
+              ` offer_changed=${current !== ask} status=${arbiterRef.current.value} visible=${ask.visible}` +
+              ` kind=${ask.kind ?? "legacy"} screen=unread sidecar=unread`,
+          }).catch(() => {});
           throw new Error("The terminal prompt changed. Nothing was sent.");
         }
         return deps.answerAtSession({

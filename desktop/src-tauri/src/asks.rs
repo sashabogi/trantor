@@ -179,16 +179,20 @@ pub(crate) fn live_answer_keys(
     tool_id: Option<&str>,
     answers: Vec<AskAnswer>,
 ) -> Option<String> {
-    let ask = session_sidecar(dir, session)?;
-    if tool_id == Some("")
-        || ask.tool_use_id.as_deref() != tool_id
-        || !matches!(ask.kind.as_str(), "" | "AskUserQuestion")
-        || ask.questions.len() != answers.len()
-        || answers.len() > 4
-    {
-        return None;
-    }
-    Some(answers_keystrokes(ask.questions, answers))
+    answer_keys_for(session_sidecar(dir, session)?, tool_id, answers).ok()
+}
+
+fn answer_keys_for(
+    ask: AskSidecar,
+    tool_id: Option<&str>,
+    answers: Vec<AskAnswer>,
+) -> Result<String, &'static str> {
+    if tool_id == Some("") { return Err("answer-tool-empty"); }
+    if ask.tool_use_id.as_deref() != tool_id { return Err("answer-tool-changed"); }
+    if !matches!(ask.kind.as_str(), "" | "AskUserQuestion") { return Err("answer-kind"); }
+    if ask.questions.len() != answers.len() { return Err("answer-count"); }
+    if answers.len() > 4 { return Err("answer-limit"); }
+    Ok(answers_keystrokes(ask.questions, answers))
 }
 
 /// Sidecar kinds that are a terminal dialog, not a question card (#15166).
@@ -345,6 +349,16 @@ pub(crate) fn live_choice(
     let Some(ask) = session_sidecar(dir, session) else {
         return ChoiceOutcome::Stale;
     };
+    choice_for(ask, id, choice, blocked, press)
+}
+
+fn choice_for(
+    ask: AskSidecar,
+    id: &str,
+    choice: &str,
+    blocked: impl FnOnce() -> bool,
+    press: impl FnOnce(&[&'static str]) -> Result<(), String>,
+) -> ChoiceOutcome {
     let same = !id.is_empty() && ask.tool_use_id.as_deref() == Some(id);
     if !same || !DIALOG_KINDS.contains(&ask.kind.as_str()) {
         return ChoiceOutcome::Stale;
@@ -442,6 +456,13 @@ fn read_sidecar(
     project_for: impl Fn(&AskSidecar) -> Option<String>,
 ) -> Result<OrchAsk, String> {
     let ask = parse_sidecar(path)?;
+    sidecar_offer(ask, project_for)
+}
+
+fn sidecar_offer(
+    ask: AskSidecar,
+    project_for: impl Fn(&AskSidecar) -> Option<String>,
+) -> Result<OrchAsk, String> {
     let dialog = if DIALOG_KINDS.contains(&ask.kind.as_str()) {
         let OpenPrompt::Dialog(prompt) = dialog_prompt(&ask) else {
             return Err("no offered dialog choices".into());
@@ -708,30 +729,88 @@ pub(crate) fn repl_question(id: &str) -> bool {
 
 const STALE_PROMPT: &str = "The terminal prompt changed. Nothing was sent.";
 
+// Record only the checks already made. A second pane or disk read could describe
+// a different prompt. Never write screen, question, dialog or answer text to the log.
+struct PromptTrace {
+    context: String,
+    stage: &'static str,
+    status: String,
+    sidecar: String,
+    screen: String,
+}
+
+impl PromptTrace {
+    fn new(generation: u64, session: &str, tool: Option<&str>) -> Self {
+        Self {
+            context: format!("session={session} tool={} generation={generation}", tool.unwrap_or("null")),
+            stage: "initial",
+            status: "unread".into(),
+            sidecar: "sidecar=unread".into(),
+            screen: "screen=unread".into(),
+        }
+    }
+
+    fn observe(&mut self, ask: &AskSidecar) {
+        self.sidecar = format!(
+            "sidecar_tool={:?} ask_ts={} visible={} visible_ts={:?} kind={:?} event={:?} questions={}",
+            ask.tool_use_id, ask.ts, ask.visible_ts.is_some() || ask.event == "PermissionRequest",
+            ask.visible_ts, ask.kind, ask.event, ask.questions.len(),
+        );
+    }
+
+    fn line(&self, reason: &str) -> String {
+        format!("ask stale reason={reason} stage={} {} status={} {} {}",
+            self.stage, self.context, self.status, self.sidecar, self.screen)
+    }
+
+    fn stale(&self, reason: &str) -> String {
+        crate::app_trace(&self.line(reason));
+        STALE_PROMPT.into()
+    }
+}
+
 /// Check the seat, worktree and harness session, including after the uncached pane lookup.
-fn prompt_pane(generation: u64, session: &str) -> Result<(crate::ChatBinding, String), String> {
+fn prompt_pane(
+    generation: u64,
+    session: &str,
+    trace: &mut PromptTrace,
+) -> Result<(crate::ChatBinding, String), String> {
     let binding = crate::live_chat_binding(generation)?;
-    if binding.session_id != session || !binding.current() {
-        return Err(STALE_PROMPT.into());
+    if binding.session_id != session {
+        return Err(trace.stale("binding-session"));
+    }
+    if !binding.current() {
+        return Err(trace.stale("binding-not-current"));
     }
     let (status, reported) = crate::herdr::agent_status_and_session(&binding.pane);
-    if reported.as_deref() != Some(session) || crate::live_chat_binding(generation)? != binding {
-        return Err(STALE_PROMPT.into());
+    trace.status = status.clone().unwrap_or_else(|| "missing".into());
+    if reported.as_deref() != Some(session) {
+        return Err(trace.stale(&format!("herdr-session reported={reported:?}")));
     }
-    Ok((binding, status.ok_or(STALE_PROMPT)?))
+    if crate::live_chat_binding(generation)? != binding {
+        return Err(trace.stale("binding-after-lookup"));
+    }
+    Ok((binding, status.ok_or_else(|| trace.stale("herdr-status-missing"))?))
 }
 
 #[tauri::command]
 pub(crate) async fn chat_prompt_screen(generation: u64, session_id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (binding, status) = prompt_pane(generation, &session_id)?;
+        let mut trace = PromptTrace::new(generation, &session_id, None);
+        trace.stage = "preview";
+        let (binding, status) = prompt_pane(generation, &session_id, &mut trace)?;
         if status != "blocked" {
-            return Err(STALE_PROMPT.into());
+            return Err(trace.stale("preview-not-blocked"));
         }
         let raw = crate::panes::visible_screen(&binding.pane);
-        let (current, status) = prompt_pane(generation, &session_id)?;
-        if current != binding || status != "blocked" {
-            return Err(STALE_PROMPT.into());
+        trace.screen = format!("screen=preview bytes={}", raw.len());
+        trace.stage = "preview-recheck";
+        let (current, status) = prompt_pane(generation, &session_id, &mut trace)?;
+        if current != binding {
+            return Err(trace.stale("preview-binding-changed"));
+        }
+        if status != "blocked" {
+            return Err(trace.stale("preview-status-changed"));
         }
         Ok(crate::panes::screen_lines(&raw))
     })
@@ -756,48 +835,71 @@ pub(crate) struct ChatPromptAnswer {
 impl ChatPromptAnswer {
     // A replacement may reuse an elicitation id but reorder its enum. Check the whole
     // offer, even for a numeric pick, and the hook timestamp for older anonymous pickers.
-    fn matches(&self, ask: &OrchAsk) -> bool {
-        self.project == ask.project
-            && self.session_id == ask.session_id
-            && self.tool_id == ask.tool_use_id
-            && self.ts == ask.ts
-            && self.questions == ask.questions
-            && self.dialog == ask.dialog
-            && ask.kind != "relay_ask"
+    fn mismatch(&self, ask: &OrchAsk) -> Option<&'static str> {
+        if self.project != ask.project { return Some("offer-project"); }
+        if self.session_id != ask.session_id { return Some("offer-session"); }
+        if self.tool_id != ask.tool_use_id { return Some("offer-tool"); }
+        if self.ts != ask.ts { return Some("offer-timestamp"); }
+        if self.questions != ask.questions { return Some("offer-questions"); }
+        if self.dialog != ask.dialog { return Some("offer-dialog"); }
+        if ask.kind == "relay_ask" { return Some("offer-relay"); }
+        None
+    }
+
+    fn trace(&self) -> PromptTrace {
+        let mut trace = PromptTrace::new(self.generation, &self.session_id, self.tool_id.as_deref());
+        trace.context.push_str(&format!(" request_ts={}", self.ts));
+        trace
     }
 }
 
 fn send_prompt_answer(
     dir: &Path,
     mut request: ChatPromptAnswer,
-    current: impl FnOnce() -> Result<OrchAsk, String>,
+    current: impl FnOnce(&mut PromptTrace) -> Result<OrchAsk, String>,
     send: impl FnOnce(String) -> Result<(), String>,
     press: impl FnOnce(&[&'static str]) -> Result<(), String>,
 ) -> Result<(), String> {
     let session = &request.session_id;
     let id = request.tool_id.as_deref();
+    let mut trace = request.trace();
     match (request.answers.take(), request.choice.take(), &request.dialog) {
         (Some(answers), None, None) => {
-            let keys = live_answer_keys(dir, session, id, answers).ok_or(STALE_PROMPT)?;
+            let ask = session_sidecar(dir, session).ok_or_else(|| trace.stale("answer-sidecar-read"))?;
+            trace.observe(&ask);
+            let count = answers.len();
+            let keys = answer_keys_for(ask, id, answers)
+                .map_err(|reason| trace.stale(&format!("{reason} answers={count}")))?;
             if keys.is_empty() {
                 return Err("Choose an offered answer.".into());
             }
-            if !request.matches(&current()?) {
-                return Err(STALE_PROMPT.into());
+            let ask = current(&mut trace)?;
+            if let Some(reason) = request.mismatch(&ask) {
+                return Err(trace.stale(reason));
             }
             send(keys)
         }
         (None, Some(choice), Some(_)) if choice != "cancel" => {
-            match live_choice(
-                dir,
-                session,
-                id.ok_or(STALE_PROMPT)?,
-                &choice,
-                || current().is_ok_and(|ask| request.matches(&ask)),
-                press,
-            ) {
+            let id = id.ok_or_else(|| trace.stale("dialog-id-missing"))?;
+            let ask = session_sidecar(dir, session).ok_or_else(|| trace.stale("dialog-sidecar-read"))?;
+            trace.observe(&ask);
+            let mut reason = Some("dialog-sidecar");
+            let blocked = || {
+                match current(&mut trace) {
+                    Ok(ask) => {
+                        reason = request.mismatch(&ask);
+                        reason.is_none()
+                    }
+                    Err(error) => {
+                        // A stale pane or sidecar was already logged by the failed check.
+                        reason = (error != STALE_PROMPT).then_some("dialog-recheck");
+                        false
+                    }
+                }
+            };
+            match choice_for(ask, id, &choice, blocked, press) {
                 ChoiceOutcome::Pressed => Ok(()),
-                ChoiceOutcome::Stale => Err(STALE_PROMPT.into()),
+                ChoiceOutcome::Stale => Err(reason.map_or_else(|| STALE_PROMPT.into(), |why| trace.stale(why))),
                 ChoiceOutcome::NotOffered => Err("That choice is unavailable.".into()),
                 ChoiceOutcome::Failed(error) => Err(error),
             }
@@ -806,30 +908,51 @@ fn send_prompt_answer(
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum VisibilityProof {
+    Hook,
+    Screen,
+}
+
 /// PreToolUse can precede the picker. Herdr can stay working through both a
 /// nested ask and an ordinary PermissionRequest, so verify those on screen.
-fn prompt_visible(ask: &OrchAsk, status: &str, screen: impl FnOnce() -> String) -> bool {
+fn check_visibility(
+    ask: &OrchAsk,
+    status: &str,
+    screen: impl FnOnce() -> String,
+    trace: &mut PromptTrace,
+) -> Result<VisibilityProof, &'static str> {
     if status == "blocked" && ask.visible {
-        return true;
+        return Ok(VisibilityProof::Hook);
     }
     let nested = ask.tool_use_id.as_deref().is_some_and(repl_question);
     let confirmed = ask.visible && ask.kind == "AskUserQuestion";
     let working_picker = status == "working" && (nested || confirmed);
-    if (status != "blocked" && !working_picker) || ask.dialog.is_some() {
-        return false;
+    if status != "blocked" && !working_picker {
+        return Err("visibility-status");
     }
-    let Some(question) = ask.questions.first() else {
-        return false;
-    };
+    if ask.dialog.is_some() {
+        return Err("visibility-dialog");
+    }
+    let question = ask.questions.first().ok_or("visibility-no-question")?;
     let compact = |s: &str| s.split_whitespace().collect::<String>();
-    let text = compact(&screen());
+    let raw = screen();
+    let text = compact(&raw);
     let title = compact(&question.question);
-    !title.is_empty()
-        && text.contains(&title)
-        && question.options.iter().any(|option| {
-            let label = compact(&option.label);
-            !label.is_empty() && text.contains(&label)
-        })
+    let title_match = !title.is_empty() && text.contains(&title);
+    let option_match = question.options.iter().any(|option| {
+        let label = compact(&option.label);
+        !label.is_empty() && text.contains(&label)
+    });
+    trace.screen = format!(
+        "screen={} bytes={} lines={} title_bytes={} title_match={title_match} option_match={option_match}",
+        if title_match && option_match { "matched" } else { "mismatch" },
+        raw.len(), raw.lines().count(), title.len(),
+    );
+    if text.is_empty() { return Err("screen-empty"); }
+    if !title_match { return Err("screen-question"); }
+    if !option_match { return Err("screen-option"); }
+    Ok(VisibilityProof::Screen)
 }
 
 #[tauri::command]
@@ -837,38 +960,46 @@ pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), 
     tauri::async_runtime::spawn_blocking(move || {
         let generation = request.generation;
         let binding = crate::live_chat_binding(generation)?;
-        if request.project != binding.project || request.session_id != binding.session_id {
-            return Err(STALE_PROMPT.into());
+        if request.project != binding.project {
+            return Err(request.trace().stale("request-project"));
+        }
+        if request.session_id != binding.session_id {
+            return Err(request.trace().stale("request-session"));
         }
         let bus = crate::desktop_bus_dir();
         let dir = bus.join("asks");
-        let current = || {
-            let (live, status) = prompt_pane(generation, &binding.session_id)?;
+        let current = |trace: &mut PromptTrace| {
+            trace.stage = "answer";
+            let (live, status) = prompt_pane(generation, &binding.session_id, trace)?;
             if live != binding {
-                return Err(STALE_PROMPT.into());
+                return Err(trace.stale("answer-binding-changed"));
             }
             let rows = std::fs::read_to_string(bus.join("orch-sessions.txt")).unwrap_or_default();
             let root = crate::identity::dev_root();
-            let read = || {
-                read_sidecar(&dir.join(format!("{}.json", live.session_id)), |ask| {
-                    resolve_project_with(ask, &rows, &bus, &root.to_string_lossy())
-                })
-                .map_err(|_| STALE_PROMPT)
+            let read = |trace: &mut PromptTrace| {
+                let path = dir.join(format!("{}.json", live.session_id));
+                let raw = parse_sidecar(&path).map_err(|_| trace.stale("sidecar-read"))?;
+                trace.observe(&raw);
+                sidecar_offer(raw, |ask| resolve_project_with(ask, &rows, &bus, &root.to_string_lossy()))
+                    .map_err(|why| trace.stale(&format!("sidecar-invalid detail={why:?}")))
             };
-            let ask = read()?;
-            let mut read_screen = false;
-            if !prompt_visible(&ask, &status, || {
-                read_screen = true;
-                crate::panes::visible_screen(&live.pane)
-            }) {
-                return Err(STALE_PROMPT.into());
-            }
+            let ask = read(trace)?;
+            let proof = check_visibility(&ask, &status, || crate::panes::visible_screen(&live.pane), trace)
+                .map_err(|reason| trace.stale(reason))?;
             // The screen read is a separate herdr round trip. Recheck both sources
             // before a delayed read can authorize a replacement.
-            if read_screen
-                && (prompt_pane(generation, &live.session_id)? != (live.clone(), status) || read()? != ask)
-            {
-                return Err(STALE_PROMPT.into());
+            if proof == VisibilityProof::Screen {
+                trace.stage = "screen-recheck";
+                let (again, after) = prompt_pane(generation, &live.session_id, trace)?;
+                if again != live {
+                    return Err(trace.stale("screen-binding-changed"));
+                }
+                if after != status {
+                    return Err(trace.stale(&format!("screen-status-changed before={status}")));
+                }
+                if read(trace)? != ask {
+                    return Err(trace.stale("screen-sidecar-changed"));
+                }
             }
             crate::live_chat_binding(generation)?;
             Ok(ask)
@@ -1381,6 +1512,46 @@ mod tests {
         }
     }
 
+    fn prompt_visible(ask: &OrchAsk, status: &str, screen: impl FnOnce() -> String) -> bool {
+        check_visibility(ask, status, screen, &mut prompt_request(ask).trace()).is_ok()
+    }
+
+    #[test]
+    fn stale_trace_distinguishes_screen_failures_without_logging_content() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("toolu_crew"), "/tmp/trantor");
+        let mut raw = parse_sidecar(&path).unwrap();
+        raw.kind = "AskUserQuestion".into();
+        raw.event = "PermissionRequest".into();
+        raw.visible_ts = Some(12);
+        let ask = sidecar_offer(raw.clone(), |_| Some("trantor".into())).unwrap();
+        let mut trace = prompt_request(&ask).trace();
+        trace.stage = "answer";
+        trace.status = "working".into();
+        trace.observe(&raw);
+        for (text, reason, title, option) in [
+            ("", "screen-empty", false, false),
+            ("private text 1. Yes", "screen-question", false, true),
+            ("Ship it? private text", "screen-option", true, false),
+        ] {
+            let failure = check_visibility(&ask, "working", || text.into(), &mut trace).unwrap_err();
+            assert_eq!(failure, reason);
+            let line = trace.line(failure);
+            assert!(line.contains(&format!("reason={reason} stage=answer session=sid tool=toolu_crew")));
+            assert!(line.contains("status=working"));
+            assert!(line.contains(r#"visible=true visible_ts=Some(12) kind="AskUserQuestion" event="PermissionRequest""#));
+            assert!(line.contains(&format!("title_match={title} option_match={option}")));
+            assert!(!line.contains("private") && !line.contains("Ship it?") && !line.contains("Yes"));
+        }
+        let proof = check_visibility(&ask, "working", || "Ship it? 1. Yes".into(), &mut trace);
+        assert_eq!(proof, Ok(VisibilityProof::Screen));
+        trace.stage = "screen-recheck";
+        let line = trace.line("screen-sidecar-changed");
+        assert!(line.contains("reason=screen-sidecar-changed stage=screen-recheck"));
+        assert!(line.contains("screen=matched"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn chat_visibility_requires_the_live_picker_for_a_pre_tool_or_nested_ask() {
         let dir = temp_dir();
@@ -1425,7 +1596,7 @@ mod tests {
         send_prompt_answer(
             &dir,
             request,
-            || {
+            |_| {
                 let current = read()?;
                 prompt_visible(&current, "working", picker)
                     .then_some(current)
@@ -1451,10 +1622,10 @@ mod tests {
         let read = || read_sidecar(&path, |_| Some("trantor".into()));
         let ask = read().unwrap();
         let reject = |request| {
-            assert!(send_prompt_answer(&dir, request, read,
+            assert!(send_prompt_answer(&dir, request, |_| read(),
                 |_| panic!("stale question"), |_| panic!("stale dialog")).is_err());
         };
-        send_prompt_answer(&dir, prompt_request(&ask), read, |data| {
+        send_prompt_answer(&dir, prompt_request(&ask), |_| read(), |data| {
             assert_eq!(data, "\r");
             Ok(())
         }, |_| panic!("unexpected dialog")).unwrap();
@@ -1485,12 +1656,12 @@ mod tests {
         forged.choice = Some("cancel".into());
         reject(forged);
         let current = prompt_request(&read().unwrap());
-        send_prompt_answer(&dir, current, read, |_| panic!("unexpected text"), |keys| {
+        send_prompt_answer(&dir, current, |_| read(), |_| panic!("unexpected text"), |keys| {
             assert_eq!(keys, enum_keys(0));
             Ok(())
         }).unwrap();
         let current = prompt_request(&read().unwrap());
-        assert!(send_prompt_answer(&dir, current, || Err("unblocked".into()),
+        assert!(send_prompt_answer(&dir, current, |_| Err("unblocked".into()),
             |_| panic!("unblocked"), |_| panic!("unblocked")).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
