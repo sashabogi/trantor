@@ -151,19 +151,20 @@ const pointer = (type: string, clientX: number, target: EventTarget) => act(asyn
 });
 
 describe("defaults by mode", () => {
-  it("is a rail in Orchestrator mode", async () => {
+  it.each(["orchestrator", "mixed", "developer"])("opens Changes with a single commit area and row actions in %s", async mode => {
+    localStorage.setItem(MODE_KEY, mode);
     await mountScreen();
-    expect(rail()).not.toBeNull();
-    expect(column()).toBeNull();
-    expect(byLabel("Open files")?.title).not.toBe("");
-  });
-
-  it("is open in Developer mode", async () => {
-    localStorage.setItem(MODE_KEY, "developer");
-    await mountScreen();
-    expect(column()).not.toBeNull();
     expect(rail()).toBeNull();
-    expect(column()?.querySelector('[data-testid="scm-sidebar"]')).not.toBeNull();
+    const sidebar = column();
+    expect(sidebar?.querySelector('[aria-label="Source control view"] [aria-pressed="true"]')?.textContent).toBe("Changes");
+    expect(sidebar?.querySelectorAll("#v2-commit-msg")).toHaveLength(1);
+    expect(sidebar?.querySelector("[data-scm-scroller]")?.firstElementChild?.querySelector("#v2-commit-msg")).toBeTruthy();
+    expect(byLabel("Stage bin/a.mjs")?.disabled).toBe(false);
+    expect(byLabel("Unstage src/staged.ts")?.disabled).toBe(false);
+    expect(byLabel("Discard bin/a.mjs")?.disabled).toBe(mode !== "developer");
+    await click(sidebar?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(host.querySelector('[data-region="center"] [data-review-target="diff:"]')).toBeTruthy();
+    expect(host.querySelector('aside[aria-label="Session column"]')).toBeTruthy();
   });
 
   it("a stored choice beats the mode default", async () => {
@@ -176,7 +177,9 @@ describe("defaults by mode", () => {
 
 describe("collapse and persistence", () => {
   it("opens from the rail, collapses from the top bar's left toggle, and remembers both", async () => {
+    localStorage.setItem(FILES_OPEN_KEY, "false");
     await mountScreen();
+    expect(byLabel("Open files")?.title).toBeTruthy();
     await click(byLabel("Open files"));
     expect(column()).not.toBeNull();
     expect(localStorage.getItem(FILES_OPEN_KEY)).toBe("true");
