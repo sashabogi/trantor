@@ -1,5 +1,6 @@
 import { resolveProjectSigner } from "../../lib/identity.mjs";
 import { spawnSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { busConfig } from "./remote-down.mjs";
 import { syncLeakDeny } from "./leak-deny-sync.mjs";
 import { placementMachines } from "../../lib/machine-placement.mjs";
@@ -36,6 +37,9 @@ export async function upElsewhere(ctx, machine, args, {
   get = signedGet,
   signer = resolveProjectSigner,
   sync = syncLeakDeny,
+  pause = sleep,
+  now = Date.now,
+  registerTimeoutMs = 30_000,
 } = {}) {
   if (ctx.dry) throw new Error("Remote placement requires a live health check; dry-run does not launch seats.");
   if (/^https?:\/\/(localhost|127\.|\[::1\])/.test(ctx.hub)) throw new Error("Pin this project to a hub reachable from both machines before adding a remote seat.");
@@ -48,10 +52,22 @@ export async function upElsewhere(ctx, machine, args, {
   const output = sshCommand(target.ssh, remoteUpCommand(ctx.project, args, ctx.hub, machine), execRemote);
   const result = JSON.parse(output.split("\n").at(-1));
   if (!result.ok) return { ...result, machine };
-  const peers = await get(`${ctx.hub}/peers?project=${encodeURIComponent(ctx.project)}`, { project: ctx.project, session, timeoutMs: 8000 });
   const seats = String(result.seat || "").split(",").filter(Boolean);
-  if (!peers.ok || !seats.length || seats.some(seat => !peers.json?.peers?.some(peer => peer.session === `${seat}:${ctx.project}` && peer.online && peer.machine === machine))) {
-    return { ...result, ok: false, machine, reason: "The remote command returned, but its seats are not online on the selected machine. Check the machine before retrying." };
+  if (!seats.length) return { ...result, ok: false, machine, reason: "The remote command returned no seat names to verify on the bus." };
+  // Bus registration can precede machine presence; give the final check the same polling window as crew-verify.
+  const deadline = now() + registerTimeoutMs;
+  for (;;) {
+    const peers = await get(`${ctx.hub}/peers?project=${encodeURIComponent(ctx.project)}`, { project: ctx.project, session, timeoutMs: 8000 });
+    const missing = seats.flatMap(seat => {
+      const peer = peers.json?.peers?.find(row => row.session === `${seat}:${ctx.project}`);
+      if (peer?.online && peer.machine === machine) return [];
+      return [`${seat}: ${peer?.online ? `online on ${peer.machine || "an unlabelled machine"}` : "not online on the bus"}`];
+    });
+    if (peers.ok && !missing.length) return { ...result, machine };
+    if (now() >= deadline) {
+      const detail = peers.ok ? missing.join("; ") : `could not read the bus (${peers.reason || peers.json?.error || `HTTP ${peers.status}`})`;
+      return { ...result, ok: false, machine, reason: `The remote command returned, but could not verify its seats on ${machine}: ${detail}. Check the machine before retrying.` };
+    }
+    await pause(1000);
   }
-  return { ...result, machine };
 }
