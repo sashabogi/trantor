@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
@@ -76,8 +76,42 @@ describe("TerminalPane", () => {
     expect(d.written).toEqual([{ sub: 42, data: "[A" }]);
 
     act(() => root.unmount());
+    await flush();
     expect(d.detached).toEqual([42]);
     expect(d.disposed).toBe(true);
+  });
+
+  it("waits for the final paste write before detaching the original subscription", async () => {
+    let finish!: (chunks: string) => void;
+    const held = new Promise<string>(resolve => { finish = resolve; });
+    const write = d.deps.termWrite;
+    d.deps.termWrite = (sub, data) => { void write(sub, data); return held; };
+    await render(d);
+    d.emitData("last paste");
+    act(() => root.unmount());
+    await flush();
+    expect(d.written).toEqual([{ sub: 42, data: "\x1b[200~last paste\x1b[201~" }]);
+    expect(d.detached).toEqual([]);
+    finish("1");
+    await flush();
+    expect(d.detached).toEqual([42]);
+  });
+
+  it("bounds teardown for a lost reply and ignores late completion", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (chunks: string) => void;
+      d.deps.termWrite = () => new Promise(resolve => { finish = resolve; });
+      await render(d);
+      d.emitData("held");
+      act(() => root.unmount());
+      expect(d.detached).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(d.detached).toEqual([42]);
+      finish("1");
+      await flush();
+      expect(d.detached).toEqual([42]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps grid terminals read-only while still streaming their pane", async () => {

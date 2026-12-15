@@ -332,7 +332,7 @@ pub(crate) fn ask_answer(target: String, data: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn pane_send(target: String, text: String) -> PromptDelivery {
     match chat_pane(&target) {
-        Ok(pane) => deliver_prompt(&pane, &text),
+        Ok(pane) => desktop_receipt(deliver_prompt(&pane, &text)),
         Err(error) => PromptDelivery { outcome: "no_agent", error: Some(error) },
     }
 }
@@ -373,6 +373,19 @@ pub(crate) fn prompt_delivery(result: Result<herdr::PromptOutcome, String>) -> P
         Err(error) => ("stalled", Some(error)),
     };
     PromptDelivery { outcome, error }
+}
+
+// A socket read timeout follows a completed write. Keep the diagnostic, but
+// never offer Chat's retry button when the first Enter may already have landed.
+fn desktop_receipt(mut delivery: PromptDelivery) -> PromptDelivery {
+    if let Some(reason) = delivery.error.as_deref()
+        .and_then(|error| error.strip_prefix("herdr socket read failed: ")) {
+        let reason = reason.to_ascii_lowercase();
+        if reason.contains("timed out") || reason.contains("resource temporarily unavailable") {
+            delivery.outcome = "sent";
+        }
+    }
+    delivery
 }
 
 /// What the phone is told when its message met a blocked session (#15166). The hub holds the
@@ -533,6 +546,18 @@ mod prompt_delivery_tests {
         let e = prompt_delivery(Err("herdr socket read failed: timed out".into()));
         assert_eq!(e.outcome, "stalled");
         assert_eq!(e.error.as_deref(), Some("herdr socket read failed: timed out"));
+    }
+
+    #[test]
+    fn timeout_after_writing_the_request_never_offers_a_retry() {
+        for reason in ["timed out", "Resource temporarily unavailable (os error 35)"] {
+            let message = format!("herdr socket read failed: {reason}");
+            let d = desktop_receipt(prompt_delivery(Err(message.clone())));
+            assert_eq!(d.outcome, "sent");
+            assert_eq!(d.error, Some(message));
+        }
+        let failed = prompt_delivery(Err("herdr socket read failed: connection reset".into()));
+        assert_eq!(desktop_receipt(failed).outcome, "stalled");
     }
 
     /// #15166: the phone's blocked ack names no desktop control; the composer keeps its wording.

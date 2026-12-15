@@ -21,6 +21,7 @@ let verdicts: Array<(d: PromptVerdict) => void>;
 let sends: InvokeArgs[];
 let rowListener: ((payload: string) => void) | null;
 let paneSuffix: string;
+let generation: number;
 let statusListener: ((payload: string) => void) | null;
 let status: string;
 const meta = { model: "claude-opus-5-5", version: "", branch: "", context: { tokens: null, window: 0, frac: null } };
@@ -30,7 +31,7 @@ function reply(cmd: string, args?: InvokeArgs) {
   if (cmd === "orchestrator_status") return status;
   if (cmd === "chat_watch") {
     const project = args && "project" in args ? String(args.project) : "";
-    return { current: texts.length, generation: paneSuffix ? 2 : 1, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "s1", pane: `pane-${project}${paneSuffix}`, worktree: "/projects/p" } };
+    return { current: texts.length, generation: paneSuffix ? 2 : generation, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "s1", pane: `pane-${project}${paneSuffix}`, worktree: "/projects/p" } };
   }
   if (cmd === "autonomy_get") return "{}";
   if (cmd === "wake_in_progress" || cmd === "handoff_states") return [];
@@ -62,6 +63,7 @@ const deps: ChatDeps = {
 };
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+  generation = 1;
   project = `echo-${++serial}`; paneSuffix = ""; status = "idle"; statusListener = null; rowListener = null; texts = []; verdicts = []; sends = []; draftSlots.reset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   mockIPC(reply);
@@ -108,12 +110,36 @@ it("shows herdr's failure and retries manually", async () => {
   const retry = [...(conversation()?.querySelectorAll("button") ?? [])].find(b => b.textContent === "retry");
   expect(retry).toBeDefined();
   expect(sends).toHaveLength(1);
-  await act(async () => retry?.click());
+  generation++;
+  await remount();
+  const currentRetry = [...(conversation()?.querySelectorAll("button") ?? [])].find(b => b.textContent === "retry");
+  await act(async () => currentRetry?.click());
+  expect(sends[1]).toEqual({ target: "chat:2", text: "retry this" });
   expect(sends).toHaveLength(2); expect(rows()).toEqual(["retry this"]);
 });
+it("keeps an outstanding receipt on a new watch without replaying the timed-out prompt", async () => {
+  await mount(); await submit("only once");
+  generation++;
+  await remount();
+  expect(rows()).toEqual(["only once"]);
+  expect(conversation()?.textContent).toContain("sending");
+  await act(async () => verdicts[0]({ outcome: "sent", error: "timed out" }));
+  expect(conversation()?.textContent).toContain("sent, not yet picked up");
+  expect(conversation()?.textContent).not.toContain("retry");
+  expect(sends).toEqual([{ target: "chat:1", text: "only once" }]);
+  texts = ["only once"];
+  generation++;
+  await remount();
+  expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(0);
+  expect(sends).toHaveLength(1);
+});
+
 it("keeps quick sends in order across tab remounts and hides them in another project", async () => {
   await mount(); await submit("first"); await submit("second");
   expect(rows()).toEqual(["first", "second"]);
+  expect(sends).toHaveLength(1);
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
+  expect(sends).toHaveLength(2);
   await act(async () => verdicts[1]({ outcome: "sent", error: null }));
   expect(conversation()?.textContent).toContain("sent, not yet picked up");
   await mount("another-project"); expect(rows()).toEqual([]);
@@ -122,6 +148,7 @@ it("keeps quick sends in order across tab remounts and hides them in another pro
 
 it("does not use one receipt for two identical quick sends", async () => {
   await mount(); await submit("again"); await submit("again");
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
   texts = ["again"];
   await remount();
   expect(conversation()?.querySelectorAll("[data-local-echo]")).toHaveLength(1);
@@ -201,6 +228,7 @@ it("does not queue an idle send or retain a failed send in the queue order", asy
   await pushStatus("working");
   expect(conversation()?.textContent).not.toContain("Queued");
   await submit("fails"); await submit("next");
+  await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
   await act(async () => verdicts[1]({ outcome: "failed", error: "offline" }));
   expect(conversation()?.textContent).toContain("not delivered: offline");
   expect(conversation()?.textContent).toContain("Queued · 1");

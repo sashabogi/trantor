@@ -2,7 +2,7 @@
 // onData goes straight back to Rust.
 // HONESTY RULE: without a local herdr surface, an online hub peer gets a stated remote-live
 // fallback; an offline peer keeps the no-pane ghost, never an imitation of a live terminal.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Peer } from "../../shared/api/client";
 import { describeHit, dropPointToCss } from "../../shared/dropPoint";
 import { createDragTrace } from "../../shared/dragTrace";
+import { attachTerminalInput } from "../chat/composerDraft";
 import { quotePaths } from "./quotePaths";
 import { SLOW_ECHO_MS, TERMINAL_FONT, TERMINAL_THEME } from "./terminalTheme";
 import {
@@ -151,16 +152,29 @@ export const DEFAULT_TERMINAL_DEPS: TerminalDeps = {
 // this pane's verdict, pairing with the composer's line so a misrouted drop names its claimant.
 const tracePaneDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
 
-export function TerminalPane({
+type PaneProps = { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps };
+
+// Keep late discovery, wake, and attachment replies inside the seat that requested them.
+export function TerminalPane(props: PaneProps) {
+  return <SeatTerminal key={JSON.stringify([props.project, props.agent, props.peer?.machine])} {...props} />;
+}
+
+function SeatTerminal({
   project,
   agent,
   peer,
   interactive = true,
   deps = DEFAULT_TERMINAL_DEPS,
-}: { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps }) {
+}: PaneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const interactiveRef = useRef(interactive);
-  interactiveRef.current = interactive;
+  const inputRef = useRef<ReturnType<typeof attachTerminalInput> | null>(null);
+  useLayoutEffect(() => {
+    interactiveRef.current = interactive;
+    inputRef.current?.enable(interactive);
+    if (interactive) inputRef.current?.focus();
+    else setDragOver(false);
+  }, [interactive]);
   const subRef = useRef<number | null>(null);
   const lastInputAtRef = useRef<number | null>(null);
   const [surface, setSurface] = useState<string | null | undefined>(undefined);
@@ -219,7 +233,7 @@ export function TerminalPane({
 
   const writeSub = (sub: number, data: string) => {
     const t0 = performance.now();
-    void deps.termWrite(sub, data).then(chunks => {
+    return deps.termWrite(sub, data).then(chunks => {
       invoke("app_log", {
         line: `term_write sub=${sub} bytes=${data.length} chunks=${chunks} ms=${Math.max(0, Math.round(performance.now() - t0))}`,
       }).catch(() => {});
@@ -228,7 +242,7 @@ export function TerminalPane({
 
   // Open xterm, attach to the Rust pty, and keep resize/input lifecycles tied to this component.
   // Frequent terminal bytes stay inside refs and xterm; React only sees the low-rate latency chip.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!surface || !hostRef.current) return;
     subRef.current = null;
     const session = deps.createSession(hostRef.current);
@@ -238,23 +252,22 @@ export function TerminalPane({
     // separate input the TUI could split into two submissions. So a lone keystroke goes straight
     // through (no added latency), but a multi-char fragment buffers for one beat and flushes as
     // ONE bracketed paste, so the TUI treats the whole block as a single atomic paste.
+    let input: ReturnType<typeof attachTerminalInput> | null = null;
     let pasteBuf = "";
     let pasteTimer: ReturnType<typeof setTimeout> | null = null;
     const flushPaste = () => {
       if (pasteTimer !== null) { clearTimeout(pasteTimer); pasteTimer = null; }
       const buf = pasteBuf; pasteBuf = "";
-      const sub = subRef.current;
-      if (sub !== null && buf) writeSub(sub, `\x1b[200~${buf}\x1b[201~`);
+      if (buf) input?.write(`\x1b[200~${buf}\x1b[201~`);
     };
     const onData = session.onData(data => {
+      if (!input?.active() || hostRef.current?.closest("[inert],[hidden]")) return;
       lastInputAtRef.current = performance.now();
-      const sub = subRef.current;
-      if (sub === null || !interactiveRef.current) return;
       // A single keystroke, or ANY escape sequence (arrows, function keys, control codes all
       // start with ESC), goes straight through — never buffered, never bracket-wrapped.
       if (data.length === 1 || data.charCodeAt(0) === 0x1b) {
         if (pasteBuf) flushPaste();     // preserve order if a burst was pending
-        writeSub(sub, data);
+        input.write(data);
         return;
       }
       pasteBuf += data;                 // printable multi-char: a paste/dictation fragment
@@ -319,6 +332,10 @@ export function TerminalPane({
           return;
         }
         subRef.current = sub;
+        input = attachTerminalInput(project, agent, surface, surfaceMachine, data => writeSub(sub, data), flushPaste);
+        inputRef.current = input;
+        input.enable(interactiveRef.current);
+        if (hostRef.current?.contains(document.activeElement)) input.focus();
         resizeNow();
       })
       .catch(err => {
@@ -330,13 +347,13 @@ export function TerminalPane({
       ro.disconnect();
       if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
       onData.dispose();
-      flushPaste();
       const sub = subRef.current;
       subRef.current = null;
-      if (sub !== null) void deps.termDetach(sub);
+      inputRef.current = null;
+      if (sub !== null) input?.close(() => { void deps.termDetach(sub); });
       session.dispose();
     };
-  }, [surface, surfaceMachine, deps]);
+  }, [project, agent, surface, surfaceMachine, deps]);
 
   // Dropped files (#5949, leak fixed #5949-bounce): paths are written into the seat's terminal
   // shell-quoted and space-separated, through the same term_write path keystrokes use. "Over this
@@ -370,11 +387,13 @@ export function TerminalPane({
       if (!over) { setDragOver(false); return; }
       if (ev.type === "drop") {
         setDragOver(false);
-        const sub = subRef.current;
-        if (sub === null || !ev.paths.length) return;
+        const input = inputRef.current;
+        if (!input || !ev.paths.length || hostRef.current?.closest("[inert],[hidden]")) return;
+        input.focus();
+        if (!input.active()) return;
         const text = quotePaths(ev.paths);
         lastInputAtRef.current = performance.now();
-        writeSub(sub, `${text} `);
+        input.drop(`${text} `);
         return;
       }
       setDragOver(true); // enter / over
@@ -463,6 +482,8 @@ export function TerminalPane({
   return (
     <div
       className={`relative min-h-0 flex-1 bg-[var(--v2-terminal,#0F1015)] transition-shadow ${dragOver ? "ring-1 ring-inset ring-[var(--v2-accent,#9BA1FF)]" : ""}`}
+      onPointerDownCapture={() => inputRef.current?.focus()}
+      onFocusCapture={() => inputRef.current?.focus()}
       data-pane={surface}
       data-drag-over={dragOver}
       data-interactive={interactive}

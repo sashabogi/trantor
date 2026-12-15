@@ -1,10 +1,176 @@
-// The composer's draft (#11665): words, attachment chips and the project they were written for,
-// in a slot per project, so a draft can never ride into another project and a send refuses it.
-// Durable like lensState.ts (#11597): config.json "composerDrafts", one row per project; chips are paths.
+// Live sessions share an input queue by pane and keep drafts and receipts by verified binding.
+// Legacy composers still address their draft by project (#11665).
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { receiptFor, type PromptVerdict } from "./streaming";
 import { makeChip, type AttachmentChip } from "./attachments";
+
+export type ChatBinding = {
+  project: string; machine: string; seat: string; pane: string; sessionId: string; worktree: string;
+};
+
+// Both faces resolve a local pane, but only Chat has a verified harness session.
+// A remote subscription with the same pane name must never join that input queue.
+function seatKey(project: string, seat: string, remote: string | null) {
+  return JSON.stringify([project, seat, remote]);
+}
+
+type Face = { pane: string; drain?: () => void };
+class SessionInput {
+  retainers = 0;
+  active: Face | null = null;
+  chat: Face | null = null;
+  terminal: Face | null = null;
+  pending: Promise<void> | null = null;
+
+  constructor(readonly key: string) {}
+
+  select(face: Face | null) {
+    if (face === this.active) return;
+    this.active?.drain?.();
+    this.active = face;
+  }
+
+  release() {
+    if (!this.chat && !this.retainers && !this.pending && inputs.get(this.key) === this) inputs.delete(this.key);
+  }
+
+  // Invoke the first keystroke immediately. A rejected write releases the queue
+  // exactly like a receipt, without running that operation a second time.
+  enqueue<T>(write: () => Promise<T>): Promise<T> {
+    const result = this.pending ? this.pending.then(write) : write();
+    const finish = () => {
+      if (this.pending === tail) { this.pending = null; this.release(); }
+    };
+    const tail = result.then(finish, finish);
+    this.pending = tail;
+    return result;
+  }
+}
+
+const inputs = new Map<string, SessionInput>();
+function inputFor(key: string) {
+  let input = inputs.get(key);
+  if (!input) { input = new SessionInput(key); inputs.set(key, input); }
+  return input;
+}
+
+export function attachTerminalInput(project: string, seat: string, pane: string, remote: string | null,
+  write: (data: string) => Promise<void>, drain: () => void) {
+  const input = inputFor(seatKey(project, seat, remote));
+  const face = { pane, drain };
+  let detached = false;
+  let lastWrite: Promise<void> | null = null;
+  let releaseWrite: (() => void) | undefined;
+  const current = () => input.terminal === face && (!input.chat || input.chat.pane === pane);
+  const submit = (data: string) => {
+    if (!current() || input.active !== face) return;
+    lastWrite = input.enqueue(() => {
+      if (detached) return Promise.resolve();
+      // Only one write is in flight. Detach can retire its wait even if IPC loses the reply.
+      return new Promise<void>(resolve => {
+        releaseWrite = resolve;
+        void write(data).then(resolve, resolve);
+      });
+    });
+  };
+  input.retainers++;
+  return {
+    active: () => current() && input.active === face,
+    focus: () => { if (current()) input.select(face); },
+    enable(on: boolean) {
+      if (on) {
+        if (input.terminal && input.active === input.terminal) input.select(null);
+        input.terminal = face;
+        if (!input.active) input.select(face);
+      } else if (input.terminal === face) {
+        if (input.active === face) input.select(input.chat);
+        input.terminal = null;
+      }
+    },
+    write: submit,
+    drop(data: string) {
+      if (!current() || input.active !== face) return;
+      drain();
+      submit(data);
+    },
+    close(detach: () => void) {
+      input.retainers--;
+      if (input.active === face) input.select(input.chat);
+      if (input.terminal === face) input.terminal = null;
+      const finish = () => {
+        if (detached) return;
+        detached = true;
+        releaseWrite?.();
+        detach();
+      };
+      if (lastWrite) {
+        const limit = setTimeout(finish, 5_000);
+        const settled = () => { clearTimeout(limit); finish(); };
+        void lastWrite.then(settled, settled);
+      } else finish();
+      input.release();
+    },
+  };
+}
+
+type ChatInput = {
+  project: string;
+  slot: string;
+  seat: string;
+  active(): boolean;
+  focus(): void;
+  run<T>(write: () => Promise<T>): Promise<T>;
+};
+const chats = new Map<string, ChatInput>();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function boundChat(project: string, target: string | null) {
+  const chat = target ? chats.get(target) : undefined;
+  return chat?.project === project ? chat : undefined;
+}
+export function useBoundChat(project: string, target: string | null) {
+  return useSyncExternalStore(subscribe, () => boundChat(project, target));
+}
+
+export function useChatInput(binding: ChatBinding | null | undefined, target: string | null, root: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (!binding || !target) return;
+    const { project, machine, seat, pane, sessionId, worktree } = binding;
+    const input = inputFor(seatKey(project, seat, null));
+    const face = { pane };
+    const visible = () => !!root.current && !root.current.closest("[inert],[hidden]");
+    const chat: ChatInput = {
+      project, seat,
+      slot: `session:${JSON.stringify([project, machine, seat, pane, sessionId, worktree])}`,
+      active: () => input.active === face && input.chat === face && visible(),
+      focus: () => { if (input.chat === face && visible()) input.select(face); },
+      run(write) {
+        if (!chat.active()) return Promise.reject(new Error("Chat is inactive. Nothing was sent."));
+        return input.enqueue(() => {
+          if (!chat.active()) return Promise.reject(new Error("Chat session changed. Nothing was sent."));
+          return write();
+        });
+      },
+    };
+    if (seat === "orchestrator") adoptProjectDraft(project, chat.slot);
+    if (visible()) input.select(face);
+    input.chat = face;
+    chats.set(target, chat);
+    listeners.forEach(listener => listener());
+    return () => {
+      if (input.active === face) input.select(input.terminal);
+      if (input.chat === face) input.chat = null;
+      if (chats.get(target) === chat) chats.delete(target);
+      input.release();
+      listeners.forEach(listener => listener());
+    };
+  }, [binding, target, root]);
+  return useBoundChat(binding?.project ?? "", target);
+}
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
@@ -28,6 +194,17 @@ export const nextChipId = (): string => `chip-${chipSeq += 1}`;
 // remounts); the disk copy below survives a restart. A slot exists once a draft was ever edited
 // for the project, an emptied one included, so a cleared draft is not resurrected from disk.
 const slots = new Map<string, ComposerDraft>();
+
+// Claim an older project draft once. Subsequent watches and handoffs only see their own slots.
+function adoptProjectDraft(project: string, slot: string) {
+  const legacy = slots.get(project);
+  if (!legacy || slots.has(slot) || isEmptyDraft(legacy)) return;
+  const draft = { ...legacy, project: slot };
+  slots.delete(project);
+  slots.set(slot, draft);
+  scheduleSave(emptyDraft(project));
+  scheduleSave(draft);
+}
 
 export const draftSlots = {
   get: (project: string): ComposerDraft | undefined => slots.get(project),
@@ -115,18 +292,24 @@ function publishEchoes(next: LocalEcho[]) {
   echoes = next;
   echoListeners.forEach(listener => listener());
 }
-export function clearQueuedEchoes(project: string, target: string | null) {
+export function clearQueuedEchoes(project: string, handle: string | null) {
+  const target = boundChat(project, handle)?.slot ?? handle;
   if (!echoes.some(e => e.project === project && e.target === target && e.queued)) return;
   publishEchoes(echoes.map(e => e.project === project && e.target === target ? { ...e, queued: false } : e));
 }
 export function dismissEcho(id: number) { publishEchoes(echoes.filter(e => e.id !== id)); }
 
-export function sendEcho(text: string, project: string, target: string, before: string[],
+export function sendEcho(text: string, project: string, handle: string, before: string[],
   send: () => Promise<PromptVerdict>, retryId?: number, queued = false): Promise<void> {
+  const chat = boundChat(project, handle);
+  if (handle.startsWith("chat:") && !chat?.active()) return Promise.resolve();
+  const target = chat?.slot ?? handle;
+  if (retryId !== undefined && !echoes.some(e => e.id === retryId && e.target === target &&
+    e.project === project && e.outcome === "failed")) return Promise.resolve();
   const ahead = echoes.filter(e => e.id !== retryId && e.project === project && e.target === target && e.text === text).length;
   const echo: LocalEcho = { queued, ahead, id: retryId ?? ++echoSeq, text, project, target, before: [...before], at: Date.now(), outcome: "sending" };
   publishEchoes(retryId === undefined ? [...echoes, echo] : echoes.map(e => e.id === retryId ? echo : e));
-  return send().catch(error => ({ outcome: "failed", error: String(error) })).then(d => {
+  return (chat ? chat.run(send) : send()).catch(error => ({ outcome: "failed", error: String(error) })).then(d => {
     publishEchoes(echoes.map(e => e.id !== echo.id ? e : { ...e,
       outcome: d?.outcome === "delivered" ? "delivered" : d?.outcome === "sent" ? "sent" : "failed",
       error: d?.error ?? (d ? d.outcome : "the desktop did not answer"),
@@ -156,7 +339,8 @@ function arrived(echo: LocalEcho, texts: string[]) {
   }
   return true;
 }
-export function useLocalEchoes(project: string, target: string | null, texts: string[]) {
+export function useLocalEchoes(project: string, handle: string | null, texts: string[]) {
+  const target = useBoundChat(project, handle)?.slot ?? handle;
   const snapshot = useSyncExternalStore(subscribeEchoes, echoSnapshot);
   const own = snapshot.filter(e => e.project === project && e.target === target);
   const received = own.filter(e => arrived(e, texts));
@@ -164,5 +348,5 @@ export function useLocalEchoes(project: string, target: string | null, texts: st
     if (received.length) publishEchoes(echoes.filter(e => !received.some(r => r.id === e.id)));
   }, [snapshot, project, target, texts]);
   // Filter in render so the real row and echo never coexist for a frame.
-  return own.filter(e => !received.includes(e));
+  return own.filter(e => !received.includes(e)).map(e => ({ ...e, target: handle ?? e.target }));
 }

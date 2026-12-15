@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
-import { sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
+import { useBoundChat, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
 import { useSavedPrompts } from "../../../features/chat/savedPrompts";
 import { takeSavedPrompt, watchSavedPrompt } from "../../shell/savedPromptIntent";
 import { normalizeAttachments, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
@@ -104,21 +104,29 @@ function useHarness(project: string) {
 }
 
 export function ComposerAdapter(p: ClassicProps) {
-  // #14488: the draft is words + chips + the project they were written for (#11665), in one slot
-  // per project — the adapter is mounted once for whichever project is selected, so when the
-  // `project` prop moves the draft is swapped here rather than carried into the new one.
-  const [current, setCurrent] = useState<ComposerDraft>(() => draftSlots.get(p.project) ?? emptyDraft(p.project));
-  if (current.project !== p.project) setCurrent(draftSlots.get(p.project) ?? emptyDraft(p.project));
+  const input = useBoundChat(p.project, p.target);
+  const consumed = useRef<string | null>(null);
+  if (p.target?.startsWith("chat:") && !input) return null;
+  // Remount the attachment hook too. A pending clipboard read belongs to the outgoing draft.
+  const slot = input?.slot ?? p.project;
+  return <SessionComposer key={slot} {...p} slot={slot} input={input} consumed={consumed} />;
+}
+
+function SessionComposer(p: ClassicProps & {
+  slot: string; input: ReturnType<typeof useBoundChat>; consumed: React.RefObject<string | null>;
+}) {
+  const { slot, input, consumed } = p;
+  const [current, setCurrent] = useState<ComposerDraft>(() => draftSlots.get(slot) ?? emptyDraft(slot));
   const reviewDraft = useContext(ReviewDraftContext);
   const composerRoot = useRef<HTMLDivElement>(null);
   const [focusReview, setFocusReview] = useState(false);
   useEffect(() => {
-    if (reviewDraft?.project !== p.project) return;
+    if (reviewDraft?.project !== p.project || (input && input.seat !== "orchestrator")) return;
     const text = takeReviewDraft(reviewDraft);
     if (text === null) return;
     setCurrent(c => ({ ...c, text: text + (c.text ? `\n${c.text}` : "") }));
     setFocusReview(true);
-  }, [reviewDraft, p.project]);
+  }, [reviewDraft, p.project, p.target, input]);
   useEffect(() => {
     if (!focusReview) return;
     const box = composerRoot.current?.querySelector("textarea");
@@ -139,6 +147,7 @@ export function ComposerAdapter(p: ClassicProps) {
   const attachments = useAttachments();
   const savedPrompts = useSavedPrompts();
   const fileSearch = useCallback((query: string) => searchFiles(p.project, query), [p.project]);
+  const ready = () => !!composerRoot.current && !composerRoot.current.closest("[hidden],[inert]") && (!input || input.active());
   const disabledReason = !p.live ? p.liveWhy : !p.target ? "There is no pane to send to" : null;
   // Chips are born in the attachments hook (drop, paste, pick); the draft mirrors them so the slot
   // and the disk copy carry the whole draft. The ref skips the mount pass: a slot-restored draft's
@@ -157,43 +166,40 @@ export function ComposerAdapter(p: ClassicProps) {
     scheduleSave(current);
   }, [current]);
   useEffect(() => () => flushSaves(), []);
-  // A project switch swaps the whole draft (#11665): the outgoing words and chips stay in their
-  // own slot (the mirror effect above put them there), the incoming project brings only its own.
   useEffect(() => {
-    attachments.restore(draftSlots.get(p.project)?.chips ?? []);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.project]);
-  // After a restart the slot is empty but the disk may hold this project's draft: read it once the
-  // project is shown, unless the operator already typed (a slot exists by then).
-  useEffect(() => {
-    if (draftSlots.get(p.project)) return;
+    const draft = draftSlots.get(slot);
+    if (draft) { attachments.restore(draft.chips); return; }
     let alive = true;
-    void composerDraftApi.get(p.project).then(saved => {
-      if (!alive || !saved || draftSlots.get(p.project)) return;
+    void composerDraftApi.get(slot).then(saved => {
+      if (!alive || !saved || draftSlots.get(slot)) return;
       draftSlots.put(saved);
-      setCurrent(c => (c.project === p.project && isEmptyDraft(c) ? saved : c));
+      setCurrent(c => isEmptyDraft(c) ? saved : c);
       attachments.restore(saved.chips);
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.project]);
+  }, [slot]);
+  const control = async <T,>(write: () => Promise<T>) => {
+    if (!ready() || !p.target) return;
+    await (input ? input.run(write) : write()).catch(e => setNote(String(e)));
+  };
   const line = (text: string) => invoke<PromptVerdict>("pane_send", { target: p.target, text })
     .then(d => d ?? { outcome: "stalled", error: "the desktop did not answer" },
       e => ({ outcome: "stalled", error: String(e) }));
   const send = (raw: string) => {
     // #14488: the draft goes only to the project it was written for, refused here the classic way.
-    if (!canSendDraft(current, p.project)) { setNote("This draft belongs to another project — not sent"); return; }
+    if (!canSendDraft(current, slot)) { setNote("This draft belongs to another project — not sent"); return; }
     // #13984 drill: chips serialize at send and clear with the words, the classic order (serializeForSend, then normalize).
     const text = normalizeAttachments(attachments.serialize(raw).trim());
-    if (!text || !p.target || disabledReason) return;
+    if (!text || !p.target || disabledReason || !ready()) return;
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(() => { p.onSent(); mode.read(); });
-    setCurrent(emptyDraft(p.project));
+    setCurrent(emptyDraft(slot));
     attachments.clear();
     setNote(null);
   };
   useEffect(() => {
     const run = () => {
-      if (!p.target || disabledReason) return;
+      if (!p.target || disabledReason || !ready()) return;
       const prompt = takeSavedPrompt(p.project);
       if (prompt) send(prompt.text);
     };
@@ -201,7 +207,10 @@ export function ComposerAdapter(p: ClassicProps) {
     return watchSavedPrompt(run);
   });
   useEffect(() => {
-    if (!p.suggestion || !p.target || disabledReason) return;
+    if (!p.suggestion) { consumed.current = null; return; }
+    if (consumed.current === p.suggestion) return;
+    consumed.current = p.suggestion;
+    if (!p.target || disabledReason || !ready()) return;
     const text = normalizeAttachments(p.suggestion.trim());
     if (!text) return;
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
@@ -215,23 +224,29 @@ export function ComposerAdapter(p: ClassicProps) {
   // empty box stops, while words or chips queue a message instead (Claude Code queues mid-turn).
   const stop = () => {
     if (!p.target) return;
-    invoke("pane_keys", { target: p.target, keys: "Escape" })
-      .catch(e => setNote(`Not interrupted: ${String(e)}`));
+    void control(() => invoke("pane_keys", { target: p.target, keys: "Escape" })
+      .catch(e => setNote(`Not interrupted: ${String(e)}`)));
   };
   const stoppable = composerSlot(p.working, p.live, value, false, attachments.chips.length).kind === "stop" && !!p.target;
-  const pickEffort = (v: string) => { setEffort(v); void line(`/effort ${v}`); p.onDispatch("effort", v); };
+  const pickEffort = (v: string) => {
+    if (!ready()) return;
+    setEffort(v);
+    void control(() => line(`/effort ${v}`));
+    p.onDispatch("effort", v);
+  };
   // The pick is per project and saved before the slash command, exactly as the classic composer does it.
   const pickModel = (v: string) => {
+    if (!ready()) return;
     void invoke("project_model_pick", { project: p.project, model: v })
       .catch(e => setNote(`Model not saved for this project: ${String(e)}`))
-      .then(() => line(`/model ${v}`));
+      .then(() => control(() => line(`/model ${v}`)));
     p.onDispatch("model", v);
   };
   const claude = isClaudeHosted(p.model);
   const frac = p.context.frac;
   const shown = note ?? mode.error ?? harness.error;
   const modeProps = mode.supported ? {
-    mode: mode.mode, modeChoices: mode.choices, onModeChange: mode.set,
+    mode: mode.mode, modeChoices: mode.choices, onModeChange: (value: string) => control(() => mode.set(value)),
     modeReading: mode.reading, modeHint: mode.unverifiedNote, onModeMenuOpen: mode.read,
   } : {};
   return (

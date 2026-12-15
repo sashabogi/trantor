@@ -11,7 +11,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, Pa
 import { orchestratorOf, surfaceFor, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
-import { clearQueuedEchoes, useLocalEchoes } from "./composerDraft";
+import { clearQueuedEchoes, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
@@ -50,9 +50,6 @@ export type Dock = "right" | "bottom" | "pane";
 /** chat_watch's return shape (#6113): `current` is the tail cursor at seed time, `generation` is
  *  the token chat_unwatch must echo back so a stale unwatch can't stop a fresher watcher sharing
  *  the same project:session key. */
-type ChatBinding = {
-  project: string; machine: string; seat: string; pane: string; sessionId: string; worktree: string;
-};
 type ChatWatchResult = { current: number; generation: number; binding: ChatBinding | null };
 type WatchFrame<T> = T & { generation: number };
 
@@ -491,6 +488,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   // question; cleared when the episode it belonged to is over.
   const [dismissedAt, setDismissedAt] = useState<number | null>(() => loadDismissedAt());
   const root = useRef<HTMLDivElement | null>(null);
+  const input = useChatInput(history ? null : binding, target, root);
   // Mid-turn or not. Asked of the pane (herdr's agent list) rather than guessed from the
   // transcript, because a turn in progress has written nothing yet. The full status string also
   // decides whether the composer is worth typing into (#5477) — a registered pane whose agent
@@ -1079,7 +1077,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
     ? { live: false, why: "Waiting to verify the session in this pane" }
     : sessionLiveness(status, target);
   const answerAsk = useCallback(async (ask: LiveAsk, data: string) => {
-    if (!target || !ask.target || !active || watchRef.current !== active || ask.session_id !== active.binding?.sessionId) {
+    if (!input || !target || !ask.target || !active || watchRef.current !== active || ask.session_id !== active.binding?.sessionId) {
       throw new Error("No pane hosts this session — answer it in its terminal.");
     }
     const clickedAt = Date.now();
@@ -1087,7 +1085,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
       line: `ask answer clicked session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${clickedAt}`,
     }).catch(() => {});
     try {
-      await deps.answerAtSession(ask.session_id, data, target);
+      await input.run(() => deps.answerAtSession(ask.session_id, data, target));
       const resolvedAt = Date.now();
       void invokeFn("app_log", {
         line: `ask answer resolved session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${resolvedAt}`,
@@ -1100,7 +1098,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
       }).catch(() => {});
       throw error;
     }
-  }, [deps, invokeFn, project, sync, active, target]);
+  }, [deps, invokeFn, project, sync, active, target, input]);
   const side = dock === "right";
   const hosted = dock === "pane";
 
@@ -1236,6 +1234,8 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   return (
     <div
       ref={root}
+      onFocusCapture={input?.focus}
+      onPointerDownCapture={input?.focus}
       style={rootStyle}
       className={`relative flex min-h-0 min-w-0 flex-col ${v2 ? "" : "border-tr-edge bg-tr-bg"} ${hosted ? "flex-1" : side ? "h-full shrink-0 border-l" : "shrink-0 border-t"}`}
     >
@@ -1462,7 +1462,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
         </button>
         {trayOpen && (
           <div className="flex h-[220px] min-h-0 flex-col overflow-hidden bg-black/20">
-            <TermView project={project} agent="orchestrator" deps={TRAY_DEPS} />
+            <TermView project={project} agent="orchestrator" interactive={false} deps={TRAY_DEPS} />
           </div>
         )}
       </div>}

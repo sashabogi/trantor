@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
 // #14022: the orchestrator composer's Mode menu reads the live mode off the pane and switches it through
 // the native closed loop. Fakes sit only at the Tauri IPC boundary.
-import { act, type ComponentProps } from "react";
+import { act, useRef, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { AgentCliCompatibility } from "../../../shared/api/client";
 import { ReviewDraftContext } from "./reviewDraft";
-import { draftSlots, emptyDraft } from "../../../features/chat/composerDraft";
+import { draftSlots, emptyDraft, useChatInput, type ChatBinding } from "../../../features/chat/composerDraft";
 import { writeSavedPrompts, type SavedPrompt } from "../../../features/chat/savedPrompts";
 import { runSavedPrompt } from "../../shell/savedPromptIntent";
 import { ComposerAdapter } from "./ComposerAdapter";
+import { TerminalPane } from "../../../features/workspace/TerminalPane";
+import { makeTerminalDouble } from "../../../features/workspace/terminalDouble";
 import { MODE_READ_RETRY_MS, MODE_READ_WINDOW_MS } from "./useAgentMode";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,6 +55,144 @@ const rows = () => [...host.querySelectorAll<HTMLElement>('[role="menu"] [role="
 const headings = () => [...host.querySelectorAll('[role="menu"] div')].map(d => d.textContent);
 const open = () => act(async () => { chip()?.click(); });
 const pick = (label: string) => act(async () => { rows().find(r => r.textContent?.startsWith(label))?.click(); });
+
+function BoundComposer({ binding, target, suggestion }: { binding: ChatBinding; target: string; suggestion?: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  const input = useChatInput(binding, target, root);
+  return <div ref={root} onFocusCapture={input?.focus}>
+    <ComposerAdapter {...props({ project: binding.project, target, suggestion })} />
+  </div>;
+}
+
+const binding: ChatBinding = {
+  project: "demo", seat: "orchestrator", pane: "w1:p1", machine: "studio", worktree: "/projects/demo", sessionId: "first",
+};
+
+describe("bound session controller", () => {
+  it("accepts only the focused face and waits for the outgoing paste receipt before pane_send", async () => {
+    const terminal = makeTerminalDouble({ surface: binding.pane, sub: 45 });
+    let finish!: (chunks: string) => void;
+    const held = new Promise<string>(resolve => { finish = resolve; });
+    const write = terminal.deps.termWrite;
+    terminal.deps.termWrite = (sub, data) => { void write(sub, data); return held; };
+    ipc(claudeAt("default"));
+    const show = (suggestion?: string) => act(async () => root.render(<>
+      <TerminalPane project={binding.project} agent={binding.seat} deps={terminal.deps} />
+      <BoundComposer binding={binding} target="chat:10" suggestion={suggestion} />
+    </>));
+    await show();
+    terminal.emitData("x");
+    expect(terminal.written).toEqual([]);
+    await act(async () => { host.querySelector("[data-pane]")?.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    terminal.emitData("session paste");
+    await show("inactive suggestion");
+    await act(async () => host.querySelector("textarea")?.focus());
+    expect(terminal.written).toEqual([{ sub: 45, data: "\x1b[200~session paste\x1b[201~" }]);
+    await show("chat prompt");
+    terminal.emitData("y");
+    expect(calls.filter(c => c.cmd === "pane_send")).toEqual([]);
+    await act(async () => finish("1"));
+    expect(calls.filter(c => c.cmd === "pane_send").map(c => c.args)).toEqual([{ target: "chat:10", text: "chat prompt" }]);
+    expect(terminal.written).toHaveLength(1);
+    expect(terminal.attached).toEqual([binding.pane]);
+  });
+
+  it("refuses a stale subscription and keeps the old draft out of a same-pane handoff", async () => {
+    const terminal = makeTerminalDouble({ surface: "old-pane" });
+    ipc(claudeAt("default"));
+    const show = (session: ChatBinding, target: string) => act(async () => root.render(<>
+      <TerminalPane project={binding.project} agent={binding.seat} deps={terminal.deps} />
+      <BoundComposer binding={session} target={target} />
+    </>));
+    await show(binding, "chat:1");
+    await act(async () => { host.querySelector("[data-pane]")?.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    terminal.emitData("x");
+    expect(terminal.written).toEqual([]);
+    const box = host.querySelector("textarea");
+    if (!box) throw new Error("missing composer");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, "unfinished");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await show({ ...binding, sessionId: "successor" }, "chat:2");
+    expect(host.querySelector("textarea")?.value).toBe("");
+    await show(binding, "chat:3");
+    expect(host.querySelector("textarea")?.value).toBe("unfinished");
+    expect(calls.filter(c => c.cmd === "pane_send")).toEqual([]);
+  });
+});
+
+describe("session input isolation", () => {
+  it("does not replay a pending suggestion on a different project after a timeout", async () => {
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "pane_send") return { outcome: "sent", error: "timed out" };
+      return null;
+    });
+    await mount({ project: "first", target: "pane-a", suggestion: "only once" });
+    await mount({ project: "second", target: "pane-b", suggestion: "only once" });
+    expect(calls.filter(c => c.cmd === "pane_send").map(c => c.args)).toEqual([{ target: "pane-a", text: "only once" }]);
+  });
+
+  it("never includes an image still being pasted in the previous project in a new prompt", async () => {
+    let saved!: (path: string) => void;
+    const pending = new Promise<string>(resolve => { saved = resolve; });
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "save_pasted_image") return pending;
+      if (cmd === "pane_send") return { outcome: "delivered" };
+      return null;
+    });
+    await mount({ project: "first", target: "pane-a" });
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "clip.png", { type: "image/png" });
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { items: [{ kind: "file", type: file.type, getAsFile: () => file }] } });
+    await act(async () => { host.querySelector("textarea")?.dispatchEvent(event); });
+    expect(calls.filter(c => c.cmd === "save_pasted_image")).toHaveLength(1);
+    await mount({ project: "second", target: "pane-b" });
+    await act(async () => saved("/tmp/first.png"));
+    const box = host.querySelector("textarea");
+    if (!box) throw new Error("missing composer");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(box, "for b");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.click());
+    expect(calls.filter(c => c.cmd === "pane_send").map(c => c.args)).toEqual([{ target: "pane-b", text: "for b" }]);
+  });
+
+  it("drains a paste to its original subscription before Chat can send, even across a project switch", async () => {
+    vi.useFakeTimers();
+    const a = makeTerminalDouble({ sub: 7, surface: "pane-a" });
+    const b = makeTerminalDouble({ sub: 8, surface: "pane-b" });
+    const order: string[] = [];
+    const write = a.deps.termWrite;
+    a.deps.termWrite = (sub, data) => {
+      order.push("terminal");
+      return write(sub, data);
+    };
+    ipc(cmd => { if (cmd === "pane_send") order.push("chat"); return null; });
+    const show = async (project: string, interactive: boolean) => {
+      const first = project === "a";
+      await act(async () => root.render(<>
+        <TerminalPane project={project} agent="orchestrator" interactive={interactive} deps={first ? a.deps : b.deps} />
+        {!interactive && <ComposerAdapter {...props({ project, target: "pane-a", suggestion: "follow up" })} />}
+      </>));
+    };
+    await show("a", true);
+    a.emitData("only ");
+    a.emitData("for a");
+    await show("a", false);
+    a.emitData("hidden");
+    await show("b", true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(order).toEqual(["terminal", "chat"]);
+    expect(a.written).toEqual([{ sub: 7, data: "\x1b[200~only for a\x1b[201~" }]);
+    expect(b.attached).toEqual(["pane-b"]);
+    expect(b.written).toEqual([]);
+    expect(calls.filter(c => c.cmd === "pane_send").map(c => c.args)).toEqual([{ target: "pane-a", text: "follow up" }]);
+  });
+});
 
 describe("ComposerAdapter mode menu", () => {
   it("floats the composer without a separator and follows Chat's working state", async () => {

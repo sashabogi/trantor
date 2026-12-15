@@ -1,11 +1,11 @@
-// The chat composer's draft (#11665), in ~/.agent-bus/config.json under "composerDrafts": keyed by
-// project so each remembers its own words and attachment paths across a restart, the same shape
-// project_lens.rs keeps for the lens. A separate map, never a row inside another one: each map's
-// reader validates only its own values. An empty draft removes the row.
+// #16345: one composerDrafts row per verified Chat binding. Legacy composers use the
+// project key until the orchestrator claims that draft on its first verified watch.
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+
+static DRAFT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn config_path() -> PathBuf {
     crate::desktop_bus_dir().join("config.json")
@@ -47,19 +47,41 @@ fn write_config(v: &Value) -> Result<(), String> {
     fs::write(&path, text).map_err(|e| e.to_string())
 }
 
-pub fn get(project: String) -> Result<Option<Value>, String> {
-    Ok(map_from(&read_config()).get(&project).cloned())
+fn legacy_project(slot: &str) -> Option<String> {
+    let [project, machine, seat, pane, session, worktree] =
+        serde_json::from_str::<[String; 6]>(slot.strip_prefix("session:")?).ok()?;
+    if seat != "orchestrator" || [&project, &machine, &pane, &session, &worktree]
+        .iter().any(|part| part.is_empty()) {
+        return None;
+    }
+    Some(project)
+}
+
+pub fn get(slot: String) -> Result<Option<Value>, String> {
+    let _guard = crate::lock_or_recover(&DRAFT_LOCK);
+    let config = read_config();
+    let mut map = map_from(&config);
+    if let Some(value) = map.get(&slot) {
+        return Ok(Some(value.clone()));
+    }
+    let Some(draft) = legacy_project(&slot).and_then(|key| map.remove(&key)) else {
+        return Ok(None);
+    };
+    map.insert(slot, draft.clone());
+    write_config(&with_map(&config, &map)?)?;
+    Ok(Some(draft))
 }
 
 /// `draft` is the JSON the frontend stringified: an object to store, or null to forget.
-pub fn set(project: String, draft: String) -> Result<(), String> {
+pub fn set(slot: String, draft: String) -> Result<(), String> {
     let value: Value = serde_json::from_str(&draft).map_err(|e| e.to_string())?;
+    let _guard = crate::lock_or_recover(&DRAFT_LOCK);
     let config = read_config();
     let mut map = map_from(&config);
     if value.is_object() {
-        map.insert(project, value);
+        map.insert(slot, value);
     } else {
-        map.remove(&project);
+        map.remove(&slot);
     }
     write_config(&with_map(&config, &map)?)
 }
@@ -106,6 +128,20 @@ mod tests {
         assert!(get("a".into()).unwrap().is_none(), "an emptied draft is forgotten");
         assert_eq!(get("b".into()).unwrap().unwrap(), b, "the other project's draft stays");
         assert!(set("a".into(), "not json".into()).is_err());
+
+        let slot = |seat: &str, session: &str| format!(
+            "session:{}", json!(["b", "studio", seat, "w1:p1", session, "/projects/b"])
+        );
+        let first = slot("orchestrator", "first");
+        let next = slot("orchestrator", "next");
+        assert_eq!(get(slot("seat", "first")).unwrap(), None);
+        assert_eq!(get(first.clone()).unwrap(), Some(b.clone()));
+        assert_eq!(get("b".into()).unwrap(), None);
+        assert_eq!(get(next.clone()).unwrap(), None);
+        set(next.clone(), a.to_string()).unwrap();
+        assert_eq!(get(first.clone()).unwrap(), Some(b));
+        set(first, "null".into()).unwrap();
+        assert_eq!(get(next).unwrap(), Some(a));
 
         match prior {
             Some(v) => unsafe { std::env::set_var("AGENT_BUS_DIR", v) },
