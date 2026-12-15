@@ -13,6 +13,7 @@ import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { CliUpdateSettings } from "./OperatorSettings";
 import { keptRows } from "./sections";
+import { OmniboxSettings } from "./OmniboxSettings";
 import { WhatsNewButton } from "../../shell/WhatsNew";
 
 function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
@@ -123,6 +124,7 @@ function OnboardingRow() {
 }
 
 const GENERAL_WORDS = {
+  omnibox: "omnibox new tab search sources open tabs project files URLs agents",
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
   editor: "open code in editor app vs code cursor zed finder repos",
@@ -137,6 +139,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
+      {keep.has("omnibox") && <OmniboxSettings />}
       {keep.has("update") && <><UpdateRow /><CliUpdateSettings query={query} /></>}
       {keep.has("onboarding") && <OnboardingRow />}
     </Section>
