@@ -1532,3 +1532,25 @@ fn failed_navigation_survives_native_samples_and_reload_retries_failed_url() {
     assert!(state.loading);
     assert!(state.pages[0].error.is_none());
 }
+
+#[test]
+fn design_capture_writes_cropped_png_and_requires_explicit_live_page() {
+    let r = rig_at("http://localhost:3000/");
+    set_eval(&r, |script| {
+        if script.contains("capture||null") {
+            json!({"ok": true, "capture": {"html": "<button>Save</button>", "source": null, "css": {"color": "red"}, "rect": {"x": 10, "y": 20, "w": 30, "h": 40}}}).to_string()
+        } else { json!({"ok": true}).to_string() }
+    });
+    let capture = r.core.design_mode("p", "pg1", "capture").expect("capture");
+    assert_eq!(capture["html"], "<button>Save</button>");
+    let path = PathBuf::from(capture["path"].as_str().expect("screenshot path"));
+    assert!(path.starts_with(r.bus.join("browser-shots")));
+    assert_eq!(std::fs::read(path).expect("PNG"), vec![0x89, b'P', b'N', b'G']);
+    assert!(r.fake.calls().iter().any(|c| c == "snapshot clip=true"));
+    assert!(r.core.design_mode("p", "missing", "capture").is_err());
+    set_eval(&r, |_| json!({"ok": true, "capture": {"rect": {"x": 0, "y": 0, "w": 0, "h": 40}}}).to_string());
+    assert!(r.core.design_mode("p", "pg1", "capture").is_err());
+    set_eval(&r, |_| json!({"ok": true, "capture": null}).to_string());
+    assert!(r.core.design_mode("p", "pg1", "capture").expect("waiting").is_null());
+    let _ = std::fs::remove_dir_all(&r.bus);
+}

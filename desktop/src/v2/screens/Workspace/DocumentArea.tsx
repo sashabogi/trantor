@@ -95,7 +95,7 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
   }
   if (tab.kind === "browser") {
     // The native page sits over this region only while it shows; unmounting hides it (#14505).
-    return p.visible ? <BrowserTab project={p.project} previews={p.previews} onMaximize={() => {}} /> : null;
+    return p.visible ? <BrowserTab client={p.client} project={p.project} previews={p.previews} onMaximize={() => {}} /> : null;
   }
   return (
     <WithSnap project={p.project} scope={tab.scope}>

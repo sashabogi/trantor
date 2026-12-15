@@ -391,7 +391,7 @@ function WorkspaceBody(s: WorkspaceModel) {
     messageRef, setBrowserLoading, messageDraft, seats, focusSeat, needs, dev } = s;
   if (data.error && data.seats === null) return <div role="alert" className="m-5 text-v2-base text-[var(--v2-muted)]">Can't reach the hub. {data.error}</div>;
   if (data.seats === null) return <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div>;
-  if (!selected && tab === "browser") return <BrowserTab project={project} previews={previews} maximized={browserMax} onMaximize={setBrowserMax} />;
+  if (!selected && tab === "browser") return <BrowserTab client={client} project={project} previews={previews} maximized={browserMax} onMaximize={setBrowserMax} />;
   if (!selected) return <EmptyCrew />;
   if (layout === "focus") {
     return <WorkArea client={client} project={project} seat={selected} holds={selectedHolds}

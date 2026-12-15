@@ -53,7 +53,7 @@ export function WorkArea({ client, project, seat, holds, diff, tab, messageRef, 
       {/* Edge to edge under the seat and tool bars: all three share the column's left and right edges, and the column's own radius clips the corners. */}
       <div data-seat-content className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-[var(--v2-edge)]">
         {tab === "browser"
-          ? <BrowserTab onLoadingChange={onBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
+          ? <BrowserTab client={client} onLoadingChange={onBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
           : <TabBody tab={tab} project={project} seat={seat} diff={diff} onAddToChat={onAddToChat} />}
       </div>
       {showActions && !browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}

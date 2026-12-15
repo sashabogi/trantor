@@ -1403,6 +1403,42 @@ impl BrowserCore {
         }))
     }
 
+    /// Operator-only picker. Page is explicit so a tab switch cannot capture another page.
+    pub fn design_mode(&self, project: &str, page: &str, action: &str) -> BrowserResult<Value> {
+        let page = self.find_page(project, Some(page))?;
+        match action {
+            "start" => self.run_script(project, &page, include_str!("design_mode.js")),
+            "stop" => self.run_script(project, &page, "(function(){window.__trantorDesignMode?.stop();return JSON.stringify({ok:true});})()"),
+            "capture" => {
+                let mut value = self.run_script(project, &page, "(function(){return JSON.stringify({ok:true,capture:window.__trantorDesignMode?.capture||null});})()")?;
+                if value["capture"].is_null() { return Ok(Value::Null); }
+                let capture = &mut value["capture"];
+                let rect: Rect = serde_json::from_value(capture["rect"].clone())
+                    .map_err(|_| BrowserError::new("not_found", "invalid element bounds"))?;
+                if ![rect.x, rect.y, rect.w, rect.h].iter().all(|v| v.is_finite()) || rect.w <= 0.0 || rect.h <= 0.0 {
+                    return Err(BrowserError::new("not_found", "element has no visible bounds"));
+                }
+                let zoom = self.peek(project, |p| p.page(&page).map(|r| r.applied_zoom)).flatten().unwrap_or(1.0);
+                let clip = Rect { x: rect.x * zoom, y: rect.y * zoom, w: rect.w * zoom, h: rect.h * zoom };
+                let png = self.backend.snapshot(project, &page, Some(clip))?;
+                let path = self.save_screenshot(project, png)?;
+                capture["path"] = path;
+                self.design_mode(project, &page, "stop")?;
+                Ok(capture.take())
+            }
+            _ => Err(BrowserError::new("not_found", "unknown design mode action")),
+        }
+    }
+
+    fn save_screenshot(&self, project: &str, png: Vec<u8>) -> BrowserResult<Value> {
+        let dir = self.bus_dir.join("browser-shots");
+        std::fs::create_dir_all(&dir).map_err(|e| BrowserError::new("timeout", format!("cannot write screenshots: {e}")))?;
+        let safe: String = project.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let path = dir.join(format!("{}-{safe}.png", now_ms()));
+        std::fs::write(&path, png).map_err(|e| BrowserError::new("timeout", format!("cannot write screenshot: {e}")))?;
+        Ok(json!(path.to_string_lossy()))
+    }
+
     fn op_screenshot(&self, project: &str, page: &str, element: Option<String>) -> BrowserResult<Value> {
         self.wait_loaded(project, page, Duration::from_secs(5));
         let clip = match element {
@@ -1413,12 +1449,7 @@ impl BrowserCore {
             None => None,
         };
         let png = self.backend.snapshot(project, page, clip)?;
-        let dir = self.bus_dir.join("browser-shots");
-        std::fs::create_dir_all(&dir).map_err(|e| BrowserError::new("timeout", format!("cannot write screenshots: {e}")))?;
-        let safe: String = project.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-        let path = dir.join(format!("{}-{safe}.png", now_ms()));
-        std::fs::write(&path, png).map_err(|e| BrowserError::new("timeout", format!("cannot write screenshot: {e}")))?;
-        Ok(json!({ "path": path.to_string_lossy() }))
+        Ok(json!({ "path": self.save_screenshot(project, png)? }))
     }
 
     /// Runs the script as an expression first (it works under a strict CSP), then through eval for
