@@ -27,7 +27,7 @@ export type ShellSession = {
 };
 
 export type ShellDeps = {
-  createSession(): ShellSession;
+  createSession(project: string): ShellSession;
   open(project: string, onBytes: (bytes: Uint8Array) => void): Promise<number>;
   write(sub: number, data: string): Promise<string>;
   resize(sub: number, cols: number, rows: number): Promise<void>;
@@ -107,7 +107,7 @@ export function createShellStore(deps: ShellDeps) {
   };
 
   const spawn = async (project: string) => {
-    const session = deps.createSession();
+    const session = deps.createSession(project);
     try {
       const sub = await deps.open(project, bytes => session.write(bytes));
       deps.trace(`term_shell_open project=${project} sub=${sub}`);

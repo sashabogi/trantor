@@ -1,3 +1,5 @@
+import { TerminalSelectionHint } from "./TerminalSelectionHint";
+import { attachTerminalInteraction, copyTerminalSelection, terminalDataAllowed, TERMINAL_SELECTION_OPTIONS } from "./terminalInteraction";
 import { Button } from "../../v2/ui/Button";
 import { useChatContextEnabled } from "../../v2/ui/chatContextSettings";
 import { addSelectionToChat, selectionContext } from "../../v2/screens/Workspace/selectionDraft";
@@ -63,7 +65,7 @@ export type PaneSession = {
 };
 
 export type TerminalDeps = {
-  createSession(host: HTMLElement): PaneSession;
+  createSession(host: HTMLElement, context: { project: string; agent: string }): PaneSession;
   surfaceFor(project: string, agent: string, machine?: string): Promise<SurfaceLocation>;
   orchestratorOpen(project: string): Promise<string>;
   termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, machine?: string | null): Promise<number>;
@@ -88,9 +90,10 @@ export function recoverFromContextLoss(
 
 // The real xterm wiring lives here and nowhere else, so its concrete types line up naturally
 // instead of being asserted into place at a call site.
-function createXtermSession(host: HTMLElement): PaneSession {
+function createXtermSession(host: HTMLElement, context: { project: string; agent: string }): PaneSession {
   const term = new Terminal({
     convertEol: true,
+    ...TERMINAL_SELECTION_OPTIONS,
     ...TERMINAL_FONT,
     theme: { ...TERMINAL_THEME },
     scrollback: 5000,
@@ -112,12 +115,14 @@ function createXtermSession(host: HTMLElement): PaneSession {
     webgl = addon;
   } catch { webgl = null; }
 
+  term.attachCustomKeyEventHandler(event => !copyTerminalSelection(event, term.getSelection()));
   term.open(host);
+  const detachInteraction = attachTerminalInteraction(term, host, context.project, context.agent);
   try { fit.fit(); } catch { /* host not laid out yet; the ResizeObserver fits again shortly. */ }
   return {
     getSelection: () => term.getSelection(),
     onSelectionChange: cb => term.onSelectionChange(cb),
-    onData: cb => term.onData(cb),
+    onData: cb => term.onData(data => { if (terminalDataAllowed(data)) cb(data); }),
     write: bytes => term.write(bytes),
     writeln: text => term.writeln(text),
     fit: () => fit.fit(),
@@ -126,6 +131,7 @@ function createXtermSession(host: HTMLElement): PaneSession {
     // Teardown runs inside a React cleanup, where a throw is fatal to the whole tree. Each step
     // is independent: one failing addon must not strand the terminal itself undisposed.
     dispose() {
+      detachInteraction();
       try { webgl?.dispose(); } catch { /* never activated, or context already lost */ }
       try { fit.dispose(); } catch { /* addon may be detached already */ }
       try { term.dispose(); } catch { /* nothing further we can do here */ }
@@ -167,9 +173,9 @@ type ParkedPane = { surface: string; node: HTMLDivElement; session: PaneSession;
 const parked = new Map<string, ParkedPane>();
 const MAX_PARKED = 4; // Each parked xterm can retain a WebGL context and 5,000 lines.
 
-function mountTerminal(host: HTMLDivElement, project: string, surface: string, retain: boolean, create: TerminalDeps["createSession"]) {
+function mountTerminal(host: HTMLDivElement, project: string, surface: string, agent: string, retain: boolean, create: TerminalDeps["createSession"]) {
   if (!retain) {
-    const session = create(host);
+    const session = create(host, { project, agent });
     return { session, release: () => session.dispose() };
   }
 
@@ -180,7 +186,7 @@ function mountTerminal(host: HTMLDivElement, project: string, surface: string, r
   const node = same ? previous.node : document.createElement("div");
   node.className = "h-full";
   host.append(node);
-  const session = same ? previous.session : create(node);
+  const session = same ? previous.session : create(node, { project, agent });
   return {
     session,
     release() {
@@ -289,7 +295,7 @@ function SeatTerminal({
   useLayoutEffect(() => {
     if (!surface || !hostRef.current) return;
     subRef.current = null;
-    const { session, release } = mountTerminal(hostRef.current, project, surface,
+    const { session, release } = mountTerminal(hostRef.current, project, surface, agent,
       agent === "orchestrator" && !surfaceMachine, deps.createSession);
     setSelectedText("");
     const selectionSub = session.onSelectionChange?.(() => setSelectedText(session.getSelection?.() ?? ""));
@@ -542,6 +548,7 @@ function SeatTerminal({
         <Button onPointerDown={event => event.preventDefault()} onClick={() => addSelectionToChat(project, selectionContext(`Terminal ${agent} · pane ${surface}${surfaceMachine ? ` · ${surfaceMachine}` : ""}`, selectedText))}>Add to chat</Button>
       </div>}
       <div ref={hostRef} className="h-full min-h-0 px-2 pt-1" />
+      <TerminalSelectionHint />
       {latencyMs !== null && latencyMs >= SLOW_ECHO_MS && (
         <div className="v2-mono absolute right-2 top-1 text-v2-micro text-[var(--v2-faint,#90929A)]">
           echo {latencyMs}ms

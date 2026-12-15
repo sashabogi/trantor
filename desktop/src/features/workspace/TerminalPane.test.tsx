@@ -8,7 +8,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ILink } from "@xterm/xterm";
+import type { Link } from "../../shared/linkify";
+import { TERMINAL_SELECTION_OPTIONS, copyTerminalSelection, forcePlainDrag, openTerminalLink, terminalDataAllowed, terminalLinkProvider } from "./terminalInteraction";
+import { plainDragEnabled } from "./terminalSettings";
+import { TerminalSelectionRow } from "../../v2/screens/Settings/GeneralPages";
+import { watchSelectionDraft } from "../../v2/screens/Workspace/selectionDraft";
+import { takeOpenIntent } from "../../v2/shell/openIntent";
 import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
@@ -99,7 +105,7 @@ describe("TerminalPane", () => {
     d.deps.surfaceFor = async () => ({ surface, machine: null });
     const create = d.deps.createSession;
     const nodes: HTMLElement[] = [];
-    d.deps.createSession = node => { nodes.push(node); return create(node); };
+    d.deps.createSession = (node, context) => { nodes.push(node); return create(node, context); };
     const show = (project: string) => act(async () => root.render(
       <TerminalPane project={project} agent="orchestrator" deps={d.deps} />,
     ));
@@ -549,5 +555,148 @@ describe("xterm WebGL addon pairing (#14686)", () => {
     const term = { rows: 10, refresh: (start: number, end: number) => { calls.push(`refresh ${start}-${end}`); } };
     recoverFromContextLoss(term, { dispose: () => { throw new TypeError("_store is undefined"); } });
     expect(calls).toEqual(["refresh 0-9"]);
+  });
+});
+
+describe("terminal selection and links (#16429)", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    localStorage.clear();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    localStorage.clear();
+    clearMocks();
+  });
+
+  it("enables Option selection in both terminal surfaces", () => {
+    const terminal = new Terminal(TERMINAL_SELECTION_OPTIONS);
+    expect(terminal.options.macOptionClickForcesSelection).toBe(true);
+    terminal.dispose();
+    for (const file of ["TerminalPane.tsx", "../../v2/ui/BottomPanel/xtermShell.ts"]) {
+      const source = readFileSync(join(import.meta.dirname, file), "utf8");
+      expect(source).toContain("...TERMINAL_SELECTION_OPTIONS");
+      expect(source).toContain("attachTerminalInteraction(term,");
+      expect(source).toContain("terminalDataAllowed(data)");
+      expect(source).toContain("copyTerminalSelection(");
+    }
+  });
+
+  it("defaults plain drag off, switches live, forces single/double clicks and blocks all mouse protocols", async () => {
+    await act(async () => root.render(<TerminalSelectionRow />));
+    const toggle = host.querySelector<HTMLButtonElement>("[role=switch]")!;
+    expect(toggle.getAttribute("aria-label")).toBe("Select text with a plain drag");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    const ordinary = new MouseEvent("mousedown", { button: 0 });
+    forcePlainDrag(ordinary, true);
+    expect(ordinary.altKey).toBe(false);
+    const reports = ["\x1b[M !!", "\x1b[<0;10;3M", "\x1b[<0;10;3m", "\x1b[32;10;3M"];
+    reports.forEach(report => expect(terminalDataAllowed(report)).toBe(true));
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(plainDragEnabled()).toBe(true);
+    for (const detail of [1, 2]) {
+      const event = new MouseEvent("mousedown", { button: 0, detail });
+      forcePlainDrag(event, true, plainDragEnabled(), true);
+      expect(event.altKey).toBe(true);
+      expect(event.shiftKey).toBe(false);
+      expect(event.detail).toBe(detail);
+    }
+    const linux = new MouseEvent("mousedown", { button: 0 });
+    forcePlainDrag(linux, true, true, false);
+    expect(linux.shiftKey).toBe(true);
+    expect(linux.altKey).toBe(false); // keep ordinary selection, not rectangular selection
+    const noTracking = new MouseEvent("mousedown", { button: 0 });
+    forcePlainDrag(noTracking, false);
+    expect(noTracking.shiftKey).toBe(false);
+    reports.forEach(report => expect(terminalDataAllowed(report)).toBe(false));
+    for (const data of ["a", "\x03", "\x1b[A", "pasted text", "\x1b[200~paste\x1b[201~"]) expect(terminalDataAllowed(data)).toBe(true);
+    await act(async () => toggle.click());
+    reports.forEach(report => expect(terminalDataAllowed(report)).toBe(true));
+  });
+
+  it("copies a selection on Cmd-C once and leaves Ctrl-C and unselected input alone", async () => {
+    const copied: string[] = [];
+    const copy = async (text: string) => { copied.push(text); };
+    const key = (type: string, metaKey = true, ctrlKey = false) => new KeyboardEvent(type, { key: "c", metaKey, ctrlKey, cancelable: true });
+    const down = key("keydown");
+    expect(copyTerminalSelection(down, "selected\ntext", copy)).toBe(true);
+    expect(down.defaultPrevented).toBe(true);
+    expect(copyTerminalSelection(key("keyup"), "selected\ntext", copy)).toBe(true);
+    expect(copyTerminalSelection(key("keydown", false, true), "selected", copy)).toBe(false);
+    expect(copyTerminalSelection(key("keydown"), "", copy)).toBe(false);
+    expect(copied).toEqual(["selected\ntext"]);
+  });
+
+  it("offers Add to chat for xterm selection even when input is read-only", async () => {
+    const d = makeTerminalDouble();
+    const create = d.deps.createSession;
+    let selected = "";
+    let changed = () => {};
+    d.deps.createSession = (node, context) => ({ ...create(node, context), getSelection: () => selected,
+      onSelectionChange: callback => { changed = callback; return { dispose() { changed = () => {}; } }; } });
+    const drafts: string[] = [];
+    const off = watchSelectionDraft("trantor", text => drafts.push(text));
+    try {
+      await act(async () => root.render(<TerminalPane project="trantor" agent="codex" interactive={false} deps={d.deps} />));
+      await act(async () => { selected = "word from terminal"; changed(); });
+      const add = [...host.querySelectorAll("button")].find(button => button.textContent === "Add to chat");
+      expect(add).toBeDefined();
+      await act(async () => add!.click());
+      expect(drafts).toEqual(["Terminal codex · pane pane-1\n```\nword from terminal\n```"]);
+      d.emitData("x");
+      expect(d.written).toEqual([]);
+      await act(async () => { selected = ""; changed(); });
+      expect(host.textContent).not.toContain("Add to chat");
+    } finally { off(); }
+  });
+
+  it("dismisses the first-use hint across terminal visits", async () => {
+    const d = makeTerminalDouble();
+    await act(async () => root.render(<TerminalPane project="hint-a" agent="codex" deps={d.deps} />));
+    expect(host.textContent).toMatch(/Hold (Option|Shift) to select/);
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Dismiss terminal selection hint']")!.click());
+    await act(async () => root.render(<TerminalPane project="hint-b" agent="codex" deps={d.deps} />));
+    expect(host.textContent).not.toMatch(/Hold (Option|Shift) to select/);
+  });
+
+  it("finds URLs across wrapped lines and file locations after wide characters", async () => {
+    const term = new Terminal({ cols: 24, rows: 8 });
+    const opened: Link[] = [];
+    try {
+      await new Promise<void>(resolve => term.write("界 https://example.com/long/path\r\nsrc/main.ts:12:4", resolve));
+      const provider = terminalLinkProvider(term, link => opened.push(link));
+      const linksAt = (y: number) => new Promise<ILink[]>(resolve => provider.provideLinks(y, links => resolve(links ?? [])));
+      const [url] = await linksAt(1);
+      expect(url.text).toBe("https://example.com/long/path");
+      expect(url.range).toEqual({ start: { x: 4, y: 1 }, end: { x: 8, y: 2 } });
+      expect((await linksAt(2))[0].text).toBe(url.text);
+      url.activate(new MouseEvent("click"), url.text);
+      expect(opened).toEqual([]);
+      url.activate(new MouseEvent("click", { metaKey: true }), url.text);
+      const [path] = await linksAt(3);
+      path.activate(new MouseEvent("click", { ctrlKey: true }), path.text);
+      expect(opened.map(link => [link.kind, link.href, link.line, link.col])).toEqual([
+        ["url", "https://example.com/long/path", undefined, undefined], ["path", "src/main.ts", 12, 4],
+      ]);
+    } finally { term.dispose(); }
+  });
+
+  it("opens URLs through Tauri and files through the workspace intent with their seat and location", async () => {
+    const urls: unknown[] = [];
+    mockIPC((command, args) => {
+      if (command === "plugin:opener|open_url") { urls.push(args); return; }
+      if (command === "resolve_link_path") return { path: "src/main.ts", dir: false, inside: true };
+      throw new Error(`Unexpected command ${command}`);
+    });
+    await openTerminalLink("trantor", { kind: "url", href: "https://example.com", label: "https://example.com", pending: false });
+    expect(urls).toEqual([expect.objectContaining({ url: "https://example.com" })]);
+    await openTerminalLink("trantor", { kind: "path", href: "src/main.ts", label: "src/main.ts:12:4", line: 12, col: 4, pending: true }, "codex");
+    expect(takeOpenIntent("trantor")).toEqual({ kind: "file", path: "src/main.ts", line: 12, col: 4, seat: "codex" });
   });
 });
