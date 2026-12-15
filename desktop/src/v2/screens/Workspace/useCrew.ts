@@ -2,7 +2,8 @@
 import { machineApi, type Machine } from "../../../features/machines/api";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import { availableAgent, crewApi, startFailureReason, type CrewApi, type CrewCatalog } from "../../../features/workspace/crewControlApi";
+import { agentDisabledReason, availableAgent, crewApi, startFailureReason, type CrewApi, type CrewCatalog } from "../../../features/workspace/crewControlApi";
+import { useCrewPreferences } from "./crewPreferences";
 import type { AgentStatus } from "../../../features/settings/agents/agentSettings";
 
 /** `quiet`: a muted line that stays until dismissed (no red, no auto-clear). */
@@ -11,10 +12,13 @@ type Notice = { text: string; failed: boolean; quiet?: boolean; retry?: () => Pr
 export type Crew = {
   /** Agents that are installed, enabled and have quota: what Add seat and Swap can offer. */
   available: AgentStatus[];
+  choices?: (AgentStatus & { disabledReason: string | null })[];
+  controlsVisible?: boolean;
+  defaultMachine?: string;
   unavailableReason?: (exclude?: string) => string;
   notice: Notice;
   busy: boolean;
-  start: (seat: string, machine?: string) => Promise<void>;
+  start: (seat: string, machine?: string, difficulty?: string) => Promise<void>;
   placements?: () => Promise<{ machines: Machine[]; local: string }>;
   stop: (seat: string) => Promise<void>;
   stopHelper: (pane: string) => Promise<void>;
@@ -46,6 +50,7 @@ function traceSeatAction(line: string) {
 }
 
 export function useCrew(project: string, onChanged: () => void, api: CrewApi = crewApi): Crew {
+  const preferences = useCrewPreferences();
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CrewCatalog | null>(null);
   // #13987 drill: the screen is not remounted on a project switch, so a notice is owned by the project that raised it.
@@ -77,11 +82,13 @@ export function useCrew(project: string, onChanged: () => void, api: CrewApi = c
     try {
       const r = await go();
       traceSeatAction(`${project} ${seat} ${verb} ${r.ok ? "ok" : `failed: ${r.reason ?? "no reason"}`}`);
-      if (r.ok) setNotice({ text: `${seat} · ${stopping ? "stopped" : "done"}`, failed: false });
+      if (r.ok) setNotice({ text: `${seat} · ${stopping ? "stopped" : "done"}${r.reason ? ` · ${r.reason}` : ""}`, failed: false });
       else if (stopping) setNotice({ text: `${seat} · ${stopFailureReason(r.reason)}`, failed: true, retry });
       else {
         const why = await api.why(project, seat).catch(() => null);
-        setNotice({ text: `${seat} · ${startFailureReason(seat, r.reason, why)}`, failed: true, retry });
+        const explanation = startFailureReason(seat, r.reason, why);
+        const refusal = r.reason?.trim();
+        setNotice({ text: `${seat} · ${explanation}${refusal && refusal !== explanation ? ` · ${refusal}` : ""}`, failed: true, retry });
       }
     } catch (e) {
       traceSeatAction(`${project} ${seat} ${verb} threw: ${String(e)}`);
@@ -94,11 +101,14 @@ export function useCrew(project: string, onChanged: () => void, api: CrewApi = c
 
   const launchOf = (seat: string) => catalog?.agents.find(a => a.id === seat)?.launch ?? seat;
   return {
+    controlsVisible: preferences.visible,
+    defaultMachine: preferences.machine,
+    choices: catalog?.agents.map(a => ({ ...a, disabledReason: agentDisabledReason(a, catalog.balances) })),
     available: catalog ? catalog.agents.filter(a => availableAgent(a, catalog.balances)) : [],
     unavailableReason: exclude => catalogError ?? unavailableAgentReason(catalog, exclude),
     notice, busy,
     placements: () => machineApi.placements(project),
-    start: (seat, machine) => run(seat, "starting", () => api.action(project, "up", launchOf(seat), undefined, machine)),
+    start: (seat, machine, difficulty) => run(seat, "starting", () => api.action(project, "up", launchOf(seat), undefined, machine ?? (preferences.machine || undefined), difficulty)),
     stop: seat => run(seat, "stopping", () => api.action(project, "down", seat), true),
     stopHelper: pane => run(pane, "stopping", async () => {
       await invoke<string>("workspace_cli", { project, args: ["helper", "stop", pane, "--json"] });

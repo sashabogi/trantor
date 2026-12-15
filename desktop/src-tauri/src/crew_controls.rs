@@ -9,6 +9,9 @@ fn allowed(args: &[String]) -> bool {
         ["up" | "down" | "seat-why", seat, "--json"] => seat_arg(seat),
         ["helper", "stop", pane, "--json"] => seat_arg(pane),
         ["up", seat, "--json", "--machine", machine] => seat_arg(seat) && seat_arg(machine),
+        ["up", seat, "--json", "--difficulty", difficulty] => seat_arg(seat) && matches!(*difficulty, "easy" | "medium" | "hard"),
+        ["up", seat, "--json", "--machine", machine, "--difficulty", difficulty] =>
+            seat_arg(seat) && seat_arg(machine) && matches!(*difficulty, "easy" | "medium" | "hard"),
         ["swap", seat, replacement, "--json"] => seat_arg(seat) && seat_arg(replacement),
         _ => false,
     }
@@ -62,6 +65,10 @@ mod tests {
         assert!(accepts(&["helper", "stop", "w1:p2", "--json"]));
         assert!(!accepts(&["helper", "run", "anything", "--json"]));
         assert!(!accepts(&["helper", "stop", "--all", "--json"]));
+        assert!(accepts(&["up", "codex", "--json", "--difficulty", "hard"]));
+        assert!(accepts(&["up", "codex", "--json", "--machine", "netcup", "--difficulty", "easy"]));
+        assert!(!accepts(&["up", "codex", "--json", "--difficulty", "--all"]));
+        assert!(!accepts(&["down", "codex", "--json", "--difficulty", "easy"]));
         assert!(accepts(&["down", "glm", "--json"]));
         assert!(accepts(&["swap", "kimi", "glm:zai-coding-plan", "--json"]));
         assert!(!accepts(&["down", "--json"]));

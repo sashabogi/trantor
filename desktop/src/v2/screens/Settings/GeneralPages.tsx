@@ -13,6 +13,7 @@ import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { CliUpdateSettings } from "./OperatorSettings";
 import { keptRows } from "./sections";
+import { CrewSettings, CREW_SETTINGS_WORDS } from "./CrewSettings";
 import { FleetSettings, FLEET_SETTINGS_WORDS } from "./FleetSettings";
 import { OmniboxSettings } from "./OmniboxSettings";
 import { WhatsNewButton } from "../../shell/WhatsNew";
@@ -126,6 +127,7 @@ function OnboardingRow() {
 
 const GENERAL_WORDS = {
   fleet: FLEET_SETTINGS_WORDS,
+  crew: CREW_SETTINGS_WORDS,
   omnibox: "omnibox new tab search sources open tabs project files URLs agents",
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
@@ -139,6 +141,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
   return (
     <Section title="General" sub="App behaviour on this machine." flush>
       {keep.has("fleet") && <FleetSettings />}
+      {keep.has("crew") && <CrewSettings />}
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
