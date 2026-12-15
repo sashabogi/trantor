@@ -98,6 +98,27 @@ const setRect = (el: Element, x: number, y: number, w: number, h: number) => {
 };
 
 describe("the placeholder the native page covers", () => {
+  it("the side preview waits for a page and leaves chat shortcuts alone", async () => {
+    await act(async () => {
+      root.render(<BrowserTab project="trantor" sidePreview previews={PREVIEWS} onMaximize={() => {}} />);
+    });
+    expect(sent("browser_open")).toHaveLength(0);
+    const shortcut = () => new KeyboardEvent("keydown", { key: "t", metaKey: true, bubbles: true, cancelable: true });
+    const outside = shortcut();
+    document.dispatchEvent(outside);
+    expect(outside.defaultPrevented).toBe(false);
+    expect(sent("browser_new_page")).toHaveLength(0);
+    await click(host.querySelector('[title="Open localhost:5173"]'));
+    expect(last("browser_new_page")).toMatchObject({ project: "trantor", url: addressToUrl("localhost:5173") });
+    await sendState(state({ url: "http://localhost:5173/" }));
+    expect(sent("browser_open")).toHaveLength(1);
+    expect(last("browser_set_visible")).toMatchObject({ visible: true });
+    const inside = shortcut();
+    host.querySelector('[aria-label="Address"]')?.dispatchEvent(inside);
+    expect(inside.defaultPrevented).toBe(true);
+    expect(sent("browser_new_page")).toHaveLength(2);
+  });
+
   it("opens the browser into it once and follows every resize with browser_set_rect", async () => {
     await mount();
     const region = host.querySelector('[data-testid="browser-region"]');

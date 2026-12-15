@@ -13,6 +13,7 @@ import { addressToUrl, drivingLine, rectOf, type BrowserPreview } from "./browse
 import { BrowserFailurePage } from "./BrowserFailurePage";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowser } from "./useBrowser";
+import { browserHasPage } from "./tabState";
 
 /** #14549: what the tab asked the native page to do, in the app log (one line per change). */
 const traceBrowser = (line: string): void => { void invoke("app_log", { line: `browser tab ${line}` }).catch(() => {}); };
@@ -24,8 +25,9 @@ const SETTLED_FRAMES = 12;
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
 
-export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange }: {
+export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, sidePreview = false }: {
   project: string;
+  sidePreview?: boolean;
   client?: HubClient;
   onLoadingChange?: (loading: boolean) => void;
   /** Esc restores a maximized browser from anywhere in the tab. */
@@ -39,6 +41,9 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
 }) {
   const browser = useBrowser(project);
   const { state, ask, read, steps, commands } = browser;
+  // A passive preview must not create a blank native page on every project visit.
+  const emptyPreview = sidePreview && !browserHasPage(state);
+  const controls = emptyPreview ? { ...browser, commands: { ...commands, navigate: commands.newPage } } : browser;
   const failure = state.pages.find(page => page.id === state.active_page)?.error;
   const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
   useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
@@ -53,7 +58,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   // resize nothing re-run this when the pop-out returns the page or the column maximizes.
   useEffect(() => {
     const el = regionRef.current;
-    if (!read || !el || state.popped_out) return;
+    if (!read || !el || state.popped_out || emptyPreview) return;
     if (!openedRef.current) {
       openedRef.current = true;
       const r = rectOf(el);
@@ -90,7 +95,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     ro.observe(el);
     const watch = setInterval(check, MOVE_CHECK_MS);
     return () => { ro.disconnect(); clearInterval(watch); if (frame) cancelAnimationFrame(frame); };
-  }, [commands, read, state.popped_out, maximized]);
+  }, [commands, read, state.popped_out, maximized, emptyPreview]);
 
   // Native pages paint above HTML; hide this tab's page while its popovers need the space.
   useEffect(() => {
@@ -101,11 +106,11 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   }, [commands, state.url, state.popped_out, overlayOpen, failure]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <BrowserToolbar browser={browser} maximized={maximized} onMaximize={onMaximize}
+    <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
+      <BrowserToolbar browser={controls} narrow={sidePreview} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
         onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />
 
-      {client && <BrowserDesignMode key={project} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !failure} />}
+      {client && !emptyPreview && <BrowserDesignMode key={project} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !failure} />}
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">
@@ -154,7 +159,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
               <div className="flex flex-col gap-1.5">
                 <div className="text-v2-micro font-semibold uppercase tracking-wider text-[var(--v2-muted)]">Previews in this project</div>
                 {previews.map((p, i) => (
-                  <button key={`${p.url}:${i}`} type="button" title={`Open ${p.url}`} onClick={() => commands.navigate(addressToUrl(p.url))}
+                  <button key={`${p.url}:${i}`} type="button" title={`Open ${p.url}`} onClick={() => controls.commands.navigate(addressToUrl(p.url))}
                     className="v2-hover flex h-[34px] items-center gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] bg-transparent px-2.5 text-left text-v2-body text-[var(--v2-text-2)]">
                     <StatusGlyph status={p.running ? "working" : "idle"} size={12} />
                     <span className="v2-mono shrink-0">{p.url}</span>

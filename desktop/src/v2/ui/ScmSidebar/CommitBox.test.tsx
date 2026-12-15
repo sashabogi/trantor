@@ -131,6 +131,24 @@ describe("CommitBox G3", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("checks the current checkout policy when retrying a failed commit and push after switching modes", async () => {
+    commitError = "hook rejected";
+    await mount();
+    await message("retry after fix");
+    await openMenu();
+    await click(menuItem("Commit and push"));
+    expect(button("Retry commit")?.disabled).toBe(false);
+    localStorage.setItem(MODE_KEY, "mixed");
+    commitError = null;
+    await mount();
+    expect(button("Retry commit")?.disabled).toBe(true);
+    await click(button("Retry commit"));
+    const gitCalls = () => calls.map(call => call.command).filter(command => command.startsWith("git_"));
+    expect(gitCalls()).toEqual(["git_commit"]);
+    await click(button("Commit 1 file"));
+    expect(gitCalls()).toEqual(["git_commit", "git_commit"]);
+  });
+
   it("does not commit on the main checkout when Orchestrator mode refuses the push", async () => {
     localStorage.setItem(MODE_KEY, "orchestrator");
     await mount();

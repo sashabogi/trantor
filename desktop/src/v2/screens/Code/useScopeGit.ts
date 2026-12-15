@@ -2,6 +2,7 @@
 // checkout, both through git_panel (the checkout by scope "project", #13988 drill).
 // #14344: the read itself lives in scopeGitStore, shared by everything that watches this scope.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { keepSame } from "../../../shared/keepSame";
 import type { GitLandedCommit, GitLineCount, GitLogEntry, GitStatusEntry } from "../../../features/code/gitApi";
 import { subscribeScopeGit, type ScopeGitSubscription } from "./scopeGitStore";
 
@@ -33,15 +34,28 @@ export type ScopeState =
 
 export type ScopeGit = { state: ScopeState; refresh: () => void };
 
-export function useScopeGit(project: string, scope: string | null): ScopeGit {
+// Sidebar subscribers only need content changes. Clock and operation views still receive every read.
+function unchanged(previous: ScopeState, next: ScopeState): boolean {
+  if (previous.kind === "ok" && next.kind === "ok") {
+    return keepSame(previous.snap, { ...next.snap, readAt: previous.snap.readAt }) === previous.snap;
+  }
+  return keepSame(previous, next) === previous;
+}
+
+export function useScopeGit(project: string, scope: string | null, updates: "everyRead" | "changes" = "everyRead"): ScopeGit {
   const [state, setState] = useState<ScopeState>({ kind: "loading" });
   const sub = useRef<ScopeGitSubscription | null>(null);
   const refresh = useCallback(() => sub.current?.refresh(), []);
   useEffect(() => {
-    setState({ kind: "loading" });
-    const joined = subscribeScopeGit(project, scope, setState);
+    let previous: ScopeState = { kind: "loading" };
+    setState(previous);
+    const joined = subscribeScopeGit(project, scope, next => {
+      if (updates === "changes" && unchanged(previous, next)) return;
+      previous = next;
+      setState(next);
+    });
     sub.current = joined;
     return () => { joined.unsubscribe(); if (sub.current === joined) sub.current = null; };
-  }, [project, scope]);
+  }, [project, scope, updates]);
   return { state, refresh };
 }

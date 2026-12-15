@@ -134,10 +134,11 @@ function tabRoom(bar: HTMLElement, list: HTMLElement): number {
   return room - gap * Math.max(0, kids.length - 1);
 }
 
-function useFittedTabs(wrap: RefObject<HTMLDivElement | null>, ids: readonly string[], active: string | undefined): string[] {
+function useFittedTabs(wrap: RefObject<HTMLDivElement | null>, ids: readonly string[], active: string | undefined) {
   const widths = useRef(new Map<string, number>());
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
-  const shown = fitTabs(ids, id => widths.current.get(id) ?? UNMEASURED_TAB, room, active);
+  const [wrapActions, setWrapActions] = useState(false);
+  const shown = fitTabs(ids, id => widths.current.get(id) ?? UNMEASURED_TAB, room, active, wrapActions ? 0 : MORE_WIDTH);
   const shownKey = shown.join("\n");
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -152,6 +153,9 @@ function useFittedTabs(wrap: RefObject<HTMLDivElement | null>, ids: readonly str
         const width = child instanceof HTMLElement ? child.offsetWidth : 0;
         if (width > 0 && shown[i]) widths.current.set(shown[i], width);
       });
+      // Keep the orchestrator and the selected seat together even at the column minimum.
+      setWrapActions(bar.clientWidth < 480);
+      if (wrapActions) { setRoom(list.clientWidth); return; }
       const more = el.querySelector<HTMLElement>("[data-tabs-more]");
       setRoom(tabRoom(bar, list) + (more?.offsetWidth ?? 0) + (more ? parseFloat(getComputedStyle(bar).columnGap) || 0 : 0));
     };
@@ -161,8 +165,8 @@ function useFittedTabs(wrap: RefObject<HTMLDivElement | null>, ids: readonly str
     observer?.observe(bar);
     return () => { window.removeEventListener("resize", measure); observer?.disconnect(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shownKey stands for shown
-  }, [wrap, shownKey]);
-  return shown;
+  }, [wrap, shownKey, wrapActions]);
+  return { fitted: shown, wrapActions };
 }
 
 /** #14916: a needs-you ring plays once per new request. The first sighting is kept outside React, so a
@@ -250,7 +254,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   const idle = new Set(ordered.filter(s => isIdleOverflow(s, { cards, needs, proposals, pendingAsks, seenAt, now }, idleCutoffMs)).map(s => s.key));
   const strip = ordered.filter(s => !idle.has(s.key));
   const wrap = useRef<HTMLDivElement | null>(null);
-  const fitted = useFittedTabs(wrap, strip.map(s => s.key), selectedKey);
+  const { fitted, wrapActions } = useFittedTabs(wrap, strip.map(s => s.key), selectedKey);
   const hidden = ordered.filter(s => idle.has(s.key) || !fitted.includes(s.key));
   const allTabs: TabSpec[] = strip.map((s, i) => {
     const baseLive: SeatState = s.agentInfo ? agentState(s) : seatState(s);
@@ -291,12 +295,16 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     };
   });
   const tabs = allTabs.filter(t => fitted.includes(t.id));
+  const bar = wrapActions
+    ? `flex-wrap px-2 pb-1 [&>[role=tablist]]:basis-full ${compact ? "[&>[role=tablist]]:h-9" : "[&>[role=tablist]]:h-22"}`
+    : compact ? "h-9 px-2" : "h-22 px-3";
   return (
     <div ref={wrap} className="contents" data-ws-seats>
     {menu && menuSeat && menuItems.length > 0 && (
       <PointMenu key={`${menu.key}-${menu.startAt ?? "menu"}-${menu.x}-${menu.y}`} at={menu} label={`${menuSeat.label} actions`} items={menuItems} startAt={menu.startAt} onClose={() => setMenu(null)} />
     )}
-    <Tabs label="Seats" pane="var(--v2-bg)" barClassName={compact ? "h-9 px-2" : "h-22 px-3"} tabs={tabs} activeId={selectedKey} onSelect={onSelect}
+    <Tabs label="Seats" pane="var(--v2-bg)" tabs={tabs} activeId={selectedKey} onSelect={onSelect}
+      barClassName={`relative [&>[role=tablist]>div]:relative ${bar}`}
       stacked={!compact} crowded={allTabs.length > CROWDED_TABS}
       onClose={key => { const helper = seats.find(s => s.key === key && s.isHelper); if (helper) void crew.stopHelper(helper.agent.slice("helper:".length)); }}
       actions={<>

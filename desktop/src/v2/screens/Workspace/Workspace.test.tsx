@@ -131,23 +131,23 @@ describe("seat strip", () => {
     const peers = PEERS.map(p => p.session === "codex-8:trantor" ? { ...p, machine: "server-1" } : p);
     await mountScreen(fakeClient([], [], peers));
     await click(chipFor("codex-8"));
-    await click(host.querySelector('button[aria-label="Open files"]'));
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     expect(host.querySelector('[data-review-band]')?.textContent).toContain("Reviewing codex-8's work");
   });
 
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {
+    mem.set("trantor.v2.workspace.filesOpen", "false");
     await mountScreen(fakeClient([]));
     const terminal = host.querySelector('[data-testid="terminal"]');
     const work = terminal?.closest("[data-v2-pane]");
     expect(work?.getAttribute("data-working")).toBe("true");
     await act(async () => terminal?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     expect(work?.getAttribute("data-active")).toBe("true");
-    const changes = host.querySelector('[data-region="center"] [data-v2-pane]');
-    expect(changes).not.toBeNull();
-    await act(async () => changes?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    const preview = host.querySelector('[aria-label="Preview column"] [data-v2-pane]');
+    expect(preview).not.toBeNull();
+    await act(async () => preview?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     expect(work?.hasAttribute("data-active")).toBe(false);
-    expect(changes?.getAttribute("data-active")).toBe("true");
+    expect(preview?.getAttribute("data-active")).toBe("true");
     expect(host.querySelector('aside[aria-label="Files rail"]')?.hasAttribute("data-v2-pane")).toBe(true);
     await click(host.querySelector('button[aria-label="Open files"]'));
     expect(host.querySelector('aside[aria-label="Source control"] [data-v2-pane]')).not.toBeNull();
@@ -225,7 +225,7 @@ describe("helper panes", () => {
     expect(tabs[2].getAttribute("title")).toBe("review");
     await click(tabs[2]);
     expect(terminalAgents()).toEqual(["helper:w1:p2"]);
-    expect(host.querySelector('input[placeholder*="Message"]')).toBeNull();
+    expect(host.querySelector('[data-slot="seat"] input[placeholder*="Message"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Send to review"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Message review"]')).toBeNull();
     expect(await surfaceFor("trantor", "helper:w1:p2")).toEqual({ surface: "w1:p2", machine: null });
@@ -331,19 +331,12 @@ describe("selection and inspector", () => {
     expect(go).toHaveBeenCalledWith("workspace");
     expect(takeOpenIntent("trantor")).toBeUndefined();
     expect(host.querySelector('[role="tab"][id="doc-tab-history:codex-8"]')).not.toBeNull();
-    // #14636: with a document in front the seat views hide; the pinned agent tab is the way back.
-    expect(host.querySelector('[aria-label="Seat views"]')).toBeNull();
-    const back = host.querySelector('[role="tab"][aria-label$="agent tab"]');
-    expect(back).not.toBeNull();
-    expect(back?.closest('[data-variant="documents"]')).not.toBeNull();
-    expect(back?.closest('[aria-label="Pinned view"]')).not.toBeNull();
-    expect(back?.getAttribute("aria-selected")).toBe("false");
-    await click(back ?? null);
-    expect(back?.getAttribute("aria-selected")).toBe("true");
-    expect(back?.parentElement?.getAttribute("data-active")).toBe("true");
-    expect(back?.className).not.toContain("--v2-accent-solid");
-    expect(back?.parentElement?.style.background).toBe("var(--v2-bg)");
-    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(true);
+    expect(host.querySelector('[aria-label="Session column"] [aria-label="Seat views"]')).toBeTruthy();
+    expect(host.querySelector('[role="tab"][aria-label$="agent tab"]')).toBeNull();
+    await click(chipFor("glm-5"));
+    expect(terminalAgents()).toEqual(["glm-5"]);
+    expect(host.querySelector('[id="doc-tab-history:codex-8"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[data-slot="documents"]')?.classList.contains("hidden")).toBe(false);
   });
 
   it("Swap on a seat offers every agent but its own: no GLM row on glm-5, and the CLI swaps the seat (#14062)", async () => {
@@ -541,15 +534,15 @@ describe("middle column (#14351)", () => {
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
     expect(host.textContent).toContain("Nothing open");
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
-    expect(host.querySelector("aside[aria-label='Session column']")).not.toBeNull();
+    expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
     await click(host.querySelector('button[aria-label="Maximize the browser"]'));
-    expect(host.querySelector("aside[aria-label='Session column']")).toBeNull();
+    expect(host.querySelector("aside[aria-label='Preview column']")).toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Seat views"]')).toBeNull();
     expect(ipc.filter(c => c.command === "browser_set_rect").length).toBeGreaterThanOrEqual(1);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(host.querySelector("aside[aria-label='Session column']")).not.toBeNull();
+    expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="Maximize the browser"]')).not.toBeNull();
   });
@@ -758,7 +751,7 @@ it("openWorkspaceSeat focuses the orchestrator chat when jumping to __orchestrat
     );
   });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-  await click(host.querySelector('[aria-label="Open session"]'));
+  expect(host.querySelector('[data-region="center"] [aria-label="Session view"]')).toBeTruthy();
   const terminal = host.querySelector('[aria-label="Session view"] button:last-child');
   await click(terminal);
   expect(host.querySelector("[data-v2-chat] textarea")?.closest("[inert]")).toBeTruthy();
@@ -818,7 +811,7 @@ it("keeps one orchestrator session and takes one main-webview drop after face an
   expect(composer?.value).toBe("Keep this draft");
   expect(ipc.some(c => c.command === "pane_send")).toBe(false);
   expect(host.querySelectorAll("[data-chat-drop-target]")).toHaveLength(1);
-  expect(host.querySelector('[data-region="center"]')?.textContent).toContain("Project checkout");
+  expect(host.querySelector('[data-region="center"] [data-testid="transcript"]')).toBe(transcript);
   expect(transcript?.closest("[data-chat-drop-target]")).toBeTruthy();
   vi.spyOn(document, "elementFromPoint").mockReturnValue(transcript);
   await act(async () => { await emit("tauri://drag-drop", { paths: ["/tmp/shot.png"], position: { x: 20, y: 40 } }); });

@@ -27,9 +27,9 @@ import { REVIEWS_RIGHT_KEY } from "./chatColumnState";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** A chat stand-in with a draft of its own: it keeps the words only while it stays mounted. */
-function DraftChat() {
+function DraftChat({ chatVisible }: { chatVisible?: boolean }) {
   const [text, setText] = useState("");
-  return <section aria-label="Project panel"><textarea aria-label="Chat draft" value={text} onChange={e => setText(e.target.value)} /></section>;
+  return <section aria-label="Project panel" data-chat-visible={chatVisible}><textarea aria-label="Chat draft" value={text} onChange={e => setText(e.target.value)} /></section>;
 }
 /** An editor stand-in: its text lives in the mounted component, like a live Monaco model and its undo. */
 function FakeEditor({ path, onDirty }: FileEditorProps) {
@@ -137,18 +137,81 @@ describe("lenses without Code", () => {
 });
 
 describe("the Developer layout", () => {
+  it("in Orchestrator moves the live session with the strip only while documents or reviews are open", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    await mount();
+    const center = host.querySelector('[data-region="center"]');
+    const right = () => center?.nextElementSibling;
+    const seat = (name: string) => host.querySelector(`[aria-label="Seats"] [role="tab"][aria-label^="${name}"]`);
+    const switchSeats = async (pane: Element | null | undefined) => {
+      expect(host.querySelectorAll("[data-ws-seats]")).toHaveLength(1);
+      expect(pane?.querySelector("[data-ws-seats]")).toBeTruthy();
+      await click(seat("codex-8"));
+      expect(pane?.querySelector('[data-agent-slot="codex-8:trantor"] [data-interactive="true"]')).toBeTruthy();
+      await click(seat("orchestrator"));
+      expect(pane?.querySelector('[data-agent-slot="__orchestrator__"] [data-chat-visible="true"]')).toBeTruthy();
+    };
+    expect(center?.textContent).not.toContain("Changes · Project checkout");
+    expect(calls).not.toContain("file_diff");
+    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    const chat = center?.querySelector<HTMLTextAreaElement>('[aria-label="Chat draft"]');
+    await typeInto(chat ?? null, "keep this draft");
+    await switchSeats(center);
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(center?.querySelector('[data-review-target="diff:"]')?.textContent).toContain("new");
+    expect(right()?.getAttribute("aria-label")).toBe("Session column");
+    expect(right()?.querySelector('[aria-label="Chat draft"]')).toBe(chat);
+    await switchSeats(right());
+    expect(center?.querySelector('[data-review-target="diff:"]')).toBeTruthy();
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
+    await flush();
+    await click(center?.querySelector('[aria-label="Close a.mjs"]') ?? null);
+    expect(activeDoc()).toBe("file::README.md");
+    expect(right()?.querySelector("[data-ws-seats]")).toBeTruthy();
+    await click(center?.querySelector('[aria-label="Close README.md"]') ?? null);
+    expect(center?.querySelector('[aria-label="Chat draft"]')).toBe(chat);
+    expect(chat?.value).toBe("keep this draft");
+    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    await switchSeats(center);
+  });
+
+  it("remembers independent preview and session widths across the first and last review", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    vi.stubGlobal("innerWidth", 1440);
+    await mount();
+    const resize = async (pane: string) => {
+      const grip = host.querySelector(`[aria-label="Resize ${pane}"]`);
+      expect(grip).toBeTruthy();
+      await act(async () => { grip?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    };
+    const width = () => host.querySelector<HTMLElement>('[data-region="center"] + aside')?.style.width;
+    const open = () => click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    await resize("preview");
+    expect(width()).toBe("356px");
+    await open();
+    expect(width()).toBe("340px");
+    await resize("session");
+    await resize("session");
+    expect(width()).toBe("372px");
+    await click(host.querySelector('[data-region="center"] [aria-label="Close a.mjs"]'));
+    expect(width()).toBe("356px");
+    expect(host.querySelector('[data-region="center"] [data-ws-seats]')).toBeTruthy();
+    await open();
+    expect(width()).toBe("372px");
+  });
+
   it.each(["orchestrator", "developer", "mixed"] as const)("in %s opens a review next to Changes and keeps one session on the right", async mode => {
     mem.set(MODE_KEY, mode);
     await mount();
     const center = column()?.nextElementSibling;
+    const terminal = host.querySelector('[data-testid="terminal"]');
+    expect(terminal).toBeTruthy();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     const session = center?.nextElementSibling;
     expect(center?.getAttribute("data-region")).toBe("center");
     expect(session?.getAttribute("aria-label")).toBe("Session column");
     const face = session?.querySelector('[aria-label="Session view"] button[aria-pressed="true"]');
     expect(face?.textContent).toBe(mode === "developer" ? "Terminal" : "Chat");
-    const terminal = session?.querySelector('[data-testid="terminal"]');
-    expect(terminal).toBeTruthy();
-    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(center?.querySelector('[data-review-target="diff:"]')?.textContent).toContain("new");
     const preview = center?.querySelector('[data-review-tab][data-preview] [role="tab"]');
     expect(preview?.getAttribute("aria-selected")).toBe("true");
@@ -168,13 +231,68 @@ describe("the Developer layout", () => {
     expect(host.querySelectorAll('[data-agent-slot="__orchestrator__"]')).toHaveLength(1);
   });
 
-  it("renders the left column, the centre with a compact seat strip and documents, the bottom tools and the chat", async () => {
+  it.each(["orchestrator", "mixed", "developer"] as const)("in %s the right strip switches sessions without dismissing the center diff", async mode => {
+    mem.set(MODE_KEY, mode);
+    await mount();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    const center = host.querySelector('[data-region="center"]');
+    const session = host.querySelector('[aria-label="Session column"]');
+    const diff = center?.querySelector("[data-review-target]");
+    expect(diff?.textContent).toContain("new");
+    expect(host.querySelectorAll('[aria-label="Seats"]')).toHaveLength(1);
+    expect(session?.querySelector('[data-slot="seat"]')?.firstElementChild?.hasAttribute("data-ws-seats")).toBe(true);
+    expect(center?.querySelector('[data-ws-seats], [data-seat-view-bar], [aria-label$="agent tab"], [data-agent-slot]')).toBeNull();
+    const seat = (name: string) => session?.querySelector(`[aria-label="Seats"] [aria-label^="${name}"][role="tab"]`) ?? null;
+    const face = () => session?.querySelector('[aria-label="Session view"] button[aria-pressed="true"]')?.textContent;
+    const original = session?.querySelector('[data-agent-slot="__orchestrator__"] [data-testid="terminal"]');
+    expect(original).toBeTruthy();
+    await click(seat("codex-8"));
+    expect(session?.querySelector('[data-agent-slot="codex-8:trantor"] [data-interactive="true"]')).toBeTruthy();
+    expect(host.querySelector('[data-agent-parking] [data-chat-visible="false"]')).toBeTruthy();
+    expect(seat("codex-8")?.getAttribute("aria-selected")).toBe("true");
+    expect(center?.querySelector("[data-review-target]")).toBe(diff);
+    await click(button("Chat", session?.querySelector('[aria-label="Session view"]') ?? host));
+    expect(face()).toBe("Chat");
+    await click(seat("orchestrator"));
+    expect(seat("orchestrator")?.getAttribute("aria-selected")).toBe("true");
+    expect(session?.querySelector('[data-testid="terminal"]')).toBe(original);
+    expect(face()).toBe(mode === "developer" ? "Terminal" : "Chat");
+    expect(session?.querySelector('[data-chat-visible]')?.getAttribute("data-chat-visible")).toBe(String(mode !== "developer"));
+    expect(center?.querySelector("[data-review-target]")).toBe(diff);
+    expect(center?.querySelector('[data-review-tab] [aria-selected="true"]')).toBeTruthy();
+  });
+
+  it("keeps the orchestrator and runner tabs reachable together in a 320px session column", async () => {
+    // happy-dom has no layout. Two 120px tabs fit with the actions on a separate row.
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.parentElement?.hasAttribute("data-ws-seats")) return 318;
+      return this.getAttribute("aria-label") === "Seats" ? 302 : 0;
+    });
+    const child = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.querySelector(':scope > [role="tab"]') ? 120 : 64;
+    });
+    try {
+      mem.set(MODE_KEY, "orchestrator");
+      await mount();
+      await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+      const strip = host.querySelector('[aria-label="Session column"] [aria-label="Seats"]');
+      expect(strip?.querySelectorAll('[role="tab"]')).toHaveLength(2);
+      await click(strip?.querySelector('[aria-label^="codex-8"]') ?? null);
+      await click(strip?.querySelector('[aria-label^="orchestrator"]') ?? null);
+      expect(host.querySelector('[data-slot="seat"] [data-agent-slot="__orchestrator__"]')).toBeTruthy();
+    } finally {
+      width.mockRestore();
+      child.mockRestore();
+    }
+  });
+
+  it("renders the left column, documents and bottom tools in the center, and the compact seat strip with chat", async () => {
     await mount();
     const ws = host.querySelector('[data-layout="developer"]');
     expect(ws).not.toBeNull();
     expect(column()).not.toBeNull();
     const centre = ws?.querySelector('[data-region="center"]');
-    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')).toBeTruthy();
+    expect(ws?.querySelector('[aria-label="Session column"] [role="tablist"][aria-label="Seats"]')).toBeTruthy();
     expect(centre?.querySelector('[role="tablist"][aria-label="Open documents"]')).not.toBeNull();
     expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
     expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
@@ -244,7 +362,7 @@ describe("the Developer layout", () => {
     }
     await setMode("orchestrator");
     expect(host.querySelector('[data-slot="seat"] [data-interactive="true"]')).toBe(terminal);
-    expect(host.querySelector('[aria-label="orchestrator agent tab"]')).not.toBeNull();
+    expect(host.querySelector('[data-region="center"] [aria-label="Seats"] [aria-selected="true"]')?.getAttribute("aria-label")).toContain("orchestrator");
     await click(host.querySelector('[title="Grid: every seat"]'));
     expect(host.querySelectorAll('[data-slot="seat"] [data-interactive="false"]')).toHaveLength(2);
     await act(async () => { doubles.get("orchestrator")?.emitData("q"); });
@@ -332,27 +450,17 @@ describe("switching modes keeps work", () => {
     await mount();
     const docs = () => host.querySelector('[data-slot="documents"]');
     const row = host.querySelector('[data-center-tabs]');
-    const terminal = row?.querySelector('[aria-label="orchestrator agent tab"]');
     const doc = row?.querySelector('[id="doc-tab-file::README.md"]');
     const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Editor README.md"]');
     await typeInto(editor, "keep this draft");
-    expect(row?.querySelector("[data-seat-view-bar]")).toBeNull();
-    expect(terminal?.getAttribute("aria-selected")).toBe("false");
-    expect(doc?.getAttribute("aria-selected")).toBe("true");
-    expect(button("Back to seat")).toBeNull();
-    expect(docs()?.classList.contains("hidden")).toBe(false);
-    await click(terminal ?? null);
-    expect(docs()?.classList.contains("hidden")).toBe(true);
-    expect(docs()?.hasAttribute("inert")).toBe(true);
-    expect(host.querySelector('[data-slot="seat"]')?.classList.contains("hidden")).toBe(false);
-    expect(terminal?.getAttribute("aria-selected")).toBe("true");
-    expect(row?.querySelector("[data-seat-view-bar]")).not.toBeNull();
-    expect(doc?.getAttribute("aria-selected")).toBe("false");
-    expect(docTabs()).toEqual(["file::README.md"]);
-    await click(doc ?? null);
-    expect(docs()?.classList.contains("hidden")).toBe(false);
-    expect(terminal?.getAttribute("aria-selected")).toBe("false");
-    expect(doc?.getAttribute("aria-selected")).toBe("true");
+    expect(row?.querySelector('[aria-label$="agent tab"]')).toBeNull();
+    const session = host.querySelector('[aria-label="Session column"]');
+    for (const face of ["Terminal", "Chat"]) {
+      await click(button(face, session?.querySelector('[aria-label="Session view"]') ?? host));
+      expect(session?.querySelector('[aria-label="Session view"] [aria-pressed="true"]')?.textContent).toBe(face);
+      expect(docs()?.hasAttribute("inert")).toBe(false);
+      expect(doc?.getAttribute("aria-selected")).toBe("true");
+    }
     expect(host.querySelector('textarea[aria-label="Editor README.md"]')).toBe(editor);
     expect(editor?.value).toBe("keep this draft");
     expect(doc?.querySelector('[title="Unsaved changes"]')).not.toBeNull();
@@ -393,8 +501,8 @@ describe("switching modes keeps work", () => {
       disconnect() {}
     });
     await mount();
-    const pinned = host.querySelector('[aria-label="orchestrator agent tab"]');
-    expect(pinned?.querySelector("span")).not.toBeNull();
+    const strip = host.querySelector('[data-region="center"] [aria-label="Seats"]');
+    expect(strip?.querySelector('[aria-selected="true"] [data-variant="full"]')).toBeTruthy();
     const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
     expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Session", "Browser"]);
     expect(views.every(t => !t.textContent)).toBe(true);
@@ -405,7 +513,7 @@ describe("switching modes keeps work", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["orchestrator", "developer"] as const)("in %s an avatar selects its Terminal and retains documents", async mode => {
+  it.each(["orchestrator", "mixed", "developer"] as const)("in %s an avatar selects its Terminal and retains documents", async mode => {
     mem.set(MODE_KEY, mode);
     setOpenIntent("trantor", { kind: "file", path: "README.md" });
     await mount();
@@ -420,7 +528,7 @@ describe("switching modes keeps work", () => {
     expect(codex?.getAttribute("aria-selected")).toBe("true");
     const slot = '[aria-label="Session column"] [data-slot="seat"]';
     expect(host.querySelector(`${slot} [data-testid="terminal"]`)?.getAttribute("data-agent")).toBe("codex-8");
-    expect(host.querySelector("[data-seat-view-bar]")).toBeNull();
+    expect(host.querySelector('[data-region="center"] [data-seat-view-bar]')).toBeNull();
     expect(activeDoc()).toBe("file::README.md");
     expect(docTabs()).toEqual(["file::README.md"]);
     await click(host.querySelector('[id="doc-tab-file::README.md"]'));

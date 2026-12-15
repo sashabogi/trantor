@@ -21,7 +21,8 @@ import { isWorktreeScope, scopeFetch } from "../../screens/Code/scopeGitApi";
 import { scopeWorktreeLabel, useAgentWorktrees, worktreeLabel, worktreeLive, worktreeScope, type AgentWorktree } from "../../screens/Code/useAgentWorktrees";
 import { AgentsSection } from "./AgentsSection";
 import { BranchesSection } from "./BranchesSection";
-import { ChangesSection } from "./ChangesSection";
+import { ChangesSection, groupChanges } from "./ChangesSection";
+import { CommitBox } from "./CommitBox";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { CommitsSection } from "./CommitsSection";
 import { LandedSection, SeatIdle, seatIsIdle } from "./LandedSection";
@@ -119,7 +120,7 @@ type ViewProps = ScmSidebarProps & { worktrees: AgentWorktree[] };
 
 /** #14300: an agent worktree picked where the host does not scope by it (the Workspace) is read by the sidebar alone. */
 function WorktreeScoped(p: ViewProps & { own: string | null }) {
-  const { state, refresh } = useScopeGit(p.project, p.own ?? p.scope);
+  const { state, refresh } = useScopeGit(p.project, p.own ?? p.scope, "changes");
   const scopeName = p.own ? isWorktreeScope(p.own) ? scopeWorktreeLabel(p.own, p.worktrees) : p.own : p.scopeName;
   return <ScmSidebarView {...p} scope={p.own ?? p.scope} state={p.own ? state : p.state}
     onMutated={() => { if (p.own) refresh(); p.onMutated(); }} scopeName={scopeName} />;
@@ -178,7 +179,8 @@ const arrows = (snap: ScopeSnapshot) => [snap.ahead ? `↑${snap.ahead}` : "", s
 
 function ScmSidebarView(p: ViewProps) {
   const snap = p.state.kind === "ok" ? p.state.snap : null;
-  const { state: checkout } = useScopeGit(p.project, null);
+  const layout = sidebarLayout(useShellMode(), p.scope);
+  const { state: checkout } = useScopeGit(p.project, null, "changes");
   const branch = checkout.kind === "ok" ? checkout.snap.branch || "detached" : null;
   const reviewing = p.scope !== null;
   const remoteSeat = p.seats.find(s => s.seat === p.scope && !s.hasWorktree);
@@ -210,13 +212,13 @@ function ScmSidebarView(p: ViewProps) {
   return (
     <div data-testid="scm-sidebar" tabIndex={-1} onKeyDown={e => {
       if (reviewing && e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); back(); }
-    }} className="flex min-h-0 flex-1 flex-col">
+    }} className="@container flex min-h-0 flex-1 flex-col">
       {reviewing && <div data-review-band title={folder.split("/").pop()} className="flex shrink-0 flex-col gap-2 border-b border-[var(--v2-accent-edge)] bg-[var(--v2-info-soft)] px-3 py-2.5">
         <div className="flex items-center gap-2">
           <Avatar name={p.scopeName} size={22} />
           <div className="min-w-0 flex-1">
             <div className="text-v2-body font-semibold">Reviewing {p.scopeName}'s work</div>
-            <div className="v2-mono text-v2-small text-[var(--v2-accent-hi)]">{remoteSeat ? `${remoteSeat.machine ?? "Remote"} · remote worktree` : `its own worktree · ${files === undefined ? "reading files" : plural(files, "file", "files")}`} · read only</div>
+            <div className="v2-mono text-v2-small text-[var(--v2-accent-hi)]">{remoteSeat ? `${remoteSeat.machine ?? "Remote"} · remote worktree` : `its own worktree · ${files === undefined ? "reading files" : plural(files, "file", "files")}`}{(remoteSeat || !layout.staging) && " · read only"}</div>
           </div>
           <UIIcon icon={LockKeyhole} size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-hi)]" />
         </div>
@@ -238,13 +240,13 @@ function ScmSidebarView(p: ViewProps) {
       </header>
       {fetch.error && <ErrorState title="Fetch failed" detail={fetch.error} onRetry={() => { void fetch.run(); }} />}
       {p.state.kind === "error" && <ErrorState title="Source control unavailable" detail={p.state.reason} />}
-      <div className="shrink-0 px-3 pb-2">
+      <div className="shrink-0 px-3 pb-2 @max-[14rem]:px-1 @max-[14rem]:[&_button]:px-0">
         <Seg fill label="Source control view" options={VIEWS} value={view} onChange={setView} />
       </div>
       {view === "files" && <div ref={setToolbarSlot} data-files-toolbar className="shrink-0" />}
       {/* #14344: one scroller for the whole column; groups open and close in it, none scrolls inside itself. */}
       {view === "changes" && <div data-scm-scroller className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <ChangesView {...p} snap={snap} />
+        <ChangesView {...p} snap={snap} layout={layout} />
       </div>}
       {/* #14058: a big tree scrolls on its own, so the history headers stay at the foot of the column;
           an open one shares the space and scrolls inside itself. */}
@@ -277,10 +279,12 @@ function ReviewFirst({ rows, scope, onPickScope }: { rows: { seat: string; pendi
   );
 }
 
-function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
-  const { snap } = p;
+function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null; layout: SidebarLayout }) {
+  const { snap, layout } = p;
   const remoteSeat = p.seats.find(s => s.seat === p.scope && !s.hasWorktree);
-  const layout: SidebarLayout = sidebarLayout(useShellMode());
+  const groups = !remoteSeat && snap ? groupChanges(snap.status) : null;
+  const writable = layout.staging && snap?.scope === p.scope;
+  const scopeKey = JSON.stringify([p.project, p.scope]);
   const seatNames = p.seats.filter(s => s.hasWorktree).map(s => s.seat);
   const pending = usePendingHunks(p.reviewReader, p.project, seatNames, layout.reviewFirst);
   const waiting = layout.reviewFirst ? pendingFirst(seatNames, pending) : [];
@@ -292,6 +296,8 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
   };
   return (
     <>
+      {writable && snap && groups && <CommitBox key={scopeKey} project={p.project} snap={snap} staged={groups.staged.length}
+        onDone={p.onMutated} aiClient={p.aiClient} />}
       {waiting.length > 0 && <ReviewFirst rows={waiting} scope={p.scope} onPickScope={p.onPickScope} />}
       {!remoteSeat && <PrSection project={p.project} scope={p.scope} snap={snap} onMutated={p.onMutated} />}
       {snap && (snap.landed?.length ?? 0) > 0 && (
@@ -302,9 +308,9 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
       {remoteSeat && snap && !snap.landed?.length && <div className="px-3 py-2 text-v2-body text-[var(--v2-muted)]">{p.scopeName} has nothing landed since you last looked.</div>}
       <NeedsYou snap={remoteSeat ? null : snap} worktrees={p.worktrees} scope={p.scope} onOpenConflict={p.onOpenConflict} onPickScope={p.onPickScope} />
       {layout.manualGit && p.scope === null && snap && <GitBar project={p.project} scope={null} snap={snap} onMutated={p.onMutated} />}
-      {!remoteSeat && (snap
-        ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
-          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} aiClient={p.aiClient} />
+      {!remoteSeat && (snap && groups
+        ? <ChangesSection key={`changes:${scopeKey}:${layout.manualGit}`} project={p.project} snap={snap} groups={groups} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
+          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!writable} />
         : <Pending state={p.state} />)}
       {p.scope !== null && <div className="flex flex-wrap gap-1.5 px-3 py-2">
         <Button disabledReason="Merging a worktree into main is not available in this sidebar">Merge into main</Button>

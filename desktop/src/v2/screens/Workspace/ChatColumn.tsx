@@ -1,4 +1,4 @@
-import { MessagesSquare } from "lucide-react";
+import { Globe, MessagesSquare } from "lucide-react";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Icon as UIIcon } from "../../ui/Icon";
 import { Select } from "../../ui/Select";
@@ -62,5 +62,15 @@ export function SessionColumn({ frame, working, children }: { frame: ColumnFrame
   return <SideColumn frame={frame} side="right" working={working} railWidth={RAIL.chat} labels={LABELS}
     icon={<UIIcon icon={MessagesSquare} size={16} aria-hidden />}>
     <div data-slot="seat" className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+  </SideColumn>;
+}
+
+
+const PREVIEW_LABELS = { rail: "Preview rail", column: "Preview column", drawer: "Preview drawer", resize: "Resize preview", expand: "Open preview", expandTitle: "Open browser and previews" };
+
+export function PreviewColumn({ frame, children }: { frame: ColumnFrame; children: ReactNode }) {
+  return <SideColumn frame={frame} side="right" railWidth={RAIL.chat} labels={PREVIEW_LABELS}
+    icon={<UIIcon icon={Globe} size={16} aria-hidden />}>
+    {children}
   </SideColumn>;
 }

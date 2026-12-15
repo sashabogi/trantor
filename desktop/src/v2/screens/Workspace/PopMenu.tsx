@@ -22,11 +22,11 @@ export function PopMenu({ trigger, heading, items, empty }: {
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", esc); };
   }, [open]);
   return (
-    <span ref={root} className="relative inline-flex">
+    <span ref={root} className="inline-flex">
       {trigger({ onClick: () => setOpen(o => !o), "aria-haspopup": "menu", "aria-expanded": open }, open)}
       {open && (
         <div role="menu" aria-label={heading} onKeyDown={menuKeys}
-          className={`absolute left-0 top-full z-30 mt-1 w-64 ${MENU_SURFACE}`}>
+          className={`absolute right-1 top-full z-30 mt-1 max-h-[50vh] w-64 overflow-y-auto ${MENU_SURFACE}`}>
           <div className="px-2.5 pb-1 pt-1.5 text-v2-small font-semibold uppercase tracking-wider text-[var(--v2-muted)]">{heading}</div>
           {!items.length && <div className="px-2.5 py-2 text-v2-body text-[var(--v2-muted)]">{empty}</div>}
           {items.map(i => (

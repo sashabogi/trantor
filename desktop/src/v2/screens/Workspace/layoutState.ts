@@ -10,9 +10,10 @@ export type Side = "left" | "chat";
 export type Dimension = Side | "bottom";
 export type ColumnSizes = { left: number; chat: number; bottom: number };
 const SIZE_EVENT = "v2-layout-size";
-type SizeChange = { mode: Mode; project?: string; dim: Dimension; value: number };
+type RightPane = "chat" | "preview";
+type SizeChange = { mode: Mode; project?: string; dim: Dimension; value: number; right?: RightPane };
 
-export const sizeKey = (mode: Mode, project: string, dim: Dimension) => `trantor.v2.layout.v1.${mode}.${project}.${dim}`;
+export const sizeKey = (mode: Mode, project: string, dim: Dimension | "preview") => `trantor.v2.layout.v1.${mode}.${project}.${dim}`;
 const defaultKey = (mode: Mode, side: Side) => `trantor.v2.layout.defaults.v1.${mode}.${side}`;
 /** The global keys the columns used before sizes were kept per project and mode. */
 export const LEGACY_KEYS = {
@@ -48,27 +49,31 @@ export function saveDefaultWidth(mode: Mode, dim: Side, value: number): boolean 
   return true;
 }
 
+function storageKey(mode: Mode, project: string, dim: Dimension, right: RightPane) {
+  return sizeKey(mode, project, dim === "chat" ? right : dim);
+}
+
 /** Project overrides win. Explicit mode defaults supersede the old global widths for unconfigured projects. */
-export function readSizes(project: string, mode: Mode): ColumnSizes {
+export function readSizes(project: string, mode: Mode, right: RightPane = "chat"): ColumnSizes {
   const out: ColumnSizes = { ...DEFAULT_SIZES };
   for (const dim of DIMENSIONS) {
-    const saved = readNumber(sizeKey(mode, project, dim), MINIMA[dim]) ?? configuredWidth(mode, dim);
+    const saved = readNumber(storageKey(mode, project, dim, right), MINIMA[dim]) ?? configuredWidth(mode, dim);
     if (saved !== null) { out[dim] = saved; continue; }
     const legacy = readNumber(LEGACY_KEYS[dim], MINIMA[dim]);
     if (legacy === null) continue;
     out[dim] = legacy;
-    write(sizeKey(mode, project, dim), legacy);
+    write(storageKey(mode, project, dim, right), legacy);
   }
   return out;
 }
 
 /** Desired sizes for one project and mode: live values while dragging, saved on commit and reset. */
-export function useLayoutSizes(project: string, mode: Mode) {
-  const scope = `${mode}\u0000${project}`;
-  const [held, setHeld] = useState(() => ({ scope, sizes: readSizes(project, mode) }));
+export function useLayoutSizes(project: string, mode: Mode, right: RightPane = "chat") {
+  const scope = `${mode}\u0000${project}\u0000${right}`;
+  const [held, setHeld] = useState(() => ({ scope, sizes: readSizes(project, mode, right) }));
   let sizes = held.sizes;
   if (held.scope !== scope) {
-    sizes = readSizes(project, mode);
+    sizes = readSizes(project, mode, right);
     setHeld({ scope, sizes });
   }
   // A pointer drag may finish after a project or mode switch.
@@ -82,17 +87,17 @@ export function useLayoutSizes(project: string, mode: Mode) {
       if (change.mode !== mode) return;
       const { dim, value } = change;
       if (change.project === undefined) {
-        if (readNumber(sizeKey(mode, project, dim), MINIMA[dim]) !== null) return;
-      } else if (change.project !== project) return;
+        if (readNumber(storageKey(mode, project, dim, right), MINIMA[dim]) !== null) return;
+      } else if (change.project !== project || (dim === "chat" && (change.right ?? "chat") !== right)) return;
       setLive(dim, value);
     };
     window.addEventListener(SIZE_EVENT, sync);
     return () => window.removeEventListener(SIZE_EVENT, sync);
-  }, [mode, project, setLive]);
+  }, [mode, project, right, setLive]);
   const commit = useCallback((dim: Dimension, value: number) => {
-    write(sizeKey(mode, project, dim), value);
-    window.dispatchEvent(new CustomEvent<SizeChange>(SIZE_EVENT, { detail: { mode, project, dim, value } }));
-  }, [mode, project]);
+    write(storageKey(mode, project, dim, right), value);
+    window.dispatchEvent(new CustomEvent<SizeChange>(SIZE_EVENT, { detail: { mode, project, dim, value, right } }));
+  }, [mode, project, right]);
   const reset = useCallback((dim: Dimension) => commit(dim, defaultSize(mode, dim)), [commit, mode]);
   const resetAll = useCallback(() => { for (const dim of DIMENSIONS) reset(dim); }, [reset]);
   return { sizes, setLive, commit, reset, resetAll };
@@ -116,8 +121,8 @@ export function useContainerWidth(ref: RefObject<HTMLElement | null>): number {
 type OpenState = { open: boolean; setOpen: (open: boolean) => void };
 
 /** Both side columns' frames for this project and mode, plus the Reset layout command. */
-export function useWorkspaceColumns(project: string, workspace: RefObject<HTMLElement | null>, files: OpenState, chat: OpenState) {
-  const { sizes, setLive, commit, reset, resetAll } = useLayoutSizes(project, useShellMode());
+export function useWorkspaceColumns(project: string, workspace: RefObject<HTMLElement | null>, files: OpenState, chat: OpenState, right: RightPane = "chat") {
+  const { sizes, setLive, commit, reset, resetAll } = useLayoutSizes(project, useShellMode(), right);
   const alloc = allocateColumns(useContainerWidth(workspace), { open: files.open, desired: sizes.left }, { open: chat.open, desired: sizes.chat });
   const narrow = alloc.mode === "drawers";
   const [drawerState, setDrawer] = useState<Side | null>(null);
