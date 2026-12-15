@@ -1,7 +1,7 @@
 /* Trantor 2.0 Ultraviolet tokens, from the approved ColourIdentity and WorkspaceAlive boards (#14896). */
 /* The CSP blocks remote stylesheets, so Inter and JetBrains Mono apply when installed locally (#v2-F). */
 :root {
-  --v2-icon-stroke: 2px;
+  --v2-icon-stroke: 1.5px;
   --v2-surface-backdrop: #0B0C11;
   --v2-surface-panel: #14151C;
   --v2-surface-card: #191A22;

@@ -19,7 +19,7 @@ describe("icon contract", () => {
 
   it("fixes rendered strokes and label gaps independently of SVG scaling", () => {
     const css = readFileSync(new URL("../theme.css", import.meta.url), "utf8");
-    expect(css).toContain("--v2-icon-stroke: 2px");
+    expect(css).toContain("--v2-icon-stroke: 1.5px");
     expect(css).toContain(".v2-icon > * { vector-effect: non-scaling-stroke; }");
     for (const [size, gap] of [[12, 4], [14, 6], [16, 8], [20, 10]]) {
       expect(css).toContain(`:has(> .v2-icon[data-icon-size="${size}"]) { column-gap: ${gap}px; }`);
