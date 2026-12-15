@@ -6,6 +6,7 @@ import { ownMachineNames, surfaceFor } from "../../../features/workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, type TerminalDeps } from "../../../features/workspace/TerminalPane";
 import { Seg } from "../../ui/Seg";
 import { activatePane } from "../../ui/useActivePane";
+import { useSessionFlip } from "../../shell/shellCommands";
 import { usePanes } from "./panes";
 import { RunnerChat, SeatMessage, type MessageProps } from "./SeatMessage";
 import { takesSeatMessage, type SeatView } from "./seatModel";
@@ -34,19 +35,26 @@ const runnerDeps: TerminalDeps = {
   },
 };
 
-function LivePane({ project, seat, interactive, session, client, messageRef, draft, messageOnly, parked, opened = true }:
-  PaneProps & { session?: Session; parked?: boolean; opened?: boolean }) {
+function LivePane({ project, seat, interactive, session, client, messageRef, draft, messageOnly, parked, opened = true, selected = interactive }:
+  PaneProps & { session?: Session; parked?: boolean; opened?: boolean; selected?: boolean }) {
   const { TerminalPane: Terminal } = usePanes();
   const [runnerFace, setRunnerFace] = useState<SessionFace>("terminal");
   const [revision, setRevision] = useState(0);
   const runner = takesSeatMessage(seat);
   const face = session?.face ?? runnerFace;
   const chatVisible = face === "chat";
+  const pane = useRef<HTMLDivElement>(null);
+  useSessionFlip(!seat.agentInfo && (session || runner) ? () => {
+    (session?.onFace ?? setRunnerFace)(face === "chat" ? "terminal" : "chat");
+  } : null, () => {
+    if (messageOnly || parked || !pane.current || pane.current.closest("[hidden], [inert], .hidden")) return 0;
+    return pane.current.closest("[data-v2-pane]")?.hasAttribute("data-active") ? 2 : selected ? 1 : 0;
+  });
   const terminal = opened && <PaneBoundary><Terminal project={project} agent={seat.agent}
     peer={runner ? { ...seat.target, machine: seat.machine ?? seat.target.machine } : seat.target}
     deps={runner ? runnerDeps : undefined} readOnly={runner} interactive={interactive && !chatVisible} /></PaneBoundary>;
   // Portal events follow their React owner, so activate the pane containing the moved host.
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col"
+  return <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col"
     onPointerDown={e => activatePane(e.currentTarget.closest<HTMLElement>("[data-v2-pane]"))}
     onFocus={e => activatePane(e.currentTarget.closest<HTMLElement>("[data-v2-pane]"))}>
     {seat.agentInfo ? <SubagentPane project={project} seat={seat} />
@@ -118,7 +126,7 @@ export function SeatPaneHosts({ project, seats, children, session, client, selec
       const host = hosts.current.get(seat.key);
       const key = paneKey(project, seat);
       return host ? createPortal(<LivePane project={project} seat={seat} interactive={host.mode === "interactive"}
-        messageOnly={host.mode === "message"} parked={host.mode === "parked"} opened={host.opened}
+        selected={seat.key === selectedKey} messageOnly={host.mode === "message"} parked={host.mode === "parked"} opened={host.opened}
         client={client} messageRef={seat.key === selectedKey ? messageRef : undefined}
         draft={recipient?.key === key && recipient.nonce === draft?.nonce ? draft : undefined}
         session={seat.isOrchestrator ? session : undefined} />, host.node, key) : null;

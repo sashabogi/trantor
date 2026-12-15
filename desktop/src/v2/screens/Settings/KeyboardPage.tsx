@@ -1,15 +1,43 @@
-// The Keyboard page: every shortcut in the command registry, grouped, read only.
-import { useMemo } from "react";
+// The Keyboard page: every shortcut in the command registry, grouped, with the session flip binding editable.
+import { useMemo, useState } from "react";
 import { GROUP_ORDER, useCommands, type Command } from "../../shell/commands";
 import { formatShortcut } from "../../shell/shortcuts";
+import { DEFAULT_FLIP_SHORTCUT, FLIP_COMMAND, flipShortcutConflict, saveFlipShortcut, useFlipShortcut } from "../../shell/shellCommands";
 import { Kbd } from "../../ui/Kbd";
 import { rowMatches } from "./sections";
 
 function groupShortcuts(all: Command[]): [string, Command[]][] {
   const groups = new Map<string, Command[]>();
-  for (const command of all) if (command.shortcut) groups.set(command.group, [...(groups.get(command.group) ?? []), command]);
+  for (const command of all) if (command.shortcut || command.id === FLIP_COMMAND) groups.set(command.group, [...(groups.get(command.group) ?? []), command]);
   const rank = (name: string) => { const i = GROUP_ORDER.indexOf(name); return i < 0 ? GROUP_ORDER.length : i; };
   return [...groups].sort((a, b) => rank(a[0]) - rank(b[0]));
+}
+
+function FlipBinding() {
+  const shortcut = useFlipShortcut();
+  const [recording, setRecording] = useState(false);
+  const [error, setError] = useState("");
+  return <div className="flex items-center gap-2">
+    <Kbd>{shortcut ? formatShortcut(shortcut) : "Disabled"}</Kbd>
+    <button type="button" data-shortcut-recorder={recording ? "" : undefined} aria-label="Rebind Flip Chat/Terminal"
+      onClick={() => { setRecording(true); setError(""); }}
+      onKeyDown={event => {
+        if (!recording) return;
+        event.preventDefault(); event.stopPropagation();
+        if (event.key === "Escape") { setRecording(false); setError(""); return; }
+        if (["Meta", "Control", "Shift", "Alt"].includes(event.key)) return;
+        if (!(event.metaKey || event.ctrlKey) || (event.metaKey && event.ctrlKey) || !(event.key.length === 1 && !/[+\s]/.test(event.key))) {
+          setError("Use Command or Control with a letter, number or punctuation key."); return;
+        }
+        const conflict = flipShortcutConflict(event.nativeEvent);
+        if (conflict) { setError(conflict); return; }
+        saveFlipShortcut(["Mod", ...(event.altKey ? ["Alt"] : []), ...(event.shiftKey ? ["Shift"] : []), event.key.toUpperCase()].join("+"));
+        setRecording(false); setError("");
+      }}>{recording ? "Press shortcut (Esc cancels)" : "Rebind"}</button>
+    <button type="button" disabled={!shortcut} onClick={() => { saveFlipShortcut(""); setRecording(false); setError(""); }}>Disable</button>
+    <button type="button" disabled={shortcut === DEFAULT_FLIP_SHORTCUT} onClick={() => { saveFlipShortcut(null); setRecording(false); setError(""); }}>Reset</button>
+    {error && <span role="alert">{error}</span>}
+  </div>;
 }
 
 export function KeyboardPage({ query = "" }: { query?: string }) {
@@ -32,7 +60,7 @@ export function KeyboardPage({ query = "" }: { query?: string }) {
             {commands.map(command => (
               <li key={command.id} className="flex items-center justify-between gap-3 border-b border-[var(--v2-edge)] px-4 py-2 text-v2-base last:border-b-0">
                 <span>{command.title}</span>
-                <Kbd>{formatShortcut(command.shortcut ?? "")}</Kbd>
+                {command.id === FLIP_COMMAND ? <FlipBinding /> : <Kbd>{formatShortcut(command.shortcut ?? "")}</Kbd>}
               </li>
             ))}
           </ul>
