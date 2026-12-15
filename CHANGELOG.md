@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.104 (2026-12-15)
+
+- Orchestrator mode puts the orchestrator back in the middle, and the right column is for the browser and previews again. Click a file in Changes and it opens in the middle while the orchestrator slides to the right with its seat tabs. Close the last file and it slides back.
+- In Developer and Mixed the seat tabs sit on top of the session on the right, so clicking a seat switches the session right there.
+- Seat tabs re-sort as seats work: seats that need you and seats that are working come first, and seats that have been idle for a long time fold into "+N".
+- The Changes list leads with the commit form, with stage, unstage and commit in every mode. Discarding changes and pushing main stay in Developer mode.
+- Fixed: a project made with `trantor new` couldn't start its orchestrator. Claude Code was waiting for you to trust the new folder, and the app never showed that question. Trantor now trusts a folder it just created, and if a start ever gets stuck on a question, the app tells you and gives you a button that opens the terminal.
+
 ## Trantor 2.1.103 (2026-12-15)
 
 - New layout in every mode: the Changes list sits next to the project rail, files and diffs open as tabs in the middle right beside it, and the session (Chat or Terminal) moves to the right. Every column can be resized, and each project and mode remembers its own widths. Defaults are in Settings.
