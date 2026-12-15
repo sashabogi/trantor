@@ -137,6 +137,44 @@ describe("lenses without Code", () => {
 });
 
 describe("the Developer layout", () => {
+  it("in Orchestrator moves the live session with the strip only while documents or reviews are open", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    await mount();
+    const center = host.querySelector('[data-region="center"]');
+    const right = () => center?.nextElementSibling;
+    const seat = (name: string) => host.querySelector(`[aria-label="Seats"] [role="tab"][aria-label^="${name}"]`);
+    const switchSeats = async (pane: Element | null | undefined) => {
+      expect(host.querySelectorAll("[data-ws-seats]")).toHaveLength(1);
+      expect(pane?.querySelector("[data-ws-seats]")).toBeTruthy();
+      await click(seat("codex-8"));
+      expect(pane?.querySelector('[data-agent-slot="codex-8:trantor"] [data-interactive="true"]')).toBeTruthy();
+      await click(seat("orchestrator"));
+      expect(pane?.querySelector('[data-agent-slot="__orchestrator__"] [data-chat-visible="true"]')).toBeTruthy();
+    };
+    expect(center?.textContent).not.toContain("Changes · Project checkout");
+    expect(calls).not.toContain("file_diff");
+    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    const chat = center?.querySelector<HTMLTextAreaElement>('[aria-label="Chat draft"]');
+    await typeInto(chat ?? null, "keep this draft");
+    await switchSeats(center);
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(center?.querySelector('[data-review-target="diff:"]')?.textContent).toContain("new");
+    expect(right()?.getAttribute("aria-label")).toBe("Session column");
+    expect(right()?.querySelector('[aria-label="Chat draft"]')).toBe(chat);
+    await switchSeats(right());
+    expect(center?.querySelector('[data-review-target="diff:"]')).toBeTruthy();
+    await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
+    await flush();
+    await click(center?.querySelector('[aria-label="Close a.mjs"]') ?? null);
+    expect(activeDoc()).toBe("file::README.md");
+    expect(right()?.querySelector("[data-ws-seats]")).toBeTruthy();
+    await click(center?.querySelector('[aria-label="Close README.md"]') ?? null);
+    expect(center?.querySelector('[aria-label="Chat draft"]')).toBe(chat);
+    expect(chat?.value).toBe("keep this draft");
+    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    await switchSeats(center);
+  });
+
   it.each(["orchestrator", "developer", "mixed"] as const)("in %s opens a review next to Changes and keeps one session on the right", async mode => {
     mem.set(MODE_KEY, mode);
     await mount();
