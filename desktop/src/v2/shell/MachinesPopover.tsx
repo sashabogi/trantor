@@ -126,8 +126,7 @@ export function MachinesPopover({
                 >
                   <span aria-hidden className="w-3 text-v2-micro text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
                   <span aria-hidden className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: dotColor }} />
-                  <span className="min-w-0 truncate">{m.machine}</span>
-                  <span className="flex-1" />
+                  <span title={m.machine} className="min-w-0 flex-1 truncate">{m.machine}</span>
                   <span className="v2-mono shrink-0 text-v2-small font-medium" style={{ color: valColor }}>
                     {stale ? "offline" : `${loadText} load · ${memShort}`}
                   </span>

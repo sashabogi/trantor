@@ -152,9 +152,9 @@ export function AgentCard(props: AgentCardProps) {
       <div className="flex items-center gap-2.5">
         <Avatar name={p.session} size={28} presence={view.presence} surface="var(--v2-panel)" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-v2-base font-semibold">{seatLabel(p.session, machineId)}</span>
-            <span className="inline-flex items-center gap-1.5 text-v2-small text-[var(--v2-muted)]">
+          <div className="flex min-w-0 items-center gap-2">
+            <span title={seatLabel(p.session, machineId)} className="min-w-0 flex-1 truncate text-v2-base font-semibold">{seatLabel(p.session, machineId)}</span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-v2-small text-[var(--v2-muted)]">
               <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: modelHue(`${view.vendor} ${model}`) }} />
               {view.vendor.toLowerCase()}{model && <> · <span className="text-[var(--v2-text-2)]">{model}</span></>}
             </span>
@@ -168,7 +168,7 @@ export function AgentCard(props: AgentCardProps) {
         {card
           ? <button type="button" onClick={() => onNavigate("board", card.project)} title={card.title}
               className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate border-0 bg-transparent p-0 text-left text-[var(--v2-accent)]">
-              <span className="v2-mono shrink-0 text-[var(--v2-muted)]">#{card.id}</span><span className="truncate">{card.title}</span></button>
+              <span className="v2-mono shrink-0 text-[var(--v2-muted)]">#{card.id}</span><span title={card.title} className="min-w-0 truncate">{card.title}</span></button>
           : <span className="text-[var(--v2-muted)]">no card · waiting for a contract</span>}
         <Chip icon={<ShieldCheck size={11} />} title="What the project's autonomy level lets the overseer do without asking">
           Autonomy {level} · {dictGet(LEVEL_LABEL, String(level)) ?? "set"}

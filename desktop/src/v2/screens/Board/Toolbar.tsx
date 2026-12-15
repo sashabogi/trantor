@@ -31,7 +31,7 @@ function QuickChip({ label, count, on, onClick, title, disabledReason }: {
 }) {
   return (
     <InteractiveChip size="sm" selected={on} disabledReason={disabledReason} onClick={onClick} title={title}>
-      {label}{count !== undefined && <span className="text-v2-small text-[var(--v2-muted)]">{count}</span>}
+      {label}{count !== undefined && <span data-count className="ml-1.5 shrink-0 tabular-nums text-v2-small text-[var(--v2-muted)]">{count}</span>}
     </InteractiveChip>
   );
 }

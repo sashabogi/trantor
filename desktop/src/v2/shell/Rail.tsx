@@ -32,9 +32,9 @@ function RailButton({ label, title, active, onClick, badge, expanded, className 
       className={`relative flex h-10 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 px-2" : "w-10 justify-center"} ${
         active ? "bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hi)]" : "bg-transparent text-[var(--v2-muted)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]"} ${className}`}>
       <span className="flex w-[26px] shrink-0 items-center justify-center">{children}</span>
-      {expanded && <span className="min-w-0 flex-1 truncate text-left text-v2-base">{title}</span>}
+      {expanded && <span title={title} className="min-w-0 flex-1 truncate text-left text-v2-base">{title}</span>}
       {!!badge && (
-        <span data-badge className={`${expanded ? "ml-auto" : "absolute top-[5px] right-1"} flex h-[14px] min-w-[14px] items-center justify-center rounded-md bg-[var(--v2-accent)] px-[3px] text-v2-micro font-bold text-[var(--v2-ink)]`}>
+        <span data-badge className={`${expanded ? "ml-auto" : "absolute top-[5px] right-1"} flex h-[14px] min-w-[14px] shrink-0 items-center justify-center rounded-md bg-[var(--v2-accent)] px-[3px] text-v2-micro font-bold text-[var(--v2-ink)]`}>
           {badge > 99 ? "99+" : badge}
         </span>
       )}
@@ -189,7 +189,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
                     <ProjectTile name={p} size={expanded ? 22 : 26} />
                     {!expanded && <Mark mark={mark} corner />}
                   </span>
-                  {expanded && <span className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
+                  {expanded && <span title={p} className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
                   {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center "><Mark mark={mark} corner={false} /></span>}
                 </button></Tooltip>
                 {expanded && (

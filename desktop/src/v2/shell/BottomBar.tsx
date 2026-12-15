@@ -310,7 +310,7 @@ export function PlansBar({
               style={{ color: "var(--v2-warn)" }}
             >
               <Bell size={11} aria-hidden />
-              {waiting.length} waiting
+              <span data-count className="shrink-0 tabular-nums">{waiting.length}</span> waiting
             </button>
           )}
 
@@ -324,8 +324,8 @@ export function PlansBar({
               className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit hover:bg-[var(--v2-row-hover)]"
               style={{ color: "var(--v2-warn)" }}
             >
-              <AlertTriangle size={11} aria-hidden />
-              {warning.label}
+              <AlertTriangle size={11} aria-hidden className="shrink-0" />
+              <span title={warning.label} className="min-w-0 max-w-[180px] truncate">{warning.label}</span>
             </button>
           )}
 

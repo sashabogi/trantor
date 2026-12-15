@@ -102,8 +102,8 @@ export function CardFace({ card, presence, selected, next, subagents, forceOpenS
       <button type="button" onClick={() => onOpen(card.id)} aria-label={`Open card #${card.id}`} data-nav=""
         className="flex cursor-pointer items-start gap-[7px] border-0 bg-transparent p-0 text-left text-[var(--v2-text)]">
         <DifficultyDot difficulty={card.difficulty} />
-        <span className="min-w-0 flex-1 break-words text-v2-base leading-[1.35] [overflow-wrap:anywhere]">{card.summary || cleanTitle(card.title)}</span>
-        <span className="v2-mono text-v2-small text-[var(--v2-faint)]">#{card.id}</span>
+        <span title={card.summary || cleanTitle(card.title)} className="min-w-0 flex-1 truncate text-v2-base leading-[1.35]">{card.summary || cleanTitle(card.title)}</span>
+        <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">#{card.id}</span>
       </button>
       {(seat || card.model) && (
         <div className="flex flex-wrap items-center gap-[7px]">

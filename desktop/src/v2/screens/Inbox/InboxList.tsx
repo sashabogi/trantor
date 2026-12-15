@@ -32,9 +32,11 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
         {item.project && <span className="absolute -right-1 -bottom-1"><ProjectTile name={item.project} size={15} /></span>}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-        <span className="flex items-center gap-1.5 text-v2-body text-[var(--v2-muted)]">
-          <KindLabel kind={item.kind} />·<span className="truncate font-semibold text-[var(--v2-text)]">{seatLabel(item.from)}</span>
-          {item.project && <>· {item.project}</>}<span className="flex-1" />
+        <span className="flex min-w-0 items-center gap-1.5 text-v2-body text-[var(--v2-muted)]">
+          <KindLabel kind={item.kind} /><span aria-hidden>·</span>
+          <span title={seatLabel(item.from)} className="min-w-0 max-w-[45%] truncate font-semibold text-[var(--v2-text)]">{seatLabel(item.from)}</span>
+          {item.project && <><span aria-hidden>·</span><span title={item.project} className="min-w-0 flex-1 truncate">{item.project}</span></>}
+          <span className="flex-1" />
           <span className="shrink-0">{ago(item.ts).replace(" ago", "")}</span>
           {unread && <span aria-label="Unread" className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--v2-accent)]" />}
         </span>
