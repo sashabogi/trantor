@@ -142,6 +142,40 @@ export function watchTerminalPrompts(listener: () => void) {
   };
 }
 
+export type SystemMessageMode = "all" | "compact" | "hide";
+const SYSTEM_MESSAGES = "trantor.chat.systemMessages";
+const systemMessageListeners = new Set<() => void>();
+let temporarySystemMessages: SystemMessageMode | undefined;
+
+export function systemMessageMode(): SystemMessageMode {
+  if (temporarySystemMessages !== undefined) return temporarySystemMessages;
+  try {
+    const saved = domStore()?.getItem(SYSTEM_MESSAGES);
+    return saved === "all" || saved === "hide" ? saved : "compact";
+  } catch { return "compact"; }
+}
+
+export function saveSystemMessageMode(mode: SystemMessageMode): void {
+  temporarySystemMessages = mode;
+  try {
+    const store = domStore();
+    if (store) {
+      store.setItem(SYSTEM_MESSAGES, mode);
+      temporarySystemMessages = undefined;
+    }
+  } catch { /* Keep the preference in memory when storage is unavailable. */ }
+  systemMessageListeners.forEach(listener => listener());
+}
+
+export function watchSystemMessageMode(listener: () => void) {
+  systemMessageListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    systemMessageListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
 // A reader can intentionally stop at zero. Only "latest" or a missing preference means follow.
 export function loadChatTop(project: string, store: Store | null = domStore()): number | null {
   try {

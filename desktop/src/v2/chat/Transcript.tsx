@@ -2,15 +2,16 @@
 // is a right-aligned bubble, the agent is plain text, its work is quiet rows that fold away once the
 // reply lands, and "Worked for" closes a finished answer. It only draws; scrolling, status and the
 // composer stay with the host.
-import { memo, useMemo, useRef, type Ref, type ReactNode } from "react";
+import { memo, useMemo, useRef, useSyncExternalStore, type Ref, type ReactNode } from "react";
 import { keepSame } from "../../shared/keepSame";
+import { systemMessageMode, watchSystemMessageMode, type SystemMessageMode } from "../../features/chat/prefs";
 import { group } from "../../features/chat/groupTurns";
 import { changedFiles, isDividerTurn, promptFacts, type ToolResult, type Turn } from "../../features/chat/streaming";
 import { foldBeforeReply, groupBlocks } from "../../features/chat/toolGroups";
 import { AssistantText } from "./Reply";
 import { AskedRow, ItemView } from "./ToolItems";
 import { UserMessage, type PromptData } from "./UserMessage";
-import { parseCrossSessionMessage, SystemMessage } from "./SystemMessage";
+import { parseSystemMessage, SystemMessage } from "./SystemMessage";
 import { WorkedFooter } from "./WorkedFooter";
 
 const isAsk = (tool: string | undefined) => tool === "AskUserQuestion";
@@ -40,7 +41,7 @@ const AgentTurn = memo(function AgentTurn({ turn, results, finished, workedMs }:
 /** Every turn of the conversation. #14997: memoised apart from its host, whose once-a-second clock while
  *  the agent works used to walk the whole conversation again; and a turn the stream did not touch keeps
  *  its identity, so one new line redraws the turn it belongs to and not every turn above it. */
-const Turns = memo(function Turns({ turns, results, working }: { turns: Turn[]; results: Record<string, ToolResult>; working: boolean }) {
+const Turns = memo(function Turns({ turns, results, working, systemMode }: { turns: Turn[]; results: Record<string, ToolResult>; working: boolean; systemMode: SystemMessageMode }) {
   const kept = useRef<Turn[]>([]);
   const grouped = useMemo(() => {
     kept.current = keepSame(kept.current, group(turns));
@@ -72,8 +73,8 @@ const Turns = memo(function Turns({ turns, results, working }: { turns: Turn[]; 
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;
-                  const system = parseCrossSessionMessage(b.text);
-                  if (system) return <SystemMessage key={j} message={system} />;
+                  const system = parseSystemMessage(b.text);
+                  if (system) return systemMode === "hide" ? null : <SystemMessage key={j} message={system} ts={t.ts} mode={systemMode} />;
                   const data: PromptData = { id: `${i}.${j}`, ts: t.ts, reply: facts[i]?.reply, workedMs: facts[i]?.workedMs, files: changed[i] };
                   return <UserMessage key={j} text={b.text} queued={t.queued} prompt={data} />;
                 })}
@@ -100,10 +101,11 @@ export function Transcript({ turns, results, working = false, scale = 1, childre
   scale?: number;
   children?: ReactNode;
 }) {
+  const systemMode = useSyncExternalStore(watchSystemMessageMode, systemMessageMode, () => "compact" as const);
   return (
     <div ref={ref} data-testid="transcript" className="@container min-w-0" style={scale === 1 ? undefined : { zoom: scale }}>
       <div className="flex min-w-0 flex-col gap-2 px-3 pb-2 pt-3 @[420px]:px-4">
-        <Turns turns={turns} results={results} working={working} />
+        <Turns turns={turns} results={results} working={working} systemMode={systemMode} />
         {children}
       </div>
     </div>

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionsPage } from "./SessionsPage";
 import { configFixture, field, fill, click, submit } from "./CrewConfig.testkit";
 import { filterSections } from "./sections";
@@ -10,9 +10,24 @@ import { filterSections } from "./sections";
 let host: HTMLDivElement;
 let root: Root;
 let fixture: ReturnType<typeof configFixture>;
-beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture(); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+beforeEach(() => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture();
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 const render = (query = "") => act(async () => root.render(<SessionsPage query={query} project="alpha" projects={["alpha", "beta"]} api={fixture.api} />));
+
+it("persists Show system messages as all, compact or hide", async () => {
+  await render("Show system messages");
+  const select = field(host, "Show system messages");
+  if (!(select instanceof HTMLSelectElement)) throw new Error("Show system messages must be a select");
+  expect(select.value).toBe("compact");
+  expect([...select.options].map(option => option.value)).toEqual(["all", "compact", "hide"]);
+  await act(async () => { select.value = "hide"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(localStorage.getItem("trantor.chat.systemMessages")).toBe("hide");
+  expect(select.value).toBe("hide");
+});
 
 it.each([["resumeOnRestore", "Restore after reboot"], ["frozenProjects", "Frozen projects"]])("reads and saves %s as a project multi-select", async (key, title) => {
   fixture.values.set(key, ["alpha", "stored-project"]); await render(key);
@@ -92,6 +107,6 @@ it("shows per-project probes and their edit path without executing or editing co
   expect(host.querySelector("textarea, input, button")).toBeNull();
 });
 
-it.each(["resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
+it.each(["Show system messages", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
   expect(filterSections(query).map(section => section.id)).toContain("sessions");
 });
