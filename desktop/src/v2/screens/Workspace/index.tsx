@@ -1,3 +1,4 @@
+import { Omnibox } from "./Omnibox";
 import { peekReviewMessage, takeReviewMessage, type ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 import { isWorktreeScope } from "../Code/scopeGitApi";
 import type { ReviewDraft } from "./reviewDraft";
@@ -404,8 +405,10 @@ function WorkspaceBody(s: WorkspaceModel) {
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
+  const [omnibox, setOmnibox] = useState(false);
+  useEffect(() => setOmnibox(false), [s.project]);
   const { client, pane, data, browserFull, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo,
-    needs, orchestratorLive, wake, onNavigate, bench, docsShown, setDocFront, showSearch, tab, selectView, diff,
+    needs, orchestratorLive, wake, onNavigate, bench, docsShown, setDocFront, tab, selectView, diff,
     message, browserLoading, seatInfos, askSeats, addToChat, messageSeat, seatMounted, mixed } = s;
   return (
     <div {...pane} data-ws-column className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--v2-panel)]">
@@ -415,11 +418,13 @@ function WorkspaceCenter(s: WorkspaceModel) {
       {orchestratorLive === false && wake && !browserFull && (
         <div className="m-5"><StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /></div>
       )}
-      {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSearch={showSearch}
+      {!browserFull && <CenterTabs bench={bench} docsShown={docsShown} onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSearch={() => setOmnibox(true)}
         onReview={mixed ? () => setDocFront(false) : undefined}
         seatBar={!dev && selected && !selected.agentInfo ? { project, seat: selected, card: cardOf(data.cards, selected), crew,
           tab, onTab: selectView, changed: diff.diff?.files.length ?? 0,
           onNavigate, onMessage: message, browserLoading: tab === "browser" && browserLoading } : undefined} />}
+      {omnibox && <Omnibox key={project} project={project} bench={bench} seats={seats} data={data}
+        onDocument={id => { bench.docs.activate(id); setDocFront(true); }} onSeat={focusSeat} onClose={() => setOmnibox(false)} />}
       {!browserFull && <CrewNotice crew={crew} />}
       {/* #14619: the document slot never unmounts across modes, so open buffers, undo and scroll survive. */}
       <div data-slot="documents" inert={!docsShown} className={docsShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
