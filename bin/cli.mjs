@@ -25,7 +25,7 @@ const WRITERS = {
   memory: "trantor memory check [--project <dir>] [--json] [--strict] | pin <note> | --all [--dry-run]",
   advise: "trantor advise [--demo] [--json] [--card N] [--snapshot ID] [--policy V]",
   dispatch: "trantor dispatch --decision <id> [--card N] [--json] | status <attemptId> | preflight [--snapshot ID]",
-  up: "trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] <agent…>",
+  up: "trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] [--dry-run] <agent…>",
   open: "trantor open [<project>] [--json]",
   herdr: "trantor herdr <install|remove|status>",
   autonomy: "trantor autonomy [show] | get <dial> | set <dial> <value> [--project P | --global]",
