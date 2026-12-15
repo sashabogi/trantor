@@ -14,7 +14,8 @@ import { APPEARANCE_STORAGE_KEY, setAppearance, useAppearance, type AppearancePr
 import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { CliUpdateSettings } from "./OperatorSettings";
-import { keptRows } from "./sections";
+import { keptRows, LAYOUT_SETTINGS_WORDS } from "./sections";
+import { WorkspaceLayoutSettings } from "./WorkspaceLayoutSettings";
 import { CrewSettings, CREW_SETTINGS_WORDS } from "./CrewSettings";
 import { FleetSettings, FLEET_SETTINGS_WORDS } from "./FleetSettings";
 import { OmniboxSettings } from "./OmniboxSettings";
@@ -142,6 +143,7 @@ const GENERAL_WORDS = {
   context: "add to chat selection file terminal diff screenshot numbered pins",
   learning: "learning lessons browser rail show hide",
   crew: CREW_SETTINGS_WORDS,
+  layout: LAYOUT_SETTINGS_WORDS,
   omnibox: "omnibox new tab search sources open tabs project files URLs agents",
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
@@ -159,6 +161,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("context") && <ChatContextRows />}
       {keep.has("learning") && <LearningRailRow />}
       {keep.has("crew") && <CrewSettings />}
+      {keep.has("layout") && <WorkspaceLayoutSettings />}
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}

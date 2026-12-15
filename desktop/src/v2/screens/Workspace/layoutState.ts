@@ -10,8 +10,10 @@ export type Side = "left" | "chat";
 export type Dimension = Side | "bottom";
 export type ColumnSizes = { left: number; chat: number; bottom: number };
 const SIZE_EVENT = "v2-layout-size";
+type SizeChange = { mode: Mode; project?: string; dim: Dimension; value: number };
 
 export const sizeKey = (mode: Mode, project: string, dim: Dimension) => `trantor.v2.layout.v1.${mode}.${project}.${dim}`;
+const defaultKey = (mode: Mode, side: Side) => `trantor.v2.layout.defaults.v1.${mode}.${side}`;
 /** The global keys the columns used before sizes were kept per project and mode. */
 export const LEGACY_KEYS = {
   left: "trantor.v2.workspace.filesWidth",
@@ -28,15 +30,29 @@ function readNumber(key: string, min: number): number | null {
   } catch { return null; }
 }
 
-function write(key: string, value: number) {
-  try { localStorage.setItem(key, String(Math.round(value))); } catch { /* storage blocked: the size lasts the session */ }
+function write(key: string, value: number): boolean {
+  try { localStorage.setItem(key, String(Math.round(value))); return true; } catch { return false; }
 }
 
-/** The saved sizes; a dimension never saved here is seeded once from the old global key, never over a saved one. */
+function configuredWidth(mode: Mode, dim: Dimension) {
+  return dim === "bottom" ? null : readNumber(defaultKey(mode, dim), MINIMA[dim]);
+}
+
+export function defaultSize(mode: Mode, dim: Dimension) {
+  return configuredWidth(mode, dim) ?? DEFAULT_SIZES[dim];
+}
+
+export function saveDefaultWidth(mode: Mode, dim: Side, value: number): boolean {
+  if (!Number.isSafeInteger(value) || value < MINIMA[dim] || !write(defaultKey(mode, dim), value)) return false;
+  window.dispatchEvent(new CustomEvent<SizeChange>(SIZE_EVENT, { detail: { mode, dim, value } }));
+  return true;
+}
+
+/** Project overrides win. Explicit mode defaults supersede the old global widths for unconfigured projects. */
 export function readSizes(project: string, mode: Mode): ColumnSizes {
   const out: ColumnSizes = { ...DEFAULT_SIZES };
   for (const dim of DIMENSIONS) {
-    const saved = readNumber(sizeKey(mode, project, dim), MINIMA[dim]);
+    const saved = readNumber(sizeKey(mode, project, dim), MINIMA[dim]) ?? configuredWidth(mode, dim);
     if (saved !== null) { out[dim] = saved; continue; }
     const legacy = readNumber(LEGACY_KEYS[dim], MINIMA[dim]);
     if (legacy === null) continue;
@@ -55,25 +71,30 @@ export function useLayoutSizes(project: string, mode: Mode) {
     sizes = readSizes(project, mode);
     setHeld({ scope, sizes });
   }
+  // A pointer drag may finish after a project or mode switch.
+  const setLive = useCallback((dim: Dimension, value: number) => {
+    setHeld(h => h.scope === scope ? { scope, sizes: { ...h.sizes, [dim]: value } } : h);
+  }, [scope]);
   useEffect(() => {
     const sync = (event: Event) => {
-      if (!(event instanceof CustomEvent) || event.detail.scope !== scope) return;
-      const { dim, value } = event.detail;
-      setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
+      if (!(event instanceof CustomEvent)) return;
+      const change: SizeChange = event.detail;
+      if (change.mode !== mode) return;
+      const { dim, value } = change;
+      if (change.project === undefined) {
+        if (readNumber(sizeKey(mode, project, dim), MINIMA[dim]) !== null) return;
+      } else if (change.project !== project) return;
+      setLive(dim, value);
     };
     window.addEventListener(SIZE_EVENT, sync);
     return () => window.removeEventListener(SIZE_EVENT, sync);
-  }, [scope]);
-  const setLive = useCallback((dim: Dimension, value: number) => {
-    setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
-  }, []);
+  }, [mode, project, setLive]);
   const commit = useCallback((dim: Dimension, value: number) => {
-    setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
     write(sizeKey(mode, project, dim), value);
-    window.dispatchEvent(new CustomEvent(SIZE_EVENT, { detail: { scope, dim, value } }));
-  }, [mode, project, scope]);
-  const reset = useCallback((dim: Dimension) => commit(dim, DEFAULT_SIZES[dim]), [commit]);
-  const resetAll = useCallback(() => { for (const dim of DIMENSIONS) commit(dim, DEFAULT_SIZES[dim]); }, [commit]);
+    window.dispatchEvent(new CustomEvent<SizeChange>(SIZE_EVENT, { detail: { mode, project, dim, value } }));
+  }, [mode, project]);
+  const reset = useCallback((dim: Dimension) => commit(dim, defaultSize(mode, dim)), [commit, mode]);
+  const resetAll = useCallback(() => { for (const dim of DIMENSIONS) reset(dim); }, [reset]);
   return { sizes, setLive, commit, reset, resetAll };
 }
 
