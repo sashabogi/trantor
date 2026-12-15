@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.102 (2026-12-15)
+
+- Fixed: you couldn't select text in a terminal running Claude Code or Codex. The program kept switching mouse reporting back on and sent hover moves, and each one wiped the selection. Option-drag (or a plain drag with the setting on) now keeps what you selected.
+- Cmd+Shift+J flips the focused session between Chat and Terminal, for the orchestrator or a selected seat. Rebind or turn it off in Settings > Keyboard; Cmd+J still opens the jump palette.
+
 ## Trantor 2.1.101 (2026-12-15)
 
 - Clicking a file or a commit in Changes or History opens its diff in the right column when that column is showing, instead of a new tab in the middle. Each project remembers which view its session was on and what the right column was showing. Both can be turned off in Settings > Sessions.
