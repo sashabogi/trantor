@@ -806,14 +806,16 @@ fn send_prompt_answer(
     }
 }
 
-/// PreToolUse can arrive before the picker is painted. A timer alone cannot
-/// establish visibility. Code Mode also reports working throughout a nested ask.
+/// PreToolUse can precede the picker. Herdr can stay working through both a
+/// nested ask and an ordinary PermissionRequest, so verify those on screen.
 fn prompt_visible(ask: &OrchAsk, status: &str, screen: impl FnOnce() -> String) -> bool {
     if status == "blocked" && ask.visible {
         return true;
     }
-    let nested = status == "working" && ask.tool_use_id.as_deref().is_some_and(repl_question);
-    if (status != "blocked" && !nested) || ask.dialog.is_some() {
+    let nested = ask.tool_use_id.as_deref().is_some_and(repl_question);
+    let confirmed = ask.visible && ask.kind == "AskUserQuestion";
+    let working_picker = status == "working" && (nested || confirmed);
+    if (status != "blocked" && !working_picker) || ask.dialog.is_some() {
         return false;
     }
     let Some(question) = ask.questions.first() else {
@@ -1394,6 +1396,51 @@ mod tests {
         ask.visible = true;
         assert!(!prompt_visible(&ask, "working", picker));
         assert!(prompt_visible(&ask, "blocked", || panic!("hook confirms visibility")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chat_answers_a_visible_question_while_the_pane_still_reports_working() {
+        let dir = temp_dir();
+        let path = dir.join("sid.json");
+        let sidecar = serde_json::json!({
+            "session_id": "sid", "project": "trantor", "cwd": "/tmp/trantor",
+            "tool_use_id": "toolu_crew", "kind": "AskUserQuestion",
+            "event": "PermissionRequest", "visible_ts": 12, "ts": 11,
+            "questions": [{
+                "header": "Crew seats", "question": "How many seats?",
+                "options": [{"label": "One"}, {"label": "Two"}, {"label": "Three"}]
+            }]
+        });
+        fs::write(&path, sidecar.to_string()).unwrap();
+        let read = || read_sidecar(&path, |_| Some("trantor".into()));
+        let mut ask = read().unwrap();
+        let picker = || "How many\n seats?\n❯ 1. One\n  2. Two\n  3. Three".to_string();
+        assert!(!prompt_visible(&ask, "idle", picker));
+        assert!(!prompt_visible(&ask, "working", || "Different question? 1. One".into()));
+        assert!(!prompt_visible(&ask, "working", || "How many seats?".into()));
+        let mut request = prompt_request(&ask);
+        request.answers.as_mut().unwrap()[0].picks = vec![1];
+        let mut sent = String::new();
+        send_prompt_answer(
+            &dir,
+            request,
+            || {
+                let current = read()?;
+                prompt_visible(&current, "working", picker)
+                    .then_some(current)
+                    .ok_or_else(|| STALE_PROMPT.to_string())
+            },
+            |keys| {
+                sent = keys;
+                Ok(())
+            },
+            |_| panic!("unexpected dialog"),
+        )
+        .unwrap();
+        assert_eq!(sent, "\x1b[B\r");
+        ask.visible = false;
+        assert!(!prompt_visible(&ask, "working", picker));
         fs::remove_dir_all(dir).unwrap();
     }
 
