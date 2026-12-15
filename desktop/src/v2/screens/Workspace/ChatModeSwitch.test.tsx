@@ -46,7 +46,7 @@ beforeEach(() => {
     if (command === "herdr_seats") return JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
     if (command === "identity_name") return "operator";
     if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [TURNS, [], 2, META]);
-    if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches, binding: { project: "trantor", machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "s1", worktree: "/projects/p" } }; }
+    if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches }; }
     if (command === "orchestrator_status") return "idle";
     if (command === "sessions_list") return "[]";
     if (command === "handoff_states") return [];

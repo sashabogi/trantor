@@ -214,18 +214,7 @@ mod live_orchestrator_tests {
 /// Is the orchestrator mid-turn? Resolved by PANE id rather than by agent label, because "claude"
 /// is not unique — a crew could run one as a seat. The pane is.
 #[tauri::command]
-pub(crate) fn orchestrator_status(project: String, generation: Option<u64>) -> Result<String, String> {
-    if let Some(generation) = generation {
-        let binding = live_chat_binding(generation)?;
-        let (status, sid) = herdr::agent_status_and_session(&binding.pane);
-        if binding.project != project || sid.as_ref() != Some(&binding.session_id) {
-            return Ok("unknown".into());
-        }
-        return Ok(crate::turn_state::reconcile_orch_status(
-            status.as_deref().unwrap_or("unknown"),
-            crate::turn_state::transcript_turn_state(&binding.path()),
-        ));
-    }
+pub(crate) fn orchestrator_status(project: String) -> Result<String, String> {
     let rows =
         std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt")).unwrap_or_default();
     let pane = match orch_pane_from_rows(&rows, &project) {
@@ -266,7 +255,6 @@ pub(crate) fn orchestrator_status(project: String, generation: Option<u64>) -> R
 /// not text — typing the word "Escape" would just be typed.
 #[tauri::command]
 pub(crate) fn pane_keys(target: String, keys: String) -> Result<(), String> {
-    let target = chat_pane(&target)?;
     // Closed list. This runs a subprocess, so an arbitrary string would be an injection surface,
     // and there is no reason the front end should be able to press anything it likes.
     const ALLOWED: &[&str] = &["Escape", "Enter", "C-c"];
@@ -324,17 +312,14 @@ pub(crate) fn ask_answer(target: String, data: String) -> Result<(), String> {
     if target.trim().is_empty() {
         return Err("no pane".into());
     }
-    herdr::send_text(&chat_pane(&target)?, &data)
+    herdr::send_text(&target, &data)
 }
 
 // herdr agent.prompt owns delivery truth and refuses blocked agents before bytes land.
 // Never resend based on a missing transcript echo (#13913).
 #[tauri::command]
 pub(crate) fn pane_send(target: String, text: String) -> PromptDelivery {
-    match chat_pane(&target) {
-        Ok(pane) => deliver_prompt(&pane, &text),
-        Err(error) => PromptDelivery { outcome: "no_agent", error: Some(error) },
-    }
+    deliver_prompt(&target, &text)
 }
 
 #[derive(Debug, Clone, Serialize)]

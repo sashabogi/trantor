@@ -199,7 +199,6 @@ fn local_pane(target: &str) -> Result<String, String> {
 }
 
 struct HerdrPane {
-    target: String,
     pane: String,
 }
 
@@ -221,7 +220,7 @@ impl ModePane for HerdrPane {
         Ok(s)
     }
     fn press_shift_tab(&mut self) -> Result<(), String> {
-        crate::herdr::send_text(&crate::watchers::chat_pane(&self.target)?, "\x1b[Z")
+        crate::herdr::send_text(&self.pane, "\x1b[Z")
     }
     fn pause(&mut self) {
         std::thread::sleep(Duration::from_millis(120));
@@ -229,9 +228,9 @@ impl ModePane for HerdrPane {
 }
 
 fn claude_pane(target: &str) -> Result<HerdrPane, String> {
-    let pane = local_pane(&crate::watchers::chat_pane(target)?)?;
+    let pane = local_pane(target)?;
     match crate::herdr::agent_kind_and_status(&pane).0.as_deref() {
-        Some("claude") => Ok(HerdrPane { pane, target: target.to_string() }),
+        Some("claude") => Ok(HerdrPane { pane }),
         _ => Err("not a Claude Code pane".into()),
     }
 }

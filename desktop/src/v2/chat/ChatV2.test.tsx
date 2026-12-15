@@ -15,7 +15,7 @@ type Call = { cmd: string; args?: InvokeArgs };
 
 const meta = (model: string, branch = "") => ({ model, version: "", branch, context: { tokens: null, window: 0, frac: null } });
 
-type Answered = string | string[] | null | { current: number; generation: number; binding: object };
+type Answered = string | string[] | null | { current: number; generation: number };
 // SAFETY: Chat types each invoke by the command it sends and the fake answers that command's own shape.
 const answer = <T,>(value: Answered): T => value as T;
 
@@ -27,7 +27,7 @@ function makeDeps(turns: Turn[], results: ToolResult[], opts: { model?: string; 
     invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
       calls.push({ cmd, args });
       if (cmd === "orchestrator_chat") return Promise.resolve(answer<T>(JSON.stringify([turns, results, turns.length, meta(opts.model ?? "", opts.branch), []])));
-      if (cmd === "chat_watch") return Promise.resolve(answer<T>({ current: turns.length, generation: 1, binding: { project: "p", machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "surf1", worktree: "/projects/p" } }));
+      if (cmd === "chat_watch") return Promise.resolve(answer<T>({ current: turns.length, generation: 1 }));
       if (cmd === "orchestrator_status") return Promise.resolve(answer<T>(opts.status ?? "idle"));
       if (cmd === "wake_in_progress") return Promise.resolve(answer<T>([]));
       return Promise.resolve(answer<T>(null));
@@ -204,7 +204,7 @@ describe("Chat in the 2.0 shell", () => {
 
 describe("the Latest pill in the 2.0 shell", () => {
   const rows = (after: number, n: number) => JSON.stringify({
-    project: "p", generation: 1, sessionId: "s1", after, total: after + n, results: [], meta: meta(""),
+    project: "p", sessionId: "s1", after, total: after + n, results: [], meta: meta(""),
     turns: Array.from({ length: n }, (_, i) => ({ role: "assistant", blocks: [say(`line ${after + i}`)] })),
   });
   const scroller = () => {

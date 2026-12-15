@@ -28,10 +28,7 @@ function reply(cmd: string, args?: InvokeArgs) {
   if (cmd === "pane_send") { sends.push(args ?? {}); return new Promise<PromptVerdict>(resolve => verdicts.push(resolve)); }
   if (cmd === "orchestrator_chat") return JSON.stringify([texts.map(text => ({ role: "user", blocks: [{ kind: "text", text }] })), [], texts.length, meta, texts]);
   if (cmd === "orchestrator_status") return status;
-  if (cmd === "chat_watch") {
-    const project = args && "project" in args ? String(args.project) : "";
-    return { current: texts.length, generation: paneSuffix ? 2 : 1, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "s1", pane: `pane-${project}${paneSuffix}`, worktree: "/projects/p" } };
-  }
+  if (cmd === "chat_watch") return { current: texts.length, generation: 1 };
   if (cmd === "autonomy_get") return "{}";
   if (cmd === "wake_in_progress" || cmd === "handoff_states") return [];
   return null;
@@ -89,7 +86,7 @@ it("shows a submitted row before herdr answers, then replaces it with its contai
   await act(async () => verdicts[0]({ outcome: "delivered", error: null }));
   expect(rows()).toEqual(["run the drill"]);
   texts = ["prefix run the drill suffix"];
-  await act(async () => rowListener?.(JSON.stringify({ project, generation: 1, sessionId: "s1", after: 0, total: 1,
+  await act(async () => rowListener?.(JSON.stringify({ project, sessionId: "s1", after: 0, total: 1,
     turns: [{ role: "user", blocks: [{ kind: "text", text: texts[0] }] }], results: [], meta, receiptTexts: texts })));
 
   expect(rows()).toEqual(texts);
@@ -162,7 +159,7 @@ it("a new draft survives the previous send's late verdict", async () => {
 
 async function pushStatus(value: string) {
   status = value;
-  await act(async () => statusListener?.(JSON.stringify({ project, generation: 1, status: value })));
+  await act(async () => statusListener?.(JSON.stringify({ project, status: value })));
 }
 it("marks sends during work in order, preserves them through receipts, and clears on idle", async () => {
   await mount();

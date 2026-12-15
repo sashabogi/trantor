@@ -56,7 +56,7 @@ function reply(command: string, args?: InvokeArgs) {
   if (command === "orchestrator_chat") return JSON.stringify([[], [], 0,
     { model: "claude-opus-5-5", version: "", branch: "", context: { tokens: 95, window: 100, frac: 0.95 } }, []]);
   if (command === "orchestrator_status") return "idle";
-  if (command === "chat_watch") return { current: 0, generation: 1, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "w9:p1", worktree: "/projects/p" } };
+  if (command === "chat_watch") return { current: 0, generation: 1 };
   if (command === "wake_in_progress" || command === "handoff_states") return [];
   if (command === "pane_mode_get") return { mode: "default", prompt_showing: false };
   return null;

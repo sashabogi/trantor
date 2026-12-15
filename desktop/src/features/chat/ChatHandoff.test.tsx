@@ -23,11 +23,11 @@ it("header confirms or cancels, calls the existing chain once, and shows failure
   const deps: ChatDeps = {
     invoke: async <T,>(command: string, args?: InvokeArgs): Promise<T> => {
       calls.push({ command, args });
-      let result: string | null | { current: number; generation: number; binding: object } | string[] = null;
+      let result: string | null | { current: number; generation: number } | string[] = null;
       if (command === "orchestrator_chat") result = JSON.stringify([[], [], 0,
         { model: "", version: "", branch: "", context: { tokens: 10, window: 100, frac: 0.1 } }, []]);
       if (command === "orchestrator_status") result = "idle";
-      if (command === "chat_watch") result = { current: 0, generation: 1, binding: { project: "p", machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "w9:p1", worktree: "/projects/p" } };
+      if (command === "chat_watch") result = { current: 0, generation: 1 };
       if (command === "wake_in_progress") result = [];
       if (command === "handoff_now") result = await new Promise<string>((_, reject) => { rejectHandoff = reject; });
       // SAFETY: these fixtures implement the return shapes of the named IPC commands above.
