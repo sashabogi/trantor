@@ -3,7 +3,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 // is a verb and what it acted on, a failed call opens itself, an edit is a small diff card. All the
 // wording and grouping comes from toolGroups.ts; this file only draws it.
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronRight, FilePlus, Folder, GitCommitHorizontal, ListChecks, Pencil, Terminal, Wrench, X, type LucideIcon } from "lucide-react";
+import { ChevronRight, FilePlus, Folder, GitCommitHorizontal, ListChecks, Pencil, Terminal, TimerOff, Wrench, X, type LucideIcon } from "lucide-react";
 import { singleRow, summary, type Call, type Item } from "../../features/chat/toolGroups";
 import type { Block, ToolKind, ToolResult } from "../../features/chat/streaming";
 import type { Link } from "../../shared/linkify";
@@ -38,7 +38,7 @@ function duration(ms: number): string {
 const pathLink = (path: string, label: string): Link => ({ kind: "path", href: path, label, pending: false });
 
 /** The command or argument on a sunken line, the exit chip and time after it, the output below. */
-function ToolDetail({ call }: { call: Call }) {
+function ToolDetail({ call, timedOut }: { call: Call; timedOut: boolean }) {
   const [all, setAll] = useState(false);
   const { block, result } = call;
   const preview = result?.preview ?? "";
@@ -55,7 +55,7 @@ function ToolDetail({ call }: { call: Call }) {
         {result?.duration_ms !== undefined && <span className="v2-mono shrink-0 pt-px text-v2-micro text-[var(--v2-faint)]">{duration(result.duration_ms)}</span>}
         {code !== undefined && (
           <span data-testid="exit-chip" data-ok={code === 0 || undefined}
-            className={`v2-mono shrink-0 rounded-sm px-1.5 py-px text-v2-micro ${code === 0 ? "bg-[var(--v2-ok-soft)] text-[var(--v2-ok)]" : "bg-[var(--v2-bad-soft)] text-[var(--v2-bad)]"}`}>
+            className={`v2-mono shrink-0 rounded-sm px-1.5 py-px text-v2-micro ${code === 0 ? "bg-[var(--v2-ok-soft)] text-[var(--v2-ok)]" : timedOut ? "bg-[var(--v2-raised)] text-[var(--v2-muted)]" : "bg-[var(--v2-bad-soft)] text-[var(--v2-bad)]"}`}>
             exit {code}
           </span>
         )}
@@ -81,17 +81,20 @@ function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
   const toggle = () => setToggled(!open);
   const row = singleRow(call);
   const label = call.running ? summary([call]) : row.verb;
+  const timedOut = call.failed && /\btimed out\b/i.test(call.result?.preview ?? "");
+  const timeoutDetail = timedOut ? call.result?.preview.trim().replace(/\s+/g, " ") : "";
+  const shownObject = [row.object || call.block.tool, timeoutDetail].filter(Boolean).join(" · ");
   const path = call.block.paths?.[0];
-  const linked = path !== undefined && (call.kind === "explore" || call.kind === "edit" || call.kind === "write") && call.block.tool !== "Bash";
+  const linked = !timedOut && path !== undefined && (call.kind === "explore" || call.kind === "edit" || call.kind === "write") && call.block.tool !== "Bash";
   const object = linked ? row.object : null;
-  const Icon = call.failed ? X : KIND_ICON[call.kind];
+  const Icon = timedOut ? TimerOff : call.failed ? X : KIND_ICON[call.kind];
   return (
-    <div data-testid="tool-row" data-state={call.running ? "running" : call.failed ? "failed" : "ok"}>
+    <div data-testid="tool-row" data-state={call.running ? "running" : timedOut ? "timeout" : call.failed ? "failed" : "ok"}>
       <div className={ROW}>
         <button type="button" aria-expanded={open} onClick={toggle} className={`v2-control flex min-w-0 items-center gap-2 rounded-md border-0 bg-transparent text-left hover:bg-[var(--v2-raised)] ${object === null ? "flex-1" : "shrink-0"}`}>
-          <Glyph icon={Icon} tone={call.failed ? "bad" : "muted"} pulse={call.running} />
+          <Glyph icon={Icon} tone={call.failed && !timedOut ? "bad" : "muted"} pulse={call.running} />
           <span className="shrink-0 text-v2-body text-[var(--v2-muted)]">{label}</span>
-          {object === null && <span className="v2-mono min-w-0 truncate text-v2-body font-medium text-[var(--v2-text-2)]">{row.object}</span>}
+          {object === null && <span className="v2-mono min-w-0 truncate text-v2-body font-medium text-[var(--v2-text-2)]">{shownObject}</span>}
         </button>
         {object !== null && path !== undefined && (
           <>
@@ -100,7 +103,7 @@ function ToolRow({ call, open: opensItself }: { call: Call; open: boolean }) {
           </>
         )}
       </div>
-      {open && <ToolDetail call={call} />}
+      {open && <ToolDetail call={call} timedOut={timedOut} />}
     </div>
   );
 }

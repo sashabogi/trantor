@@ -1,5 +1,5 @@
 import { Toggle } from "../../ui/Toggle";
-import { terminalPromptsEnabled, saveTerminalPrompts, watchTerminalPrompts } from "../../../features/chat/prefs";
+import { terminalPromptsEnabled, saveTerminalPrompts, watchTerminalPrompts, systemMessageMode, saveSystemMessageMode, watchSystemMessageMode } from "../../../features/chat/prefs";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
@@ -11,6 +11,7 @@ export const SESSION_WORDS = {
   terminal: "terminal prompts in chat questions permissions elicitations",
   review: "open reviews in the right column changes history commit file diff",
   memory: "remember per project session face chat terminal review target restore",
+  system: "show system messages all compact hide chat envelopes harness raw",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
   frozen: "frozen projects frozenProjects exclude automatic restore",
   retire: "idle orchestrator panes paneRetireHours off unattended sweep",
@@ -29,6 +30,7 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
   const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
   const reviewsRight = useSyncExternalStore(watchSessionPreferences, reviewsRightEnabled);
   const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
+  const systemMessages = useSyncExternalStore(watchSystemMessageMode, systemMessageMode);
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
@@ -41,6 +43,13 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
     </Section>}
     {keep.has("memory") && <Section title="Per-project session memory" sub="Restore each project's Chat or Terminal face and review target. Defaults are Chat for the orchestrator, Terminal for seats, and the current Changes review.">
       <Toggle label="Remember per project" on={rememberProject} onToggle={() => saveRememberProject(!rememberProject)} />
+    </Section>}
+    {keep.has("system") && <Section title="System messages" sub="All opens the raw envelope details, Compact keeps one-line rows, and Hide removes harness updates from Chat.">
+      <Select label="Show system messages" value={systemMessages} onChange={event => saveSystemMessageMode(event.target.value === "all" || event.target.value === "hide" ? event.target.value : "compact")}>
+        <option value="all">All</option>
+        <option value="compact">Compact</option>
+        <option value="hide">Hide</option>
+      </Select>
     </Section>}
     {keep.has("restore") && <StringListSetting api={api} setting="resumeOnRestore" title="Restore after reboot" projects={projects}
       description="Choose projects whose interrupted orchestrators may resume after reboot. Frozen projects remain excluded." />}

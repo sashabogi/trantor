@@ -16,7 +16,7 @@ import { cleanTitle } from "../../shared/Avatar";
 import { useTasks } from "../../shared/tasks";
 import { ErrorState } from "../../v2/ui/ErrorState";
 import { Select } from "../../v2/ui/Select";
-import { parseCrossSessionMessage, SystemMessage } from "../../v2/chat/SystemMessage";
+import { parseSystemMessage, SystemMessage } from "../../v2/chat/SystemMessage";
 import { Skeleton } from "../../v2/ui/Skeleton";
 import { LoadingState } from "../../v2/ui/Spinner";
 
@@ -161,8 +161,8 @@ export function Conversation({ client, project, me, lens, onLens }: {
             )}
             {!loading && (() => {
               const MsgRow = ({ m, first, dense }: { m: Msg; first: boolean; dense?: boolean }) => {
-                const system = parseCrossSessionMessage(m.text);
-                if (system) return <SystemMessage message={system} />;
+                const system = parseSystemMessage(m.text);
+                if (system) return <SystemMessage message={system} ts={m.ts} />;
                 return (
                   <div className={`flex gap-3 ${first ? (dense ? "mt-2.5" : "mt-4") : "mt-0.5"}`}>
                   <span className="w-[30px] shrink-0">

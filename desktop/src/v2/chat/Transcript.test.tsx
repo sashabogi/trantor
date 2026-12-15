@@ -3,8 +3,9 @@
 // failed rows that open themselves, edit cards, a finished turn's fold, worked time, reply copy, the Latest pill.
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block, ToolResult, Turn } from "../../features/chat/streaming";
+import { saveSystemMessageMode } from "../../features/chat/prefs";
 import { LatestPill } from "./LatestPill";
 import { LinkProvider, type LinkContextValue } from "./LinkContext";
 import { Transcript } from "./Transcript";
@@ -15,8 +16,13 @@ import { workedFor } from "./WorkedFooter";
 
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
+beforeEach(() => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) });
+  saveSystemMessageMode("compact");
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); vi.unstubAllGlobals(); });
 
 const show = async (node: ReactNode) => { await act(async () => { root.render(node); }); };
 const click = (el: Element | null) => act(async () => { if (el instanceof HTMLElement) el.click(); });
@@ -73,17 +79,89 @@ describe("UserMessage", () => {
     expect(host.textContent).toContain("queued");
   });
 
-  it("renders a cross-session wake as one compact system row, not a queued user bubble", async () => {
-    const wake = `<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #12, #13.\nRead them with relay_inbox.\n</cross-session-message>`;
-    await show(<Transcript turns={[{ ...user(wake), queued: true }]} results={{}} />);
+  const envelopes = [
+    {
+      name: "REPL status",
+      raw: `<event kind="repl-status" at="2026-12-15T10:20:30.000Z" pending="1"><status>1 eval running</status></event>`,
+      label: "Status", text: "1 eval still running", icon: "harness",
+    },
+    {
+      name: "settled REPL eval",
+      raw: `<event nonce="u7pPJYmP" kind="repl-eval" at="2026-12-10T23:21:03.560Z" eval="69" ms="279372" status="settled">\n<result>sent #41229</result>\n</event>`,
+      label: "REPL", text: "Eval #69 finished · sent #41229", icon: "harness",
+    },
+    {
+      name: "Code Mode wrapped REPL eval",
+      raw: `<system>authentic event nonces for this delivery: rnAJa9vZ</system>\n<tools-used-before-summary>mcp__plugin_trantor_relay__relay_task_add</tools-used-before-summary>\n<event nonce="rnAJa9vZ" kind="repl-eval" at="2026-12-10T21:51:33.089Z" eval="14" ms="1942" status="settled"><result>card #15696 added</result></event>`,
+      label: "REPL", text: "Eval #14 finished · card #15696 added", icon: "harness",
+    },
+    {
+      name: "duty nudge",
+      raw: `<cross-session-message from="uds:/tmp/trantor-duty.sock" from-name="trantor-duty-1">\nTrantor delivery nudge from the duty seat: your trantor bus inbox has 2 unread (ids #41228..#41229). Read them with the relay_inbox tool.\n</cross-session-message>`,
+      label: "Duty seat", text: "2 unread bus messages", icon: "seat",
+    },
+    {
+      name: "wake nudge",
+      raw: `<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #12, #13. Read them with relay_inbox.\n</cross-session-message>`,
+      label: "Trantor wake", text: "2 unread bus messages", icon: "harness",
+    },
+    {
+      name: "inbox delivery",
+      raw: `<trantor-inbox count="2">\n📬 2 new bus message(s) arrived while you were working:\n[codex-9:trantor] Gate finished.\n</trantor-inbox>`,
+      label: "Trantor inbox", text: "2 new bus messages", icon: "harness",
+    },
+    {
+      name: "task notification",
+      raw: `<task-notification>\n<task-id>bavlqfmzq</task-id>\n<tool-use-id>toolu_123</tool-use-id>\n<status>completed</status>\n<summary>Agent ended</summary>\n</task-notification>`,
+      label: "Background task", text: "Completed · Agent ended", icon: "brand",
+    },
+    {
+      name: "system reminder",
+      raw: `<system-reminder>\nThe session is nearing compaction. Finish the current check first.\n</system-reminder>`,
+      label: "Harness reminder", text: "The session is nearing compaction. Finish the current check first.", icon: "harness",
+    },
+    {
+      name: "unknown envelope",
+      raw: `<future-harness-event priority="low">opaque payload</future-harness-event>`,
+      label: "System", text: "Unknown system message", icon: "harness",
+    },
+  ];
+
+  it.each(envelopes)("renders a $name as one compact system row with a raw disclosure", async ({ raw, label, text, icon }) => {
+    await show(<Transcript turns={[{ ...user(raw, Date.parse("2026-12-15T10:20:30.000Z")), queued: true }]} results={{}} />);
     const row = host.querySelector<HTMLElement>("[data-system-message]");
-    expect(row).not.toBeNull();
     expect(row?.getAttribute("role")).toBe("note");
-    expect(row?.textContent).toContain("trantor:wake");
-    expect(row?.textContent).toContain("Your Trantor bus inbox has unread message ids #12, #13. Read them with relay_inbox.");
-    expect(row?.className).toContain("truncate");
-    expect(host.textContent).not.toContain("<cross-session-message");
+    expect(row?.getAttribute("data-icon")).toBe(icon);
+    expect(row?.textContent).toContain(label);
+    expect(row?.textContent).toContain(text);
+    expect(row?.textContent).not.toContain(raw);
     expect(host.textContent).not.toContain("queued");
+    expect(host.querySelector("[data-prompt-id]")).toBeNull();
+    expect(host.querySelector("time")).not.toBeNull();
+    await click(host.querySelector('[aria-label="Show raw system message"]'));
+    expect(host.querySelector("[data-system-message-raw]")?.textContent).toBe(raw);
+    await click(host.querySelector('[aria-label="Hide raw system message"]'));
+    expect(host.querySelector("[data-system-message-raw]")).toBeNull();
+  });
+
+  it("uses the seat astronaut for a named sender and a provider's brand mark otherwise", async () => {
+    const seat = `<cross-session-message from="kimi-13:trantor">Contract #16431 is ready.</cross-session-message>`;
+    await show(<Transcript turns={[user(seat)]} results={{}} />);
+    expect(host.querySelector('[data-system-message][data-icon="seat"] [data-variant="compact"]')).not.toBeNull();
+    expect(host.textContent).toContain("kimi-13");
+    const provider = `<cross-session-message from="claude">Provider update.</cross-session-message>`;
+    await show(<Transcript turns={[user(provider)]} results={{}} />);
+    expect(host.querySelector('[data-system-message][data-icon="brand"] [data-brand="Claude"]')).not.toBeNull();
+  });
+
+  it("supports all and hide without turning an envelope back into a bubble", async () => {
+    const wake = envelopes.find(sample => sample.name === "wake nudge")!.raw;
+    saveSystemMessageMode("all");
+    await show(<Transcript turns={[user(wake)]} results={{}} />);
+    expect(host.querySelector("[data-system-message-raw]")?.textContent).toBe(wake);
+    await act(async () => saveSystemMessageMode("hide"));
+    await show(<Transcript turns={[user(wake)]} results={{}} />);
+    expect(host.querySelector("[data-system-message]")).toBeNull();
     expect(host.querySelector("[data-prompt-id]")).toBeNull();
   });
 
@@ -133,6 +211,17 @@ describe("tool rows", () => {
     const more = [...host.querySelectorAll("button")].find(b => b.textContent === "Show output");
     await click(more ?? null);
     expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("out 19");
+  });
+
+  it("renders a REPL timeout as a neutral timed-out row instead of a red failure", async () => {
+    const repl = tool("repl-timeout", "REPL", "", { tool_kind: "other" });
+    await show(<Transcript turns={[user("go"), agent([repl])]} results={results({ tool_id: "repl-timeout", ok: false, preview: "Timed out after 10m", exit_code: 124 })} working />);
+    const row = host.querySelector<HTMLElement>('[data-testid="tool-row"]');
+    expect(row?.getAttribute("data-state")).toBe("timeout");
+    expect(row?.textContent).toContain("Couldn't use");
+    expect(row?.textContent).toContain("REPL · Timed out after 10m");
+    expect(row?.innerHTML).not.toContain("var(--v2-bad)");
+    expect(host.querySelector('[data-testid="tool-detail"]')?.textContent).toContain("Timed out after 10m");
   });
 
   it("reserves the failed Read title width while its long linked path truncates", async () => {

@@ -37,6 +37,17 @@ it.each([
   expect(mem.get(key)).toBe("true");
 });
 
+it("persists Show system messages as all, compact or hide", async () => {
+  await render("Show system messages");
+  const select = field(host, "Show system messages");
+  if (!(select instanceof HTMLSelectElement)) throw new Error("Show system messages must be a select");
+  expect(select.value).toBe("compact");
+  expect([...select.options].map(option => option.value)).toEqual(["all", "compact", "hide"]);
+  await act(async () => { select.value = "hide"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(localStorage.getItem("trantor.chat.systemMessages")).toBe("hide");
+  expect(select.value).toBe("hide");
+});
+
 it.each([["resumeOnRestore", "Restore after reboot"], ["frozenProjects", "Frozen projects"]])("reads and saves %s as a project multi-select", async (key, title) => {
   fixture.values.set(key, ["alpha", "stored-project"]); await render(key);
   const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -115,6 +126,6 @@ it("shows per-project probes and their edit path without executing or editing co
   expect(host.querySelector("textarea, input, button")).toBeNull();
 });
 
-it.each(["review", "memory", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
+it.each(["review", "memory", "Show system messages", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
   expect(filterSections(query).map(section => section.id)).toContain("sessions");
 });
