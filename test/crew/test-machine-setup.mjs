@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { addMachine, removeMachine, tailnetDevices, knownMachines, probeMachine, refreshVersions, freshHealth, remoteUpCommand, VERSIONS_RETRY_MS } from "../../lib/machines.mjs";
+import { addMachine, removeMachine, tailnetDevices, knownMachines, probeMachine, refreshVersions, freshHealth, remoteUpCommand, VERSIONS_FRESH_MS, VERSIONS_RETRY_MS } from "../../lib/machines.mjs";
 import { placementMachines } from "../../lib/machine-placement.mjs";
 import { takeMachine, upElsewhere, remoteOccupied } from "../../bin/crew/remote-up.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -82,6 +82,8 @@ try {
   });
   const blank = (checkedAt = Date.now() - 2 * VERSIONS_RETRY_MS) => ({ url: "https://hub.example", hubs: { trantor: "https://hub.example" }, unrelated: { keep: true }, machines: { [snapshot.machine]: { name: "Julian's Mac Studio", ssh: "julian@office-mac", versions: "", checkedAt } } });
   const blankRow = { label: snapshot.machine, name: "Julian's Mac Studio", ssh: "julian@office-mac", versions: "" };
+  const upgradedOutput = `v22.1.0\n0.18.205\nherdr 1.0\n${JSON.stringify(snapshot)}`;
+  const saved = () => knownMachines(JSON.parse(readFileSync(path)));
   const savedEntry = () => JSON.parse(readFileSync(path)).machines[snapshot.machine];
   check("a machine saved without its versions is asked again and keeps the answer", () => {
     try {
@@ -89,13 +91,13 @@ try {
       const asks = sshCalls.length;
       const [row] = refreshVersions(knownMachines(blank()), { path, run });
       assert.deepEqual(row, { ...blankRow, versions: "v22.1.0 · 0.18.175 · herdr 1.0" });
-      assert.equal(sshCalls.length - asks, 2);
+      assert.equal(sshCalls.length - asks, 1);
       assert.equal(savedEntry().versions, row.versions);
       assert.equal(savedEntry().checkedAt > blank().machines[snapshot.machine].checkedAt, true);
       assert.equal(savedEntry().name, blankRow.name);
       assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
       assert.deepEqual(refreshVersions(knownMachines(JSON.parse(readFileSync(path))), { path, run }), [row]);
-      assert.equal(sshCalls.length - asks, 2);
+      assert.equal(sshCalls.length - asks, 1);
     } finally { writeFileSync(path, before); }
   });
   check("an unanswered ask leaves the entry as it is and is not repeated within the hour", () => {
@@ -107,8 +109,8 @@ try {
       assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: offline, now }), [blankRow]);
       assert.equal(asks, 1);
       assert.equal(savedEntry().versions, "");
-      assert.equal(savedEntry().checkedAt, now);
-      assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: () => assert.fail("asked again too soon"), now: now + VERSIONS_RETRY_MS - 1 }), [blankRow]);
+      assert.equal(savedEntry().failedAt, now);
+      assert.deepEqual(refreshVersions(saved(), { path, run: () => assert.fail("asked again too soon"), now: now + VERSIONS_RETRY_MS - 1 }), [blankRow]);
       assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: offline, now: now + VERSIONS_RETRY_MS }), [blankRow]);
       assert.equal(asks, 2);
     } finally { writeFileSync(path, before); }
@@ -119,6 +121,64 @@ try {
       const elsewhere = `v22.1.0\n0.18.175\nherdr 1.0\n${JSON.stringify({ machine: "Other-Mac", health: { machine: "Other-Mac", memTotal: 1000 } })}`;
       assert.deepEqual(refreshVersions(knownMachines(blank()), { path, run: () => elsewhere }), [blankRow]);
       assert.equal(savedEntry().versions, "");
+    } finally { writeFileSync(path, before); }
+  });
+  const dayOld = (checkedAt = Date.now() - VERSIONS_FRESH_MS) => ({ ...blank(), machines: { ...blank().machines, [snapshot.machine]: { ...blank().machines[snapshot.machine], versions: "v22.1.0 · 0.18.100 · herdr 1.0", checkedAt } } });
+  const dayOldRow = { ...blankRow, versions: "v22.1.0 · 0.18.100 · herdr 1.0" };
+  check("a saved version a day old is asked again in one SSH round trip and shows the upgrade", () => {
+    try {
+      writeFileSync(path, JSON.stringify(dayOld()));
+      const now = Date.now();
+      const asks = [];
+      const askNewer = (_command, args) => { asks.push(args); return upgradedOutput; };
+      const [row] = refreshVersions(knownMachines(dayOld()), { path, run: askNewer, now });
+      assert.deepEqual(row, { ...blankRow, versions: "v22.1.0 · 0.18.205 · herdr 1.0" });
+      assert.equal(asks.length, 1);
+      assert.equal(asks[0].filter(arg => arg === "julian@office-mac").length, 1);
+      assert.equal(savedEntry().versions, row.versions);
+      assert.equal(savedEntry().checkedAt, now);
+      assert.equal(Object.hasOwn(savedEntry(), "failedAt"), false);
+      assert.equal(JSON.parse(readFileSync(path)).unrelated.keep, true);
+      assert.deepEqual(refreshVersions(saved(), { path, run: () => assert.fail("asked a machine checked today"), now: now + VERSIONS_FRESH_MS - 1 }), [row]);
+      assert.deepEqual(refreshVersions(saved(), { path, run: askNewer, now: now + VERSIONS_FRESH_MS }), [row]);
+      assert.equal(asks.length, 2);
+    } finally { writeFileSync(path, before); }
+  });
+  check("a machine checked inside the window costs no SSH call, whatever its saved version says", () => {
+    try {
+      const checkedAt = Date.now() - VERSIONS_FRESH_MS + 1;
+      writeFileSync(path, JSON.stringify(dayOld(checkedAt)));
+      assert.deepEqual(refreshVersions(knownMachines(dayOld(checkedAt)), { path, run: () => assert.fail("asked a machine checked today"), now: checkedAt + VERSIONS_FRESH_MS - 1 }), [dayOldRow]);
+      assert.equal(savedEntry().checkedAt, checkedAt);
+      assert.deepEqual(refreshVersions(knownMachines(dayOld(checkedAt)), { path, run: () => upgradedOutput, now: checkedAt + VERSIONS_FRESH_MS }), [{ ...blankRow, versions: "v22.1.0 · 0.18.205 · herdr 1.0" }]);
+    } finally { writeFileSync(path, before); }
+  });
+  check("a failed re-ask keeps yesterday's versions and is not repeated within the hour", () => {
+    try {
+      const checkedAt = Date.now() - VERSIONS_FRESH_MS;
+      writeFileSync(path, JSON.stringify(dayOld(checkedAt)));
+      const now = Date.now();
+      let asks = 0;
+      const offline = () => { asks++; throw new Error("ssh: connect to host 100.64.0.45 port 22: Connection refused"); };
+      assert.deepEqual(refreshVersions(knownMachines(dayOld(checkedAt)), { path, run: offline, now }), [dayOldRow]);
+      assert.equal(asks, 1);
+      assert.equal(savedEntry().versions, dayOldRow.versions);
+      assert.equal(savedEntry().checkedAt, checkedAt);
+      assert.equal(savedEntry().failedAt, now);
+      assert.deepEqual(refreshVersions(saved(), { path, run: () => assert.fail("asked again too soon"), now: now + VERSIONS_RETRY_MS - 1 }), [dayOldRow]);
+      assert.deepEqual(refreshVersions(saved(), { path, run: () => upgradedOutput, now: now + VERSIONS_RETRY_MS }), [{ ...blankRow, versions: "v22.1.0 · 0.18.205 · herdr 1.0" }]);
+      assert.equal(asks, 1);
+      assert.equal(Object.hasOwn(savedEntry(), "failedAt"), false);
+      assert.equal(savedEntry().checkedAt, now + VERSIONS_RETRY_MS);
+    } finally { writeFileSync(path, before); }
+  });
+  check("a saved version with no check time is asked once", () => {
+    try {
+      const entry = { ...dayOld().machines[snapshot.machine] };
+      delete entry.checkedAt;
+      writeFileSync(path, JSON.stringify({ ...blank(), machines: { [snapshot.machine]: entry } }));
+      assert.deepEqual(refreshVersions(knownMachines({ machines: { [snapshot.machine]: entry } }), { path, run: () => upgradedOutput, now: Date.now() }), [{ ...blankRow, versions: "v22.1.0 · 0.18.205 · herdr 1.0" }]);
+      assert.equal(savedEntry().checkedAt > 0, true);
     } finally { writeFileSync(path, before); }
   });
   check("a machine without herdr shows it missing beside the versions it has", () => {
@@ -193,6 +253,14 @@ try {
     assert.equal(listed.machines[0].versions, "v22.1.0 · 0.18.175 · herdr 1.0");
     assert.equal(savedEntry().versions, listed.machines[0].versions);
     assert.equal(JSON.parse(cli(["list"]).stdout).machines[0].name, blankRow.name);
+  });
+  check("public CLI list shows a remote upgrade made after the versions were saved", () => {
+    const config = JSON.parse(readFileSync(path));
+    writeFileSync(path, JSON.stringify({ ...config, machines: dayOld().machines }));
+    const listed = JSON.parse(cli(["list"]).stdout);
+    assert.equal(listed.machines[0].versions, "v22.1.0 · 0.18.175 · herdr 1.0");
+    assert.equal(savedEntry().versions, listed.machines[0].versions);
+    assert.equal(savedEntry().checkedAt > dayOld().machines[snapshot.machine].checkedAt, true);
   });
   check("remove does not call SSH or stop seats", () => { removeMachine(snapshot.machine, path); assert.deepEqual(knownMachines(JSON.parse(readFileSync(path))), []); });
   const hubDir = join(dir, "hub"); mkdirSync(hubDir);
