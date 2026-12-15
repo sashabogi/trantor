@@ -1,6 +1,6 @@
 import { Icon as UIIcon } from "../../ui/Icon";
 import { ReviewDraftContext, type ReviewDraft } from "./reviewDraft";
-// The chat column's content: the orchestrator Chat is the only permanent view; Sessions opens as a sheet over it (#13987 drill).
+// The orchestrator session's Chat face. Sessions opens as a sheet over the live chat.
 import { saveTrayOpen } from "../../../features/chat/prefs";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -10,6 +10,8 @@ import type { SessionRow } from "../../../features/code/sessionsApi";
 import type { Navigate, WakeApi } from "../../routes";
 import { StartOrchestrator } from "./StartOrchestrator";
 import { setOpenIntent } from "../../shell/openIntent";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { IconButton } from "../../ui/IconButton";
 import { ChatHeader, type SheetKind } from "./ChatHeader";
 import { ComposerAdapter } from "./ComposerAdapter";
@@ -38,6 +40,22 @@ function Sheet({ kind, onBack, children }: { kind: SheetKind; onBack: () => void
   );
 }
 
+// History remains available before the project has a hosted seat.
+export function OfflineSessions({ project }: { project: string }) {
+  const [open, setOpen] = useState(false);
+  const [session, setSession] = useState<SessionRow | null>(null);
+  const close = () => { setOpen(false); setSession(null); };
+  return <>
+    <Button variant="quiet" onClick={() => setOpen(true)}>Sessions</Button>
+    <Dialog open={open} title="Sessions" onClose={close} size="wide" footer={<Button onClick={close}>Close</Button>}>
+      <div className="flex h-[65vh] min-h-0 flex-col">
+        {session ? <Chat project={project} sessionId={session.id} dock="pane" variant="v2" onDock={() => {}} onClose={() => setSession(null)} />
+          : <SessionsMode project={project} onOpenClaude={setSession} />}
+      </div>
+    </Dialog>
+  </>;
+}
+
 export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBranch, onNavigate, onClose, wake }: {
   reviewDraft?: ReviewDraft | null;
   project: string; seat: SeatView | undefined; orchestrator: SeatView | undefined;
@@ -54,8 +72,8 @@ export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBra
   const openChange = (path: string) => { setOpenIntent(project, { kind: "change", path, seat: scope ?? undefined }); onNavigate("workspace"); };
   return (
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onDock={() => {}} deps={CHAT_DEPS}
+      <div data-chat-drop-target className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onOpenTerminal={onClose} onDock={() => {}} deps={CHAT_DEPS}
           renderHeader={state => <ChatHeader state={{ ...state, title: session?.title.trim() || state.title, branch: state.branch || session?.branch || "" }}
             brand={session?.harness ?? orchestrator?.brand} actions={{ sheet, onSheet: setSheet, project,
               sessionId: session?.id ?? orchestrator?.session ?? null, onBranch: pickBranch, onClose }} />}
@@ -70,7 +88,7 @@ export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBra
   );
 }
 
-// #13987 drill: Chat's read-only terminal tray is a second view of the pane already on the left, and opening it blanked that one.
+// The Terminal face owns the session attachment. Opening a second tray would evict it.
 export function ChatNoTray({ children, onOpenChange }: { children: ReactNode; onOpenChange: (path: string) => void }) {
   useState(() => { saveTrayOpen(false); return null; });
   const chat = useRef<HTMLDivElement | null>(null);

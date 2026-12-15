@@ -86,12 +86,12 @@ function expectChatShown() {
     expect(n.classList.contains("hidden")).toBe(false);
     expect(n.hasAttribute("inert")).toBe(false);
   }
-  expect(host.querySelector('aside[aria-label="Chat column"]')?.contains(section ?? null)).toBe(true);
+  expect(host.querySelector('[data-agent-slot="__orchestrator__"]')?.contains(section ?? null)).toBe(true);
   expect(transcriptText()).toContain("Where is the release?");
   expect(transcriptText()).toContain("Tagged and published.");
 }
 
-describe("the chat column across mode switches (#14733)", () => {
+describe("the session chat across mode switches (#14733)", () => {
   it("shows its turns after Orchestrator, Developer, Mixed, Orchestrator ten times over, on one mounted chat", async () => {
     await mount();
     expectChatShown();
@@ -107,10 +107,10 @@ describe("the chat column across mode switches (#14733)", () => {
     expect(watches).toBe(1);
   });
 
-  it("fades only the centre while a switch settles, never the chat column", async () => {
+  it("fades only the documents while a switch settles, never the chat column", async () => {
     await mount();
     await setMode("developer");
-    const center = host.querySelector('[data-region="center"]');
+    const center = host.querySelector('[data-slot="documents"]');
     expect(center?.hasAttribute("data-settling")).toBe(true);
     for (let n = panel(); n && n !== host; n = n.parentElement) expect(n.hasAttribute("data-settling")).toBe(false);
     await advance(179);

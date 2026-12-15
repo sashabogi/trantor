@@ -106,7 +106,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetOpenTabs(); });
+afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetOpenTabs(); });
 
 const mountScreen = async (client: HubClient, onNavigate: ComponentProps<typeof WorkspaceScreen>["onNavigate"] = () => {}) => {
   await act(async () => { root.render(withPanes(<WorkspaceScreen client={client} project="trantor" onNavigate={onNavigate} />)); });
@@ -143,11 +143,11 @@ describe("seat strip", () => {
     expect(work?.getAttribute("data-working")).toBe("true");
     await act(async () => terminal?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     expect(work?.getAttribute("data-active")).toBe("true");
-    const chat = host.querySelector('aside[aria-label="Chat column"] [data-v2-pane]');
-    expect(chat).not.toBeNull();
-    await act(async () => chat?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    const changes = host.querySelector('aside[aria-label="Changes column"] [data-v2-pane]');
+    expect(changes).not.toBeNull();
+    await act(async () => changes?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     expect(work?.hasAttribute("data-active")).toBe(false);
-    expect(chat?.getAttribute("data-active")).toBe("true");
+    expect(changes?.getAttribute("data-active")).toBe("true");
     expect(host.querySelector('aside[aria-label="Files rail"]')?.hasAttribute("data-v2-pane")).toBe(true);
     await click(host.querySelector('button[aria-label="Open files"]'));
     expect(host.querySelector('aside[aria-label="Source control"] [data-v2-pane]')).not.toBeNull();
@@ -294,7 +294,7 @@ describe("selection and inspector", () => {
       return json({ ok: true, id: 1 });
     });
     await mountScreen(client);
-    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Terminal", "Changes", "Browser"]);
+    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Session", "Browser"]);
     // The orchestrator leads the strip and is picked first: its row reads the touched-last card.
     expect(host.textContent).toContain("#14516");
     expect(host.textContent).toContain("The browser contract, wave 2");
@@ -541,15 +541,15 @@ describe("middle column (#14351)", () => {
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
     expect(host.textContent).toContain("Nothing open");
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
-    expect(host.querySelector("aside[aria-label='Chat column']")).not.toBeNull();
+    expect(host.querySelector("aside[aria-label='Changes column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
     await click(host.querySelector('button[aria-label="Maximize the browser"]'));
-    expect(host.querySelector("aside[aria-label='Chat column']")).toBeNull();
+    expect(host.querySelector("aside[aria-label='Changes column']")).toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).toBeNull();
     expect(host.querySelector('[role="group"][aria-label="Seat views"]')).toBeNull();
     expect(ipc.filter(c => c.command === "browser_set_rect").length).toBeGreaterThanOrEqual(1);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(host.querySelector("aside[aria-label='Chat column']")).not.toBeNull();
+    expect(host.querySelector("aside[aria-label='Changes column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="Maximize the browser"]')).not.toBeNull();
   });
@@ -687,6 +687,9 @@ it("offers Start inside Workspace with crew seats but no hosted orchestrator", a
   await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive={false} />)); });
   const button = [...host.querySelectorAll("button")].find(b => b.textContent === "Start orchestrator");
   expect(button).toBeDefined();
+  await click([...host.querySelectorAll("button")].find(b => b.textContent === "Sessions") ?? null);
+  expect(host.querySelector('[role="dialog"][aria-label="Sessions"]')).not.toBeNull();
+  await click([...host.querySelectorAll("button")].find(b => b.textContent === "Close") ?? null);
   await act(async () => button?.click());
   expect(start).toHaveBeenCalledWith("trantor");
   await act(async () => { root.render(withPanes(<WorkspaceScreen {...props} orchestratorLive />)); });
@@ -755,13 +758,16 @@ it("openWorkspaceSeat focuses the orchestrator chat when jumping to __orchestrat
     );
   });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-  expect(host.querySelector("[data-v2-chat] textarea")).toBeNull();
+  const terminal = host.querySelector('[aria-label="Session view"] button:last-child');
+  await click(terminal);
+  expect(host.querySelector("[data-v2-chat] textarea")?.closest("[inert]")).toBeTruthy();
 
   await act(async () => { openWorkspaceSeat("trantor", "__orchestrator__"); });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 
   const chatBox = host.querySelector<HTMLTextAreaElement>("[data-v2-chat] textarea");
   expect(chatBox).not.toBeNull();
+  expect(chatBox?.closest("[inert]")).toBeNull();
   expect(document.activeElement).toBe(chatBox);
   takeWorkspaceSeat("trantor");
 });
@@ -791,11 +797,15 @@ it("keeps one orchestrator session and takes one main-webview drop after face an
   const slot = '[data-agent-slot="__orchestrator__"]';
   const transcript = host.querySelector(slot + ' [data-testid="transcript"]');
   expect(transcript?.textContent).toContain("Progress?");
+  const composer = host.querySelector<HTMLTextAreaElement>(slot + " [data-v2-composer] textarea");
+  await typeInto(composer, "Keep this draft");
   const terminal = host.querySelector(slot + ' [data-testid="terminal"]');
   expect(terminal?.closest("[inert]")).toBeTruthy();
   const face = (label: string) => [...host.querySelectorAll(slot + ' [aria-label="Session view"] button')].find(b => b.textContent === label) ?? null;
   for (const layout of ["Split", "Grid", "Focus"]) {
-    await click(host.querySelector('[aria-label="Layout"] button[title^="' + layout + ':"]'));
+    const option = host.querySelector(`[aria-label="Layout"] button[title^="${layout}:"]`);
+    await click(option);
+    expect(option?.getAttribute("aria-pressed")).toBe("true");
     await click(face("Terminal"));
     expect(transcript?.closest("[inert]")).toBeTruthy();
     expect(terminal?.closest("[inert]")).toBeNull();
@@ -804,8 +814,11 @@ it("keeps one orchestrator session and takes one main-webview drop after face an
     expect(host.querySelector(slot + ' [data-testid="terminal"]')).toBe(terminal);
     expect(transcript?.closest("[inert]")).toBeNull();
   }
+  expect(composer?.value).toBe("Keep this draft");
+  expect(ipc.some(c => c.command === "pane_send")).toBe(false);
   expect(host.querySelectorAll("[data-chat-drop-target]")).toHaveLength(1);
-  expect(host.querySelector('aside[aria-label="Changes column"] [data-chat-drop-target]')).toBeNull();
+  expect(host.querySelector('aside[aria-label="Changes column"]')?.textContent).toContain("Project checkout");
+  expect(transcript?.closest("[data-chat-drop-target]")).toBeTruthy();
   vi.spyOn(document, "elementFromPoint").mockReturnValue(transcript);
   await act(async () => { await emit("tauri://drag-drop", { paths: ["/tmp/shot.png"], position: { x: 20, y: 40 } }); });
   expect(host.querySelectorAll(slot + " [data-chip]")).toHaveLength(1);

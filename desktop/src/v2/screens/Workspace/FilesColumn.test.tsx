@@ -310,7 +310,7 @@ describe("panes as panels (#14250)", () => {
     expect(bodies.length).toBeGreaterThanOrEqual(3);
     for (const body of bodies) expect(body.className).toContain("rounded-lg");
     const grips = [...host.querySelectorAll<HTMLElement>('[data-workspace] [role="separator"]')];
-    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize chat"]));
+    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize changes"]));
     for (const grip of grips) {
       expect(grip.className).toContain("cursor-col-resize");
       expect(grip.querySelector("[data-grip-track]")).not.toBeNull();
@@ -526,13 +526,15 @@ describe("worktree review messaging", () => {
     herdrSeatsReply = JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
     worktreesReply = JSON.stringify([{ path: "/repo/agent-abcdef123", branch: "wt", kind: "agent", head: "abc", locked: false, last_activity: 0, changed: 2, ahead: 1 }]);
     await mountScreen();
-    expect(host.querySelector('[aria-label="Chat rail"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Changes rail"]')).not.toBeNull();
     await click([...host.querySelectorAll("button")].find(b => b.textContent === "Review") ?? null);
     await settle();
     const ask = [...host.querySelectorAll("button")].find(b => b.textContent === "Ask the orchestrator");
     expect(ask?.disabled).toBe(false);
+    await click(host.querySelector('[aria-label="Session view"] button:last-child'));
     await click(ask ?? null);
-    expect(host.querySelector('[aria-label="Chat column"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Changes rail"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Project panel"]')?.closest("[inert]")).toBeNull();
     expect(host.querySelector('[aria-label="Project panel"]')?.textContent).toBe("About agent abcdef1's worktree (2 files): ");
   });
 });

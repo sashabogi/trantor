@@ -514,8 +514,8 @@ function decodeOrchStatus(payload: OrchStatusRaw): OrchStatusDecoded {
   };
 }
 
-export function Chat({ project, seat = "orchestrator", machine, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
-  project: string; seat?: string; machine?: string; sessionId?: string; dock: Dock; onDock: (d: Dock) => void; onClose: () => void;
+export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
+  project: string; onOpenTerminal?: () => void; seat?: string; machine?: string; sessionId?: string; dock: Dock; onDock: (d: Dock) => void; onClose: () => void;
   /** The shell adds workspace actions to the session header through this render seam. */
   renderHeader?: (state: ChatHeaderState) => ReactNode;
   /** #14327: "v2" draws the 2.0 transcript and a single session header. */
@@ -1511,7 +1511,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
           </div>
         )}
         {showTerminal && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
-          dialog={dialog} preview={unknown ? preview : ""} open={() => openWorkspaceSeat(project, seat)}
+          dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && live?.visible && live.target === binding?.pane ? choice => answerAsk(live, { choice }) : undefined} />}
         <div ref={foot} />
       </div>

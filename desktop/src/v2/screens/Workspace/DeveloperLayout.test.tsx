@@ -38,7 +38,6 @@ const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: ({ agent, intera
 
 const now = Date.now();
 const PEERS: Peer[] = [
-  { session: "orchestrator:trantor", project: "trantor", online: true, lastSeen: now, kind: "agent", llm: "claude" },
   { session: "codex-8:trantor", project: "trantor", online: true, lastSeen: now, status: "working", kind: "agent", llm: "codex" },
 ];
 const client = () => new HubClient("http://hub.test", async ({ path }) => {
@@ -82,7 +81,7 @@ beforeEach(() => {
     if (command === "term_detach") { detached.push(named.sub); return null; }
     if (command === "term_write") { written.push({ sub: named.sub, data: named.data }); return "1"; }
     if (command === "problems_checks") return "[]";
-    if (command === "herdr_seats") return "[]";
+    if (command === "herdr_seats") return JSON.stringify([{ project: "trantor", agent: "orchestrator", kind: "orch", surface: "s1" }]);
     if (command === "identity_name") return "operator";
     if (command === "project_files") return ROOTS;
     if (command === "read_file") return JSON.stringify({ text: "hello", truncated: false, bytes: 5 });
@@ -147,7 +146,10 @@ describe("the Developer layout", () => {
     expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
     expect([...(centre?.querySelectorAll('[role="tablist"][aria-label="Bottom panel tabs"] [role="tab"]') ?? [])].map(t => t.textContent))
       .toEqual(["Agent", "Terminal", "Output", "Problems"]);
-    expect(host.querySelector('aside[aria-label="Chat column"] section[aria-label="Project panel"]')).not.toBeNull();
+    expect(host.querySelector('#bottom-panel-agent section[aria-label="Project panel"]')).not.toBeNull();
+    const changes = host.querySelector('aside[aria-label="Changes column"]');
+    expect(changes?.textContent).toContain("bin/a.mjs");
+    expect(changes?.textContent).toContain("new");
     expect(host.querySelector('[data-slot="seat"]')).toBeNull();
   });
 
@@ -170,7 +172,7 @@ describe("the Developer layout", () => {
     await click(host.querySelector('[role="tab"][id="bottom-panel-tab-agent"]'));
     const activity = () => host.querySelector('[data-testid="seat-agent"]');
 
-    expect(activity()?.getAttribute("data-seat")).toBe("orchestrator:trantor");
+    expect(activity()?.getAttribute("data-seat")).toBe("__orchestrator__");
     const codex = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')].find(t => (t.getAttribute("aria-label") ?? "").startsWith("codex-8"));
     await click(codex ?? null);
     expect(activity()?.getAttribute("data-seat")).toBe("codex-8:trantor");
@@ -194,6 +196,8 @@ describe("the Developer layout", () => {
     }));
     const panes: WorkspacePanes = { ...PANES, TerminalPane: props => <TerminalPane {...props} deps={doubles.get(props.agent)?.deps} /> };
     await mount(undefined, panes);
+    expect(host.querySelector('[data-interactive="false"]')).not.toBeNull();
+    await click(button("Terminal", host.querySelector('[aria-label="Session view"]') ?? host));
     const terminal = host.querySelector('[data-interactive="true"]');
     expect(terminal).not.toBeNull();
     expect(attached).toEqual(["pane-orchestrator"]);
@@ -356,7 +360,7 @@ describe("switching modes keeps work", () => {
     const pinned = host.querySelector('[aria-label="orchestrator agent tab"]');
     expect(pinned?.querySelector("span")).not.toBeNull();
     const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
-    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser"]);
+    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Session", "Browser"]);
     expect(views.every(t => !t.textContent)).toBe(true);
     expect(host.querySelector('[aria-label="Scroll tabs right"]')).not.toBeNull();
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "four.ts" }); });
@@ -459,6 +463,7 @@ describe("Mixed mode (#14621)", () => {
   });
   const mountMixed = async () => {
     mem.set(MODE_KEY, "mixed");
+    mem.set("trantor.v2.workspace.seat.trantor", "codex-8:trantor");
     await act(async () => {
       root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={mixedClient()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
     });

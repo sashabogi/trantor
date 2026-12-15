@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// #13987 drill: the chat column resizes, folds to a rail, and its header is icons over the chat, not four tabs.
+// #13987 drill: the Changes column resizes and folds to a rail. Chat keeps its own header.
 // Fakes sit at the Tauri IPC and the hub transport only; the terminal is injected through panes.tsx like Workspace.test does.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -19,8 +19,7 @@ import type { SeatView } from "./seatModel";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// #14512: no close X rides the chat column anymore; the real panel closes from the More menu
-// and the top bar's right toggle, which these tests drive through the slot the screen registers.
+// The top bar's right toggle drives Changes through the panel slot. Chat has its own More menu.
 const PANES = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" />, RightPanel: () => <section aria-label="Project panel" /> };
 const client = () => new HubClient("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ peers: [], tasks: [], holds: [] }) }));
 
@@ -70,8 +69,8 @@ const mountScreen = async () => {
   await act(async () => { root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>); });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 };
-const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize chat"]');
-const column = () => host.querySelector<HTMLElement>('aside[aria-label="Chat column"]');
+const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize changes"]');
+const column = () => host.querySelector<HTMLElement>('aside[aria-label="Changes column"]');
 const widthNow = () => Number(handle()?.getAttribute("aria-valuenow"));
 const click = (el: Element | null) => act(async () => { if (el instanceof HTMLElement) el.click(); });
 const byLabel = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -172,15 +171,15 @@ describe("resizing", () => {
 describe("narrow windows (#14618)", () => {
   // 860px workspace: under 180 + 360 + 320 + 24 = 884, so both side columns become drawers.
   beforeEach(() => { vi.stubGlobal("innerWidth", 860); });
-  const drawer = () => host.querySelector<HTMLElement>('aside[aria-label="Chat drawer"]');
+  const drawer = () => host.querySelector<HTMLElement>('aside[aria-label="Changes drawer"]');
 
-  it("docks chat as a rail and opens it as an overlay drawer from the rail and the top-bar toggle", async () => {
+  it("docks Changes as a rail and opens it as an overlay drawer from the rail and the top-bar toggle", async () => {
     await mountScreen();
     expect(column()).toBeNull();
-    expect(host.querySelector('aside[aria-label="Chat rail"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Changes rail"]')).not.toBeNull();
     expect(host.querySelector('aside[aria-label="Files rail"]')).not.toBeNull();
     expect(getPanelSlot("right")?.open).toBe(false);
-    await click(byLabel("Open chat"));
+    await click(byLabel("Open changes"));
     expect(drawer()).not.toBeNull();
     expect(drawer()?.className).toContain("absolute");
     expect(drawer()?.style.width).toBe("340px");
@@ -192,10 +191,10 @@ describe("narrow windows (#14618)", () => {
 
   it("Esc closes the drawer, and a roomy window restores the docked column", async () => {
     await mountScreen();
-    await click(byLabel("Open chat"));
+    await click(byLabel("Open changes"));
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(drawer()).toBeNull();
-    await click(byLabel("Open chat"));
+    await click(byLabel("Open changes"));
     await resize(1024);
     expect(drawer()).toBeNull();
     expect(column()).not.toBeNull();
@@ -204,7 +203,7 @@ describe("narrow windows (#14618)", () => {
 });
 
 describe("panes as panels (#14250)", () => {
-  it("the chat column is its own panel and its splitter fills the gap on its left", async () => {
+  it("the Changes column is its own panel and its splitter fills the gap on its left", async () => {
     await mountScreen();
     const col = column();
     expect(col?.className).not.toContain("border-l");
@@ -219,7 +218,7 @@ describe("panes as panels (#14250)", () => {
   it("the closed rail is a rounded panel, not a border-l strip", async () => {
     localStorage.setItem(OPEN_KEY, "false");
     await mountScreen();
-    const rail = host.querySelector('aside[aria-label="Chat rail"]');
+    const rail = host.querySelector('aside[aria-label="Changes rail"]');
     expect(rail?.className).toContain("rounded-lg");
     expect(rail?.className).not.toContain("border-[var(--v2-edge)]");
     expect(rail?.className).not.toContain("border-l");
@@ -233,10 +232,10 @@ describe("collapsing", () => {
     expect(getPanelSlot("right")?.open).toBe(true);
     await act(async () => { togglePanel("right"); });
     expect(column()).toBeNull();
-    expect(host.querySelector('aside[aria-label="Chat rail"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Changes rail"]')).not.toBeNull();
     expect(localStorage.getItem(OPEN_KEY)).toBe("false");
     expect(getPanelSlot("right")?.open).toBe(false);
-    await click(byLabel("Open chat"));
+    await click(byLabel("Open changes"));
     expect(widthNow()).toBe(420);
     expect(localStorage.getItem(OPEN_KEY)).toBe("true");
   });
@@ -244,7 +243,7 @@ describe("collapsing", () => {
   it("stays a rail when it was saved closed", async () => {
     localStorage.setItem(OPEN_KEY, "false");
     await mountScreen();
-    expect(byLabel("Open chat")).not.toBeNull();
+    expect(byLabel("Open changes")).not.toBeNull();
   });
 });
 
@@ -385,14 +384,16 @@ describe("branch chip into the left column (#14630)", () => {
     expect(localStorage.getItem("trantor.v2.scm.branches")).toBe("true");
   });
 
-  it("a seat chat's chip opens the left column on that seat's row", async () => {
+  it("the orchestrator chip stays scoped to the checkout beside a crew seat in Split", async () => {
     await mountReal();
     await click(seatTab());
-    expect(chip()).not.toBeNull();
+    expect(chip()?.closest("[data-agent-parking]")).toBeTruthy();
+    await click(host.querySelector('[title^="Split:"]'));
+    expect(chip()?.closest('[data-agent-slot="__orchestrator__"]')).toBeTruthy();
     await click(chip());
     expect(host.querySelector('aside[aria-label="Source control"]')).not.toBeNull();
     expect(host.querySelector('[data-section-body="branches"]')).not.toBeNull();
-    expect(host.querySelector('[data-scope-row="codex-8"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect(host.querySelector('[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector('[data-scope-row="codex-8"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector('[data-scope-row="main"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 });

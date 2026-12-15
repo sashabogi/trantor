@@ -19,10 +19,11 @@ import type { Crew } from "./useCrew";
 export type WorkTab = "terminal" | "changes" | "browser";
 
 // #14505: the browser is the project's, not one seat's, so every seat row — helpers included — gets it.
-const viewTabs = (seat: SeatView): { id: WorkTab; label: string }[] =>
-  seat.isHelper
-    ? [{ id: "terminal", label: "Terminal" }, { id: "browser", label: "Browser" }]
-    : [{ id: "terminal", label: "Terminal" }, { id: "changes", label: "Changes" }, { id: "browser", label: "Browser" }];
+function viewTabs(seat: SeatView): { id: WorkTab; label: string }[] {
+  const tabs: { id: WorkTab; label: string }[] = [{ id: "terminal", label: seat.isOrchestrator ? "Session" : "Terminal" }];
+  if (!seat.isHelper && !seat.isOrchestrator) tabs.push({ id: "changes", label: "Changes" });
+  return [...tabs, { id: "browser", label: "Browser" }];
+}
 
 /** The items of the seat's "..." menu: Swap agent and Stop seat. The orchestrator has none (it is managed from its own window) and a helper is stopped from its tab.
  *  #14842: the seat tab's right-click menu and hover stop open these same items. */
