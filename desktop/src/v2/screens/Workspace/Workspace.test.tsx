@@ -4,7 +4,8 @@
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import { HubClient, type Card, type FileHold, type Peer } from "../../../shared/api/client";
 import type { Composer } from "../../../features/chat/Composer";
 import { surfaceFor, type HerdrSeat } from "../../../features/workspace/herdr";
@@ -763,4 +764,51 @@ it("openWorkspaceSeat focuses the orchestrator chat when jumping to __orchestrat
   expect(chatBox).not.toBeNull();
   expect(document.activeElement).toBe(chatBox);
   takeWorkspaceSeat("trantor");
+});
+
+it("keeps one orchestrator session and takes one main-webview drop after face and layout switches", async () => {
+  mockWindows("main");
+  mockIPC((command, args) => {
+    ipc.push({ command, args });
+    if (command === "herdr_seats") return JSON.stringify([{ project: "trantor", agent: "claude", surface: "s1", kind: "orch" }]);
+    if (command === "chat_watch") return { current: 1, generation: 1, binding: {
+      project: "trantor", machine: "mac", seat: "orchestrator", sessionId: "session", pane: "s1", worktree: "/projects/trantor",
+    } };
+    if (command === "orchestrator_chat") return JSON.stringify([[{ role: "user", blocks: [{ kind: "text", text: "Progress?" }], ts: now }], [], 1,
+      { model: "", version: "", branch: "main", context: { tokens: null, window: 0, frac: null } }]);
+    if (command === "handoff_states") return [];
+    if (command === "sessions_list") return "[]";
+    if (command === "attachment_info") return { bytes: 2048, thumb: null };
+    if (command === "plugin:window|scale_factor") return 2;
+    return null;
+  }, { shouldMockEvents: true });
+  const panes = { ...DEFAULT_PANES, TerminalPane: PANES.TerminalPane };
+  await act(async () => {
+    root.render(<WorkspacePanesContext.Provider value={panes}>
+      <WorkspaceScreen client={fakeClient([])} project="trantor" onNavigate={() => {}} />
+    </WorkspacePanesContext.Provider>);
+  });
+  const slot = '[data-agent-slot="__orchestrator__"]';
+  const transcript = host.querySelector(slot + ' [data-testid="transcript"]');
+  expect(transcript?.textContent).toContain("Progress?");
+  const terminal = host.querySelector(slot + ' [data-testid="terminal"]');
+  expect(terminal?.closest("[inert]")).toBeTruthy();
+  const face = (label: string) => [...host.querySelectorAll(slot + ' [aria-label="Session view"] button')].find(b => b.textContent === label) ?? null;
+  for (const layout of ["Split", "Grid", "Focus"]) {
+    await click(host.querySelector('[aria-label="Layout"] button[title^="' + layout + ':"]'));
+    await click(face("Terminal"));
+    expect(transcript?.closest("[inert]")).toBeTruthy();
+    expect(terminal?.closest("[inert]")).toBeNull();
+    await click(face("Chat"));
+    expect(host.querySelector(slot + ' [data-testid="transcript"]')).toBe(transcript);
+    expect(host.querySelector(slot + ' [data-testid="terminal"]')).toBe(terminal);
+    expect(transcript?.closest("[inert]")).toBeNull();
+  }
+  expect(host.querySelectorAll("[data-chat-drop-target]")).toHaveLength(1);
+  expect(host.querySelector('aside[aria-label="Changes column"] [data-chat-drop-target]')).toBeNull();
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(transcript);
+  await act(async () => { await emit("tauri://drag-drop", { paths: ["/tmp/shot.png"], position: { x: 20, y: 40 } }); });
+  expect(host.querySelectorAll(slot + " [data-chip]")).toHaveLength(1);
+  expect(ipc.filter(c => c.command === "chat_watch")).toHaveLength(1);
+  expect(ipc.filter(c => c.command === "app_log" && JSON.stringify(c.args).includes("drag #15451 frontend composer2 phase=drop"))).toHaveLength(1);
 });
