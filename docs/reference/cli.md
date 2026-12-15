@@ -101,7 +101,9 @@ Run this snippet from the repository root. `node bin/cli.mjs --help` prints the 
 
 ## Shared worktree files
 
-Seats link the main checkout’s `.env`, `.env.*`, and `node_modules` by default, at the root and in directories containing tracked project files (including `desktop`). Use `trantor config set projects.<project>.sharedFiles clone` for independent copies, `off` to disable, or `link` for the default. The setting is registered in the shared config schema used by the CLI and desktop Settings; `trantor config unset projects.<project>.sharedFiles` restores the default.
+Seats link the main checkout’s `.env`, `.env.*`, and `node_modules` by default, at the root and in directories containing tracked project files (including `desktop`). Use `trantor config set sharedFiles clone` for independent copies, `off` to disable, or `link` for the default. The setting is registered in the shared config schema used by the CLI and desktop Settings; `trantor config unset sharedFiles` restores the default. A project can override the machine setting with `sharedFiles` (`link`, `clone`, or `off`) in its existing `.trantor/worktree.json`; an explicit project value wins.
+
+A new `node_modules` link requires byte-identical `pnpm-lock.yaml` and/or `package-lock.json` in that directory in both checkouts. If either checkout has a lockfile the other lacks, any lockfile differs, or neither lockfile exists, linking is skipped and the reason is logged. Env links are unaffected. Existing seat paths are preserved even if locks subsequently change.
 
 Clones preserve dependency symlinks, including pnpm’s relative store links; links to external packages still require those packages. Existing seat paths, including dangling symlinks, are kept on reuse; changing the setting affects only missing paths. Tracked files and env templates are skipped. Shared paths are excluded through Git’s local `info/exclude`; no env files or dependencies are committed. Explicit `provision` entries take precedence. In link mode, edits through a link also change the main checkout’s file.
 

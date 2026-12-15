@@ -36,22 +36,26 @@ try {
     put(root, "desktop/package.json", '{}');
     put(root, ".env.tracked", "tracked\n");
     const home = join(base, `home-${name}`);
-    const key = `projects.${name}.sharedFiles`;
+    const key = "sharedFiles";
     if (mode === "invalid") {
       check("config rejects invalid sharing mode", () => assert.notEqual(config(home, "set", key, mode).status, 0));
-      put(home, ".agent-bus/config.json", JSON.stringify({ projects: { [name]: { sharedFiles: mode } } }));
+      put(home, ".agent-bus/config.json", JSON.stringify({ sharedFiles: mode }));
     } else {
-      const result = config(home, "set", mode ? key : "projects.other.sharedFiles", mode || "off");
-      assert.equal(result.status, 0, result.stderr);
-      check(`${name} is exposed by config with project scope`, () => {
+      if (mode) {
+        const result = config(home, "set", key, mode);
+        assert.equal(result.status, 0, result.stderr);
+      }
+      check(`${name} is exposed by machine config`, () => {
         const read = config(home, "get", key);
         assert.equal(read.status, 0, read.stderr);
         assert.equal(JSON.parse(read.stdout).value, mode || "link");
         const list = JSON.parse(config(home, "list").stdout);
-        assert.ok(list.settings.some(row => row.key === (mode ? key : "projects.other.sharedFiles") && row.doc.includes("link")));
+        assert.ok(list.settings.some(row => row.key === key && row.doc.includes("link")));
       });
     }
-    git(root, "add", "desktop/package.json", ".env.tracked");
+    put(root, "pnpm-lock.yaml", "base\n");
+    put(root, "desktop/package-lock.json", "base\n");
+    git(root, "add", "desktop/package.json", ".env.tracked", "pnpm-lock.yaml", "desktop/package-lock.json");
     git(root, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
     put(root, ".env", "SECRET=local\n");
     put(root, "desktop/.env.local", "DESKTOP=local\n");
