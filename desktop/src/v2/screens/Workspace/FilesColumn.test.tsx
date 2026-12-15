@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // #13987/#14044 drill: the left column is a source control sidebar that folds to a rail, resizes,
-// remembers itself, opens files, and opens Code on a clicked change or commit. Fakes sit at the
+// remembers itself, opens files, and routes changes and commits to the right review or the center fallback. Fakes sit at the
 // Tauri IPC and the hub transport only; the terminal is injected through panes.tsx like Workspace.test does.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -11,12 +11,12 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { MODE_KEY } from "../../shell/shellMode";
 import { queueReviewMessage, takeReviewMessage } from "../../ui/ScmSidebar/reviewScope";
-import { takeOpenIntent } from "../../shell/openIntent";
+import { takeOpenIntent, setOpenIntent } from "../../shell/openIntent";
 import { resetOpenTabs } from "../Code/useTabs";
 import { getPanelSlot, togglePanel } from "../../shell/panelSlots";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { OPEN_KEY, FILES_OPEN_KEY } from "./chatColumnState";
+import { OPEN_KEY, FILES_OPEN_KEY, REVIEWS_RIGHT_KEY, reviewTargetKey } from "./chatColumnState";
 import { LEGACY_KEYS, sizeKey } from "./layoutState";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -109,6 +109,8 @@ beforeEach(() => {
         : { ...PANEL, status: [...PANEL.status, ...untracked] });
     }
     if (command === "file_diff") return "";
+    if (command === "git_show") return JSON.stringify({ sha: "abc1234", files: [{ path: "bin/a.mjs", status: "M", plus: 1, minus: 1 }], patch: "", truncated: false });
+    if (command === "git_commit_meta") return JSON.stringify({ sha: "abc1234", author: "orchestrator", when: "2 hours ago", subject: "Land the checkout panel", message: "Land the checkout panel", parents: [], github_url: null });
     if (command === "plugin:event|listen") return 1;
     return null;
   });
@@ -347,22 +349,65 @@ describe("the source control sidebar (#14044)", () => {
     expect(col?.querySelector('[data-section-body="commits"]')).toBeNull();
   });
 
-  // #14619: documents open in the Workspace centre; nothing navigates to a Code lens any more.
-  it("clicking a changed file opens its diff as a document in the centre", async () => {
+  it("clicking a changed file opens its diff in the right review, not a center document", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(navigated).toEqual([]);
-    expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
-    expect(docsShown()).toBe(true);
+    expect(docTabs()).toEqual([]);
+    expect(docsShown()).toBe(false);
+    expect(host.querySelector('[data-review-target="diff:"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Changes column"] h2')?.textContent).toContain("bin/a.mjs");
+    expect(JSON.parse(localStorage.getItem(reviewTargetKey("trantor")) ?? "null")).toEqual({ kind: "diff", scope: null, path: "bin/a.mjs" });
   });
 
-  it("clicking a commit opens the history document with that commit", async () => {
+  it("clicking a commit opens its diff in the right review", async () => {
     await mountScreen();
     await click(column()?.querySelector('button[data-section-toggle="commits"]') ?? null);
     await click(column()?.querySelector('[data-sha="abc1234"]') ?? null);
+    await settle();
     expect(navigated).toEqual([]);
+    expect(docTabs()).toEqual([]);
+    expect(host.querySelector('[data-review-target="commit:"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Changes column"]')?.textContent).toContain("Land the checkout panel");
+    expect(host.querySelector('[data-testid="history-document"]')).toBeNull();
+    await click(host.querySelector('aside[aria-label="Changes column"] button[title="bin/a.mjs"]') ?? null);
+    expect(JSON.parse(localStorage.getItem(reviewTargetKey("trantor")) ?? "null")).toEqual({ kind: "commit", scope: null, sha: "abc1234", path: "bin/a.mjs" });
+  });
+
+  it("opens the center diff when right reviews are off", async () => {
+    localStorage.setItem(REVIEWS_RIGHT_KEY, "false");
+    await mountScreen();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
+    expect(docsShown()).toBe(true);
+    expect(host.querySelector("[data-review-target]")).toBeNull();
+  });
+
+  it("opens center History when the right column is closed", async () => {
+    localStorage.setItem(OPEN_KEY, "false");
+    await mountScreen();
+    await click(column()?.querySelector('button[data-section-toggle="commits"]') ?? null);
+    await click(column()?.querySelector('[data-sha="abc1234"]') ?? null);
     expect(docTabs()).toEqual(["history:"]);
     expect(host.querySelector('[data-testid="history-document"]')).not.toBeNull();
+  });
+
+  it("a landed commit picked inside center History moves its review to the right", async () => {
+    setOpenIntent("trantor", { kind: "commit", sha: "abc1234" });
+    await mountScreen();
+    expect(docTabs()).toEqual(["history:"]);
+    await click(host.querySelector('[data-slot="documents"] [data-sha="abc1234"]') ?? null);
+    await settle();
+    expect(host.querySelector('[data-review-target="commit:"]')).not.toBeNull();
+    expect(docTabs()).toEqual(["history:"]);
+  });
+
+  it("restores the project's reviewed file and scope", async () => {
+    localStorage.setItem(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: null, path: "src/staged.ts" }));
+    await mountScreen();
+    expect(host.querySelector('[data-review-target="diff:"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Changes column"] h2')?.textContent).toContain("src/staged.ts");
+    expect(docTabs()).toEqual([]);
   });
 
   it("opens a file from the tree as an editor document", async () => {
@@ -484,7 +529,7 @@ describe("Branches and seats (#14047)", () => {
 
   // #13938 drill, the leg 2.1.62 failed: a remote seat's changed-file row opens its diff vs base,
   // read over machines.remotehost.ssh, rendered by the local diff view.
-  it("clicking a remotehost seat's changed file opens its diff as a remote document in the centre", async () => {
+  it("clicking a remotehost seat's changed file opens its diff in the right review", async () => {
     remoteSeat = true;
     worktreeStatusReply = JSON.stringify({
       statuses: [{
@@ -502,12 +547,12 @@ describe("Branches and seats (#14047)", () => {
     await click(fileRow ?? null);
     await settle(); await settle();
     expect(navigated).toEqual([]);
-    expect(docTabs()).toEqual(["remote:remotehost:codex-8"]);
-    expect(docsShown()).toBe(true);
+    expect(docTabs()).toEqual([]);
+    expect(host.querySelector('[data-review-target="diff:codex-8"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="remote-code"]')).not.toBeNull();
     expect(host.querySelector('[data-diff-scroll]')?.textContent).toContain("remote change");
     expect(ipc.find(c => c.command === "remote_file_patch")?.args).toMatchObject({ project: "trantor", agent: "codex-8", machine: "remotehost", path: "bin/cli.mjs" });
-    expect(host.querySelector('[data-doc-scope]')?.textContent).toContain("codex-8 on remotehost, read only");
+    expect(host.querySelector('[data-testid="remote-code"]')?.textContent).toContain("codex-8's worktree on remotehost, read only");
   });
 });
 

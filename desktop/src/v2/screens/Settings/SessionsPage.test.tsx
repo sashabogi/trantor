@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionsPage } from "./SessionsPage";
+import { REMEMBER_PROJECT_KEY, REVIEWS_RIGHT_KEY } from "../Workspace/chatColumnState";
 import { configFixture, field, fill, click, submit } from "./CrewConfig.testkit";
 import { filterSections } from "./sections";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -10,9 +11,31 @@ import { filterSections } from "./sections";
 let host: HTMLDivElement;
 let root: Root;
 let fixture: ReturnType<typeof configFixture>;
-beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture(); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+let mem: Map<string, string>;
+beforeEach(() => {
+  mem = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
+  });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host); fixture = configFixture();
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 const render = (query = "") => act(async () => root.render(<SessionsPage query={query} project="alpha" projects={["alpha", "beta"]} api={fixture.api} />));
+
+it.each([
+  ["review", "Open reviews in the right column", REVIEWS_RIGHT_KEY],
+  ["memory", "Remember per project", REMEMBER_PROJECT_KEY],
+])("shows and saves the %s session preference", async (query, label, key) => {
+  await render(query);
+  const toggle = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(mem.get(key)).toBe("false");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => toggle.click());
+  expect(mem.get(key)).toBe("true");
+});
 
 it.each([["resumeOnRestore", "Restore after reboot"], ["frozenProjects", "Frozen projects"]])("reads and saves %s as a project multi-select", async (key, title) => {
   fixture.values.set(key, ["alpha", "stored-project"]); await render(key);
@@ -92,6 +115,6 @@ it("shows per-project probes and their edit path without executing or editing co
   expect(host.querySelector("textarea, input, button")).toBeNull();
 });
 
-it.each(["resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
+it.each(["review", "memory", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
   expect(filterSections(query).map(section => section.id)).toContain("sessions");
 });
