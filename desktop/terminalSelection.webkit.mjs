@@ -63,12 +63,18 @@ async function checkSelection(page, mode, plain) {
   const selection = () => page.evaluate(() => session.getSelection());
   const modifier = plain ? [] : ["Alt"];
   await page.mouse.move(x + w * 0.2, y);
+  const reports = () => page.evaluate(() => sent.filter(data => data.startsWith("\x1b[<")));
+  if (mode === 1003 && !plain) assert.ok((await reports()).length > 0);
+  await page.evaluate(() => { sent.length = 0; });
   if (!plain) await page.keyboard.down("Alt");
   await page.mouse.down();
-  await page.mouse.move(x + w * 5.1, y, { steps: 10 });
+  await page.mouse.move(x + w * 2.1, y, { steps: 4 });
+  if (mode === 1000) await setTracking();
+  await page.mouse.move(x + w * 5.1, y, { steps: 6 });
   await page.mouse.up();
   if (!plain) await page.keyboard.up("Alt");
   assert.equal(await selection(), "alpha");
+  assert.deepEqual(await reports(), []);
   if (mode === 1000) await setTracking();
   await page.mouse.move(x + w * 12, y);
   assert.equal(await selection(), "alpha", "selection lost before reaching Add to chat");
@@ -80,6 +86,9 @@ async function checkSelection(page, mode, plain) {
   await page.keyboard.press("k");
   await page.waitForFunction(() => sent.includes("k"));
   assert.equal(await selection(), "");
+  await page.mouse.click(x + w * 14, y);
+  if (plain) assert.deepEqual(await reports(), []);
+  else assert.ok((await reports()).some(data => data.startsWith("\x1b[<0;")));
   console.log("passed", mode, plain ? "plain" : "Option");
 }
 

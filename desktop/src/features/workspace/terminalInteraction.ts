@@ -77,6 +77,19 @@ export function copyTerminalSelection(event: KeyboardEvent, selection: string, c
 export function attachTerminalInteraction(term: Terminal, host: HTMLElement, project: string, agent?: string) {
   const down = (event: MouseEvent) => forcePlainDrag(event, term.modes.mouseTrackingMode !== "none");
   host.addEventListener("mousedown", down, true);
+  // Reasserting the current mouse protocol makes xterm 5 disable selection again,
+  // clearing even a drag in progress. Leave real changes and compound DECSETs intact.
+  const tracking = new Map([[9, "x10"], [1000, "vt200"], [1002, "drag"], [1003, "any"]]);
+  const repeat = term.parser.registerCsiHandler({ prefix: "?", final: "h" }, params =>
+    params.length === 1 && !Array.isArray(params[0]) && tracking.get(params[0]) === term.modes.mouseTrackingMode);
+
+  // In any-motion mode xterm treats hover reports as user input, clearing the selection
+  // before onData can filter them. Let the screen's linkifier run before the root reporter.
+  const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
+  const hover = (event: MouseEvent) => {
+    if (!event.buttons && term.modes.mouseTrackingMode === "any" && term.hasSelection()) event.stopPropagation();
+  };
+  screen?.addEventListener("mousemove", hover);
   term.attachCustomWheelEventHandler(event => {
     if (!plainDragEnabled()) return true;
     event.preventDefault();
@@ -86,5 +99,10 @@ export function attachTerminalInteraction(term: Terminal, host: HTMLElement, pro
   const links = term.registerLinkProvider(terminalLinkProvider(term, link => {
     void openTerminalLink(project, link, agent).catch(() => {});
   }));
-  return () => { host.removeEventListener("mousedown", down, true); links.dispose(); };
+  return () => {
+    host.removeEventListener("mousedown", down, true);
+    screen?.removeEventListener("mousemove", hover);
+    repeat.dispose();
+    links.dispose();
+  };
 }
