@@ -71,10 +71,17 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 const mount = async () => {
   await act(async () => {
     root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>);
+    await vi.advanceTimersByTimeAsync(30);
+    await vi.advanceTimersByTimeAsync(30);
   });
-  await advance(30); await advance(30);
 };
 const setMode = async (mode: Mode) => { await act(async () => { saveMode(mode); }); };
+const settleMode = async (mode: Mode) => {
+  await act(async () => {
+    saveMode(mode);
+    await vi.advanceTimersByTimeAsync(180);
+  });
+};
 const panel = () => host.querySelector('section[aria-label="Project panel"]');
 const transcriptText = () => panel()?.querySelector('[data-testid="transcript"]')?.textContent ?? "";
 
@@ -98,8 +105,7 @@ describe("the chat column across mode switches (#14733)", () => {
     const transcript = panel()?.querySelector('[data-testid="transcript"]');
     for (let round = 0; round < 10; round++) {
       for (const mode of ["developer", "mixed", "orchestrator"] as const) {
-        await setMode(mode);
-        await advance(180);
+        await settleMode(mode);
         expectChatShown();
       }
     }
@@ -130,8 +136,7 @@ describe("the chat column across mode switches (#14733)", () => {
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
     for (const mode of ["developer", "mixed", "orchestrator"] as const) {
       top = 0;
-      await setMode(mode);
-      await advance(180);
+      await settleMode(mode);
       if (mode !== "mixed") expect(top).toBe(1800);
     }
   });
