@@ -356,7 +356,6 @@ describe("selection and inspector", () => {
     expect(items.some(e => e.textContent?.startsWith("Kimi"))).toBe(true);
     await act(async () => { items.find(e => e.textContent?.startsWith("Kimi"))?.click(); });
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-    await click([...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(e => e.textContent === "Swap to Kimi") ?? null);
     // SAFETY: ipc records every Tauri call as { command, args }; the crew bridge sends { project, args }.
     const swap = ipc.filter(c => c.command === "workspace_cli").map(c => (c.args as { project: string; args: string[] }).args).find(a => a[0] === "swap");
     expect(swap).toEqual(["swap", "glm-5", "kimi", "--json"]);
