@@ -31,7 +31,7 @@ beforeEach(() => {
     if (command === "app_log") return null;
     // SAFETY: the tested CLI bridges pass an argument array in their IPC payload.
     const { args } = payload as { args: string[] };
-    if (command === "machine_cli") return JSON.stringify({ ok: true, local: "mac", machines: [{ label: "netcup", name: "Build server", available: true }] });
+    if (command === "machine_cli") return JSON.stringify({ ok: true, local: "mac", machines: [{ label: "buildbox", name: "Build server", available: true }] });
     commands.push(args);
     if (args[0] === "agent-settings") return JSON.stringify({ agents: [agent] });
     if (args[0] === "balances") return JSON.stringify({ balances: [] });
@@ -47,16 +47,16 @@ async function click(label: string) {
   await act(async () => button!.click());
 }
 it("starts the selected agent with the default machine and chosen difficulty through workspace_cli", async () => {
-  saveCrewPreferences({ visible: true, machine: "netcup" });
+  saveCrewPreferences({ visible: true, machine: "buildbox" });
   await act(async () => root.render(<Harness />));
   await click("Add a seat");
   await click("Difficulty: medium"); await click("hard");
   await click("Codex");
-  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "netcup", "--difficulty", "hard"]);
+  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "buildbox", "--difficulty", "hard"]);
   expect(host.textContent).toContain("codex · done");
 });
 it("lets this machine override the remote default and shows a CLI refusal", async () => {
-  saveCrewPreferences({ visible: true, machine: "netcup" });
+  saveCrewPreferences({ visible: true, machine: "buildbox" });
   result = { ok: false, reason: "Policy refused this machine" };
   await act(async () => root.render(<Harness />));
   await click("Add a seat"); await click("Machine: Build server"); await click("This machine"); await click("Codex");
@@ -69,9 +69,9 @@ it("persists settings and updates mounted crew consumers", async () => {
   expect(host.textContent).toContain("Controls hidden");
   const select = host.querySelector<HTMLSelectElement>('select[aria-label="Default machine for new seats"]');
   expect(select).not.toBeNull();
-  await act(async () => { select!.value = "netcup"; select!.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => { select!.value = "buildbox"; select!.dispatchEvent(new Event("change", { bubbles: true })); });
   await click("Add a seat"); await click("Codex");
-  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "netcup", "--difficulty", "medium"]);
+  expect(commands).toContainEqual(["up", "codex", "--json", "--machine", "buildbox", "--difficulty", "medium"]);
 });
 it("describes exhausted quota with the latest blocking reset and ignores scoped windows", () => {
   const reset = "2027-01-02T10:00:00Z";

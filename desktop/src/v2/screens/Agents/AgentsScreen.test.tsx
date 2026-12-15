@@ -130,14 +130,14 @@ describe("AgentsScreen", () => {
   it("Add seat opens the Workspace picker and starts the chosen agent through the crew CLI", async () => {
     await mount();
     await pick("Add seat", "Add a seat", "Kimi");
-    expect(cliCalls).toContainEqual({ project: "trantor", args: ["up", "kimi", "--json"] });
+    expect(cliCalls).toContainEqual({ project: "trantor", args: ["up", "kimi", "--json", "--difficulty", "medium"] });
     expect(host.querySelector('[role="status"]')?.textContent).toContain("kimi · done");
   });
 
   it("Start seat in the roster panel opens the same picker for the project on screen", async () => {
     await mount();
     await pick("Start seat", "Add a seat", "Codex");
-    expect(cliCalls).toContainEqual({ project: "trantor", args: ["up", "codex", "--json"] });
+    expect(cliCalls).toContainEqual({ project: "trantor", args: ["up", "codex", "--json", "--difficulty", "medium"] });
   });
 
   it("swaps a crew seat through the crew CLI; crew seats get no Restart, only the duty seat does", async () => {

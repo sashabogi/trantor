@@ -66,7 +66,7 @@ mod tests {
         assert!(!accepts(&["helper", "run", "anything", "--json"]));
         assert!(!accepts(&["helper", "stop", "--all", "--json"]));
         assert!(accepts(&["up", "codex", "--json", "--difficulty", "hard"]));
-        assert!(accepts(&["up", "codex", "--json", "--machine", "netcup", "--difficulty", "easy"]));
+        assert!(accepts(&["up", "codex", "--json", "--machine", "buildbox", "--difficulty", "easy"]));
         assert!(!accepts(&["up", "codex", "--json", "--difficulty", "--all"]));
         assert!(!accepts(&["down", "codex", "--json", "--difficulty", "easy"]));
         assert!(accepts(&["down", "glm", "--json"]));
