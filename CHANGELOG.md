@@ -4,6 +4,19 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.99 (2026-12-15)
+
+- The orchestrator's chat and terminal now share one panel with a Chat and Terminal switch, and the column on the right shows the changes under review. A prompt that only shows up in the terminal, like a permission question, also shows in the chat and can be answered there.
+- Select text in a file, the terminal or a diff and choose "Add to chat" to put it in your message with where it came from. A screenshot in the composer can get numbered pins before you send it.
+- Providers, seats and machines look the same on every screen, and each machine shows one load figure.
+- Dashboard, Inbox, Agents and the other fleet screens drop the project picker and mode switch, and Agents opens on all projects.
+- Board cards, the Dashboard list and Settings follow your density setting.
+- A new Learning screen lists every lesson, with search and filters by project, author and date.
+
+## CLI 0.18.208 (2026-12-15)
+
+- Tests only: an inbox test no longer fails when the machine is busy.
+
 ## Trantor 2.1.98 (2026-12-15)
 
 - A polish pass across the app. Icons now come from one set at four sizes with a thinner 1.5px stroke, and providers always show their own logo. Selected rows, tabs and switches look the same everywhere, and text that isn't clickable no longer looks like a button.
