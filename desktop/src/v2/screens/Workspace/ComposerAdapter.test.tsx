@@ -9,6 +9,8 @@ import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { AgentCliCompatibility } from "../../../shared/api/client";
 import { ReviewDraftContext } from "./reviewDraft";
 import { draftSlots, emptyDraft } from "../../../features/chat/composerDraft";
+import { writeSavedPrompts, type SavedPrompt } from "../../../features/chat/savedPrompts";
+import { runSavedPrompt } from "../../shell/savedPromptIntent";
 import { ComposerAdapter } from "./ComposerAdapter";
 import { MODE_READ_RETRY_MS, MODE_READ_WINDOW_MS } from "./useAgentMode";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -24,7 +26,7 @@ let calls: Calls;
 beforeEach(() => {
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => mem.get(key) ?? null, setItem: (key: string, value: string) => mem.set(key, value), removeItem: (key: string) => mem.delete(key) });
-  host = document.createElement("div"); document.body.append(host); root = createRoot(host); calls = []; draftSlots.reset(); });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host); calls = []; draftSlots.reset(); writeSavedPrompts([]); });
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); clearMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function ipc(reply: Reply) {
@@ -153,6 +155,27 @@ describe("ComposerAdapter mode menu", () => {
     await flush();
     await open();
     expect(headings()).not.toContain("Mode");
+  });
+});
+
+describe("saved prompts", () => {
+  const prompt: SavedPrompt = { id: "review", name: "Review diff", text: "Review the current diff." };
+
+  it("runs a saved prompt from the composer menu through pane_send", async () => {
+    ipc(claudeAt("default"));
+    writeSavedPrompts([prompt]);
+    await mount();
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Run a saved prompt"]')?.click(); });
+    const item = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(row => row.textContent?.includes(prompt.name));
+    await act(async () => { item?.click(); });
+    expect(calls.filter(call => call.cmd === "pane_send").map(call => call.args)).toEqual([{ target: "w4:p1", text: prompt.text }]);
+  });
+
+  it("runs a prompt requested by Cmd-J through the same composer send path", async () => {
+    ipc(claudeAt("default"));
+    runSavedPrompt("trantor", prompt);
+    await mount();
+    expect(calls.filter(call => call.cmd === "pane_send").map(call => call.args)).toEqual([{ target: "w4:p1", text: prompt.text }]);
   });
 });
 

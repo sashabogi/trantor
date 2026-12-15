@@ -4,7 +4,7 @@ import { Input } from "../../ui/Input";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { ConfigField, NumberSetting, ReadConfig, SaveButtons, StringListSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
-import { keptRows } from "./sections";
+import { useKeptRows } from "./sections";
 
 export const SEAT_WORDS = {
   retirement: "seat retirement idle hours seatRetirement.idleHours disable",
@@ -17,7 +17,7 @@ type Props = { query?: string; projects: string[]; project: string; api?: CrewCo
 export function SeatsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
-  const keep = keptRows(query, "Seats", SEAT_WORDS);
+  const keep = useKeptRows(query, "Seats", SEAT_WORDS);
   return <div className="flex flex-col gap-4">
     {keep.has("retirement") && <NumberSetting api={api} setting="seatRetirement.idleHours" title="Retire idle seats after (hours)" min={0}
       description="Retire idle crew seats after this many hours. Set 0 to disable idle retirement." />}

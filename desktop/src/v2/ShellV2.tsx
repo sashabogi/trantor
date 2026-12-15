@@ -32,6 +32,7 @@ import { useDecisionsFor } from "./shell/decisionsAdapter";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
 import { JumpPalette } from "./shell/JumpPalette";
+import { runSavedPrompt } from "./shell/savedPromptIntent";
 import { ProjectFrame, shellProjectStyle } from "./shell/ProjectFrame";
 import { AllProjects, ClassicLens, MessagesLens } from "./shell/ClassicLenses";
 import { DashboardScreen } from "./screens/Dashboard";
@@ -248,7 +249,9 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         <JumpPalette
           client={data.client}
           orchestratorStates={data.states}
+          activeProject={data.active}
           onJump={row => { if (row.project) onNavigate("workspace", row.project); }}
+          onRunPrompt={prompt => { runSavedPrompt(data.active, prompt); onNavigate("workspace", data.active); }}
           onClose={() => setJumpOpen(false)}
         />
       )}

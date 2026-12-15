@@ -43,9 +43,15 @@ describe("nav search", () => {
     expect(filterSections("zzzz")).toEqual([]);
   });
 
+  it("builds search hits from config schema keys and descriptions", () => {
+    const schema = [{ key: "publishUsage", type: "boolean" as const, default: true, doc: "Synchronize billing telemetry with hubs." }];
+    expect(filterSections("billing telemetry", schema).map(section => section.id)).toEqual(["accounts"]);
+    expect(filterSections("billing telemetry")).toEqual([]);
+  });
+
   it("lists only sections with real content", () => {
     expect(SECTIONS.map(s => s.id)).toEqual([
-      "general", "notifications", "keyboard", "accounts", "phone", "agents", "autonomy", "seats", "sessions", "source", "extensions", "hub", "machines", "identity", "privacy", "guardian", "about",
+      "general", "notifications", "keyboard", "accounts", "phone", "prompts", "agents", "autonomy", "seats", "sessions", "source", "extensions", "hub", "machines", "identity", "privacy", "guardian", "about",
     ]);
   });
 

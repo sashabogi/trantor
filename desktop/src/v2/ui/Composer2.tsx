@@ -1,7 +1,8 @@
 import { BrandMark } from "../../features/fleet/BrandMark";
 import { Icon as UIIcon } from "./Icon";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { ArrowUp, Paperclip, Sparkles, Square } from "lucide-react";
+import type { SavedPrompt } from "../../features/chat/savedPrompts";
 import { Avatar } from "./Avatar";
 import { IconButton } from "./IconButton";
 import { useMotionFrame } from "./motionTicker";
@@ -11,6 +12,7 @@ import { brandOfModel, seatLabel } from "./identity";
 import { AttachmentRow } from "./AttachmentRow";
 import type { AttachmentsApi } from "./useAttachments";
 import { ChipMenu, ChoiceIcon, ChoiceRow, LevelPills, MenuHeading, MenuPanel, type Choice } from "./ComposerMenu";
+import { Menu, MenuItem } from "./Menu";
 
 export type { Choice } from "./ComposerMenu";
 
@@ -60,6 +62,8 @@ export type Composer2Props = {
   /** Context window used, 0 to 100; null hides the ring (not reported yet). */
   contextPct: number | null;
   onAttach?: () => void;
+  savedPrompts?: readonly SavedPrompt[];
+  onRunSavedPrompt?: (prompt: SavedPrompt) => void;
   /** #14487: interrupt the running turn — while set, the one action button is Stop and Esc in the
    *  box does the same. The parent decides when a turn is stoppable; omit when it never is. */
   onStop?: () => void;
@@ -196,6 +200,27 @@ function BusySweep() {
   return <span className="v2-composer-sweep" aria-hidden="true"><span ref={frame} className="v2-sweep" /></span>;
 }
 
+function SavedPromptMenu({ prompts, onRun }: { prompts: readonly SavedPrompt[]; onRun: (prompt: SavedPrompt) => void }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLSpanElement>(null);
+  return (
+    <span ref={trigger} className="inline-flex shrink-0">
+      <IconButton label="Run a saved prompt" title="Run a saved prompt" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+        <Sparkles size={14} aria-hidden />
+      </IconButton>
+      <Menu open={open} onClose={() => setOpen(false)} label="Saved prompts" anchorRef={trigger} placement="top" align="right">
+        <MenuHeading>Saved prompts</MenuHeading>
+        {prompts.map(prompt => (
+          <MenuItem key={prompt.id} label={`Run ${prompt.name}`} onSelect={() => onRun(prompt)}>
+            <span className="block font-medium">{prompt.name}</span>
+            <span className="block truncate text-v2-body text-[var(--v2-muted)]">{prompt.text}</span>
+          </MenuItem>
+        ))}
+      </Menu>
+    </span>
+  );
+}
+
 export function Composer2(p: Composer2Props) {
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -285,6 +310,7 @@ export function Composer2(p: Composer2Props) {
         {p.contextPct != null && <Ring pct={p.contextPct} />}
         {att && <input ref={picker} type="file" accept="image/*" multiple hidden aria-label="Choose images to attach"
           onChange={e => { att.pick(Array.from(e.target.files ?? [])); e.target.value = ""; }} />}
+        {p.savedPrompts?.length && p.onRunSavedPrompt ? <SavedPromptMenu prompts={p.savedPrompts} onRun={p.onRunSavedPrompt} /> : null}
         {(att || p.onAttach) && <IconButton label="Attach a file or image"
           title={att ? "Attach images (drop or paste any file or image onto the box)" : "Attach"}
           round onClick={att ? () => picker.current?.click() : p.onAttach}><UIIcon icon={Paperclip} size={14} aria-hidden /></IconButton>}

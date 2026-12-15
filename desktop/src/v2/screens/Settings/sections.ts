@@ -1,6 +1,9 @@
 // The Settings nav model and its search, straight from the artboard's groups (#13994).
+import { createContext, useContext } from "react";
+import type { ConfigMetadata } from "../../../shared/api/config";
+
 export type SectionId =
-  | "general" | "notifications" | "keyboard" | "accounts" | "phone"
+  | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
   | "agents" | "autonomy" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
@@ -21,6 +24,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "keyboard", group: "You", label: "Keyboard", desc: "every shortcut, grouped", rows: ["shortcuts", "keys", "chord", "command palette", "go to file", "quick open"] },
   { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan", "low balance (USD) (EUR) (CNY) threshold prepaid currency lowBalance.USD lowBalance.EUR lowBalance.CNY low quota (%) percent percentage remaining lowQuotaPct publish usage and warnings snapshots hubs publishUsage"] },
   { id: "phone", group: "You", label: "Phone", desc: "pairing, what it may do", rows: ["pair", "qr", "iphone", "relay chat"] },
+  { id: "prompts", group: "You", label: "Saved prompts", desc: "named prompts for the composer and Cmd-J", rows: ["quick commands", "run", "reuse"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude code", "agent clis", "versions", "compatibility"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope"] },
   { id: "seats", group: "Crew", label: "Seats", desc: "retirement, commit authors, environment and limits", rows: ["seatRetirement.idleHours seatRetirement.keep idle hours", "commitAuthor name email git", "per-seat env files", "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS"] },
@@ -43,9 +47,30 @@ export function rowMatches(query: string, ...texts: string[]): boolean {
   return words.every(w => hay.includes(w));
 }
 
-/** Sections whose label, description, group or inner rows match the query. */
-export function filterSections(query: string): SectionDef[] {
-  return SECTIONS.filter(s => rowMatches(query, s.label, s.desc, s.group, s.rows.join(" ")));
+function configSection(key: string): SectionId | null {
+  if (key.startsWith("seatRetirement.") || key.startsWith("projects.")) return "seats";
+  if (["resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWindow", "contextWarnFrac", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames"].includes(key)) return "sessions";
+  if (key.startsWith("lowBalance.") || ["lowQuotaPct", "publishUsage"].includes(key)) return "accounts";
+  if (key.startsWith("update")) return "general";
+  if (["machineLabel", "healthHeartbeat"].includes(key)) return "machines";
+  if (key.startsWith("resourceGuardian.")) return "guardian";
+  if (key === "codeModeProjects") return "source";
+  return null;
+}
+
+export function configBaseKey(key: string): string {
+  return key.replace(/\.<[^>]+>/g, "");
+}
+
+function sectionUsesConfig(section: SectionDef, key: string): boolean {
+  return section.rows.some(row => row.includes(configBaseKey(key)));
+}
+
+/** Sections whose own text or schema-backed controls match the query. */
+export function filterSections(query: string, schema: readonly ConfigMetadata[] = []): SectionDef[] {
+  const registryHits = schema.filter(entry => rowMatches(query, entry.key, entry.doc));
+  return SECTIONS.filter(section => registryHits.some(entry => configSection(entry.key) === section.id && sectionUsesConfig(section, entry.key))
+    || rowMatches(query, section.label, section.desc, section.group, section.rows.join(" ")));
 }
 
 /** The rows of one page that the search keeps; a search that only matched the page keeps every row (#14268). */
@@ -53,4 +78,15 @@ export function keptRows(query: string, section: string, words: Readonly<Record<
   const keys = Object.keys(words);
   const hits = keys.filter(k => rowMatches(query, section, words[k] ?? ""));
   return new Set(hits.length ? hits : keys);
+}
+
+export const SettingsSchemaContext = createContext<readonly ConfigMetadata[]>([]);
+
+export function useKeptRows(query: string, section: string, words: Readonly<Record<string, string>>): ReadonlySet<string> {
+  const schema = useContext(SettingsSchemaContext);
+  const enriched = Object.fromEntries(Object.entries(words).map(([row, fallback]) => {
+    const entries = schema.filter(entry => fallback.includes(configBaseKey(entry.key)));
+    return [row, [fallback, ...entries.flatMap(entry => [entry.key, entry.doc])].join(" ")];
+  }));
+  return keptRows(query, section, enriched);
 }
