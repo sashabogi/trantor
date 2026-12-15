@@ -170,3 +170,8 @@ pub async fn browser_permission_revoke(h: State<'_, BrowserHandle>, project: Str
 pub async fn browser_clear_storage(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
     msg(h.0.clear_storage(&project))
 }
+
+#[tauri::command]
+pub async fn browser_design_mode(h: State<'_, BrowserHandle>, project: String, page: String, action: String) -> Res<serde_json::Value> {
+    msg(h.0.design_mode(&project, &page, &action))
+}
