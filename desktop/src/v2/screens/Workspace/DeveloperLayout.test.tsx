@@ -168,13 +168,42 @@ describe("the Developer layout", () => {
     expect(host.querySelectorAll('[data-agent-slot="__orchestrator__"]')).toHaveLength(1);
   });
 
-  it("renders the left column, the centre with a compact seat strip and documents, the bottom tools and the chat", async () => {
+  it.each(["orchestrator", "mixed", "developer"] as const)("in %s the right strip switches sessions without dismissing the center diff", async mode => {
+    mem.set(MODE_KEY, mode);
+    await mount();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    const center = host.querySelector('[data-region="center"]');
+    const session = host.querySelector('[aria-label="Session column"]');
+    const diff = center?.querySelector("[data-review-target]");
+    expect(diff?.textContent).toContain("new");
+    expect(host.querySelectorAll('[aria-label="Seats"]')).toHaveLength(1);
+    expect(session?.querySelector('[data-slot="seat"]')?.firstElementChild?.hasAttribute("data-ws-seats")).toBe(true);
+    expect(center?.querySelector('[data-ws-seats], [data-seat-view-bar], [aria-label$="agent tab"], [data-agent-slot]')).toBeNull();
+    const seat = (name: string) => session?.querySelector(`[aria-label="Seats"] [aria-label^="${name}"][role="tab"]`) ?? null;
+    const face = () => session?.querySelector('[aria-label="Session view"] button[aria-pressed="true"]')?.textContent;
+    const original = session?.querySelector('[data-agent-slot="__orchestrator__"] [data-testid="terminal"]');
+    expect(original).toBeTruthy();
+    await click(seat("codex-8"));
+    expect(session?.querySelector('[data-agent-slot="codex-8:trantor"] [data-interactive="true"]')).toBeTruthy();
+    expect(seat("codex-8")?.getAttribute("aria-selected")).toBe("true");
+    expect(center?.querySelector("[data-review-target]")).toBe(diff);
+    await click(button("Chat", session?.querySelector('[aria-label="Session view"]') ?? host));
+    expect(face()).toBe("Chat");
+    await click(seat("orchestrator"));
+    expect(seat("orchestrator")?.getAttribute("aria-selected")).toBe("true");
+    expect(session?.querySelector('[data-testid="terminal"]')).toBe(original);
+    expect(face()).toBe(mode === "developer" ? "Terminal" : "Chat");
+    expect(center?.querySelector("[data-review-target]")).toBe(diff);
+    expect(center?.querySelector('[data-review-tab] [aria-selected="true"]')).toBeTruthy();
+  });
+
+  it("renders the left column, documents and bottom tools in the center, and the compact seat strip with chat", async () => {
     await mount();
     const ws = host.querySelector('[data-layout="developer"]');
     expect(ws).not.toBeNull();
     expect(column()).not.toBeNull();
     const centre = ws?.querySelector('[data-region="center"]');
-    expect(centre?.querySelector('[role="tablist"][aria-label="Seats"]')).toBeTruthy();
+    expect(ws?.querySelector('[aria-label="Session column"] [role="tablist"][aria-label="Seats"]')).toBeTruthy();
     expect(centre?.querySelector('[role="tablist"][aria-label="Open documents"]')).not.toBeNull();
     expect(centre?.querySelector('[role="group"][aria-label="Layout"]')).toBeNull();
     expect(centre?.querySelector('section[aria-label="Bottom panel"]')).not.toBeNull();
