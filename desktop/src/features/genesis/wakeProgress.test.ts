@@ -4,12 +4,21 @@
 // breaks this file first.
 import { describe, expect, it } from "vitest";
 import { applyWakeProgress, wakeProgressRowState, wakeProgressText, type WakeProgress } from "./wakeProgress";
-import { WAKE_PENDING_LINE, WAKE_SENT_LINE, type WakeRowState } from "./wakeRow";
+import { classifyWakeOutcome, wakeOutcomeIsTransient, WAKE_PENDING_LINE, WAKE_SENT_LINE, type WakeRowState } from "./wakeRow";
 
 const ev = (phase: WakeProgress["phase"], detail: string | null = null, project = "example-project-i"): WakeProgress =>
   ({ project, phase, detail });
 
 describe("wakeProgress phase mapping (#6201)", () => {
+  it("keeps dialog blocks distinct from delivered prompts across event and command answers", () => {
+    const text = "agent blocked at a dialog — answer it in the pane";
+    const blocked = wakeProgressRowState("kickoff_landed", text);
+    expect(blocked).toEqual({ phase: "outcome", kind: "blocked", text });
+    expect(wakeOutcomeIsTransient(blocked!)).toBe(false);
+    const map = new Map<string, WakeRowState>([["example-project-i", blocked!]]);
+    expect(applyWakeProgress(map, ev("ended"))).toBe(map);
+    expect(classifyWakeOutcome(`kickoff sent into idle pane p · kickoff: ${text}`, null).kind).toBe("blocked");
+  });
   it("reads the gate and the send as kickoff pending/sent on the row", () => {
     expect(wakeProgressRowState("opened", null)).toEqual({ phase: "kickoff", step: "pending" });
     expect(wakeProgressRowState("waiting_idle", null)).toEqual({ phase: "kickoff", step: "pending" });

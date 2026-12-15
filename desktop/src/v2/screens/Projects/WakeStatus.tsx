@@ -10,8 +10,16 @@ import { CheckoutRecovery } from "../../ui/CheckoutRecovery";
 import type { Navigate } from "../../routes";
 import type { WakeRowState } from "../../../features/genesis/wakeRow";
 import { PLAN_HINT, wakeInFlight, wakeNoticeText, wakeStatusLine } from "./wakeModel";
+import { openWorkspaceSeat } from "../../shell/seatIntent";
 
 const TONE = { muted: "text-[var(--v2-muted)]", ok: "text-[var(--v2-ok)]", danger: "text-[var(--v2-bad)]" } as const;
+
+export function OpenWakeTerminal({ project, onNavigate }: { project: string; onNavigate: Navigate }) {
+  return <Button onClick={() => {
+    openWorkspaceSeat(project, "__orchestrator__", "terminal");
+    onNavigate("workspace", project);
+  }}>Open Terminal</Button>;
+}
 
 export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, onDismissHint, onNavigate }: {
   onNavigate: Navigate;
@@ -39,6 +47,7 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, 
         <IconButton label="Dismiss wake status" title="Dismiss wake status" size={24} onClick={() => onDismiss(project)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
       )}
       {line?.retry && line.tone !== "danger" && <Button onClick={() => onRetry(project)}>Try again</Button>}
+      {state?.phase === "outcome" && state.kind === "blocked" && <OpenWakeTerminal project={project} onNavigate={onNavigate} />}
       {line?.text.toLowerCase().includes("no local checkout") && <CheckoutRecovery project={project} onNavigate={onNavigate} />}
       {hint && (
         <span className="flex items-center gap-1.5 text-[var(--v2-muted)]">

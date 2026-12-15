@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import { ensureEnrolled as enrollTofu, loadIdentity, signedPost } from "../hooks/lib/api.mjs";
 import { ensureEnrolled as enrollViaOwnerInvite } from "../lib/enroll.mjs";
 import { setAutonomy } from "../lib/autonomy.mjs";
+import { trustCreatedClaudeProject } from "../lib/claude-project-trust.mjs";
 import { resolveHub, setProjectHub, writeProjectId, isProjectId, devRootFor } from "../lib/project.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -98,7 +99,10 @@ if (permissionsArg != null) {
   die("no terminal to ask in; pass --permissions ask or --permissions bypass");
 }
 
-if (!existed) mkdirSync(dir, { recursive: true });
+if (!existed) {
+  mkdirSync(devRoot, { recursive: true });
+  mkdirSync(dir);
+}
 
 // ── git ─────────────────────────────────────────────────────────────────────────────────────────
 const git = (gitArgs) => spawnSync("git", gitArgs, { cwd: dir, encoding: "utf8" });
@@ -137,6 +141,11 @@ if (existsSync(claude)) {
 // ── hooks — the SAME install trantor init-hooks performs, in the new repo ───────────────────────
 const hook = spawnSync(process.execPath, [join(ROOT, "bin", "init-hooks.mjs")], { cwd: dir, encoding: "utf8" });
 if (hook.status !== 0) die(`hook install failed: ${(hook.stderr || "").trim()}`);
+
+if (!existed) {
+  try { trustCreatedClaudeProject(dir); }
+  catch (error) { console.error(`trantor new: could not record Claude folder trust (${error.message}); answer the folder trust dialog in the Terminal face when starting the orchestrator.`); }
+}
 
 // A new project is a new trust boundary: its harness dial is the operator's explicit #14563
 // answer, so opening it can never inherit another project's — or the machine default's — mode.

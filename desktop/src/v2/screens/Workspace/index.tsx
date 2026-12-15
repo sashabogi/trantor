@@ -39,7 +39,7 @@ import { SeatGrid } from "./SeatGrid";
 import { SeatStrip } from "./SeatStrip";
 import { liveSeats, matchSeatKey, tileSeats, visibleSeats, type Layout, type SeatView } from "./seatModel";
 import { markSeatSeen, onAttentionSeenChange, seatSeenAt } from "../../../shared/attention";
-import { peekWorkspaceSeat, takeWorkspaceSeat, watchWorkspaceSeat } from "../../shell/seatIntent";
+import { peekWorkspaceSeat, takeWorkspaceSeat, watchWorkspaceSeat, workspaceSeatFace } from "../../shell/seatIntent";
 import { useCrew } from "./useCrew";
 import { useSeatDiff } from "./useSeatDiff";
 import { browserHasPage, readStoredTab, restoredTab, storeTab } from "./tabState";
@@ -295,6 +295,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     if (!s.data.seats) return;
     const pending = peekWorkspaceSeat(project);
     if (!pending) return;
+    const requestedFace = workspaceSeatFace(project);
     const isOrchTarget = pending === "__orchestrator__" || pending === "orchestrator";
     const matched = matchSeatKey(seats, pending);
     if (matched) {
@@ -302,10 +303,12 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
       if (isOrchTarget || seats.find(seat => seat.key === matched)?.isOrchestrator) {
         markSeatSeen(matched);
         focusOrchestratorChat();
+        if (requestedFace === "terminal") s.setFace("terminal");
       } else focusSeat(matched);
       return;
     }
     if (isOrchTarget) {
+      if (requestedFace === "terminal") return;
       takeWorkspaceSeat(project);
       markSeatSeen("__orchestrator__");
       focusOrchestratorChat();

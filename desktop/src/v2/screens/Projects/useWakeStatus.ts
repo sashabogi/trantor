@@ -100,5 +100,26 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
     await track(p, invokeFn<string>("project_wake", { project: p, kickoff: PLAIN_WAKE_KICKOFF })).catch(() => {});
   }), [invokeFn, begin, track]);
 
+  useEffect(() => {
+    const blocked = [...wakes].filter(([, state]) => state.phase === "outcome" && state.kind === "blocked").map(([p]) => p);
+    if (!blocked.length) return;
+    let alive = true;
+    let checking = false;
+    const timer = setInterval(async () => {
+      if (checking) return;
+      checking = true;
+      await Promise.all(blocked.map(async p => {
+        try {
+          const status = await invokeFn<string>("orchestrator_status", { project: p });
+          if (!alive) return;
+          if (status === "idle") await retry(p);
+          else if (status === "working") dismiss(p);
+        } catch { /* An unreadable pane does not prove the dialog was answered. */ }
+      }));
+      checking = false;
+    }, 2000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [wakes, invokeFn, retry, dismiss]);
+
   return { wakes, wakeStarts: wakeStarts.current, begin, track, retry, dismiss };
 }

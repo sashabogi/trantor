@@ -9,7 +9,7 @@ export type WakeRowState =
   // send (retries included) until the chain lands.
   | { phase: "kickoff"; step: "pending" | "sent" }
   // #6842 — unseatable: the checkout is a folder of projects; a retry cannot help, the fix can.
-  | { phase: "outcome"; kind: "woken" | "sent" | "busy" | "error" | "unseatable"; text: string };
+  | { phase: "outcome"; kind: "woken" | "sent" | "busy" | "blocked" | "error" | "unseatable"; text: string };
 
 export type WakeOutcome = Extract<WakeRowState, { phase: "outcome" }>;
 
@@ -23,14 +23,18 @@ export const WAKE_SENT_LINE = "kickoff sent — waiting on the session";
 export const WAKE_OUTCOME_MS = 4000;
 
 export function wakeOutcomeIsTransient(state: WakeRowState): boolean {
-  return !(state.phase === "outcome" && (state.kind === "error" || state.kind === "unseatable"));
+  return !(state.phase === "outcome" && (state.kind === "error" || state.kind === "blocked" || state.kind === "unseatable"));
 }
+
+export const wakeBlockedAtDialog = (text: string): boolean => text.includes("blocked at a dialog");
 
 /** Map project_wake's answer to a row outcome. The Rust lines are contracts: ok "kickoff sent
  *  into idle pane X · …" (#6138) and ok "project awake in pane X · …" (#6139); err "… busy in
  *  pane X …" is a live mid-turn orchestrator, err "… is a folder of projects, not a project — <fix>"
  *  is unseatable (#6842), anything else is the error text. */
 export function classifyWakeOutcome(ok: string | null, err: string | null): WakeOutcome {
+  const detail = ok ?? err ?? "wake failed";
+  if (wakeBlockedAtDialog(detail)) return { phase: "outcome", kind: "blocked", text: detail };
   if (ok !== null) {
     return { phase: "outcome", kind: ok.startsWith("kickoff sent") ? "sent" : "woken", text: ok };
   }
@@ -58,6 +62,7 @@ export function wakeRowLine(state: WakeRowState | undefined): { text: string; to
     case "sent": return { text: "kickoff sent", tone: "ok", title: state.text };
     case "woken": return { text: "woken", tone: "ok", title: state.text };
     case "busy": return { text: "busy — the orchestrator is mid-turn", tone: "muted", title: state.text };
+    case "blocked": return { text: "Waiting for you to answer a dialog in Terminal", tone: "danger", title: state.text };
     case "error": return { text: "wake failed — click Wake to retry", tone: "danger", title: state.text };
     case "unseatable": return { text: unseatableFix(state.text), tone: "danger", title: state.text };
   }

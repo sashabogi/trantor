@@ -11,6 +11,9 @@ import { Rail } from "../../shell/Rail";
 import { AllProjects } from "../../shell/ClassicLenses";
 import { liveOrchestratorProjects, useLiveProjects } from "../../shell/useShellData";
 import { RightPanel } from "./RightPanel";
+import { WakeLine } from "../Projects/WakeStatus";
+import { type WakeProgress } from "../../../features/genesis/wakeProgress";
+import { peekWorkspaceSeat, takeWorkspaceSeat, workspaceSeatFace } from "../../shell/seatIntent";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,9 +22,14 @@ let host: HTMLDivElement;
 let root: Root;
 let wakeCalls: unknown[];
 let wakeAnswer: () => Promise<string>;
+let progress: (event: WakeProgress) => void;
+let paneStatus: string;
 beforeEach(() => {
   wakeCalls = [];
   wakeAnswer = async () => "woken";
+  paneStatus = "blocked";
+  progress = () => {};
+  takeWorkspaceSeat("alpha");
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -29,6 +37,7 @@ beforeEach(() => {
   });
   mockIPC(async (command, args) => {
     if (command === "project_wake") { wakeCalls.push(args); return wakeAnswer(); }
+    if (command === "orchestrator_status") return paneStatus;
     if (command === "herdr_seats") return "[]";
     if (command === "plugin:event|listen") return 1;
     if (command === "sessions_list") return "[]";
@@ -40,17 +49,20 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => { root.unmount(); });
   await act(async () => { await new Promise(r => setTimeout(r, 5)); });
   host.remove(); clearMocks(); vi.unstubAllGlobals();
 });
 
-const noListen = async () => () => {};
+const noListen = async (handler: (event: WakeProgress) => void) => { progress = handler; return () => {}; };
 function Harness({ live }: { live: string[] }) {
   const w = useWakeStatus(invoke, noListen);
   const wake = { wakes: w.wakes, start: (p: string) => void w.retry(p) };
   return (
     <>
+      <WakeLine project="alpha" state={w.wakes.get("alpha")} startedAt={undefined} hint={false}
+        onRetry={wake.start} onDismiss={w.dismiss} onDismissHint={() => {}} onNavigate={() => {}} />
       <RightPanel project="alpha" seat={undefined} orchestrator={undefined} onPickBranch={() => {}} onNavigate={() => {}} onClose={() => {}} wake={wake} />
       <Rail screen="workspace" project="alpha" live={live} needsYou={0} update={null} onNavigate={() => {}} onWake={wake.start} />
       <AllProjects projects={["alpha", "beta"]} live={live} onNavigate={() => {}} onWake={wake.start} />
@@ -66,6 +78,36 @@ const startButton = () => [...host.querySelectorAll("button")].find(b => b.textC
 const hoverStarts = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Start "]')].map(b => b.getAttribute("aria-label"));
 
 describe("chat panel empty state", () => {
+  it.each(["idle", "working"])("keeps a live pane's dialog notice until the pane becomes %s", async answeredStatus => {
+    await mount();
+    await click(startButton());
+    await act(async () => {
+      progress({ project: "alpha", phase: "kickoff_landed", detail: "agent blocked at a dialog — answer it in the pane" });
+      progress({ project: "alpha", phase: "ended", detail: null });
+      root.render(<Harness live={["alpha"]} />);
+    });
+    expect(host.textContent).toContain("The orchestrator is waiting for you to answer a dialog in Terminal.");
+    expect(startButton()).toBeNull();
+    const open = [...host.querySelectorAll("button")].find(b => b.textContent === "Open Terminal");
+    expect(open).toBeDefined();
+    await click(open ?? null);
+    expect(peekWorkspaceSeat("alpha")).toBe("__orchestrator__");
+    expect(workspaceSeatFace("alpha")).toBe("terminal");
+    vi.useFakeTimers();
+    // Re-enter the blocked state to install the polling timer under the fake clock.
+    await act(async () => { progress({ project: "alpha", phase: "kickoff_landed", detail: "agent blocked at a dialog — answer it in the pane" }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(wakeCalls).toHaveLength(1);
+    expect(host.textContent).toContain("answer a dialog in Terminal");
+    paneStatus = "unknown";
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(host.textContent).toContain("answer a dialog in Terminal");
+    paneStatus = answeredStatus;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(wakeCalls).toHaveLength(answeredStatus === "idle" ? 2 : 1);
+    expect(host.textContent).not.toContain("answer a dialog in Terminal");
+  });
+
   it("says no orchestrator runs and wakes the project once with the plain kickoff", async () => {
     await mount();
     expect(host.textContent).toContain("No orchestrator is running for this project.");

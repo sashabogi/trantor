@@ -2,7 +2,7 @@
 // workspace/handoffProgress.ts for handoff chains (#6081). Rust marks the chain
 // (wake_in_progress, the mount-time truth) and emits wake-progress at every step, so the sidebar
 // row and chat header never read a woken session as idle. One invoke, one event, owned by genesis.rs.
-import { WAKE_PENDING_LINE, WAKE_SENT_LINE, type WakeRowState } from "./wakeRow";
+import { WAKE_PENDING_LINE, WAKE_SENT_LINE, wakeBlockedAtDialog, type WakeRowState } from "./wakeRow";
 
 export const WAKE_PROGRESS_EVENT = "wake-progress";
 
@@ -42,6 +42,7 @@ export function wakeProgressRowState(phase: WakePhase, detail: string | null): W
     case "kickoff_sent":
       return { phase: "kickoff", step: "sent" };
     case "kickoff_landed": {
+      if (detail && wakeBlockedAtDialog(detail)) return { phase: "outcome", kind: "blocked", text: detail };
       const delivered = detail !== null && /prompt delivered/.test(detail);
       return { phase: "outcome", kind: delivered ? "sent" : "error", text: detail ?? "kickoff ended" };
     }

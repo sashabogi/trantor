@@ -11,6 +11,7 @@ import { MODE_KEY, saveMode, type Mode } from "../../shell/shellMode";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
 import { REMEMBER_PROJECT_KEY, sessionFaceKey } from "./chatColumnState";
+import { openWorkspaceSeat, takeWorkspaceSeat } from "../../shell/seatIntent";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -103,6 +104,21 @@ function expectChatShown() {
 }
 
 describe("the session chat across mode switches (#14733)", () => {
+  it.each([false, true])("opens the orchestrator Terminal for a blocked wake (queued before mount: %s)", async beforeMount => {
+    mem.set(REMEMBER_PROJECT_KEY, "false");
+    if (beforeMount) openWorkspaceSeat(project, "__orchestrator__", "terminal");
+    await mount();
+    if (!beforeMount) {
+      expectChatShown();
+      await act(async () => { openWorkspaceSeat(project, "__orchestrator__", "terminal"); });
+    }
+    const terminal = host.querySelector('[data-agent-slot="__orchestrator__"] [data-testid="terminal"]');
+    expect(terminal).not.toBeNull();
+    expect(terminal?.closest("[inert], .hidden")).toBeNull();
+    expect(panel()?.closest("[inert]")).not.toBeNull();
+    expect(takeWorkspaceSeat(project)).toBeNull();
+  });
+
   it("shows its turns after Orchestrator, Developer, Mixed, Orchestrator ten times over, on one mounted chat", async () => {
     await mount();
     expectChatShown();

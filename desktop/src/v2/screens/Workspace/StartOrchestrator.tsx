@@ -5,6 +5,7 @@ import { CheckoutRecovery } from "../../ui/CheckoutRecovery";
 import type { Navigate, WakeApi } from "../../routes";
 import { Button } from "../../ui/Button";
 import { wakeInFlight, wakeStatusLine } from "../Projects/wakeModel";
+import { OpenWakeTerminal } from "../Projects/WakeStatus";
 
 const TONE = { muted: "text-[var(--v2-muted)]", ok: "text-[var(--v2-ok)]", danger: "text-[var(--v2-bad)]" } as const;
 
@@ -12,6 +13,11 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
   const state = wake.wakes.get(project);
   const flying = wakeInFlight(state);
   const line = flying ? { text: "Starting…", tone: "muted" as const } : wakeStatusLine(state);
+  if (state?.phase === "outcome" && state.kind === "blocked") return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">
+      <span>{line?.text}</span><OpenWakeTerminal project={project} onNavigate={onNavigate} />
+    </div>
+  );
   return (
     <div className="flex flex-col items-start gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] px-4 py-3.5">
       <p className="m-0 text-v2-base text-[var(--v2-muted)]">No orchestrator is running for this project.</p>
