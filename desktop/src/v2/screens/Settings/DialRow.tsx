@@ -36,7 +36,7 @@ export function DialRow({ label, why, choices, value, changed, blockedNote, prov
         <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">{why}</div>
         {blockedNote && <div className="mt-1 text-v2-body text-[var(--v2-warn)]">{blockedNote}</div>}
         {note && <div className="mt-1 text-v2-body text-[var(--v2-warn)]">{note}</div>}
-        {provenance && <div className="v2-mono mt-1 text-v2-small text-[var(--v2-muted)]">{provenance}</div>}
+        {provenance && <div className="mt-1 text-v2-small text-[var(--v2-muted)]">{provenance}</div>}
       </div>
       {isBoolean(choices)
         ? <Toggle label={label} labelledBy={labelId} on={value === "on"} disabledReason={blockedNote ?? (busy ? "Saving…" : undefined)} title={blockedNote ?? undefined}

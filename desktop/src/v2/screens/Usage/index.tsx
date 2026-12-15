@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Button, Seg, type ScreenProps } from "../../index";
 import { ErrorState } from "../../ui/ErrorState";
+import { PageHeader } from "../../ui/PageHeader";
 import { InteractiveChip } from "../../ui/InteractiveChip";
 import { Skeleton } from "../../ui/Skeleton";
 import { LoadingState } from "../../ui/Spinner";
@@ -49,13 +50,9 @@ function FilterBar({ filters, onChange, onExport, canExport }: { filters: Filter
 
 function Header({ range, onRange }: { range: RangeKey; onRange: (r: RangeKey) => void }) {
   return (
-    <div className="flex flex-wrap items-end gap-[14px]">
-      <div className="min-w-[280px] flex-1">
-        <div className="text-v2-small font-semibold tracking-[0.1em] text-[var(--v2-brand-claude)]">READ FROM THE HUB'S TURN LOG, THE SCROOGE LEDGER AND EACH PROVIDER'S OWN METER</div>
-        <h1 className="m-0 mt-1 text-v2-display font-[650] tracking-[-0.01em]">Usage and costs</h1>
-      </div>
-      <Seg label="Range" value={range} onChange={onRange} options={RANGES} />
-    </div>
+    <PageHeader title="Usage and costs"
+      subtitle="Read from the hub's turn log, the Scrooge ledger and each provider's own meter."
+      actions={<Seg label="Range" value={range} onChange={onRange} options={RANGES} />} />
   );
 }
 

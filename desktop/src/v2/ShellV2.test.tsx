@@ -474,7 +474,7 @@ describe("ShellV2 reopen state", () => {
     expect(host.querySelector("[data-bar-waiting]")?.textContent).toBe("1 waiting");
     await click("[data-bar-waiting]");
     expect(host.querySelector("main")?.getAttribute("data-screen")).toBe("inbox");
-    expect(host.querySelector("main")?.textContent).toContain("1 need you");
+    expect(host.querySelector("main")?.textContent).toContain("1 needs you");
     expect(host.querySelector("main")?.textContent).toContain("Choose the next step");
   });
 

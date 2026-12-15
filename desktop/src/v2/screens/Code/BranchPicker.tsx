@@ -77,7 +77,7 @@ function SeatRow({ s, current, acts, ops, onClose }: { s: SeatInfo & { branchLab
           <Dot presence={s.presence} />
           <span className="flex min-w-0 items-center gap-1.5 truncate text-v2-body text-[var(--v2-muted)]"><Avatar name={s.seat} size={16} />{seatLabel(s.seat)} · {PRESENCE_LABEL[s.presence]}{s.machine ? ` · ${s.machine}` : ""}</span>
         </button>
-        {s.ahead ? <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]" title={`${s.ahead} commits ahead of ${ops.defaultBranch ?? "default branch"}`}>↑{s.ahead}</span> : null}
+        {s.ahead ? <span className="shrink-0 text-v2-small tabular-nums text-[var(--v2-muted)]" title={`${s.ahead} commits ahead of ${ops.defaultBranch ?? "default branch"}`}>↑{s.ahead}</span> : null}
         <IconButton label={`More actions for ${s.branchLabel}`} title="More actions" size={24} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}><UIIcon icon={MoreHorizontal} size={16} aria-hidden /></IconButton>
       </div>
       {menu && <SeatMenu s={s} acts={acts} ops={ops} onClose={() => setMenu(false)} onExit={() => { setMenu(false); onClose(); }} />}
@@ -106,7 +106,7 @@ function BranchRow({ branch, ops }: { branch: GitBranch; ops: BranchOps }) {
           <UIIcon icon={GitBranchIcon} size={14} aria-hidden className="shrink-0 text-[var(--v2-muted)]" /><span className="v2-mono truncate">{branch.name}</span>
         </button>
         <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">{age(branch.committed_at)}</span>
-        {(branch.ahead || branch.behind) ? <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">{branch.ahead ? `↑${branch.ahead}` : ""}{branch.behind ? ` ↓${branch.behind}` : ""}</span> : null}
+        {(branch.ahead || branch.behind) ? <span className="shrink-0 text-v2-small tabular-nums text-[var(--v2-muted)]">{branch.ahead ? `↑${branch.ahead}` : ""}{branch.behind ? ` ↓${branch.behind}` : ""}</span> : null}
         <IconButton label={`More actions for ${branch.name}`} title="Branch actions" size={24} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}><UIIcon icon={MoreHorizontal} size={16} aria-hidden /></IconButton>
       </div>
       {menu && <Menu open onClose={() => setMenu(false)} align="right" label={`${branch.name} actions`} className="w-[280px]">
@@ -163,7 +163,8 @@ export function BranchPicker({ project, seats, snap, scope, acts, onClose, onMut
                 className={`flex w-full items-center gap-2 border-0 px-3 py-1.5 text-left text-v2-body ${scope === id ? "bg-[var(--v2-accent-soft)]" : "bg-transparent hover:bg-[var(--v2-raised)]"}`}>
                 <UIIcon icon={GitBranchIcon} size={14} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
                 <span className="shrink-0 text-[var(--v2-text)]">{worktreeLabel(w)}</span>
-                <span className="v2-mono min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]">{w.branch ?? "detached"} · {worktreeCounts(w)}</span>
+                <span className="v2-mono min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]">{w.branch ?? "detached"}</span>
+                <span className="shrink-0 text-v2-small tabular-nums text-[var(--v2-muted)]">· {worktreeCounts(w)}</span>
               </button>
             );
           })}

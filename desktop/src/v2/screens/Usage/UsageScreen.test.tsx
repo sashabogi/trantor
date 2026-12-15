@@ -59,6 +59,11 @@ const click = (label: string) => act(() => { [...host.querySelectorAll("button")
 describe("UsageScreen", () => {
   it("renders no meter for Kimi and a balance for DeepSeek", async () => {
     await mount();
+    const header = host.querySelector("[data-page-header]");
+    expect(header?.querySelector("h1")?.textContent).toBe("Usage and costs");
+    expect(header?.querySelector("p")?.textContent).toBe("Read from the hub's turn log, the Scrooge ledger and each provider's own meter.");
+    expect(header?.textContent).not.toContain("READ FROM THE HUB");
+    expect(header?.querySelector('[class*="brand-claude"]')).toBeNull();
     expect(host.querySelector('[data-plan="kimi"]')?.textContent).toContain("no meter");
     expect(host.querySelector('[data-plan="deepseek"]')?.textContent).toContain("$36.0");
   });

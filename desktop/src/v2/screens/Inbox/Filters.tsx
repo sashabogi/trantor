@@ -3,6 +3,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 import type { ReactNode } from "react";
 import { Check, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import { ProjectTile } from "../../index";
+import { PageHeader } from "../../ui/PageHeader";
 import { itemMatches, needsYouItems, type InboxFilter, type InboxItem } from "./model";
 
 const FILTERS: { id: InboxFilter; label: string; icon: ReactNode }[] = [
@@ -40,10 +41,7 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
   const needs = waiting.length;
   return (
     <aside aria-label="Inbox filters" className="flex w-[232px] shrink-0 flex-col gap-0.5 border-r border-[var(--v2-edge)] bg-[var(--v2-bg)] p-2 pt-3.5">
-      <div className="flex items-baseline gap-2 px-1.5 pb-2.5">
-        <h1 className="m-0 text-v2-heading font-[650]">Inbox</h1>
-        <span className="text-v2-body text-[var(--v2-warn)]">{needs} need you</span>
-      </div>
+      <PageHeader className="px-1.5 pb-2.5" title="Inbox" subtitle={`${needs} ${needs === 1 ? "needs" : "need"} you`} />
       {FILTERS.slice(0, 4).map(row => (
         <FilterButton key={row.id} {...row} active={filter === row.id && !project} onClick={onFilter}
           count={items.filter(item => itemMatches(item, row.id, settled)).length} />

@@ -71,6 +71,8 @@ describe("GraphLens · the graph as its own top-level lens", () => {
     expect(cards.length, "cluster zoom: one card per top-level directory with code").toBe(SIX_NODE_CLUSTERS.length);
     expect([...cards].every(c => c.dataset.graphKind === "cluster")).toBe(true);
     expect(host.querySelector('[data-testid="graph-meta"]')?.textContent).toContain("6 files · 4 edges · 4 clusters");
+    expect(host.querySelector('[data-testid="graph-meta"]')?.className).not.toContain("tr-mono");
+    expect(host.querySelector('[data-testid="graph-meta"]')?.className).toContain("tabular-nums");
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".tr-seg > button")].map(b => b.textContent);
     expect(tabs, "the lens's own header carries the six tabs").toContain("Graph");
   });

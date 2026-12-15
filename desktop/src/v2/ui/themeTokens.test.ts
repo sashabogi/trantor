@@ -57,6 +57,13 @@ describe("approved theme tokens", () => {
     expect(hues.map((_, slot) => token(`--v2-project-hue-${slot}`))).toEqual(hues);
   });
 
+  it("fixes the complete type scale and line heights in the v2 theme", () => {
+    const roles = ["micro", "small", "body", "base", "reading", "title", "heading", "display"];
+    expect(roles.map(role => token(`--v2-type-${role}`))).toEqual(["11px", "11px", "12px", "13px", "14px", "15px", "20px", "26px"]);
+    expect(roles.map(role => token(`--v2-type-${role}-line`))).toEqual(["14px", "14px", "16px", "18px", "20px", "20px", "26px", "32px"]);
+    expect(css).toContain(".v2-section-label");
+  });
+
   it("maps legacy durations to the M3 vocabulary and adds both entrance and exit easings", () => {
     expect(["instant", "fast", "base", "slow"].map(name => token(`--v2-motion-${name}`))).toEqual(["100ms", "150ms", "220ms", "350ms"]);
     expect(token("--v2-motion-working")).toBe("1800ms linear");

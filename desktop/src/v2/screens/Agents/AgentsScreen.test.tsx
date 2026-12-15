@@ -98,6 +98,8 @@ describe("AgentsScreen", () => {
 
   it("the header names offline seats by seat and project, never by raw host session id (#14062)", async () => {
     await mount();
+    expect(host.querySelector("[data-page-header] h1")?.textContent).toBe("Agents");
+    expect(host.querySelectorAll("[data-page-header] p")).toHaveLength(1);
     expect(host.textContent).toContain("1 offline (orchestrator in Example-Project-L)");
     expect(host.textContent).not.toContain("MacBook");
   });
