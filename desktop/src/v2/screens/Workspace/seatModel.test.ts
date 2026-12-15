@@ -1,6 +1,6 @@
 // #14365: what the hub status of a seat that cannot work becomes in the seat view.
 import { describe, expect, it } from "vitest";
-import { agentStatusLine, benchedWords, duration, elapsed, isCollapsedAgent, matchSeatKey, orderSeatTabs, seatViews, showsPlaces, type SubagentInfo } from "./seatModel";
+import { agentStatusLine, benchedWords, duration, elapsed, isCollapsedAgent, isIdleOverflow, matchSeatKey, orderSeatTabs, seatViews, showsPlaces, type SubagentInfo } from "./seatModel";
 import { placeOf, THIS_MAC } from "../../ui/identity";
 import type { PaneTarget } from "../../../features/workspace/paneTargets";
 
@@ -89,7 +89,7 @@ describe("orderSeatTabs and matchSeatKey (#16258)", () => {
     isOrchestrator,
   });
 
-  it("pins orchestrator first, then sorts crew seats needs-you > done > working > idle, most recent first", () => {
+  it("pins the orchestrator, then sorts needs-you, working, finished and idle", () => {
     const seats = seatViews([
       mk("kimi-9", "idle", 500),
       mk("deepseek-2", "working · card 1", 400),
@@ -98,8 +98,37 @@ describe("orderSeatTabs and matchSeatKey (#16258)", () => {
       mk("codex-8", "blocked: asking", 200),
     ], []);
     expect(orderSeatTabs(seats).map(s => s.label)).toEqual([
-      "orchestrator", "codex-8", "glm-5", "deepseek-2", "kimi-9",
+      "orchestrator", "codex-8", "deepseek-2", "glm-5", "kimi-9",
     ]);
+  });
+
+  it("places unanswered asks after working and keeps heartbeat recency from reordering a group", () => {
+    const seats = seatViews([
+      mk("deepseek-2", "working · card 1", 100),
+      mk("glm-5", "working · card 2", 500),
+      mk("codex-8", "idle", 200),
+      mk("kimi-9", "done", 50),
+      mk("qwen-3", "idle", 400),
+    ], []);
+    const pendingAsks = [{ id: 1, from: "codex-8:trantor", to: "operator", text: "May I continue?", ts: 600, kind: "ask" }];
+    expect(orderSeatTabs(seats, { pendingAsks }).map(s => s.label)).toEqual([
+      "deepseek-2", "glm-5", "codex-8", "kimi-9", "qwen-3",
+    ]);
+  });
+
+  it("folds only non-orchestrator idle crew past the cutoff", () => {
+    const [working, oldIdle, recentIdle, orch] = seatViews([
+      mk("deepseek-2", "working · card 1", 100),
+      mk("glm-5", "idle", 100),
+      mk("codex-8", "idle", 9_500),
+      mk("orch", "idle", 100, true),
+    ], []);
+    const ctx = { now: 10_000 };
+    expect(isIdleOverflow(working, ctx, 1_000)).toBe(false);
+    expect(isIdleOverflow(oldIdle, ctx, 1_000)).toBe(true);
+    expect(isIdleOverflow(recentIdle, ctx, 1_000)).toBe(false);
+    expect(isIdleOverflow(orch, ctx, 1_000)).toBe(false);
+    expect(isIdleOverflow(oldIdle, ctx, 0)).toBe(false);
   });
 
   it("resolves seat keys by tab key, session id, agent name, or orchestrator alias", () => {

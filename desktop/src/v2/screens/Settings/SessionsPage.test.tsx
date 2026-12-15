@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionsPage } from "./SessionsPage";
 import { REMEMBER_PROJECT_KEY, REVIEW_PREVIEWS_KEY, REVIEWS_RIGHT_KEY } from "../Workspace/chatColumnState";
+import { SEAT_IDLE_CUTOFF_KEY } from "../Workspace/seatVisibility";
 import { configFixture, field, fill, click, submit } from "./CrewConfig.testkit";
 import { filterSections } from "./sections";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -47,6 +48,19 @@ it("persists Show system messages as all, compact or hide", async () => {
   await act(async () => { select.value = "hide"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(localStorage.getItem("trantor.chat.systemMessages")).toBe("hide");
   expect(select.value).toBe("hide");
+});
+
+it("defaults long-idle seat hiding to two hours and saves each allowed cutoff", async () => {
+  await render("Hide seats idle longer than");
+  const select = field(host, "Hide seats idle longer than");
+  if (!(select instanceof HTMLSelectElement)) throw new Error("Idle cutoff must be a select");
+  expect(select.value).toBe("2h");
+  expect([...select.options].map(option => option.value)).toEqual(["off", "30m", "1h", "2h", "4h"]);
+  await fill(host, "Hide seats idle longer than", "30m");
+  expect(localStorage.getItem(SEAT_IDLE_CUTOFF_KEY)).toBe("30m");
+  await fill(host, "Hide seats idle longer than", "off");
+  expect(localStorage.getItem(SEAT_IDLE_CUTOFF_KEY)).toBe("off");
+  expect(fixture.calls).toEqual([]);
 });
 
 it.each([["resumeOnRestore", "Restore after reboot"], ["frozenProjects", "Frozen projects"]])("reads and saves %s as a project multi-select", async (key, title) => {
@@ -127,6 +141,6 @@ it("shows per-project probes and their edit path without executing or editing co
   expect(host.querySelector("textarea, input, button")).toBeNull();
 });
 
-it.each(["review", "memory", "Show system messages", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
+it.each(["review", "memory", "Show system messages", "hide seats idle", "resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWarnFrac", "contextWindow", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames", "probes"])("search finds Sessions and handoffs for %s", query => {
   expect(filterSections(query).map(section => section.id)).toContain("sessions");
 });

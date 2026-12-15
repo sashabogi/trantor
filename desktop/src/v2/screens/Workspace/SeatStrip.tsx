@@ -21,7 +21,8 @@ import { seatMenuItems } from "./SeatBar";
 import { SeatPicker } from "../Agents/SeatPicker";
 import { PopMenu } from "./PopMenu";
 import { SeatHoverCard } from "./SeatHoverCard";
-import { agentStatusLine, elapsed, isCollapsedAgent, liveSeats, offlineNote, offlineSeats, orderSeatTabs, showsPlaces, type Layout, type SeatView } from "./seatModel";
+import { agentStatusLine, elapsed, isCollapsedAgent, isIdleOverflow, liveSeats, nextIdleExpiry, offlineNote, offlineSeats, orderSeatTabs, showsPlaces, type Layout, type SeatView } from "./seatModel";
+import { SEAT_IDLE_CUTOFF_MS, useSeatIdleCutoff } from "./seatVisibility";
 import type { Crew } from "./useCrew";
 import { cardOf, type MayDo } from "./useWorkspaceData";
 
@@ -38,9 +39,8 @@ const TICK_MS = 30_000;
 const LIVE_TICK_MS = 1_000;
 const TAB_LABEL_CHARS = 28;
 
-/** #14265: a clock for sub-agent elapsed times and the 10 minute fold of finished ones. It ticks every
- *  second while a helper or sub-agent runs (the tab shows "1m 12s"), every 30 s while only finished ones remain. */
-function useNow(active: boolean, live: boolean): number {
+/** Live elapsed times tick; an idle cutoff gets one wake at its expiry instead of a permanent clock. */
+function useNow(active: boolean, live: boolean, wakeAt: number | undefined): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!active) return;
@@ -48,6 +48,11 @@ function useNow(active: boolean, live: boolean): number {
     const iv = setInterval(() => setNow(Date.now()), live ? LIVE_TICK_MS : TICK_MS);
     return () => clearInterval(iv);
   }, [active, live]);
+  useEffect(() => {
+    if (wakeAt === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, wakeAt - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [wakeAt, now]);
   return now;
 }
 
@@ -190,6 +195,27 @@ function SeatMotion({ state, pulse }: { state: SeatState; pulse: boolean }) {
 /** A sub-agent has no presence of its own: running reads as working, finished as ready, failed as idle. */
 const agentState = (s: SeatView): SeatState => (s.agentInfo?.state === "running" ? "working" : s.agentInfo?.state === "failed" ? "idle" : "ready");
 
+const ORDER_DEBOUNCE_MS = 150;
+function useDebouncedSeatOrder(ordered: SeatView[]): SeatView[] {
+  const orderKey = ordered.map(seat => seat.key).join("\n");
+  const [heldKey, setHeldKey] = useState(orderKey);
+  useEffect(() => {
+    if (orderKey === heldKey) return;
+    const timer = setTimeout(() => setHeldKey(orderKey), ORDER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [orderKey, heldKey]);
+  if (orderKey === heldKey) return ordered;
+  const byKey = new Map(ordered.map(seat => [seat.key, seat]));
+  const previous = heldKey.split("\n").filter(key => byKey.has(key));
+  const retained = ordered.map(seat => seat.key).filter(key => previous.includes(key));
+  const reordered = retained.some((key, index) => key !== previous[index]);
+  if (!reordered) return ordered;
+  return previous.flatMap(key => {
+    const seat = byKey.get(key);
+    return seat ? [seat] : [];
+  });
+}
+
 export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false }: {
   previews?: SeatPreview[];
   /** #14619: Developer's 36px strip: a small mark and short name per seat, no Focus / Split / Grid. */
@@ -204,7 +230,10 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   seenAt?: (session: string) => number | null;
 }) {
   const offline = offlineSeats(seats);
-  const now = useNow(seats.some(s => s.agentInfo || helperRunning(s)), seats.some(s => s.agentInfo?.state === "running" || helperRunning(s)));
+  const idleCutoff = useSeatIdleCutoff();
+  const idleCutoffMs = SEAT_IDLE_CUTOFF_MS[idleCutoff];
+  const wakeAt = nextIdleExpiry(liveSeats(seats), { cards, needs, proposals, pendingAsks, seenAt, now: Date.now() }, idleCutoffMs);
+  const now = useNow(seats.some(s => s.agentInfo || helperRunning(s)), seats.some(s => s.agentInfo?.state === "running" || helperRunning(s)), wakeAt);
   const folded = liveSeats(seats).filter(s => isCollapsedAgent(s, now, selectedKey));
   const shown = liveSeats(seats).filter(s => !folded.includes(s));
   const preview = usePreview();
@@ -217,11 +246,13 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
   // #14365: every tab is an astronaut now, crew seats, helpers and Claude sub-agents alike (a sub-agent
   // wears Claude's mark). The name rides on the aria-label and the hover card.
   const places = showsPlaces(seats);
-  const ordered = orderSeatTabs(shown, { cards, needs, proposals, pendingAsks, seenAt });
+  const ordered = useDebouncedSeatOrder(orderSeatTabs(shown, { cards, needs, proposals, pendingAsks, seenAt, now }));
+  const idle = new Set(ordered.filter(s => isIdleOverflow(s, { cards, needs, proposals, pendingAsks, seenAt, now }, idleCutoffMs)).map(s => s.key));
+  const strip = ordered.filter(s => !idle.has(s.key));
   const wrap = useRef<HTMLDivElement | null>(null);
-  const fitted = useFittedTabs(wrap, ordered.map(s => s.key), selectedKey);
-  const hidden = ordered.filter(s => !fitted.includes(s.key));
-  const allTabs: TabSpec[] = ordered.map((s, i) => {
+  const fitted = useFittedTabs(wrap, strip.map(s => s.key), selectedKey);
+  const hidden = ordered.filter(s => idle.has(s.key) || !fitted.includes(s.key));
+  const allTabs: TabSpec[] = strip.map((s, i) => {
     const baseLive: SeatState = s.agentInfo ? agentState(s) : seatState(s);
     const live: SeatState = !s.agentInfo && !s.isHelper && s.presence !== "offline" && needs[s.key] ? "needs" : baseLive;
     const state = preview.step === null ? live : previewState(preview.step, i);
