@@ -59,17 +59,24 @@ function usage() {
   console.log("usage: crew.mjs up <agent...> | crew.mjs open [<project>] | crew.mjs restore [--dry-run] | crew.mjs swap <old> <new[:provider[/model]]> | crew.mjs down [<agent>...] [--all --yes] | crew.mjs prune");
 }
 
+const UP_USAGE = "usage: trantor up [--task K] [--difficulty D] [--as NAME] [--machine NAME] [--json] [--dry-run] <agent…>";
+const UP_VALUE_FLAGS = { "--task": ["task", "a task"], "--difficulty": ["difficulty", "a difficulty"], "--diff": ["difficulty", "a difficulty"], "--as": ["persona", "a persona name"] };
+
+// #16314: a flag up does not know is refused here, before placement or launch — it used to become
+// a seat name, fail model resolution, and launch the rest of the crew anyway.
 function parseUpArgs(args) {
   const result = { task: "code", difficulty: "medium", specs: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--await-contract") ctx.awaitContract = true;
-    else if (arg === "--task") result.task = args[++index] || "code";
-    else if (arg === "--difficulty" || arg === "--diff") result.difficulty = args[++index] || "medium";
-    else if (arg === "--as") {
-      result.persona = args[++index];
-      if (!result.persona) throw new Error("--as requires a persona name");
-    } else result.specs.push(arg);
+    const [key, noun] = UP_VALUE_FLAGS[arg] || [];
+    if (arg === "--await-contract") result.awaitContract = true;
+    else if (arg === "--dry-run") result.dry = true;
+    else if (key) {
+      result[key] = args[index + 1];
+      if (!result[key] || /^--?[A-Za-z]/.test(result[key])) throw new Error(`trantor up: ${arg} requires ${noun}\n${UP_USAGE}`);
+      index += 1;
+    } else if (/^--?[A-Za-z]/.test(arg)) throw new Error(`trantor up: unknown flag '${arg}'\n${UP_USAGE}`);
+    else result.specs.push(arg);
   }
   return result;
 }
@@ -92,8 +99,8 @@ function connect() {
   call(process.execPath, [join(ctx.root, "bin/connect.mjs")], { env: ctx.env, cwd: ctx.dir });
 }
 
-async function runUp(args, verify = true) {
-  const options = normalizeUpSeat(parseUpArgs(args));
+async function runUp(options, verify = true) {
+  options = normalizeUpSeat(options);
   const requested = resolveAgentLaunchSpecs(options.specs, readConfig());
   options.specs = requested.specs;
   if (options.persona && options.specs.length !== 1) throw new Error("--as requires exactly one agent");
@@ -230,12 +237,13 @@ try {
   else if (command === "restore") code = await restoreOrchestrators(ctx, rawArgs);
   else if (command === "swap") { result = await swap(rawArgs); code = result.ok ? 0 : 1; }
   else if (command === "up") {
+    const placement = takeMachine(rawArgs);
+    const options = parseUpArgs(placement.args);
+    if (options.dry) ctx.dry = true;
+    if (options.awaitContract) ctx.awaitContract = true;
     if (!guardCrossProjectUp(ctx)) code = 1;
-    else {
-      const placement = takeMachine(rawArgs);
-      if (placement.machine && placement.machine !== machineSelf().machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
-      else code = await runUp(placement.args);
-    }
+    else if (placement.machine && placement.machine !== machineSelf().machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
+    else code = await runUp(options);
   }
   else { usage(); code = 1; }
 } catch (error) {
