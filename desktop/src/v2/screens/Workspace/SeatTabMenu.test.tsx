@@ -79,7 +79,29 @@ describe("seat tab menu (#14842)", () => {
     await rightClick(tabBox("codex-8"));
     await click(item("Swap agent"));
     await click(item("Kimi"));
+    expect(swaps).toEqual([]);
+    await click(item("Swap to Kimi"));
     expect(swaps).toEqual([["codex-8", "kimi"]]);
+  });
+
+  it("keeps exhausted replacements visible with their reset and prevents selection", async () => {
+    crew.choices = [{ ...crew.available[0], disabledReason: "No usable provider quota · resets tomorrow at 10:00" }];
+    crew.available = [];
+    await mount();
+    await rightClick(tabBox("codex-8"));
+    await click(item("Swap agent"));
+    expect(item("Kimi")?.hasAttribute("disabled")).toBe(true);
+    expect(menu()?.textContent).toContain("resets tomorrow at 10:00");
+    await click(item("Kimi"));
+    expect(swaps).toEqual([]);
+  });
+
+  it("hides add, stop and swap controls when disabled in settings", async () => {
+    crew.controlsVisible = false;
+    await mount();
+    expect(await rightClick(tabBox("codex-8"))).toBe(false);
+    expect(host.querySelector('button[aria-label="Add a seat"]')).toBeNull();
+    expect(tabBox("codex-8")?.querySelector("[data-tab-corner]")).toBeNull();
   });
 
   it("the hover stop opens straight on the confirmation", async () => {

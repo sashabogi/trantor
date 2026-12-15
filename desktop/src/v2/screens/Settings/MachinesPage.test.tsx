@@ -123,7 +123,7 @@ it("offers only healthy routed machines for adding a seat and passes its ID", as
   await click("Start seat"); await click("Machine: this machine");
   expect(button("Office laptop").getAttribute("aria-disabled")).toBe("true");
   await click("Julian's Studio"); await click("Codex");
-  expect(controls.start).toHaveBeenCalledWith("codex", "Office-Mac");
+  expect(controls.start).toHaveBeenCalledWith("codex", "Office-Mac", "medium");
   await crewApi.action("trantor", "up", "codex", undefined, "Office-Mac");
   expect(calls).toContainEqual(["up", "codex", "--json", "--machine", "Office-Mac"]);
 });
@@ -132,6 +132,6 @@ it("swap shows its machine fixed and sends no placement override", async () => {
   const [seat] = seatViews([{ key: "kimi-1:trantor", label: "kimi-1", agent: "kimi-1", brand: "kimi", session: "kimi-1:trantor", online: true, machine: "Office-Mac", isOrchestrator: false }], [], [], [], "my-laptop");
   const swap = seatMenuItems(seat, controls, label => label === "Office-Mac" ? "Julian's Studio" : label)[0];
   expect(swap.sub?.heading).toContain("stays on Julian's Studio");
-  swap.sub!.items[0].onPick!();
+  swap.sub!.items[0].sub!.items[0].onPick!();
   expect(controls.swap).toHaveBeenCalledWith("kimi-1", "codex");
 });

@@ -120,6 +120,8 @@ describe("Stop seat from the seat bar menu (#14843)", () => {
     await press("More actions for kimi-9");
     await press("Swap agent");
     await press("GLM");
+    expect(cli.some(args => args[0] === "swap")).toBe(false);
+    await press("Swap to GLM");
     expect(cli).toContainEqual(["swap", "kimi-9", "glm:zai-coding-plan/glm-5.3", "--json"]);
   });
 

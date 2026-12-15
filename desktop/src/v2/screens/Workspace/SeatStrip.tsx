@@ -18,6 +18,7 @@ import { PreviewChip } from "./PreviewChip";
 import type { SeatPreview } from "./previewStore";
 import { ActionMenu, PointMenu } from "./ActionMenu";
 import { seatMenuItems } from "./SeatBar";
+import { SeatPicker } from "../Agents/SeatPicker";
 import { PopMenu } from "./PopMenu";
 import { SeatHoverCard } from "./SeatHoverCard";
 import { agentStatusLine, elapsed, isCollapsedAgent, liveSeats, offlineNote, offlineSeats, orderSeatTabs, showsPlaces, type Layout, type SeatView } from "./seatModel";
@@ -239,7 +240,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
       ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}${place ? ` on ${place}` : ""}, ${line}`,
       badge: under ?? (!compact ? s.label : undefined),
       topColor: seatBrandColor(vendor) ?? undefined,
-      close: s.isHelper && !crew.busy,
+      close: crew.controlsVisible !== false && s.isHelper && !crew.busy,
       closeLabel: s.isHelper ? `${s.words === "finished" ? "Dismiss" : "Stop"} ${s.label}` : undefined,
       leading: compact
         ? <><SeatMotion state={state} pulse={pulse} /><SeatAstronaut vendor={vendor} name={s.label} state={state} size={18} surface={s.key === selectedKey ? "var(--v2-bg)" : "var(--v2-chrome)"} /></>
@@ -282,9 +283,9 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
               <button type="button" {...p} title={folded.map(s => s.label).join("\n")} className={quiet} data-open={open || undefined}>+{folded.length} finished</button>
             )} />
         )}
-        {offline.length > 0 && (
+        {crew.controlsVisible !== false && offline.length > 0 && (
           <PopMenu heading="Offline seats" empty="No offline seats"
-            items={offline.map(s => ({ id: s.key, label: `Start ${s.label}`, sub: offlineNote(s), disabledReason: crew.busy ? "Another seat action is running" : null, onPick: () => void crew.start(s.agent) }))}
+            items={offline.map(s => ({ id: s.key, label: `Start ${s.label}`, sub: offlineNote(s), disabledReason: crew.busy ? "Another seat action is running" : null, onPick: () => void crew.start(s.agent, s.machine ?? "") }))}
             trigger={(p, open) => (
               <button type="button" {...p} title={offline.map(s => `${s.label}, ${offlineNote(s)}`).join("\n")} className={quiet} data-open={open || undefined}>+{offline.length} offline</button>
             )} />
@@ -295,13 +296,13 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
             <UIIcon icon={Clapperboard} size={12} aria-hidden />Previewing · Stop
           </button>
         )}
-        <PopMenu heading="Add a seat" empty={crew.unavailableReason?.() ?? "Reading installed agents"}
-          items={crew.available.map(a => ({ id: a.id, label: a.label, sub: `starts ${a.launch}`, disabledReason: crew.busy ? "Another seat action is running" : null, onPick: () => void crew.start(a.id) }))}
+        {crew.controlsVisible !== false && <SeatPicker crew={crew}
           trigger={p => (
             <IconButton {...p} label="Add a seat" title="Add a seat" variant="outline" round size="sm">
-              <UIIcon icon={Plus} size={14}  aria-hidden />
+              <UIIcon icon={Plus} size={14} aria-hidden />
             </IconButton>
-          )} />
+          )} />}
+
       </>}
       end={<>
         {!compact && <div role="group" aria-label="Layout" className="flex shrink-0 gap-px rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel-2)] p-px">
