@@ -28,13 +28,16 @@ function viewTabs(seat: SeatView): { id: WorkTab; label: string }[] {
 /** The items of the seat's "..." menu: Swap agent and Stop seat. The orchestrator has none (it is managed from its own window) and a helper is stopped from its tab.
  *  #14842: the seat tab's right-click menu and hover stop open these same items. */
 export function seatMenuItems(seat: SeatView, crew: Crew, machineName: (label: string) => string = label => label): ActionItem[] {
-  if (seat.isOrchestrator || seat.isHelper || seat.agentInfo) return [];
+  if (crew.controlsVisible === false || seat.isOrchestrator || seat.isHelper || seat.agentInfo) return [];
   const name = seat.label;
   const busy = crew.busy ? "Another seat action is running" : null;
   return [
     { id: "swap", label: "Swap agent", icon: <UIIcon icon={Shuffle} size={14} aria-hidden />, sub: {
       heading: `Swap ${name} · stays on ${machineName(seat.place || seat.machine || "this machine")}`, empty: "No other agent is installed, enabled and within quota",
-      items: crew.available.filter(a => a.id !== seatAgent(seat.session)).map(a => ({ id: a.id, label: a.label, disabledReason: busy, onPick: () => void crew.swap(seat.agent, a.id) })),
+      items: (crew.choices ?? crew.available.map(a => ({ ...a, disabledReason: null }))).filter(a => a.id !== seatAgent(seat.session)).map(a => ({ id: a.id, label: a.label,
+        disabledReason: busy || a.disabledReason,
+        sub: { heading: `Swap ${name} to ${a.label}?`, items: [{ id: "confirm-swap", label: `Swap to ${a.label}`, disabledReason: busy, onPick: () => void crew.swap(seat.agent, a.id) }] },
+      })),
     } },
     { id: "stop", label: "Stop seat", danger: true, icon: <UIIcon icon={Square} size={12} fill="currentColor" aria-hidden />, disabledReason: busy, sub: {
       heading: `Stop ${name}?`, items: [{ id: "stop-now", label: `Stop ${name}`, danger: true, onPick: () => void crew.stop(seat.agent) }],

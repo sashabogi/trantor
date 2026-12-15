@@ -31,10 +31,11 @@ function createCrewApi(run: CliRunner = runCliJson) {
     async why(project: string, seat: string) {
       return decode<SeatWhy>(await run(project, ["seat-why", seat, "--json"]));
     },
-    async action(project: string, action: CrewAction, seat: string, replacement?: string, machine?: string) {
+    async action(project: string, action: CrewAction, seat: string, replacement?: string, machine?: string, difficulty?: string) {
       if (!seat || (action === "swap" && !replacement)) throw new Error("A seat and swap destination are required");
       const args = action === "swap" ? [action, seat, replacement!, "--json"] : [action, seat, "--json"];
       if (machine && action === "up") args.push("--machine", machine);
+      if (difficulty && action === "up") args.push("--difficulty", difficulty);
       return decode<CrewResult>(await run(project, args));
     },
   };
@@ -58,4 +59,21 @@ function balanceFor(agent: AgentStatus, balances: Balance[]) {
 export function availableAgent(agent: AgentStatus, balances: Balance[]) {
   const b = balanceFor(agent, balances);
   return agent.installed && agent.enabled && (!b || (b.ok && (b.remainingPct == null || b.remainingPct > 0) && (b.remaining == null || b.remaining > 0) && !b.windows?.some(w => !w.scoped && (w.usedPct >= 100 || w.locked))));
+}
+
+export function agentDisabledReason(agent: AgentStatus, balances: Balance[]): string | null {
+  if (!agent.installed) return "Agent CLI is not installed";
+  if (!agent.enabled) return "Agent is disabled in Settings";
+  if (availableAgent(agent, balances)) return null;
+  const balance = balanceFor(agent, balances);
+  const resets = balance?.windows?.filter(w => !w.scoped && (w.usedPct >= 100 || w.locked)).map(w => w.resetsAt) ?? [];
+  if (balance?.resetTime) resets.push(balance.resetTime);
+  const times = resets.flatMap(value => {
+    if (value == null) return [];
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- SAFETY: CLI balance reset values are ISO strings or epoch seconds/milliseconds; normalize at this boundary.
+    const time = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
+    return Number.isFinite(time) ? [time] : [];
+  });
+  const reset = times.length ? ` · resets ${new Date(Math.max(...times)).toLocaleString()}` : "";
+  return `${balance?.error || "No usable provider quota"}${reset}`;
 }
