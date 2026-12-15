@@ -1,6 +1,8 @@
 // The commands the shell itself owns: modes, going to a screen, search, the openers and the panel toggles.
 import { FLEET_SCREENS, LENS_LABEL, LENS_SCREENS, type FleetScreen, type Navigate, type Screen } from "../routes";
-import type { Command } from "./commands";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { getCommands, type Command } from "./commands";
+import { matchesShortcut } from "./shortcuts";
 import { togglePanel } from "./panelSlots";
 import type { Mode } from "./shellMode";
 
@@ -15,6 +17,7 @@ export type ShellCommandContext = {
   onQuickOpen: () => void;
   onPalette: () => void;
   onJump?: () => void;
+  flipShortcut?: string;
 };
 
 const FLEET_TITLE = {
@@ -62,8 +65,72 @@ function panelCommands(c: ShellCommandContext): Command[] {
   ];
 }
 
+export const FLIP_COMMAND = "view.flipSession";
+export const DEFAULT_FLIP_SHORTCUT = "Mod+Shift+J";
+const FLIP_KEY = "trantor.v2.shortcuts.flipSession";
+const shortcutListeners = new Set<() => void>();
+let fallbackShortcut = DEFAULT_FLIP_SHORTCUT;
+type FlipTarget = { run: () => void; priority: () => number };
+const flipTargets = new Set<FlipTarget>();
+const firstPriority = () => 1;
+
+function sessionFlipTarget(): FlipTarget | undefined {
+  return [...flipTargets].filter(target => target.priority() > 0)
+    .sort((a, b) => b.priority() - a.priority())[0];
+}
+
+export function useSessionFlip(flip: (() => void) | null, priority: () => number = firstPriority): void {
+  const latest = useRef({ flip, priority });
+  latest.current = { flip, priority };
+  const present = flip !== null;
+  useEffect(() => {
+    if (!present) return;
+    const target = { run: () => latest.current.flip?.(), priority: () => latest.current.priority() };
+    flipTargets.add(target);
+    return () => { flipTargets.delete(target); };
+  }, [present]);
+}
+
+function readFlipShortcut(): string {
+  try { return localStorage.getItem(FLIP_KEY) ?? DEFAULT_FLIP_SHORTCUT; }
+  catch { return fallbackShortcut; }
+}
+
+function subscribeShortcut(notify: () => void) {
+  shortcutListeners.add(notify);
+  window.addEventListener("storage", notify);
+  return () => { shortcutListeners.delete(notify); window.removeEventListener("storage", notify); };
+}
+
+export function useFlipShortcut(): string {
+  return useSyncExternalStore(subscribeShortcut, readFlipShortcut);
+}
+
+export function saveFlipShortcut(shortcut: string | null): void {
+  fallbackShortcut = shortcut ?? DEFAULT_FLIP_SHORTCUT;
+  try {
+    if (shortcut === null) localStorage.removeItem(FLIP_KEY);
+    else localStorage.setItem(FLIP_KEY, shortcut);
+  } catch { /* blocked storage: retain the binding for this session */ }
+  shortcutListeners.forEach(notify => notify());
+}
+
+export function flipShortcutConflict(event: KeyboardEvent): string | undefined {
+  const variants = [true, false].map(metaKey => new KeyboardEvent("keydown", {
+    key: event.key, code: event.code, shiftKey: event.shiftKey, altKey: event.altKey, metaKey, ctrlKey: !metaKey,
+  }));
+  const conflict = getCommands().find(c => c.id !== FLIP_COMMAND && c.shortcut && variants.some(e => matchesShortcut(e, c.shortcut!)));
+  if (conflict) return `Already used by ${conflict.title}.`;
+  // Workspace commands unmount while Settings is open; reserve its New file chord there too.
+  if (variants.some(e => matchesShortcut(e, "Mod+N"))) return "Already used by New file….";
+  if (["c", "v", "x", "a", "k"].includes(event.key.toLowerCase())) return "This key stays with the terminal. Choose another key.";
+  return undefined;
+}
+
 function toolCommands(c: ShellCommandContext): Command[] {
   return [
+    { id: FLIP_COMMAND, title: "Flip Chat/Terminal", group: "View", shortcut: c.flipShortcut ?? DEFAULT_FLIP_SHORTCUT,
+      when: () => onProjectScreen(c) && !!sessionFlipTarget(), run: () => sessionFlipTarget()?.run() },
     { id: "search.everywhere", title: "Search and commands", group: "Search", shortcut: "Mod+K", run: c.onSearch },
     ...(c.onJump ? [{ id: "jump.seats", title: "Jump to seat or session", group: "Go to", shortcut: "Mod+J", ignoreInTextInputs: true, run: c.onJump }] : []),
     { id: "go.file", title: "Go to file", group: "Go to", shortcut: "Mod+P", run: c.onQuickOpen },

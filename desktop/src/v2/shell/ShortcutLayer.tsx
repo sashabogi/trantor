@@ -5,7 +5,7 @@ import { QuickOpen } from "../ui/QuickOpen";
 import type { Navigate, Screen } from "../routes";
 import { getCommands, useRegisterCommands } from "./commands";
 import { setOpenIntent } from "./openIntent";
-import { shellCommands } from "./shellCommands";
+import { shellCommands, useFlipShortcut } from "./shellCommands";
 import type { Mode } from "./shellMode";
 import { appChordFromTerminal, inTerminal, isBlockedByTextInput, matchesShortcut } from "./shortcuts";
 
@@ -15,6 +15,7 @@ type Overlay = "quick-open" | null;
 function useChords() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
       if (inTerminal(e) && !appChordFromTerminal(e)) return;
       const command = getCommands().find(c => c.shortcut && !c.listOnly && matchesShortcut(e, c.shortcut));
       if (!command || (command.when && !command.when())) return;
@@ -31,10 +32,11 @@ function useChords() {
 export function ShortcutLayer({ project, screen, mode, onMode, onNavigate, onSearch, onJump }: {
   project: string; screen: Screen; mode: Mode; onMode: (mode: Mode) => void; onNavigate: Navigate; onSearch: () => void; onJump?: () => void;
 }) {
+  const flipShortcut = useFlipShortcut();
   const [overlay, setOverlay] = useState<Overlay>(null);
   const toggle = useCallback((which: Exclude<Overlay, null>) => setOverlay(cur => (cur === which ? null : which)), []);
   useRegisterCommands(shellCommands({
-    project, screen, mode, onMode, onNavigate, onSearch: () => { setOverlay(null); onSearch(); },
+    project, screen, mode, onMode, onNavigate, flipShortcut, onSearch: () => { setOverlay(null); onSearch(); },
     onQuickOpen: () => toggle("quick-open"), onPalette: () => { setOverlay(null); onSearch(); },
     onJump: onJump ? () => { setOverlay(null); onJump(); } : undefined,
   }));
