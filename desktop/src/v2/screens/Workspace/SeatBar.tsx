@@ -46,19 +46,21 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
   branch: ReturnType<typeof useBranch>; openInCode: () => void;
 }) {
   return (
-    <div className="flex min-w-0 items-center justify-end gap-2">
+    <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
       {card && (
         <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
           className="v2-control inline-flex min-w-0 items-center gap-1.5 rounded-md border-0 bg-[var(--v2-raised)] px-2 py-[3px] text-v2-small text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]">
           {!compact && <UIIcon icon={SquareKanban} size={12} aria-hidden className="shrink-0" />}
           <span className="v2-mono shrink-0">#{card.id}</span>
-          {!compact && <span className="max-w-[260px] truncate">{card.title}</span>}
+          {!compact && <span title={card.title} className="min-w-0 max-w-[260px] truncate">{card.title}</span>}
         </button>
       )}
       {branch && !compact && (
-        <button type="button" title="Review this seat's worktree" onClick={openInCode}
+        <button type="button" title={`Review this seat's worktree: ${branch.name}`} onClick={openInCode}
           data-checkout-chip className="v2-mono v2-control inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border-0 bg-[var(--v2-raised)] px-1.5 py-px text-v2-small text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]">
-          <UIIcon icon={GitBranch} size={12} aria-hidden className="shrink-0" /><span className="truncate">worktree · {branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
+          <UIIcon icon={GitBranch} size={12} aria-hidden className="shrink-0" />
+          <span title={`worktree · ${branch.name}`} className="min-w-0 max-w-[220px] truncate">worktree · {branch.name}</span>{" "}
+          {branch.ahead ? <span data-branch-ahead className="shrink-0 tabular-nums">{`↑${branch.ahead}`}</span> : null}
         </button>
       )}
     </div>
