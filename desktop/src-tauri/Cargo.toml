@@ -74,3 +74,8 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
 # fix is released (tauri-apps/tao#1171 is open), so vendor/tao-0.35.3 carries a patched copy:
 # same version, so it still satisfies tauri-runtime-wry's `tao = "0.35.0"` requirement.
 tao = { path = "vendor/tao-0.35.3" }
+
+# AppKit requires the process main thread, which libtest reserves for its runner.
+[[test]]
+name = "browser_drop"
+harness = false
