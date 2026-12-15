@@ -4,6 +4,15 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.97 (2026-12-15)
+
+- Dropping a file onto the chat works again with the window on an iPad used as a second screen. A hidden browser page from another project was catching the drop.
+- The usage strip in the bottom bar shows each provider's logo again instead of a plain colored square.
+
+## CLI 0.18.206 (2026-12-15)
+
+- `trantor machine list` asks a machine for its versions again once the saved answer is a day old, so an upgrade shows up without re-adding the machine. A machine that didn't answer is asked again after an hour.
+
 ## Trantor 2.1.96 (2026-12-14)
 
 - Full auto hands a session off when its context fills up even when that project's chat isn't open in the app, for example when you're looking at another project or the session was handed off from your phone. It still hands off only once per session, and only when an agent is live in the pane.
