@@ -1,13 +1,63 @@
-import { useState } from "react";
-import type { HubClient } from "../../../shared/api/client";
+import { useEffect, useState } from "react";
+import type { HubClient, Peer } from "../../../shared/api/client";
 import { DialRow } from "./DialRow";
 import { Section } from "../../ui/Section";
+import { Select } from "../../ui/Select";
+import { Toggle } from "../../ui/Toggle";
 import { effectivePolicy, isOverride, MODES, POLICY_DEFAULTS, POLICY_ROWS, POLICY_VALUE_LABEL, useGitPolicy, writeGitOverride, type PolicyRow } from "../../gitPolicy";
 import { rowMatches } from "./sections";
+import { GIT_AI_ORCHESTRATOR, gitAiPeers, readGitAiPreferences, writeGitAiPreferences, type GitAiPreferences } from "../../ui/ScmSidebar/GitAiAction";
+import { isHostSession, seatLabel } from "../../ui/identity";
+import { useOwnMachineId } from "../../ui/useMachineId";
+
+export type SourceControlClient = Pick<HubClient, "gitPolicy" | "gitPolicyPut"> & Partial<Pick<HubClient, "peers">>;
 
 const MODE_LABEL = { orchestrator: "Orchestrator", mixed: "Mixed", developer: "Developer" } as const;
 
-export function SourceControlPage({ client, project, query }: { client: Pick<HubClient, "gitPolicy" | "gitPolicyPut">; project: string; query: string }) {
+function AiGitSettings({ client, project, query }: { client: SourceControlClient; project: string; query: string }) {
+  const [preferences, setPreferences] = useState<GitAiPreferences>(() => readGitAiPreferences(project));
+  const [peers, setPeers] = useState<Peer[]>([]);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const machine = useOwnMachineId();
+  useEffect(() => {
+    let alive = true;
+    setPreferences(readGitAiPreferences(project));
+    setFeedback(null);
+    setPeers([]);
+    setReadError(null);
+    if (!client.peers) return () => { alive = false; };
+    client.peers().then(rows => { if (alive) { setPeers(gitAiPeers(rows, project)); setReadError(null); } })
+      .catch(cause => { if (alive) setReadError(cause instanceof Error ? cause.message : String(cause)); });
+    return () => { alive = false; };
+  }, [client, project]);
+  if (!rowMatches(query, "AI git assistance", "Fix with AI Resolve with AI pre-commit hook conflicts recipient seat orchestrator")) return null;
+  const save = (next: GitAiPreferences) => {
+    const saved = writeGitAiPreferences(project, next);
+    setPreferences(next);
+    setFeedback({ ok: saved, text: saved ? "AI git assistance settings saved." : "Could not save AI git assistance settings. Try again." });
+  };
+  const seats = peers.filter(peer => !isHostSession(peer.session, machine));
+  const stale = preferences.target !== GIT_AI_ORCHESTRATOR && !seats.some(peer => peer.session === preferences.target);
+  return <Section title="AI git assistance" flush sub="Send a failed commit or a paused merge or rebase to an agent, with the Git details attached.">
+    <div className="flex flex-wrap items-center gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3">
+      <div className="min-w-0 flex-1 text-v2-base">Show the actions in Source Control and the conflict view.</div>
+      <Toggle label="Show Fix and Resolve with AI actions" on={preferences.enabled} onToggle={() => save({ ...preferences, enabled: !preferences.enabled })} />
+    </div>
+    <div className="flex flex-wrap items-center gap-4 px-[14px] py-3">
+      <div className="min-w-0 flex-1 text-v2-base">Default recipient for this project.</div>
+      <Select aria-label="Default AI git recipient" value={preferences.target} onChange={event => save({ ...preferences, target: event.target.value })}>
+        <option value={GIT_AI_ORCHESTRATOR}>Orchestrator</option>
+        {seats.map(peer => <option key={peer.session} value={peer.session}>{seatLabel(peer.session, machine)}</option>)}
+        {stale && <option value={preferences.target}>{seatLabel(preferences.target, machine)} (unavailable)</option>}
+      </Select>
+    </div>
+    {readError && <p role="alert" className="px-[14px] pb-3 text-v2-body text-[var(--v2-bad)]">Could not load seats: {readError}</p>}
+    {feedback && <p role={feedback.ok ? "status" : "alert"} className={`px-[14px] pb-3 text-v2-body ${feedback.ok ? "text-[var(--v2-ok)]" : "text-[var(--v2-bad)]"}`}>{feedback.text}</p>}
+  </Section>;
+}
+
+export function SourceControlPage({ client, project, query }: { client: SourceControlClient; project: string; query: string }) {
   const policy = useGitPolicy(project, client);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -30,6 +80,7 @@ export function SourceControlPage({ client, project, query }: { client: Pick<Hub
   };
   return (
     <div className="flex flex-col gap-4">
+      <AiGitSettings client={client} project={project} query={query} />
       <p className="m-0 text-v2-base text-[var(--v2-muted)]">
         Each mode starts with the contract default. An override applies only to that mode; Default removes it again.
         The hub stores the policy used by the desktop, CLI and orchestrator.

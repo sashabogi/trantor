@@ -4,10 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HubClient } from "../../../shared/api/client";
 import { POLICY_DEFAULTS, type PolicyOverrides } from "../../gitPolicy";
-import { SourceControlPage } from "./SourceControlPage";
+import { SourceControlPage, type SourceControlClient } from "./SourceControlPage";
+import { readGitAiPreferences } from "../../ui/ScmSidebar/GitAiAction";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-type Client = Pick<HubClient, "gitPolicy" | "gitPolicyPut">;
+type Client = SourceControlClient;
 type Patch = Parameters<HubClient["gitPolicyPut"]>[1];
 let host: HTMLDivElement;
 let root: Root;
@@ -27,6 +28,7 @@ beforeEach(() => {
       puts.push(patch); overrides = patch.overrides; revision += 1;
       return Promise.resolve(reply());
     },
+    peers: () => Promise.resolve([{ session: "MacBook-Pro-M1:trantor", project }, { session: "codex-2:trantor", project }]),
   };
 });
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
@@ -59,5 +61,25 @@ describe("Source control settings", () => {
     await flush();
     expect(host.textContent).toContain("Strict Developer defaults are shown");
     expect(host.querySelector<HTMLButtonElement>('[role="radio"]')?.disabled).toBe(true);
+  });
+
+  it("persists the AI action visibility and chosen seat per project", async () => {
+    await render("AI git assistance");
+    expect(host.querySelectorAll("[data-dial]")).toHaveLength(0);
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Show Fix and Resolve with AI actions"]');
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Default AI git recipient"]');
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    expect(select?.value).toBe("orchestrator");
+    expect([...select?.options ?? []].some(option => option.value === "codex-2:trantor")).toBe(true);
+    await act(async () => {
+      if (select) { select.value = "codex-2:trantor"; select.dispatchEvent(new Event("change", { bubbles: true })); }
+    });
+    await flush();
+    await act(async () => { toggle?.click(); });
+    expect(readGitAiPreferences(project)).toEqual({ enabled: false, target: "codex-2:trantor" });
+    expect(host.textContent).toContain("AI git assistance settings saved.");
+    await render("AI git assistance");
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Show Fix and Resolve with AI actions"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Default AI git recipient"]')?.value).toBe("codex-2:trantor");
   });
 });

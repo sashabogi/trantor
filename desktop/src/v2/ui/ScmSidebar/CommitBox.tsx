@@ -12,15 +12,18 @@ import { Popover } from "../../shell/Popover";
 import { checkoutMutationRefusal, historyMutationRefusal, scopeAmend, scopeCommit, scopePush, scopeUndo } from "../../screens/Code/scopeGitApi";
 import { useShellMode } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
+import { isUnmerged } from "../../../features/code/gitApi";
+import { composeCommitFixPrompt, GitAiAction, type GitAiClient } from "./GitAiAction";
 
-export function CommitBox({ project, snap, staged, onDone, onError }: {
-  project: string; snap: ScopeSnapshot; staged: number; onDone: () => void; onError: (m: string) => void;
+export function CommitBox({ project, snap, staged, onDone, onError, aiClient }: {
+  project: string; snap: ScopeSnapshot; staged: number; onDone: () => void; onError: (m: string) => void; aiClient?: GitAiClient;
 }) {
   const [message, setMessage] = useState("");
   const [description, setDescription] = useState("");
   const [amend, setAmend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [failure, setFailure] = useState<{ output: string; message: string; push: boolean; amend: boolean; stagedFiles: string[] } | null>(null);
   const mode = useShellMode();
   const pushRefusal = checkoutMutationRefusal(snap.scope, mode);
   const pushed = !!snap.upstream && snap.ahead === 0;
@@ -32,11 +35,21 @@ export function CommitBox({ project, snap, staged, onDone, onError }: {
   const reset = () => { setMessage(""); setDescription(""); setAmend(false); };
   const commit = (push = false) => {
     setBusy(true);
-    void (amend ? scopeAmend(project, snap.scope, full) : scopeCommit(project, snap.scope, full))
-      .then(() => push ? scopePush(project, snap.scope) : undefined)
-      .then(() => { reset(); onDone(); })
-      .catch(e => onError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false));
+    setFailure(null);
+    void (async () => {
+      try {
+        await (amend ? scopeAmend(project, snap.scope, full) : scopeCommit(project, snap.scope, full));
+      } catch (e) {
+        setFailure({ output: e instanceof Error ? e.message : String(e), message: full, push, amend,
+          stagedFiles: snap.status.filter(entry => entry.x !== " " && entry.x !== "?" && !isUnmerged(entry)).map(entry => entry.path) });
+        return;
+      }
+      if (push) {
+        try { await scopePush(project, snap.scope); }
+        catch (e) { onError(e instanceof Error ? e.message : String(e)); onDone(); return; }
+      }
+      reset(); onDone();
+    })().finally(() => setBusy(false));
   };
   const undo = () => {
     setBusy(true);
@@ -90,6 +103,16 @@ export function CommitBox({ project, snap, staged, onDone, onError }: {
             items={[{ label: "Commit and push", onSelect: () => commit(true), disabledReason: reason ?? pushRefusal }, amendItem, undoItem]} />
         </>
       )}
+      {failure && <div data-commit-failure className="flex flex-col gap-2 rounded-lg border border-[var(--v2-bad)] p-2 text-v2-small">
+        <strong>Commit failed</strong>
+        <pre role="alert" className="v2-mono m-0 max-h-40 overflow-auto whitespace-pre-wrap text-[var(--v2-bad)]">{failure.output}</pre>
+        <div className="flex flex-wrap items-center gap-2">
+          {!failure.amend && <GitAiAction client={aiClient} project={project} label="Fix with AI" prompt={() => composeCommitFixPrompt({
+            message: failure.message, output: failure.output, scope: snap.scope, stagedFiles: failure.stagedFiles,
+          })} />}
+          <Button size="sm" disabledReason={busy ? "Working" : null} onClick={() => commit(failure.push)}>Retry commit</Button>
+        </div>
+      </div>}
       {snap.status.length === 0 && !amend && (
         <div className="flex flex-col text-v2-small">
           <span className="text-[var(--v2-text-2)]">Nothing to commit</span>

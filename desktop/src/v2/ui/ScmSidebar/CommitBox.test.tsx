@@ -6,6 +6,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { CommitBox } from "./CommitBox";
 import { MODE_KEY } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
+import type { GitAiClient } from "./GitAiAction";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,6 +18,8 @@ let host: HTMLDivElement;
 let root: Root;
 let done: ReturnType<typeof vi.fn>;
 let errors: ReturnType<typeof vi.fn>;
+let commitError: string | null;
+let pushError: string | null;
 
 const snap: ScopeSnapshot = {
   scope: null, branch: "main", upstream: "origin/main", remote: "origin", ahead: 1, behind: 0,
@@ -25,6 +28,8 @@ const snap: ScopeSnapshot = {
 
 beforeEach(() => {
   calls = [];
+  commitError = null;
+  pushError = null;
   done = vi.fn(); errors = vi.fn();
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -36,7 +41,8 @@ beforeEach(() => {
     // SAFETY: every mocked invoke uses this command's named argument object.
     calls.push({ command, args: (raw ?? {}) as Args });
     if (command === "git_commit_undo") return "previous message";
-    if (command === "git_push") return "main";
+    if (command === "git_push") { if (pushError) throw new Error(pushError); return "main"; }
+    if (command === "git_commit" && commitError) throw new Error(commitError);
     return "abc1234";
   });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -49,8 +55,8 @@ const button = (text: string) => [...host.querySelectorAll("button")].find(item 
 const menuItem = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === text);
 const openMenu = () => click(host.querySelector<HTMLElement>('button[aria-label="More commit actions"]'));
 const field = (id: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>(id);
-const mount = async (snapshot: ScopeSnapshot = snap, staged = 1) => {
-  await act(async () => { root.render(<CommitBox project="trantor" snap={snapshot} staged={staged} onDone={done} onError={errors} />); });
+const mount = async (snapshot: ScopeSnapshot = snap, staged = 1, aiClient?: GitAiClient) => {
+  await act(async () => { root.render(<CommitBox project="trantor" snap={snapshot} staged={staged} onDone={done} onError={errors} aiClient={aiClient} />); });
   await flush();
 };
 const typeInto = async (target: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
@@ -109,6 +115,22 @@ describe("CommitBox G3", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it("does not offer a hook fix or commit retry when the commit succeeded and only the push failed", async () => {
+    const send = vi.fn<GitAiClient["send"]>();
+    const peers = vi.fn<GitAiClient["peers"]>();
+    pushError = "git push failed: rejected";
+    await mount(snap, 1, { peers, send });
+    await message("already committed");
+    await openMenu();
+    await click(menuItem("Commit and push"));
+    expect(calls.map(call => call.command)).toEqual(["git_commit", "git_push"]);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("rejected"));
+    expect(host.querySelector("[data-commit-failure]")).toBeNull();
+    expect(button("Fix with AI")).toBeUndefined();
+    expect(button("Retry commit")).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("does not commit on the main checkout when Orchestrator mode refuses the push", async () => {
     localStorage.setItem(MODE_KEY, "orchestrator");
     await mount();
@@ -164,5 +186,30 @@ describe("CommitBox, the calm commit area (#14344)", () => {
     await openMenu();
     expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(["Commit and push", "Amend last commit", "Undo last commit"]);
     expect(host.textContent).not.toContain("to main");
+  });
+
+  it("sends one failed-hook task with its output and staged files, then retries the same commit", async () => {
+    const send = vi.fn<GitAiClient["send"]>(async () => ({ ok: true, id: 7 }));
+    const peers = vi.fn<GitAiClient["peers"]>(async () => [{ session: "abc1234:trantor", project: "trantor" }]);
+    commitError = "git commit failed: .githooks/pre-commit: npm test failed (exit 1)";
+    await mount({ ...snap, status: [{ path: "src/a.ts", x: "M", y: " " }] }, 1, { peers, send });
+    await message("ship the fix");
+    await click(button("Commit 1 file"));
+    expect(host.querySelector("[data-commit-failure]")?.textContent).toContain("npm test failed");
+    await click(button("Fix with AI"));
+    expect(peers).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toBe("abc1234:trantor");
+    expect(send.mock.calls[0][1]).toContain('Failing command: git commit -q -m "ship the fix"');
+    expect(send.mock.calls[0][1]).toContain("- src/a.ts");
+    expect(send.mock.calls[0][1]).toContain("npm test failed");
+    expect(send.mock.calls[0][2]).toBe("trantor");
+    expect(host.textContent).toContain("Sent to orchestrator.");
+    commitError = null;
+    await click(button("Retry commit"));
+    expect(calls.filter(call => call.command === "git_commit")).toHaveLength(2);
+    expect(calls.filter(call => call.command === "git_commit")[1].args.message).toBe("ship the fix");
+    expect(host.querySelector("[data-commit-failure]")).toBeNull();
+    expect(done).toHaveBeenCalledTimes(1);
   });
 });

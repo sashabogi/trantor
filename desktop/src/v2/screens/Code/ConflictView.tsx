@@ -11,6 +11,7 @@ import { useEscape } from "../../ui/useEscape";
 import { countConflicts, parseConflicts, resolveChunks, type Chunk, type Choice } from "./conflicts";
 import { NotWiredBlock, PathLabel } from "./parts";
 import type { ScopeSnapshot } from "./useScopeGit";
+import { composeConflictResolutionPrompt, GitAiAction, type GitAiClient } from "../../ui/ScmSidebar/GitAiAction";
 
 const message = (e: Error | string) => (e instanceof Error ? e.message : String(e));
 
@@ -88,7 +89,9 @@ function ConflictEditor({ project, scope, path, onResolved, onError }: { project
 
 const operationName = (operation: NonNullable<GitOperation["operation"]>) => operation === "cherry-pick" ? "Cherry-pick" : operation[0].toUpperCase() + operation.slice(1);
 
-export function ConflictView({ project, snap, path, onPick, onResolved }: { project: string; snap: ScopeSnapshot; path: string | null; onPick: (p: string) => void; onResolved: () => void }) {
+export function ConflictView({ project, snap, path, onPick, onResolved, client }: {
+  project: string; snap: ScopeSnapshot; path: string | null; onPick: (p: string) => void; onResolved: () => void; client?: GitAiClient;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<GitOperation | null>(null);
   const [busy, setBusy] = useState<"continue" | "abort" | null>(null);
@@ -140,6 +143,8 @@ export function ConflictView({ project, snap, path, onPick, onResolved }: { proj
             <div className="mb-2">Abort this {operation} and discard its conflict resolutions?</div>
             <div className="flex gap-1.5"><Button data-dialog-cancel disabledReason={busy ? "Aborting" : null} onClick={() => setConfirmAbort(false)}>Cancel</Button><Button variant="danger-confirm" disabledReason={busy ? "Aborting" : null} onClick={() => void finish("abort")}>Confirm abort</Button></div>
           </div>}
+          {(operation === "merge" || operation === "rebase") && paths.length > 0 && <GitAiAction client={client} project={project} label="Resolve with AI" className="mt-2"
+            prompt={() => composeConflictResolutionPrompt({ project, scope, operation, paths })} />}
         </div>}
         {error && <ErrorState title="Conflict operation failed" detail={error} />}
         {paths.length === 0 && <div className="text-v2-body text-[var(--v2-ok)]">{operation ? `No unmerged files. The ${operation} is ready to continue.` : "No unmerged files. Nothing is waiting on you."}</div>}

@@ -7,6 +7,7 @@ import { ConflictView } from "./ConflictView";
 import { saveMode } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "./useScopeGit";
 import type { GitOperation } from "./scopeGitApi";
+import { writeGitAiPreferences, type GitAiClient } from "../../ui/ScmSidebar/GitAiAction";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,6 +21,7 @@ let operation: GitOperation;
 beforeEach(() => {
   calls = [];
   operation = { operation: null, conflicts: 0 };
+  localStorage.clear();
   saveMode("developer");
   mockIPC((command, raw) => {
     // SAFETY: every mocked invoke uses this command's named argument object.
@@ -96,4 +98,37 @@ it("keeps the abort question open when git is read again while the merge is stil
   await flush();
   expect(findButton("Confirm abort")).toBeDefined();
   expect(calls.some(call => call.command === "git_operation_abort")).toBe(false);
+});
+
+it("sends every conflicted file and its hunks to the chosen seat for a paused rebase", async () => {
+  operation = { operation: "rebase", conflicts: 2 };
+  writeGitAiPreferences("trantor", { enabled: true, target: "codex-2:trantor" });
+  const send = vi.fn<GitAiClient["send"]>(async () => ({ ok: true, id: 8 }));
+  const peers = vi.fn<GitAiClient["peers"]>(async () => [{ session: "codex-2:trantor", project: "trantor" }]);
+  const snap: ScopeSnapshot = { ...resolvedSnap(), status: [{ path: "a.txt", x: "U", y: "U" }, { path: "b.txt", x: "A", y: "A" }] };
+  await act(async () => { root.render(<ConflictView project="trantor" snap={snap} path="a.txt" client={{ peers, send }} onPick={() => undefined} onResolved={() => undefined} />); });
+  await flush();
+  await act(async () => { findButton("Resolve with AI")?.click(); });
+  await flush();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toBe("codex-2:trantor");
+  const prompt = send.mock.calls[0][1];
+  expect(prompt).toContain("A rebase is paused on conflicts");
+  expect(prompt).toContain("### a.txt");
+  expect(prompt).toContain("### b.txt");
+  expect(prompt).toContain("<<<<<<< HEAD\nmain\n=======\ntopic\n>>>>>>> topic");
+  expect(calls.filter(call => call.command === "read_file").map(call => call.args.path)).toEqual(expect.arrayContaining(["a.txt", "b.txt"]));
+  expect(calls.some(call => call.command === "git_operation_continue")).toBe(false);
+  expect(host.textContent).toContain("Sent to codex-2.");
+});
+
+it("hides Resolve with AI when the project setting is off", async () => {
+  operation = { operation: "merge", conflicts: 1 };
+  writeGitAiPreferences("trantor", { enabled: false, target: "orchestrator" });
+  const client = { peers: vi.fn(), send: vi.fn() };
+  const snap: ScopeSnapshot = { ...resolvedSnap(), status: [{ path: "a.txt", x: "U", y: "U" }] };
+  await act(async () => { root.render(<ConflictView project="trantor" snap={snap} path="a.txt" client={client} onPick={() => undefined} onResolved={() => undefined} />); });
+  await flush();
+  expect(findButton("Resolve with AI")).toBeUndefined();
+  expect(client.peers).not.toHaveBeenCalled();
 });

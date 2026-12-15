@@ -20,6 +20,7 @@ import { DiscardConfirmation, useDiscard } from "../../screens/Code/DiscardContr
 import { useShellMode } from "../../shell/shellMode";
 import type { ScopeSnapshot } from "../../screens/Code/useScopeGit";
 import { CollapsibleSection } from "./CollapsibleSection";
+import type { GitAiClient } from "./GitAiAction";
 
 const CONFLICT_REASON = "Staging would erase git's conflict record. Resolve it first.";
 
@@ -137,9 +138,10 @@ export type ChangesSectionProps = {
   onOpenConflict?: (path: string) => void;
   /** #14730: the mode offers no staging; the rows still open their diffs */
   readOnly?: boolean;
+  aiClient?: GitAiClient;
 };
 
-export function ChangesSection({ project, snap, selected, onOpen, onMutated, onOpenConflict, readOnly = false }: ChangesSectionProps) {
+export function ChangesSection({ project, snap, selected, onOpen, onMutated, onOpenConflict, readOnly = false, aiClient }: ChangesSectionProps) {
   const [error, setError] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -196,7 +198,7 @@ export function ChangesSection({ project, snap, selected, onOpen, onMutated, onO
   );
   return (
     <div className="flex flex-col">
-      {!readOnly && <CommitBox project={project} snap={snap} staged={staged} onDone={onMutated} onError={setError} />}
+      {!readOnly && <CommitBox project={project} snap={snap} staged={staged} onDone={onMutated} onError={setError} aiClient={aiClient} />}
       {(error ?? discard.error) && <div role="alert" className="px-3 py-1.5 text-v2-body text-[var(--v2-bad)]">{error ?? discard.error}</div>}
       {staged > 0 && (
         <CollapsibleSection section="staged" title="Staged" count={staged}

@@ -102,7 +102,7 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
       {(git, snap) => {
         if (tab.kind === "diff") return <DiffBody project={p.project} tab={tab} snap={snap} git={git} bench={bench} acts={acts} />;
         if (tab.kind === "conflict") {
-          return <ConflictView project={p.project} snap={snap} path={tab.path ?? conflictPaths(snap.status)[0] ?? null}
+          return <ConflictView project={p.project} snap={snap} path={tab.path ?? conflictPaths(snap.status)[0] ?? null} client={p.client}
             onPick={path => bench.openConflict(path, tab.scope)} onResolved={git.refresh} />;
         }
         return <HistoryDocument project={p.project} snap={snap} seats={p.seats} cards={cards} acts={acts} picker={picker}
