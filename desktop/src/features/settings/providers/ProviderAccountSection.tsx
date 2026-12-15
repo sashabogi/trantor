@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../../v2/ui/Icon";
 import { Check, ExternalLink, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { BrandGlyph } from "../../../shared/Avatar";
@@ -37,7 +38,7 @@ function SectionHeader({ status }: { status: ProviderStatus }) {
         <h3 className="text-[14px] font-semibold">{status.label}</h3>
         {presentation.homepage ? (
           <a href={presentation.homepage} target="_blank" rel="noreferrer" aria-label={`${status.label} documentation`}
-             className="text-[var(--color-tr-muted)] hover:text-[var(--color-tr-text)]"><ExternalLink size={12} /></a>
+             className="text-[var(--color-tr-muted)] hover:text-[var(--color-tr-text)]"><UIIcon icon={ExternalLink} size={12} /></a>
         ) : null}
       </div>
       <p className="text-[12px] leading-relaxed text-[var(--color-tr-muted)]">{presentation.description}</p>
@@ -67,13 +68,13 @@ function SystemAccountSection(props: ProviderAccountSectionProps) {
         </div>
         <button type="button" onClick={() => void login()} disabled={busy}
                 className="tr-input flex shrink-0 items-center gap-1.5 disabled:opacity-50">
-          {busy ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} Add Account
+          {busy ? <UIIcon icon={Loader2} size={12} className="animate-spin" /> : <UIIcon icon={Plus} size={12} />} Add Account
         </button>
       </div>
       <div className={`rounded-lg border px-3 py-2.5 ${status.auth.present ? "border-[color-mix(in_srgb,var(--color-tr-ok)_35%,var(--color-tr-edge))]" : "border-[var(--color-tr-edge)]"}`}>
         <div className="flex items-center gap-2">
           <span className="text-[13px] font-medium">System default</span>
-          {status.auth.present ? <span className="tr-chip flex items-center gap-1"><Check size={10} /> Active</span> : null}
+          {status.auth.present ? <span className="tr-chip flex items-center gap-1"><UIIcon icon={Check} size={12} /> Active</span> : null}
         </div>
         <p className="mt-1 text-[11.5px] text-[var(--color-tr-muted)]">
           {status.auth.email ?? (status.auth.present ? `Use your current ${status.label} login.` : `No ${status.label} login is saved on this device.`)}
@@ -83,9 +84,9 @@ function SystemAccountSection(props: ProviderAccountSectionProps) {
         <StatusLine status={status} />
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           <button type="button" onClick={() => void onChanged()} disabled={busy} aria-label={`Re-check ${status.label}`}
-                  className="tr-input flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={12} /> Refresh</button>
+                  className="tr-input flex items-center gap-1.5 disabled:opacity-50"><UIIcon icon={RefreshCw} size={12} /> Refresh</button>
           <button type="button" onClick={onRemove} disabled={busy} aria-label={`Remove ${status.label}`}
-                  className="tr-input flex items-center gap-1.5 text-[var(--color-tr-fail)] disabled:opacity-50"><Trash2 size={12} /> Remove login</button>
+                  className="tr-input flex items-center gap-1.5 text-[var(--color-tr-fail)] disabled:opacity-50"><UIIcon icon={Trash2} size={12} /> Remove login</button>
         </div>
       </div>
     </div>
@@ -148,9 +149,9 @@ function KeyAccountSection(props: ProviderAccountSectionProps) {
       <StatusLine status={status} />
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => void onChanged()} disabled={busy} aria-label={`Re-check ${status.label}`}
-                className="tr-input flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={12} /> Refresh</button>
+                className="tr-input flex items-center gap-1.5 disabled:opacity-50"><UIIcon icon={RefreshCw} size={12} /> Refresh</button>
         <button type="button" onClick={onRemove} disabled={busy} aria-label={`Remove ${status.label}`}
-                className="tr-input flex items-center gap-1.5 text-[var(--color-tr-fail)] disabled:opacity-50"><Trash2 size={12} /> Remove key</button>
+                className="tr-input flex items-center gap-1.5 text-[var(--color-tr-fail)] disabled:opacity-50"><UIIcon icon={Trash2} size={12} /> Remove key</button>
       </div>
     </div>
   );
@@ -163,7 +164,7 @@ function ReadonlyAccountSection(props: ProviderAccountSectionProps) {
       <StatusLine status={status} />
       <div className="mt-3 flex justify-end">
         <button type="button" onClick={() => void onChanged()} disabled={busy} aria-label={`Re-check ${status.label}`}
-                className="tr-input flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={12} /> Refresh usage</button>
+                className="tr-input flex items-center gap-1.5 disabled:opacity-50"><UIIcon icon={RefreshCw} size={12} /> Refresh usage</button>
       </div>
     </div>
   );

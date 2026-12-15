@@ -1,3 +1,5 @@
+import { BrandMark } from "../fleet/BrandMark";
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // The composer: attach, model, effort, send/stop.
 // Model value carries provenance (`reported` vs `dispatched`): you cannot know a terminal agent's
 // true model, only what it last reported and what was sent. Both option lists come from `claude
@@ -103,12 +105,7 @@ function modelMark(model: string): ReactNode {
   const b = brand ? brandFor(brand) : null;
   if (!b) return null;
   return (
-    <span
-      aria-hidden
-      className="inline-block h-[13px] w-[13px] shrink-0 [&>svg]:h-full [&>svg]:w-full"
-      style={{ color: b.hex }}
-      dangerouslySetInnerHTML={{ __html: b.svg }}
-    />
+    <BrandMark brand={b} size={14} />
   );
 }
 
@@ -147,7 +144,7 @@ function Picker({ label, value, source, options, onPick, disabled, why, icon, di
         {icon}
         <span className={source === "dispatched" ? "italic" : undefined}>{display ?? (value || label)}</span>
         {source === "dispatched" && <span className="text-tr-warn">·</span>}
-        <ChevronDown size={10} strokeWidth={2.5} />
+        <UIIcon icon={ChevronDown} size={12}  />
       </button>
       {open && (
         <div className="absolute bottom-full left-0 z-10 mb-1 min-w-[130px] overflow-hidden rounded-lg border border-tr-edge bg-tr-panel shadow-lg">
@@ -182,7 +179,7 @@ function FontMenu({ step, onPick }: { step: FontStep; onPick: (s: FontStep) => v
         className="flex items-center gap-1 rounded-[7px] px-2 py-1 text-[12px] font-medium text-tr-muted hover:text-tr-text"
       >
         Aa
-        <ChevronDown size={10} strokeWidth={2.5} />
+        <UIIcon icon={ChevronDown} size={12}  />
       </button>
       {open && (
         <div className="absolute bottom-full right-0 z-10 mb-1 min-w-[110px] overflow-hidden rounded-lg border border-tr-edge bg-tr-panel shadow-lg">
@@ -236,7 +233,7 @@ function ChipThumb({ path }: { path: string }) {
   if (!src) {
     return (
       <span className="flex h-6 w-6 shrink-0 items-center justify-center text-tr-muted">
-        <ImageIcon size={13} strokeWidth={1.75} />
+        <UIIcon icon={ImageIcon} size={14}  />
       </span>
     );
   }
@@ -271,7 +268,7 @@ function AttachmentChips({ chips, onRemove }: { chips: AttachmentChip[]; onRemov
             ? <ChipThumb path={c.path} />
             : (
               <span className="flex h-6 w-6 shrink-0 items-center justify-center text-tr-muted">
-                <FileText size={13} strokeWidth={1.75} />
+                <UIIcon icon={FileText} size={14}  />
               </span>
             )}
           {/* The size is the caption — the name never sits in the row (the bounce's one-line
@@ -283,7 +280,7 @@ function AttachmentChips({ chips, onRemove }: { chips: AttachmentChip[]; onRemov
             title={`remove ${c.name}`}
             className="shrink-0 rounded p-0.5 text-tr-muted opacity-0 transition-opacity group-hover:opacity-100 hover:text-tr-text focus-visible:opacity-100"
           >
-            <X size={11} strokeWidth={2.5} />
+            <UIIcon icon={X} size={12}  />
           </button>
         </div>
       ))}
@@ -774,7 +771,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
             title="interrupt this turn"
             className="absolute bottom-1.5 right-1.5 flex items-center justify-center rounded-[8px] bg-tr-panel px-2.5 py-1.5 text-tr-text"
           >
-            <Square size={11} strokeWidth={2.5} />
+            <UIIcon icon={Square} size={12}  />
           </button>
         ) : (
           <button
@@ -784,7 +781,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
             title={!live ? liveWhy : "Send"}
             className="absolute bottom-1.5 right-1.5 flex items-center justify-center rounded-[8px] bg-tr-ok px-2.5 py-1.5 text-[#07130f] disabled:opacity-40"
           >
-            <ArrowUp size={12} strokeWidth={2.5} />
+            <UIIcon icon={ArrowUp} size={12}  />
           </button>
         )}
       </div>
@@ -800,7 +797,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
           title={live ? "reference a file by path" : liveWhy}
           className="rounded-[7px] p-1.5 text-tr-muted hover:text-tr-text disabled:opacity-40"
         >
-          <Paperclip size={13} strokeWidth={1.75} />
+          <UIIcon icon={Paperclip} size={14}  />
         </button>
         <Picker
           label="model"

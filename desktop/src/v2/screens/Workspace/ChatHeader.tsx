@@ -1,3 +1,5 @@
+import { BrandMark } from "../../../features/fleet/BrandMark";
+import { Icon as UIIcon } from "../../ui/Icon";
 // One header for the session identity, live controls and workspace actions.
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,7 +35,7 @@ function NewChatMenu({ project }: { project: string }) {
     <span className="relative inline-flex">
       <IconButton label="New chat" title="Start a fresh chat" size={26} aria-haspopup="menu" aria-expanded={open}
         onClick={() => { setOpen(o => !o); setConfirm(false); }}>
-        <Plus size={14} aria-hidden />
+        <UIIcon icon={Plus} size={14} aria-hidden />
       </IconButton>
       <Menu open={open} onClose={close} label="New chat" align="right">
         {/* The first pick arms the confirmation in place; the menu closes once the hand off lands. */}
@@ -77,7 +79,7 @@ export function ChatHeader({ state, brand, actions }: {
     <header aria-label="Chat" className="flex min-w-0 shrink-0 items-center gap-1 bg-[var(--v2-raised)] px-3 py-2.5">
       {provider ? (
         <span role="img" aria-label={avatarTitle} title={avatarTitle} className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--v2-raised)] text-[var(--v2-text-2)]">
-          <span aria-hidden data-brand={provider.label} className="inline-flex size-4" dangerouslySetInnerHTML={{ __html: provider.svg }} />
+          <BrandMark brand={provider} size={16} />
         </span>
       ) : <Avatar name="orchestrator" size={22} />}
       <div className="min-w-0 flex-1 basis-24 px-1">
@@ -87,9 +89,9 @@ export function ChatHeader({ state, brand, actions }: {
       {state.branch && (actions?.onBranch
         ? <button type="button" onClick={actions.onBranch} title="Select this chat's branch under Branches and seats"
             className="flex min-w-0 max-w-28 items-center rounded-md border-0 bg-transparent p-0 text-left text-inherit cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[var(--v2-accent)] [&>span]:min-w-0 [&>span]:max-w-full">
-            <Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<GitBranch size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip>
+            <Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<UIIcon icon={GitBranch} size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip>
           </button>
-        : <span className="flex min-w-0 max-w-28 [&>span]:min-w-0 [&>span]:max-w-full"><Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<GitBranch size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip></span>)}
+        : <span className="flex min-w-0 max-w-28 [&>span]:min-w-0 [&>span]:max-w-full"><Chip mono title={`This chat's session works on branch ${state.branch}`} icon={<UIIcon icon={GitBranch} size={12} className="shrink-0" aria-hidden />}><span className="truncate">on {state.branch}</span></Chip></span>)}
       <StatusLine handoff={state.handoff} onBack={state.onBack} />
       {actions && <HeaderButtons {...actions} />}
     </header>
@@ -103,11 +105,11 @@ function HeaderButtons({ sheet, onSheet, sessionId, project, onClose }: HeaderAc
     <div className="flex shrink-0 items-center">
       <NewChatMenu project={project} />
       <IconButton label="Sessions" title="Past Claude sessions" size={26} aria-pressed={sheet === "sessions"} onClick={() => onSheet(sheet === "sessions" ? null : "sessions")}>
-        <Clock size={14} aria-hidden />
+        <UIIcon icon={Clock} size={14} aria-hidden />
       </IconButton>
       <span className="relative inline-flex">
         <IconButton label="More" title="More chat actions" size={26} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}>
-          <MoreHorizontal size={14} aria-hidden />
+          <UIIcon icon={MoreHorizontal} size={14} aria-hidden />
         </IconButton>
         <Menu open={menu} onClose={() => setMenu(false)} label="Chat actions" align="right">
           <MenuItem onSelect={copy} disabledReason={sessionId ? null : "No session id is known yet"} title="Copy the session id">Copy session id</MenuItem>

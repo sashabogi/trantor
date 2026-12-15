@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "./Button";
@@ -22,7 +23,7 @@ export function SplitButton({ label, onPrimary, disabledReason, menuLabel, items
       <Tooltip content={menuLabel}>
         <Button variant="primary" aria-haspopup="menu" aria-expanded={open} aria-label={menuLabel}
           onClick={() => setOpen(value => !value)} onKeyDown={event => { if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); } }} className="rounded-l-none px-2">
-          <ChevronDown size={16} aria-hidden />
+          <UIIcon icon={ChevronDown} size={16} aria-hidden />
         </Button>
       </Tooltip>
       <Menu open={open} onClose={() => setOpen(false)} label={menuLabel} align="right">

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The Terminal tab: the active project shell on the left, a list of shells on the right (#14080).
 import { useEffect, useRef, useState } from "react";
 import { Plus, RotateCw, Trash2 } from "lucide-react";
@@ -86,7 +87,7 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
         {current?.exited && (
           <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-3 border-t border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1.5 text-v2-body text-[var(--v2-text-2)]">
             <span>{current.exited.code === null ? "Process exited" : `Process exited with code ${current.exited.code}`}</span>
-            <Button variant="secondary" icon={<RotateCw size={14} aria-hidden />} onClick={() => { wantFocus.current = true; shells.restart(current.sub); }}>Restart</Button>
+            <Button variant="secondary" icon={<UIIcon icon={RotateCw} size={14} aria-hidden />} onClick={() => { wantFocus.current = true; shells.restart(current.sub); }}>Restart</Button>
           </div>
         )}
         {!shells.shells.length && (
@@ -96,7 +97,7 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
       <aside aria-label="Terminals" className="flex w-[180px] shrink-0 flex-col border-l border-[var(--v2-edge)] bg-[var(--v2-panel)]">
         <div className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--v2-edge)] pl-2.5 pr-1">
           <span className="text-v2-small text-[var(--v2-muted)]">Terminals</span>
-          <IconButton label="New terminal" title="New terminal" size={24} onClick={openNew}><Plus size={16} aria-hidden /></IconButton>
+          <IconButton label="New terminal" title="New terminal" size={24} onClick={openNew}><UIIcon icon={Plus} size={16} aria-hidden /></IconButton>
         </div>
         <ul className="min-h-0 flex-1 overflow-auto py-1">
           {shells.shells.map(shell => (
@@ -106,7 +107,7 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
                 {shell.name}
               </button>
               <IconButton label={`Kill terminal ${shell.name}`} title={`Kill terminal ${shell.name}`} size={24} onClick={() => shells.kill(shell.sub)}>
-                <Trash2 size={14} aria-hidden />
+                <UIIcon icon={Trash2} size={14} aria-hidden />
               </IconButton>
             </li>
           ))}

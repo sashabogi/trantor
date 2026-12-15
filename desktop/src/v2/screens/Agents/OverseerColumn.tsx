@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Overseer column beside the roster: duty seat, autonomy ladder, open episodes, grants, project links (#13992).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
@@ -185,7 +186,7 @@ function Links({ ov, project }: { ov: OverseerData; project: string }) {
           <li key={l.projects.join("\0")} className="flex items-center gap-2 text-v2-body">
             <span className="min-w-0 flex-1"><span className="font-medium">{l.projects.join(" ↔ ")}</span> <span className="text-[var(--v2-muted)]">{l.reason || "linked"}</span></span>
             <IconButton label="Unlink" title={`Unlink ${l.projects.join(" and ")}`} size={24} disabled={ov.busy}
-              onClick={() => void ov.run(() => policyUnlink(l.projects))}><X size={12} /></IconButton>
+              onClick={() => void ov.run(() => policyUnlink(l.projects))}><UIIcon icon={X} size={12} /></IconButton>
           </li>
         ))}
       </ul>

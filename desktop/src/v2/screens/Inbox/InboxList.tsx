@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { EmptyState } from "../../ui/EmptyState";
 import { Check, CircleHelp, ListOrdered, Search, Shield, TriangleAlert } from "lucide-react";
 import type { Card, Peer } from "../../../shared/api/client";
@@ -17,7 +18,7 @@ const KIND = {
 function KindLabel({ kind }: { kind: InboxItem["kind"] }) {
   const meta = KIND[kind];
   const Icon = meta.icon;
-  return <span className="inline-flex items-center gap-1" style={{ color: meta.color }}><Icon size={11} aria-hidden />{meta.label}</span>;
+  return <span className="inline-flex items-center gap-1" style={{ color: meta.color }}><UIIcon icon={Icon} size={12} aria-hidden />{meta.label}</span>;
 }
 
 function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: (key: string) => void }) {
@@ -26,7 +27,7 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
     <button type="button" data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
       className={`flex w-full gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-[11px] text-left ${
         selected ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent hover:bg-[var(--v2-raised)]"}`}>
-      {selected && <Check size={14} aria-label="Selected" className="shrink-0 text-[var(--v2-accent-text)]" />}
+      {selected && <UIIcon icon={Check} size={14} aria-label="Selected" className="shrink-0 text-[var(--v2-accent-text)]" />}
       <span className="relative shrink-0">
         <Avatar name={item.from} size={30} />
         {item.project && <span className="absolute -right-1 -bottom-1"><ProjectTile name={item.project} size={15} /></span>}
@@ -49,7 +50,7 @@ function StaleRow({ item, selected, onSelect }: { item: MessageItem; selected: b
   return (
     <button type="button" data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
       className={`flex w-full items-center gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-2 text-left ${selected ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent hover:bg-[var(--v2-raised)]"}`}>
-      {selected && <Check size={14} aria-label="Selected" />}
+      {selected && <UIIcon icon={Check} size={14} aria-label="Selected" />}
       <Avatar name={item.from} size={22} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-v2-body">{item.title}</span>
@@ -85,12 +86,12 @@ export function InboxList({ items, filter, selected, search, sort, peers, cards 
       <div className="flex items-center gap-2 border-b border-[var(--v2-edge)] px-3.5 py-3">
         <label htmlFor="v2-inbox-search" className="sr-only">Search the inbox</label>
         <div className="flex flex-1 items-center gap-1.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2.5 text-[var(--v2-muted)]">
-          <Search size={12} aria-hidden />
+          <UIIcon icon={Search} size={12} aria-hidden />
           <input id="v2-inbox-search" value={search} onChange={event => onSearch(event.target.value)}
             onKeyDown={event => { if (event.key === "Escape" && search) { event.stopPropagation(); onSearch(""); } }}
             placeholder="Search: text, @seat, #card, project:" className="min-w-0 flex-1 border-0 bg-transparent py-1.5 text-v2-body text-[var(--v2-text)] outline-none" />
         </div>
-        <Button icon={<ListOrdered size={12} aria-hidden />} title="Needs you, then done, then working, then idle; or Newest, or By project" onClick={onSort}>{sortLabel}</Button>
+        <Button icon={<UIIcon icon={ListOrdered} size={12} aria-hidden />} title="Needs you, then done, then working, then idle; or Newest, or By project" onClick={onSort}>{sortLabel}</Button>
       </div>
       <div onKeyDown={arrowNav} className="min-h-0 flex-1 overflow-y-auto">
         {sort === "ranked" && live.length > 0 && <div className="px-3.5 pt-2 pb-1.5 text-v2-small text-[var(--v2-muted)]">Sorted: needs you, done, working, idle</div>}

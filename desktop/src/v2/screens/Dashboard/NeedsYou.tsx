@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // "Needs you": the ranked queue across projects, each row with its own actions (#13986).
 import { useId, useState } from "react";
 import { AlertTriangle, FileWarning, GitPullRequest, MessageCircleQuestion, ShieldQuestion, type LucideIcon } from "lucide-react";
@@ -48,7 +49,7 @@ function QueueRow({ item, d, onNavigate }: { item: QueueItem; d: Decisions; onNa
   return (
     <div data-kind={item.kind} className="flex flex-wrap items-center gap-3 border-b border-[var(--v2-edge)] px-[14px] py-2.5 last:border-b-0">
       <span title={KIND_LABEL[item.kind]} className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--v2-warn-soft)] text-[var(--v2-warn)]">
-        <Icon size={14} aria-hidden />
+        <UIIcon icon={Icon} size={14} aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-v2-base text-[var(--v2-text)]">{item.title}</div>
@@ -73,7 +74,7 @@ export function NeedsYou({ items, d, onNavigate }: { items: QueueItem[]; d: Deci
   return (
     <section aria-labelledby={heading} className="rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-panel)]">
       <div className="flex items-center gap-2 border-b border-[var(--v2-edge)] px-[14px] py-[10px]">
-        <AlertTriangle size={15} aria-hidden className="text-[var(--v2-warn)]" />
+        <UIIcon icon={AlertTriangle} size={16} aria-hidden className="text-[var(--v2-warn)]" />
         <h2 id={heading} className="m-0 text-v2-base font-semibold">Needs you <span className="v2-mono text-[var(--v2-warn)]">{actionable.length}</span></h2>
       </div>
       {d.error && <ErrorState title="Decision could not be saved" detail={d.error} />}

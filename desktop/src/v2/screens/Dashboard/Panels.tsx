@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
 import { Flame, Server, Wallet } from "lucide-react";
 import { useMemo } from "react";
@@ -20,7 +21,7 @@ import type { Decisions } from "./useDecisions";
 function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
     <div className="min-w-0 flex-1 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-3.5 py-3">
-      <div className="flex items-center gap-1.5 text-v2-body text-[var(--v2-muted)]"><Wallet size={12} aria-hidden />{label}</div>
+      <div className="flex items-center gap-1.5 text-v2-body text-[var(--v2-muted)]"><UIIcon icon={Wallet} size={12} aria-hidden />{label}</div>
       <div className="mt-1 text-v2-heading font-semibold text-[var(--v2-text)]">{value}</div>
       <div className="mt-0.5 truncate text-v2-small text-[var(--v2-muted)]">{sub}</div>
     </div>
@@ -92,7 +93,7 @@ export function Collisions({ holds, d, onNavigate }: { holds: FileHold[]; d: Dec
   const live = holds.filter(h => !d.decided.has(`hold:${h.id}`));
   return (
     <section id="v2-collisions">
-      <Section title="Collisions" sub={`${live.length} held`} actions={<Flame size={14} aria-hidden className="text-[var(--v2-warn)]" />} flush>
+      <Section title="Collisions" sub={`${live.length} held`} actions={<UIIcon icon={Flame} size={14} aria-hidden className="text-[var(--v2-warn)]" />} flush>
         {live.length === 0 && <p className="m-0 px-3.5 py-3 text-v2-base text-[var(--v2-muted)]">No two seats are fighting over a file.</p>}
         {live.map(h => <HoldCard key={h.id} hold={h} d={d} onNavigate={onNavigate} />)}
       </Section>
@@ -118,7 +119,7 @@ export function Machines({ report, peers }: { report: MachinesHealthReport | nul
   const rows = useMemo(() => machineRows(report, toSeatViews(peers, new Set()), own), [report, peers, own]);
   return (
     <aside aria-label="Machines and system" className="flex w-[240px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--v2-edge)] bg-[var(--v2-chrome)] p-3">
-      <h2 className="m-0 flex items-center gap-1.5 text-v2-base font-semibold"><Server size={14} aria-hidden />Machines</h2>
+      <h2 className="m-0 flex items-center gap-1.5 text-v2-base font-semibold"><UIIcon icon={Server} size={14} aria-hidden />Machines</h2>
       {rows.length === 0 && <p className="m-0 text-v2-body text-[var(--v2-muted)]">No machine is reporting to this hub.</p>}
       {rows.map(({ machine, health: m, seats }) => {
         const stale = m ? machineStale(m, report?.staleAfterMs) : false;

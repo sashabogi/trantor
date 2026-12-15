@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Cache ratios and failed-turn counts read from the hub (#13991); a missing ratio reads unavailable (#14918).
 import { DatabaseZap } from "lucide-react";
 import { Section } from "../../index";
@@ -12,7 +13,7 @@ export function CachePanel({ rows }: { rows: BalanceRow[] }) {
   return (
     <Section title="CACHE AND CONTEXT" sub="the prompt cache as Claude Code reports it">
       {withCache.length === 0
-        ? <EmptyState inline icon={<DatabaseZap size={20} />} title="Cache stats unavailable"
+        ? <EmptyState inline icon={<UIIcon icon={DatabaseZap} size={20} />} title="Cache stats unavailable"
           description="Claude Code has not reported a prompt-cache ratio to the hub; per-seat context use is not served either." />
         : withCache.map(r => {
           const pc = r.promptCache;

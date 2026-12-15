@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../../v2/ui/Icon";
 import { useCallback, useEffect, useState } from "react";
 import { Check, RefreshCw } from "lucide-react";
 import { SettingsBoundary } from "../SettingsBoundary";
@@ -66,12 +67,12 @@ function AgentsPaneContent({ api = agentSettingsApi }: AgentsPaneProps) {
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" aria-pressed={catalog.default === null} onClick={() => void change("auto", () => api.setDefault(null))}
                     className={`tr-chip ${catalog.default === null ? "text-[var(--color-tr-text)] ring-1 ring-[var(--color-tr-doing)]" : ""}`}>
-              {catalog.default === null ? <Check size={11} /> : null} Auto
+              {catalog.default === null ? <UIIcon icon={Check} size={12} /> : null} Auto
             </button>
             {defaultOptions.map(agent => (
               <button key={agent.id} type="button" aria-pressed={agent.isDefault} onClick={() => void change(agent.id, () => api.setDefault(agent.id))}
                       className={`tr-chip ${agent.isDefault ? "text-[var(--color-tr-text)] ring-1 ring-[var(--color-tr-doing)]" : ""}`}>
-                {agent.isDefault ? <Check size={11} /> : null} {agent.label}
+                {agent.isDefault ? <UIIcon icon={Check} size={12} /> : null} {agent.label}
               </button>
             ))}
           </div>
@@ -80,7 +81,7 @@ function AgentsPaneContent({ api = agentSettingsApi }: AgentsPaneProps) {
           <div className="flex items-center gap-2">
             <h3 className="tr-sec-title">Installed</h3>
             <span className="tr-chip">{installed.length} detected</span>
-            <button type="button" onClick={() => void load()} aria-label="Refresh agents" className="ml-auto tr-input flex items-center gap-1.5"><RefreshCw size={12} /> Refresh</button>
+            <button type="button" onClick={() => void load()} aria-label="Refresh agents" className="ml-auto tr-input flex items-center gap-1.5"><UIIcon icon={RefreshCw} size={12} /> Refresh</button>
           </div>
           <div className="mt-2 divide-y divide-[var(--color-tr-edge)]">
             {installed.map(agent => <AgentCatalogRow key={agent.id} agent={agent} busy={busy !== null}

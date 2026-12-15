@@ -1,3 +1,5 @@
+import { BrandMark } from "../../features/fleet/BrandMark";
+import type { Brand } from "../../features/fleet/brands";
 // #14365: the seat astronaut. One line-art character, the visor wears the vendor, the antenna wears the
 // state, the hands show what it is doing.
 // The keyframes live in theme.css (transform and opacity only) and stop under prefers-reduced-motion.
@@ -42,19 +44,6 @@ function useDocumentHidden(): boolean {
 /** The visor colour per brand label (the vendor tints the app ships, Qwen lifted for contrast); Codex is a gradient. */
 const VISOR = { ...VENDOR_COLOR, Codex: "gradient" } as const satisfies Record<string, string>;
 
-type MarkPaths = { viewBox: string; paths: string[]; evenodd: boolean };
-const markCache = new Map<string, MarkPaths>();
-/** The path data of a brand's bundled SVG, so the mark can sit on the visor in white. */
-function markOf(svg: string): MarkPaths {
-  const hit = markCache.get(svg);
-  if (hit) return hit;
-  const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "0 0 24 24";
-  const paths = [...svg.matchAll(/<path[^>]*?\sd="([^"]+)"/g)].map(m => m[1]);
-  const made = { viewBox, paths, evenodd: /fill-rule="evenodd"/.test(svg) };
-  markCache.set(svg, made);
-  return made;
-}
-
 /** The one solid colour a seat is known by (its visor tint; Codex's gradient falls back to its brand
  *  hex): the seat tab's top edge wears it so vendors tell apart at a glance. Null for an unknown harness. */
 export function seatBrandColor(vendor: string, machineId?: string): string | null {
@@ -65,14 +54,14 @@ export function seatBrandColor(vendor: string, machineId?: string): string | nul
   return tint === "gradient" ? VENDOR_COLOR.Codex : tint;
 }
 
-type Vendor = { visor: string; gradient: boolean; mark: MarkPaths | null; mono: string };
+type Vendor = { visor: string; gradient: boolean; mark: Brand | null; mono: string };
 function vendorOf(vendor: string, machineId: string | undefined): Vendor {
   const brand = brandFor(vendor, undefined, machineId);
   // A helper runs whatever command it was given, so no vendor is known: it wears a terminal prompt.
   if (!brand && vendor === "helper") return { visor: "var(--v2-track)", gradient: false, mark: null, mono: "›_" };
   if (!brand) return { visor: "var(--v2-track)", gradient: false, mark: null, mono: vendor.replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase() || "?" };
   const tint = dictGet(VISOR, brand.label) ?? "var(--v2-track)";
-  return { visor: tint, gradient: tint === "gradient", mark: markOf(brand.svg), mono: "" };
+  return { visor: tint, gradient: tint === "gradient", mark: brand, mono: "" };
 }
 
 type Vars = CSSProperties & Record<`--${string}`, string>;
@@ -86,9 +75,7 @@ function Mark({ v, x, y, s, fs }: { v: Vendor; x: number; y: number; s: number; 
     return <text className="mk mono-t" x={x + s / 2} y={y + s / 2} textAnchor="middle" dominantBaseline="central" fontSize={fs}>{v.mono}</text>;
   }
   return (
-    <svg className="mk" x={x} y={y} width={s} height={s} viewBox={v.mark.viewBox} fillRule={v.mark.evenodd ? "evenodd" : undefined}>
-      {v.mark.paths.map(d => <path key={d} d={d} />)}
-    </svg>
+    <BrandMark brand={v.mark} placement={{ x, y, size: s }} />
   );
 }
 

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Search } from "lucide-react";
@@ -210,7 +211,7 @@ export function JumpPalette({
   return (
     <Dialog title="Jump to seat" size="wide" onClose={onClose} initialFocusRef={inputRef} data-jump-palette>
       <label className="flex items-center gap-2 rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel)] px-3 py-2">
-        <Search size={15} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+        <UIIcon icon={Search} size={16} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
         <span className="sr-only">Filter seats and sessions</span>
         <input
           ref={inputRef}

@@ -53,10 +53,10 @@ describe("PlansBar", () => {
       const expectMark = (container: Element | null) => {
         expect(container).not.toBeNull();
         if (provider === "local") {
-          expect(container?.querySelector("svg")).toBeNull();
+          expect(container?.querySelector("[data-brand] svg")).toBeNull();
           expect(container?.querySelector("span.rounded-full")?.textContent).toBe("LO");
         } else {
-          const svg = container?.querySelector("svg");
+          const svg = container?.querySelector("[data-brand] svg");
           expect(svg).not.toBeNull();
           if (BRAND_SVGS[provider]) {
             const expected = document.createElement("div");

@@ -1,3 +1,4 @@
+import { Icon as UIIcon, iconSize as normalizeIconSize } from "../ui/Icon";
 // Small pieces the transcript shares (#14327): a copy button that shows a check for a moment, and a
 // scroll box that fades its bottom edge while more is hidden below.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -33,8 +34,8 @@ export function CopyButton({ text, label, title, size, iconSize = 14, className 
     <IconButton label={copied ? "Copied" : label} title={copied ? "Copied" : title} size={size} className={className}
       data-copied={copied || undefined} onClick={() => copy(text)}>
       {copied
-        ? <Check size={iconSize} aria-hidden className="text-[var(--v2-ok)]" />
-        : <Copy size={iconSize} aria-hidden />}
+        ? <UIIcon icon={Check} size={normalizeIconSize(iconSize)} aria-hidden className="text-[var(--v2-ok)]" />
+        : <UIIcon icon={Copy} size={normalizeIconSize(iconSize)} aria-hidden />}
     </IconButton>
   );
 }

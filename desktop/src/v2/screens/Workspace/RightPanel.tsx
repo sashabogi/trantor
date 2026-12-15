@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { ReviewDraftContext, type ReviewDraft } from "./reviewDraft";
 // The chat column's content: the orchestrator Chat is the only permanent view; Sessions opens as a sheet over it (#13987 drill).
 import { saveTrayOpen } from "../../../features/chat/prefs";
@@ -29,7 +30,7 @@ function Sheet({ kind, onBack, children }: { kind: SheetKind; onBack: () => void
   return (
     <div role="dialog" aria-label={SHEET_TITLE[kind]} className="absolute inset-0 z-20 flex flex-col bg-[var(--v2-side)]">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--v2-edge)] px-2.5 py-1.5">
-        <IconButton label="Back to chat" title="Back to chat" size={26} onClick={onBack}><ArrowLeft size={14} aria-hidden /></IconButton>
+        <IconButton label="Back to chat" title="Back to chat" size={26} onClick={onBack}><UIIcon icon={ArrowLeft} size={14} aria-hidden /></IconButton>
         <span className="text-v2-base font-semibold">{SHEET_TITLE[kind]}</span>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{children}</div>

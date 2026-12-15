@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
@@ -183,14 +184,14 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
             data-modal-sheet-open="true"
             className="tr-card flex max-h-[86vh] w-[590px] max-w-[calc(100vw-48px)] flex-col overflow-hidden p-0 shadow-2xl">
         <div className="flex items-start gap-3 border-b border-[var(--color-tr-edge)] px-5 py-4">
-          <span className="rounded-lg bg-tr-doing/10 p-2 text-tr-doing"><Sparkles size={17} /></span>
+          <span className="rounded-lg bg-tr-doing/10 p-2 text-tr-doing"><UIIcon icon={Sparkles} size={20} /></span>
           <span className="min-w-0 flex-1">
             <span id="genesis-title" className="block text-[14px] font-semibold">Start a project</span>
             <span className="mt-0.5 block text-[11.5px] text-[var(--color-tr-muted)]">Create the repo, post its brief, and wake Claude inside Trantor.</span>
           </span>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close"
                   className="rounded-md p-1 text-[var(--color-tr-muted)] hover:bg-white/[0.06] hover:text-[var(--color-tr-text)] disabled:opacity-40">
-            <X size={15} />
+            <UIIcon icon={X} size={16} />
           </button>
         </div>
 
@@ -250,12 +251,12 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
           )}
           {mode === "adopt" && (
             <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--color-tr-muted)]">
-              <FolderGit2 size={12} /> The target directory must already be a Git repository.
+              <UIIcon icon={FolderGit2} size={12} /> The target directory must already be a Git repository.
             </p>
           )}
           {flow.status === "exists" && (
             <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-tr-doing">
-              <FolderGit2 size={12} /> That folder already exists and has files in it — adopt it to continue.
+              <UIIcon icon={FolderGit2} size={12} /> That folder already exists and has files in it — adopt it to continue.
             </p>
           )}
 
@@ -266,7 +267,7 @@ export function GenesisSheet({ devRoot, onClose, onMade, onCreated, deps = DEFAU
                         onChange={event => { setBrief(event.target.value); setDropName(null); }}
                         placeholder="What should this project become? Drop a PRD anywhere on this sheet to fill the brief." />
               <p className="mt-1 flex items-center gap-1.5 text-[10.5px] text-[var(--color-tr-muted)]">
-                <FileText size={11} /> {dropName ? `Loaded ${dropName}` : "Drop a text or Markdown PRD to use its contents verbatim."}
+                <UIIcon icon={FileText} size={12} /> {dropName ? `Loaded ${dropName}` : "Drop a text or Markdown PRD to use its contents verbatim."}
               </p>
             </>
           )}

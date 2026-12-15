@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // The left rail from the Workspace artboard: fleet screens and open projects (#v2-F); Settings is in
 // the title row (#14588). #14581: collapsing is the #14512 panel-toggle at the rail's top right (#14589).
 // Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
@@ -92,14 +93,14 @@ export type RailProps = {
 
 type FleetEntry = { screen: Screen; label: string; icon: ReactNode };
 const FLEET_TOP: FleetEntry[] = [
-  { screen: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={16} aria-hidden /> },
-  { screen: "inbox", label: "Inbox", icon: <Inbox size={16} aria-hidden /> },
+  { screen: "dashboard", label: "Dashboard", icon: <UIIcon icon={LayoutDashboard} size={16} aria-hidden /> },
+  { screen: "inbox", label: "Inbox", icon: <UIIcon icon={Inbox} size={16} aria-hidden /> },
 ];
 const FLEET_BOTTOM: FleetEntry[] = [
-  { screen: "messages", label: "Messages", icon: <MessagesSquare size={16} aria-hidden /> },
-  { screen: "agents", label: "Agents", icon: <Bot size={16} aria-hidden /> },
-  { screen: "usage", label: "Usage and costs", icon: <Gauge size={16} aria-hidden /> },
-  { screen: "extensions", label: "Extensions", icon: <Blocks size={16} aria-hidden /> },
+  { screen: "messages", label: "Messages", icon: <UIIcon icon={MessagesSquare} size={16} aria-hidden /> },
+  { screen: "agents", label: "Agents", icon: <UIIcon icon={Bot} size={16} aria-hidden /> },
+  { screen: "usage", label: "Usage and costs", icon: <UIIcon icon={Gauge} size={16} aria-hidden /> },
+  { screen: "extensions", label: "Extensions", icon: <UIIcon icon={Blocks} size={16} aria-hidden /> },
 ];
 
 export function Rail({ screen, project, projects = [], live, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
@@ -158,7 +159,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
         <div className="mt-2 flex h-6 shrink-0 items-center pr-0.5 pl-2">
           <h2 className="m-0 flex-1 rounded bg-[var(--v2-chrome)] text-v2-micro font-semibold uppercase tracking-[0.08em] text-[var(--v2-muted)]">Open projects</h2>
           <IconButton label="Open a project" title="All projects" size={24} onClick={() => onNavigate("projects")}>
-            <Plus size={14} aria-hidden />
+            <UIIcon icon={Plus} size={14} aria-hidden />
           </IconButton>
         </div>
       ) : <div aria-hidden className="my-1.5 h-px w-[26px] shrink-0 self-center bg-[var(--v2-edge)]" />}
@@ -196,25 +197,25 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
                   <span data-row-actions className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
                     {canStart && (
                       <IconButton label={`Start ${p}`} title="Start the orchestrator" size={24} onClick={() => onWake(p)}>
-                        <Play size={11} aria-hidden />
+                        <UIIcon icon={Play} size={12} aria-hidden />
                       </IconButton>
                     )}
                     <IconButton label={`Close ${p}`} title="Close (the orchestrator keeps running)" size={24} onClick={() => closeProject(p)}>
-                      <X size={12} aria-hidden />
+                      <UIIcon icon={X} size={12} aria-hidden />
                     </IconButton>
                   </span>
                 )}
                 {!expanded && canStart && (
                   <IconButton label={`Start ${p}`} title="Start the orchestrator" size={24} onClick={() => onWake(p)}
                     className="absolute right-[-2px] bottom-[-2px] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100">
-                    <Play size={11} aria-hidden />
+                    <UIIcon icon={Play} size={12} aria-hidden />
                   </IconButton>
                 )}
               </div>
             );
           })}
           <RailButton label="All projects" title="All projects…" active={screen === "projects"} expanded={expanded} onClick={() => onNavigate("projects")}>
-            <FolderOpen size={16} aria-hidden />
+            <UIIcon icon={FolderOpen} size={16} aria-hidden />
           </RailButton>
         </section>
       </div>
@@ -222,7 +223,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
         {FLEET_BOTTOM.map(fleet)}
         {update?.updateAvailable && (
           <RailButton label={`Update v${update.latest}`} title={`Update v${update.latest}`} expanded={expanded} onClick={() => { openSettingsAt("general"); onNavigate("settings"); }}>
-            <ArrowDownToLine size={16} aria-hidden className="text-[var(--v2-accent)]" />
+            <UIIcon icon={ArrowDownToLine} size={16} aria-hidden className="text-[var(--v2-accent)]" />
           </RailButton>
         )}
       </div>

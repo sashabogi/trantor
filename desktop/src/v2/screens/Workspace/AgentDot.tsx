@@ -1,7 +1,9 @@
-// The status dot of a sub-agent tab or tile: pulses while it runs, still under reduced motion through theme.css (#14265).
+import { CircleCheck, LoaderCircle } from "lucide-react";
+import { Icon } from "../../ui/Icon";
+
 export function AgentDot({ running }: { running: boolean }) {
-  return (
-    <span role="img" aria-label={running ? "Running" : "Finished"} data-running={running || undefined}
-      className={`h-[7px] w-[7px] shrink-0 rounded-full ${running ? "v2-agent-pulse bg-[var(--v2-ok)]" : "bg-[var(--v2-muted)]"}`} />
-  );
+  return <span role="img" aria-label={running ? "Running" : "Finished"} data-running={running || undefined}
+    className={running ? "v2-agent-pulse text-[var(--v2-ok)]" : "text-[var(--v2-muted)]"}>
+    <Icon icon={running ? LoaderCircle : CircleCheck} size={12} />
+  </span>;
 }

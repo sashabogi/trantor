@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The changed-file chip strip above a full-width diff (#13988): chips on top so the diff keeps the width.
 import { useMemo, useState } from "react";
 import { Rows3 } from "lucide-react";
@@ -41,7 +42,7 @@ export function DiffPane({ chips, selected, onSelect, patch, onAddToChat, onOpen
             </button>
           ))}
         </div>
-        <IconButton label="Open every changed file in one diff" title="Open all in one diff" size={24} aria-pressed={all} onClick={() => setAll(a => !a)}><Rows3 size={13} aria-hidden /></IconButton>
+        <IconButton label="Open every changed file in one diff" title="Open all in one diff" size={24} aria-pressed={all} onClick={() => setAll(a => !a)}><UIIcon icon={Rows3} size={14} aria-hidden /></IconButton>
       </div>}
       {patch.kind === "loading" && <div className="px-4 py-6 text-v2-base text-[var(--v2-muted)]">Reading the diff</div>}
       {patch.kind === "error" && <div role="alert" className="px-4 py-6 text-v2-base text-[var(--v2-bad)]">{patch.reason}</div>}

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 import { useId, useRef, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Tooltip } from "./Tooltip";
@@ -44,7 +45,7 @@ export function Seg<T extends string>({ label, options, value, onChange, fill, c
               event.preventDefault(); onChange(available[next].o.value); buttons.current[available[next].i]?.focus();
             }}
             className={`v2-control relative inline-flex items-center justify-center gap-2 rounded-md border ${on ? "border-[var(--v2-accent-text)]" : "border-transparent"} px-2 text-v2-body ${on ? `${fill ? "bg-transparent" : "bg-[var(--v2-accent-solid)]"} text-[var(--v2-on-accent)]` : "bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)]"}`}>
-            {on && <Check size={14} aria-hidden />}{option.icon}{!compact && option.label}
+            {on && <UIIcon icon={Check} size={14} aria-hidden />}{option.icon}{!compact && option.label}
             {!!option.count && <span className="v2-mono rounded-full bg-[var(--v2-raised)] px-1 text-v2-small text-[var(--v2-text-2)]">{option.count}</span>}
             {option.signal && <span className="rounded-sm bg-[var(--v2-panel-2)]"><StatusGlyph status={option.signal === "needs" ? "needs" : "working"} size={14} /></span>}
           </button>

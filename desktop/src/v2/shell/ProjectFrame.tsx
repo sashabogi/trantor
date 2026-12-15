@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // Project lenses share keyboard navigation and overflow behavior with the other tab strips.
 import { type CSSProperties, type ReactNode } from "react";
 import { AlertTriangle, CircleX, Columns3, LayoutPanelLeft, Network, Radio, Rss } from "lucide-react";
@@ -12,11 +13,11 @@ import { PROJECT_HUE_RING } from "../ui/identity";
 import { setInboxProject } from "./inboxIntent";
 
 const LENS_ICON = {
-  workspace: <LayoutPanelLeft size={13} aria-hidden />,
-  graph: <Network size={13} aria-hidden />,
-  board: <Columns3 size={13} aria-hidden />,
-  feed: <Rss size={13} aria-hidden />,
-  bus: <Radio size={13} aria-hidden />,
+  workspace: <UIIcon icon={LayoutPanelLeft} size={14} aria-hidden />,
+  graph: <UIIcon icon={Network} size={14} aria-hidden />,
+  board: <UIIcon icon={Columns3} size={14} aria-hidden />,
+  feed: <UIIcon icon={Rss} size={14} aria-hidden />,
+  bus: <UIIcon icon={Radio} size={14} aria-hidden />,
 } as const satisfies Record<LensScreen, ReactNode>;
 
 const CLOSED = new Set(["done", "archived", "cancelled", "rejected"]);
@@ -32,7 +33,7 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, ciRed, su
   return <Tabs label="Lenses" variant="lenses" activation="manual" activeId={lens} onSelect={onNavigate}
     pane="var(--v2-panel)" barClassName="v2-lens-bar" end={summary}
     tabs={order.map(id => ({ id, label: LENS_LABEL[id], leading: LENS_ICON[id],
-      sub: id === "workspace" && ciRed ? <CircleX size={14} data-ci-failed role="img" aria-label="CI failed" className="text-[var(--v2-bad)]" />
+      sub: id === "workspace" && ciRed ? <UIIcon icon={CircleX} size={14} data-ci-failed role="img" aria-label="CI failed" className="text-[var(--v2-bad)]" />
         : id === "board" && openCards != null ? <span className="rounded-md bg-[var(--v2-raised)] px-1.5 text-v2-small">{openCards}</span> : undefined,
     }))} />;
 }
@@ -59,7 +60,7 @@ function DecisionsButton({ client, project, onNavigate }: { client: HubClient; p
   return (
     <button type="button" aria-label={`${label}, review`} onClick={() => { setInboxProject(project); onNavigate("inbox"); }}
       className="inline-flex items-center gap-1.5 rounded-md border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] px-2.5 py-1 text-v2-body text-[var(--v2-warn)]">
-      <AlertTriangle size={14} aria-hidden />{label}<span className="font-medium text-[var(--v2-text-2)]">Review</span>
+      <UIIcon icon={AlertTriangle} size={14} aria-hidden />{label}<span className="font-medium text-[var(--v2-text-2)]">Review</span>
     </button>
   );
 }

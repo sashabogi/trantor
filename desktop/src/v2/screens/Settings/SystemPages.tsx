@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Hub, Identity, Phone, Accounts and Agents: the classic panes and probes in 2.0 chrome (#13994).
 import { CircleCheck, CircleX, CircleDot } from "lucide-react";
 import { ErrorState } from "../../ui/ErrorState";
@@ -59,7 +60,7 @@ export function HubPage({ onStartProject }: { onStartProject?: () => void }) {
           <div key={h.url} className="rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] p-3">
             <div className="flex items-center gap-2.5">
               <span className="v2-mono text-v2-base">{h.url.replace(/^https?:\/\//, "")}</span>
-              <Chip icon={h.ok === null ? <CircleDot size={14} /> : h.ok ? <CircleCheck size={14} /> : <CircleX size={14} />} tone={h.ok === null ? "neutral" : h.ok ? "ok" : "bad"}>{h.ok === null ? "checking" : h.ok ? "reachable" : "unreachable"}</Chip>
+              <Chip icon={h.ok === null ? <UIIcon icon={CircleDot} size={14} /> : h.ok ? <UIIcon icon={CircleCheck} size={14} /> : <UIIcon icon={CircleX} size={14} />} tone={h.ok === null ? "neutral" : h.ok ? "ok" : "bad"}>{h.ok === null ? "checking" : h.ok ? "reachable" : "unreachable"}</Chip>
               <span className="ml-auto text-v2-small text-[var(--v2-muted)]">{h.url.includes("127.0.0.1") || h.url.includes("localhost") ? "this machine" : "remote"}</span>
             </div>
             {h.ok === false && <ErrorState title="Hub is unreachable" detail="Check the hub connection and try again." action={loading ? undefined : { label: "Retry", onClick: retry }} />}

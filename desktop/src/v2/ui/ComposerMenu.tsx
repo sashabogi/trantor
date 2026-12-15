@@ -1,3 +1,4 @@
+import { Icon as UIIcon, iconSize } from "./Icon";
 // The composer's two chips open menus that show every option with what it does (#13984 drill: a click used to cycle blind).
 import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ClipboardList, Hand, Lock, Pencil, ShieldCheck, Sparkles, Zap } from "lucide-react";
@@ -20,13 +21,13 @@ export type Choice = {
 const PILL = "v2-control inline-flex min-h-7 min-w-0 items-center rounded-md border border-[var(--v2-control-edge)] bg-transparent text-v2-body";
 
 export function ChoiceIcon({ choice, size = 16 }: { choice?: Choice; size?: number }) {
-  if (choice?.icon === "zap") return <Zap size={size} aria-hidden />;
-  if (choice?.icon === "shield") return <ShieldCheck size={size} aria-hidden />;
-  if (choice?.icon === "hand") return <Hand size={size} aria-hidden />;
-  if (choice?.icon === "pencil") return <Pencil size={size} aria-hidden />;
-  if (choice?.icon === "plan") return <ClipboardList size={size} aria-hidden />;
-  if (choice?.icon === "sparkles") return <Sparkles size={size} aria-hidden />;
-  return <Lock size={size} aria-hidden />;
+  if (choice?.icon === "zap") return <UIIcon icon={Zap} size={iconSize(size)} aria-hidden />;
+  if (choice?.icon === "shield") return <UIIcon icon={ShieldCheck} size={iconSize(size)} aria-hidden />;
+  if (choice?.icon === "hand") return <UIIcon icon={Hand} size={iconSize(size)} aria-hidden />;
+  if (choice?.icon === "pencil") return <UIIcon icon={Pencil} size={iconSize(size)} aria-hidden />;
+  if (choice?.icon === "plan") return <UIIcon icon={ClipboardList} size={iconSize(size)} aria-hidden />;
+  if (choice?.icon === "sparkles") return <UIIcon icon={Sparkles} size={iconSize(size)} aria-hidden />;
+  return <UIIcon icon={Lock} size={iconSize(size)} aria-hidden />;
 }
 
 /** A chip that opens a menu above the composer; without a menu it is a plain label, never a dead button. */
@@ -45,7 +46,7 @@ export function ChipMenu({ label, title, group, className = "", chip, menuLabel,
         onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}
         onKeyDown={event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); if (!open) onOpen?.(); setOpen(true); } }} className={`${PILL} v2-hover max-w-full ${className}`}>
         {chip}
-        <ChevronDown size={16} aria-hidden className="ml-1 flex-none text-[var(--v2-muted)]" style={{ transform: open ? "rotate(180deg)" : undefined }} />
+        <UIIcon icon={ChevronDown} size={16} aria-hidden className="ml-1 flex-none text-[var(--v2-muted)]" style={{ transform: open ? "rotate(180deg)" : undefined }} />
       </button>
       <Menu open={open} onClose={() => setOpen(false)} label={menuLabel} anchorRef={trigger} placement="top">
         {children(() => setOpen(false))}

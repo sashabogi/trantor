@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Combined lines scroll within their hunk; split lines wrap in equal columns with shared row heights.
 import { useEffect, useState, type MouseEvent } from "react";
 import { ReviewHunk, ReviewLine } from "./ReviewLine";
@@ -157,9 +158,9 @@ function FileHeader({ file, layout, onLayout, onOpenFile, project, scope, lineOn
       <StatusLetter letter={file.status} />
       <span className="v2-mono min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text)]">{file.path}</span>
       <Seg label="Diff layout" value={layout} onChange={onLayout} options={[{ value: "combined", label: "Combined" }, { value: "split", label: "Side by side" }]} />
-      {onOpenFile && <IconButton label="Open file in editor" title={file.status === "D" ? "The deleted file cannot be opened" : "Open the file"} size={24} disabled={file.status === "D"} onClick={() => onOpenFile(file.path)}><FileText size={13} aria-hidden /></IconButton>}
+      {onOpenFile && <IconButton label="Open file in editor" title={file.status === "D" ? "The deleted file cannot be opened" : "Open the file"} size={24} disabled={file.status === "D"} onClick={() => onOpenFile(file.path)}><UIIcon icon={FileText} size={14} aria-hidden /></IconButton>}
       {project && <FileHistoryControl project={project} scope={scope ?? null} path={file.path} />}
-      {project && <IconButton label="Line history" title="Show author, age and commit beside every line" size={24} aria-pressed={lineOn} onClick={onLineHistory}><History size={13} aria-hidden /></IconButton>}
+      {project && <IconButton label="Line history" title="Show author, age and commit beside every line" size={24} aria-pressed={lineOn} onClick={onLineHistory}><UIIcon icon={History} size={14} aria-hidden /></IconButton>}
     </div>
   );
 }

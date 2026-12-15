@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Icon } from "../../v2/ui/Icon";
 // The suggested-reply row (#5929), extracted so it can be rendered in a test: the proof that the
 // chips are actually MOUNTED above the composer, not gated out of existence. Calm by contract —
 // plain tr-chips, no new colors, a quiet "suggested" lead-in and an × that dismisses.
@@ -28,9 +30,10 @@ export function SuggestionChips({ suggestions, leadIn, onPick, onDismiss }: {
         type="button"
         onClick={onDismiss}
         title="hide suggestions (Esc)"
+        aria-label="Hide suggestions"
         className="ml-1 text-[10.5px] text-tr-muted/70 hover:text-tr-muted"
       >
-        ×
+        <Icon icon={X} size={14} />
       </button>
     </div>
   );

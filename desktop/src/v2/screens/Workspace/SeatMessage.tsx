@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The one-line message to a seat, delivered through the hub bus at its next turn boundary (#13987).
 import { useEffect, useState, type RefObject } from "react";
 import { CornerDownLeft, TerminalSquare } from "lucide-react";
@@ -22,7 +23,7 @@ export function SeatMessage({ client, project, seat, inputRef, draft }: {
   return (
     <div className="v2-composer mx-3 mb-2 mt-1.5 flex shrink-0 items-center gap-2 rounded-lg px-3 py-1">
       <label htmlFor="v2-seatmsg" className="sr-only">Message {seat.label}</label>
-      <TerminalSquare size={13} className="shrink-0 text-[var(--v2-muted)]" aria-hidden />
+      <UIIcon icon={TerminalSquare} size={14} className="shrink-0 text-[var(--v2-muted)]" aria-hidden />
       <input id="v2-seatmsg" ref={inputRef} type="text" value={text}
         onChange={e => { setText(e.target.value); if (state !== "idle") setState("idle"); }}
         onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
@@ -33,7 +34,7 @@ export function SeatMessage({ client, project, seat, inputRef, draft }: {
       <button type="button" aria-label={`Send to ${seat.label}`} title="Send (delivered at its next turn boundary)"
         disabled={!body || state === "sending"} onClick={() => void send()}
         className="v2-hover inline-flex shrink-0 items-center gap-1 rounded-sm border border-[var(--v2-edge-2)] bg-transparent px-1.5 py-0.5 text-v2-small text-[var(--v2-text-2)] disabled:opacity-40">
-        <CornerDownLeft size={11} aria-hidden />send
+        <UIIcon icon={CornerDownLeft} size={12} aria-hidden />send
       </button>
     </div>
   );

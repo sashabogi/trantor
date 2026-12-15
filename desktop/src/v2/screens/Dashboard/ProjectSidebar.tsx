@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's project sidebar: Active now, Interrupted, Projects (#13986).
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { GripVertical, Play, Plus, Search, X } from "lucide-react";
@@ -96,9 +97,9 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
             }}
             className="rounded-lg px-1 py-1 text-v2-base text-[var(--v2-text-2)] v2-hover">
             <div className="flex items-center gap-1.5">
-              <GripVertical size={12} aria-hidden className="cursor-grab text-[var(--v2-muted)]" />
+              <UIIcon icon={GripVertical} size={14} aria-hidden className="cursor-grab text-[var(--v2-muted)]" />
               <span className="min-w-0 flex-1 truncate">{r.project}</span>
-              <span className="v2-mono text-v2-small text-[var(--v2-muted)]" title={weightTitle(r.weight)} data-weight-ppm={r.weight.weightPpm}>×{formatPpm(r.weight.weightPpm)}</span>
+              <span className="v2-mono text-v2-small text-[var(--v2-muted)]" title={weightTitle(r.weight)} data-weight-ppm={r.weight.weightPpm}>{`×${formatPpm(r.weight.weightPpm)}`}</span>
             </div>
             <div className="flex items-center gap-1.5 pl-[18px] text-v2-small text-[var(--v2-muted)]">
               {editing === r.project ? (
@@ -113,7 +114,7 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
                 </button>
               )}
               {r.schedule.deadlineMs !== null && editing !== r.project && (
-                <IconButton label={`Clear deadline for ${r.project}`} title="Clear deadline" size={24} onClick={() => void setDeadline(r.project, null)}><X size={16} aria-hidden /></IconButton>
+                <IconButton label={`Clear deadline for ${r.project}`} title="Clear deadline" size={24} onClick={() => void setDeadline(r.project, null)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
               )}
             </div>
           </li>
@@ -168,7 +169,7 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
     <aside aria-label="Projects" className="flex w-[216px] shrink-0 flex-col overflow-y-auto border-r border-[var(--v2-edge)] bg-[var(--v2-chrome)] px-2 py-2.5">
       <label htmlFor="v2-dash-filter" className="sr-only">Filter projects</label>
       <div className="flex items-center gap-1.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 py-1.5">
-        <Search size={13} aria-hidden className="text-[var(--v2-muted)]" />
+        <UIIcon icon={Search} size={14} aria-hidden className="text-[var(--v2-muted)]" />
         <input id="v2-dash-filter" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && filter) { e.preventDefault(); setFilter(""); } }} placeholder={`Filter ${projects.length} projects`}
           className="min-w-0 flex-1 bg-transparent text-v2-body text-[var(--v2-text)] outline-none placeholder:text-[var(--v2-muted)]" />
       </div>
@@ -194,12 +195,12 @@ export function ProjectSidebar({ projects, cards, open, peers, interrupted, onNa
         <div key={`${r.project}:${r.sessionId}`} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-v2-base">
           <ProjectTile name={r.project} size={22} />
           <span className="min-w-0 flex-1 truncate text-[var(--v2-text-2)]">{r.project}</span>
-          <Button size="sm" onClick={() => void resume(r.project)} icon={<Play size={14} aria-hidden />}>Resume</Button>
-          <IconButton label={`Dismiss ${r.project}`} title="Dismiss: it stays wakeable from its project row" size={24} onClick={() => dismiss(r)}><X size={16} aria-hidden /></IconButton>
+          <Button size="sm" onClick={() => void resume(r.project)} icon={<UIIcon icon={Play} size={14} aria-hidden />}>Resume</Button>
+          <IconButton label={`Dismiss ${r.project}`} title="Dismiss: it stays wakeable from its project row" size={24} onClick={() => dismiss(r)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
         </div>
       ))}
       <Heading label="Projects" action={onStartProject && (
-        <IconButton label="Start a project" title="Start a project (⌘N)" size={24} onClick={onStartProject}><Plus size={16} aria-hidden /></IconButton>
+        <IconButton label="Start a project" title="Start a project (⌘N)" size={24} onClick={onStartProject}><UIIcon icon={Plus} size={16} aria-hidden /></IconButton>
       )} />
       {shownRest.map(p => (
         <button key={p} type="button" onClick={() => onNavigate(landingLens(), p)} className={row}>

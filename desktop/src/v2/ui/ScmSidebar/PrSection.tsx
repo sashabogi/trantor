@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // #14731: the branch's pull request, beside the branch in the Developer sidebar — create it, read
 // its checks, open a failed check's log. Nothing runs without a click; gh does the GitHub work.
 import { useCallback, useEffect, useState } from "react";
@@ -46,10 +47,10 @@ function CheckRow({ project, scope, check }: { project: string; scope: string | 
   return (
     <div className="flex items-center gap-1.5 px-3 py-0.5">
       {check.state === "running"
-        ? <LoaderCircle size={11} aria-hidden className="motion-safe:animate-spin shrink-0 text-[var(--v2-muted)]" />
+        ? <UIIcon icon={LoaderCircle} size={12} aria-hidden className="motion-safe:animate-spin shrink-0 text-[var(--v2-muted)]" />
         : check.state === "green"
-          ? <Check size={11} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />
-          : <X size={11} aria-hidden className="shrink-0 text-[var(--v2-bad)]" />}
+          ? <UIIcon icon={Check} size={12} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />
+          : <UIIcon icon={X} size={12} aria-hidden className="shrink-0 text-[var(--v2-bad)]" />}
       <span className="v2-mono min-w-0 flex-1 truncate text-v2-small text-[var(--v2-text-2)]" title={check.name}>{check.name}</span>
       {failed
         ? <Button variant="quiet" className="!px-1.5 !py-0.5" disabledReason={reason} onClick={open}>Log</Button>
@@ -89,7 +90,7 @@ function CreatePr({ project, scope, snap, onCreated, onCreatedPr }: {
         <div className="min-w-0 flex-1"><Input id="v2-pr-title" label="Pull request title" value={title} onChange={e => setTitle(e.target.value)}
           placeholder={`Title for ${snap.branch ?? "this branch"}`} className="v2-mono" /></div>
         <Button variant="primary" busy={busy} disabledReason={reason} onClick={create} title="Push the branch and open its pull request"
-          icon={<GitPullRequest size={14} aria-hidden />}>Create PR</Button>
+          icon={<UIIcon icon={GitPullRequest} size={14} aria-hidden />}>Create PR</Button>
       </div>
       <div className="text-v2-small text-[var(--v2-faint)]">Pushes {snap.branch} and opens its pull request on GitHub.</div>
       {error && <div role="alert" className="text-v2-small text-[var(--v2-bad)]">{error}</div>}
@@ -136,7 +137,7 @@ export function PrSection(p: PrSectionProps) {
   return (
     <div data-pr-section aria-label="Pull request" className="flex flex-col gap-0.5 border-b border-[var(--v2-edge-soft)] pb-1">
       <div className="flex items-center gap-1.5 px-3 pt-1.5">
-        <GitPullRequest size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+        <UIIcon icon={GitPullRequest} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
         {pr
           ? <Button variant="quiet" className="min-w-0 !p-0" title={`Open pull request ${pr.number} on GitHub`} onClick={() => { void openUrl(pr.url); }}>
               <Chip tone={pr.state === "MERGED" ? "info" : pr.state === "CLOSED" ? "bad" : "neutral"}>

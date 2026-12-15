@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Left rail: categories, the installed list with health dots, and the who-installs note (#13993).
 import { Check, CircleX, CircleCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -73,7 +74,7 @@ export function Rail({ category, onCategory, openVsxTotal, providers, inventory 
       {CATEGORIES.map(c => (
         <button key={c.id} type="button" aria-current={category === c.id ? "page" : undefined} onClick={() => onCategory(c.id)}
           className={`v2-control flex items-center justify-between gap-2 rounded-lg border-l-[3px] px-2.5 py-[7px] text-left text-v2-base ${category === c.id ? "border-[var(--v2-accent-text)] bg-[var(--v2-card-selected)] text-[var(--v2-text)]" : "border-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-panel-2)]"}`}>
-          <span className="flex items-center gap-1">{c.label}{category === c.id && <Check size={14} aria-hidden />}</span>
+          <span className="flex items-center gap-1">{c.label}{category === c.id && <UIIcon icon={Check} size={14} aria-hidden />}</span>
           <span className="text-v2-small text-[var(--v2-muted)]">{count(c.id)}</span>
         </button>
       ))}
@@ -95,7 +96,7 @@ export function Rail({ category, onCategory, openVsxTotal, providers, inventory 
 
 function Dot({ h }: { h: Health }) {
   const Icon = h === "bad" ? CircleX : h === "warn" ? TriangleAlert : CircleCheck;
-  return <span className="flex items-center gap-1 text-v2-small" style={{ color: DOT[h] }}><Icon size={14} aria-hidden />{DOT_LABEL[h]}</span>;
+  return <span className="flex items-center gap-1 text-v2-small" style={{ color: DOT[h] }}><UIIcon icon={Icon} size={14} aria-hidden />{DOT_LABEL[h]}</span>;
 }
 
 function Item({ name, h, sub }: { name: string; h: Health | null; sub?: string }) {

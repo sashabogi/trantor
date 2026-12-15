@@ -1,3 +1,5 @@
+import { ArrowUp, LoaderCircle } from "lucide-react";
+import { Icon } from "../v2/ui/Icon";
 // The composer as a designed object — Buzz's lesson: the message box is the most-touched surface
 // in a conversation UI, so it gets a real surface, not a bare input strip. One composer for every
 // conversation surface (project chat, inbox) so they cannot drift.
@@ -23,7 +25,7 @@ export function Composer({ value, onChange, onSend, placeholder, busy, disabled,
           disabled={disabled || busy}
           title="Send" aria-label="Send message"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-tr-doing)] text-white transition-opacity disabled:opacity-30">
-          {busy ? "…" : "↑"}
+          <Icon icon={busy ? LoaderCircle : ArrowUp} size={16} />
         </button>
       </div>
     </div>

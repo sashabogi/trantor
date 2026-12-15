@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The card drawer: header, moves, and Overview / Code / Story / Timeline tabs (#13989).
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -87,7 +88,7 @@ function Header({ task, id, error, onClose }: { task: BoardCard | null; id: numb
         {task && <CardStatus status={task.status} />}
         {task?.difficulty && <span className="text-v2-small text-[var(--v2-muted)]">{task.difficulty}</span>}
         <span className="flex-1" />
-        <IconButton label="Close card" title="Close the card drawer" onClick={onClose}><X size={18} aria-hidden /></IconButton>
+        <IconButton label="Close card" title="Close the card drawer" onClick={onClose}><UIIcon icon={X} size={20} aria-hidden /></IconButton>
       </div>
       <h2 className="m-0 break-words text-v2-title font-semibold leading-[1.3]">
         {task ? (task.summary || cleanTitle(task.title)) : error ? "Card unavailable" : "Loading card…"}

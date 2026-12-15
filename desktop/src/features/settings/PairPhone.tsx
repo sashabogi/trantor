@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // PAIR A PHONE (#12115): one button, one invite, one QR. The invite is single use and lives ten
 // minutes; the countdown says when it died. A hub that predates the approver role answers with a
 // narrower scope — that refusal is shown plainly, with an owner-role retry instead of a QR that
@@ -32,7 +33,7 @@ export function PairPhone({ hubBase, api = pairInviteApi(hubBase), renderQr = (l
   if (!hubBase) {
     return (
       <div className="tr-card mt-3 flex items-center gap-4 p-4">
-        <Smartphone size={18} className="shrink-0 text-[var(--color-tr-muted)]" />
+        <UIIcon icon={Smartphone} size={20} className="shrink-0 text-[var(--color-tr-muted)]" />
         <div className="min-w-0 flex-1 text-[13px] text-[var(--color-tr-muted)]">
           No hub configured yet — pair a phone once a hub answers.
         </div>
@@ -52,7 +53,7 @@ export function PairPhone({ hubBase, api = pairInviteApi(hubBase), renderQr = (l
 
   return (
     <div className="tr-card mt-3 flex items-center gap-4 p-4">
-      <Smartphone size={18} className="shrink-0 text-[var(--color-tr-muted)]" />
+      <UIIcon icon={Smartphone} size={20} className="shrink-0 text-[var(--color-tr-muted)]" />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium">Pair a phone</div>
         <div className="mt-0.5 text-[12px] text-[var(--color-tr-muted)]">
@@ -102,7 +103,7 @@ function ReadyView({ invite, qr, copied, onCopy }: { invite: PairInvite; qr: str
                className="tr-input w-full text-[11px]" aria-label="Pairing link" />
         <div className="mt-1.5 flex items-center gap-2">
           <button type="button" onClick={onCopy} className="tr-input shrink-0">
-            {copied ? (<><Check size={12} className="mr-1 inline" />Copied</>) : (<><Copy size={12} className="mr-1 inline" />Copy link</>)}
+            {copied ? (<><UIIcon icon={Check} size={12} className="mr-1 inline" />Copied</>) : (<><UIIcon icon={Copy} size={12} className="mr-1 inline" />Copy link</>)}
           </button>
           <button type="button" onClick={() => setFull(true)} className="tr-input shrink-0">Show full screen</button>
           <span className="text-[11px] text-[var(--color-tr-muted)]">

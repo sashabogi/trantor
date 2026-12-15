@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // On demand project checks, grouped by file; no process starts until Run is pressed (#14086).
 import { invoke } from "@tauri-apps/api/core";
 import { Play } from "lucide-react";
@@ -118,7 +119,7 @@ export function Problems({ project, seat, onOpen }: {
               {checks.map(check => <option key={check.id} value={check.id}>{check.label}</option>)}
             </Select>
             <Button variant="primary" busy={running} busyLabel="Checking…" aria-label="Run problem check" disabledReason={running ? "A check is running" : !selected ? "Choose a check first" : null}
-              onClick={() => { void run(); }} icon={<Play size={14} aria-hidden />}>Run</Button>
+              onClick={() => { void run(); }} icon={<UIIcon icon={Play} size={14} aria-hidden />}>Run</Button>
           </>
         )}
         <div role="status" className="shrink-0 text-v2-small text-[var(--v2-muted)]">

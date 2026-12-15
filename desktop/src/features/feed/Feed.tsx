@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // FEED: the second lens on the same append-only log the BOARD projects, shown live as cards,
 // messages, presence, handoffs and gates in one stream (the 0.17.54 event-log work: one record,
 // two views). Deliberately not filtered down to "chat": the chips narrow which types show in the
@@ -132,7 +133,7 @@ export function Feed({ client, project, lens, onLens }: {
               <span className="flex w-44 shrink-0 items-center gap-1.5 truncate text-[11px] text-[var(--color-tr-muted)]">
                 {e.by ? <AgentChip session={String(e.by)} /> : "—"}
               </span>
-              <span className="min-w-0 flex-1 break-words">{e.type === "file.conflict" && <AlertTriangle size={14} aria-hidden className="mr-1 inline text-[var(--v2-warn)]" />}{label(e)}</span>
+              <span className="min-w-0 flex-1 break-words">{e.type === "file.conflict" && <UIIcon icon={AlertTriangle} size={14} aria-hidden className="mr-1 inline text-[var(--v2-warn)]" />}{label(e)}</span>
             </div>
           );
         })}

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 import type { ReactNode } from "react";
 import { Check, Info, TriangleAlert, CircleX } from "lucide-react";
 
@@ -26,7 +27,7 @@ export function Chip({ tone = "neutral", icon, mono, title, children }: ChipProp
     <span data-tone={tone} title={title}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-[7px] py-[2px] text-v2-small font-medium ${mono ? "v2-mono" : ""}`}
       style={{ background: t.bg, color: t.fg }}>
-      <span aria-hidden className="inline-flex">{icon ?? (tone === "ok" ? <Check size={12} /> : tone === "warn" ? <TriangleAlert size={12} /> : tone === "bad" ? <CircleX size={12} /> : tone === "info" ? <Info size={12} /> : null)}</span>{children}
+      <span aria-hidden className="inline-flex">{icon ?? (tone === "ok" ? <UIIcon icon={Check} size={12} /> : tone === "warn" ? <UIIcon icon={TriangleAlert} size={12} /> : tone === "bad" ? <UIIcon icon={CircleX} size={12} /> : tone === "info" ? <UIIcon icon={Info} size={12} /> : null)}</span>{children}
     </span>
   );
 }

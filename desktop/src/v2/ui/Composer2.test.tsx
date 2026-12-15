@@ -174,6 +174,7 @@ describe("Composer2", () => {
     act(() => root.render(<Harness onSend={vi.fn()} picks={picks} />));
     const chip = () => q('button[aria-label^="Model: Opus 5.5"]');
     expect(chip()?.getAttribute("aria-label")).toBe("Model: Opus 5.5, effort: Low");
+    expect(chip()?.querySelector('[data-brand="Claude"] svg')).not.toBeNull();
     expect(chip()?.querySelectorAll("[data-lit]").length).toBe(1);
     act(() => chip()?.click());
     const levels = [...host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Effort"] [role="menuitemradio"]')];
@@ -186,6 +187,7 @@ describe("Composer2", () => {
     expect(checked).toEqual(["false", "false", "false", "false", "true"]);
     const models = [...host.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"]')].filter(m => !m.closest('[aria-label="Effort"]'));
     expect(models.map(m => m.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(models[1].querySelector('[data-brand="Claude"] svg')).not.toBeNull();
     act(() => models[1].click());
     expect(picks).toEqual(["effort:max", "model:sonnet"]);
     expect(q('svg[role="img"] text')?.textContent).toBe("48");

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The source-control toolbar (#13988): branch pill and picker, the Fetch/Pull/Push Sync menu,
 // how long ago git was read, and (when the host has both views) the Changes / History switch.
 import { useEffect, useRef, useState } from "react";
@@ -55,14 +56,14 @@ function SyncMenu({ project, snap, scope, onDone, onError }: {
   const pushReason = syncReason ?? checkoutMutationRefusal(scope, mode) ?? (ahead === 0 ? "Nothing to push" : null);
   return (
     <div className="relative">
-      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} icon={<RefreshCw size={14} aria-hidden className={busy ? "animate-spin" : undefined} />}
+      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} icon={<UIIcon icon={RefreshCw} size={14} aria-hidden className={busy ? "animate-spin" : undefined} />}
         disabledReason={busy ? "Sync in progress" : null} onClick={() => { setDiverged(null); setOpen(o => !o); }} title={syncReason ?? "Fetch, pull or push this checkout"}>
-        Sync<ChevronDown size={14} aria-hidden />
+        Sync<UIIcon icon={ChevronDown} size={14} aria-hidden />
       </Button>
       <Menu open={open} onClose={() => setOpen(false)} label="Sync checkout" className="w-64">
         <MenuItem disabledReason={syncReason} onSelect={fetch}>Fetch</MenuItem>
         <MenuItem disabledReason={syncReason} onSelect={() => pull("ff")}>Pull</MenuItem>
-        <MenuItem icon={<ArrowUp size={16} aria-hidden />} disabledReason={pushReason} onSelect={push} title={`Push ${snap?.branch ?? ""} to ${snap?.remote ?? ""}`}>Push ↑{ahead}</MenuItem>
+        <MenuItem icon={<UIIcon icon={ArrowUp} size={16} aria-hidden />} disabledReason={pushReason} onSelect={push} title={`Push ${snap?.branch ?? ""} to ${snap?.remote ?? ""}`}>Push ↑{ahead}</MenuItem>
       </Menu>
       <Menu open={!!diverged} onClose={() => setDiverged(null)} label="Diverged checkout" className="w-64">
         <p className="m-0 px-2 py-1 text-v2-body text-[var(--v2-warn)]">{diverged}</p>
@@ -88,8 +89,8 @@ export function Toolbar({ project, snap, seats, scope, acts, view, onView, onMut
     <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--v2-edge)] px-3 py-2">
       <div ref={ref} className="relative">
         <Button variant="secondary" aria-haspopup="dialog" aria-expanded={open} title="Switch branch" onClick={() => setOpen(o => !o)}
-          icon={<GitBranch size={14} aria-hidden />}>
-          <span className="h-[7px] w-[7px] rounded-full" style={{ background: tone }} /><span className="v2-mono">{name}</span><ChevronDown size={14} aria-hidden />
+          icon={<UIIcon icon={GitBranch} size={14} aria-hidden />}>
+          <span className="h-[7px] w-[7px] rounded-full" style={{ background: tone }} /><span className="v2-mono">{name}</span><UIIcon icon={ChevronDown} size={14} aria-hidden />
         </Button>
         {open && <BranchPicker project={project} seats={seats} snap={snap} scope={scope} acts={acts} onClose={() => setOpen(false)} onMutated={onMutated} onError={onError} onOpenConflict={onOpenConflict} />}
       </div>

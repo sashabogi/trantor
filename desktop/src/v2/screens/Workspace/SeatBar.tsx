@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { useMachineNames } from "../../../features/machines/MachineName";
 // Views and quiet work context below the pinned agent tab.
 import { useEffect, useRef, useState } from "react";
@@ -30,11 +31,11 @@ export function seatMenuItems(seat: SeatView, crew: Crew, machineName: (label: s
   const name = seat.label;
   const busy = crew.busy ? "Another seat action is running" : null;
   return [
-    { id: "swap", label: "Swap agent", icon: <Shuffle size={13} aria-hidden />, sub: {
+    { id: "swap", label: "Swap agent", icon: <UIIcon icon={Shuffle} size={14} aria-hidden />, sub: {
       heading: `Swap ${name} · stays on ${machineName(seat.place || seat.machine || "this machine")}`, empty: "No other agent is installed, enabled and within quota",
       items: crew.available.filter(a => a.id !== seatAgent(seat.session)).map(a => ({ id: a.id, label: a.label, disabledReason: busy, onPick: () => void crew.swap(seat.agent, a.id) })),
     } },
-    { id: "stop", label: "Stop seat", danger: true, icon: <Square size={12} fill="currentColor" aria-hidden />, disabledReason: busy, sub: {
+    { id: "stop", label: "Stop seat", danger: true, icon: <UIIcon icon={Square} size={12} fill="currentColor" aria-hidden />, disabledReason: busy, sub: {
       heading: `Stop ${name}?`, items: [{ id: "stop-now", label: `Stop ${name}`, danger: true, onPick: () => void crew.stop(seat.agent) }],
     } },
   ];
@@ -49,7 +50,7 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
       {card && (
         <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
           className="v2-control inline-flex min-w-0 items-center gap-1.5 rounded-md border-0 bg-[var(--v2-raised)] px-2 py-[3px] text-v2-small text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]">
-          {!compact && <SquareKanban size={12} aria-hidden className="shrink-0" />}
+          {!compact && <UIIcon icon={SquareKanban} size={12} aria-hidden className="shrink-0" />}
           <span className="v2-mono shrink-0">#{card.id}</span>
           {!compact && <span className="max-w-[260px] truncate">{card.title}</span>}
         </button>
@@ -57,7 +58,7 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
       {branch && !compact && (
         <button type="button" title="Review this seat's worktree" onClick={openInCode}
           data-checkout-chip className="v2-mono v2-control inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border-0 bg-[var(--v2-raised)] px-1.5 py-px text-v2-small text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]">
-          <GitBranch size={11} aria-hidden className="shrink-0" /><span className="truncate">worktree · {branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
+          <UIIcon icon={GitBranch} size={12} aria-hidden className="shrink-0" /><span className="truncate">worktree · {branch.name}{branch.ahead ? ` ↑${branch.ahead}` : ""}</span>
         </button>
       )}
     </div>
@@ -82,7 +83,7 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   const state = seatState(seat);
   const options: SegOption<WorkTab>[] = viewTabs(seat).map(t => ({
     value: t.id, label: t.label,
-    icon: t.id === "terminal" ? <TerminalSquare size={14} aria-hidden /> : t.id === "changes" ? <GitCompare size={14} aria-hidden /> : <Globe size={14} aria-hidden />,
+    icon: t.id === "terminal" ? <UIIcon icon={TerminalSquare} size={14} aria-hidden /> : t.id === "changes" ? <UIIcon icon={GitCompare} size={14} aria-hidden /> : <UIIcon icon={Globe} size={14} aria-hidden />,
     count: t.id === "changes" ? changed : undefined,
     signal: t.id === "terminal" && (state === "working" || state === "needs") ? state : t.id === "browser" && browserLoading ? "loading" : undefined,
   }));
@@ -91,8 +92,8 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   // Remote seats keep their machine so the review document reads their real worktree over SSH.
   const openInCode = () => { setOpenIntent(project, { kind: "source-control", seat: seat.machine ? seat.agent : worktreeAgent(seat) ?? undefined, machine: seat.machine }); onNavigate("workspace"); };
   const items: ActionItem[] = [
-    ...(takesSeatMessage(seat) ? [{ id: "message", label: `Message ${name}`, icon: <MessageCircle size={12} aria-hidden />, onPick: onMessage }] : []),
-    ...(!seat.isHelper ? [{ id: "code", label: `Review ${name}'s worktree`, icon: <Code2 size={14} aria-hidden />, onPick: openInCode }] : []),
+    ...(takesSeatMessage(seat) ? [{ id: "message", label: `Message ${name}`, icon: <UIIcon icon={MessageCircle} size={12} aria-hidden />, onPick: onMessage }] : []),
+    ...(!seat.isHelper ? [{ id: "code", label: `Review ${name}'s worktree`, icon: <UIIcon icon={Code2} size={14} aria-hidden />, onPick: openInCode }] : []),
     ...seatMenuItems(seat, crew, machineName),
   ];
   return (
@@ -103,7 +104,7 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
         <div className="flex shrink-0 items-center gap-1">
           {items.length > 0 && (
             <ActionMenu key={seat.key} label={`${name} actions`} items={items}
-              trigger={p => <IconButton {...p} label={`More actions for ${name}`} title="More" size={24}><Ellipsis size={14} aria-hidden /></IconButton>} />
+              trigger={p => <IconButton {...p} label={`More actions for ${name}`} title="More" size={24}><UIIcon icon={Ellipsis} size={14} aria-hidden /></IconButton>} />
           )}
         </div>
       </div>
@@ -122,7 +123,7 @@ export function CrewNotice({ crew }: { crew: Crew }) {
         <span>{crew.notice.text}</span>
       </div>
       {crew.notice.failed && crew.notice.retry && <Button size="sm" disabledReason={crew.busy ? "Another seat action is running" : null} onClick={() => void crew.notice?.retry?.()}>Retry</Button>}
-      <IconButton label="Dismiss the seat notice" title="Dismiss" size={20} onClick={crew.dismiss}><X size={11} aria-hidden /></IconButton>
+      <IconButton label="Dismiss the seat notice" title="Dismiss" size={20} onClick={crew.dismiss}><UIIcon icon={X} size={12} aria-hidden /></IconButton>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { Pin } from "lucide-react";
 import { Tabs, type TabSpec } from "../../ui/Tabs";
 import { Avatar } from "../../ui/Avatar";
@@ -15,12 +16,12 @@ export function CenterTabs({ bench, docsShown, onDocument, onSearch, seatBar, on
 }) {
   const { docs } = bench;
   const pinnedTab: TabSpec | undefined = onReview ? {
-    id: "review", label: "Review", sub: <Pin size={12} aria-hidden className="shrink-0" />,
+    id: "review", label: "Review", sub: <UIIcon icon={Pin} size={12} aria-hidden className="shrink-0" />,
   } : seatBar ? {
     id: "agent", label: seatBar.seat.label, title: seatBar.seat.label,
     ariaLabel: `${seatBar.seat.label} agent tab`,
     leading: <Avatar name={seatBar.seat.session} llm={seatBar.seat.brand} size={18} />,
-    sub: <Pin size={12} aria-hidden className="shrink-0" />,
+    sub: <UIIcon icon={Pin} size={12} aria-hidden className="shrink-0" />,
   } : undefined;
   const pinned = pinnedTab && <Tabs variant="documents" label="Pinned view" pane="var(--v2-bg)"
     tabs={[pinnedTab]} activeId={docsShown ? null : pinnedTab.id}

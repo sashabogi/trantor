@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 import { BrandGlyph } from "../../shared/Avatar";
@@ -43,7 +44,7 @@ function ReadOnlyTranscript({ project, session, onBack }: {
       <div className="flex shrink-0 items-center gap-2 border-b border-tr-edge px-3 py-2.5">
         <button type="button" onClick={onBack} title="Back to session history"
           className="rounded-[7px] p-1 text-tr-muted hover:bg-white/[0.05] hover:text-tr-text">
-          <ArrowLeft size={13} strokeWidth={1.75} />
+          <UIIcon icon={ArrowLeft} size={14}  />
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12.5px] font-medium">{session.title}</div>
@@ -126,7 +127,7 @@ export function SessionsMode({ project, onOpenClaude }: {
           ))}
         </div>
         <label className="flex items-center gap-2 rounded-[8px] border border-tr-edge px-2.5 py-[6px] focus-within:border-tr-doing/50">
-          <Search size={12} strokeWidth={1.75} className="shrink-0 text-tr-muted" />
+          <UIIcon icon={Search} size={12}  className="shrink-0 text-tr-muted" />
           <input value={query} onChange={event => setQuery(event.target.value)}
             placeholder="Search sessions…"
             className="min-w-0 flex-1 bg-transparent text-[12px] text-tr-text outline-none placeholder:text-tr-muted/60" />

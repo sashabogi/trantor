@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { useAppearance } from "./appearance";
@@ -6,7 +7,7 @@ import { Button } from "./Button";
 export function Spinner({ label = "Loading…" }: { label?: string }) {
   const appearance = useAppearance();
   return <span className="inline-flex items-center gap-2 text-v2-base text-[var(--v2-muted)]">
-    <LoaderCircle size={16} aria-hidden className={appearance.motionEnabled && !appearance.hidden ? "animate-spin" : undefined} />
+    <UIIcon icon={LoaderCircle} size={16} aria-hidden className={appearance.motionEnabled && !appearance.hidden ? "animate-spin" : undefined} />
     <span>{label}</span>
   </span>;
 }

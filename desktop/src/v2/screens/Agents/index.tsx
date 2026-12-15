@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Agents: the roster, the Overseer column, and the harness list, on the 2.0 shell (#13992).
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
@@ -35,7 +36,7 @@ function Header({ project, data, crew }: { project: string; data: ReturnType<typ
         </div>
       </div>
       <SeatPicker crew={crew} trigger={p => (
-        <Button variant="primary" {...p} icon={<Plus size={13} />}>Add seat</Button>
+        <Button variant="primary" {...p} icon={<UIIcon icon={Plus} size={14} />}>Add seat</Button>
       )} />
     </div>
   );
@@ -61,7 +62,7 @@ function AgentsContent({ client, project, onNavigate, onRetry }: ScreenProps & {
       {crew.notice && !claimed && (
         <div role="status" className={`flex items-center gap-2 text-v2-body ${crew.notice.failed ? "text-[var(--v2-bad)]" : "text-[var(--v2-muted)]"}`}>
           <span className="min-w-0 flex-1">{crew.notice.text}</span>
-          <IconButton label="Dismiss the seat notice" title="Dismiss" size={24} onClick={crew.dismiss}><X size={11} /></IconButton>
+          <IconButton label="Dismiss the seat notice" title="Dismiss" size={24} onClick={crew.dismiss}><UIIcon icon={X} size={12} /></IconButton>
         </div>
       )}
       {data.error && <ErrorState title="Agents unavailable" detail={data.error} stale={data.peers !== null} onRetry={onRetry} />}

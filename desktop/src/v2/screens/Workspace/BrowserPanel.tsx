@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The history / favorites / site permissions panel (artboard F4, #14516): one panel, three tabs,
 // each read from its browser command. A history or favorite row navigates; Revoke forgets a host
 // (browser_permission_revoke). Everything in it is per project, like sign-ins.
@@ -65,14 +66,14 @@ export function BrowserPanel({ tab, onTab, load, onNavigate, onRevoke, onClose }
         {TABS.map(t => (
           <button key={t.id} type="button" role="tab" aria-selected={t.id === tab}
             onClick={() => onTab(t.id)} className={`${TAB} ${t.id === tab ? TAB_ON : TAB_OFF}`}>
-            {t.id === "history" && <History size={12} aria-hidden />}
-            {t.id === "favorites" && <Star size={12} aria-hidden />}
-            {t.id === "permissions" && <ShieldCheck size={12} aria-hidden />}
+            {t.id === "history" && <UIIcon icon={History} size={12} aria-hidden />}
+            {t.id === "favorites" && <UIIcon icon={Star} size={12} aria-hidden />}
+            {t.id === "permissions" && <UIIcon icon={ShieldCheck} size={12} aria-hidden />}
             {t.label}
           </button>
         ))}
         <span className="flex-1" />
-        <IconButton label="Close panel" title="Close (Esc)" size={18} onClick={onClose}><X size={11} aria-hidden /></IconButton>
+        <IconButton label="Close panel" title="Close (Esc)" size={18} onClick={onClose}><UIIcon icon={X} size={12} aria-hidden /></IconButton>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1">
         {rows === undefined && <div role="status" className={EMPTY}>Loading…</div>}
@@ -87,7 +88,7 @@ export function BrowserPanel({ tab, onTab, load, onNavigate, onRevoke, onClose }
         )) : <div className={EMPTY}>No pages visited yet in this project.</div>)}
         {tab === "favorites" && favorites && (favorites.length > 0 ? favorites.map(row => (
           <button key={row.url} type="button" title={`Open ${row.url}`} onClick={() => onNavigate(row.url)} className={ROW}>
-            <Star size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+            <UIIcon icon={Star} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
             <span className="min-w-0 flex-1 truncate">{row.title || row.url}</span>
             <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-muted)]">{hostOf(row.url)}</span>
           </button>

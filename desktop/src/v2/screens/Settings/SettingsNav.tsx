@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The left nav: search box, then the artboard's four groups (#13994).
 import type { KeyboardEvent } from "react";
 import { Check } from "lucide-react";
@@ -38,7 +39,7 @@ export function SettingsNav({ sections, active, query, onQuery, onPick }: Settin
             {items.map(s => (
               <button key={s.id} type="button" data-section={s.id} aria-current={s.id === active ? "page" : undefined} onClick={() => onPick(s.id)}
                 className={`v2-control flex flex-col items-start rounded-lg border-l-[3px] px-2.5 py-1.5 text-left ${s.id === active ? "border-[var(--v2-accent-text)] bg-[var(--v2-card-selected)] text-[var(--v2-text)]" : "border-transparent bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-panel-2)]"}`}>
-                <span className="flex items-center gap-2 text-v2-base font-medium">{s.label}{s.id === active && <Check size={14} aria-hidden />}</span>
+                <span className="flex items-center gap-2 text-v2-base font-medium">{s.label}{s.id === active && <UIIcon icon={Check} size={14} aria-hidden />}</span>
                 <span className="text-v2-small text-[var(--v2-muted)]">{s.desc}</span>
               </button>
             ))}

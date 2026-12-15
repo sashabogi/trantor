@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The banner reads the paused git operation and continues only after every conflict is staged.
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CircleX } from "lucide-react";
@@ -130,7 +131,7 @@ export function ConflictView({ project, snap, path, onPick, onResolved }: { proj
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside aria-label="Conflicted files" className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto border-r border-[var(--v2-edge)] p-3">
         {operation && <div role="status" className="rounded-lg border border-[var(--v2-warn-edge)] bg-[var(--v2-warn-soft)] p-3 text-v2-body text-[var(--v2-text-2)]">
-          <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--v2-warn)]"><AlertTriangle size={13} aria-hidden />{operationName(operation)} paused</div>
+          <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--v2-warn)]"><UIIcon icon={AlertTriangle} size={14} aria-hidden />{operationName(operation)} paused</div>
           {paths.length} {paths.length === 1 ? "conflicted file" : "conflicted files"} on {snap.branch ?? scope ?? "the project checkout"}.
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Button disabledReason={refusal ?? (busy ? `${busy === "continue" ? "Continuing" : "Aborting"} ${operation}` : paths.length > 0 ? `${paths.length} files still have conflicts` : null)} onClick={() => void finish("continue")}>{busy === "continue" ? "Continuing…" : "Continue"}</Button>
@@ -145,7 +146,7 @@ export function ConflictView({ project, snap, path, onPick, onResolved }: { proj
         {paths.length === 0 && <div className="text-v2-body text-[var(--v2-ok)]">{operation ? `No unmerged files. The ${operation} is ready to continue.` : "No unmerged files. Nothing is waiting on you."}</div>}
         {paths.map(p => (
           <div key={p} className={`rounded-lg border p-2 ${p === active ? "border-[var(--v2-accent)]" : "border-[var(--v2-edge)]"}`}>
-            <button type="button" onClick={() => onPick(p)} className="flex w-full items-center gap-2 border-0 bg-transparent p-0 text-left text-v2-body"><CircleX size={14} aria-hidden className="shrink-0 text-[var(--v2-bad)]" /><PathLabel path={p} /></button>
+            <button type="button" onClick={() => onPick(p)} className="flex w-full items-center gap-2 border-0 bg-transparent p-0 text-left text-v2-body"><UIIcon icon={CircleX} size={14} aria-hidden className="shrink-0 text-[var(--v2-bad)]" /><PathLabel path={p} /></button>
             <div className="mt-1.5 flex gap-1">
               <Button variant="quiet" className="!px-2 !py-0.5 !text-v2-small" title="Keep the current side of every conflict in this file" onClick={() => take(p, "ours")}>Take current</Button>
               <Button variant="quiet" className="!px-2 !py-0.5 !text-v2-small" title="Keep the incoming side of every conflict in this file" onClick={() => take(p, "theirs")}>Take incoming</Button>

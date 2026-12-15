@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // View switch, search, seat filters and quick chips above the lanes (#13989).
 import { useState } from "react";
 import { Plus } from "lucide-react";
@@ -74,7 +75,7 @@ export function Toolbar({ view, onView, filters, onFilters, seats, counts, onNew
         title="Sub-agent cards roll up under the card that spawned them" />
       {isFiltering(filters) && <Button variant="quiet" title="Show every card again" onClick={() => onFilters(NO_FILTERS)}>Clear filters</Button>}
       <span className="flex-1" />
-      <Button variant="primary" icon={<Plus size={16} />} onClick={onNewCard}>New card</Button>
+      <Button variant="primary" icon={<UIIcon icon={Plus} size={16} />} onClick={onNewCard}>New card</Button>
     </div>
   );
 }

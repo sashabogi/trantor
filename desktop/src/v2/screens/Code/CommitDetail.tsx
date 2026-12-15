@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Commit metadata comes from git; GitHub is offered only when origin is a GitHub remote.
 import { useEffect, useState } from "react";
 import { Copy, ExternalLink, GitBranchPlus, MessageSquarePlus, Sparkles } from "lucide-react";
@@ -28,11 +29,11 @@ function Actions({ title, sha, githubUrl, acts, project, scope, onMutated, onErr
   const [create, setCreate] = useState(false);
   return (
     <span className="relative flex shrink-0 gap-0.5">
-      {githubUrl && <IconButton label="Open on GitHub" title="Open this commit on GitHub" onClick={() => { void openExternal(githubUrl).catch(cause => onError(cause instanceof Error ? cause.message : String(cause))); }}><ExternalLink size={14} aria-hidden /></IconButton>}
-      <IconButton label="Explain this commit" title="Explain: a chat walks you through it" onClick={() => acts.addToChat(`Explain commit ${sha}: ${title}`)}><Sparkles size={14} aria-hidden /></IconButton>
-      <IconButton label="Add this commit to the chat" title="Add to chat" onClick={() => acts.addToChat(`Commit ${sha}: ${title}`)}><MessageSquarePlus size={14} aria-hidden /></IconButton>
-      <IconButton label="Create a branch here" title={acts.branchRefusal ?? `Create a branch at ${sha.slice(0, 7)}`} disabled={!!acts.branchRefusal} onClick={() => setCreate(true)}><GitBranchPlus size={14} aria-hidden /></IconButton>
-      <IconButton label="Copy commit id" title="Copy the full commit id" onClick={() => acts.copy(sha)}><Copy size={14} aria-hidden /></IconButton>
+      {githubUrl && <IconButton label="Open on GitHub" title="Open this commit on GitHub" onClick={() => { void openExternal(githubUrl).catch(cause => onError(cause instanceof Error ? cause.message : String(cause))); }}><UIIcon icon={ExternalLink} size={14} aria-hidden /></IconButton>}
+      <IconButton label="Explain this commit" title="Explain: a chat walks you through it" onClick={() => acts.addToChat(`Explain commit ${sha}: ${title}`)}><UIIcon icon={Sparkles} size={14} aria-hidden /></IconButton>
+      <IconButton label="Add this commit to the chat" title="Add to chat" onClick={() => acts.addToChat(`Commit ${sha}: ${title}`)}><UIIcon icon={MessageSquarePlus} size={14} aria-hidden /></IconButton>
+      <IconButton label="Create a branch here" title={acts.branchRefusal ?? `Create a branch at ${sha.slice(0, 7)}`} disabled={!!acts.branchRefusal} onClick={() => setCreate(true)}><UIIcon icon={GitBranchPlus} size={14} aria-hidden /></IconButton>
+      <IconButton label="Copy commit id" title="Copy the full commit id" onClick={() => acts.copy(sha)}><UIIcon icon={Copy} size={14} aria-hidden /></IconButton>
       {create && <CreateBranchDialog project={project} scope={scope} sha={sha} onClose={() => setCreate(false)} onCreated={onMutated} onError={onError} />}
     </span>
   );

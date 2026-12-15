@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 // One Explorer row: icon, status-tinted name, then line counts and the git letter at the right (#13987 drill).
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronRight, File as FileIcon, Folder } from "lucide-react";
@@ -66,9 +67,9 @@ export function ExplorerRow({ entry, depth, open, mark, selected, focusable, men
         className={`${LIST_ROW_SURFACE} cursor-pointer data-[drop-over=true]:bg-[var(--v2-raised)]`}
         style={{ paddingLeft: rowIndent(depth) }}>
         {entry.dir
-          ? (open ? <ChevronDown size={12} aria-hidden className="shrink-0" /> : <ChevronRight size={12} aria-hidden className="shrink-0" />)
+          ? (open ? <UIIcon icon={ChevronDown} size={12} aria-hidden className="shrink-0" /> : <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0" />)
           : <span className="w-3 shrink-0" />}
-        {entry.dir ? <Folder size={12} aria-hidden className="shrink-0 opacity-70" /> : <FileIcon size={12} aria-hidden className="shrink-0 opacity-70" />}
+        {entry.dir ? <UIIcon icon={Folder} size={12} aria-hidden className="shrink-0 opacity-70" /> : <UIIcon icon={FileIcon} size={12} aria-hidden className="shrink-0 opacity-70" />}
         <span data-name className={`min-w-0 flex-1 truncate ${deco?.letter === "D" ? "line-through" : ""}`} style={{ color }}>{entry.name}</span>
         {counts && <span data-counts className="v2-mono shrink-0 text-v2-micro tabular-nums text-[var(--v2-muted)]">{counts}</span>}
         {!entry.dir && deco && (

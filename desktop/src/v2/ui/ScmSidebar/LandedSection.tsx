@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The Landed group at the top of Changes (#14697): commits since the operator last looked —
 // merges included, first-parent files; a file opens its diff, the hover action opens the commit.
 // #14721: one landing is one calm row (sha, subject, file count, summed +/-) that expands on
@@ -47,7 +48,7 @@ function LandedCommit({ commit, fresh, onOpenCommit }: { commit: GitLandedCommit
         </span>}
         actions={<IconButton data-open-commit label={`Open ${commit.subject} in History`} title={`Open ${commit.subject} in History`}
           size={20} onClick={() => onOpenCommit(commit.sha)}>
-          <History size={12} aria-hidden />
+          <UIIcon icon={History} size={12} aria-hidden />
         </IconButton>}
         main={{ "data-sha": commit.sha, "data-new": fresh || undefined, onClick: () => setOpen(o => !o),
           title: `${open ? "Collapse" : "Expand"} ${commit.subject} · ${files} ${plural} · ${commit.when}` }} />
@@ -95,7 +96,7 @@ export function seatIsIdle(seatScope: boolean, snap: Pick<ScopeSnapshot, "status
 export function SeatIdle({ name }: { name: string }) {
   return (
     <div data-seat-idle>
-      <EmptyState inline icon={<History size={20} />} title={`${name} has nothing in progress`}
+      <EmptyState inline icon={<UIIcon icon={History} size={20} />} title={`${name} has nothing in progress`}
         description="No changed files, no unlanded commits, and none of its commits landed since you last looked." />
     </div>
   );

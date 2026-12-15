@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FileText, MessageSquare, Search } from "lucide-react";
 import { HubClient, hubForProject, type Card, type HubEvent } from "../../shared/api/client";
@@ -206,7 +207,7 @@ export function Palette({ scope: initialScope, activeProject, onOpenFile, projec
         <span className="text-v2-small text-[var(--v2-muted)]">Use &gt; for commands, #card or @assignee</span>
       </div>
       <label className="flex items-center gap-2 rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel)] px-3 py-2">
-        <Search size={16} aria-hidden />
+        <UIIcon icon={Search} size={16} aria-hidden />
         <span className="sr-only">Search</span>
         <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onKey}
           role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={hits.length ? `${listId}-${selected}` : undefined}
@@ -289,7 +290,7 @@ function renderHit(h: Row, scope: PaletteScope) {
   );
   if (h.kind === "message") return (
     <>
-      <MessageSquare size={13} strokeWidth={1.75} className="shrink-0 text-[var(--v2-muted)]" />
+      <UIIcon icon={MessageSquare} size={14}  className="shrink-0 text-[var(--v2-muted)]" />
       <span className="shrink-0 rounded-md bg-[var(--v2-panel-2)] px-1 text-v2-small">message</span>
       <span className="min-w-0 flex-1 truncate">{h.event.text}</span>
       <span className="v2-mono shrink-0 text-v2-micro text-[var(--v2-muted)]">{h.project}</span>
@@ -304,7 +305,7 @@ function renderHit(h: Row, scope: PaletteScope) {
   );
   return (
     <>
-      <FileText size={13} strokeWidth={1.75} className="shrink-0 text-[var(--v2-muted)]" />
+      <UIIcon icon={FileText} size={14}  className="shrink-0 text-[var(--v2-muted)]" />
       <span className="shrink-0 rounded-md bg-[var(--v2-panel-2)] px-1 text-v2-small">file</span>
       <span className="min-w-0 flex-1 truncate">{h.path}</span>
       <span className="v2-mono shrink-0 text-v2-micro text-[var(--v2-muted)]">{h.project}</span>

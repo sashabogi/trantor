@@ -52,7 +52,7 @@ describe("CardSheet", () => {
     await mount();
     await act(async () => { openCardSheet("trantor", 14327); });
     await flush();
-    const close = [...host.querySelectorAll("button")].find(b => b.textContent === "✕");
+    const close = [...host.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === "Close card");
     await act(async () => { close?.click(); });
     expect(host.querySelector('[data-testid="card-sheet"]')).toBeNull();
   });

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The wake, said plainly: a Workspace status line and a one-line shell notice (#13984).
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -35,14 +36,14 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, 
         ? <ErrorState title={line.text} detail={line.title} announce={false} action={line.retry ? { label: "Try again", onClick: () => onRetry(project) } : undefined} />
         : <span title={line.title} className={`inline-flex items-center gap-2 ${TONE[line.tone]}`}><StatusGlyph status={flying ? "working" : line.tone === "ok" ? "done" : "idle"} />{line.text}</span>)}
       {state?.phase === "outcome" && state.kind === "sent" && (
-        <IconButton label="Dismiss wake status" title="Dismiss wake status" size={24} onClick={() => onDismiss(project)}><X size={16} aria-hidden /></IconButton>
+        <IconButton label="Dismiss wake status" title="Dismiss wake status" size={24} onClick={() => onDismiss(project)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
       )}
       {line?.retry && line.tone !== "danger" && <Button onClick={() => onRetry(project)}>Try again</Button>}
       {line?.text.toLowerCase().includes("no local checkout") && <CheckoutRecovery project={project} onNavigate={onNavigate} />}
       {hint && (
         <span className="flex items-center gap-1.5 text-[var(--v2-muted)]">
           {PLAN_HINT}
-          <IconButton label="Dismiss this note" title="Dismiss this note" size={24} onClick={onDismissHint}><X size={16} aria-hidden /></IconButton>
+          <IconButton label="Dismiss this note" title="Dismiss this note" size={24} onClick={onDismissHint}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
         </span>
       )}
     </div>
@@ -74,7 +75,7 @@ export function WakeNotice({ wakes, wakeStarts, activeProject }: {
       <span className="min-w-0 flex-1 truncate">
         <span className="font-semibold text-[var(--v2-text)]">{project}</span> · {text}
       </span>
-      <IconButton label="Dismiss the wake notice" title="Dismiss the wake notice" size={24} onClick={() => setDismissed(wakeKey)}><X size={16} aria-hidden /></IconButton>
+      <IconButton label="Dismiss the wake notice" title="Dismiss the wake notice" size={24} onClick={() => setDismissed(wakeKey)}><UIIcon icon={X} size={16} aria-hidden /></IconButton>
     </div>
   );
 }

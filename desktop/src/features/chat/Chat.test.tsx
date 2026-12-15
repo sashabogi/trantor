@@ -1468,7 +1468,7 @@ describe("prose chips read with their question (#6702)", () => {
     const chips = host.querySelector('[data-testid="suggestion-chips"]');
     expect(chips).not.toBeNull();
     expect(chips!.querySelector('[data-testid="suggestion-lead-in"]')!.textContent).toBe(ask);
-    const buttons = [...chips!.querySelectorAll("button")].filter(b => b.textContent !== "×");
+    const buttons = [...chips!.querySelectorAll("button")].filter(b => b.getAttribute("aria-label") !== "Hide suggestions");
     expect(buttons.map(b => b.textContent)).toEqual(["yes", "no"]);
     expect(buttons.map(b => b.title)).toEqual([ask, ask]);
   });
@@ -1566,7 +1566,7 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
     await flush();
     const chips = host.querySelector('[data-testid="suggestion-chips"]');
     expect(chips).not.toBeNull();
-    const buttons = [...chips!.querySelectorAll("button")].filter(b => b.textContent !== "×");
+    const buttons = [...chips!.querySelectorAll("button")].filter(b => b.getAttribute("aria-label") !== "Hide suggestions");
     expect(buttons.map(b => b.textContent)).toEqual(["Stable", "Canary", "Both", "Neither"]);
     expect(buttons[0].title).toBe("the tested lane");
     expect(chips!.querySelector('[data-testid="suggestion-lead-in"]')!.textContent).toBe("Which release lane?");
@@ -1622,7 +1622,7 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
     await flush();
     const chips = host.querySelector('[data-testid="suggestion-chips"]');
     expect(chips).not.toBeNull();
-    expect([...chips!.querySelectorAll("button")].filter(b => b.textContent !== "×").map(b => b.textContent)).toEqual(["yes"]);
+    expect([...chips!.querySelectorAll("button")].filter(b => b.getAttribute("aria-label") !== "Hide suggestions").map(b => b.textContent)).toEqual(["yes"]);
     expect(chipLines(lines)).toEqual([
       "chat chips p: hidden by working",
       "chat chips p: rendered source=prose n=1 tally rendered=1 empty=0",
@@ -1659,7 +1659,7 @@ describe("Claude Code's own suggested next prompt (#11649)", () => {
   });
 
   const chipLabels = () => [...(host.querySelector('[data-testid="suggestion-chips"]')?.querySelectorAll("button") ?? [])]
-    .filter(b => b.textContent !== "×").map(b => b.textContent);
+    .filter(b => b.getAttribute("aria-label") !== "Hide suggestions").map(b => b.textContent);
   const status = async (handlers: Map<string, ((ev: { payload: unknown }) => void)[]>, payload: { status?: string; suggestion?: string | null }) => {
     await act(async () => { for (const cb of handlers.get("orch-status") ?? []) cb({ payload: { project: "p", ...payload } }); });
     await flush();

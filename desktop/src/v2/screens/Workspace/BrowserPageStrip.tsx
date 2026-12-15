@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The page strip (artboard D, #14516): one tab per open page, only with two or more; a page an agent
 // drives names its driver; the last page closing leaves Nothing open. close -> browser_close_page,
 // select -> browser_select_page, + -> browser_new_page.
@@ -27,12 +28,12 @@ export function BrowserPageStrip({ pages, activePage, onSelect, onClose, onNew }
               {p.driver && <span className="truncate text-[var(--v2-accent)]">· {p.driver.label}</span>}
             </button>
             <IconButton label={`Close ${label}`} title={`Close ${label}`} size={16} onClick={() => onClose(p.id)}>
-              <X size={10} aria-hidden />
+              <UIIcon icon={X} size={12} aria-hidden />
             </IconButton>
           </div>
         );
       })}
-      <IconButton label="New page" title="Open a new page" size={24} onClick={onNew}><Plus size={12} aria-hidden /></IconButton>
+      <IconButton label="New page" title="Open a new page" size={24} onClick={onNew}><UIIcon icon={Plus} size={12} aria-hidden /></IconButton>
     </div>
   );
 }

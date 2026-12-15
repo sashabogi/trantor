@@ -1,28 +1,42 @@
-// A provider's brand mark: the vendored SVG glyph tinted in its brand hue, falling back to
-// the monogram circle when no mark is vendored. Extracted from BalanceStrip so the Usage
-// popover's roster rows and drill-in share the exact same rendering as the footer chips —
-// one mark, three surfaces, no drift.
-import { BRAND_PATHS, BRAND_SVGS } from "./brands";
+import { brandFor, type Brand } from "./brands";
+import type { IconSize } from "../../v2/ui/Icon";
 
-export function BrandMark({ icon, mono, hue, fg }: { icon: string | null; mono: string; hue: string; fg: string }) {
-  const full = icon ? BRAND_SVGS[icon] : undefined;
-  if (full) {
-    // Vendored, bundled SVG (no user input), sized by its 1em width.
-    return <span className="inline-flex shrink-0" style={{ fontSize: 13, lineHeight: 0 }} aria-hidden
-      dangerouslySetInnerHTML={{ __html: full }} />;
+type MarkPaths = { viewBox: string; paths: string[]; evenodd: boolean };
+const markCache = new Map<string, MarkPaths>();
+/** The path data of a brand's bundled SVG, so the mark can sit on the visor in white. */
+function markOf(svg: string): MarkPaths {
+  const hit = markCache.get(svg);
+  if (hit) return hit;
+  const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "0 0 24 24";
+  const paths = [...svg.matchAll(/<path[^>]*?\sd="([^"]+)"/g)].map(m => m[1]);
+  const made = { viewBox, paths, evenodd: /fill-rule="evenodd"/.test(svg) };
+  markCache.set(svg, made);
+  return made;
+}
+
+type BrandMarkProps = {
+  placement?: { x: number; y: number; size: number };
+  brand?: Brand;
+  icon?: string | null;
+  size?: IconSize;
+  mono?: string;
+  hue?: string;
+  fg?: string;
+};
+
+/** All vendor identities use the same bundled registry; unknown providers keep their monogram. */
+export function BrandMark({ brand, icon, size = 14, mono = "?", hue, fg, placement }: BrandMarkProps) {
+  const mark = brand ?? (icon ? brandFor(icon) : null);
+  if (mark && placement) {
+    const art = markOf(mark.svg);
+    return <svg className="mk" x={placement.x} y={placement.y} width={placement.size} height={placement.size}
+      viewBox={art.viewBox} fillRule={art.evenodd ? "evenodd" : undefined} aria-hidden>
+      {art.paths.map(d => <path key={d} d={d} />)}
+    </svg>;
   }
-  const d = icon ? BRAND_PATHS[icon] : undefined;
-  if (d) {
-    return (
-      <svg viewBox="0 0 24 24" width={13} height={13} className="shrink-0" style={{ color: hue }} aria-hidden>
-        <path d={d} fill="currentColor" fillRule="evenodd" />
-      </svg>
-    );
-  }
-  return (
-    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full"
-      style={{ backgroundColor: hue, color: fg }}>
-      <span className="text-[7px] font-semibold leading-none">{mono}</span>
-    </span>
-  );
+  if (mark) return <span className="inline-flex shrink-0" data-brand={mark.label} aria-hidden
+    style={{ color: mark.hex, fontSize: size, width: size, height: size, lineHeight: 0 }}
+    dangerouslySetInnerHTML={{ __html: mark.svg }} />;
+  return <span aria-hidden data-brand={icon ?? mono} className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold"
+    style={{ width: size, height: size, fontSize: 7, background: hue, color: fg }}>{mono}</span>;
 }

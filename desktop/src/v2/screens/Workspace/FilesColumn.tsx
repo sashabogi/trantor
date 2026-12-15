@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import type { ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 // The source control sidebar on the left of the Workspace (#14044): Changes, Files and Recent
 // commits fed by useScopeGit, collapsible to a rail, resizable (#13987 drill). #14047: a Branches
@@ -64,7 +65,7 @@ function ScmColumn(p: FilesColumnProps) {
 
 export function FilesColumn(p: FilesColumnProps) {
   return (
-    <SideColumn frame={p.frame} side="left" railWidth={RAIL.left} labels={LABELS} icon={<Files size={16} aria-hidden />}>
+    <SideColumn frame={p.frame} side="left" railWidth={RAIL.left} labels={LABELS} icon={<UIIcon icon={Files} size={16} aria-hidden />}>
       <ScmColumn {...p} />
     </SideColumn>
   );
