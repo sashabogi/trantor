@@ -114,7 +114,8 @@ export function RightReview(p: RightReviewProps) {
   </div>;
 }
 
-export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBranch, onNavigate, onClose, wake }: {
+export function RightPanel({ chatVisible, reviewDraft, project, seat, orchestrator, onPickBranch, onNavigate, onClose, wake }: {
+  chatVisible?: boolean;
   reviewDraft?: ReviewDraft | null;
   project: string; seat: SeatView | undefined; orchestrator: SeatView | undefined;
   onPickBranch: (seat: string | null) => void; onNavigate: Navigate; onClose: () => void; wake?: WakeApi;
@@ -131,7 +132,7 @@ export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBra
   return (
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div data-chat-drop-target className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onOpenTerminal={onClose} onDock={() => {}} deps={CHAT_DEPS}
+        <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat chatVisible={chatVisible} key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onOpenTerminal={onClose} onDock={() => {}} deps={CHAT_DEPS}
           renderHeader={state => <ChatHeader state={{ ...state, title: session?.title.trim() || state.title, branch: state.branch || session?.branch || "" }}
             brand={session?.harness ?? orchestrator?.brand} actions={{ sheet, onSheet: setSheet, project,
               sessionId: session?.id ?? orchestrator?.session ?? null, onBranch: pickBranch, onClose }} />}

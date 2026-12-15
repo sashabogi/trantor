@@ -514,8 +514,9 @@ function decodeOrchStatus(payload: OrchStatusRaw): OrchStatusDecoded {
   };
 }
 
-export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
+export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orchestrator", machine, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
   project: string; onOpenTerminal?: () => void; seat?: string; machine?: string; sessionId?: string; dock: Dock; onDock: (d: Dock) => void; onClose: () => void;
+  chatVisible?: boolean;
   /** The shell adds workspace actions to the session header through this render seam. */
   renderHeader?: (state: ChatHeaderState) => ReactNode;
   /** #14327: "v2" draws the 2.0 transcript and a single session header. */
@@ -650,30 +651,31 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
   }, [memoryProject]);
   const onTranscriptScroll = useCallback(() => {
     const el = transcript.current;
-    if (!el) return;
+    if (!chatVisible || !el || el.closest("[inert]")) return;
     if (el.scrollLeft !== 0) el.scrollLeft = 0;
     if (!el.clientHeight || el.scrollHeight <= el.clientHeight) return;
     // While a backfill is still short, the browser clamps the requested offset to its current end.
     const top = readingTop.current;
     if (top !== null && el.scrollTop === Math.min(top, el.scrollHeight - el.clientHeight)) return;
     remember(isPinned(el) ? null : Math.max(0, el.scrollTop));
-  }, [remember]);
+  }, [chatVisible, remember]);
 
   // The session portal can be parked or hidden behind Terminal when the backfill arrives.
-  // Restore on both viewport and content layout, without scrolling any ancestor of the panel.
+  // A face flip can return to the same box size without a resize notification. Reapply the
+  // position on reveal and observe both boxes for late layout and backfill.
   const restoreScroll = useCallback(() => {
     const el = transcript.current;
-    if (el?.clientHeight && (v2 || readingTop.current === null)) el.scrollTop = readingTop.current ?? el.scrollHeight;
-  }, [v2]);
+    if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) el.scrollTop = readingTop.current ?? el.scrollHeight;
+  }, [chatVisible, v2]);
   useLayoutEffect(() => {
     const el = transcript.current;
-    if (!el) return;
+    if (!chatVisible || !el) return;
     window.addEventListener("resize", restoreScroll);
     const observer = "ResizeObserver" in globalThis ? new ResizeObserver(restoreScroll) : null;
     observer?.observe(el);
     if (content.current) observer?.observe(content.current);
     return () => { window.removeEventListener("resize", restoreScroll); observer?.disconnect(); };
-  }, [restoreScroll]);
+  }, [chatVisible, restoreScroll]);
   useLayoutEffect(() => {
     if (v2) restoreScroll();
   }, [v2, restoreScroll, scope, chat.turns.length, echoes.length]);

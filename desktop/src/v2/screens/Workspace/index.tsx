@@ -495,7 +495,7 @@ export function WorkspaceScreen(props: ScreenProps) {
     <SeatPaneHosts key={project} project={project} seats={seats} client={client}
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
       face: s.face, onFace: s.setFace,
-      chat: <SessionChat reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
+      chat: <SessionChat chatVisible={s.face === "chat"} reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
         onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => s.setFace("terminal")} />,
     }}>
     <div ref={workspaceRef} data-workspace data-layout={dev ? "developer" : "orchestrator"}

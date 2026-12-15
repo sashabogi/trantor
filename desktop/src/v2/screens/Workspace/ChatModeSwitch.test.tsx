@@ -32,10 +32,12 @@ const META = { model: "", version: "", branch: "main", context: { tokens: null, 
 let host: HTMLDivElement;
 let root: Root;
 let mem: Map<string, string>;
+let turns: typeof TURNS;
 let watches: number;
 let project: string;
 beforeEach(() => {
   vi.useFakeTimers();
+  turns = TURNS;
   watches = 0;
   project = "trantor";
   mem = new Map([[MODE_KEY, "orchestrator"]]);
@@ -49,7 +51,7 @@ beforeEach(() => {
     const named = (args ?? {}) as { after?: number };
     if (command === "herdr_seats") return JSON.stringify([{ project, agent: "orchestrator", surface: "s1", kind: "orch" }]);
     if (command === "identity_name") return "operator";
-    if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [TURNS, [], 2, META]);
+    if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [turns, [], turns.length, META]);
     if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "session-" + watches, pane: "s1", worktree: "/projects/p" } }; }
     if (command === "orchestrator_status") return "idle";
     if (command === "sessions_list") return "[]";
@@ -229,6 +231,37 @@ describe("orchestrator reading position (#16418)", () => {
     expect(panel()?.querySelector('[data-testid="latest-pill"]')).toBeTruthy();
     await switchTo("trantor");
     expect(viewport().scrollTop).toBeGreaterThanOrEqual(1400);
+  });
+
+  it.each([null, 372])("restores %s across three face flips without a resize notification", async top => {
+    turns = Array.from({ length: 80 }, (_, i) => ({
+      ...TURNS[i % 2], ts: now - (80 - i) * 1000,
+      blocks: [{ kind: "text", text: "published message " + i }],
+    }));
+    height = 8000;
+    await mount();
+    expect(transcriptText()).toContain("published message 79");
+    const flip = (label: string) => act(() => {
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Session view"] button');
+      const button = [...buttons].find(b => b.textContent === label);
+      if (!button) throw new Error("missing face " + label);
+      button.click();
+    });
+    if (top !== null) scroll(top);
+    const saved = mem.get("trantor.chat.scroll.trantor");
+    for (let round = 0; round < 3; round++) {
+      flip("Terminal");
+      expect(viewport().closest("[inert]")).toBeTruthy();
+      // A queued scroll can arrive with the old box dimensions while the face is inert.
+      if (round > 0) Object.defineProperty(viewport(), "clientHeight", { configurable: true, value: 400 });
+      scroll(0);
+      Reflect.deleteProperty(viewport(), "clientHeight");
+      expect(mem.get("trantor.chat.scroll.trantor")).toBe(saved);
+      flip("Chat");
+      expect(viewport().closest("[inert]")).toBeNull();
+      if (top === null) expect(viewport().scrollTop).toBeGreaterThanOrEqual(height - 400);
+      else expect(viewport().scrollTop).toBe(top);
+    }
   });
 
   it("ignores hidden scroll events and restores the position on Terminal to Chat", async () => {
