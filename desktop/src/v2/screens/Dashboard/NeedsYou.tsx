@@ -87,7 +87,7 @@ export function NeedsYou({ items, d, onNavigate }: { items: QueueItem[]; d: Deci
       )}
       {shownDrills.map(item => <QueueRow key={item.key} item={item} d={d} onNavigate={onNavigate} />)}
       {hidden > 0 && (
-        <div className="px-[14px] py-2.5"><Button variant="quiet" className="w-full" icon={<ChevronDown size={14} aria-hidden />} onClick={() => setAll(true)}>Show {hidden} more</Button></div>
+        <div className="px-[14px] py-2.5"><Button variant="quiet" className="w-full" icon={<UIIcon icon={ChevronDown} size={14} aria-hidden />} onClick={() => setAll(true)}>Show {hidden} more</Button></div>
       )}
     </section>
   );

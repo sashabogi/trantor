@@ -1,4 +1,5 @@
 import { Info } from "lucide-react";
+import { Icon as UIIcon } from "../ui/Icon";
 
 export type CrossSessionMessage = { from: string; text: string };
 
@@ -17,7 +18,7 @@ export function SystemMessage({ message }: { message: CrossSessionMessage }) {
   return (
     <div data-system-message role="note" aria-label={`${label}: ${message.text}`} title={`${label}: ${message.text}`}
       className="my-2 truncate text-v2-small text-[var(--v2-muted)]">
-      <Info size={14} aria-hidden className="mr-1.5 inline align-[-2px]" />
+      <UIIcon icon={Info} size={14} aria-hidden className="mr-1.5 inline align-[-2px]" />
       <span className="font-medium text-[var(--v2-text-2)]">{label}</span>
       <span> · {message.text}</span>
     </div>

@@ -158,7 +158,7 @@ function Ledger({ ov }: { ov: OverseerData }) {
               aria-label={`Undelivered from ${e.from} to ${e.to}: ${e.reason}. ${e.events.length} alert${e.events.length === 1 ? "" : "s"}`}
               onClick={() => setOverrides(current => ({ ...current, [e.key]: !isOpen(e.key) }))}
               className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-[var(--v2-raised)]">
-              <AlertTriangle size={14} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
+              <UIIcon icon={AlertTriangle} size={14} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
               <span className="w-[104px] shrink-0 truncate text-[var(--v2-muted)]">{seatLabel(e.from)} → {seatLabel(e.to)}</span>
               <span className="min-w-0 flex-1 truncate" title={e.reason}>{e.reason}</span>
               <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">{lasting(e.ts)}</span>
