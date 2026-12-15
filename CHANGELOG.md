@@ -8,6 +8,9 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 - Clicking a file or a commit in Changes or History opens its diff in the right column when that column is showing, instead of a new tab in the middle. Each project remembers which view its session was on and what the right column was showing. Both can be turned off in Settings > Sessions.
 - Crew seats get the same Chat and Terminal switch as the orchestrator. A seat's messages go out on its next turn, and its terminal stays read-only so you can scroll and select without typing into its run.
+- You can select text in the terminal again: hold Option and drag, or turn on "Select text with a plain drag" in Settings. Links and file paths in the terminal are clickable, Cmd-C copies, and "Add to chat" works on a terminal selection.
+- Messages from other sessions, the duty agent and the harness show as short rows with the sender's icon instead of raw bracketed text. Open a row to see the original. Settings > Sessions sets whether they show in full, compact or not at all.
+- Fixed: switching from Terminal back to Chat jumped to the first message. Chat now comes back where you left it.
 
 ## Trantor 2.1.100 (2026-12-15)
 
