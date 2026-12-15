@@ -1,6 +1,6 @@
 import { StatusGlyph } from "./StatusGlyph";
 import { useProjectIcon } from "../../shared/ProjectIcon";
-import { monogram, projectGradient, type Presence } from "./identity";
+import { monogram, projectColor, projectGradient, type Presence } from "./identity";
 
 export type ProjectTileProps = {
   name: string;
@@ -20,6 +20,7 @@ export function ProjectTile({ name, size = 26, dot }: ProjectTileProps) {
     <span aria-hidden data-project-tile={name} data-art={src ? "repo" : "monogram"}
       className="relative inline-flex shrink-0 items-center justify-center font-bold text-[var(--v2-text)]"
       style={{ width: size, height: size, borderRadius: radius, background: src ? "var(--v2-raised)" : projectGradient(name),
+        boxShadow: src ? undefined : `inset 0 0 0 1px ${projectColor(name)}`,
         fontSize: Math.max(9, Math.round(size * 0.37)) }}>
       {src
         ? <img src={src} alt="" draggable={false} onError={broken}

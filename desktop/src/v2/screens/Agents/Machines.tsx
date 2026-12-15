@@ -1,3 +1,4 @@
+import { MachineLoad } from "../../ui/MachineLoad";
 import { MachineName } from "../../../features/machines/MachineName";
 // Machines (CPU and memory from the health heartbeat, seat avatars) and Elsewhere (#13992).
 import { machineHealthLine, machineStale } from "../../../features/fleet/MachineHealth";
@@ -72,7 +73,7 @@ export function Machines({ report, views }: { report: MachinesHealthReport | nul
             {m ? (
               <>
                 <div className="mt-2 flex flex-col gap-1.5">
-                  <Gauge label="CPU" pct={m.cpuPct} />
+                  <MachineLoad pct={m.cpuPct} />
                   <Gauge label="memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} />
                 </div>
                 <div className="mt-1.5 text-v2-small text-[var(--v2-muted)]">{machineHealthLine(m)} · last report {ago(m.ts)} ago</div>

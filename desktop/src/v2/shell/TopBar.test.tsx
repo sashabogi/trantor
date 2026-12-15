@@ -237,7 +237,7 @@ describe("truthful shell metrics", () => {
     expect(fill?.style.width).toBe("20%");
   });
   it("keeps project hues stable, excludes status hues and preserves overrides", () => {
-    expect(shellProjectHue("trantor")).toBe("var(--v2-project-hue-10)");
+    expect(shellProjectHue("trantor")).toBe("var(--v2-project-hue-1)");
     expect(shellProjectHue("alpha")).toBe(shellProjectHue("alpha"));
     expect(shellProjectHue("alpha", "var(--custom-hue)")).toBe("var(--custom-hue)");
     const allowed = [1, 3, 4, 7, 8, 9, 10, 11].map(n => `var(--v2-project-hue-${n})`);

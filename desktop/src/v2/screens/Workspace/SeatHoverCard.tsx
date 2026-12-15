@@ -1,5 +1,6 @@
+import { MachineName } from "../../../features/machines/MachineName";
 // The card after a short rest on a seat tab: the full astronaut with name and state, and one row per fact the seat really has (#14351).
-// #14842: no Machine row; the caption under the tab's astronaut already names the machine.
+// Machine is secondary to the seat name, which is also visible on the tab.
 // Pointer-transparent by the spec, so the card row is styled like a link but the click is the seat bar's.
 import type { ReactNode } from "react";
 import type { Card } from "../../../shared/api/client";
@@ -33,6 +34,7 @@ export function SeatHoverCard({ project, seat, card, mayDo }: { project: string;
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-v2-base font-semibold text-[var(--v2-text)]">{seat.label}</span>
           <span className="text-v2-small text-[var(--v2-muted)]">{STATE_WORD[seatState(seat)]}</span>
+          {(seat.place || seat.machine) && <span data-seat-machine className="text-v2-small text-[var(--v2-muted)]"><MachineName label={seat.place || seat.machine || ""} /></span>}
         </div>
       </div>
       {rows.length > 0 && (

@@ -58,7 +58,7 @@ export function Toolbar({ view, onView, filters, onFilters, seats, counts, onNew
             const on = isOn(g);
             return (
               <InteractiveChip key={g.label} size="sm" selected={on} title={`${g.label}, ${g.open} open ${g.open === 1 ? "card" : "cards"}`} aria-label={`Filter by ${g.label}`} onClick={() => toggleSeat(g)}>
-                <Avatar name={g.ids[0]} size={22} />
+                <Avatar name={g.ids[0]} size={22} /><span>{g.label}</span>
               </InteractiveChip>
             );
           })}

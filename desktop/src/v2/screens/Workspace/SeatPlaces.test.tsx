@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // #13917 drill on 2.1.62: the orchestrator card said "machine unknown" and the seat tabs carried no machine.
-// Every seat tab now names its machine ("this Mac" or "remotehost") when the crew spans machines, and the
-// orchestrator's Agents card says "this Mac". Fakes sit at the Tauri IPC boundary only.
+// Seat names stay visible; machine placement remains in accessible labels and secondary details.
+// The orchestrator's Agents card says "this Mac". Fakes sit at the Tauri IPC boundary only.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,18 +43,26 @@ const strip = (targets: PaneTarget[]) => act(() => {
 const tabs = () => [...host.querySelectorAll<HTMLElement>('[role="tablist"][aria-label="Seats"] [role="tab"]')];
 const badges = () => [...host.querySelectorAll<HTMLElement>("[data-tab-badge]")].map(b => b.textContent);
 
-describe("seat tabs name their machine (#13917)", () => {
-  it("labels the orchestrator and the Mac seat 'this Mac' and the remotehost seat 'remotehost'", () => {
+describe("seat tabs name the seat, with the machine secondary (#16331)", () => {
+  it("keeps visible seat names while accessible labels name their machines", () => {
     strip([seat("orchestrator", undefined, true), seat("claude-4", OWN), seat("glm-5", "remotehost")]);
-    expect(badges()).toEqual(["this Mac", "this Mac", "remotehost"]);
+    expect(badges()).toEqual(["orchestrator", "claude-4", "glm-5"]);
     expect(tabs().map(t => t.getAttribute("aria-label"))).toEqual([
       "orchestrator on this Mac, you", "claude-4 on this Mac, ready", "glm-5 on remotehost, ready",
     ]);
   });
 
-  it("shows no badge when every seat runs on this Mac", () => {
+  it("distinguishes two Codex seats on the same remote machine", () => {
+    strip([seat("codex-9", "remotehost"), seat("codex-18", "remotehost")]);
+    expect(badges()).toEqual(["codex-9", "codex-18"]);
+    expect(tabs().map(t => t.getAttribute("aria-label"))).toEqual([
+      "codex-9 on remotehost, ready", "codex-18 on remotehost, ready",
+    ]);
+  });
+
+  it("keeps seat names visible even when every seat runs on this Mac", () => {
     strip([seat("orchestrator", undefined, true), seat("claude-4", OWN)]);
-    expect(badges()).toEqual([]);
+    expect(badges()).toEqual(["orchestrator", "claude-4"]);
   });
 });
 

@@ -1,3 +1,4 @@
+import { BrandMark } from "../../../features/fleet/BrandMark";
 import { Icon as UIIcon } from "../../ui/Icon";
 // Daily stacked bars by vendor, with a table view of the same numbers (#13991).
 // Chart and table read one series and one formatter, so they always agree in value and unit (#14918).
@@ -94,7 +95,7 @@ export function DailyChart({ bars, available, rangeLabel, vendor, onVendor }: Da
       <div className="mb-3 flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-text-2)]">
         {present.map(v => (
           <InteractiveChip key={v} size="sm" selected={vendor === v} aria-label={`Filter to ${v}`} onClick={() => onVendor(vendor === v ? null : v)}>
-            <span aria-hidden className="size-2 rounded-full" style={{ background: modelHue(v) }} />{v}
+            <BrandMark icon={v} size={14} />{v}
           </InteractiveChip>
         ))}
         {present.length === 0 && <span className="text-[var(--v2-muted)]">nothing recorded in this range</span>}

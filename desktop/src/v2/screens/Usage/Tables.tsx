@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 // By agent, by card and by project tables with CSV export (#13991).
 import type { ReactNode } from "react";
 import { Download } from "lucide-react";
-import { Avatar, Button, Chip, Section, type ChipTone } from "../../index";
+import { Button, Chip, Section, type ChipTone } from "../../index";
 import { EmptyState } from "../../ui/EmptyState";
 import { BrandMark } from "../../../features/fleet/BrandMark";
 import { downloadCsv, toCsv } from "./format";
@@ -45,8 +45,7 @@ export function AgentTable({ rows, agent, onAgent }: { rows: AgentRow[]; agent: 
         cell={(i, c) => c !== 0 ? undefined : (
           <button type="button" aria-pressed={agent === rows[i].agent} onClick={() => onAgent(agent === rows[i].agent ? null : rows[i].agent)}
             className="inline-flex items-center gap-2 border-0 bg-transparent p-0 text-[var(--v2-text)]" title="Filter everything to this agent">
-            <Avatar name={rows[i].agent} size={20} />{rows[i].agent}
-            <BrandMark icon={rows[i].vendor} size={12} />
+            <BrandMark icon={rows[i].vendor} size={14} />{rows[i].agent}
           </button>)} />
     </Section>
   );

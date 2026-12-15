@@ -237,7 +237,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
       // #14265: helpers and sub-agents are icon tabs too, as wide as a seat's; the full name rides on the tooltip and aria-label.
       id: s.key, label: shortLabel(s), title: kind ? s.label : s.session, iconOnly: !compact,
       ariaLabel: `${s.label}${kind ? ` (${kind})` : ""}${place ? ` on ${place}` : ""}, ${line}`,
-      badge: under ?? place,
+      badge: under ?? (!compact ? s.label : undefined),
       topColor: seatBrandColor(vendor) ?? undefined,
       close: s.isHelper && !crew.busy,
       closeLabel: s.isHelper ? `${s.words === "finished" ? "Dismiss" : "Stop"} ${s.label}` : undefined,

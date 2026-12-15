@@ -200,8 +200,9 @@ describe("BoardScreen filters", () => {
     expect(q('[data-card="2"]')).toBeNull();
   });
 
-  it("filters by seat avatar", async () => {
+  it("names each seat filter so identical provider marks remain distinguishable", async () => {
     await mount(fakeClient().client);
+    expect(q('button[aria-label="Filter by codex-8"]')?.textContent?.trim()).toBe("codex-8");
     await click(q('button[aria-label="Filter by codex-8"]'));
     expect(q('[data-card="2"]')).not.toBeNull();
     expect(q('[data-card="3"]')).toBeNull();

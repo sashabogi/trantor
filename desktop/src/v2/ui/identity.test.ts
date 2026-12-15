@@ -64,9 +64,9 @@ describe("colours", () => {
     expect(seatPalette("operator")).toEqual({ bg: "#2A2C37", fg: "#E6E7ED" });
   });
 
-  it("pins the artboard projects and hashes the rest deterministically", () => {
-    expect(projectGradient("trantor")).toBe("linear-gradient(135deg, #4C6BC8, #2B3A5C)");
-    expect(projectGradient("trantor-duty")).toBe("linear-gradient(135deg, #C77D4A, #3A2F28)");
+  it("uses the assignable project ring instead of a separate gradient palette", () => {
+    expect(projectGradient("trantor")).toContain("var(--v2-project-hue-");
+    expect(projectGradient("trantor-duty")).toContain("14%");
     expect(projectGradient("constructor")).toMatch(/^linear-gradient/);
     expect(projectGradient("some-project")).toBe(projectGradient("some-project"));
   });

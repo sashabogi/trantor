@@ -9,11 +9,8 @@ import { BrandMark } from "../features/fleet/BrandMark";
 import { brandFor } from "../features/fleet/brands";
 export { brandFor } from "../features/fleet/brands";
 
-export function hueOf(name: string) {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return h;
-}
+import { hueOf } from "./hue";
+export { hueOf } from "./hue";
 
 export function Avatar({ name, llm, size = 52 }: { name: string; llm?: string; size?: number }) {
   const machineId = useOwnMachineId();

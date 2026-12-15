@@ -9,7 +9,7 @@ import { MODE_CONFIG, useShellMode } from "./shellMode";
 import { ciFailed, useCiStatus } from "./ciStatus";
 import { useProjectDecisions } from "./decisions";
 import { Tabs } from "../ui/Tabs";
-import { PROJECT_HUE_RING } from "../ui/identity";
+import { projectColor } from "../ui/identity";
 import { setInboxProject } from "./inboxIntent";
 
 const LENS_ICON = {
@@ -40,12 +40,7 @@ function LensTabs({ lens, openCards, onNavigate, order = LENS_SCREENS, ciRed, su
 
 /** Stable identity uses only the eight non-status hues; explicit colours take precedence. */
 export function shellProjectHue(project: string, override?: string): string {
-  if (override) return override;
-  if (project === "trantor") return "var(--v2-project-hue-10)";
-  const hues = PROJECT_HUE_RING.filter(hue => !hue.reserved);
-  let hash = 0;
-  for (const char of project) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return hues[hash % hues.length].color;
+  return override || projectColor(project);
 }
 
 export function shellProjectStyle(project: string): CSSProperties & { "--v2-project-color": string } {
