@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The Changes view of the source control sidebar (#14044): the commit area, then the Staged and Changes
 // groups, each row its name, folder, counts and letter with visible stage/unstage and discard actions.
 // Every mutation reuses the Code screen's scoped git bridge; discard confirms and copies
@@ -93,23 +94,23 @@ function ChangeRow({ change, snap, selected, unstage, onOpen, onStage, onConflic
         {hunks && (
           <IconButton label={`${expanded ? "Hide" : "Show"} hunks for ${change.path}`} title={expanded ? "Hide hunks" : "Stage or unstage by hunk"} size={20}
             onClick={() => onToggleHunks(change.path)}>
-            {expanded ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+            {expanded ? <UIIcon icon={ChevronDown} size={12} aria-hidden /> : <UIIcon icon={ChevronRight} size={12} aria-hidden />}
           </IconButton>
         )}
         {!unstage && (
           <IconButton label={`Stash ${change.path}`} title={discardReason ?? "Move this change to a stash, to bring back later"} size={20}
             disabled={!!discardReason} onClick={() => onStash(change.path)}>
-            <Archive size={12} aria-hidden />
+            <UIIcon icon={Archive} size={12} aria-hidden />
           </IconButton>
         )}
         <IconButton label={`Discard ${change.path}`} title={discardReason ?? "Copy to Trash, then discard"} size={20} disabled={!!discardReason}
           onClick={() => onDiscard(change.path)}>
-          <Undo2 size={12} aria-hidden />
+          <UIIcon icon={Undo2} size={12} aria-hidden />
         </IconButton>
         {!untracked && (
           <IconButton label={`${verb} ${change.path}`} title={change.conflict ? CONFLICT_REASON : verb} size={20}
             disabled={change.conflict} onClick={() => onStage(change.path, unstage)}>
-            {unstage ? <Minus size={12} aria-hidden /> : <Plus size={12} aria-hidden />}
+            {unstage ? <UIIcon icon={Minus} size={12} aria-hidden /> : <UIIcon icon={Plus} size={12} aria-hidden />}
           </IconButton>
         )}
       </>}
@@ -186,7 +187,7 @@ export function ChangesSection({ project, snap, selected, onOpen, onMutated, onO
   const discardMenu = (
     <span className="relative">
       <IconButton label="More actions for Changes" title="More actions" size={20} onClick={() => setMoreOpen(o => !o)}>
-        <MoreHorizontal size={12} aria-hidden />
+        <UIIcon icon={MoreHorizontal} size={12} aria-hidden />
       </IconButton>
       <Popover open={moreOpen} onClose={() => setMoreOpen(false)} label="More actions for Changes" align="right">
         <MenuItem destructive disabledReason={allReason} title={allReason ?? "Copy every change to Trash, then discard all"}

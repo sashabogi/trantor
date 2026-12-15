@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // Inline session controls shared by the v2 chat header.
 import { ArrowLeft } from "lucide-react";
 import { Button } from "../ui/Button";
@@ -30,7 +31,7 @@ export function StatusLine({ handoff, onBack }: StatusLineProps) {
           title="Write a handoff, end this session, and open a successor to recap it" onClick={handoff.onAsk}>Hand off</Button>
       ))}
       {onBack && (
-        <Button variant="quiet" size="sm" icon={<ArrowLeft size={14} aria-hidden />}
+        <Button variant="quiet" size="sm" icon={<UIIcon icon={ArrowLeft} size={14} aria-hidden />}
           title="Back to session history" onClick={onBack}>Back</Button>
       )}
     </div>

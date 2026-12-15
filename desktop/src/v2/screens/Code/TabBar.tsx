@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Workspace document tab row (#13988, #14619): files, diffs, conflicts, history, a remote
 // review and the browser. #14072: a dirty tab carries a dot; closing a dirty tab asks first in an
 // inline row under the strip, never window.confirm. #14241: the strip is the shared Tabs bar.
@@ -19,10 +20,10 @@ export type CodeTab = {
 const ICON = {
   file: null,
   diff: null,
-  conflict: <AlertTriangle size={13} aria-hidden className="text-[var(--v2-bad)]" />,
-  history: <History size={13} aria-hidden />,
-  remote: <MonitorSmartphone size={13} aria-hidden />,
-  browser: <Globe size={13} aria-hidden />,
+  conflict: <UIIcon icon={AlertTriangle} size={14} aria-hidden className="text-[var(--v2-bad)]" />,
+  history: <UIIcon icon={History} size={14} aria-hidden />,
+  remote: <UIIcon icon={MonitorSmartphone} size={14} aria-hidden />,
+  browser: <UIIcon icon={Globe} size={14} aria-hidden />,
 } satisfies Record<MainTab, ReactNode>;
 
 function fileBadge(path: string): string {
@@ -56,7 +57,7 @@ export function TabBar({ tabs, activeId, dirty, confirmId, onActivate, onRequest
     <div className="min-w-0 flex-1 bg-[var(--v2-chrome)]">
       <Tabs documents lead={pinned} label="Open documents" pane="var(--v2-bg)" tabs={spec} activeId={activeId ?? undefined} onSelect={onActivate} onClose={onRequestClose}
         barClassName="h-9"
-        actions={<><OpenDocumentsMenu tabs={tabs} activeId={activeId} onActivate={onActivate} onClose={onRequestClose} /><IconButton label="New tab" title="New tab: search for a file to open" size={26} onClick={onNew}><Plus size={14} aria-hidden /></IconButton></>} />
+        actions={<><OpenDocumentsMenu tabs={tabs} activeId={activeId} onActivate={onActivate} onClose={onRequestClose} /><IconButton label="New tab" title="New tab: search for a file to open" size={26} onClick={onNew}><UIIcon icon={Plus} size={14} aria-hidden /></IconButton></>} />
       {confirming && (
         <div role="alert" className="flex items-center gap-3 border-b border-[var(--v2-edge)] px-3 py-1.5 text-v2-body text-[var(--v2-text)]">
           <span className="min-w-0 flex-1 truncate"><span className="v2-mono">{confirming.path ?? confirming.label}</span> has unsaved changes. Closing it discards them.</span>

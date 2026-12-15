@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // History search runs path and full-message filters in git; refs stay attached to each commit row.
 import { useEffect, useMemo, useState } from "react";
 import { Clock } from "lucide-react";
@@ -67,7 +68,7 @@ export function FileHistoryControl({ project, scope, path }: { project: string; 
   }, [open, project, scope, path]);
   return (
     <span className="relative inline-flex shrink-0">
-      <IconButton label={`File history for ${path}`} title="Commits that touched this file" size={24} aria-pressed={open} onClick={() => setOpen(value => !value)}><Clock size={13} aria-hidden /></IconButton>
+      <IconButton label={`File history for ${path}`} title="Commits that touched this file" size={24} aria-pressed={open} onClick={() => setOpen(value => !value)}><UIIcon icon={Clock} size={14} aria-hidden /></IconButton>
       {open && (
         <div role="dialog" aria-label={`File history: ${path}`} className="absolute right-0 top-full z-30 max-h-[360px] w-[380px] overflow-y-auto rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-panel)] shadow-xl">
           <div className="border-b border-[var(--v2-edge)] px-3 py-2 text-v2-body font-semibold text-[var(--v2-text)]">File history <span className="v2-mono font-normal text-[var(--v2-muted)]">{path}</span></div>

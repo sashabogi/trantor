@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Daily stacked bars by vendor, with a table view of the same numbers (#13991).
 // Chart and table read one series and one formatter, so they always agree in value and unit (#14918).
 import { useState } from "react";
@@ -75,7 +76,7 @@ export function DailyChart({ bars, available, rangeLabel, vendor, onVendor }: Da
   if (!metric) {
     return (
       <Section title="DAILY USAGE" sub={rangeLabel}>
-        <EmptyState inline icon={<BarChart3 size={20} />} title="Daily series unavailable" description="The hub has not served a per-day series, so no days are drawn." />
+        <EmptyState inline icon={<UIIcon icon={BarChart3} size={20} />} title="Daily series unavailable" description="The hub has not served a per-day series, so no days are drawn." />
       </Section>
     );
   }
@@ -86,7 +87,7 @@ export function DailyChart({ bars, available, rangeLabel, vendor, onVendor }: Da
       actions={<>
         <Seg label="Metric" value={metric} onChange={setChosen} options={available.map(m => ({ value: m, label: METRIC_LABEL[m] }))} />
         <Button variant="quiet" size="sm" aria-pressed={asTable} onClick={() => setAsTable(t => !t)}
-          icon={asTable ? <BarChart3 size={14} aria-hidden /> : <Table2 size={14} aria-hidden />}>
+          icon={asTable ? <UIIcon icon={BarChart3} size={14} aria-hidden /> : <UIIcon icon={Table2} size={14} aria-hidden />}>
           {asTable ? "View as chart" : "View as table"}
         </Button>
       </>}>

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 // A small picker for Move to (#14106): walk the project's folders one level at a time, then move here.
 import { useEffect, useState } from "react";
 import { ChevronLeft, Folder } from "lucide-react";
@@ -28,7 +29,7 @@ export function MoveToPicker({ project, seat, entry, onPick, onClose }: {
       <div className="flex items-center gap-1 text-[var(--v2-text-2)]">
         <button type="button" aria-label="Up one folder" title="Up one folder" disabled={dir === ""} onClick={() => setDir(parentOf(dir))}
           className="v2-hover inline-flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent text-inherit disabled:opacity-40">
-          <ChevronLeft size={13} aria-hidden />
+          <UIIcon icon={ChevronLeft} size={14} aria-hidden />
         </button>
         <span className="v2-mono min-w-0 flex-1 truncate" data-current>{dir || "project root"}</span>
       </div>
@@ -38,7 +39,7 @@ export function MoveToPicker({ project, seat, entry, onPick, onClose }: {
         {folders?.map(f => (
           <button key={f.path} type="button" data-folder={f.path} onClick={() => setDir(f.path)}
             className="v2-hover flex items-center gap-1.5 rounded border-0 bg-transparent px-2 py-1 text-left text-v2-body text-[var(--v2-text-2)]">
-            <Folder size={12} aria-hidden className="shrink-0 opacity-70" />
+            <UIIcon icon={Folder} size={12} aria-hidden className="shrink-0 opacity-70" />
             <span className="truncate">{f.name}</span>
           </button>
         ))}

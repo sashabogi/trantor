@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // A small anchored menu whose rows can open a second level: the seat bar and strip "..." menus (#14351),
 // and #14842 the same menu opened from a right-click (or the hover stop) on a seat tab.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -53,7 +54,7 @@ function MenuPanel({ label, items, level, onLevel, onDone, className, style }: {
       {level && (
         <button type="button" onClick={() => onLevel(null)}
           className={`${MENU_ROW} text-v2-small font-semibold text-[var(--v2-muted)]`}>
-          <ChevronLeft size={12} aria-hidden />Back
+          <UIIcon icon={ChevronLeft} size={12} aria-hidden />Back
         </button>
       )}
       {level && <p className="px-2.5 text-v2-small text-[var(--v2-muted)]">{level.heading}</p>}
@@ -64,7 +65,7 @@ function MenuPanel({ label, items, level, onLevel, onDone, className, style }: {
             onClick={() => { if (i.sub) onLevel(i.sub); else { onDone(); i.onPick?.(); } }}
             className={`${MENU_ROW} ${i.danger ? "text-[var(--v2-danger-text)]" : "text-[var(--v2-text)]"}`}>
             {i.icon}<span className="min-w-0 flex-1 truncate">{i.label}</span>
-            {i.sub && <ChevronRight size={12} className="text-[var(--v2-muted)]" aria-hidden />}
+            {i.sub && <UIIcon icon={ChevronRight} size={12} className="text-[var(--v2-muted)]" aria-hidden />}
           </button>
           {i.disabledReason && <div className="v2-disabled-reason px-2 pb-1 text-v2-small text-[var(--v2-muted)]">{i.disabledReason}</div>}
         </div>

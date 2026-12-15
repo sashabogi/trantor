@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 // #14344: the one row every list in the sidebar shares: 24px, name first, meta truncating first, actions in
 // a column that is only hidden until hover, so nothing reflows.
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
@@ -62,7 +63,7 @@ export type ListRowProps = {
 export function ListRow({ depth = 0, indent, leading, name, meta, trailing, actions, end, selected = false, className = "", mainClassName = "", main, shell }: ListRowProps) {
   const body = (
     <>
-      {selected && <Check data-selection-check size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />}{leading}
+      {selected && <UIIcon icon={Check} data-selection-check size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />}{leading}
       {/* The name keeps its width (capped so a very long one still truncates); the folder takes what is
           left and is the first thing to go. #14803: the meta and spacer have no basis, so the name only
           shrinks once they are gone, and it gives way before the trailing stats are clipped. */}

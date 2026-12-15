@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // The transcript's tool rows (#14327): a run of calls folds into one quiet summary row, a lone call
 // is a verb and what it acted on, a failed call opens itself, an edit is a small diff card. All the
 // wording and grouping comes from toolGroups.ts; this file only draws it.
@@ -20,7 +21,7 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 function Glyph({ icon: Icon, tone = "muted", pulse = false }: { icon: LucideIcon; tone?: "muted" | "bad"; pulse?: boolean }) {
   return (
     <span aria-hidden className={`inline-flex h-4 w-4 shrink-0 items-center justify-center ${tone === "bad" ? "text-[var(--v2-bad)]" : pulse ? "text-[var(--v2-accent)]" : "text-[var(--v2-muted)]"} ${pulse ? "v2-pulse" : ""}`}>
-      <Icon size={14} />
+      <UIIcon icon={Icon} size={14} />
     </span>
   );
 }
@@ -162,7 +163,7 @@ function Collapsible({ calls, text, running, trail, children }: { calls: Call[];
         <Glyph icon={KIND_ICON[dominant(calls)]} pulse={running} />
         <span className="text-v2-body text-[var(--v2-muted)]">{text}</span>
         <span className="flex-1" />
-        <ChevronRight size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)] opacity-55 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]"
+        <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)] opacity-55 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]"
           style={{ transform: open ? "rotate(90deg)" : undefined }} />
       </button>
       {open && <div className="ml-2 mt-0.5 border-l border-[var(--v2-edge)] pl-2.5"><FadeBox max={360} className="flex flex-col gap-0.5">{children}</FadeBox></div>}
@@ -194,7 +195,7 @@ function ThinkingRow({ text }: { text: string }) {
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className={`${ROW} v2-control border-0 bg-transparent text-left text-v2-body text-[var(--v2-muted)] hover:bg-[var(--v2-raised)]`}>
-        <ChevronRight size={12} aria-hidden className="shrink-0 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]" style={{ transform: open ? "rotate(90deg)" : undefined }} />
+        <UIIcon icon={ChevronRight} size={12} aria-hidden className="shrink-0 transition-transform duration-[var(--v2-dur-1)] ease-[var(--v2-ease)]" style={{ transform: open ? "rotate(90deg)" : undefined }} />
         Thinking
       </button>
       {open && <div className="my-1 ml-3 whitespace-pre-wrap break-words rounded-md bg-[var(--v2-sunken)] px-2.5 py-2 text-v2-body leading-relaxed text-[var(--v2-muted)]">{text}</div>}

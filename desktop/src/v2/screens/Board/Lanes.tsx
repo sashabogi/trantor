@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The lanes: todo, doing, testing (split in three groups), done, plus failed/blocked/stale strips (#13989).
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
@@ -62,7 +63,7 @@ function LaneColumn({ lane, data, width = 262, filtering, renderCard, onOpen, ca
 function GroupHead({ label, count, note, open, onToggle }: { label: string; count: number; note: string; open?: boolean; onToggle?: () => void }) {
   const inner = (
     <>
-      {onToggle && (open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />)}
+      {onToggle && (open ? <UIIcon icon={ChevronDown} size={14} aria-hidden /> : <UIIcon icon={ChevronRight} size={14} aria-hidden />)}
       <span className="flex-1 text-left">{label}</span>
       <span className="font-normal tracking-normal">{count}</span>
     </>
@@ -118,7 +119,7 @@ function ExceptionColumn({ lane, cards, onClose, renderCard }: { lane: Exception
         <StatusGlyph status={LANE_GLYPH[lane]} size={14} />
         <h3 className="m-0 flex-1 text-v2-body font-semibold">{LANE_LABEL[lane]}</h3>
         <IconButton size={24} onClick={onClose} label={`Collapse ${LANE_LABEL[lane]}`} title={`Collapse ${LANE_LABEL[lane]}`}>
-          <X size={16} aria-hidden />
+          <UIIcon icon={X} size={16} aria-hidden />
         </IconButton>
       </div>
       {cards.map(renderCard)}

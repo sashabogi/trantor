@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
@@ -53,7 +54,7 @@ const DEFAULT_ONBOARDING_DEPS: OnboardingFlowDeps = {
 function DoneBanner({ children }: { children: string }) {
   return (
     <div className="tr-card mt-3 flex items-center gap-2 px-4 py-3 text-[12.5px] text-tr-ok">
-      <CheckCircle2 size={15} className="shrink-0" /> {children}
+      <UIIcon icon={CheckCircle2} size={16} className="shrink-0" /> {children}
     </div>
   );
 }
@@ -383,7 +384,7 @@ export function OnboardingFlow({
   return (
     <>
       <WizardFrame
-        icon={<Sparkles size={17} />}
+        icon={<UIIcon icon={Sparkles} size={20} />}
         title={STEP_COPY[step].title}
         sub={STEP_COPY[step].sub}
         index={index}
@@ -406,7 +407,7 @@ export function OnboardingFlow({
               onClick={() => setIndex(i => Math.max(0, i - 1))}
               className="flex items-center gap-1 rounded-lg border border-[var(--color-tr-edge)] px-3 py-1.5 text-[12.5px] font-medium hover:bg-white/[0.06] disabled:opacity-40"
             >
-              <ChevronLeft size={14} /> Back
+              <UIIcon icon={ChevronLeft} size={14} /> Back
             </button>
             <button
               type="button"
@@ -414,7 +415,7 @@ export function OnboardingFlow({
               disabled={!canContinue || submitting}
               className="flex items-center gap-1 rounded-lg bg-tr-doing/20 px-4 py-1.5 text-[12.5px] font-semibold text-tr-doing hover:bg-tr-doing/30 disabled:opacity-40"
             >
-              {last ? "Done" : setupGap ? "Skip for now" : "Continue"} <ChevronRight size={14} />
+              {last ? "Done" : setupGap ? "Skip for now" : "Continue"} <UIIcon icon={ChevronRight} size={14} />
             </button>
           </>
         }
@@ -491,7 +492,7 @@ export function OnboardingFlow({
                 onClick={() => void openSettings("machines")}
                 className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-tr-edge)] px-3 py-1.5 text-[12px] font-medium hover:bg-white/[0.06] disabled:opacity-40"
               >
-                Open Settings &gt; Machines <ArrowUpRight size={13} />
+                Open Settings &gt; Machines <UIIcon icon={ArrowUpRight} size={14} />
               </button>
             </div>
 
@@ -507,7 +508,7 @@ export function OnboardingFlow({
                 onClick={() => void openSettings("phone")}
                 className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-tr-edge)] px-3 py-1.5 text-[12px] font-medium hover:bg-white/[0.06] disabled:opacity-40"
               >
-                Open Settings &gt; Phone <ArrowUpRight size={13} />
+                Open Settings &gt; Phone <UIIcon icon={ArrowUpRight} size={14} />
               </button>
             </div>
           </div>

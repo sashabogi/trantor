@@ -1,3 +1,5 @@
+import { SquareCheck, Square, FileText, X, ArrowRight, ArrowLeft } from "lucide-react";
+import { Icon } from "../../v2/ui/Icon";
 // CardDetail: the drawer a card opens into, shared by BOARD and FEED. Shows status events and the
 // bus messages that reference it (#<id>) interleaved chronologically, via the /card endpoint's
 // thread derivation (invariant 3: threads are DERIVED, never stored). Since the CARDLOG contract,
@@ -118,11 +120,11 @@ export function CardDetail({ client, id, onClose, onMoved, onOpen }: {
                           forward
                             ? "border-[var(--color-tr-doing)] text-[var(--color-tr-text)] hover:bg-black/30"
                             : "border-[var(--color-tr-edge)] text-[var(--color-tr-muted)] hover:border-[var(--color-tr-warn)] hover:text-[var(--color-tr-text)]"}`}>
-                  {forward ? "→" : "←"} {s}
+                  <Icon icon={forward ? ArrowRight : ArrowLeft} size={14} /> {s}
                 </button>
               );
             })}
-            <button onClick={onClose} className="ml-auto rounded px-2 text-[var(--color-tr-muted)] hover:text-[var(--color-tr-text)]">✕</button>
+            <button onClick={onClose} className="ml-auto rounded px-2 text-[var(--color-tr-muted)] hover:text-[var(--color-tr-text)]" aria-label="Close card" title="Close card"><Icon icon={X} size={16} /></button>
           </div>
           <div className="mt-2 text-sm leading-snug break-words">{task ? (task.summary || cleanTitle(task.title)) : error ? `Card unavailable: ${error}` : "Loading…"}</div>
           {task?.summary && cleanTitle(task.title) !== task.summary && (
@@ -169,7 +171,7 @@ export function CardDetail({ client, id, onClose, onMoved, onOpen }: {
               <button key={i} type="button"
                 onClick={() => client.checklistToggle(task.id, i, !item.done).then(() => { void load(); onMoved?.(); }).catch(() => { void load(); })}
                 className="flex w-full items-start gap-2 rounded px-1 py-0.5 text-left text-[12px] hover:bg-white/[0.04]">
-                <span className={`mt-[1px] ${item.done ? "text-[var(--color-tr-doing)]" : "text-[var(--color-tr-muted)]"}`}>{item.done ? "☑" : "☐"}</span>
+                <span className={`mt-[1px] ${item.done ? "text-[var(--color-tr-doing)]" : "text-[var(--color-tr-muted)]"}`}><Icon icon={item.done ? SquareCheck : Square} size={14} /></span>
                 <span className={item.done ? "text-[var(--color-tr-muted)] line-through decoration-white/25" : ""}>{item.text}</span>
               </button>
             ))}
@@ -184,7 +186,7 @@ export function CardDetail({ client, id, onClose, onMoved, onOpen }: {
                   <button key={f} onClick={() => void openFileInEditor(`${code.dir}/${f}`)}
                           title={`open ${f} in your editor (Settings → Open code in)`}
                           className="tr-chip tr-mono hover:text-[var(--color-tr-text)]">
-                    📄 {f}
+                    <Icon icon={FileText} size={14} /> {f}
                   </button>
                 ))}
               </div>

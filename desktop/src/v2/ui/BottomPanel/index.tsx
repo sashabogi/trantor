@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 import { useActivePane } from "../useActivePane";
 // Developer mode's bottom panel frame; terminal, output and problems bodies arrive as props (#14071).
 // #14241: the top-edge handle is the shared Splitter, and the header tabs ride the shared Tabs bar.
@@ -102,11 +103,11 @@ function Header({ tabs, selected, maximised, onTab, onMaximise, onClose }: {
         <button type="button" aria-label={maximised ? "Restore bottom panel" : "Maximise bottom panel"}
           title={maximised ? "Restore bottom panel" : "Maximise bottom panel"} onClick={onMaximise}
           className="v2-hover inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--v2-muted)]">
-          {maximised ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />}
+          {maximised ? <UIIcon icon={Minimize2} size={14} aria-hidden /> : <UIIcon icon={Maximize2} size={14} aria-hidden />}
         </button>
         <button type="button" aria-label="Close bottom panel" title="Close bottom panel (Ctrl+`)" onClick={onClose}
           className="v2-hover inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--v2-muted)]">
-          <X size={14} aria-hidden />
+          <UIIcon icon={X} size={14} aria-hidden />
         </button>
       </>} />
   );

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 // The 2.0 file tree for the Workspace Files column and the Code Explorer: git status letters, tinted names and
 // folder dots like a real IDE's explorer (#13987 drill). The classic FileTree stays for classic screens.
 // #14633: the labeled New file control, the ⌘N/palette request seam, and open-after-create live here.
@@ -24,7 +25,7 @@ function Legend() {
   return (
     <span className="relative">
       <IconButton label="Git status legend" title="What the letters and colours mean" size={24} onClick={() => setOpen(o => !o)}>
-        <CircleHelp size={13} aria-hidden />
+        <UIIcon icon={CircleHelp} size={14} aria-hidden />
       </IconButton>
       <Popover open={open} onClose={() => setOpen(false)} label="Git status legend" align="right">
         <div className="flex flex-col gap-1.5 p-2 text-v2-body">
@@ -162,10 +163,10 @@ function Tree({ project, seat, onOpen, openPath, toolbarSlot }: TreeProps) {
       <button type="button" aria-label="New file"
         title={`Create a new file (relative path, e.g. src/foo.ts) · ${formatShortcut("Mod+N")}`} onClick={startRootCreate}
         className="v2-hover inline-flex h-6 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-v2-small font-medium text-[var(--v2-text)]">
-        <Plus size={12} aria-hidden />New file
+        <UIIcon icon={Plus} size={12} aria-hidden />New file
       </button>
       <IconButton label="New folder" title="Create a new folder at the top of the project" size={24} onClick={() => setEdit({ kind: "create", dir: "", folder: true })}>
-        <FolderPlus size={13} aria-hidden />
+        <UIIcon icon={FolderPlus} size={14} aria-hidden />
       </IconButton>
       <Legend />
     </div>

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
@@ -234,7 +235,7 @@ export function PlansBar({
               title={chip.tooltip}
               className="inline-flex shrink-0 items-center gap-[7px]"
             >
-              <BrandMark icon={chip.icon} mono={chip.mono} hue={chip.hue} fg={chip.fg} />
+              <BrandMark size={12} icon={chip.icon} mono={chip.mono} hue={chip.hue} fg={chip.fg} />
               {chip.barPct != null && (
                 <span
                   aria-hidden
@@ -279,7 +280,7 @@ export function PlansBar({
           onClick={onRefresh}
           className="inline-flex shrink-0 items-center justify-center rounded border-0 bg-transparent p-[3px] text-[var(--v2-muted)] hover:bg-[var(--v2-row-hover)] hover:text-[var(--v2-text)] disabled:opacity-50"
         >
-          <RefreshCw size={11} aria-hidden className={spinning ? "animate-spin" : undefined} />
+          <UIIcon icon={RefreshCw} size={12} aria-hidden className={spinning ? "animate-spin" : undefined} />
         </button>
 
         {why != null && (
@@ -309,7 +310,7 @@ export function PlansBar({
               className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit hover:bg-[var(--v2-row-hover)]"
               style={{ color: "var(--v2-warn)" }}
             >
-              <Bell size={11} aria-hidden />
+              <UIIcon icon={Bell} size={12} aria-hidden />
               {waiting.length} waiting
             </button>
           )}
@@ -324,7 +325,7 @@ export function PlansBar({
               className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit hover:bg-[var(--v2-row-hover)]"
               style={{ color: "var(--v2-warn)" }}
             >
-              <AlertTriangle size={11} aria-hidden />
+              <UIIcon icon={AlertTriangle} size={12} aria-hidden />
               {warning.label}
             </button>
           )}
@@ -337,7 +338,7 @@ export function PlansBar({
             onClick={() => toggle("machines")}
             className="inline-flex shrink-0 items-center gap-[6px] rounded border-0 bg-transparent px-[3px] py-[2px] font-inherit text-inherit hover:bg-[var(--v2-row-hover)]"
           >
-            <Server size={12} aria-hidden />
+            <UIIcon icon={Server} size={12} aria-hidden />
             {machineCount} {machineCount === 1 ? "host" : "hosts"}
           </button>
 

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The source control sidebar (#14044): the one column the Workspace's left side and Code's sidebar share.
 // #14344: one header row, a Changes / Files switch, one scroller, what needs the operator first, history folded.
 // Every git mutation reuses the Code screen's scoped bridge.
@@ -215,7 +216,7 @@ function ScmSidebarView(p: ViewProps) {
             <div className="text-v2-body font-semibold">Reviewing {p.scopeName}'s work</div>
             <div className="v2-mono text-v2-small text-[var(--v2-accent-hi)]">{remoteSeat ? `${remoteSeat.machine ?? "Remote"} · remote worktree` : `its own worktree · ${files === undefined ? "reading files" : plural(files, "file", "files")}`} · read only</div>
           </div>
-          <LockKeyhole size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-hi)]" />
+          <UIIcon icon={LockKeyhole} size={14} aria-hidden className="shrink-0 text-[var(--v2-accent-hi)]" />
         </div>
         <Button onClick={back} className="w-full justify-center whitespace-normal">Back to my checkout{branch ? ` (${branch})` : ""}<kbd className="v2-mono text-v2-small text-[var(--v2-muted)]">Esc</kbd></Button>
       </div>}
@@ -227,7 +228,7 @@ function ScmSidebarView(p: ViewProps) {
           {away && <span data-ahead className="v2-mono shrink-0 text-v2-body text-[var(--v2-accent)]" title={aheadTitle}>{away}</span>}
           <span className="flex-1" />
           <IconButton label="Fetch from origin" title="Fetch origin with prune" size={24} disabled={fetch.busy || !!remoteSeat} onClick={() => { void fetch.run(); }}>
-            <RefreshCw size={13} aria-hidden className={fetch.busy ? "animate-spin" : undefined} />
+            <UIIcon icon={RefreshCw} size={14} aria-hidden className={fetch.busy ? "animate-spin" : undefined} />
           </IconButton>
           {p.actions && <span className="flex shrink-0 items-center gap-1">{p.actions}</span>}
         </div>

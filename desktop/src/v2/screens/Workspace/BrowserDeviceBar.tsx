@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The device bar (artboard F2, #14516): Fit, the contract's presets, a custom size, rotate and Done.
 // Fit (the default, #14598) fills the pane. A preset letterboxes the page at the device size, size and
 // user agent only, since WebKit can't fake touch or pixel density. Fit and Done -> browser_emulate(null).
@@ -57,10 +58,10 @@ export function BrowserDeviceBar({ device, onEmulate, onFit, onDone }: {
       })}
       <input aria-label="Device width" inputMode="numeric" placeholder="W" value={w}
         onChange={e => setW(e.target.value)} onKeyDown={sizeKey} className={SIZE_INPUT} />
-      <span aria-hidden className="shrink-0 text-v2-small text-[var(--v2-muted)]">×</span>
+      <span aria-hidden className="shrink-0 text-v2-small text-[var(--v2-muted)]">by</span>
       <input aria-label="Device height" inputMode="numeric" placeholder="H" value={h}
         onChange={e => setH(e.target.value)} onKeyDown={sizeKey} className={SIZE_INPUT} />
-      <IconButton label="Rotate" title="Swap width and height" size={24} onClick={rotate}><RefreshCw size={13} aria-hidden /></IconButton>
+      <IconButton label="Rotate" title="Swap width and height" size={24} onClick={rotate}><UIIcon icon={RefreshCw} size={14} aria-hidden /></IconButton>
       <span className="min-w-0 flex-1" />
       <span title="WebKit cannot fake touch or pixel density" className="shrink-0 text-v2-small text-[var(--v2-muted)]">size and user agent only</span>
       <Button size="sm" onClick={onDone}>Done</Button>

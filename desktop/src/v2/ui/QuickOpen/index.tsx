@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // Go to file (Cmd+P): file names of the active project, arrow keys and Enter, one file opens in a tab.
 import { useEffect, useState } from "react";
 import { FileText } from "lucide-react";
@@ -44,7 +45,7 @@ export function QuickOpen({ project, onOpen, onClose, search = searchFiles }: {
         {hits.map((path, i) => (
           <button key={path} type="button" role="option" aria-selected={i === keys.sel} onClick={() => onOpen(path)} onMouseEnter={() => keys.setSel(i)}
             className={`${ROW} ${rowTone(i === keys.sel)}`}>
-            <FileText size={13} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+            <UIIcon icon={FileText} size={14} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
             <span className="shrink-0">{base(path)}</span>
             <span className="v2-mono min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]">{dir(path)}</span>
           </button>

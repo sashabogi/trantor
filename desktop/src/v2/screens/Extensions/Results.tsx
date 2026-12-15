@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Middle column: search box, sort chips, live Open VSX result rows (#13993).
 import { useState } from "react";
 import type { SearchState } from "./hooks";
@@ -81,7 +82,7 @@ function Row({ ext, selected, onSelect }: { ext: Ext; selected: boolean; onSelec
     <li className={`flex items-center gap-3 rounded-lg border p-2.5 ${selected ? "border-transparent border-l-[3px] border-l-[var(--v2-accent-text)] bg-[var(--v2-card-selected)]" : "border-transparent hover:bg-[var(--v2-panel)]"}`}>
       <button type="button" aria-label={`Open ${ext.displayName}`} title={`Open ${ext.displayName}`} onClick={() => onSelect(ext)}
         className="flex min-w-0 flex-1 items-start gap-3 bg-transparent p-0 text-left text-[var(--v2-text)]">
-        {selected && <Check size={16} aria-hidden />}<IconTile ext={ext} />
+        {selected && <UIIcon icon={Check} size={16} aria-hidden />}<IconTile ext={ext} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-center gap-2"><span className="truncate text-v2-base font-semibold">{ext.displayName}</span><Chip>Editor</Chip></span>
           <span className="text-v2-body text-[var(--v2-muted)]">

@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Icon } from "../ui/Icon";
 import { useEffect, useState } from "react";
 import type { BalanceRow } from "../../features/fleet/balanceChips";
 import { chipFrom, epochMs, money, untilLong } from "../../features/fleet/balanceChips";
@@ -146,7 +148,7 @@ export function UsagePopover({ rows, snapshotTs, onOpenUsage, onClose }: {
                   onClick={() => toggle(e.provider)}
                   className="flex w-full items-center gap-2.5 border-0 bg-transparent px-3 py-2 text-left text-v2-base font-medium text-[var(--v2-text)] hover:bg-[var(--v2-row-hover)]"
                 >
-                  <span aria-hidden className="w-3 text-v2-micro text-[var(--v2-muted)]">{open ? "▾" : "▸"}</span>
+                  <Icon icon={open ? ChevronDown : ChevronRight} size={14} className="text-[var(--v2-muted)]" />
                   <BrandMark
                     icon={c?.icon ?? null}
                     mono={c?.mono ?? e.provider.slice(0, 2).toUpperCase()}

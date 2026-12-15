@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // The window's one title row: traffic lights, project,
 // mode, search, a drag gap, panels, bell, settings, account. Empty gaps carry data-tauri-drag-region;
 // controls never do. Narrow windows fold the mode segment into a menu, then search into an icon.
@@ -19,9 +20,9 @@ import { openSettingsAt } from "./settingsIntent";
 import { effectivePolicy, POLICY_ROWS, POLICY_VALUE_LABEL, type GitPolicyState } from "../gitPolicy";
 
 const MODES: readonly SegOption<Mode>[] = [
-  { value: "orchestrator", label: "Orchestrator", icon: <Network size={13} aria-hidden />, title: "Run the crew: board, seats, decisions" },
-  { value: "mixed", label: "Mixed", icon: <SplitSquareHorizontal size={13} aria-hidden />, title: "Review each seat's changes hunk by hunk before they land" },
-  { value: "developer", label: "Developer", icon: <Code2 size={13} aria-hidden />, title: "Code first: files, diffs, terminal" },
+  { value: "orchestrator", label: "Orchestrator", icon: <UIIcon icon={Network} size={14} aria-hidden />, title: "Run the crew: board, seats, decisions" },
+  { value: "mixed", label: "Mixed", icon: <UIIcon icon={SplitSquareHorizontal} size={14} aria-hidden />, title: "Review each seat's changes hunk by hunk before they land" },
+  { value: "developer", label: "Developer", icon: <UIIcon icon={Code2} size={14} aria-hidden />, title: "Code first: files, diffs, terminal" },
 ];
 
 export type TopBarProps = {
@@ -73,14 +74,14 @@ function ProjectSwitcher({ projects, project, onProject, onStartProject, cap }: 
         className="v2-hover inline-flex h-7 max-w-full min-w-0 items-center gap-[7px] rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-v2-base font-semibold text-[var(--v2-text)]">
         {project ? <ProjectTile name={project} size={18} /> : null}
         <span className="min-w-0 flex-1 truncate text-left">{project || "No project"}</span>
-        <ChevronDown size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+        <UIIcon icon={ChevronDown} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} label="Projects">
         <input ref={field} type="text" aria-label="Find a project" placeholder="Find a project" value={query}
           onChange={e => { setQuery(e.target.value); setCursor(0); }} onKeyDown={onKeyDown}
           className="mb-1 w-full rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-2 py-1.5 text-v2-base text-[var(--v2-text)]" />
         <MenuItem onSelect={() => { setOpen(false); onStartProject(); }} title="Create a project and wake its orchestrator (⌘N)">
-          <Plus size={14} aria-hidden /><span className="flex-1">Start a project</span><Kbd>⌘N</Kbd>
+          <UIIcon icon={Plus} size={14} aria-hidden /><span className="flex-1">Start a project</span><Kbd>⌘N</Kbd>
         </MenuItem>
         {shown.map((p, i) => (
           <MenuItem key={p} active={i === cursor} onSelect={() => choose(p)}>
@@ -139,7 +140,7 @@ function ModeMenu({ mode, onMode }: Pick<TopBarProps, "mode" | "onMode">) {
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Mode: ${current.label}`} title="Switch mode"
         onClick={() => setOpen(o => !o)} data-mode-menu
         className="v2-hover inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-v2-small font-medium text-[var(--v2-text)]">
-        {current.icon}{current.label}<ChevronDown size={12} aria-hidden className="text-[var(--v2-muted)]" />
+        {current.icon}{current.label}<UIIcon icon={ChevronDown} size={12} aria-hidden className="text-[var(--v2-muted)]" />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} label="Mode">
         {MODES.filter(m => !m.disabled).map(m => (
@@ -203,12 +204,12 @@ export function TopBar(p: TopBarProps) {
       {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < POLICY_COMPACT_BELOW} />}
       {width < SEARCH_ICON_BELOW ? (
         <IconButton label="Search" title={searchTitle} variant="outline" size={28} onClick={p.onSearch}>
-          <Search size={14} aria-hidden />
+          <UIIcon icon={Search} size={14} aria-hidden />
         </IconButton>
       ) : (
         <Tooltip content={searchTitle}><button type="button" onClick={p.onSearch} title={searchTitle} aria-label="Search"
           className="flex h-7 min-w-0 max-w-[340px] flex-[1_1_260px] items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2.5 text-left text-v2-body text-[var(--v2-muted)]">
-          <Search size={14} aria-hidden className="shrink-0" />
+          <UIIcon icon={Search} size={14} aria-hidden className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Search {p.project || "everything"}: text, #id, @assignee</span>
           <Kbd>⌘K</Kbd>
         </button></Tooltip>
@@ -221,12 +222,12 @@ export function TopBar(p: TopBarProps) {
         <span data-tauri-drag-region aria-hidden className="mx-0.5 h-[18px] w-px bg-[var(--v2-edge-2)]" />
         <IconButton label={p.needsYou ? `Notifications, ${p.needsYou} need you` : "Notifications"} title="Notifications: decisions waiting on you"
           size={28} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
-          <Bell size={15} aria-hidden />
+          <UIIcon icon={Bell} size={16} aria-hidden />
         </IconButton>
         <IconButton label={p.updateVersion ? `Settings, Trantor v${p.updateVersion} is available` : "Settings"}
           title={p.updateVersion ? `Settings: Trantor v${p.updateVersion} is available` : "Settings"} size={28}
           onClick={() => { if (p.updateVersion) openSettingsAt("general"); p.onNavigate("settings"); }}>
-          <Settings size={15} aria-hidden />
+          <UIIcon icon={Settings} size={16} aria-hidden />
           {p.updateVersion && <span data-update-dot aria-hidden className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--v2-accent)]" />}
         </IconButton>
         <AccountMenu me={p.me} onNavigate={p.onNavigate} />

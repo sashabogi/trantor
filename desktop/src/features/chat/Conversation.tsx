@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // CONVERSATION: the project's own channel, where agents talk to EACH OTHER. Distinct from Inbox:
 // this view answers "what are the agents on this project saying to each other", Inbox answers
 // "what needs an answer from me". A project is a channel, and the roster sits beside it since
@@ -191,10 +192,10 @@ export function Conversation({ client, project, me, lens, onLens }: {
                     <div key={`t${i}`} className="mt-4 overflow-hidden rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel-2)]">
                       <button onClick={() => setOpenCard(r.ref)}
                               className="flex w-full items-center gap-2 border-b border-[var(--v2-edge)] px-3.5 py-2 text-left hover:bg-[var(--v2-raised)]">
-                        <MessagesSquare size={16} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />
+                        <UIIcon icon={MessagesSquare} size={16} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />
                         <span className="tr-mono shrink-0 text-[11px] text-[var(--color-tr-muted)]">#{r.ref}</span>
                         <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{threadTitle(r.ref)}</span>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--color-tr-muted)]">{r.msgs.length} messages · open card <ArrowUpRight size={12} aria-hidden /></span>
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--color-tr-muted)]">{r.msgs.length} messages · open card <UIIcon icon={ArrowUpRight} size={12} aria-hidden /></span>
                       </button>
                       <div className="px-3.5 pb-3">
                         {r.msgs.map((m, j) => {

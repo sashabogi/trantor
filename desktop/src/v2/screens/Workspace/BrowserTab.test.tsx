@@ -256,9 +256,9 @@ describe("nothing open yet", () => {
     expect(host.textContent).toContain("Previews in this project");
     expect(host.textContent).toContain("vite, started by glm-5 four minutes ago");
     expect(host.textContent).toContain("build preview, stopped");
-    const dots = [...host.querySelectorAll("button[title^='Open localhost']")].map(b => b.querySelector("span")?.className);
-    expect(dots[0]).toContain("bg-[var(--v2-ok)]");
-    expect(dots[1]).toContain("bg-[var(--v2-faint)]");
+    const dots = [...host.querySelectorAll("button[title^='Open localhost']")].map(b => b.querySelector("[data-status-glyph]")?.getAttribute("data-status-glyph"));
+    expect(dots[0]).toBe("working");
+    expect(dots[1]).toBe("idle");
     await click(host.querySelector("button[title='Open localhost:5173']"));
     expect(last("browser_navigate")).toEqual({ project: "trantor", url: "http://localhost:5173" });
   });

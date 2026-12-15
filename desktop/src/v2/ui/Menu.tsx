@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { useEscape } from "./useEscape";
@@ -124,7 +125,7 @@ export function MenuItem({ children, onSelect, label, icon, shortcut, checked, k
       onClick={event => { if (disabledReason || busy) { event.preventDefault(); return; } onSelect?.(); if (closeOnSelect) menu.finish(); }}
       className={`v2-control flex w-full items-center gap-2 rounded-md border-0 px-2 py-1 text-left text-v2-base ${checked ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent hover:bg-[var(--v2-raised)]"} ${destructive ? "text-[var(--v2-danger-text)]" : "text-[var(--v2-text)]"}`}
       style={{ minHeight: "max(28px, var(--v2-control-height))" }}>
-      <span aria-hidden className="inline-flex w-4 shrink-0">{checked ? <Check size={16} /> : icon}</span>
+      <span aria-hidden className="inline-flex w-4 shrink-0">{checked ? <UIIcon icon={Check} size={16} /> : icon}</span>
       <span className="min-w-0 flex-1">{children}</span>{shortcut && <span className="shrink-0 text-[var(--v2-muted)]">{shortcut}</span>}
     </button>
     {disabledReason && <div id={reason} className="px-2 pb-1 text-v2-body text-[var(--v2-muted)]">{disabledReason}</div>}
@@ -142,7 +143,7 @@ export function Submenu({ label, children }: { label: string; children: ReactNod
     <button ref={anchor} type="button" role="menuitem" tabIndex={-1} aria-haspopup="menu" aria-expanded={open} data-menu-label={label}
       className="v2-control flex min-h-8 w-full items-center gap-2 rounded-md border-0 bg-transparent px-2 text-left text-v2-base hover:bg-[var(--v2-raised)]"
       onClick={() => setOpen(value => !value)} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); setOpen(true); } }}>
-      <span aria-hidden className="w-4" /><span className="flex-1">{label}</span><ChevronRight size={16} aria-hidden />
+      <span aria-hidden className="w-4" /><span className="flex-1">{label}</span><UIIcon icon={ChevronRight} size={16} aria-hidden />
     </button>
     <Menu open={open} onClose={() => setOpen(false)} label={label} anchorRef={anchor}>{children}</Menu>
   </div>;

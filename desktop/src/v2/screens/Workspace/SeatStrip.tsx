@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { useMachineNames } from "../../../features/machines/MachineName";
 // The seat strip: one tab per live seat, +N offline, add seat, the layout switch (#13987).
 // #14241: seats read as tabs joined to the workspace pane below, not pills.
@@ -24,9 +25,9 @@ import type { Crew } from "./useCrew";
 import { cardOf, type MayDo } from "./useWorkspaceData";
 
 const LAYOUTS: readonly { value: Layout; title: string; icon: ReactNode }[] = [
-  { value: "focus", title: "Focus: one seat", icon: <Square size={12} aria-hidden /> },
-  { value: "split", title: "Split: two seats side by side", icon: <Columns2 size={12} aria-hidden /> },
-  { value: "grid", title: "Grid: every seat", icon: <Grid2x2 size={12} aria-hidden /> },
+  { value: "focus", title: "Focus: one seat", icon: <UIIcon icon={Square} size={12} aria-hidden /> },
+  { value: "split", title: "Split: two seats side by side", icon: <UIIcon icon={Columns2} size={12} aria-hidden /> },
+  { value: "grid", title: "Grid: every seat", icon: <UIIcon icon={Grid2x2} size={12} aria-hidden /> },
 ];
 
 /** More tabs than this and the inactive labelled tabs (helpers, agents) shrink to a shared width; icon tabs never shrink. */
@@ -252,7 +253,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
         <button type="button" aria-label={`Stop ${s.label}`} title={crew.busy ? "Another seat action is running" : `Stop ${s.label}`} disabled={crew.busy}
           onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ key: s.key, x: r.left, y: r.bottom + 4, startAt: "stop" }); }}
           className="v2-hover inline-flex size-[18px] items-center justify-center rounded-sm border-0 bg-transparent text-[var(--v2-muted)] hover:text-[var(--v2-bad)] disabled:opacity-45">
-          <Square size={9} fill="currentColor" aria-hidden />
+          <UIIcon icon={Square} size={12} fill="currentColor" aria-hidden />
         </button>
       ) : undefined,
     };
@@ -291,14 +292,14 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
         {preview.step !== null && (
           <button type="button" onClick={preview.stop} title="Stop the state preview; the tabs go back to what each seat is really doing"
             className={`${quiet} inline-flex items-center gap-1.5 text-[var(--v2-accent-text)]`}>
-            <Clapperboard size={12} aria-hidden />Previewing · Stop
+            <UIIcon icon={Clapperboard} size={12} aria-hidden />Previewing · Stop
           </button>
         )}
         <PopMenu heading="Add a seat" empty={crew.unavailableReason?.() ?? "Reading installed agents"}
           items={crew.available.map(a => ({ id: a.id, label: a.label, sub: `starts ${a.launch}`, disabledReason: crew.busy ? "Another seat action is running" : null, onPick: () => void crew.start(a.id) }))}
           trigger={p => (
             <IconButton {...p} label="Add a seat" title="Add a seat" variant="outline" round size="sm">
-              <Plus size={14} strokeWidth={2.2} aria-hidden />
+              <UIIcon icon={Plus} size={14}  aria-hidden />
             </IconButton>
           )} />
       </>}
@@ -312,14 +313,14 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
         <ActionMenu label="Strip actions"
           items={[
             preview.step === null
-              ? { id: "preview", label: "Preview seat states", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.start }
-              : { id: "preview", label: "Stop the state preview", icon: <Clapperboard size={13} aria-hidden />, onPick: preview.stop },
+              ? { id: "preview", label: "Preview seat states", icon: <UIIcon icon={Clapperboard} size={14} aria-hidden />, onPick: preview.start }
+              : { id: "preview", label: "Stop the state preview", icon: <UIIcon icon={Clapperboard} size={14} aria-hidden />, onPick: preview.stop },
             { id: "all", label: "All seats", sub: { heading: "All seats", empty: "No seats yet",
               items: orderSeatTabs(seats, { cards, needs, proposals, pendingAsks, seenAt }).map(s => ({ id: s.key, label: s.label, onPick: () => onSelect(s.key) })) } },
           ]}
           trigger={p => (
             <IconButton {...p} label="More strip actions" title="More" size="sm">
-              <Ellipsis size={14} aria-hidden />
+              <UIIcon icon={Ellipsis} size={14} aria-hidden />
             </IconButton>
           )} />
       </>} />

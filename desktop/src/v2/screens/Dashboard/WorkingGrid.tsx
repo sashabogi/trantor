@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Working grid: one tile per seat, with the seat's own pending ask on it (#13986).
 import { Maximize2, TerminalSquare } from "lucide-react";
 import type { Navigate } from "../../routes";
@@ -33,11 +34,11 @@ function Tile({ seat, pending, autonomy, d, onNavigate }: { seat: Seat; pending?
           <CardChip seat={seat} />
         </span>
         <IconButton label={`Focus ${seatLabel(seat.session)} full window`} title="Focus: open full window" onClick={() => onNavigate("workspace", seat.project)}>
-          <Maximize2 size={14} aria-hidden />
+          <UIIcon icon={Maximize2} size={14} aria-hidden />
         </IconButton>
       </header>
       <div className="v2-mono flex min-h-[96px] items-center justify-center gap-2 border-y border-[var(--v2-edge)] bg-[var(--v2-bg)] px-3 text-v2-body text-[var(--v2-muted)]">
-        <TerminalSquare size={14} aria-hidden />Its terminal opens in the Workspace: use Watch live.
+        <UIIcon icon={TerminalSquare} size={14} aria-hidden />Its terminal opens in the Workspace: use Watch live.
       </div>
       {pending && <PendingStrip item={pending} d={d} onNavigate={onNavigate} />}
       <footer className="flex items-center gap-2 px-3 py-2">

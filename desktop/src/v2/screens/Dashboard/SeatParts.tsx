@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Pieces both Working views share: the card chip, the may-do chip, and the seat's icon actions (#13986).
 import { Circle, Unplug, Eye, MessageSquare, SlidersHorizontal } from "lucide-react";
 import type { Navigate } from "../../routes";
@@ -28,14 +29,14 @@ export function SeatActions({ seat, onNavigate }: { seat: Seat; onNavigate: Navi
   return (
     <span className="flex shrink-0 items-center gap-0.5">
       <IconButton label={`Watch ${name} live`} title="Watch live: open its terminal and changes" onClick={() => onNavigate("workspace", seat.project)}>
-        <Eye size={14} aria-hidden />
+        <UIIcon icon={Eye} size={14} aria-hidden />
       </IconButton>
       <IconButton label={`Message ${name}`} title="Send it a message" onClick={() => onNavigate("bus", seat.project)}>
-        <MessageSquare size={14} aria-hidden />
+        <UIIcon icon={MessageSquare} size={14} aria-hidden />
       </IconButton>
       {/* #14268: swap and stop live on the Agents screen, so this opens it instead of a dead pair of buttons */}
       <IconButton label={`Manage ${name}`} title="Swap or stop this seat on the Agents screen" onClick={() => onNavigate("agents", seat.project)}>
-        <SlidersHorizontal size={14} aria-hidden />
+        <UIIcon icon={SlidersHorizontal} size={14} aria-hidden />
       </IconButton>
     </span>
   );
@@ -43,7 +44,7 @@ export function SeatActions({ seat, onNavigate }: { seat: Seat; onNavigate: Navi
 
 export function SeatStatus({ seat }: { seat: Seat }) {
   return <span className="inline-flex items-center gap-1 text-v2-small text-[var(--v2-muted)]">
-    {seat.presence === "ready" ? <Circle size={14} aria-hidden /> : seat.presence === "offline" ? <Unplug size={14} aria-hidden /> : <StatusGlyph status={seat.presence === "working" ? "working" : "needs"} size={14} />}
+    {seat.presence === "ready" ? <UIIcon icon={Circle} size={14} aria-hidden /> : seat.presence === "offline" ? <UIIcon icon={Unplug} size={14} aria-hidden /> : <StatusGlyph status={seat.presence === "working" ? "working" : "needs"} size={14} />}
     {PRESENCE_LABEL[seat.presence]}
   </span>;
 }

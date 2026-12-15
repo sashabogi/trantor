@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 import { X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 // #14030: ONE banner below the minimum — installed, needed, the reason, an Update button (the
@@ -143,7 +144,7 @@ function CliBanner({ report, onDismiss }: { report: AgentCliCompatibility; onDis
           : <span className="shrink-0 text-v2-body text-[var(--v2-muted)]">update it the way you installed it</span>)}
         {report.updateCommand && <CopyCommandButton command={report.updateCommand} />}
         <IconButton title="Dismiss version banner" label={`Dismiss the ${report.label} version banner for this session`} onClick={onDismiss}>
-          <X size={16} aria-hidden />
+          <UIIcon icon={X} size={16} aria-hidden />
         </IconButton>
       </div>
       {updated && <AgentCliSessions cli={report.cli} />}

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // "Working now": per-project tabs, the one-line list, and the grid toggle (#13986).
 import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
@@ -52,8 +53,8 @@ export function WorkingNow({ seats, queue, autonomy, d, onNavigate }: Props) {
         <Seg label="Tiles per row" value={per} onChange={setPer} options={[{ value: "2", label: "2" }, { value: "3", label: "3" }, { value: "4", label: "4" }]} />
       )}
       <Seg label="Seat view" value={view} onChange={setView} options={[
-        { value: "list", label: "List", icon: <List size={13} aria-hidden />, title: "List view" },
-        { value: "grid", label: "Grid", icon: <LayoutGrid size={13} aria-hidden />, title: "Grid view: one tile per seat" },
+        { value: "list", label: "List", icon: <UIIcon icon={List} size={14} aria-hidden />, title: "List view" },
+        { value: "grid", label: "Grid", icon: <UIIcon icon={LayoutGrid} size={14} aria-hidden />, title: "Grid view: one tile per seat" },
       ]} />
     </>
   );

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The frame both pickers share: a dimmed backdrop, one input, a list the arrow keys walk.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Search } from "lucide-react";
@@ -27,7 +28,7 @@ export function Picker({ label, placeholder, query, onQuery, onKeyDown, onClose,
   return (
     <Dialog title={label} onClose={onClose} initialFocusRef={input}>
         <div className="flex items-center gap-2.5 border-b border-[var(--v2-edge)] px-4 py-3">
-          <Search size={14} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
+          <UIIcon icon={Search} size={14} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />
           <input ref={input} aria-label={label} value={query} onChange={e => onQuery(e.target.value)} onKeyDown={onKeyDown} autoCorrect="off" autoCapitalize="off" spellCheck={false}
             placeholder={placeholder} className="w-full border-0 bg-transparent text-v2-base text-[var(--v2-text)] outline-none placeholder:text-[var(--v2-muted)]" />
           <Kbd>esc</Kbd>

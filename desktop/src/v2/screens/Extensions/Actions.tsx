@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 import { useState } from "react";
 import { Check, CircleX } from "lucide-react";
 import { splitCommand } from "./splitCommand";
@@ -10,7 +11,7 @@ import type { ActionArgs, InstalledItem, InventoryState } from "./inventory";
 export function ActionResult({ result }: { result: InventoryState["result"] }) {
   if (!result) return null;
   const Icon = result.ok ? Check : CircleX;
-  return <p role={result.ok ? "status" : "alert"} className={`m-3 flex items-center gap-2 text-v2-body ${result.ok ? "text-[var(--v2-ok)]" : "text-[var(--v2-bad)]"}`}><Icon size={16} aria-hidden />{result.message}</p>;
+  return <p role={result.ok ? "status" : "alert"} className={`m-3 flex items-center gap-2 text-v2-body ${result.ok ? "text-[var(--v2-ok)]" : "text-[var(--v2-bad)]"}`}><UIIcon icon={Icon} size={16} aria-hidden />{result.message}</p>;
 }
 
 export function ItemActions({ x, inventory }: { x: InstalledItem; inventory: InventoryState }) {

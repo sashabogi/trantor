@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The Output tab: the Code screen's git commands first, then the app's own logs, followed live while the tab is on screen (#14081, #14268).
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowDown, Trash2 } from "lucide-react";
@@ -51,7 +52,7 @@ function OutputToolbar({ channel, error, showRoutine, onRoutine, onChannel, onCl
   return (
     <div className="flex h-8 shrink-0 items-center justify-end gap-1 border-b border-[var(--v2-edge)] px-2">
       {error && <div role="alert" className="mr-auto truncate text-v2-small text-[var(--v2-bad)]" title={error}>{error}</div>}
-      <Button variant="quiet" size="sm" aria-label="Clear output" title="Clear output" onClick={onClear} icon={<Trash2 size={14} aria-hidden />}>Clear</Button>
+      <Button variant="quiet" size="sm" aria-label="Clear output" title="Clear output" onClick={onClear} icon={<UIIcon icon={Trash2} size={14} aria-hidden />}>Clear</Button>
       {channel === "app-trace" && (
         <Button variant="quiet" size="sm" aria-pressed={showRoutine} onClick={onRoutine} title="Show the heartbeat and skipped-emit lines the trace hides">
           {showRoutine ? "Hide routine lines" : "Show routine lines"}
@@ -164,7 +165,7 @@ export function Output() {
         </div>
         {!following && (
           <Button variant="secondary" size="sm" onClick={() => { follow.current = true; setFollowing(true); scrollToLatest(scroller.current); }}
-            className="absolute bottom-3 right-4" icon={<ArrowDown size={14} aria-hidden />}>Jump to latest</Button>
+            className="absolute bottom-3 right-4" icon={<UIIcon icon={ArrowDown} size={14} aria-hidden />}>Jump to latest</Button>
         )}
       </div>
     </div>

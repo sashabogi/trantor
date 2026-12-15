@@ -1,3 +1,5 @@
+import { BrandMark } from "../../../features/fleet/BrandMark";
+import { Icon as UIIcon } from "../../ui/Icon";
 // Plans and balances: one card per provider, the same numbers as the bottom bar (#13991).
 // Plan use is a ring, as on the WorkspaceAlive status bar; the number beside it stays (#14918).
 import { Gauge } from "lucide-react";
@@ -14,7 +16,7 @@ function PlanTile({ card }: { card: PlanCard }) {
       className="flex min-w-[190px] flex-1 basis-[190px] flex-col gap-[7px] rounded-xl border bg-[var(--v2-panel)] px-[14px] py-3"
       style={{ borderColor: card.warn ? "var(--v2-warn-edge)" : "var(--v2-edge)" }}>
       <div className="flex items-center gap-[7px]">
-        <span aria-hidden className="size-[10px] rounded-full" style={{ background: card.hue }} />
+        <BrandMark icon={card.label} size={16} />
         <span className="font-semibold">{card.label}</span>
         <span className="truncate text-v2-small text-[var(--v2-muted)]">{card.kind}</span>
       </div>
@@ -42,7 +44,7 @@ export function PlansPanel({ cards, failure, loading, onRetry }: { cards: PlanCa
         <div data-plans-loading><LoadingState loading label="Reading each provider's meter…" skeleton={<Skeleton lines={2} />} /></div>
       )}
       {!failure && !loading && cards.length === 0 && (
-        <EmptyState inline icon={<Gauge size={20} />} title="No providers are connected on this machine" />
+        <EmptyState inline icon={<UIIcon icon={Gauge} size={20} />} title="No providers are connected on this machine" />
       )}
       <div className="flex flex-wrap gap-[10px]">{cards.map(c => <PlanTile key={c.key} card={c} />)}</div>
     </section>

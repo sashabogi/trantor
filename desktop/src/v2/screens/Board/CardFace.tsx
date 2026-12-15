@@ -1,6 +1,7 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // One card on the board: the artboard's face, with sub-agents rolled up underneath (#13989).
 import { useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Gauge } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import type { PresenceState } from "../../../shared/presence";
 import { cleanTitle } from "../../../shared/Avatar";
@@ -39,8 +40,9 @@ export type CardFaceProps = {
 
 function DifficultyDot({ difficulty }: { difficulty?: string }) {
   const color = difficulty ? dictGet(DIFFICULTY_COLOR, difficulty) : undefined;
-  return <span title={difficulty ?? "no difficulty set"} className="mt-[5px] h-[7px] w-[7px] shrink-0 rounded-full"
-    style={{ background: color ?? "var(--v2-track)" }} />;
+  return <span role="img" aria-label={difficulty ?? "no difficulty set"} title={difficulty ?? "no difficulty set"} style={{ color: color ?? "var(--v2-muted)" }}>
+    <UIIcon icon={Gauge} size={12} />
+  </span>;
 }
 
 function ChecklistBar({ card }: { card: Card }) {
@@ -72,7 +74,7 @@ function Subagents({ items, forceOpen, onOpen }: { items: Card[]; forceOpen: boo
     <div className="flex flex-col gap-1">
       <button type="button" aria-expanded={shown} onClick={e => { e.stopPropagation(); setOpen(o => !o); }}
         className="v2-hover flex items-center gap-1.5 rounded-md border-0 bg-transparent px-1 py-0.5 text-left text-v2-small text-[var(--v2-muted)]">
-        {shown ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}{items.length} sub-agent{items.length === 1 ? "" : "s"} · {runs} run{runs === 1 ? "" : "s"}
+        {shown ? <UIIcon icon={ChevronDown} size={14} aria-hidden /> : <UIIcon icon={ChevronRight} size={14} aria-hidden />}{items.length} sub-agent{items.length === 1 ? "" : "s"} · {runs} run{runs === 1 ? "" : "s"}
       </button>
       {shown && items.map(k => (
         <button key={k.id} type="button" onClick={e => { e.stopPropagation(); onOpen(k.id); }}

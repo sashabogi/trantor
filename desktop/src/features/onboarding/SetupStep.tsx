@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import type { InstallTarget, SetupApi, SetupReport } from "../../shared/api/client";
@@ -41,8 +42,8 @@ export function SetupStep({ api, report, onReport, onCliInstalled }: {
         {setupRows(report).map(row => (
           <div key={row.key} data-setup-row={row.key} data-status={row.status} className="flex items-start gap-3 px-4 py-3 text-[12.5px]">
             {row.status === "ok"
-              ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-tr-ok" />
-              : <CircleAlert size={15} className="mt-0.5 shrink-0 text-[var(--color-tr-warn)]" />}
+              ? <UIIcon icon={CheckCircle2} size={16} className="mt-0.5 shrink-0 text-tr-ok" />
+              : <UIIcon icon={CircleAlert} size={16} className="mt-0.5 shrink-0 text-[var(--color-tr-warn)]" />}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">{row.label}</span>

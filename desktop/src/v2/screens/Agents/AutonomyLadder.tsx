@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The autonomy ladder for the active project, with one-rung +/- through client.setAutonomy (#13992).
 import { Minus, Plus } from "lucide-react";
 import type { HubClient } from "../../../shared/api/client";
@@ -32,9 +33,9 @@ export function AutonomyLadder({ client, project, level, busy, run }: AutonomyLa
       <div className="mb-2 flex items-center gap-2">
         <span className={`${SECTION_LABEL} flex-1`}>Autonomy ladder{project ? ` · ${project}` : ""}</span>
         <IconButton label="Lower one rung" title={level <= MIN ? "Already at the lowest rung" : "Lower one rung"} size={24} variant="outline"
-          disabled={busy || noProject || level <= MIN} onClick={() => set(level - 1)}><Minus size={12} /></IconButton>
+          disabled={busy || noProject || level <= MIN} onClick={() => set(level - 1)}><UIIcon icon={Minus} size={12} /></IconButton>
         <IconButton label="Raise one rung" title={level >= MAX ? "Already at the highest rung" : "Raise one rung"} size={24} variant="outline"
-          disabled={busy || noProject || level >= MAX} onClick={() => set(level + 1)}><Plus size={12} /></IconButton>
+          disabled={busy || noProject || level >= MAX} onClick={() => set(level + 1)}><UIIcon icon={Plus} size={12} /></IconButton>
       </div>
       <ol className="m-0 flex list-none flex-col gap-1 p-0">
         {RUNGS.map(n => (

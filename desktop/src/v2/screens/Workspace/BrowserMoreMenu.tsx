@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The More menu (artboard F1, #14516): everything that is not a toolbar button — pages, zoom, the
 // user agent list, find, devices, history, favorites, permissions, clear data, the chat actions,
 // open external and the project's browser settings.
@@ -80,7 +81,7 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
       <IconButton label="More" title="More browser actions" aria-haspopup="menu" aria-expanded={open} size={28}
         onClick={() => { if (open) onClose(); else onOpen(); }}
         style={{ background: open ? "var(--v2-raised)" : undefined }}>
-        <MoreHorizontal size={14} aria-hidden />
+        <UIIcon icon={MoreHorizontal} size={14} aria-hidden />
       </IconButton>
       {open && (
         <div role="menu" aria-label="More browser actions" onKeyDown={menuKeys} className={MENU} style={maxHeight ? { maxHeight, overflowY: "auto" } : undefined}>
@@ -104,14 +105,14 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
               <div className={RULE} />
               <div className="flex items-center gap-1.5 px-2.5 py-1.5">
                 <span className="min-w-0 flex-1 text-v2-body text-[var(--v2-text)]">Zoom</span>
-                <IconButton label="Zoom out" title="Zoom out" variant="outline" size="sm" onClick={() => onZoom(zoomStep(state.zoom, -1))}><Minus size={14} aria-hidden /></IconButton>
+                <IconButton label="Zoom out" title="Zoom out" variant="outline" size="sm" onClick={() => onZoom(zoomStep(state.zoom, -1))}><UIIcon icon={Minus} size={14} aria-hidden /></IconButton>
                 <span className="v2-mono w-10 shrink-0 text-center text-v2-small text-[var(--v2-text)]">{zoomPercent(state.zoom)}</span>
-                <IconButton label="Zoom in" title="Zoom in" variant="outline" size="sm" onClick={() => onZoom(zoomStep(state.zoom, 1))}><Plus size={14} aria-hidden /></IconButton>
+                <IconButton label="Zoom in" title="Zoom in" variant="outline" size="sm" onClick={() => onZoom(zoomStep(state.zoom, 1))}><UIIcon icon={Plus} size={14} aria-hidden /></IconButton>
                 <Button variant="quiet" size="sm" onClick={() => onZoom(null)}>Reset</Button>
               </div>
               <ActionRow label="User agent" title="Choose which browser the page is told about"
                 onPick={() => setView("ua")}
-                trailing={<span className="flex min-w-0 shrink-0 items-center gap-1 text-v2-small text-[var(--v2-muted)]"><span className="max-w-[120px] truncate">{state.user_agent}</span><ChevronRight size={10} aria-hidden /></span>} />
+                trailing={<span className="flex min-w-0 shrink-0 items-center gap-1 text-v2-small text-[var(--v2-muted)]"><span className="max-w-[120px] truncate">{state.user_agent}</span><UIIcon icon={ChevronRight} size={12} aria-hidden /></span>} />
               <div className={RULE} />
               <ActionRow label="Find in page" kbd="⌘F" onPick={() => { onFind(); onClose(); }} />
               <ActionRow label="Device emulation" kbd="⇧⌘M" onPick={() => { onDevices(); onClose(); }} />
@@ -131,8 +132,8 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
               ) : (
                 <ActionRow label="Clear browsing data" title="Cookies, storage and cache of this project's browser" onPick={() => setConfirmingClear(true)} />
               )}
-              <ActionRow label="Screenshot to chat" title="Send a screenshot to chat" onPick={() => { onScreenshot(); onClose(); }} trailing={<Camera size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />} />
-              <ActionRow label="Pick an element for chat" title="Pick an element and add it to chat" onPick={() => { onPickElement(); onClose(); }} trailing={<MousePointer2 size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />} />
+              <ActionRow label="Screenshot to chat" title="Send a screenshot to chat" onPick={() => { onScreenshot(); onClose(); }} trailing={<UIIcon icon={Camera} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />} />
+              <ActionRow label="Pick an element for chat" title="Pick an element and add it to chat" onPick={() => { onPickElement(); onClose(); }} trailing={<UIIcon icon={MousePointer2} size={12} aria-hidden className="shrink-0 text-[var(--v2-muted)]" />} />
               <ActionRow label="Open in your default browser" title={hasPage ? "Open the current page in your default browser" : "Nothing open to open"}
                 disabled={!hasPage} onPick={() => { onOpenExternal(); onClose(); }} />
               <ActionRow label="Browser settings" onPick={() => { onSettings(); onClose(); }} />

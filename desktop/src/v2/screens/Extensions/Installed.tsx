@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Agent tools (MCP), Skills and Plugins: what trantor extensions reports, grouped by harness, with a detail pane (#14826).
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
@@ -74,10 +75,10 @@ function Row({ x, errors, selected, onSelect }: { x: InstalledItem; errors: Inve
         <span className={`min-w-0 flex-1 truncate text-v2-base ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>
           {x.item.name}{via && <span className="text-[var(--v2-muted)]"> · {via}</span>}
         </span>
-        {selected && <Check size={16} aria-hidden />}
+        {selected && <UIIcon icon={Check} size={16} aria-hidden />}
         <Chip>{x.item.scope}</Chip>
-        {!on && <Chip icon={<Square size={12} aria-hidden />}>off</Chip>}
-        {bad && <span aria-label="has an error" className="flex items-center gap-1 text-[var(--v2-bad)]"><CircleX size={16} aria-hidden />Failed</span>}
+        {!on && <Chip icon={<UIIcon icon={Square} size={12} aria-hidden />}>off</Chip>}
+        {bad && <span aria-label="has an error" className="flex items-center gap-1 text-[var(--v2-bad)]"><UIIcon icon={CircleX} size={16} aria-hidden />Failed</span>}
       </button>
     </li>
   );

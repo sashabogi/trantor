@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // #14730 Step 2: Developer mode's git bar on the operator's checkout: pull, push, new branch and switch.
 // Every action first re-reads the checkout and refuses when the branch, HEAD or the changed files moved
 // since the operator looked, so a click never acts on a checkout the operator has not seen.
@@ -124,7 +125,7 @@ export function GitBar({ project, scope, snap, onMutated }: {
         <Button data-git-action="pull" variant={pullPrimary ? "primary" : "secondary"} disabledReason={pullReason} disabledReasonPlacement="tooltip"
           aria-label={behind > 0 ? `Pull (${behind} behind)` : undefined}
           title={behind > 0 ? `Pull ${behind} ${behind === 1 ? "commit" : "commits"}, fast-forward only` : "Pull, fast-forward only"}
-          icon={<ArrowDown size={13} aria-hidden className={pullPrimary ? undefined : behind > 0 ? "text-[var(--v2-warn)]" : "text-[var(--v2-accent-text)]"} />}
+          icon={<UIIcon icon={ArrowDown} size={14} aria-hidden className={pullPrimary ? undefined : behind > 0 ? "text-[var(--v2-warn)]" : "text-[var(--v2-accent-text)]"} />}
           onClick={pull} className={actionClass}>
           <span className="inline-flex min-w-0 max-w-full items-center gap-1">
             <span className="truncate">Pull</span>
@@ -134,7 +135,7 @@ export function GitBar({ project, scope, snap, onMutated }: {
         <Button data-git-action="push" variant={pushPrimary ? "primary" : "secondary"} disabledReason={pushReason} disabledReasonPlacement="tooltip"
           aria-label={ahead > 0 ? `Push (${ahead} ahead)` : undefined}
           title={ahead > 0 ? `Push ${ahead} ${ahead === 1 ? "commit" : "commits"} to ${snap.upstream ?? "upstream"}` : "Push to the upstream"}
-          icon={<ArrowUp size={13} aria-hidden className={pushPrimary ? undefined : "text-[var(--v2-accent-text)]"} />}
+          icon={<UIIcon icon={ArrowUp} size={14} aria-hidden className={pushPrimary ? undefined : "text-[var(--v2-accent-text)]"} />}
           onClick={push} className={actionClass}>
           <span className="inline-flex min-w-0 max-w-full items-center gap-1">
             <span className="truncate">Push</span>
@@ -143,13 +144,13 @@ export function GitBar({ project, scope, snap, onMutated }: {
         </Button>
         <Button data-git-action="new-branch" variant={creating ? "secondary" : "quiet"} aria-expanded={creating} disabledReason={working} disabledReasonPlacement="tooltip"
           title="Create a new branch from the current checkout"
-          icon={<GitBranchPlus size={13} aria-hidden className="text-[var(--v2-accent-text)]" />}
+          icon={<UIIcon icon={GitBranchPlus} size={14} aria-hidden className="text-[var(--v2-accent-text)]" />}
           onClick={() => { setBranches(null); setCreating(c => !c); }} className={`${actionClass} ${creating ? activeBranchClass : ""}`}>
           <span className="block truncate">New branch</span>
         </Button>
         <Button data-git-action="switch" variant={branches !== null ? "secondary" : "quiet"} aria-expanded={branches !== null} disabledReason={working} disabledReasonPlacement="tooltip"
           title="Switch to another local branch"
-          icon={<GitBranchIcon size={13} aria-hidden className={branchTone} />}
+          icon={<UIIcon icon={GitBranchIcon} size={14} aria-hidden className={branchTone} />}
           onClick={openSwitch} className={`${actionClass} ${branches !== null ? activeBranchClass : ""}`}>
           <span className="block truncate">Switch branch</span>
         </Button>

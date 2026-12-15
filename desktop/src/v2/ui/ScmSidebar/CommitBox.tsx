@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // The commit area of the source control column (#13988, #14344): message, description, amend and undo,
 // commit and push. #14619: moved here from the Code screen's changes list, which is gone.
 import { useState, type KeyboardEvent } from "react";
@@ -65,7 +66,7 @@ export function CommitBox({ project, snap, staged, onDone, onError }: {
         {expanded && length > 0 && <span data-char-count className={`v2-mono pointer-events-none absolute right-2.5 text-v2-small ${length > 72 ? "text-[var(--v2-warn)]" : "text-[var(--v2-muted)]"}`}>{length}</span>}
         {!expanded && (
           <span className="relative shrink-0">
-            <IconButton label="More commit actions" title="Amend or undo the last commit" size={28} onClick={() => setMoreOpen(o => !o)}><MoreHorizontal size={14} aria-hidden /></IconButton>
+            <IconButton label="More commit actions" title="Amend or undo the last commit" size={28} onClick={() => setMoreOpen(o => !o)}><UIIcon icon={MoreHorizontal} size={14} aria-hidden /></IconButton>
             <Popover open={moreOpen} onClose={() => setMoreOpen(false)} label="More commit actions" align="right">
               {[
                 { ...amendItem, busy },

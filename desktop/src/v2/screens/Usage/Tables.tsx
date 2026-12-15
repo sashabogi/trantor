@@ -1,9 +1,10 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // By agent, by card and by project tables with CSV export (#13991).
 import type { ReactNode } from "react";
 import { Download } from "lucide-react";
 import { Avatar, Button, Chip, Section, type ChipTone } from "../../index";
 import { EmptyState } from "../../ui/EmptyState";
-import { modelHue } from "../../ui/identity";
+import { BrandMark } from "../../../features/fleet/BrandMark";
 import { downloadCsv, toCsv } from "./format";
 import type { AgentRow, CardRow, ProjectRow } from "./model";
 import { agentTable, cardTable, projectTable, type TableData } from "./tableData";
@@ -32,7 +33,7 @@ function Grid({ data, cell, empty, caption }: { data: TableData; cell?: (row: nu
 }
 
 function ExportButton({ name, data }: { name: string; data: TableData }) {
-  return <Button variant="secondary" size="sm" icon={<Download size={14} aria-hidden />} onClick={() => downloadCsv(name, toCsv(data.head, data.rows))} disabledReason={data.rows.length ? null : "Nothing to export in this range"}>Export CSV</Button>;
+  return <Button variant="secondary" size="sm" icon={<UIIcon icon={Download} size={14} aria-hidden />} onClick={() => downloadCsv(name, toCsv(data.head, data.rows))} disabledReason={data.rows.length ? null : "Nothing to export in this range"}>Export CSV</Button>;
 }
 
 export function AgentTable({ rows, agent, onAgent }: { rows: AgentRow[]; agent: string | null; onAgent: (a: string | null) => void }) {
@@ -45,7 +46,7 @@ export function AgentTable({ rows, agent, onAgent }: { rows: AgentRow[]; agent: 
           <button type="button" aria-pressed={agent === rows[i].agent} onClick={() => onAgent(agent === rows[i].agent ? null : rows[i].agent)}
             className="inline-flex items-center gap-2 border-0 bg-transparent p-0 text-[var(--v2-text)]" title="Filter everything to this agent">
             <Avatar name={rows[i].agent} size={20} />{rows[i].agent}
-            <span aria-hidden className="size-2 rounded-full" style={{ background: modelHue(rows[i].vendor) }} />
+            <BrandMark icon={rows[i].vendor} size={12} />
           </button>)} />
     </Section>
   );

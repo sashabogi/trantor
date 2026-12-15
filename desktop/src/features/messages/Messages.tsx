@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // MESSAGES: the fleet's conversations, Buzz/Slack-shaped, who-is-talking-to-whom on the left,
 // the back-and-forth on the right, live. Agent-to-agent DMs had no surface (Chat is per-project,
 // Inbox is human-only), so this view groups the one event log client-side into DM and
@@ -7,7 +8,7 @@ import { isHostIdentity } from "../../v2/ui/identity";
 
 import { useOwnMachineId } from "../../v2/ui/useMachineId";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronRight, Plus } from "lucide-react";
 import type { HubClient, HubEvent, Peer } from "../../shared/api/client";
 import { Avatar, BrandGlyph, displayName as displayNameForMachine } from "../../shared/Avatar";
 import { Composer } from "../../shared/Composer";
@@ -248,7 +249,7 @@ export function Messages({ client, me, focus }: { client: HubClient; me: string;
         {/* conversation list */}
         <aside className="w-[300px] shrink-0 overflow-y-auto border-r border-[var(--color-tr-edge)] px-4 pb-6">
           <Button variant="primary" onClick={() => setCompose(c => ({ picking: !c.picking, to: null }))} aria-expanded={compose.picking}
-            className="mb-2 w-full" icon={<Plus size={16} aria-hidden />}>New message</Button>
+            className="mb-2 w-full" icon={<UIIcon icon={Plus} size={16} aria-hidden />}>New message</Button>
           {compose.picking && (
             <div className="tr-card mb-3 max-h-72 overflow-y-auto p-1.5">
               <div className="px-2 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-[var(--color-tr-muted)]/60">To</div>
@@ -292,7 +293,7 @@ export function Messages({ client, me, focus }: { client: HubClient; me: string;
                         <span className="min-w-0 truncate text-[13px] font-medium">{shortName(t.parties[0] ?? "")}</span>
                         {last && <span className="tr-mono ml-auto shrink-0 text-[10px] text-[var(--color-tr-muted)]">{when(last.ts)}</span>}
                       </span>
-                      <span className="block truncate text-[12px] font-medium text-[var(--color-tr-text)]/80">↔ {shortName(t.parties[1] ?? "")}</span>
+                      <span className="block truncate text-[12px] font-medium text-[var(--color-tr-text)]/80"><UIIcon icon={ArrowLeftRight} size={12} /> {shortName(t.parties[1] ?? "")}</span>
                     </span>
                   ) : (
                     <span className="flex items-baseline gap-2">
@@ -379,7 +380,7 @@ export function Messages({ client, me, focus }: { client: HubClient; me: string;
                           <button
                             onClick={() => setOpenRuns(cur => ({ ...cur, [runKey]: !expanded }))}
                             className="mt-3 flex w-full items-center gap-2 rounded-lg border border-dashed border-[var(--color-tr-edge)] px-3 py-1.5 text-left text-[11px] text-[var(--color-tr-muted)] hover:text-[var(--color-tr-text)]">
-                            <span aria-hidden>{expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+                            <span aria-hidden>{expanded ? <UIIcon icon={ChevronDown} size={14} /> : <UIIcon icon={ChevronRight} size={14} />}</span>
                             <span>
                               <span className="tr-mono">{it.msgs.length}</span> overseer/system notices
                             </span>

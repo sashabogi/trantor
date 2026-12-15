@@ -36,7 +36,9 @@ describe("SuggestionChips", () => {
     const row = host.querySelector('[data-testid="suggestion-chips"]')!;
     expect(row).not.toBeNull();
     const buttons = [...row.querySelectorAll("button")];
-    expect(buttons.map(b => b.textContent)).toEqual(["push it", "1", "×"]);
+    expect(buttons[buttons.length - 1]?.getAttribute("aria-label")).toBe("Hide suggestions");
+    expect(buttons[buttons.length - 1]?.querySelector("svg.v2-icon")).not.toBeNull();
+    expect(buttons.map(b => b.textContent)).toEqual(["push it", "1", ""]);
     expect(buttons[1].title).toBe("Land the tab strip first");
   });
 

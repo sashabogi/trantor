@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "./Icon";
 // One tab bar joined to its pane: the active tab wears the pane's background, an accent line
 // on top and no bottom border, so it reads as part of the pane below (#14241).
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
@@ -137,7 +138,7 @@ function StackedTab<T extends string>({ t, on, i, tabbable, p, buttons, onKeyNav
       {t.corner && <span data-tab-corner className="absolute left-0 top-0 opacity-100" style={{ transitionDuration: "var(--v2-dur-1)" }}>{t.corner}</span>}
       {t.close && p.onClose && (
         <IconButton className={t.iconOnly ? "absolute right-0 top-0" : undefined} label={t.closeLabel ?? `Close ${t.label}`} title={t.closeLabel ?? "Close tab"} size={24} tabIndex={-1} onClick={() => p.onClose?.(t.id)}>
-          <X size={16} aria-hidden />
+          <UIIcon icon={X} size={16} aria-hidden />
         </IconButton>
       )}
       {rect && (
@@ -227,7 +228,7 @@ export function Tabs<T extends string>(input: TabsProps<T>) {
               </button>
               {t.close && p.onClose && (
                 <IconButton label={t.closeLabel ?? `Close ${t.label}`} title={t.closeLabel ?? "Close tab"} size={24} tabIndex={-1} onClick={() => p.onClose?.(t.id)}>
-                  <X size={16} aria-hidden />
+                  <UIIcon icon={X} size={16} aria-hidden />
                 </IconButton>
               )}
             </div>
@@ -235,8 +236,8 @@ export function Tabs<T extends string>(input: TabsProps<T>) {
         })}
       </div>
       {overflow && <div className="flex shrink-0 items-center">
-        <IconButton label="Scroll tabs left" title="Scroll tabs left" size={24} onClick={() => strip.current?.scrollBy({ left: -180, behavior: "auto" })}><ChevronLeft size={14} aria-hidden /></IconButton>
-        <IconButton label="Scroll tabs right" title="Scroll tabs right" size={24} onClick={() => strip.current?.scrollBy({ left: 180, behavior: "auto" })}><ChevronRight size={14} aria-hidden /></IconButton>
+        <IconButton label="Scroll tabs left" title="Scroll tabs left" size={24} onClick={() => strip.current?.scrollBy({ left: -180, behavior: "auto" })}><UIIcon icon={ChevronLeft} size={14} aria-hidden /></IconButton>
+        <IconButton label="Scroll tabs right" title="Scroll tabs right" size={24} onClick={() => strip.current?.scrollBy({ left: 180, behavior: "auto" })}><UIIcon icon={ChevronRight} size={14} aria-hidden /></IconButton>
         <Select aria-label={`All ${p.label}`} value={p.activeId ?? ""} onChange={event => {
           const next = p.tabs.find(tab => tab.id === event.target.value);
           if (next) { p.onSelect(next.id); buttons.current[p.tabs.indexOf(next)]?.focus(); }

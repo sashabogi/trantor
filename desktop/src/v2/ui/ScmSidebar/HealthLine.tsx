@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../Icon";
 // #14590: the project checkout's CI and release facts, moved here from the removed header band.
 // Git stays visible even when the GitHub CLI cannot report CI.
 import { Check, LoaderCircle } from "lucide-react";
@@ -15,8 +16,8 @@ export function CiChip({ status }: { status: CiStatus | null }) {
   const running = ci?.state === "running";
   const red = ci?.state === "red";
   const label = running ? "CI running" : red ? ci.failing || "CI failed" : ci?.state === "green" ? "CI passed" : "CI unavailable";
-  const icon = running ? <LoaderCircle size={10} className="motion-safe:animate-spin" aria-hidden="true" />
-    : ci?.state === "green" ? <Check size={10} aria-hidden="true" /> : undefined;
+  const icon = running ? <UIIcon icon={LoaderCircle} size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+    : ci?.state === "green" ? <UIIcon icon={Check} size={12} aria-hidden="true" /> : undefined;
   return (
     <Button variant="quiet" className="min-w-0 !p-0" aria-label={label} title={label}
       disabledReason={ci?.url ? null : "No CI run available"} onClick={() => { if (ci?.url) void openUrl(ci.url); }}>

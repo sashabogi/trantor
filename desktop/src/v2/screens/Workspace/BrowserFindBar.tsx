@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The find bar (artboard F3, #14516): sits under the address bar and pushes the page down. Enter
 // steps forward, Shift+Enter back (browser_find); Esc closes (handled by the tab, which also clears
 // the find). WebKit reports found or not, never a count.
@@ -42,12 +43,12 @@ export function BrowserFindBar({ onFind, onClose }: {
         {status === "found" ? "match found" : status === "none" ? "no match" : status === "error" ? "Find unavailable" : ""}
       </span>
       <IconButton label="Previous match" title="Previous match" size={22} disabled={text.trim() === ""} onClick={() => void step(true)}>
-        <ChevronUp size={12} aria-hidden />
+        <UIIcon icon={ChevronUp} size={12} aria-hidden />
       </IconButton>
       <IconButton label="Next match" title="Next match" size={22} disabled={text.trim() === ""} onClick={() => void step(false)}>
-        <ChevronDown size={12} aria-hidden />
+        <UIIcon icon={ChevronDown} size={12} aria-hidden />
       </IconButton>
-      <IconButton label="Close find" title="Close find (Esc)" size={22} onClick={onClose}><X size={12} aria-hidden /></IconButton>
+      <IconButton label="Close find" title="Close find (Esc)" size={22} onClick={onClose}><UIIcon icon={X} size={12} aria-hidden /></IconButton>
     </div>
   );
 }

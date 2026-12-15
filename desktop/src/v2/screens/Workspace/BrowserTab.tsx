@@ -1,3 +1,5 @@
+import { StatusGlyph } from "../../ui/StatusGlyph";
+import { Icon as UIIcon } from "../../ui/Icon";
 import { invoke } from "@tauri-apps/api/core";
 // The Browser tab: the project's shared page host — address bar, the line that says who is driving,
 // and the placeholder the native webview covers (#14489 contract, #14505). Wave 2 (#14516) adds the
@@ -102,7 +104,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">
-          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--v2-warn)]" />
+          <StatusGlyph status="needs" size={14} />
           <span className="min-w-0 flex-1 text-v2-body text-[var(--v2-text-2)]">
             <span className="font-medium text-[var(--v2-text)]">{ask.label}</span> wants to {ask.kind === "evaluate" ? "run a script on" : "open"} <span className="v2-mono text-[var(--v2-text)]">{ask.host}</span>
           </span>
@@ -112,7 +114,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
         </div>
       ) : line && (line.kind === "agent" ? (
         <div className="v2-breathe flex h-[30px] shrink-0 items-center gap-2 border-b border-[var(--v2-accent-edge)] bg-[var(--v2-info-soft)] px-2.5">
-          <span aria-hidden className="v2-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--v2-accent)]" />
+          <StatusGlyph status="working" size={14} />
           <span className="min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text-2)]">
             <span className="font-medium text-[var(--v2-text)]">{line.label}</span> is using the browser · {line.action}
           </span>
@@ -120,7 +122,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
         </div>
       ) : (
         <div className="flex h-[30px] shrink-0 items-center gap-2 border-b border-[var(--v2-edge-2)] bg-[var(--v2-panel-2)] px-2.5">
-          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--v2-text-2)]" />
+          <StatusGlyph status="idle" size={14} />
           <span className="min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text-2)]">
             You have the browser{line.label ? <> · <span className="font-medium text-[var(--v2-text)]">{line.label}</span> is paused, waiting</> : null}
           </span>
@@ -149,7 +151,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
                 {previews.map((p, i) => (
                   <button key={`${p.url}:${i}`} type="button" title={`Open ${p.url}`} onClick={() => commands.navigate(addressToUrl(p.url))}
                     className="v2-hover flex h-[34px] items-center gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] bg-transparent px-2.5 text-left text-v2-body text-[var(--v2-text-2)]">
-                    <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.running ? "bg-[var(--v2-ok)]" : "bg-[var(--v2-faint)]"}`} />
+                    <StatusGlyph status={p.running ? "working" : "idle"} size={12} />
                     <span className="v2-mono shrink-0">{p.url}</span>
                     <span className="min-w-0 flex-1 truncate text-[var(--v2-muted)]">{p.note}</span>
                   </button>
@@ -166,7 +168,7 @@ export function BrowserTab({ project, maximized = false, onMaximize, previews = 
         <div className="flex shrink-0 flex-col border-t border-[var(--v2-edge)]">
           <button type="button" aria-expanded={stepsOpen} onClick={() => setStepsOpen(o => !o)}
             className="v2-hover flex h-[30px] items-center gap-2 border-0 bg-transparent px-2.5 text-left text-v2-small text-[var(--v2-muted)]">
-            {stepsOpen ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+            {stepsOpen ? <UIIcon icon={ChevronDown} size={12} aria-hidden /> : <UIIcon icon={ChevronRight} size={12} aria-hidden />}
             Steps · {steps.length}
           </button>
           {stepsOpen && (

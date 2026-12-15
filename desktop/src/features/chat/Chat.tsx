@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { HandoffRecapStatus } from "../workspace/HandoffRecapStatus";
 // Talking to the orchestrator, as a conversation: renders the transcript the session writes to
 // its terminal, since a terminal is a bad place to read one. Tool calls render as collapsed cards
@@ -103,8 +104,8 @@ function ToolRun({ blocks, results }: {
   return (
     <div className="mt-1.5">
       <button type="button" onClick={() => setOpen(o => !o)} className="flex w-full items-center gap-1.5 rounded-lg border border-tr-edge bg-black/20 px-2.5 py-1.5 text-left">
-        <ChevronRight size={11} strokeWidth={2.5} className="shrink-0" style={{ transform: open ? "rotate(90deg)" : undefined }} />
-        <Wrench size={11} strokeWidth={1.75} className="shrink-0 opacity-60" />
+        <UIIcon icon={ChevronRight} size={12}  className="shrink-0" style={{ transform: open ? "rotate(90deg)" : undefined }} />
+        <UIIcon icon={Wrench} size={12}  className="shrink-0 opacity-60" />
         <span className="text-[length:calc(11.5px*var(--chat-scale,1))] font-medium">{blocks.length} tools</span>
         <span className="tr-mono min-w-0 flex-1 truncate text-[length:calc(11px*var(--chat-scale,1))] text-tr-muted">
           {[...new Set(blocks.map(b => b.tool))].join(", ")}
@@ -129,8 +130,8 @@ function ToolCard({ block, result }: { block: Block; result?: ToolResult }) {
   return (
     <div className="mt-1.5 overflow-hidden rounded-lg border border-tr-edge bg-black/20">
       <button type="button" onClick={() => setOpen(o => !o)} className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left">
-        <ChevronRight size={11} strokeWidth={2.5} className="shrink-0 transition-transform" style={{ transform: open ? "rotate(90deg)" : undefined, color: colour }} />
-        <Wrench size={11} strokeWidth={1.75} className="shrink-0 opacity-60" />
+        <UIIcon icon={ChevronRight} size={12}  className="shrink-0 transition-transform" style={{ transform: open ? "rotate(90deg)" : undefined, color: colour }} />
+        <UIIcon icon={Wrench} size={12}  className="shrink-0 opacity-60" />
         <span className="shrink-0 text-[length:calc(11.5px*var(--chat-scale,1))] font-medium">{block.tool}</span>
         <span className="tr-mono min-w-0 flex-1 truncate text-[length:calc(11px*var(--chat-scale,1))] text-tr-muted">{block.text}</span>
         {state !== "ok" && <span className="shrink-0 text-[length:calc(10.5px*var(--chat-scale,1))]" style={{ color: colour }}>{state}</span>}
@@ -312,7 +313,7 @@ function Thinking({ text }: { text: string }) {
   return (
     <div className="mt-1.5">
       <button type="button" onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 text-[length:calc(11px*var(--chat-scale,1))] text-tr-muted hover:text-tr-text">
-        <ChevronRight size={11} strokeWidth={2.5} style={{ transform: open ? "rotate(90deg)" : undefined }} />
+        <UIIcon icon={ChevronRight} size={12}  style={{ transform: open ? "rotate(90deg)" : undefined }} />
         thinking
       </button>
       {open && <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/20 px-2.5 py-2 text-[length:calc(11.5px*var(--chat-scale,1))] leading-relaxed text-tr-muted">{text}</pre>}
@@ -1246,7 +1247,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             title={side ? "Dock chat to bottom" : "Dock chat to right"}
             className="rounded-[7px] p-1.5 text-tr-muted hover:text-tr-text"
           >
-            {side ? <PanelBottom size={13} strokeWidth={1.75} /> : <PanelRight size={13} strokeWidth={1.75} />}
+            {side ? <UIIcon icon={PanelBottom} size={14}  /> : <UIIcon icon={PanelRight} size={14}  />}
           </button>}
           {/* No bare ✕ (#5521): hiding is a labeled action whose undo is named right here, so
               closing the chat never becomes a dismissal you need prior knowledge to reverse. */}
@@ -1256,13 +1257,13 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             title="Hide chat — the Orchestrator button in the corner brings it back"
             className="flex items-center gap-1 rounded-[7px] px-2 py-1.5 text-[11px] text-tr-muted hover:text-tr-text"
           >
-            {side ? <PanelRightClose size={13} strokeWidth={1.75} /> : <PanelBottomClose size={13} strokeWidth={1.75} />}
+            {side ? <UIIcon icon={PanelRightClose} size={14}  /> : <UIIcon icon={PanelBottomClose} size={14}  />}
             hide
           </button>}
           {hosted && history && (
             <button type="button" onClick={onClose} title="Back to session history"
               className="flex items-center gap-1 rounded-[7px] px-2 py-1.5 text-[11px] text-tr-muted hover:text-tr-text">
-              <ArrowLeft size={13} strokeWidth={1.75} />
+              <UIIcon icon={ArrowLeft} size={14}  />
               back
             </button>
           )}
@@ -1399,7 +1400,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
           title={unseen ? "New messages below — jump to the latest" : "Jump to the latest"}
           className="absolute bottom-3 right-4 flex h-7 w-7 items-center justify-center rounded-full border border-tr-edge bg-tr-panel text-tr-muted shadow-md hover:text-tr-text focus-visible:outline focus-visible:outline-1 focus-visible:outline-tr-doing"
         >
-          <ChevronDown size={14} />
+          <UIIcon icon={ChevronDown} size={14} />
           {unseen && (
             <span data-testid="chat-unseen" className="tr-dot absolute -right-0.5 -top-0.5"
               style={{ background: "var(--color-tr-doing)", width: 7, height: 7 }} />
@@ -1418,7 +1419,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
           title="The orchestrator's live terminal — watching only, typing goes nowhere"
           className="flex w-full items-center gap-1.5 px-3 py-1.5 text-[11px] text-tr-muted hover:text-tr-text"
         >
-          <ChevronDown size={11} strokeWidth={2.5} className="shrink-0 transition-transform" style={{ transform: trayOpen ? undefined : "rotate(-90deg)" }} />
+          <UIIcon icon={ChevronDown} size={12}  className="shrink-0 transition-transform" style={{ transform: trayOpen ? undefined : "rotate(-90deg)" }} />
           <span>Terminal</span>
           <span className="text-[10.5px] opacity-70">read-only</span>
         </button>

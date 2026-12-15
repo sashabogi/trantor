@@ -30,21 +30,17 @@ describe("StatusGlyph", () => {
     const glyph = host.querySelector(`[data-status-glyph="${status}"]`);
     expect(glyph?.getAttribute("role")).toBe("img");
     expect(glyph?.getAttribute("aria-label")).toBe(label);
-    expect(glyph?.getAttribute("width")).toBe("20");
-    expect(glyph?.getAttribute("height")).toBe("20");
+    expect(glyph?.querySelector("svg")?.getAttribute("width")).toBe("20");
+    expect(glyph?.querySelector("svg")?.getAttribute("height")).toBe("20");
     expect(glyph?.children.length).toBeGreaterThan(0);
   });
 
   it("keeps the five geometries distinct without relying on colour", () => {
-    act(() => root.render(<StatusGlyph status="working" />));
-    expect(host.querySelectorAll("circle")).toHaveLength(2);
-    act(() => root.render(<StatusGlyph status="needs" />));
-    expect(host.querySelector('path[d^="M12 2.5l10 18"]')).not.toBeNull();
-    act(() => root.render(<StatusGlyph status="done" />));
-    expect(host.querySelector('path[d="M7 12.5l3.2 3.2L17 8.8"]')).not.toBeNull();
-    act(() => root.render(<StatusGlyph status="failed" />));
-    expect(host.querySelector('rect[transform="rotate(45 12 12)"]')).not.toBeNull();
-    act(() => root.render(<StatusGlyph status="idle" />));
-    expect(host.querySelector("circle")?.getAttribute("stroke-dasharray")).toBe("3.2 3");
+    const geometries = cases.map(([status]) => {
+      act(() => root.render(<StatusGlyph status={status} />));
+      expect(host.querySelector("svg")?.classList.contains("v2-icon")).toBe(true);
+      return host.querySelector("svg")?.innerHTML;
+    });
+    expect(new Set(geometries).size).toBe(5);
   });
 });

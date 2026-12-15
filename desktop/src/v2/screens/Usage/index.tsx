@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Usage and costs: plans, spend, turns and outcomes from real hub reads (#13991).
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
@@ -41,7 +42,7 @@ function FilterBar({ filters, onChange, onExport, canExport }: { filters: Filter
       ))}
       {active.length === 0 && <span>none · click a project, agent or vendor to filter</span>}
       <span className="flex-1" />
-      <Button variant="secondary" icon={<Download size={14} aria-hidden />} onClick={onExport} disabledReason={canExport ? null : "Nothing to export in this range"}>Export all</Button>
+      <Button variant="secondary" icon={<UIIcon icon={Download} size={14} aria-hidden />} onClick={onExport} disabledReason={canExport ? null : "Nothing to export in this range"}>Export all</Button>
     </div>
   );
 }

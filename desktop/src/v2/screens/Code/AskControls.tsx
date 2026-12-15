@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Header controls that send the open file or its selection to the chat (#14073).
 import { MessageSquarePlus, Send } from "lucide-react";
 import { MenuItem, Popover } from "../../shell/Popover";
@@ -16,12 +17,12 @@ export function AskControls({ getEditor, path, scope, seats = [], menuOpen, onMe
   return (
     <>
       <IconButton label="Ask about this" title="Add this file or the selection to the chat" size={24} onClick={() => onAsk?.(text())}>
-        <MessageSquarePlus size={14} aria-hidden />
+        <UIIcon icon={MessageSquarePlus} size={14} aria-hidden />
       </IconButton>
       {seats.length > 0 && (
         <div className="relative">
           <IconButton label="Send to a seat" title="Send this file or the selection to a seat" size={24} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => onMenuOpen(!menuOpen)}>
-            <Send size={14} aria-hidden />
+            <UIIcon icon={Send} size={14} aria-hidden />
           </IconButton>
           <Popover open={menuOpen} onClose={() => onMenuOpen(false)} label="Send to a seat" align="right">
             {seats.map(s => (

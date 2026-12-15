@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../ui/Icon";
 // Graph, Feed, Bus and Messages reuse the classic components inside 2.0 chrome until they get
 // their own screens; they are imported, never forked (#v2-F).
 import { StartCard } from "../screens/Projects/StartCard";
@@ -91,7 +92,7 @@ export function AllProjects({ projects, live, onNavigate, onStartProject, onWake
             {onWake && !live.includes(p) && (
               <IconButton label={`Start ${p}`} title="Start the orchestrator" size={24} onClick={() => onWake(p)}
                 className="absolute top-1/2 right-2 -translate-y-1/2 ">
-                <Play size={12} aria-hidden />
+                <UIIcon icon={Play} size={12} aria-hidden />
               </IconButton>
             )}
           </li>

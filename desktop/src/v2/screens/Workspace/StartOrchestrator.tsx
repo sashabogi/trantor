@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // #14271: the chat panel's empty state when no orchestrator runs: one primary button on the shared wake.
 import { Play } from "lucide-react";
 import { CheckoutRecovery } from "../../ui/CheckoutRecovery";
@@ -14,7 +15,7 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
   return (
     <div className="flex flex-col items-start gap-2.5 rounded-lg border border-dashed border-[var(--v2-edge-2)] px-4 py-3.5">
       <p className="m-0 text-v2-base text-[var(--v2-muted)]">No orchestrator is running for this project.</p>
-      <Button variant="primary" icon={<Play size={13} aria-hidden />} onClick={() => wake.start(project)}
+      <Button variant="primary" icon={<UIIcon icon={Play} size={14} aria-hidden />} onClick={() => wake.start(project)}
         disabledReason={flying ? "The orchestrator is starting" : null}>
         {flying ? "Starting…" : "Start orchestrator"}
       </Button>

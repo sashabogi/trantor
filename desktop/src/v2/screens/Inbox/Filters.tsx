@@ -1,16 +1,17 @@
 import { NavRow } from "../../ui/NavRow";
+import { Icon as UIIcon } from "../../ui/Icon";
 import type { ReactNode } from "react";
 import { Check, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import { ProjectTile } from "../../index";
 import { itemMatches, needsYouItems, type InboxFilter, type InboxItem } from "./model";
 
 const FILTERS: { id: InboxFilter; label: string; icon: ReactNode }[] = [
-  { id: "needs", label: "Needs you", icon: <TriangleAlert size={13} aria-hidden /> },
-  { id: "questions", label: "Questions", icon: <CircleHelp size={13} aria-hidden /> },
-  { id: "proposals", label: "Proposals", icon: <Shield size={13} aria-hidden /> },
-  { id: "collisions", label: "Collisions", icon: <TriangleAlert size={13} aria-hidden /> },
-  { id: "stale", label: "Stale, safe to clear", icon: <Trash2 size={13} aria-hidden /> },
-  { id: "answered", label: "Answered", icon: <Check size={13} aria-hidden /> },
+  { id: "needs", label: "Needs you", icon: <UIIcon icon={TriangleAlert} size={14} aria-hidden /> },
+  { id: "questions", label: "Questions", icon: <UIIcon icon={CircleHelp} size={14} aria-hidden /> },
+  { id: "proposals", label: "Proposals", icon: <UIIcon icon={Shield} size={14} aria-hidden /> },
+  { id: "collisions", label: "Collisions", icon: <UIIcon icon={TriangleAlert} size={14} aria-hidden /> },
+  { id: "stale", label: "Stale, safe to clear", icon: <UIIcon icon={Trash2} size={14} aria-hidden /> },
+  { id: "answered", label: "Answered", icon: <UIIcon icon={Check} size={14} aria-hidden /> },
 ];
 
 function FilterButton({ id, label, icon, count, active, onClick }: {
@@ -53,7 +54,7 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
           count={items.filter(item => itemMatches(item, row.id, settled)).length} />
       ))}
       <button type="button" onClick={onMessages} className="v2-hover flex items-center gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-v2-base text-[var(--v2-text-2)]">
-        <MessagesSquare size={13} aria-hidden /><span className="flex-1">All bus conversations</span>
+        <UIIcon icon={MessagesSquare} size={14} aria-hidden /><span className="flex-1">All bus conversations</span>
       </button>
       <div className="px-2.5 pt-3.5 pb-1.5 text-v2-small font-semibold tracking-[0.08em] text-[var(--v2-muted)]">PROJECTS</div>
       {projects.map(name => (
@@ -65,7 +66,7 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
       ))}
       <div className="flex-1" />
       <div className="mx-1.5 flex gap-1.5 rounded-lg border border-[var(--v2-edge)] p-2.5 text-v2-small leading-[1.45] text-[var(--v2-muted)]">
-        <Smartphone className="shrink-0" size={12} aria-hidden />Same list on your phone. Answer either place; the other updates.
+        <UIIcon icon={Smartphone} className="shrink-0" size={12} aria-hidden />Same list on your phone. Answer either place; the other updates.
       </div>
     </aside>
   );

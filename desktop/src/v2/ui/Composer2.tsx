@@ -1,3 +1,5 @@
+import { BrandMark } from "../../features/fleet/BrandMark";
+import { Icon as UIIcon } from "./Icon";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { Avatar } from "./Avatar";
@@ -5,7 +7,7 @@ import { IconButton } from "./IconButton";
 import { useMotionFrame } from "./motionTicker";
 import { Ring } from "./Ring";
 import "./composerFocus.css";
-import { brandOfModel, modelHue, seatLabel } from "./identity";
+import { brandOfModel, seatLabel } from "./identity";
 import { AttachmentRow } from "./AttachmentRow";
 import type { AttachmentsApi } from "./useAttachments";
 import { ChipMenu, ChoiceIcon, ChoiceRow, LevelPills, MenuHeading, MenuPanel, type Choice } from "./ComposerMenu";
@@ -159,7 +161,7 @@ function ModelChip(p: Composer2Props) {
     <ChipMenu group="model" label={label} title={`Model: ${p.model.id}${hasEffort ? ` · effort ${at >= 0 ? effortName : "not set"}` : ""}${canModel || canEffort ? ". Click to change." : ""}`}
       menuLabel="Model and effort" className="shrink py-0 pr-[7px] pl-[8px]"
       chip={<>
-        <span aria-hidden className="h-[8px] w-[8px] flex-none rounded-full" style={{ background: modelHue(p.model.id) }} />
+        <BrandMark icon={brandOfModel(p.model.id)} size={14} />
         <span className="ml-[5px] truncate text-[var(--v2-text)]">{p.model.label}</span>
         {hasEffort && <>
           <span aria-hidden className="px-[5px] text-[var(--v2-muted)]">·</span>
@@ -172,7 +174,7 @@ function ModelChip(p: Composer2Props) {
           <MenuHeading>Model</MenuHeading>
           {p.modelChoices?.map(c => (
             <ChoiceRow key={c.value} choice={c} current={c.value === p.modelValue}
-              leading={<span aria-hidden className="mt-[3px] block h-[8px] w-[8px] rounded-full" style={{ background: modelHue(p.model.id) }} />}
+              leading={<BrandMark icon={brandOfModel(c.value)} size={14} />}
               onPick={() => { close(); p.onModelChange?.(c.value); }} />
           ))}
         </>}
@@ -285,22 +287,22 @@ export function Composer2(p: Composer2Props) {
           onChange={e => { att.pick(Array.from(e.target.files ?? [])); e.target.value = ""; }} />}
         {(att || p.onAttach) && <IconButton label="Attach a file or image"
           title={att ? "Attach images (drop or paste any file or image onto the box)" : "Attach"}
-          round onClick={att ? () => picker.current?.click() : p.onAttach}><Paperclip size={14} aria-hidden /></IconButton>}
+          round onClick={att ? () => picker.current?.click() : p.onAttach}><UIIcon icon={Paperclip} size={14} aria-hidden /></IconButton>}
         {/* #14487: one action slot, two states — the classic composer's #5556 pattern. While the
             parent says a turn is running (onStop set) the slot stops it in warn amber; Esc and the
             click ride the same handler, and the button never sits beside a Send. */}
         {!p.onStop && p.sendHint && <span className="text-v2-small text-[var(--v2-muted)]">{p.sendHint}</span>}
         {p.onStop ? (
           <button type="button" aria-label="Stop" title="Interrupt this turn (Esc)" onClick={p.onStop}
-            className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border-0 bg-[var(--v2-warn)] text-[var(--v2-warn-ink)]">
-            <Square size={12} strokeWidth={2.5} fill="currentColor" aria-hidden />
+            className="v2-control inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--v2-control-edge)] bg-[var(--v2-panel-2)] text-[var(--v2-text-2)]">
+            <UIIcon icon={Square} size={16} aria-hidden />
           </button>
         ) : (
           <button type="button" aria-label="Send" title={p.disabledReason || (text || hasChips ? "Send (Enter)" : "Type a message to send")}
             disabled={(!text && !hasChips) || blocked} onClick={send}
             data-variant="primary"
             className="v2-control inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-[var(--v2-accent-text)] bg-[var(--v2-accent-solid)] text-[var(--v2-on-accent)] hover:bg-[var(--v2-accent-solid-hover)] active:bg-[var(--v2-accent-solid-pressed)]">
-            <ArrowUp size={14} strokeWidth={2.4} aria-hidden />
+            <UIIcon icon={ArrowUp} size={14}  aria-hidden />
           </button>
         )}
       </div>

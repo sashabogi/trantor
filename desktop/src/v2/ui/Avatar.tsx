@@ -1,3 +1,5 @@
+import { BrandMark } from "../../features/fleet/BrandMark";
+import { iconSize } from "./Icon";
 import { StatusGlyph } from "./StatusGlyph";
 import { useOwnMachineId } from "./useMachineId";
 import { brandFor } from "../../shared/Avatar";
@@ -27,7 +29,7 @@ export function Avatar({ name, size = 22, presence, surface = "var(--v2-panel-2)
       className="relative inline-flex shrink-0 items-center justify-center rounded-full font-bold"
       style={{ width: size, height: size, background: brand ? "var(--v2-raised)" : bg, color: brand ? brand.hex : fg, fontSize: Math.max(7, Math.round(size * 0.4)) }}>
       {brand
-        ? <span aria-hidden data-brand={brand.label} style={{ fontSize: Math.round(size * 0.62), lineHeight: 0, display: "inline-flex" }} dangerouslySetInnerHTML={{ __html: brand.svg }} />
+        ? <BrandMark brand={brand} size={iconSize(size * 0.62)} />
         : <span aria-hidden>{monogram(name, machineId)}</span>}
       {presence && (
         <span data-presence={presence} aria-hidden className="absolute rounded-full"

@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // The Search sidebar view (#14074): file names (the old behaviour) or text inside files. #14104:
 // regular expression, whole word and include/exclude options, and replace (one result, one file,
 // all) behind a "here is what it will do" confirmation.
@@ -104,12 +105,12 @@ function Results({ found, onOpen, onReplace }: {
             <div className="flex items-center pr-2">
               <button type="button" aria-expanded={!shut} onClick={() => toggle(f.path)} title={f.path}
                 className="v2-hover flex min-w-0 flex-1 items-center gap-1 border-0 bg-transparent px-2 py-1 text-left text-v2-body text-[var(--v2-text)]">
-                {shut ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+                {shut ? <UIIcon icon={ChevronRight} size={12} aria-hidden /> : <UIIcon icon={ChevronDown} size={12} aria-hidden />}
                 <span className="v2-mono min-w-0 flex-1 truncate">{f.path}</span>
                 <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">{f.matches.length}</span>
               </button>
               <IconButton label={`Replace all in ${f.path}`} title={`Replace all in ${f.path}`} size={20} onClick={() => onReplace({ kind: "file", path: f.path })}>
-                <Replace size={11} aria-hidden />
+                <UIIcon icon={Replace} size={12} aria-hidden />
               </IconButton>
             </div>
             {!shut && f.matches.map(m => (
@@ -120,7 +121,7 @@ function Results({ found, onOpen, onReplace }: {
                   <span className="v2-mono min-w-0 flex-1 truncate"><Highlighted match={m} query={query} /></span>
                 </button>
                 <IconButton label={`Replace this result in ${f.path}`} title={`Replace this result in ${f.path}`} size={20} onClick={() => onReplace({ kind: "one", path: f.path, match: m })}>
-                  <Replace size={11} aria-hidden />
+                  <UIIcon icon={Replace} size={12} aria-hidden />
                 </IconButton>
               </div>
             ))}
@@ -191,16 +192,16 @@ function SearchBoxes(p: BoxesProps) {
       <div className="px-3 pt-3"><Input id="v2-text-search" label="Search text" autoFocus value={p.q} onChange={e => p.onQ(e.target.value)}
         placeholder={p.on.useRegex ? "Search with a regular expression" : "Search in files"} /></div>
       <div role="group" aria-label="Match options" className="flex items-center gap-1 px-3 py-2">
-        {toggle("caseSensitive", "Match case", <CaseSensitive size={16} aria-hidden />)}
-        {toggle("useRegex", "Regular expression", <Regex size={16} aria-hidden />)}
-        {toggle("wholeWord", "Whole word", <WholeWord size={16} aria-hidden />)}
+        {toggle("caseSensitive", "Match case", <UIIcon icon={CaseSensitive} size={16} aria-hidden />)}
+        {toggle("useRegex", "Regular expression", <UIIcon icon={Regex} size={16} aria-hidden />)}
+        {toggle("wholeWord", "Whole word", <UIIcon icon={WholeWord} size={16} aria-hidden />)}
       </div>
       <div className="flex items-end gap-1 px-3 pb-2">
         <div className="min-w-0 flex-1"><Input id="v2-text-replace" label="Replace with" value={p.replacement} onChange={e => p.onReplacement(e.target.value)}
           placeholder={p.on.useRegex ? "$1 for a group" : "Replacement text"} /></div>
-        {toggle("showGlobs", "Files to include and exclude", <Ellipsis size={16} aria-hidden />)}
+        {toggle("showGlobs", "Files to include and exclude", <UIIcon icon={Ellipsis} size={16} aria-hidden />)}
         <IconButton label="Replace all" title="Replace all in every file" size={24} disabledReason={!p.canReplaceAll ? "Run a search with results first" : null} onClick={p.onReplaceAll}>
-          <Replace size={16} aria-hidden />
+          <UIIcon icon={Replace} size={16} aria-hidden />
         </IconButton>
       </div>
       {p.on.showGlobs && (

@@ -1,3 +1,4 @@
+import { noIconGlyphsRule } from "./rules/no-icon-glyphs.ts";
 import { eslintCompatPlugin } from "@oxlint/plugins";
 
 import { noAdHocPanelTogglesRule } from "./rules/no-ad-hoc-panel-toggles.ts";
@@ -22,6 +23,7 @@ import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety
 const antiSlopPlugin = eslintCompatPlugin({
 	meta: { name: "anti-slop" },
 	rules: {
+        "no-icon-glyphs": noIconGlyphsRule,
 		"no-ad-hoc-panel-toggles": noAdHocPanelTogglesRule,
 		"no-chained-type-assertions": noChainedTypeAssertionsRule,
 		"no-conditional-empty-object-spread": noConditionalEmptyObjectSpreadRule,

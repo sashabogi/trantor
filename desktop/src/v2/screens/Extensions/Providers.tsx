@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../ui/Icon";
 // Model providers: the bottom bar's rows, one per provider, with the same value text (#14826).
 import { Check } from "lucide-react";
 import { ErrorState } from "../../ui/ErrorState";
@@ -29,7 +30,7 @@ export function ProvidersList({ providers, selected, onSelect, error, onRetry }:
                 className={`v2-control flex w-full items-center gap-2.5 rounded-lg border px-2 py-[7px] text-left ${selected === p.provider ? "border-transparent border-l-[3px] border-l-[var(--v2-accent-text)] bg-[var(--v2-card-selected)]" : "border-transparent hover:bg-[var(--v2-panel)]"}`}>
                 <span aria-hidden className="v2-mono flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-[var(--v2-panel-2)] text-v2-micro text-[var(--v2-text-2)]">{monogram(nameOf(p))}</span>
                 <span className="min-w-0 flex-1 truncate text-v2-base">{nameOf(p)}</span>
-                {selected === p.provider && <Check size={16} aria-hidden />}<Chip>{KIND[p.kind]}</Chip>
+                {selected === p.provider && <UIIcon icon={Check} size={16} aria-hidden />}<Chip>{KIND[p.kind]}</Chip>
                 <span className="v2-mono text-v2-body text-[var(--v2-muted)]">{chip?.value ?? ""}</span>
               </button>
             </li>

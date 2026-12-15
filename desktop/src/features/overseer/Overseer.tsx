@@ -1,3 +1,4 @@
+import { Icon as UIIcon } from "../../v2/ui/Icon";
 // OVERSEER: the watcher's own view, what it is monitoring and proof it is operating. The duty
 // seat must not be another terminal window the operator has to watch, so this screen folds duty
 // liveness and controls, open episodes, the stuck-mail ledger, and the hub's warn/gate policy map
@@ -71,7 +72,7 @@ function DutyChip({ status, duty, peer, cost }: { status: OverseerStatus; duty: 
   const model = peer?.model || peer?.llm || "";
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[var(--color-tr-edge)] bg-white/[0.03] px-2.5 py-1.5 text-[12px]">
-      <ShieldCheck size={13} />
+      <UIIcon icon={ShieldCheck} size={14} />
       <span style={{ color: online ? "var(--color-tr-ok)" : "var(--color-tr-fail)" }}>{online ? "duty online" : duty?.configured ? "duty dark" : "duty not wired"}</span>
       {model && <span className="tr-chip tr-mono">{model}</span>}
       {money(cost) && <span className="tr-chip">{money(cost)} today</span>}
@@ -236,15 +237,15 @@ export function Overseer({ client }: { client: HubClient }) {
             <h2 className="tr-sec-title">Duty seat</h2>
             <button type="button" disabled={!!busy} onClick={() => void run("duty-up", dutyStart)}
                     className="tr-chip hover:text-[var(--color-tr-ok)] disabled:opacity-40" title="Start trantor duty up">
-              <Power size={12} /> Start
+              <UIIcon icon={Power} size={12} /> Start
             </button>
             <button type="button" disabled={!!busy} onClick={() => void run("duty-down", dutyStop)}
                     className="tr-chip hover:text-[var(--color-tr-fail)] disabled:opacity-40" title="Stop trantor duty down">
-              <Square size={11} /> Stop
+              <UIIcon icon={Square} size={12} /> Stop
             </button>
             <button type="button" disabled={!!busy} onClick={openDutyLog}
                     className="tr-chip hover:text-[var(--color-tr-text)] disabled:opacity-40" title="Open the duty log">
-              <ExternalLink size={12} /> Log
+              <UIIcon icon={ExternalLink} size={12} /> Log
             </button>
           </div>
           <p className="tr-sec-sub">
@@ -327,12 +328,12 @@ export function Overseer({ client }: { client: HubClient }) {
                       <button type="button" disabled={!!busy || sessions.length === 0}
                               onClick={() => sendGateVerdict(g, "coordinate directly and report the settled result on the bus")}
                               className="tr-chip hover:text-[var(--color-tr-doing)] disabled:opacity-40">
-                        <Activity size={12} /> Coordinate
+                        <UIIcon icon={Activity} size={12} /> Coordinate
                       </button>
                       <button type="button" disabled={!!busy || sessions.length === 0}
                               onClick={() => sendGateVerdict(g, "hold changes until the gate is independently resolved")}
                               className="tr-chip hover:text-[var(--color-tr-warn)] disabled:opacity-40">
-                        <ShieldCheck size={12} /> Hold
+                        <UIIcon icon={ShieldCheck} size={12} /> Hold
                       </button>
                     </div>
                   </div>
@@ -356,10 +357,10 @@ export function Overseer({ client }: { client: HubClient }) {
                     <div key={proj} className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-[13px]">{proj}</span>
                       <button type="button" disabled={!!busy || lvl <= 1} onClick={() => setLevel(lvl - 1)}
-                              className="tr-chip px-2 disabled:opacity-40" title="Decrease autonomy level"><Minus size={12} /></button>
+                              className="tr-chip px-2 disabled:opacity-40" title="Decrease autonomy level"><UIIcon icon={Minus} size={12} /></button>
                       <span className="tr-chip w-20 justify-center">{lvl} {dictGet(LEVEL_LABEL, String(lvl))}</span>
                       <button type="button" disabled={!!busy || lvl >= 4} onClick={() => setLevel(lvl + 1)}
-                              className="tr-chip px-2 disabled:opacity-40" title="Increase autonomy level"><Plus size={12} /></button>
+                              className="tr-chip px-2 disabled:opacity-40" title="Increase autonomy level"><UIIcon icon={Plus} size={12} /></button>
                     </div>
                   );
                 })}
@@ -376,7 +377,7 @@ export function Overseer({ client }: { client: HubClient }) {
                       {l.projects.map(p => <span key={p} className="tr-chip">{p}</span>)}
                       <button type="button" disabled={!!busy} onClick={() => void run(`unlink-${l.projects.join("-")}`, () => policyUnlink(l.projects))}
                               className="tr-chip ml-auto hover:text-[var(--color-tr-fail)] disabled:opacity-40" title="Unlink this pair">
-                        <Unlink size={12} /> Unlink
+                        <UIIcon icon={Unlink} size={12} /> Unlink
                       </button>
                     </div>
                     <div className="mt-1.5 text-[12px] text-[var(--color-tr-muted)]">{l.reason || "linked"}</div>
@@ -396,7 +397,7 @@ export function Overseer({ client }: { client: HubClient }) {
                             return out;
                           })}
                           className="tr-chip w-fit px-3 py-1.5 hover:text-[var(--color-tr-ok)] disabled:opacity-40">
-                    <Link2 size={12} /> Link projects
+                    <UIIcon icon={Link2} size={12} /> Link projects
                   </button>
                 </div>
               </div>
