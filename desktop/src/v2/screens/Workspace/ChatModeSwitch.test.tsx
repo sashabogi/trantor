@@ -10,6 +10,7 @@ import { HubClient, type Peer } from "../../../shared/api/client";
 import { MODE_KEY, saveMode, type Mode } from "../../shell/shellMode";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
+import { REMEMBER_PROJECT_KEY, sessionFaceKey } from "./chatColumnState";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -142,5 +143,24 @@ describe("the session chat across mode switches (#14733)", () => {
         if (mode !== "mixed") expect(top).toBe(1800);
       }
     });
+  });
+
+  it("restores the project's Terminal face and remembers a flip back to Chat", async () => {
+    mem.set(sessionFaceKey("trantor"), "terminal");
+    await mount();
+    expect(panel()?.closest("[inert]")).not.toBeNull();
+    const terminal = host.querySelector('[data-agent-slot="__orchestrator__"] [data-testid="terminal"]');
+    expect(terminal?.closest("[inert]")).toBeNull();
+    const chat = [...host.querySelectorAll('[aria-label="Session view"] button')].find(button => button.textContent === "Chat");
+    await act(async () => { if (chat instanceof HTMLElement) chat.click(); });
+    expect(mem.get(sessionFaceKey("trantor"))).toBe("chat");
+    expectChatShown();
+  });
+
+  it("memory off opens the default Chat face instead of the stored Terminal face", async () => {
+    mem.set(sessionFaceKey("trantor"), "terminal");
+    mem.set(REMEMBER_PROJECT_KEY, "false");
+    await mount();
+    expectChatShown();
   });
 });

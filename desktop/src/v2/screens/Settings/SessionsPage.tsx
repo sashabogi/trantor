@@ -5,9 +5,12 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
+import { rememberProjectEnabled, reviewsRightEnabled, saveRememberProject, saveReviewsRight, watchSessionPreferences } from "../Workspace/chatColumnState";
 
 export const SESSION_WORDS = {
   terminal: "terminal prompts in chat questions permissions elicitations",
+  review: "open reviews in the right column changes history commit file diff",
+  memory: "remember per project session face chat terminal review target restore",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
   frozen: "frozen projects frozenProjects exclude automatic restore",
   retire: "idle orchestrator panes paneRetireHours off unattended sweep",
@@ -24,12 +27,20 @@ export const SESSION_WORDS = {
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
   const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
+  const reviewsRight = useSyncExternalStore(watchSessionPreferences, reviewsRightEnabled);
+  const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
   return <div className="flex flex-col gap-4">
     {keep.has("terminal") && <Section title="Terminal prompts in Chat" sub="Show questions, permission requests and redacted previews. When off, open Terminal to respond.">
       <Toggle label="Show terminal prompts in Chat" on={prompts} onToggle={() => saveTerminalPrompts(!prompts)} />
+    </Section>}
+    {keep.has("review") && <Section title="Review location" sub="Changed files and landed commits open beside the source list whenever the right column is showing.">
+      <Toggle label="Open reviews in the right column" on={reviewsRight} onToggle={() => saveReviewsRight(!reviewsRight)} />
+    </Section>}
+    {keep.has("memory") && <Section title="Per-project session memory" sub="Restore each project's Chat or Terminal face and review target. Defaults are Chat for the orchestrator, Terminal for seats, and the current Changes review.">
+      <Toggle label="Remember per project" on={rememberProject} onToggle={() => saveRememberProject(!rememberProject)} />
     </Section>}
     {keep.has("restore") && <StringListSetting api={api} setting="resumeOnRestore" title="Restore after reboot" projects={projects}
       description="Choose projects whose interrupted orchestrators may resume after reboot. Frozen projects remain excluded." />}

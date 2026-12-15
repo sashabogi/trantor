@@ -20,6 +20,7 @@ import { resetOpenTabs } from "../Code/useTabs";
 import { FilePreview } from "../Code/FilePreview";
 import { WorkspaceScreen } from "./index";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
+import { REVIEWS_RIGHT_KEY } from "./chatColumnState";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -154,6 +155,7 @@ describe("the Developer layout", () => {
   });
 
   it("opens documents in the centre from the changes, the tree and a search match", async () => {
+    mem.set(REVIEWS_RIGHT_KEY, "false");
     await mount();
     await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(docTabs()).toEqual(["diff::bin/a.mjs"]);

@@ -17,6 +17,16 @@ import { ChatHeader, type SheetKind } from "./ChatHeader";
 import { ComposerAdapter } from "./ComposerAdapter";
 import { PromptTimeline } from "./PromptTimeline";
 import type { SeatView } from "./seatModel";
+import type { ReviewTarget } from "./chatColumnState";
+import type { HubClient } from "../../../shared/api/client";
+import { useTasks } from "../../../shared/tasks";
+import { CommitDetail } from "../Code/CommitDetail";
+import { DiffDocument, type ChatActs } from "../Code/SourceDocuments";
+import { RemoteSeatCode } from "../Code/RemoteSeatCode";
+import { branchMutationRefusal } from "../Code/scopeGitApi";
+import { useScopeGit } from "../Code/useScopeGit";
+import type { SeatInfo } from "../Code/model";
+import { useShellMode } from "../../shell/shellMode";
 
 /** Chat with the 2.0 composer swapped in; every other seam stays the production one. */
 const CHAT_DEPS: ChatDeps = { ...DEFAULT_CHAT_DEPS, Composer: ComposerAdapter };
@@ -54,6 +64,54 @@ export function OfflineSessions({ project }: { project: string }) {
       </div>
     </Dialog>
   </>;
+}
+
+export type RightReviewProps = {
+  target: ReviewTarget; client: HubClient; project: string; seats: SeatInfo[];
+  onAddToChat: (text: string) => void;
+  onOpenFile: (path: string, scope: string | null) => void;
+  onOpenCommit: (sha: string, scope: string | null, path?: string) => void;
+  onNavigate: Navigate;
+};
+
+function ReviewNotice({ children }: { children: ReactNode }) {
+  return <div className="p-4 text-v2-base text-[var(--v2-muted)]">{children}</div>;
+}
+
+function ChangeReview({ target, ...p }: RightReviewProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "diff" }> }) {
+  const git = useScopeGit(p.project, target.scope);
+  if (git.state.kind === "error") return <ReviewNotice>{git.state.reason}</ReviewNotice>;
+  if (git.state.kind === "loading") return <ReviewNotice>Reading the change</ReviewNotice>;
+  return <DiffDocument project={p.project} snap={git.state.snap} path={target.path} acts={p.acts}
+    onOpenFile={path => p.onOpenFile(path, target.scope)} onMutated={git.refresh} />;
+}
+
+function CommitReview({ target, ...p }: RightReviewProps & { acts: ChatActs; target: Extract<ReviewTarget, { kind: "commit" }> }) {
+  const cards = useTasks(p.client, p.project);
+  const git = useScopeGit(p.project, target.scope);
+  const [notice, setNotice] = useState<string | null>(null);
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+    {notice && <div role="alert" className="px-3 py-1.5 text-v2-body text-[var(--v2-bad)]">{notice}</div>}
+    <CommitDetail row={null} selectedSha={target.sha} selectedFile={target.path} project={p.project} scope={target.scope}
+      cards={cards} acts={p.acts} onNavigate={p.onNavigate} onMutated={git.refresh} onError={setNotice}
+      onSelectCommit={sha => p.onOpenCommit(sha, target.scope)} onOpenFile={path => p.onOpenFile(path, target.scope)}
+      onSelectFile={path => p.onOpenCommit(target.sha, target.scope, path)} />
+  </div>;
+}
+
+export function RightReview(p: RightReviewProps) {
+  const mode = useShellMode();
+  const working = p.seats.find(seat => seat.seat === p.target.scope)?.presence === "working";
+  const acts: ChatActs = {
+    addToChat: p.onAddToChat,
+    copy: text => { void navigator.clipboard?.writeText(text).catch(() => undefined); },
+    branchRefusal: branchMutationRefusal(p.target.scope, mode) ?? (working ? `${p.target.scope} is working; change its worktree after the turn ends` : null),
+  };
+  return <div data-review-target={`${p.target.kind}:${p.target.scope ?? ""}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {p.target.kind === "diff" && p.target.machine
+      ? <RemoteSeatCode project={p.project} seat={p.target.scope ?? ""} machine={p.target.machine} path={p.target.path} onAddToChat={p.onAddToChat} />
+      : p.target.kind === "diff" ? <ChangeReview {...p} target={p.target} acts={acts} /> : <CommitReview {...p} target={p.target} acts={acts} />}
+  </div>;
 }
 
 export function RightPanel({ reviewDraft, project, seat, orchestrator, onPickBranch, onNavigate, onClose, wake }: {

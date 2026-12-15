@@ -11,9 +11,9 @@ const LIVE_MS = 15_000;
 export function useSeatDiff(project: string, seat: SeatView | undefined, live: boolean): DiffState {
   const [state, setState] = useState<DiffState>({ diff: null, error: null });
   const agent = seat && !seat.isOrchestrator && !seat.isHelper && !seat.agentInfo && !seat.machine ? seat.agent : null;
+  useEffect(() => { setState({ diff: null, error: null }); }, [project, agent]);
   useEffect(() => {
     let alive = true;
-    setState({ diff: null, error: null });
     if (!agent) return;
     const load = () => seatDiff(project, agent)
       .then(diff => { if (alive) setState(prev => keepSame(prev, { diff, error: null })); })

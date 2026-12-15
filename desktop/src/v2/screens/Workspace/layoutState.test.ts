@@ -1,6 +1,7 @@
 // #14618: desired column sizes live per project and layout, and the old global widths migrate once without clobbering.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LEGACY_KEYS, readSizes, sizeKey } from "./layoutState";
+import { readReviewTarget, readSessionFace, REMEMBER_PROJECT_KEY, reviewTargetKey, sessionFaceKey } from "./chatColumnState";
 
 let mem: Map<string, string>;
 beforeEach(() => {
@@ -11,6 +12,45 @@ beforeEach(() => {
   });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("session restore", () => {
+  it("defaults to orchestrator Chat and the current Changes review without writing", () => {
+    expect(readSessionFace("trantor")).toBe("chat");
+    expect(readReviewTarget("trantor")).toBeNull();
+    expect(mem.size).toBe(0);
+  });
+
+  it("keeps faces and reviewed files or commits in versioned per-project keys", () => {
+    mem.set(sessionFaceKey("trantor"), "terminal");
+    mem.set(sessionFaceKey("scribe"), "chat");
+    mem.set(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: "kimi-15", path: "src/a.ts" }));
+    mem.set(reviewTargetKey("scribe"), JSON.stringify({ kind: "commit", scope: null, sha: "abc1234", path: "README.md" }));
+    expect(sessionFaceKey("trantor")).toBe("trantor.v2.session.v1.trantor.face");
+    expect(readSessionFace("trantor")).toBe("terminal");
+    expect(readSessionFace("scribe")).toBe("chat");
+    expect(readReviewTarget("trantor")).toEqual({ kind: "diff", scope: "kimi-15", path: "src/a.ts" });
+    expect(readReviewTarget("scribe")).toEqual({ kind: "commit", scope: null, sha: "abc1234", path: "README.md" });
+  });
+
+  it("ignores malformed or incomplete stored reviews", () => {
+    mem.set(reviewTargetKey("trantor"), "not json");
+    expect(readReviewTarget("trantor")).toBeNull();
+    mem.set(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: "kimi-15" }));
+    expect(readReviewTarget("trantor")).toBeNull();
+    mem.set(reviewTargetKey("trantor"), JSON.stringify({ kind: "commit", scope: "kimi-15", sha: 42 }));
+    expect(readReviewTarget("trantor")).toBeNull();
+  });
+
+  it("memory off restores the defaults without deleting the saved choices", () => {
+    mem.set(sessionFaceKey("trantor"), "terminal");
+    mem.set(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: null, path: "src/a.ts" }));
+    mem.set(REMEMBER_PROJECT_KEY, "false");
+    expect(readSessionFace("trantor")).toBe("chat");
+    expect(readReviewTarget("trantor")).toBeNull();
+    expect(mem.has(sessionFaceKey("trantor"))).toBe(true);
+    expect(mem.has(reviewTargetKey("trantor"))).toBe(true);
+  });
+});
 
 describe("readSizes", () => {
   it("is versioned and keyed by layout, project and column", () => {

@@ -197,8 +197,7 @@ describe("an agent worktree scope in the sidebar", () => {
     await settle(100);
     await click(host.querySelector('button[data-section-toggle="commits"]'));
     await click(host.querySelector('button[data-sha="abc1234def"]'));
-    // #14619: the history document opens here, scoped to that worktree.
     expect(go).not.toHaveBeenCalled();
-    expect(host.querySelector(`[role="tab"][id="doc-tab-history:wt:${WORKTREE}"]`)).not.toBeNull();
+    expect(host.querySelector(`[data-review-target="commit:wt:${WORKTREE}"]`)).not.toBeNull();
   });
 });
