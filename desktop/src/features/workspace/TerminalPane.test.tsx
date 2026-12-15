@@ -75,8 +75,8 @@ describe("TerminalPane", () => {
     d.emitData("[A");
     expect(d.written).toEqual([{ sub: 42, data: "[A" }]);
 
-    act(() => root.unmount());
     await flush();
+    act(() => root.unmount());
     expect(d.detached).toEqual([42]);
     expect(d.disposed).toBe(true);
   });

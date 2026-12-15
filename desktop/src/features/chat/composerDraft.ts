@@ -65,7 +65,7 @@ export function attachTerminalInput(project: string, seat: string, pane: string,
   const current = () => input.terminal === face && (!input.chat || input.chat.pane === pane);
   const submit = (data: string) => {
     if (!current() || input.active !== face) return;
-    lastWrite = input.enqueue(() => {
+    const queued = input.enqueue(() => {
       if (detached) return Promise.resolve();
       // Only one write is in flight. Detach can retire its wait even if IPC loses the reply.
       return new Promise<void>(resolve => {
@@ -73,6 +73,12 @@ export function attachTerminalInput(project: string, seat: string, pane: string,
         void write(data).then(resolve, resolve);
       });
     });
+    lastWrite = queued;
+    // A settled write needs no teardown delay. A newer queued paste still does.
+    const settled = () => {
+      if (lastWrite === queued) { lastWrite = null; releaseWrite = undefined; }
+    };
+    void queued.then(settled, settled);
   };
   input.retainers++;
   return {
