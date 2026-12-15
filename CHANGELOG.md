@@ -12,6 +12,8 @@ The desktop app shows its own section in "What's new" after an update, and every
 - Dashboard, Inbox, Agents and the other fleet screens drop the project picker and mode switch, and Agents opens on all projects.
 - Board cards, the Dashboard list and Settings follow your density setting.
 - A new Learning screen lists every lesson, with search and filters by project, author and date.
+- Start, stop and swap seats from the Workspace, choosing the machine and difficulty, with a confirmation before stopping or swapping.
+- Fixed: a terminal lost its earlier output when you switched to another project and back, so after a handoff it showed only the new session. The last few orchestrator terminals now stay alive in the background.
 
 ## CLI 0.18.208 (2026-12-15)
 
