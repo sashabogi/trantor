@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.106 (2026-12-15)
+
+- When the app refuses an answer you pick in Chat ("The terminal prompt changed. Nothing was sent."), it now writes the exact reason to its log. Answering in Chat still fails in some sessions; this release is how we find out why. Answer in the Terminal face until the fix lands.
+
 ## Trantor 2.1.105 (2026-12-15)
 
 - Fixed: clicking an answer on an orchestrator's question in Chat said "The terminal prompt changed. Nothing was sent." and only the Terminal face worked. Chat now checks that the question is really on screen and sends your answer even while the session still shows as working.
