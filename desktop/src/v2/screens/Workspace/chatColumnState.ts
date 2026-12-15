@@ -191,5 +191,7 @@ function useColumn(cfg: ColumnConfig) {
   return { open, setOpen };
 }
 
+const PREVIEW_COLUMN: ColumnConfig = { openKey: "trantor.v2.workspace.previewOpen", defaultOpen: () => true };
+export const usePreviewColumn = () => useColumn(PREVIEW_COLUMN);
 export const useChatColumn = () => useColumn(CHAT_COLUMN);
 export const useFilesColumn = () => useColumn(FILES_COLUMN);

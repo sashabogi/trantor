@@ -9,7 +9,7 @@ import { HubClient } from "../../../shared/api/client";
 import { WorkspaceScreen } from "./index";
 import { RightPanel } from "./RightPanel";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { FILES_OPEN_KEY, OPEN_KEY } from "./chatColumnState";
+import { FILES_OPEN_KEY, OPEN_KEY, reviewTargetKey } from "./chatColumnState";
 import { LEGACY_KEYS, sizeKey } from "./layoutState";
 import { getCommands } from "../../shell/commands";
 import { takeOpenIntent } from "../../shell/openIntent";
@@ -66,6 +66,8 @@ afterEach(async () => {
 });
 
 const mountScreen = async () => {
+  // An open review puts the session on the right in Orchestrator mode.
+  localStorage.setItem(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: null, path: "a.ts" }));
   await act(async () => { root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>); });
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
 };

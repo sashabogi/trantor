@@ -269,7 +269,7 @@ describe("panes as panels (#14250)", () => {
     expect(handle()?.className).toContain("-right-[6px]");
   });
 
-  it("the right column holds the seat strip above the work area", async () => {
+  it("the center holds the seat strip above the session with previews on the right", async () => {
     // SAFETY: a seat needs a hub peer, so this mount answers /peers with one live orchestrator.
     const seated = () => new HubClient("http://hub.test", async ({ path }) => {
       const peers = [{ session: "orchestrator:trantor", project: "trantor", online: true, kind: "agent", llm: "claude" }];
@@ -286,19 +286,18 @@ describe("panes as panels (#14250)", () => {
     expect(centre?.className).not.toContain("border-[var(--v2-edge)]");
     expect(centre?.className).toContain("bg-[var(--v2-panel)]");
     expect(centre?.className).toContain("overflow-hidden");
-    expect(centre?.querySelector('[data-testid="terminal"]')).toBeNull();
-    const session = region?.nextElementSibling;
-    expect(session?.getAttribute("aria-label")).toBe("Session column");
-    expect(centre?.querySelector("[data-ws-seats]")).toBeNull();
-    expect(session?.querySelector("[data-ws-seats]")).toBeTruthy();
-    const frame = session?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
+    const preview = region?.nextElementSibling;
+    expect(preview?.getAttribute("aria-label")).toBe("Preview column");
+    expect(preview?.querySelector('[data-testid="terminal"]')).toBeNull();
+    expect(centre?.querySelector("[data-ws-seats]")).toBeTruthy();
+    const frame = centre?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
     expect(frame?.className).toContain("border");
     // The terminal frame, the seat tool bar and the tab row are full-width siblings of the one column: no horizontal inset or own radius.
     expect(frame?.className).not.toMatch(/(^|\s)(m[xlr]|p[xlr])-/);
     expect(frame?.style.margin).toBe("");
     expect(frame?.style.borderRadius).toBe("");
     expect(centre?.querySelector("[data-center-tabs]")?.parentElement).toBe(centre);
-    expect(frame?.closest("[data-slot=\"seat\"]")?.parentElement).toBe(session?.firstElementChild);
+    expect(frame?.closest("[data-slot=\"seat\"]")?.parentElement).toBe(centre);
     const work = frame?.parentElement;
     expect(work?.className).not.toContain("rounded-xl");
     expect(work?.className).not.toContain("border");
@@ -317,7 +316,7 @@ describe("panes as panels (#14250)", () => {
     expect(bodies.length).toBeGreaterThanOrEqual(3);
     for (const body of bodies) expect(body.className).toContain("rounded-lg");
     const grips = [...host.querySelectorAll<HTMLElement>('[data-workspace] [role="separator"]')];
-    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize session"]));
+    expect(grips.map(g => g.getAttribute("aria-label"))).toEqual(expect.arrayContaining(["Resize files", "Resize preview"]));
     for (const grip of grips) {
       expect(grip.className).toContain("cursor-col-resize");
       expect(grip.querySelector("[data-grip-track]")).not.toBeNull();
@@ -590,6 +589,7 @@ describe("worktree review messaging", () => {
   it("opens a collapsed orchestrator chat with the reviewed agent and file count", async () => {
     localStorage.setItem(FILES_OPEN_KEY, "true");
     localStorage.setItem(OPEN_KEY, "false");
+    localStorage.setItem(reviewTargetKey("trantor"), JSON.stringify({ kind: "diff", scope: null, path: "bin/a.mjs" }));
     herdrSeatsReply = JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
     worktreesReply = JSON.stringify([{ path: "/repo/agent-abcdef123", branch: "wt", kind: "agent", head: "abc", locked: false, last_activity: 0, changed: 2, ahead: 1 }]);
     await mountScreen();

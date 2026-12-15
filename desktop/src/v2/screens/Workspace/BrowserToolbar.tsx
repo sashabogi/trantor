@@ -16,8 +16,9 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false }: {
   browser: BrowserView;
+  sidePreview?: boolean;
   maximized?: boolean;
   onMaximize?: (maximized: boolean) => void;
   onScreenshot?: () => void;
@@ -55,6 +56,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!e.metaKey || e.altKey || e.ctrlKey) return;
+      if (sidePreview && (!(e.target instanceof Element) || !e.target.closest("[data-side-preview]"))) return;
       const key = e.key.toLowerCase();
       if (key === "t") { e.preventDefault(); commands.newPage(null); }
       else if (key === "w") { e.preventDefault(); if (state.active_page) commands.closePage(state.active_page); }
@@ -69,7 +71,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [commands, state.active_page, state.url, state.title, state.zoom]);
+  }, [commands, state.active_page, state.url, state.title, state.zoom, sidePreview]);
 
   const submitAddress = () => {
     const url = addressToUrl(shown);

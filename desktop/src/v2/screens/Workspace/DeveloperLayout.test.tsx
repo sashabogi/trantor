@@ -175,18 +175,43 @@ describe("the Developer layout", () => {
     await switchSeats(center);
   });
 
+  it("remembers independent preview and session widths across the first and last review", async () => {
+    mem.set(MODE_KEY, "orchestrator");
+    vi.stubGlobal("innerWidth", 1440);
+    await mount();
+    const resize = async (pane: string) => {
+      const grip = host.querySelector(`[aria-label="Resize ${pane}"]`);
+      expect(grip).toBeTruthy();
+      await act(async () => { grip?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    };
+    const width = () => host.querySelector<HTMLElement>('[data-region="center"] + aside')?.style.width;
+    const open = () => click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    await resize("preview");
+    expect(width()).toBe("356px");
+    await open();
+    expect(width()).toBe("340px");
+    await resize("session");
+    await resize("session");
+    expect(width()).toBe("372px");
+    await click(host.querySelector('[data-region="center"] [aria-label="Close a.mjs"]'));
+    expect(width()).toBe("356px");
+    expect(host.querySelector('[data-region="center"] [data-ws-seats]')).toBeTruthy();
+    await open();
+    expect(width()).toBe("372px");
+  });
+
   it.each(["orchestrator", "developer", "mixed"] as const)("in %s opens a review next to Changes and keeps one session on the right", async mode => {
     mem.set(MODE_KEY, mode);
     await mount();
     const center = column()?.nextElementSibling;
+    const terminal = host.querySelector('[data-testid="terminal"]');
+    expect(terminal).toBeTruthy();
+    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     const session = center?.nextElementSibling;
     expect(center?.getAttribute("data-region")).toBe("center");
     expect(session?.getAttribute("aria-label")).toBe("Session column");
     const face = session?.querySelector('[aria-label="Session view"] button[aria-pressed="true"]');
     expect(face?.textContent).toBe(mode === "developer" ? "Terminal" : "Chat");
-    const terminal = session?.querySelector('[data-testid="terminal"]');
-    expect(terminal).toBeTruthy();
-    await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
     expect(center?.querySelector('[data-review-target="diff:"]')?.textContent).toContain("new");
     const preview = center?.querySelector('[data-review-tab][data-preview] [role="tab"]');
     expect(preview?.getAttribute("aria-selected")).toBe("true");
@@ -247,7 +272,9 @@ describe("the Developer layout", () => {
       return this.querySelector(':scope > [role="tab"]') ? 120 : 64;
     });
     try {
+      mem.set(MODE_KEY, "orchestrator");
       await mount();
+      await click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
       const strip = host.querySelector('[aria-label="Session column"] [aria-label="Seats"]');
       expect(strip?.querySelectorAll('[role="tab"]')).toHaveLength(2);
       await click(strip?.querySelector('[aria-label^="codex-8"]') ?? null);
@@ -335,7 +362,7 @@ describe("the Developer layout", () => {
     }
     await setMode("orchestrator");
     expect(host.querySelector('[data-slot="seat"] [data-interactive="true"]')).toBe(terminal);
-    expect(host.querySelector('[aria-label="Session column"] [aria-label="Seats"] [aria-selected="true"]')?.getAttribute("aria-label")).toContain("orchestrator");
+    expect(host.querySelector('[data-region="center"] [aria-label="Seats"] [aria-selected="true"]')?.getAttribute("aria-label")).toContain("orchestrator");
     await click(host.querySelector('[title="Grid: every seat"]'));
     expect(host.querySelectorAll('[data-slot="seat"] [data-interactive="false"]')).toHaveLength(2);
     await act(async () => { doubles.get("orchestrator")?.emitData("q"); });
@@ -474,7 +501,7 @@ describe("switching modes keeps work", () => {
       disconnect() {}
     });
     await mount();
-    const strip = host.querySelector('[aria-label="Session column"] [aria-label="Seats"]');
+    const strip = host.querySelector('[data-region="center"] [aria-label="Seats"]');
     expect(strip?.querySelector('[aria-selected="true"] [data-variant="full"]')).toBeTruthy();
     const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
     expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Session", "Browser"]);
