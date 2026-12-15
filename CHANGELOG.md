@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.103 (2026-12-15)
+
+- New layout in every mode: the Changes list sits next to the project rail, files and diffs open as tabs in the middle right beside it, and the session (Chat or Terminal) moves to the right. Every column can be resized, and each project and mode remembers its own widths. Defaults are in Settings.
+- Open a project in its own window: right-click it in the project rail and choose "Open in new window" (or Cmd-click). Each window keeps its own project, closing one leaves its session running, and a project that's already open gets focused instead of opened twice. Settings has a switch to open projects in new windows by default.
+
 ## Trantor 2.1.102 (2026-12-15)
 
 - Fixed: you couldn't select text in a terminal running Claude Code or Codex. The program kept switching mouse reporting back on and sent hover moves, and each one wiped the selection. Option-drag (or a plain drag with the setting on) now keeps what you selected.
