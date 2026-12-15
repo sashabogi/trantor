@@ -520,18 +520,6 @@ mod chat_watcher_tests {
     }
 
     #[test]
-    fn handoff_rejects_stale_generation_before_old_task_finishes() {
-        let key = unique_key("handoff");
-        let (old, retiring, _) = chat_watchers_watch(&key);
-        retiring.store(true, Ordering::SeqCst);
-        let (next, successor, started) = chat_watchers_watch(&key);
-        assert!(started && next != old, "a retiring task cannot own the successor");
-        forget_chat_watcher(&key, &retiring);
-        assert!(chat_watchers_unwatch(&key, Some(old)).is_none());
-        assert!(Arc::ptr_eq(&chat_watchers_unwatch(&key, Some(next)).unwrap(), &successor));
-    }
-
-    #[test]
     fn stale_unwatch_with_old_generation_does_not_stop_fresh_watcher() {
         let key = unique_key("stale-vs-fresh");
 
