@@ -6,6 +6,9 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { setOpenIntent } from "../../shell/openIntent";
+import { resetOpenTabs } from "../Code/useTabs";
 import { HubClient, type Peer } from "../../../shared/api/client";
 import { MODE_KEY, saveMode, type Mode } from "../../shell/shellMode";
 import { WorkspaceScreen } from "./index";
@@ -35,11 +38,15 @@ let root: Root;
 let mem: Map<string, string>;
 let turns: typeof TURNS;
 let watches: number;
+let paneReads: number;
+let answers: unknown[];
 let project: string;
 beforeEach(() => {
   vi.useFakeTimers();
   turns = TURNS;
   watches = 0;
+  paneReads = 0;
+  answers = [];
   project = "trantor";
   mem = new Map([[MODE_KEY, "orchestrator"]]);
   vi.stubGlobal("innerWidth", 1440);
@@ -50,7 +57,12 @@ beforeEach(() => {
   mockIPC((command, args) => {
     // SAFETY: mockIPC types args as unknown; orchestrator_chat is invoked with a named `after` cursor.
     const named = (args ?? {}) as { after?: number };
-    if (command === "herdr_seats") return JSON.stringify([{ project, agent: "orchestrator", surface: "s1", kind: "orch" }]);
+    if (command === "herdr_seats") {
+      paneReads++;
+      return JSON.stringify([{ project, agent: "orchestrator", surface: "s1", kind: "orch" }]);
+    }
+    if (command === "ask_target") return "s1";
+    if (command === "chat_prompt_answer") { answers.push(args); return null; }
     if (command === "identity_name") return "operator";
     if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [turns, [], turns.length, META]);
     if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "session-" + watches, pane: "s1", worktree: "/projects/p" } }; }
@@ -60,15 +72,15 @@ beforeEach(() => {
     if (command === "git_panel") return JSON.stringify({ branch: "main", upstream: null, ahead: 0, behind: 0, status: [], counts: [], log: [] });
     if (command === "project_files") return "[]";
     if (command === "problems_checks") return "[]";
-    if (command === "plugin:event|listen") return 1;
     return null;
-  });
+  }, { shouldMockEvents: true });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => { root.unmount(); });
+  resetOpenTabs();
   vi.clearAllTimers();
   vi.useRealTimers();
   host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks();
@@ -104,6 +116,38 @@ function expectChatShown() {
 }
 
 describe("the session chat across mode switches (#14733)", () => {
+  it.each([true, false])("answers the same question after polling and moving the session (file open: %s)", async fileOpen => {
+    await mount();
+    const questions = [{ header: "Crew seats", question: "How many seats?", multiSelect: false,
+      options: ["One", "Two", "Three"].map(label => ({ label, description: "" })) }];
+    const ask = { project, session_id: "session-1", tool_use_id: "toolu_crew", ts: 11,
+      kind: "AskUserQuestion", visible: true, open: true, questions };
+    await act(async () => {
+      await emit("orch-status", { project, generation: 1, pane: "s1", status: "working" });
+      await emit("orch-ask", ask);
+    });
+    const center = host.querySelector('[data-region="center"]');
+    const card = center?.querySelector('[data-testid="ask-card"]');
+    expect(card?.textContent).toContain("How many seats?");
+    const before = paneReads;
+    await advance(12_000);
+    expect(paneReads).toBeGreaterThan(before);
+    await act(async () => { await emit("orch-ask", structuredClone(ask)); });
+    await act(async () => { setOpenIntent(project, { kind: "file", path: "README.md" }); });
+    const right = host.querySelector('[aria-label="Session column"]');
+    expect(right?.querySelector('[data-testid="ask-card"]')).toBe(card);
+    if (!fileOpen) {
+      await act(async () => { center?.querySelector<HTMLButtonElement>('[aria-label="Close README.md"]')?.click(); });
+      expect(center?.querySelector('[data-testid="ask-card"]')).toBe(card);
+    }
+    const pick = [...(card?.querySelectorAll("button") ?? [])].find(b => b.textContent === "Two");
+    expect(pick?.disabled).toBe(false);
+    await act(async () => { pick?.click(); });
+    expect(watches).toBe(1);
+    expect(answers).toEqual([{ request: { generation: 1, sessionId: "session-1", project, toolId: "toolu_crew",
+      ts: 11, questions, answers: [{ picks: [1], other: null }] } }]);
+  });
+
   it.each([false, true])("opens the orchestrator Terminal for a blocked wake (queued before mount: %s)", async beforeMount => {
     mem.set(REMEMBER_PROJECT_KEY, "false");
     if (beforeMount) openWorkspaceSeat(project, "__orchestrator__", "terminal");
