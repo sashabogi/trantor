@@ -97,6 +97,22 @@ describe("bound session controller", () => {
     expect(terminal.attached).toEqual([binding.pane]);
   });
 
+  it("keeps one live terminal when Chat hands off to a new session in the same pane", async () => {
+    const terminal = makeTerminalDouble({ surface: binding.pane });
+    ipc(claudeAt("default"));
+    const show = (sessionId: string, target: string) => act(async () => root.render(<>
+      <TerminalPane project={binding.project} agent={binding.seat} deps={terminal.deps} />
+      <BoundComposer binding={{ ...binding, sessionId }} target={target} />
+    </>));
+    await show("predecessor", "chat:1");
+    terminal.emitBytes([65]);
+    await show("successor", "chat:2");
+    terminal.emitBytes([66]);
+    expect(terminal.attached).toEqual([binding.pane]);
+    expect(terminal.detached).toEqual([]);
+    expect(terminal.writes).toEqual([new Uint8Array([65]), new Uint8Array([66])]);
+  });
+
   it("refuses a stale subscription and keeps the old draft out of a same-pane handoff", async () => {
     const terminal = makeTerminalDouble({ surface: "old-pane" });
     ipc(claudeAt("default"));

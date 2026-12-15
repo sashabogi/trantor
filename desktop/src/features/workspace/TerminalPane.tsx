@@ -161,6 +161,41 @@ const tracePaneDrop = (line: string) => { void invoke("app_log", { line: `drop #
 
 type PaneProps = { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps };
 
+// An unattended handoff can finish while Workspace is showing a different project.
+// Keep only the renderer and its scrollback. Each visit owns a fresh PTY and input handlers.
+type ParkedPane = { surface: string; node: HTMLDivElement; session: PaneSession; create: TerminalDeps["createSession"] };
+const parked = new Map<string, ParkedPane>();
+const MAX_PARKED = 4; // Each parked xterm can retain a WebGL context and 5,000 lines.
+
+function mountTerminal(host: HTMLDivElement, project: string, surface: string, retain: boolean, create: TerminalDeps["createSession"]) {
+  if (!retain) {
+    const session = create(host);
+    return { session, release: () => session.dispose() };
+  }
+
+  const previous = parked.get(project);
+  parked.delete(project);
+  const same = previous?.surface === surface && previous.create === create;
+  if (!same) previous?.session.dispose();
+  const node = same ? previous.node : document.createElement("div");
+  node.className = "h-full";
+  host.append(node);
+  const session = same ? previous.session : create(node);
+  return {
+    session,
+    release() {
+      node.remove();
+      parked.get(project)?.session.dispose();
+      parked.set(project, { surface, node, session, create });
+      if (parked.size > MAX_PARKED) {
+        const [oldest, pane] = parked.entries().next().value!;
+        parked.delete(oldest);
+        pane.session.dispose();
+      }
+    },
+  };
+}
+
 // Keep late discovery, wake, and attachment replies inside the seat that requested them.
 export function TerminalPane(props: PaneProps) {
   return <SeatTerminal key={JSON.stringify([props.project, props.agent, props.peer?.machine])} {...props} />;
@@ -254,7 +289,8 @@ function SeatTerminal({
   useLayoutEffect(() => {
     if (!surface || !hostRef.current) return;
     subRef.current = null;
-    const session = deps.createSession(hostRef.current);
+    const { session, release } = mountTerminal(hostRef.current, project, surface,
+      agent === "orchestrator" && !surfaceMachine, deps.createSession);
     setSelectedText("");
     const selectionSub = session.onSelectionChange?.(() => setSelectedText(session.getSelection?.() ?? ""));
 
@@ -323,6 +359,7 @@ function SeatTerminal({
     let sniffed = "";
     const decoder = new TextDecoder();
     const onBytes = (bytes: TerminalBytes) => {
+      if (!alive) return;
       const chunk = terminalBytes(bytes);
       if (sniffed.length < 400) {
         sniffed += decoder.decode(chunk, { stream: true });
@@ -363,7 +400,7 @@ function SeatTerminal({
       subRef.current = null;
       inputRef.current = null;
       if (sub !== null) input?.close(() => { void deps.termDetach(sub); });
-      session.dispose();
+      release();
     };
   }, [project, agent, surface, surfaceMachine, deps]);
 

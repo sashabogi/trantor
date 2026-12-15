@@ -55,31 +55,73 @@ describe("TerminalPane", () => {
   });
 
   it("keeps scrollback when an unattended handoff reopens the same pane while another project is selected", async () => {
-    const pane = makeTerminalDouble({ surface: "w9:p1G" });
+    const predecessor = makeTerminalDouble({ surface: "w9:p1G", sub: 42 });
+    const successor = makeTerminalDouble({ surface: "w9:p1G", sub: 43 });
     const other = makeTerminalDouble({ surface: "w2:pF" });
-    let terminal: Terminal;
-    pane.deps.createSession = () => {
+    let terminal!: Terminal;
+    predecessor.deps.createSession = node => {
+      node.dataset.terminal = "first";
       terminal = new Terminal({ cols: 40, rows: 3 });
       return Object.assign(terminal, { fit() {} });
     };
+    successor.deps.createSession = predecessor.deps.createSession;
     const show = async (project: string, source: TerminalDouble) => {
       await act(async () => root.render(<TerminalPane key={project} project={project} agent="orchestrator" deps={source.deps} />));
     };
-    const output = async (text: string) => {
+    const output = async (pane: TerminalDouble, text: string) => {
       pane.emitBytes(new TextEncoder().encode(text));
       await new Promise<void>(resolve => terminal.write("", resolve));
       const buffer = terminal.buffer.active;
       return Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true));
     };
-    await show("first", pane);
-    expect(await output("predecessor\r\nworking\r\nhandoff\r\n")).toContain("predecessor");
+    await show("first", predecessor);
+    expect(await output(predecessor, "predecessor\r\nworking\r\nhandoff\r\n")).toContain("predecessor");
+    const node = host.querySelector("[data-terminal=first]");
+    expect(node).not.toBeNull();
     await show("other", other);
-    expect(pane.detached).toEqual([42]);
-    await show("first", pane);
-    const lines = await output("\x1b[2J\x1b[Hsuccessor");
+    expect(host.contains(node)).toBe(false);
+    expect(predecessor.detached).toEqual([42]);
+    terminal.input("a");
+    await show("first", successor);
+    const lines = await output(successor, "\x1b[2J\x1b[Hsuccessor");
     expect(lines).toContain("successor");
     expect(lines).toContain("predecessor");
-    expect(pane.attached).toEqual(["w9:p1G", "w9:p1G"]);
+    expect(host.contains(node)).toBe(true);
+    expect(await output(predecessor, "late output")).toEqual(lines);
+    expect(successor.attached).toEqual(["w9:p1G"]);
+    terminal.input("b");
+    expect(predecessor.written).toEqual([]);
+    expect(successor.written).toEqual([{ sub: 43, data: "b" }]);
+  });
+
+  it("isolates orchestrator buffers by project and discards the old buffer when its pane changes", async () => {
+    let surface = "w9:p1G";
+    d.deps.surfaceFor = async () => ({ surface, machine: null });
+    const create = d.deps.createSession;
+    const nodes: HTMLElement[] = [];
+    d.deps.createSession = node => { nodes.push(node); return create(node); };
+    const show = (project: string) => act(async () => root.render(
+      <TerminalPane project={project} agent="orchestrator" deps={d.deps} />,
+    ));
+    await show("one");
+    await show("two");
+    expect(nodes).toHaveLength(2);
+    expect(d.disposed).toBe(false);
+    surface = "w9:p2";
+    await show("one");
+    expect(d.disposed).toBe(true);
+    expect(nodes).toHaveLength(3);
+    expect(host.contains(nodes[2])).toBe(true);
+  });
+
+  it("disposes the oldest xterm after parking four other projects", async () => {
+    const panes = Array.from({ length: 6 }, () => makeTerminalDouble());
+    for (const [index, pane] of panes.entries()) {
+      await act(async () => root.render(
+        <TerminalPane project={`parked-${index}`} agent="orchestrator" deps={pane.deps} />,
+      ));
+    }
+    expect(panes.map(pane => pane.disposed)).toEqual([true, false, false, false, false, false]);
   });
 
   it("changes input permission without replacing its attachment", async () => {
