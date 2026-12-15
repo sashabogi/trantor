@@ -362,7 +362,7 @@ fn decode_kimi(path: &Path, cwd: String) -> Result<SessionRecord, String> {
     })
 }
 
-fn visit_files(root: &Path, depth: usize, out: &mut Vec<PathBuf>, accept: fn(&Path) -> bool) {
+fn visit_files(root: &Path, depth: usize, out: &mut Vec<PathBuf>, accept: impl Fn(&Path) -> bool + Copy) {
     if depth == 0 {
         return;
     }
@@ -656,17 +656,20 @@ pub fn claude_transcript_path(_project: &str, id: &str) -> Result<PathBuf, Strin
         .ok_or_else(|| "Claude transcript path is unavailable".to_string())
 }
 
-fn transcript_messages(record: &SessionRecord) -> Result<Vec<TranscriptMessage>, String> {
-    let path = record
-        .transcript
-        .as_deref()
-        .ok_or_else(|| "transcript path is unavailable".to_string())?;
+fn transcript_messages(path: &Path, harness: &str) -> Result<Vec<TranscriptMessage>, String> {
     let mut messages = Vec::new();
     for line in lines(path)? {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let (role, content) = match record.row.harness.as_str() {
+        let (role, content) = match harness {
+            "claude" => {
+                let content = &value["message"]["content"];
+                if super::bookkeeping_divider_text(&value, content).is_some() {
+                    continue;
+                }
+                (value["type"].as_str(), Some(content))
+            }
             "codex" => {
                 if value.get("type").and_then(Value::as_str) != Some("response_item") {
                     continue;
@@ -718,18 +721,134 @@ fn session_transcript_sync(project: String, harness: String, id: String) -> Resu
                     .find(|record| record.row.id == id && record.row.harness == harness)
             })
             .ok_or_else(|| "session was not found".to_string())?;
-        transcript_messages(&record)?
+        let path = record.transcript.as_deref().ok_or("transcript path is unavailable")?;
+        transcript_messages(path, &harness)?
     };
+    serde_json::to_string(&messages).map_err(|e| e.to_string())
+}
+
+// Runner resume reports pin an id to a pane. Never substitute the newest session in a directory.
+fn runner_binding(
+    rows: &str,
+    reports: &HashMap<String, String>,
+    project: &str,
+    seat: &str,
+) -> Option<(String, String)> {
+    let seats = crate::local_sessions::parse_herdr_seats(rows);
+    let row = seats.iter().find(|r| r.kind == "herdr" && r.project == project && r.agent == seat)?;
+    let id = reports.get(&row.surface)?;
+    if seats.iter().filter(|r| r.surface == row.surface).count() != 1
+        || reports.values().filter(|value| *value == id).count() != 1
+        || id.is_empty()
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return None;
+    }
+    Some((row.surface.clone(), id.clone()))
+}
+
+fn matches_runner_worktree(cwd: &str, worktree: &Path) -> bool {
+    let cwd = Path::new(cwd);
+    let Ok(root) = worktree.canonicalize() else { return false };
+    cwd.is_absolute() && cwd.canonicalize().is_ok_and(|path| path == root)
+}
+
+// Verify the store's own identity before reading the conversation. A later Codex turn_context
+// can change cwd, so use session_meta here instead of the session browser's last directory.
+fn runner_file(home: &Path, worktree: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
+    let claude = home.join(".claude/projects").join(claude_cwd_slug(worktree)).join(format!("{id}.jsonl"));
+    let hash = format!("{:x}", md5::compute(worktree.to_string_lossy().as_bytes()));
+    let kimi = home.join(".kimi/sessions").join(hash).join(id).join("context.jsonl");
+    if kimi.is_file() {
+        return Some((kimi, "kimi"));
+    }
+    let (path, harness) = if claude.is_file() {
+        (claude, "claude")
+    } else {
+        let mut paths = Vec::new();
+        let suffix = format!("-{id}.jsonl");
+        visit_files(&home.join(".codex/sessions"), 6, &mut paths, |path| {
+            path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
+        });
+        let [path] = paths.as_slice() else { return None };
+        (path.clone(), "codex")
+    };
+    let valid = lines(&path).ok()?.find_map(|line| {
+        let row: Value = serde_json::from_str(&line).ok()?;
+        let (meta, field) = match harness {
+            "claude" => (&row, "sessionId"),
+            "codex" if row["type"] == "session_meta" => (&row["payload"], "id"),
+            _ => return None,
+        };
+        let cwd = meta["cwd"].as_str()?;
+        Some(meta[field] == id && matches_runner_worktree(cwd, worktree))
+    })?;
+    valid.then_some((path, harness))
+}
+
+fn runner_prompt(text: &str) -> Option<&str> {
+    // crew-runner puts the actual wake after its stable rules and budget.
+    let prompt = text.split_once("RUNNER BUDGET").map_or(text, |(_, tail)| tail);
+    for marker in ["NEW BUS MESSAGE for you:\n", "NEW BUS MESSAGES for you:\n"] {
+        if let Some((_, body)) = prompt.split_once(marker) {
+            return Some(body.trim());
+        }
+    }
+    (!text.contains("RUNNER BUDGET") && !text.starts_with("# AGENTS.md instructions")
+        && !super::is_harness_injection(normalize_candidate(text))).then_some(text)
+}
+
+fn runner_transcript(project: &str, seat: &str, machine: Option<&str>) -> Result<String, String> {
+    if machine.is_some_and(|name| !crate::own_machine_names().iter().any(|own| own == name)) {
+        return Err("No local transcript for a remote seat".into());
+    }
+    let bus = crate::desktop_bus_dir();
+    let worktree = crate::git_panel::seat_worktree(&bus, project, seat)?;
+    let binding = || {
+        let rows = std::fs::read_to_string(bus.join("crew-windows.txt")).ok()?;
+        runner_binding(&rows, &crate::herdr::agent_sessions()?, project, seat)
+    };
+    let current = binding().ok_or("No unique runner session")?;
+    let id = &current.1;
+    let mut messages = if id.starts_with("ses_") {
+        let sql = format!("SELECT directory FROM session WHERE id = {}", sql_string(id));
+        let rows = sqlite_json(&sql)?;
+        let cwd = rows[0]["directory"].as_str().ok_or("No OpenCode session directory")?;
+        if !matches_runner_worktree(cwd, &worktree) {
+            return Err("OpenCode session belongs to another worktree".into());
+        }
+        open_code_transcript(id)?
+    } else {
+        let (path, harness) = runner_file(&home_dir(), &worktree, id).ok_or("No verified runner transcript")?;
+        transcript_messages(&path, harness)?
+    };
+    if binding().as_ref() != Some(&current) {
+        return Err("Runner session changed during read".into());
+    }
+    messages.retain_mut(|message| {
+        if message.role == "user" {
+            let Some(prompt) = runner_prompt(&message.text) else { return false };
+            message.text = prompt.to_string();
+        }
+        !message.text.is_empty()
+    });
+    messages.drain(..messages.len().saturating_sub(100));
     serde_json::to_string(&messages).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn session_transcript(
     project: String,
-    harness: String,
-    id: String,
+    harness: Option<String>,
+    id: Option<String>,
+    seat: Option<String>,
+    machine: Option<String>,
 ) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || session_transcript_sync(project, harness, id))
+    tokio::task::spawn_blocking(move || match (seat, harness, id) {
+        (Some(seat), None, None) => runner_transcript(&project, &seat, machine.as_deref()),
+        (None, Some(harness), Some(id)) => session_transcript_sync(project, harness, id),
+        _ => Err("Specify either a runner seat or a historical session".into()),
+    })
         .await
         .map_err(|e| format!("session transcript task: {e}"))?
 }
@@ -772,6 +891,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     use std::fs;
+
+    #[test]
+    fn runner_requires_a_unique_crew_pane_and_session() {
+        let rows = "app\therdr\tcodex\tp1\nother\therdr\tcodex\tp2\napp\torch\t__orch__\tp3";
+        let mut reports = HashMap::from([("p1".into(), "first".into()), ("p2".into(), "second".into())]);
+        assert_eq!(runner_binding(rows, &reports, "app", "codex"), Some(("p1".into(), "first".into())));
+        assert_eq!(runner_binding(rows, &reports, "app", "orchestrator"), None);
+        assert_eq!(runner_binding(&format!("{rows}\napp\therdr\tkimi\tp1"), &reports, "app", "codex"), None);
+        reports.insert("p2".into(), "first".into());
+        assert_eq!(runner_binding(rows, &reports, "app", "codex"), None);
+        reports.insert("p1".into(), "../escape".into());
+        assert_eq!(runner_binding(rows, &reports, "app", "codex"), None);
+    }
+
+    #[test]
+    fn runner_reads_only_the_reported_id_in_its_exact_worktree() {
+        let home = tmp_root("runner");
+        let worktree = home.join("codex");
+        let other = home.join("codex-2");
+        let sessions = home.join(".codex/sessions");
+        for dir in [&worktree, &other, &sessions] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let data = fs::read_to_string(fixture("codex.jsonl")).unwrap()
+            .replace("/Users/test/.agent-bus/worktrees/trantor/codex", &worktree.to_string_lossy());
+        fs::write(sessions.join("rollout-codex-fixture.jsonl"), &data).unwrap();
+        let (path, harness) = runner_file(&home, &worktree, "codex-fixture").unwrap();
+        assert_eq!(transcript_messages(&path, harness).unwrap()[1].text, "The pane is ready.");
+        assert!(runner_file(&home, &other, "codex-fixture").is_none());
+        assert!(runner_file(&home, &worktree, "missing").is_none());
+        let moved = data.replacen(&*worktree.to_string_lossy(), &other.to_string_lossy(), 1);
+        fs::write(path, moved).unwrap();
+        assert!(runner_file(&home, &worktree, "codex-fixture").is_none());
+        fs::write(sessions.join("rollout-stale.jsonl"), data).unwrap();
+        assert!(runner_file(&home, &worktree, "stale").is_none());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn runner_prompt_keeps_the_message_and_omits_crew_setup() {
+        let prompt = "Rules: ... RUNNER BUDGET ...\nNEW BUS MESSAGE for you:\n[operator]: marker";
+        assert_eq!(runner_prompt(prompt), Some("[operator]: marker"));
+        assert_eq!(runner_prompt("RUNNER BUDGET ...\nYou just joined"), None);
+        assert_eq!(runner_prompt("ordinary prompt"), Some("ordinary prompt"));
+        let rows = transcript_messages(&fixture("claude.jsonl"), "claude").unwrap();
+        assert!(rows.iter().any(|row| row.text == "The store is mapped."));
+        assert!(!rows.iter().any(|row| row.text.contains("Injected metadata")));
+    }
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -8,7 +8,6 @@ import { BrowserTab } from "./BrowserTab";
 import type { WorkTab } from "./SeatBar";
 import { SeatPane } from "./SeatPane";
 import { takesSeatMessage } from "./seatModel";
-import { SeatMessage } from "./SeatMessage";
 import type { SeatView } from "./seatModel";
 import type { DiffState } from "./useSeatDiff";
 import { RemoteSeatCode } from "../Code/RemoteSeatCode";
@@ -18,10 +17,7 @@ const ChangesTab = lazy(() => import("./ChangesTab"));
 export type { WorkTab };
 export { SeatPane } from "./SeatPane";
 
-function TabBody({ tab, project, seat, diff, onAddToChat }: { tab: WorkTab; project: string; seat: SeatView; diff: DiffState; onAddToChat?: (text: string) => void }) {
-  if (tab === "terminal") {
-    return <div className="flex min-h-[360px] min-w-0 flex-1 flex-col bg-[var(--v2-terminal)]"><SeatPane project={project} seat={seat} interactive /></div>;
-  }
+function SeatChanges({ project, seat, diff, onAddToChat }: { project: string; seat: SeatView; diff: DiffState; onAddToChat?: (text: string) => void }) {
   if (seat.isHelper) return <NotWired title="Changes" line="Helpers keep their output in the terminal." />;
   if (seat.isOrchestrator) return <NotWired title="Changes" line="The orchestrator works in the project checkout; review it in the Changes column on the left." />;
   // #13938/#14493: a seat on another machine shows its real worktree over ssh, read only —
@@ -54,11 +50,14 @@ export function WorkArea({ client, project, seat, holds, diff, tab, messageRef, 
       <div data-seat-content className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-[var(--v2-edge)]">
         {tab === "browser"
           ? <BrowserTab client={client} onLoadingChange={onBrowserLoading} previews={previews} project={project} maximized={browserMax} onMaximize={onBrowserMax} />
-          : <TabBody tab={tab} project={project} seat={seat} diff={diff} onAddToChat={onAddToChat} />}
+          : tab === "terminal" ? <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--v2-terminal)]">
+            <SeatPane project={project} seat={seat} interactive client={showActions ? client : undefined}
+              messageRef={messageRef} draft={messageDraft} />
+          </div> : <SeatChanges project={project} seat={seat} diff={diff} onAddToChat={onAddToChat} />}
       </div>
       {showActions && !browserOnly && <Approval client={client} holds={holds} seatName={seat.label} onDecided={onDecided} />}
-      {/* #14254: the orchestrator is spoken to in the chat panel, so its pane carries no message box. */}
-      {showActions && !browserOnly && takesSeatMessage(seat) && <SeatMessage key={seat.key} client={client} project={project} seat={seat} inputRef={messageRef} draft={messageDraft} />}
+      {tab !== "terminal" && showActions && !browserOnly && takesSeatMessage(seat) &&
+        <SeatPane messageOnly interactive={false} client={client} project={project} seat={seat} messageRef={messageRef} draft={messageDraft} />}
     </div>
   );
 }

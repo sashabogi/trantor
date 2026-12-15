@@ -159,7 +159,7 @@ export const DEFAULT_TERMINAL_DEPS: TerminalDeps = {
 // this pane's verdict, pairing with the composer's line so a misrouted drop names its claimant.
 const tracePaneDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
 
-type PaneProps = { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; deps?: TerminalDeps };
+type PaneProps = { project: string; agent: string; peer?: Pick<Peer, "online" | "status" | "machine">; interactive?: boolean; readOnly?: boolean; deps?: TerminalDeps };
 
 // An unattended handoff can finish while Workspace is showing a different project.
 // Keep only the renderer and its scrollback. Each visit owns a fresh PTY and input handlers.
@@ -206,17 +206,20 @@ function SeatTerminal({
   agent,
   peer,
   interactive = true,
+  readOnly = false,
   deps = DEFAULT_TERMINAL_DEPS,
 }: PaneProps) {
+  // A visible runner still supports selection and scrolling. Its only prompt path is the bus.
+  const acceptsInput = interactive && !readOnly;
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const interactiveRef = useRef(interactive);
+  const acceptsInputRef = useRef(acceptsInput);
   const inputRef = useRef<ReturnType<typeof attachTerminalInput> | null>(null);
   useLayoutEffect(() => {
-    interactiveRef.current = interactive;
-    inputRef.current?.enable(interactive);
-    if (interactive) inputRef.current?.focus();
+    acceptsInputRef.current = acceptsInput;
+    inputRef.current?.enable(acceptsInput);
+    if (acceptsInput) inputRef.current?.focus();
     else setDragOver(false);
-  }, [interactive]);
+  }, [acceptsInput]);
   const subRef = useRef<number | null>(null);
   const lastInputAtRef = useRef<number | null>(null);
   const selectionEnabled = useChatContextEnabled("selection");
@@ -382,7 +385,7 @@ function SeatTerminal({
         subRef.current = sub;
         input = attachTerminalInput(project, agent, surface, surfaceMachine, data => writeSub(sub, data), flushPaste);
         inputRef.current = input;
-        input.enable(interactiveRef.current);
+        input.enable(acceptsInputRef.current);
         if (hostRef.current?.contains(document.activeElement)) input.focus();
         resizeNow();
       })
@@ -409,7 +412,7 @@ function SeatTerminal({
   // pane" is decided by the TOPMOST element under the cursor, not a rectangle test, since a
   // floating sheet can cover the pane's rect. No position means not ours, never a drop.
   useEffect(() => {
-    if (!surface || !interactive) return;
+    if (!surface || !acceptsInput) return;
     const hitAt = (position: { x: number; y: number } | undefined): { at: { x: number; y: number }; top: Element | null } | null => {
       if (!position) return null;
       const at = dropPointToCss(position);
@@ -447,7 +450,7 @@ function SeatTerminal({
       }
       setDragOver(true); // enter / over
     });
-  }, [surface, deps, agent, interactive]);
+  }, [surface, deps, agent, acceptsInput]);
 
   if (attachError === "notAnAgent") {
     return (
@@ -536,6 +539,7 @@ function SeatTerminal({
       data-pane={surface}
       data-drag-over={dragOver}
       data-interactive={interactive}
+      data-read-only={readOnly || undefined}
       data-echo-ms={latencyMs ?? undefined}
     >
       {selectionEnabled && selectedText && <div className="absolute right-2 top-2 z-10">

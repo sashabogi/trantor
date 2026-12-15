@@ -470,7 +470,8 @@ export function WorkspaceScreen(props: ScreenProps) {
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
     <ChatLinks project={project} navigate={onNavigate}>
-    <SeatPaneHosts key={project} project={project} seats={seats} session={{
+    <SeatPaneHosts key={project} project={project} seats={seats} client={client}
+      selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
       face: s.face, onFace: s.setFace,
       chat: <SessionChat reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
         onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => s.setFace("terminal")} />,
