@@ -13,6 +13,8 @@ import type { SeatView } from "./seatModel";
 import type { DiffState } from "./useSeatDiff";
 import { RightReview, type RightReviewProps } from "./RightPanel";
 import type { ReviewTarget } from "./chatColumnState";
+import { ReviewTabs } from "./ReviewTabs";
+import type { ReviewTab } from "./reviewTabs";
 
 const ChangesTab = lazy(() => import("./ChangesTab"));
 const LABELS = { rail: "Changes rail", column: "Changes column", drawer: "Changes drawer", resize: "Resize changes", expand: "Open changes", expandTitle: "Open changes" };
@@ -49,9 +51,11 @@ function Review({ seat, diff, ...props }: ReviewProps & { seat?: SeatView; diff:
   return <ChangesTab state={diff} seatName={seat.label} onAddToChat={props.onAddToChat} />;
 }
 
-export function ChangesColumn({ frame, target, review, ...props }: ReviewProps & {
+export function ChangesColumn({ frame, target, review, reviewTabs, ...props }: ReviewProps & {
   frame: ColumnFrame; seat?: SeatView; diff: DiffState;
   target?: ReviewTarget | null; review?: Omit<RightReviewProps, "target">;
+  reviewTabs?: { tabs: ReviewTab[]; activeId: string | null; onActivate: (id: string) => void; onPin: (id: string) => void;
+    onClose: (id: string) => void; onCloseOthers: (id: string) => void; onCloseAll: () => void };
 }) {
   const { seat } = props;
   const title = target?.kind === "diff" ? `${target.path} · ${target.scope ?? "Project checkout"}`
@@ -59,7 +63,8 @@ export function ChangesColumn({ frame, target, review, ...props }: ReviewProps &
       : `Changes · ${seat && !seat.isOrchestrator ? seat.label : "Project checkout"}`;
   return (
     <SideColumn frame={frame} side="right" railWidth={RAIL.chat} labels={LABELS} icon={<UIIcon icon={GitCompare} size={16} aria-hidden />}>
-      <h2 className="m-0 truncate border-b border-[var(--v2-edge)] px-3 py-2 text-v2-base font-semibold">{title}</h2>
+      <h2 className={target && reviewTabs ? "sr-only" : "m-0 truncate border-b border-[var(--v2-edge)] px-3 py-2 text-v2-base font-semibold"}>{title}</h2>
+      {target && reviewTabs && <ReviewTabs {...reviewTabs} />}
       <Suspense fallback={<Notice>Loading changes</Notice>}>
         {target && review ? <RightReview key={JSON.stringify(target)} {...review} target={target} /> : <Review key={seat?.key} {...props} />}
       </Suspense>

@@ -5,11 +5,11 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
-import { rememberProjectEnabled, reviewsRightEnabled, saveRememberProject, saveReviewsRight, watchSessionPreferences } from "../Workspace/chatColumnState";
+import { rememberProjectEnabled, reviewPreviewsEnabled, reviewsRightEnabled, saveRememberProject, saveReviewPreviews, saveReviewsRight, watchSessionPreferences } from "../Workspace/chatColumnState";
 
 export const SESSION_WORDS = {
   terminal: "terminal prompts in chat questions permissions elicitations",
-  review: "open reviews in the right column changes history commit file diff",
+  review: "open reviews in the right column preview tab changes history commit file diff",
   memory: "remember per project session face chat terminal review target restore",
   system: "show system messages all compact hide chat envelopes harness raw",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
@@ -29,6 +29,7 @@ type Props = { query?: string; projects: string[]; project: string; api?: CrewCo
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
   const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
   const reviewsRight = useSyncExternalStore(watchSessionPreferences, reviewsRightEnabled);
+  const reviewPreviews = useSyncExternalStore(watchSessionPreferences, reviewPreviewsEnabled);
   const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
   const systemMessages = useSyncExternalStore(watchSystemMessageMode, systemMessageMode);
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
@@ -40,6 +41,7 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
     </Section>}
     {keep.has("review") && <Section title="Review location" sub="Changed files and landed commits open beside the source list whenever the right column is showing.">
       <Toggle label="Open reviews in the right column" on={reviewsRight} onToggle={() => saveReviewsRight(!reviewsRight)} />
+      <Toggle label="Open reviews as a preview tab" on={reviewPreviews} onToggle={() => saveReviewPreviews(!reviewPreviews)} />
     </Section>}
     {keep.has("memory") && <Section title="Per-project session memory" sub="Restore each project's Chat or Terminal face and review target. Defaults are Chat for the orchestrator, Terminal for seats, and the current Changes review.">
       <Toggle label="Remember per project" on={rememberProject} onToggle={() => saveRememberProject(!rememberProject)} />

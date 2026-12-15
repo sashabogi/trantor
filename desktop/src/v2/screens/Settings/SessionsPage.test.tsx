@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionsPage } from "./SessionsPage";
-import { REMEMBER_PROJECT_KEY, REVIEWS_RIGHT_KEY } from "../Workspace/chatColumnState";
+import { REMEMBER_PROJECT_KEY, REVIEW_PREVIEWS_KEY, REVIEWS_RIGHT_KEY } from "../Workspace/chatColumnState";
 import { configFixture, field, fill, click, submit } from "./CrewConfig.testkit";
 import { filterSections } from "./sections";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -25,6 +25,7 @@ const render = (query = "") => act(async () => root.render(<SessionsPage query={
 
 it.each([
   ["review", "Open reviews in the right column", REVIEWS_RIGHT_KEY],
+  ["preview", "Open reviews as a preview tab", REVIEW_PREVIEWS_KEY],
   ["memory", "Remember per project", REMEMBER_PROJECT_KEY],
 ])("shows and saves the %s session preference", async (query, label, key) => {
   await render(query);

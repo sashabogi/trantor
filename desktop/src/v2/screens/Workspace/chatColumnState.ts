@@ -1,10 +1,12 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { readMode } from "../../shell/shellMode";
 import type { JsonValue } from "../../../shared/api/client";
+import { activeReviewTab, closeAllReviewTabs, closeOtherReviewTabs, closeReviewTab, EMPTY_REVIEW_TABS, openReviewTab, pinReviewTab, reviewTabId, type ReviewTabsState } from "./reviewTabs";
 
 export const OPEN_KEY = "trantor.v2.workspace.chatOpen";
 export const FILES_OPEN_KEY = "trantor.v2.workspace.filesOpen";
 export const REVIEWS_RIGHT_KEY = "trantor.v2.workspace.reviewsRight";
+export const REVIEW_PREVIEWS_KEY = "trantor.v2.workspace.reviewPreviews";
 export const REMEMBER_PROJECT_KEY = "trantor.v2.workspace.rememberProject";
 
 export type SessionFace = "chat" | "terminal";
@@ -14,6 +16,7 @@ export type ReviewTarget =
 
 export const sessionFaceKey = (project: string) => `trantor.v2.session.v1.${project}.face`;
 export const reviewTargetKey = (project: string) => `trantor.v2.session.v1.${project}.review`;
+export const reviewTabsKey = (project: string) => `trantor.v2.session.v1.${project}.reviewTabs`;
 
 function readBoolean(key: string): boolean {
   try { return localStorage.getItem(key) !== "false"; } catch { return true; }
@@ -26,8 +29,10 @@ function writeBoolean(key: string, value: boolean) {
 const preferenceListeners = new Set<() => void>();
 const notifyPreferences = () => preferenceListeners.forEach(listener => listener());
 export const reviewsRightEnabled = () => readBoolean(REVIEWS_RIGHT_KEY);
+export const reviewPreviewsEnabled = () => readBoolean(REVIEW_PREVIEWS_KEY);
 export const rememberProjectEnabled = () => readBoolean(REMEMBER_PROJECT_KEY);
 export function saveReviewsRight(enabled: boolean) { writeBoolean(REVIEWS_RIGHT_KEY, enabled); notifyPreferences(); }
+export function saveReviewPreviews(enabled: boolean) { writeBoolean(REVIEW_PREVIEWS_KEY, enabled); notifyPreferences(); }
 export function saveRememberProject(enabled: boolean) { writeBoolean(REMEMBER_PROJECT_KEY, enabled); notifyPreferences(); }
 export function watchSessionPreferences(listener: () => void) {
   preferenceListeners.add(listener);
@@ -49,32 +54,65 @@ function storedString(value: JsonValue | undefined): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
-export function readReviewTarget(project: string): ReviewTarget | null {
-  if (!rememberProjectEnabled()) return null;
+function parseReviewTarget(value: JsonValue | undefined): ReviewTarget | null {
+  if (!(value instanceof Object) || Array.isArray(value)) return null;
+  const scope = storedString(value.scope);
+  if (value.kind === "diff") {
+    const path = storedString(value.path);
+    if (!path) return null;
+    const target: ReviewTarget = { kind: "diff", scope, path };
+    const machine = storedString(value.machine);
+    if (machine) target.machine = machine;
+    return target;
+  }
+  if (value.kind === "commit") {
+    const sha = storedString(value.sha);
+    if (!sha) return null;
+    const target: ReviewTarget = { kind: "commit", scope, sha };
+    const path = storedString(value.path);
+    if (path) target.path = path;
+    return target;
+  }
+  return null;
+}
+
+function readLegacyReviewTarget(project: string): ReviewTarget | null {
   try {
     const raw = localStorage.getItem(reviewTargetKey(project));
     if (!raw) return null;
     const value: JsonValue = JSON.parse(raw);
-    if (!(value instanceof Object) || Array.isArray(value)) return null;
-    const scope = storedString(value.scope);
-    if (value.kind === "diff") {
-      const path = storedString(value.path);
-      if (!path) return null;
-      const target: ReviewTarget = { kind: "diff", scope, path };
-      const machine = storedString(value.machine);
-      if (machine) target.machine = machine;
-      return target;
-    }
-    if (value.kind === "commit") {
-      const sha = storedString(value.sha);
-      if (!sha) return null;
-      const target: ReviewTarget = { kind: "commit", scope, sha };
-      const path = storedString(value.path);
-      if (path) target.path = path;
-      return target;
-    }
-    return null;
+    return parseReviewTarget(value);
   } catch { return null; }
+}
+
+export function readReviewTabs(project: string): ReviewTabsState {
+  if (!rememberProjectEnabled()) return EMPTY_REVIEW_TABS;
+  try {
+    const raw = localStorage.getItem(reviewTabsKey(project));
+    if (!raw) {
+      const legacy = readLegacyReviewTarget(project);
+      return legacy ? openReviewTab(EMPTY_REVIEW_TABS, legacy, true) : EMPTY_REVIEW_TABS;
+    }
+    const value: JsonValue = JSON.parse(raw);
+    if (!(value instanceof Object) || Array.isArray(value) || !Array.isArray(value.tabs)) return EMPTY_REVIEW_TABS;
+    const seen = new Set<string>();
+    const tabs = value.tabs.flatMap(entry => {
+      if (!(entry instanceof Object) || Array.isArray(entry)) return [];
+      const target = parseReviewTarget(entry.target);
+      if (!target) return [];
+      const id = reviewTabId(target);
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return [{ id, target, pinned: entry.pinned === true }];
+    });
+    const storedActive = storedString(value.activeId);
+    const activeId = tabs.find(tab => tab.id === storedActive)?.id ?? tabs[0]?.id ?? null;
+    return { tabs, activeId };
+  } catch { return EMPTY_REVIEW_TABS; }
+}
+
+export function readReviewTarget(project: string): ReviewTarget | null {
+  return activeReviewTab(readReviewTabs(project))?.target ?? null;
 }
 
 function writeProjectValue(key: string, value: string | null) {
@@ -96,16 +134,35 @@ export function useSessionFace(project: string) {
   return { face, setFace };
 }
 
-export function useReviewTarget(project: string) {
+export function useReviewTabs(project: string) {
   const remember = useRememberProject();
-  const [held, setHeld] = useState(() => ({ project, target: readReviewTarget(project) }));
-  if (held.project !== project) setHeld({ project, target: readReviewTarget(project) });
-  const target = held.project === project ? held.target : readReviewTarget(project);
-  const setTarget = useCallback((next: ReviewTarget | null) => {
-    setHeld({ project, target: next });
-    if (remember) writeProjectValue(reviewTargetKey(project), next ? JSON.stringify(next) : null);
+  const [held, setHeld] = useState(() => ({ project, state: readReviewTabs(project) }));
+  if (held.project !== project) setHeld({ project, state: readReviewTabs(project) });
+  const state = held.project === project ? held.state : readReviewTabs(project);
+  const commit = useCallback((next: ReviewTabsState) => {
+    setHeld({ project, state: next });
+    if (!remember) return;
+    writeProjectValue(reviewTabsKey(project), next.tabs.length ? JSON.stringify(next) : null);
+    writeProjectValue(reviewTargetKey(project), activeReviewTab(next)?.target ? JSON.stringify(activeReviewTab(next)?.target) : null);
   }, [project, remember]);
-  return { target, setTarget };
+  const open = useCallback((target: ReviewTarget) => commit(openReviewTab(state, target, reviewPreviewsEnabled())), [commit, state]);
+  const activate = useCallback((id: string) => {
+    if (state.tabs.some(tab => tab.id === id)) commit({ ...state, activeId: id });
+  }, [commit, state]);
+  const pin = useCallback((id: string) => commit(pinReviewTab(state, id)), [commit, state]);
+  const pinActive = useCallback(() => {
+    if (state.activeId) commit(pinReviewTab(state, state.activeId));
+  }, [commit, state]);
+  const close = useCallback((id: string) => commit(closeReviewTab(state, id)), [commit, state]);
+  const closeOthers = useCallback((id: string) => commit(closeOtherReviewTabs(state, id)), [commit, state]);
+  const closeAll = useCallback(() => commit(closeAllReviewTabs()), [commit]);
+  return { ...state, target: activeReviewTab(state)?.target ?? null, open, activate, pin, pinActive, close, closeOthers, closeAll };
+}
+
+export function useReviewTarget(project: string) {
+  const reviews = useReviewTabs(project);
+  const setTarget = useCallback((next: ReviewTarget | null) => { if (next) reviews.open(next); else reviews.closeAll(); }, [reviews.open, reviews.closeAll]);
+  return { target: reviews.target, setTarget };
 }
 
 /** Where one side column keeps its open state, and the state when nothing was stored. */
