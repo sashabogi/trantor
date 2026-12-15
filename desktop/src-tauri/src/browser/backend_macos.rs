@@ -1,6 +1,9 @@
 //! The macOS webview backend: WKWebView children of the main window (one per page), or the same
 //! webviews moved into their own `browser-<project>` window when popped out.
 
+#[path = "page_visibility.rs"]
+mod page_visibility;
+use page_visibility::PageVisibility;
 use super::core::{Backend, PageSpec, Sink};
 use super::types::*;
 use block2::RcBlock;
@@ -33,12 +36,25 @@ const ZOOM_HOST: &str = "trantor-zoom.invalid";
 const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
 const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.href='https://trantor-close.invalid/'}catch(e){}};}catch(e){}})();";
 
+#[derive(Clone)]
 struct PageWv {
+    visibility: Arc<Mutex<PageVisibility>>,
     id: String,
     webview: Webview<Wry>,
     /// A popup WebKit created from its opener's configuration: it lives as a plain NSView inside
     /// our window (not a tauri child webview), so `set_bounds` does nothing and `place` is used.
     adopted: bool,
+}
+
+impl PageWv {
+    fn set_visible(&self, visible: bool) -> BrowserResult<()> {
+        let visibility = self.visibility.clone();
+        self.webview.with_webview(move |pw| {
+            // SAFETY: Tauri supplies the live WKWebView on the AppKit main thread.
+            let web: &WKWebView = unsafe { &*pw.inner().cast() };
+            lock(&visibility).apply(web, visible);
+        }).map_err(tauri_err)
+    }
 }
 
 /// Where a webview's events go. A popup is built inside WebKit's callback, before the core has
@@ -232,10 +248,14 @@ impl MacBackend {
     }
 
     fn webview(&self, project: &str, page: &str) -> BrowserResult<Webview<Wry>> {
+        Ok(self.page(project, page)?.webview)
+    }
+
+    fn page(&self, project: &str, page: &str) -> BrowserResult<PageWv> {
         lock(&self.projects)
             .get(project)
             .and_then(|pp| pp.pages.iter().find(|p| p.id == page))
-            .map(|p| p.webview.clone())
+            .cloned()
             .ok_or_else(|| BrowserError::new("not_found", format!("no page {page} in this project's browser")))
     }
 
@@ -434,7 +454,7 @@ fn fit_to_window(wv: &Webview<Wry>, stretch: bool) {
         // SAFETY: as in `sample`; these closures run on the main thread.
         let web: &WKWebView = unsafe { &*pw.inner().cast() };
         if !stretch {
-            web.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
+            page_visibility::pin_to_pane(web);
             return;
         }
         if let Some(win) = web.window() {
@@ -525,7 +545,7 @@ impl Backend for MacBackend {
             let _ = webview.with_webview(|pw| {
                 // SAFETY: as in `sample`; these closures run on the main thread.
                 let web: &WKWebView = unsafe { &*pw.inner().cast() };
-                web.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
+                page_visibility::pin_to_pane(web);
             });
             place(&webview, true, r);
             p.route.assign(page);
@@ -548,9 +568,9 @@ impl Backend for MacBackend {
             });
             (webview, false)
         };
-        if !spec.visible {
-            let _ = webview.hide();
-        }
+        let child = PageWv { id: page.to_string(), webview, adopted, visibility: Default::default() };
+        child.set_visible(spec.visible)?;
+        let webview = &child.webview;
         if (spec.zoom - 1.0).abs() > 1e-9 {
             let _ = webview.set_zoom(spec.zoom);
         }
@@ -569,22 +589,20 @@ impl Backend for MacBackend {
                 unsafe { web.setInspectable(true) };
             }
         });
-        lock(&self.projects).entry(project.to_string()).or_default().pages.push(PageWv { id: page.to_string(), webview, adopted });
+        lock(&self.projects).entry(project.to_string()).or_default().pages.push(child);
         self.start_poller();
         Ok(())
     }
 
     fn set_rect(&self, project: &str, page: &str, rect: Rect) -> BrowserResult<()> {
-        let wv = self.webview(project, page)?;
-        let adopted = lock(&self.projects).get(project).and_then(|pp| pp.pages.iter().find(|p| p.id == page)).is_some_and(|p| p.adopted);
+        let child = self.page(project, page)?;
         let main = self.app.get_window("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?;
-        place(&wv, adopted, below_title(rect, title_inset(&main)));
+        place(&child.webview, child.adopted, below_title(rect, title_inset(&main)));
         Ok(())
     }
 
     fn set_visible(&self, project: &str, page: &str, visible: bool) -> BrowserResult<()> {
-        let wv = self.webview(project, page)?;
-        if visible { wv.show() } else { wv.hide() }.map_err(tauri_err)
+        self.page(project, page)?.set_visible(visible)
     }
 
     fn navigate(&self, project: &str, page: &str, url: &str) -> BrowserResult<()> {
