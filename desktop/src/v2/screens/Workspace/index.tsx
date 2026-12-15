@@ -17,7 +17,7 @@ import { previewStore } from "./previewStore";
 import { BrowserTab } from "./BrowserTab";
 import { ChatLinks } from "../../chat/LinkContext";
 import { ChangesColumn } from "./ChatColumn";
-import { useChatColumn, useFilesColumn, useReviewTarget, useReviewsRight, useSessionFace, type ReviewTarget } from "./chatColumnState";
+import { useChatColumn, useFilesColumn, useReviewTabs, useReviewsRight, useSessionFace, type ReviewTarget } from "./chatColumnState";
 import { FilesColumn } from "./FilesColumn";
 import { useWorkspaceColumns } from "./layoutState";
 import { usePanelSlot } from "../../shell/panelSlots";
@@ -109,8 +109,8 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   const settling = useLayoutSettle(dev);
   const data = useWorkspaceData(client, project);
   const reviewsRight = useReviewsRight();
-  const { target: storedReview, setTarget: setReviewTarget } = useReviewTarget(project);
-  const reviewTarget = reviewsRight ? storedReview : null;
+  const reviews = useReviewTabs(project);
+  const reviewTarget = reviewsRight ? reviews.target : null;
   const { face, setFace } = useSessionFace(project);
   const [selKey, setSelKeyState] = useState<string | null>(() => readSeat(project));
   // Bringing a hunk to the orchestrator keeps the reviewed worktree in the right column.
@@ -124,10 +124,10 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   }, [project]);
   const setSelKey = useCallback((key: string, retainReview: string | null = null, preserveTarget = false) => {
     setReviewKey(retainReview);
-    if (!retainReview && !preserveTarget) setReviewTarget(null);
+    if (!retainReview && !preserveTarget) reviews.closeAll();
     setSelKeyState(key);
     try { localStorage.setItem(seatKey(project), key); } catch { /* storage blocked: the choice lasts the session */ }
-  }, [project, setReviewTarget]);
+  }, [project, reviews.closeAll]);
   const [seenTick, setSeenTick] = useState(0);
   useEffect(() => onAttentionSeenChange(() => setSeenTick(n => n + 1)), []);
   const seenAt = useCallback((session: string) => seatSeenAt(session), [seenTick]);
@@ -174,7 +174,7 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
 
   return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, seenAt, layout, tab, setTab,
     pickTab, browserMax, setBrowserMax, messageRef, workspaceRef, filesCol, chatCol, showFiles, face, setFace, orchestrator, mayDo,
-    crew, previews, seats, selected, reviewSeat, reviewTarget, setReviewTarget, reviewsRight, pane, diff, pickLayout };
+    crew, previews, seats, selected, reviewSeat, reviewTarget, reviews, reviewsRight, pane, diff, pickLayout };
 }
 
 function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
@@ -233,7 +233,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const openFile = (path: string, line?: number, column?: number) => { setOpenedPath(path); bench.openFile(path, leftScope, line, column); };
   const showReview = (target: ReviewTarget) => {
     if (!s.reviewsRight || !s.chatCol.shown) return false;
-    s.setReviewTarget(target);
+    s.reviews.open(target);
     return true;
   };
   const openChangeAt = (path: string, scope: string | null) => {
@@ -516,8 +516,10 @@ export function WorkspaceScreen(props: ScreenProps) {
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
       {!browserFull && <ChangesColumn frame={chatCol.frame} project={project} seat={s.reviewSeat} diff={s.diff} target={s.reviewTarget}
-        onAddToChat={s.addToChat} review={{ client, project, seats: seatInfos, onAddToChat: s.addToChat, onNavigate,
-          onOpenFile: (path, scope) => bench.openFile(path, scope), onOpenCommit: (sha, scope, path) => openCommitAt(scope, sha, path) }} />}
+        onAddToChat={s.addToChat} reviewTabs={{ tabs: s.reviews.tabs, activeId: s.reviews.activeId, onActivate: s.reviews.activate,
+          onPin: s.reviews.pin, onClose: s.reviews.close, onCloseOthers: s.reviews.closeOthers, onCloseAll: s.reviews.closeAll }}
+        review={{ client, project, seats: seatInfos, onAddToChat: text => { s.reviews.pinActive(); s.addToChat(text); }, onNavigate,
+          onOpenFile: (path, scope) => { s.reviews.pinActive(); bench.openFile(path, scope); }, onOpenCommit: (sha, scope, path) => openCommitAt(scope, sha, path) }} />}
     </div>
     </SeatPaneHosts>
     </ChatLinks>
