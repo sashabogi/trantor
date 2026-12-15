@@ -42,7 +42,7 @@ it("terminal selection offers Add to chat with its pane, without writing termina
   let selected = "";
   let changed = () => {};
   const dispose = vi.fn();
-  d.deps.createSession = host => ({ ...create(host), getSelection: () => selected, onSelectionChange: callback => { changed = callback; return { dispose }; } });
+  d.deps.createSession = (host, context) => ({ ...create(host, context), getSelection: () => selected, onSelectionChange: callback => { changed = callback; return { dispose }; } });
   const received: string[] = [];
   const off = watchSelectionDraft("trantor", text => received.push(text));
   await act(async () => root.render(<TerminalPane project="trantor" agent="codex" deps={d.deps} />));

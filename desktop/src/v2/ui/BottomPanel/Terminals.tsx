@@ -1,3 +1,4 @@
+import { TerminalSelectionHint } from "../../../features/workspace/TerminalSelectionHint";
 import { addSelectionToChat, selectionContext } from "../../screens/Workspace/selectionDraft";
 import { useChatContextEnabled } from "../chatContextSettings";
 import { Icon as UIIcon } from "../Icon";
@@ -78,6 +79,7 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
             setMenu({ x: event.clientX - box.left, y: event.clientY - box.top });
           }}
           className="absolute inset-0 px-2 py-1" />
+        {current && !current.exited && <TerminalSelectionHint />}
         {menu && (
           <div className="absolute h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>
             <Popover open onClose={closeMenu} label="Terminal actions">

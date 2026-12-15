@@ -1,3 +1,4 @@
+import { setPlainDragEnabled, usePlainDragEnabled } from "../../../features/workspace/terminalSettings";
 import { setChatContextEnabled, useChatContextEnabled } from "../../ui/chatContextSettings";
 // General, Notifications and About: the classic behaviour behind each control, in 2.0 chrome (#13994).
 import { useEffect, useState, type ReactNode } from "react";
@@ -137,6 +138,7 @@ function OnboardingRow() {
 
 const GENERAL_WORDS = {
   fleet: FLEET_SETTINGS_WORDS,
+  terminal: "terminal select text with a plain drag mouse Option selection",
   context: "add to chat selection file terminal diff screenshot numbered pins",
   learning: "learning lessons browser rail show hide",
   crew: CREW_SETTINGS_WORDS,
@@ -153,6 +155,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
   return (
     <Section title="General" sub="App behaviour on this machine." flush>
       {keep.has("fleet") && <FleetSettings />}
+      {keep.has("terminal") && <TerminalSelectionRow />}
       {keep.has("context") && <ChatContextRows />}
       {keep.has("learning") && <LearningRailRow />}
       {keep.has("crew") && <CrewSettings />}
@@ -247,4 +250,11 @@ export function ChatContextRows() {
       <Toggle label="Screenshot pins" on={pins} onToggle={() => setChatContextEnabled("pins", !pins)} />
     </Row>
   </>;
+}
+
+export function TerminalSelectionRow() {
+  const enabled = usePlainDragEnabled();
+  return <Row title="Select text with a plain drag" body="Select terminal text without Option. Turns off mouse input to terminal programs.">
+    <Toggle label="Select text with a plain drag" on={enabled} onToggle={() => setPlainDragEnabled(!enabled)} />
+  </Row>;
 }
