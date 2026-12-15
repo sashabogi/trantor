@@ -458,7 +458,7 @@ export function WorkspaceScreen(props: ScreenProps) {
         onOpenRemoteFile={(seat, machine, path) => bench.openRemote(seat, machine, path)}
         onOpenFile={openFile} onOpenChange={openChange} onOpenCommit={openCommit} onShownScope={setShownScope}
         selectedPath={openedPath} onOpenConflict={openConflict} onNavigate={onNavigate}
-        view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} />}
+        view={scmView} onView={setScmView} explorerKey={explorerKey} reviewReader={client} landClient={client} aiClient={client} />}
       {/* #14733: only the centre is rearranged, so only it fades; a fading layer over the chat's scroller blanked its turns in WebKit. */}
       <div data-region="center" data-settling={settling || undefined} className="v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />

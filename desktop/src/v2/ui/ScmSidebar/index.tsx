@@ -39,6 +39,7 @@ import { effectivePolicy, useGitPolicy } from "../../gitPolicy";
 import { landOffered, pendingFirst, sidebarLayout, type SidebarLayout } from "./sidebarMode";
 import { usePendingHunks, type ReviewReader } from "./usePendingHunks";
 import type { LandClient } from "./landSeat";
+import type { GitAiClient } from "./GitAiAction";
 
 export type ScmSidebarProps = {
   onReviewMessage?: (message: ReviewMessage) => void;
@@ -80,6 +81,7 @@ export type ScmSidebarProps = {
   reviewReader?: ReviewReader;
   /** #14730 Step 4: Developer mode's Land asks the hub's git policy through this */
   landClient?: LandClient;
+  aiClient?: GitAiClient;
 };
 
 /** What a git-dependent section shows while the panel has no snapshot. */
@@ -302,7 +304,7 @@ function ChangesView(p: ViewProps & { snap: ScopeSnapshot | null }) {
       {layout.manualGit && p.scope === null && snap && <GitBar project={p.project} scope={null} snap={snap} onMutated={p.onMutated} />}
       {!remoteSeat && (snap
         ? <ChangesSection project={p.project} snap={snap} selected={p.selectedPath ?? null} onOpen={p.onOpenChange}
-          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} />
+          onMutated={p.onMutated} onOpenConflict={p.onOpenConflict} readOnly={!layout.staging} aiClient={p.aiClient} />
         : <Pending state={p.state} />)}
       {p.scope !== null && <div className="flex flex-wrap gap-1.5 px-3 py-2">
         <Button disabledReason="Merging a worktree into main is not available in this sidebar">Merge into main</Button>

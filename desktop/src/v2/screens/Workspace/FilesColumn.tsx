@@ -11,6 +11,7 @@ import { ScmSidebar } from "../../ui/ScmSidebar";
 import type { ScmView } from "../../ui/ScmSidebar/sectionState";
 import type { ReviewReader } from "../../ui/ScmSidebar/usePendingHunks";
 import type { LandClient } from "../../ui/ScmSidebar/landSeat";
+import type { GitAiClient } from "../../ui/ScmSidebar/GitAiAction";
 import { RAIL } from "../../ui/layoutAllocator";
 import { SideColumn, type ColumnFrame } from "./SideColumn";
 
@@ -48,6 +49,7 @@ export type FilesColumnProps = {
   /** #14730: Mixed mode's sidebar reads each seat's pending hunks from the hub */
   reviewReader?: ReviewReader;
   landClient?: LandClient;
+  aiClient?: GitAiClient;
 };
 
 /** The open column: the shared sidebar with this scope's git state (#14512: the top bar's left toggle collapses it). */
@@ -59,7 +61,7 @@ function ScmColumn(p: FilesColumnProps) {
       onMutated={refresh} onOpenFile={p.onOpenFile} onOpenChange={p.onOpenChange} onOpenCommit={p.onOpenCommit} onShownScope={p.onShownScope}
       onReviewMessage={p.onReviewMessage} canAskOrchestrator={p.canAskOrchestrator}
       selectedPath={p.selectedPath} onOpenConflict={p.onOpenConflict} onNavigate={p.onNavigate}
-      view={p.view} onView={p.onView} explorerKey={p.explorerKey} reviewReader={p.reviewReader} landClient={p.landClient} />
+      view={p.view} onView={p.onView} explorerKey={p.explorerKey} reviewReader={p.reviewReader} landClient={p.landClient} aiClient={p.aiClient} />
   );
 }
 
