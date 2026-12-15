@@ -21,6 +21,7 @@ struct Fake {
     strict_visible: std::sync::atomic::AtomicBool,
     /// #14549: how long building a webview takes (the real one took ~60 ms in the field).
     open_delay_ms: std::sync::atomic::AtomicU64,
+    release_closes_pages: std::sync::atomic::AtomicBool,
 }
 
 impl Fake {
@@ -54,6 +55,17 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
+        self.log(format!("claim {project}"));
+        Ok(())
+    }
+    fn release_workspace(&self, project: &str) -> BrowserResult<bool> {
+        self.log(format!("release {project}"));
+        let closed = self.release_closes_pages.load(std::sync::atomic::Ordering::SeqCst);
+        if closed { lock(&self.pages).retain(|(p, _)| p != project); }
+        Ok(closed)
+    }
+
     fn set_sink(&self, sink: Sink) {
         *lock(&self.sink) = Some(sink);
     }
@@ -1554,3 +1566,6 @@ fn design_capture_writes_cropped_png_and_requires_explicit_live_page() {
     assert!(r.core.design_mode("p", "pg1", "capture").expect("waiting").is_null());
     let _ = std::fs::remove_dir_all(&r.bus);
 }
+
+#[path = "project_window_tests.rs"]
+mod project_window_tests;

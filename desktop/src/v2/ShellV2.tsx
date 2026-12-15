@@ -1,6 +1,8 @@
 // Trantor 2.0 shell: top bar, left rail, routed main area, plans-and-balances footer (#v2-F).
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { windowProject, opensProjectWindow, openProjectWindow, focusProjectWindow } from "./shell/projectWindow";
 import { TrantorCliBanner } from "./shell/TrantorCliBanner";
 import { OnboardingFlow, type OnboardingSettingsSection } from "../features/onboarding/OnboardingFlow";
 import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboardingApi";
@@ -18,7 +20,7 @@ import { openBoardCard } from "./shell/boardIntent";
 import { openInboxItem } from "./shell/inboxIntent";
 import { openWorkspaceSeat } from "./shell/seatIntent";
 import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
-import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
+import { MODE_CONFIG, ShellModeContext, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
 import { useShellData } from "./shell/useShellData";
 import { useFleetPreferences } from "./shell/fleetPreferences";
@@ -52,16 +54,19 @@ import { useStartProject, type StartProjectDeps } from "./screens/Projects/useSt
 /** #14584: the app socket's `app_navigate` verb emits `app://navigate` from Rust; the shell
  * follows it exactly as if the operator had clicked the same place. An unknown screen (Rust
  * validated it, the shell checks again) is ignored, not a crash. */
-function useAppNavigate(onNavigate: Navigate) {
+function useAppNavigate(onNavigate: Navigate, pinnedProject: string | null) {
   useEffect(() => {
     let stopped = false;
     let unlisten: (() => void) | undefined;
+    let label = "main";
+    try { label = getCurrentWindow().label; } catch { /* browser preview */ }
     void listen<{ screen: string; project?: string }>("app://navigate", ev => {
+      if (pinnedProject && ev.payload?.project !== pinnedProject) return;
       const screen = screenOf(ev.payload?.screen ?? "");
       if (screen) onNavigate(screen, ev.payload?.project || undefined);
-    }).then(stop => { if (stopped) stop(); else unlisten = stop; });
+    }, { target: { kind: "Window", label } }).then(stop => { if (stopped) stop(); else unlisten = stop; });
     return () => { stopped = true; unlisten?.(); };
-  }, [onNavigate]);
+  }, [onNavigate, pinnedProject]);
 }
 
 function FleetScreenView({ screen, props, projects, live, me }: {
@@ -127,18 +132,35 @@ function useOnboardingGate() {
 }
 
 export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
-  const data = useShellData();
+  const [pinnedProject] = useState(windowProject);
+  const data = useShellData(pinnedProject);
+  const [windowError, setWindowError] = useState<string | null>(null);
   const decisionsFor = useDecisionsFor(data.client);
   const localHub = useLocalHub();
   const onboarding = useOnboardingGate();
   const { setActive } = data;
-  const [screen, setScreen] = useState<Screen>("dashboard");
+  const [screen, setScreen] = useState<Screen>(pinnedProject ? "workspace" : "dashboard");
+  const navigation = useRef(0);
+  const openWindow = useCallback((project: string) => {
+    const request = ++navigation.current;
+    setWindowError(null);
+    void openProjectWindow(project).then(() => {
+      if (request === navigation.current && !pinnedProject && project === data.active) setScreen("dashboard");
+    }).catch(error => setWindowError(`Could not open ${project}: ${String(error)}`));
+  }, [pinnedProject, data.active]);
+  useEffect(() => {
+    if (pinnedProject) return;
+    const off = listen<string>("app://project-window-opened", event => {
+      if (event.payload === data.active) setScreen(current => isLensScreen(current) ? "dashboard" : current);
+    }, { target: { kind: "Window", label: "main" } });
+    return () => { void off.then(stop => stop()); };
+  }, [pinnedProject, data.active]);
   // #14513: reopen where the operator left it — the last fleet screen, else the active
   // project's remembered lens — once the project list settles, so a stale saved project
   // never lends its lens. Screen stays "dashboard" until then.
   const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (restored || !data.projects.length) return;
+    if (pinnedProject || restored || !data.projects.length) return;
     let alive = true;
     const apply = (lens: LensScreen | null) => {
       if (!alive) return;
@@ -151,8 +173,8 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     if (!data.active) { apply(null); return; }
     void projectLensGet(data.active).then(apply);
     return () => { alive = false; };
-  }, [restored, data.projects.length, data.active]);
-  const { adaptTopBar } = useFleetPreferences();
+  }, [restored, data.projects.length, data.active, pinnedProject]);
+  const { adaptTopBar, projectsInNewWindows } = useFleetPreferences();
   const projectControls = isLensScreen(screen) || !adaptTopBar;
   const localMode = useShellMode();
   const gitPolicy = useGitPolicy(data.active, data.client);
@@ -164,11 +186,19 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   const [palette, setPalette] = useState<PaletteScope | null>(null);
   const [jumpOpen, setJumpOpen] = useState(false);
   const onNavigate: Navigate = useCallback((next, project) => {
-    if (project) setActive(project);
-    // #14513: every navigation is where a relaunch must land.
-    rememberScreen(next, project ?? data.active);
-    setScreen(next);
-  }, [setActive, data.active]);
+    const request = ++navigation.current;
+    if (project && opensProjectWindow(pinnedProject, project, projectsInNewWindows)) { openWindow(project); return; }
+    const apply = () => {
+      if (request !== navigation.current) return;
+      if (project) setActive(project);
+      if (!pinnedProject) rememberScreen(next, project ?? data.active);
+      setScreen(next);
+    };
+    if (!pinnedProject && project) {
+      void focusProjectWindow(project).then(focused => { if (!focused) apply(); })
+        .catch(error => setWindowError(`Could not open ${project}: ${String(error)}`));
+    } else apply();
+  }, [setActive, data.active, pinnedProject, projectsInNewWindows, openWindow]);
   const focusWorkspaceSeat = useCallback((project: string, seat: string) => {
     if (project && seat) openWorkspaceSeat(project, seat);
     onNavigate("workspace", project || undefined);
@@ -202,7 +232,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     setJumpOpen(cur => !cur);
   }, []);
   useEffect(() => mountAppearance(), []);
-  useAppNavigate(onNavigate);
+  useAppNavigate(onNavigate, pinnedProject);
   const start = useStartProject({ addProject: data.addProject, onNavigate, deps: startDeps });
   // #14271: one wake path for the Start buttons and the chat panel; it also makes the project active and opens its Workspace.
   const wakeProject = useCallback((project: string) => { void start.retry(project); onNavigate("workspace", project); }, [start, onNavigate]);
@@ -215,6 +245,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   ) : null;
   useEffect(() => keepInputsPlain(document.body), []);
   return (
+    <ShellModeContext.Provider value={mode}>
     <div className="v2-root v2-shell flex flex-col" style={shellProjectStyle(data.active)} {...start.rootProps}>
       <TopBar projectControls={projectControls} projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
         mode={mode} policy={gitPolicy} onMode={onMode}
@@ -222,12 +253,13 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
         needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
         updateVersion={updatePending(data.update) ? data.update.latest : null} />
+      {windowError && <p role="alert" className="m-0 px-4 py-2 text-v2-body">{windowError}</p>}
       <AppUpdateBanner update={data.update} />
       <WhatsNewOnUpdate />
       <TrantorCliBanner />
       <AgentCliBanner />
       <div className="flex min-h-0 flex-1">
-        <Rail screen={screen} project={data.active} projects={data.projects} live={data.live} states={data.states} needsYou={data.needsYou} update={data.update} onNavigate={onNavigate} onWake={wakeProject} decisionsFor={decisionsFor} />
+        <Rail pinnedProject={pinnedProject} onOpenWindow={openWindow} screen={screen} project={data.active} projects={data.projects} live={data.live} states={data.states} needsYou={data.needsYou} update={data.update} onNavigate={onNavigate} onWake={wakeProject} decisionsFor={decisionsFor} />
         <main data-screen={screen} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           {isLensScreen(screen)
             ? <LensScreenView screen={screen} props={props} me={data.me} notice={notice} />
@@ -275,5 +307,6 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       <CardSheet client={data.client} />
       <ShortcutLayer project={data.active} screen={screen} mode={mode} onMode={onMode} onNavigate={onNavigate} onSearch={togglePalette} onJump={toggleJump} />
     </div>
+    </ShellModeContext.Provider>
   );
 }

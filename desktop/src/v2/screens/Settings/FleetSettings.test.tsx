@@ -28,7 +28,7 @@ it("saves both defaults independently and restores them on mount", () => {
   mount();
   act(() => toggle("Adapt the top bar to the current screen").click());
   act(() => toggle("Open Agents on all projects").click());
-  expect(JSON.parse(storage.get(FLEET_PREFERENCES_KEY)!)).toEqual({ adaptTopBar: false, allProjectsRoster: false });
+  expect(JSON.parse(storage.get(FLEET_PREFERENCES_KEY)!)).toEqual({ adaptTopBar: false, allProjectsRoster: false, projectsInNewWindows: false });
   act(() => root.render(null));
   mount();
   expect(toggle("Adapt the top bar to the current screen").getAttribute("aria-checked")).toBe("false");

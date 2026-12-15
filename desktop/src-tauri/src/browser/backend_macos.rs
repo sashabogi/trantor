@@ -514,6 +514,40 @@ fn fill(win: &Window<Wry>, inset: f64) -> Rect {
 }
 
 impl Backend for MacBackend {
+    fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
+        let pages = {
+            let projects = lock(&self.projects);
+            let Some(pp) = projects.get(project) else { return Ok(()) };
+            if pp.popout.is_some() { return Ok(()) }
+            pp.pages.clone()
+        };
+        let owner = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
+        for page in pages {
+            page.set_visible(false)?;
+            page.webview.reparent(&owner).map_err(tauri_err)?;
+        }
+        Ok(())
+    }
+
+    fn release_workspace(&self, project: &str) -> BrowserResult<bool> {
+        let pages = {
+            let projects = lock(&self.projects);
+            let Some(pp) = projects.get(project) else { return Ok(false) };
+            if pp.popout.is_some() { return Ok(false) }
+            pp.pages.clone()
+        };
+        if pages.is_empty() { return Ok(false) }
+        let Some(main) = self.app.get_window("main") else {
+            for page in pages { self.close_page(project, &page.id)?; }
+            return Ok(true);
+        };
+        for page in pages {
+            page.set_visible(false)?;
+            page.webview.reparent(&main).map_err(tauri_err)?;
+        }
+        Ok(false)
+    }
+
     fn set_sink(&self, sink: Sink) {
         *lock(&self.sink) = Some(sink);
     }
@@ -522,7 +556,7 @@ impl Backend for MacBackend {
         let popout = lock(&self.projects).get(project).and_then(|pp| pp.popout.clone());
         let window = match &popout {
             Some(w) => w.clone(),
-            None => self.app.get_window("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?,
+            None => crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?,
         };
         let inset = title_inset(&window);
         let r = if popout.is_some() { fill(&window, inset) } else { below_title(spec.rect.sane(), inset) };
@@ -596,7 +630,10 @@ impl Backend for MacBackend {
 
     fn set_rect(&self, project: &str, page: &str, rect: Rect) -> BrowserResult<()> {
         let child = self.page(project, page)?;
-        let main = self.app.get_window("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?;
+        let main = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
+        if child.webview.window().label() != main.label() {
+            child.webview.reparent(&main).map_err(tauri_err)?;
+        }
         place(&child.webview, child.adopted, below_title(rect, title_inset(&main)));
         Ok(())
     }
@@ -635,7 +672,7 @@ impl Backend for MacBackend {
 
     fn app_snapshot(&self, window: &str, project: &str) -> BrowserResult<super::app_snapshot_plan::AppShot> {
         let win = if window == "main" {
-            self.app.get_window("main")
+            crate::project_window::owner(&self.app, project)
         } else {
             lock(&self.projects).get(project).and_then(|p| p.popout.clone())
         }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
@@ -644,7 +681,7 @@ impl Backend for MacBackend {
 
     fn app_window(&self, window: &str, project: &str, action: &str) -> BrowserResult<Value> {
         let win = if window == "main" {
-            self.app.get_window("main")
+            crate::project_window::owner(&self.app, project)
         } else {
             lock(&self.projects).get(project).and_then(|p| p.popout.clone())
         }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
@@ -677,7 +714,7 @@ impl Backend for MacBackend {
 
     fn app_window_size(&self, window: &str, project: &str, size: Option<(u32, u32)>) -> BrowserResult<Value> {
         let win = if window == "main" {
-            self.app.get_window("main")
+            crate::project_window::owner(&self.app, project)
         } else {
             lock(&self.projects).get(project).and_then(|p| p.popout.clone())
         }.ok_or_else(|| BrowserError::new("window_not_open", format!("{window} window is not open for project {project}")))?;
@@ -707,14 +744,14 @@ impl Backend for MacBackend {
     fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
         // the front end's ShellV2 listens for this event and navigates as if the operator clicked
         self.app
-            .emit("app://navigate", json!({ "screen": screen, "project": project }))
+            .emit_to(crate::project_window::owner(&self.app, project).map(|w| w.label().to_string()).unwrap_or_else(|| "main".into()), "app://navigate", json!({ "screen": screen, "project": project }))
             .map_err(|e| BrowserError::new("window_failed", e.to_string()))
     }
 
     fn app_eval(&self, window: &str, project: &str, js: &str, timeout: Duration) -> BrowserResult<String> {
         // #14565: the projects lock is released before the eval, which waits on the main thread.
         let wv = if window == "main" {
-            self.app.get_webview("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?
+            crate::project_window::owner(&self.app, project).and_then(|w| self.app.get_webview(w.label())).ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?
         } else {
             let bar = lock(&self.projects).get(project).and_then(|pp| pp.bar.clone());
             bar.or_else(|| self.app.get_webview(&format!("bvbar-{}", slug(project))))
@@ -809,7 +846,7 @@ impl Backend for MacBackend {
     }
 
     fn put_back(&self, project: &str, rect: Rect) -> BrowserResult<Option<Rect>> {
-        let main = self.app.get_window("main").ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?;
+        let main = crate::project_window::owner(&self.app, project).ok_or_else(|| BrowserError::new("not_found", "the workspace window is not open"))?;
         let (webviews, win) = {
             let mut g = lock(&self.projects);
             let pp = g.get_mut(project).ok_or_else(|| BrowserError::new("not_found", "no page is open in this project's browser"))?;

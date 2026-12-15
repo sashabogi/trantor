@@ -28,6 +28,9 @@ pub struct PageSpec {
 /// The webview layer. macOS implements it over WKWebView, other targets answer "not supported".
 pub trait Backend: Send + Sync {
     fn set_sink(&self, sink: Sink);
+    fn claim_workspace(&self, _project: &str) -> BrowserResult<()> { Ok(()) }
+    /// True when native pages were closed because no other workspace can host them.
+    fn release_workspace(&self, _project: &str) -> BrowserResult<bool> { Ok(false) }
     fn open_page(&self, project: &str, page: &str, url: &str, spec: PageSpec) -> BrowserResult<()>;
     fn set_rect(&self, project: &str, page: &str, rect: Rect) -> BrowserResult<()>;
     fn set_visible(&self, project: &str, page: &str, visible: bool) -> BrowserResult<()>;
@@ -1002,6 +1005,30 @@ impl BrowserCore {
             self.update(project, |p| p.visible = false);
         }
         Ok(self.state(project))
+    }
+
+    pub fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
+        self.set_visible(project, false)?;
+        self.backend.claim_workspace(project)?;
+        self.update_quiet(project, |p| {
+            for page in &mut p.pages { page.applied_rect = None; }
+        });
+        Ok(())
+    }
+
+    pub fn release_workspace(&self, project: &str) -> BrowserResult<()> {
+        self.set_visible(project, false)?;
+        if self.backend.release_workspace(project)? {
+            self.update(project, |p| {
+                for page in &mut p.pages {
+                    page.restored = true;
+                    page.st.restored = true;
+                    page.shown = false;
+                    page.applied_rect = None;
+                }
+            });
+        }
+        Ok(())
     }
 
     pub fn set_rect(&self, project: &str, rect: Rect) -> BrowserResult<()> {
