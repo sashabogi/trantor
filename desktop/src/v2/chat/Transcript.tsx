@@ -2,7 +2,7 @@
 // is a right-aligned bubble, the agent is plain text, its work is quiet rows that fold away once the
 // reply lands, and "Worked for" closes a finished answer. It only draws; scrolling, status and the
 // composer stay with the host.
-import { memo, useMemo, useRef, type ReactNode } from "react";
+import { memo, useMemo, useRef, type Ref, type ReactNode } from "react";
 import { keepSame } from "../../shared/keepSame";
 import { group } from "../../features/chat/groupTurns";
 import { changedFiles, isDividerTurn, promptFacts, type ToolResult, type Turn } from "../../features/chat/streaming";
@@ -91,7 +91,8 @@ const Turns = memo(function Turns({ turns, results, working }: { turns: Turn[]; 
   );
 });
 
-export function Transcript({ turns, results, working = false, scale = 1, children }: {
+export function Transcript({ turns, results, working = false, scale = 1, children, ref }: {
+  ref?: Ref<HTMLDivElement>;
   turns: Turn[]; results: Record<string, ToolResult>;
   /** The newest turn is still being written: its work stays unfolded and it has no footer yet. */
   working?: boolean;
@@ -100,7 +101,7 @@ export function Transcript({ turns, results, working = false, scale = 1, childre
   children?: ReactNode;
 }) {
   return (
-    <div data-testid="transcript" className="@container min-w-0" style={scale === 1 ? undefined : { zoom: scale }}>
+    <div ref={ref} data-testid="transcript" className="@container min-w-0" style={scale === 1 ? undefined : { zoom: scale }}>
       <div className="flex min-w-0 flex-col gap-2 px-3 pb-2 pt-3 @[420px]:px-4">
         <Turns turns={turns} results={results} working={working} />
         {children}

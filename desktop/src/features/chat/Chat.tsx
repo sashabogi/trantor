@@ -6,7 +6,7 @@ import { HandoffRecapStatus } from "../workspace/HandoffRecapStatus";
 // its terminal, since a terminal is a bad place to read one. Tool calls render as collapsed cards
 // that fill in when a result arrives. Liveness is row-level (#5475/#5474): the watcher pushes each
 // row live in streaming.ts, falling back to polling when no watcher is offered.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type PointerEvent as RPointerEvent } from "react";
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, PanelRight, PanelRightClose, Wrench } from "lucide-react";
@@ -28,7 +28,7 @@ import { Transcript } from "../../v2/chat/Transcript";
 import { batch, group } from "./groupTurns";
 import {
   terminalPromptsEnabled, watchTerminalPrompts, clampPanel, fontScale, loadDismissedAt, loadFontStep, loadPanelSize, loadTrayOpen,
-  saveDismissedAt, saveFontStep, savePanelSize, saveTrayOpen, type FontStep,
+  loadChatTop, saveChatTop, saveDismissedAt, saveFontStep, savePanelSize, saveTrayOpen, type FontStep,
 } from "./prefs";
 import {
   applyBackfill, applyRows, applySessionChanged, bannerVisible, changedFiles, emptyChat, isDividerTurn,
@@ -622,40 +622,66 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
   }, [project, pending, invokeFn]);
   const dial = dialModel(pending, chat.meta.model, modelSource, configuredModel);
   const foot = useRef<HTMLDivElement | null>(null);
-  // #6697 — stick-to-bottom. `pinned` mirrors the transcript's own scroll position (onScroll
-  // below); the effect that follows new turns reads the REF so a pin flip never re-runs it, and
-  // `unseen` marks that turns landed while the operator was reading further up.
   const transcript = useRef<HTMLDivElement | null>(null);
-  const pinnedRef = useRef(true);
+  const content = useRef<HTMLDivElement | null>(null);
+  const memoryProject = v2 && !history && !machine && seat === "orchestrator" ? project : null;
+  const readingTop = useRef<number | null>(null);
   const [pinned, setPinned] = useState(true);
   const [unseen, setUnseen] = useState(false);
-  // #14327: how many spoken turns landed while the reader was scrolled up, for the "N new" pill.
   const [unseenCount, setUnseenCount] = useState(0);
   const spokenSeen = useRef(0);
-  const rePin = useCallback(() => { pinnedRef.current = true; setPinned(true); setUnseen(false); setUnseenCount(0); }, []);
+  const restoring = useRef(false);
+
+  useLayoutEffect(() => {
+    readingTop.current = memoryProject ? loadChatTop(memoryProject) : null;
+    restoring.current = readingTop.current !== null;
+    setPinned(!restoring.current);
+    setUnseen(false);
+    setUnseenCount(0);
+    spokenSeen.current = 0;
+  }, [scope, memoryProject]);
+
+  const remember = useCallback((top: number | null) => {
+    if (readingTop.current === top) return;
+    readingTop.current = top;
+    if (memoryProject) saveChatTop(memoryProject, top);
+    setPinned(top === null);
+    if (top === null) { setUnseen(false); setUnseenCount(0); }
+  }, [memoryProject]);
   const onTranscriptScroll = useCallback(() => {
     const el = transcript.current;
     if (!el) return;
     if (el.scrollLeft !== 0) el.scrollLeft = 0;
-    const now = isPinned(el);
-    if (now === pinnedRef.current) return;
-    if (now) rePin();
-    else { pinnedRef.current = false; setPinned(false); }
-  }, [rePin]);
-  // #14733: a mode switch or a drag resizes the column under the transcript; a pinned view stays on its foot.
-  useEffect(() => {
+    if (!el.clientHeight || el.scrollHeight <= el.clientHeight) return;
+    // While a backfill is still short, the browser clamps the requested offset to its current end.
+    const top = readingTop.current;
+    if (top !== null && el.scrollTop === Math.min(top, el.scrollHeight - el.clientHeight)) return;
+    remember(isPinned(el) ? null : Math.max(0, el.scrollTop));
+  }, [remember]);
+
+  // The session portal can be parked or hidden behind Terminal when the backfill arrives.
+  // Restore on both viewport and content layout, without scrolling any ancestor of the panel.
+  const restoreScroll = useCallback(() => {
+    const el = transcript.current;
+    if (el?.clientHeight && (v2 || readingTop.current === null)) el.scrollTop = readingTop.current ?? el.scrollHeight;
+  }, [v2]);
+  useLayoutEffect(() => {
     const el = transcript.current;
     if (!el) return;
-    const toFoot = () => { if (pinnedRef.current) el.scrollTop = el.scrollHeight; };
-    window.addEventListener("resize", toFoot);
-    const observer = "ResizeObserver" in globalThis ? new ResizeObserver(toFoot) : null;
+    window.addEventListener("resize", restoreScroll);
+    const observer = "ResizeObserver" in globalThis ? new ResizeObserver(restoreScroll) : null;
     observer?.observe(el);
-    return () => { window.removeEventListener("resize", toFoot); observer?.disconnect(); };
-  }, []);
+    if (content.current) observer?.observe(content.current);
+    return () => { window.removeEventListener("resize", restoreScroll); observer?.disconnect(); };
+  }, [restoreScroll]);
+  useLayoutEffect(() => {
+    if (v2) restoreScroll();
+  }, [v2, restoreScroll, scope, chat.turns.length, echoes.length]);
   const jumpToLatest = useCallback(() => {
-    foot.current?.scrollIntoView({ behavior: "smooth" });
-    rePin();
-  }, [rePin]);
+    remember(null);
+    if (v2) restoreScroll();
+    else foot.current?.scrollIntoView({ behavior: "smooth" });
+  }, [remember, restoreScroll, v2]);
   // The decision cursor: updated synchronously where the state is updated asynchronously, so two
   // arrivals in one tick still see the cursor the first one left.
   const seenRef = useRef(0);
@@ -686,7 +712,6 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
     setModelSource("unknown");
     setCcSuggestion(null);
     setActiveSuggestion(null);
-    rePin();
   }, [project, sessionId, machine, seat, revision]);
 
   // Discovery is only a hint. Never give a raw surface to the composer, even
@@ -973,11 +998,14 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
     const spoken = chat.turns.filter(t => t.blocks.some(b => b.kind === "text")).length;
     const added = Math.max(0, spoken - spokenSeen.current);
     spokenSeen.current = spoken;
-    if (pinnedRef.current) foot.current?.scrollIntoView({ behavior: "smooth" });
-    else if (chat.turns.length) { setUnseen(true); if (added) setUnseenCount(n => n + added); }
-  }, [chat.turns.length, echoes.length]);
-  // A different session or project starts at its foot.
-  useEffect(() => { rePin(); }, [project, history, rePin]);
+    if (readingTop.current === null) {
+      if (!v2) foot.current?.scrollIntoView({ behavior: "smooth" });
+    } else if (chat.turns.length) {
+      if (restoring.current) { restoring.current = false; return; }
+      setUnseen(true);
+      if (added) setUnseenCount(n => n + added);
+    }
+  }, [chat.turns.length, echoes.length, v2]);
 
   const working = status === "working";
   useEffect(() => {
@@ -1040,8 +1068,10 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
     return () => { reading = false; };
   }, [unknown, active, binding, invokeFn]);
   useEffect(() => {
-    if (pinnedRef.current && (live || showTerminal)) foot.current?.scrollIntoView({ behavior: "smooth" });
-  }, [live, showTerminal, preview]);
+    if (readingTop.current !== null || !(live || showTerminal)) return;
+    if (v2) restoreScroll();
+    else foot.current?.scrollIntoView({ behavior: "smooth" });
+  }, [live, showTerminal, preview, v2, restoreScroll]);
   const openAsk: OpenQuestion | null = activeLiveAsk
     ? { tool_id: activeLiveAsk.tool_use_id ?? askKey(activeLiveAsk), questions: activeLiveAsk.questions }
     : null;
@@ -1432,7 +1462,7 @@ export function Chat({ project, onOpenTerminal, seat = "orchestrator", machine, 
               : "Nothing said yet. Type below and it reaches the session exactly as if you had typed it in the terminal."}
           </div>
         )}
-        {v2 && <Transcript turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)}>
+        {v2 && <Transcript ref={content} turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)}>
           {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 working={working} onSent={sync}
             send={(text, target) => invokeFn("pane_send", { target, text })} />}
           {!history && (working || status === "blocked") && (

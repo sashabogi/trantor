@@ -141,3 +141,17 @@ export function watchTerminalPrompts(listener: () => void) {
     window.removeEventListener("storage", listener);
   };
 }
+
+// A reader can intentionally stop at zero. Only "latest" or a missing preference means follow.
+export function loadChatTop(project: string, store: Store | null = domStore()): number | null {
+  try {
+    const raw = store?.getItem("trantor.chat.scroll." + project);
+    const top = raw ? Number(raw) : NaN;
+    return Number.isFinite(top) && top >= 0 ? top : null;
+  } catch { return null; }
+}
+
+export function saveChatTop(project: string, top: number | null, store: Store | null = domStore()): void {
+  try { store?.setItem("trantor.chat.scroll." + project, String(top ?? "latest")); }
+  catch { /* The mounted viewport still remembers the position. */ }
+}

@@ -18,7 +18,7 @@ const PANES: WorkspacePanes = { ...DEFAULT_PANES, TerminalPane: () => <div data-
 const now = Date.now();
 const PEERS: Peer[] = [{ session: "orchestrator:trantor", project: "trantor", online: true, lastSeen: now, kind: "agent", llm: "claude" }];
 const client = () => new HubClient("http://hub.test", async ({ path }) => {
-  if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS }) };
+  if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers: PEERS.map(peer => ({ ...peer, project, session: "orchestrator:" + project })) }) };
   if (path.startsWith("/review")) return { status: 404, body: JSON.stringify({ error: "no review" }) };
   return { status: 200, body: JSON.stringify({ tasks: [], holds: [], entries: [], messages: [] }) };
 });
@@ -32,9 +32,11 @@ let host: HTMLDivElement;
 let root: Root;
 let mem: Map<string, string>;
 let watches: number;
+let project: string;
 beforeEach(() => {
   vi.useFakeTimers();
   watches = 0;
+  project = "trantor";
   mem = new Map([[MODE_KEY, "orchestrator"]]);
   vi.stubGlobal("innerWidth", 1440);
   vi.stubGlobal("localStorage", {
@@ -44,10 +46,10 @@ beforeEach(() => {
   mockIPC((command, args) => {
     // SAFETY: mockIPC types args as unknown; orchestrator_chat is invoked with a named `after` cursor.
     const named = (args ?? {}) as { after?: number };
-    if (command === "herdr_seats") return JSON.stringify([{ project: "trantor", agent: "orchestrator", surface: "s1", kind: "orch" }]);
+    if (command === "herdr_seats") return JSON.stringify([{ project, agent: "orchestrator", surface: "s1", kind: "orch" }]);
     if (command === "identity_name") return "operator";
     if (command === "orchestrator_chat") return JSON.stringify(named.after ? [[], [], 2, META] : [TURNS, [], 2, META]);
-    if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches, binding: { project: "trantor", machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "s1", worktree: "/projects/p" } }; }
+    if (command === "chat_watch") { watches += 1; return { current: 2, generation: watches, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "session-" + watches, pane: "s1", worktree: "/projects/p" } }; }
     if (command === "orchestrator_status") return "idle";
     if (command === "sessions_list") return "[]";
     if (command === "handoff_states") return [];
@@ -65,13 +67,13 @@ afterEach(async () => {
   await act(async () => { root.unmount(); });
   vi.clearAllTimers();
   vi.useRealTimers();
-  host.remove(); clearMocks(); vi.unstubAllGlobals();
+  host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const mount = async () => {
   await act(async () => {
-    root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => {}} /></WorkspacePanesContext.Provider>);
+    root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={client()} project={project} onNavigate={() => {}} /></WorkspacePanesContext.Provider>);
     await vi.advanceTimersByTimeAsync(30);
     await vi.advanceTimersByTimeAsync(30);
   });
@@ -142,5 +144,95 @@ describe("the session chat across mode switches (#14733)", () => {
         if (mode !== "mixed") expect(top).toBe(1800);
       }
     });
+  });
+});
+
+describe("orchestrator reading position (#16418)", () => {
+  const viewport = () => {
+    const el = panel()?.querySelector<HTMLElement>('[data-testid="transcript"]')?.parentElement;
+    if (!el) throw new Error("missing chat viewport");
+    return el;
+  };
+  const scroll = (top: number) => act(() => {
+    viewport().scrollTop = top;
+    viewport().dispatchEvent(new Event("scroll"));
+  });
+  const switchTo = async (name: string) => {
+    project = name;
+    await mount();
+  };
+  const reopen = async () => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await mount();
+  };
+  let height: number;
+  let resized: Map<Element, () => void>;
+  beforeEach(() => {
+    height = 1800;
+    resized = new Map();
+    vi.stubGlobal("ResizeObserver", class extends ResizeObserver {
+      constructor(private notify: ResizeObserverCallback) { super(notify); }
+      observe(target: Element) { resized.set(target, () => this.notify([], this)); }
+    });
+    // happy-dom has no layout. Only the loaded transcript overflows, and hidden faces have no box.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.closest("[inert]") ? 0 : 400;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.querySelector(':scope > [data-testid="transcript"]')?.textContent?.includes("published") ? height : 0;
+    });
+  });
+
+  it("pins after async history loads, including a fresh mount after handoff", async () => {
+    await mount();
+    expect(viewport().scrollTop).toBeGreaterThanOrEqual(1400);
+    await reopen();
+    expect(viewport().scrollTop).toBeGreaterThanOrEqual(1400);
+  });
+
+  it("restores separate offsets across projects and relaunch, and forgets them on Latest", async () => {
+    await mount();
+    scroll(175);
+    scroll(315);
+    await reopen();
+    expect(viewport().scrollTop).toBe(315);
+    await switchTo("other");
+    scroll(0);
+    await switchTo("trantor");
+    expect(viewport().scrollTop).toBe(315);
+    const latest = panel()?.querySelector<HTMLButtonElement>('[data-testid="latest-pill"]');
+    expect(latest?.textContent).toBe("Latest");
+    act(() => latest?.click());
+    await switchTo("other");
+    expect(viewport().scrollTop).toBe(0);
+    expect(panel()?.querySelector('[data-testid="latest-pill"]')).toBeTruthy();
+    await switchTo("trantor");
+    expect(viewport().scrollTop).toBeGreaterThanOrEqual(1400);
+  });
+
+  it("ignores hidden scroll events and restores the position on Terminal to Chat", async () => {
+    await mount();
+    const face = (label: string) => act(() => {
+      const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Session view"] button');
+      [...buttons].find(b => b.textContent === label)?.click();
+    });
+    const content = viewport().querySelector('[data-testid="transcript"]');
+    if (!content) throw new Error("missing transcript");
+    height = 2600;
+    act(() => resized.get(content)?.());
+    expect(viewport().scrollTop).toBeGreaterThanOrEqual(2200);
+    face("Terminal");
+    scroll(0);
+    face("Chat");
+    act(() => resized.get(viewport())?.());
+    expect(viewport().scrollTop).toBeGreaterThanOrEqual(2200);
+    scroll(372);
+    face("Terminal");
+    expect(viewport().closest("[inert]")).toBeTruthy();
+    scroll(0);
+    face("Chat");
+    act(() => resized.get(viewport())?.());
+    expect(viewport().scrollTop).toBe(372);
   });
 });
