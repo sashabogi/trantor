@@ -260,7 +260,7 @@ export function JumpPalette({
               <button key={entry.prompt.id} id={`${listId}-${i}`} type="button" role="option" tabIndex={-1}
                 aria-selected={i === selected} data-saved-prompt={entry.prompt.id}
                 onClick={() => activate(entry)} onMouseEnter={() => setSel(i)} className={`${ROW} ${rowTone(i === selected)} rounded-md`}>
-                <Sparkles size={15} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />
+                <UIIcon icon={Sparkles} size={16} aria-hidden className="shrink-0 text-[var(--v2-accent-text)]" />
                 <span className="shrink-0 font-medium text-[var(--v2-text)]">{entry.prompt.name}</span>
                 <span className="v2-mono shrink-0 rounded bg-[var(--v2-panel-2)] px-1.5 py-0.5 text-v2-small text-[var(--v2-text-2)]">Run in {activeProject}</span>
                 <span className="min-w-0 flex-1 truncate text-v2-small text-[var(--v2-muted)]">{entry.prompt.text}</span>

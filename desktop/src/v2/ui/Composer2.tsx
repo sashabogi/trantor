@@ -206,7 +206,7 @@ function SavedPromptMenu({ prompts, onRun }: { prompts: readonly SavedPrompt[]; 
   return (
     <span ref={trigger} className="inline-flex shrink-0">
       <IconButton label="Run a saved prompt" title="Run a saved prompt" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <Sparkles size={14} aria-hidden />
+        <UIIcon icon={Sparkles} size={14} aria-hidden />
       </IconButton>
       <Menu open={open} onClose={() => setOpen(false)} label="Saved prompts" anchorRef={trigger} placement="top" align="right">
         <MenuHeading>Saved prompts</MenuHeading>
