@@ -157,7 +157,8 @@ describe("S-graph-refresh · the graph follows the watcher and the scope", () =>
     evidence.push("project scope: no new.ts");
 
     render("kimi");
-    expect(host.textContent).toContain("building the graph of seat/kimi");
+    expect(host.querySelector('[data-testid="graph-canvas"] [aria-busy="true"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("building the graph of seat/kimi");
     await flush();
     expect(h.graph).toHaveBeenLastCalledWith("p", "kimi");
     expect(card("lib/new.ts"), "the seat's uncommitted file is on the seat scope's canvas").not.toBeNull();

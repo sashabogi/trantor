@@ -4,11 +4,12 @@
 // offers the project plus this project's seats — MacBook rows and other projects filtered out.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubClient } from "../../../shared/api/client";
 import { GraphLens } from "./GraphLens";
 import type { GraphApi } from "./graphApi";
 import { resetGraphViewStates } from "./graphViewState";
+import { stubMemoryStorage } from "../../../v2/ui/memoryStorage.testkit";
 import { SIX_NODE_CLUSTERS, SIX_NODE_GRAPH } from "./fixture";
 
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know.
@@ -16,10 +17,11 @@ import { SIX_NODE_CLUSTERS, SIX_NODE_GRAPH } from "./fixture";
 
 const flush = async () => { await act(async () => { await Promise.resolve(); }); };
 
-const fakeApi = (): GraphApi => ({
+const fakeApi = (over: Partial<GraphApi> = {}): GraphApi => ({
   graph: async () => SIX_NODE_GRAPH,
   changes: async () => [],
   fileChanges: () => () => {},
+  ...over,
 });
 
 const stubClient = (sessions: string[]): HubClient => Object.assign(Object.create(HubClient.prototype), {
@@ -27,7 +29,7 @@ const stubClient = (sessions: string[]): HubClient => Object.assign(Object.creat
 });
 
 const renderLens = (root: Root, over: {
-  onSeat?: (s: string | null) => void; onOpenFile?: (p: string) => void;
+  onSeat?: (s: string | null) => void; onOpenFile?: (p: string) => void; api?: GraphApi;
 } = {}) => {
   const picked: (string | null)[] = [];
   const opened: string[] = [];
@@ -39,7 +41,7 @@ const renderLens = (root: Root, over: {
       seat={null}
       onSeat={over.onSeat ?? (s => picked.push(s))}
       onOpenFile={over.onOpenFile ?? (p => opened.push(p))}
-      api={fakeApi()}
+      api={over.api ?? fakeApi()}
     />,
   ));
   return { picked, opened };
@@ -50,7 +52,8 @@ describe("GraphLens · the graph as its own top-level lens", () => {
   let root: Root;
 
   beforeEach(() => {
-  resetGraphViewStates();
+    resetGraphViewStates();
+    stubMemoryStorage();
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -59,6 +62,18 @@ describe("GraphLens · the graph as its own top-level lens", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a delayed skeleton while the first graph read is pending", async () => {
+    vi.useFakeTimers();
+    renderLens(root, { api: fakeApi({ graph: () => new Promise(() => {}) }) });
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-testid="graph-canvas"] [aria-busy="true"]')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(host.querySelector('[data-testid="graph-canvas"] [data-loading-phase="loading"] [aria-hidden="true"]')).not.toBeNull();
   });
 
   it("mounts the reused GraphView: header tabs, cluster cards, canvas", async () => {

@@ -25,6 +25,8 @@ import { GRAFT_MISSING, graphApi, isGraphError, type CodeGraphResponse, type Gra
 import { isBuildOutput, quietRebuild, rebuildWorthy } from "./graph/refresh";
 import { graphViewState, saveGraphViewState, type GraphLayout } from "./graph/graphViewState";
 import { unreadCount, unreadMarks, type ChangeStamp, type FileEvent } from "./graph/unread";
+import { Skeleton } from "../../v2/ui/Skeleton";
+import { LoadingState } from "../../v2/ui/Spinner";
 
 const CARD_W = 112;
 const CARD_H = 30;
@@ -396,11 +398,7 @@ export function GraphView({ project, seat, onOpen, api = graphApi }: {
             </div>
           </div>
         ) : !scene || !derived ? (
-          <div className="flex h-full items-center justify-center">
-            <div className="tr-card-ghost max-w-[440px] px-6 py-5 text-center text-[12.5px] leading-relaxed">
-              building the graph of {scopeLabel}…
-            </div>
-          </div>
+          <LoadingState loading label={`Building the graph of ${scopeLabel}…`} skeleton={<Skeleton lines={6} />} />
         ) : scene.placed.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <div className="tr-card-ghost max-w-[440px] px-6 py-5 text-center text-[12.5px] leading-relaxed">

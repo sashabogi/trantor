@@ -12,6 +12,9 @@ import { ProjectHeader, type Lens } from "../project/ProjectHeader";
 import { AgentChip, cleanTitle } from "../../shared/Avatar";
 import { EmptyState } from "../../v2/ui/EmptyState";
 import { InteractiveChip } from "../../v2/ui/InteractiveChip";
+import { Skeleton } from "../../v2/ui/Skeleton";
+import { LoadingState } from "../../v2/ui/Spinner";
+import { ErrorState } from "../../v2/ui/ErrorState";
 
 const KIND_COLOR = (t: string) =>
   t === "message" ? "var(--color-tr-doing)"
@@ -70,6 +73,9 @@ export function Feed({ client, project, lens, onLens }: {
   client: HubClient; project: string; lens: Lens; onLens: (l: Lens) => void;
 }) {
   const [events, setEvents] = useState<HubEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [live, setLive] = useState(false);
   const [chip, setChip] = useState<ChipKey>("all");
   const [open, setOpen] = useState<number | null>(null);
@@ -77,12 +83,12 @@ export function Feed({ client, project, lens, onLens }: {
   // Backfill first so the feed is never empty while waiting for something to happen.
   useEffect(() => {
     let alive = true;
-    setEvents([]); setOpen(null); setChip("all");
+    setEvents([]); setOpen(null); setChip("all"); setError(""); setLoading(true);
     client.events({ project, limit: 200 })
-      .then(r => { if (alive) setEvents((r.events ?? []).slice().reverse()); })
-      .catch(() => {});
+      .then(r => { if (alive) { setEvents((r.events ?? []).slice().reverse()); setLoading(false); } })
+      .catch(e => { if (alive) { setError(e instanceof Error ? e.message : String(e)); setLoading(false); } });
     return () => { alive = false; };
-  }, [client, project]);
+  }, [client, project, attempt]);
 
   // Then live. The stream is hub-wide, so filter to this project — but only when the event carries
   // one; a global event with no project still belongs in view.
@@ -119,7 +125,9 @@ export function Feed({ client, project, lens, onLens }: {
         ))}
       </div>
       <div className="flex-1 overflow-y-auto px-8 pb-4">
-        {visible.map((e, i) => {
+        <LoadingState loading={loading} label={`Loading ${project} events…`} skeleton={<Skeleton lines={6} />} completionLabel="Events loaded" />
+        {!loading && error && <ErrorState title="Feed unavailable" detail={error} onRetry={() => setAttempt(value => value + 1)} />}
+        {!loading && !error && visible.map((e, i) => {
           const ref = cardRef(e);
           return (
             <div key={`${e.id ?? "x"}:${i}`}
@@ -136,7 +144,7 @@ export function Feed({ client, project, lens, onLens }: {
             </div>
           );
         })}
-        {!visible.length && (
+        {!loading && !error && !visible.length && (
           <EmptyState inline title={events.length ? `No ${chip} events in the last ${events.length}.` : "No events yet."} />
         )}
       </div>

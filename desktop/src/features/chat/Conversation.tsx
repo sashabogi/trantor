@@ -3,7 +3,7 @@
 // "what needs an answer from me". A project is a channel, and the roster sits beside it since
 // knowing WHO is in the room is most of the context an operator needs while agents talk.
 import "../../v2/classic-bridge.css";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, MessagesSquare } from "lucide-react";
 
 import type { HubClient, HubEvent, Peer } from "../../shared/api/client";
@@ -15,6 +15,9 @@ import { cleanTitle } from "../../shared/Avatar";
 import { useTasks } from "../../shared/tasks";
 import { ErrorState } from "../../v2/ui/ErrorState";
 import { Select } from "../../v2/ui/Select";
+import { parseCrossSessionMessage, SystemMessage } from "../../v2/chat/SystemMessage";
+import { Skeleton } from "../../v2/ui/Skeleton";
+import { LoadingState } from "../../v2/ui/Spinner";
 
 const ONLINE_MS = 5 * 60 * 1000;
 const BUSY_MS = 90 * 1000;
@@ -42,6 +45,7 @@ export function Conversation({ client, project, me, lens, onLens }: {
   client: HubClient; project: string; me: string; lens: Lens; onLens: (l: Lens) => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [loading, setLoading] = useState(true);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [to, setTo] = useState("all");
   const [text, setText] = useState("");
@@ -53,11 +57,16 @@ export function Conversation({ client, project, me, lens, onLens }: {
 
   // Messages come from the event log rather than /inbox: /inbox is per-recipient, and this view is
   // the whole ROOM — including traffic between two agents that was never addressed to us.
-  const load = () => client.events({ project, type: "message", limit: 200 })
+  const load = useCallback(() => client.events({ project, type: "message", limit: 200 })
     .then(r => setMsgs(toMsgs(r.events ?? [])))
-    .catch(e => setErr(String(e.message || e)));
+    .catch(e => setErr(String(e.message || e))), [client, project]);
 
-  useEffect(() => { setMsgs([]); setErr(null); load(); }, [client, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let alive = true;
+    setMsgs([]); setErr(null); setLoading(true);
+    void load().finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [client, project, load]);
 
   useEffect(() => {
     const t = setInterval(() => client.peers().then(setPeers).catch(() => {}), 15000);
@@ -84,7 +93,7 @@ export function Conversation({ client, project, me, lens, onLens }: {
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true); setErr(null);
-    try { await client.send(to, text.trim(), project); setText(""); load(); }
+    try { await client.send(to, text.trim(), project); setText(""); await load(); }
     catch (e) { setErr(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -136,8 +145,9 @@ export function Conversation({ client, project, me, lens, onLens }: {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto px-8 py-2">
+            <LoadingState loading={loading} label={`Loading ${project} messages…`} skeleton={<Skeleton lines={6} />} completionLabel="Messages loaded" />
             {err && <ErrorState title="Message failed" detail={err} />}
-            {!msgs.length && (
+            {!loading && !err && !msgs.length && (
               /* the beginning of a channel is an invitation, not dead space */
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 <Avatar name={project} size={64} />
@@ -148,9 +158,12 @@ export function Conversation({ client, project, me, lens, onLens }: {
                 </div>
               </div>
             )}
-            {(() => {
-              const MsgRow = ({ m, first, dense }: { m: Msg; first: boolean; dense?: boolean }) => (
-                <div className={`flex gap-3 ${first ? (dense ? "mt-2.5" : "mt-4") : "mt-0.5"}`}>
+            {!loading && (() => {
+              const MsgRow = ({ m, first, dense }: { m: Msg; first: boolean; dense?: boolean }) => {
+                const system = parseCrossSessionMessage(m.text);
+                if (system) return <SystemMessage message={system} />;
+                return (
+                  <div className={`flex gap-3 ${first ? (dense ? "mt-2.5" : "mt-4") : "mt-0.5"}`}>
                   <span className="w-[30px] shrink-0">
                     {first && <Avatar name={m.by} llm={peerOf(m.by)?.llm} size={30} />}
                   </span>
@@ -176,7 +189,8 @@ export function Conversation({ client, project, me, lens, onLens }: {
                     <div className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">{m.text}</div>
                   </div>
                 </div>
-              );
+                );
+              };
               return rows.map((r, i) => {
                 if (r.kind === "day") return (
                   <div key={`d${i}`} className="my-4 flex items-center gap-3">

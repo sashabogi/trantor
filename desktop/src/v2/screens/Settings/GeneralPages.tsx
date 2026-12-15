@@ -164,7 +164,7 @@ export function AppearanceRows() {
         { value: "calm", label: "Calm" }, { value: "standard", label: "Standard" }, { value: "lively", label: "Lively" },
       ]} />
     </Row>
-    <Row title="Density" body="Choose how much space controls use. Text remains readable at every density.">
+    <Row title="Density" body="Choose how much space controls use. Text remains readable at every density. Comfortable starts escalation episodes expanded; Compact and Standard fold them.">
       <Seg label="Density" value={appearance.density} onChange={density => save({ density })} options={[
         { value: "compact", label: "Compact" }, { value: "standard", label: "Standard" }, { value: "comfortable", label: "Comfortable" },
       ]} />

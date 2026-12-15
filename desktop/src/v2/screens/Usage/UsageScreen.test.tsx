@@ -77,9 +77,11 @@ describe("UsageScreen", () => {
     await mount();
     expect(host.querySelector('[data-kpi="api"]')).toBeNull();
     const spend = host.querySelector('[data-kpi="spend"]');
-    expect(spend?.textContent).toContain("Unavailable");
+    expect(spend?.textContent).toContain("Unavailable for 14 days");
     expect(spend?.getAttribute("data-unavailable")).toBe("true");
     expect(spend?.textContent).not.toMatch(/\$0/);
+    expect(host.querySelectorAll("[data-econ-unavailable]")).toHaveLength(1);
+    expect(host.querySelector("[data-econ-unavailable]")?.textContent).toContain("14 days");
   });
 
   it("switches the daily chart to a table", async () => {
@@ -160,14 +162,16 @@ describe("UsageScreen", () => {
     expect(host.querySelector('[data-kpi="turns"]')).toBeNull();
   });
 
-  it("a failed economics read names the failure on every money tile instead of a range or zero", async () => {
+  it("a failed economics read uses one range note instead of repeating the error on every tile", async () => {
     await mount("", Date.now(), learning(), { economics: new Error("economics timed out") });
     click("All time");
     for (const key of ["tokens", "spend", "saved"]) {
       const tile = host.querySelector(`[data-kpi="${key}"]`);
-      expect(tile?.textContent).toContain("Unavailable");
-      expect(tile?.textContent).toContain("economics timed out");
+      expect(tile?.textContent).toContain("Unavailable for All time");
+      expect(tile?.textContent).not.toContain("economics timed out");
     }
+    expect(host.querySelectorAll("[data-econ-unavailable]")).toHaveLength(1);
+    expect(host.querySelector("[data-econ-unavailable]")?.textContent).toContain("economics timed out");
   });
 
   it("a failed plans read is an inline error with Retry", async () => {

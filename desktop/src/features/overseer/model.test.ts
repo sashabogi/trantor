@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dutyActions, episodeCards, escalationLedger, policyProjects, quietEvidence } from "./model";
+import { dutyActions, episodeCards, escalationEpisodes, escalationLedger, policyProjects, quietEvidence } from "./model";
 import type { HubEvent, OverseerStatus, Peer } from "../../shared/api/client";
 
 const status = (s: Partial<OverseerStatus>): OverseerStatus => ({
@@ -51,6 +51,18 @@ describe("duty and escalation rows", () => {
     ];
     expect(dutyActions(events, "claude:trantor-duty").map(e => e.ts)).toEqual([3, 2]);
     expect(escalationLedger(events).map(e => e.ts)).toEqual([2]);
+  });
+
+  it("rolls repeated delivery alerts into one clean episode with route, reason and details", () => {
+    const events: HubEvent[] = [
+      { id: 2, ts: 20, type: "message", project: "trantor", by: "hub:duty", text: "⚠️ UNDELIVERED for 2m: #77 codex:trantor -> glm:trantor — \"please review\"" },
+      { id: 1, ts: 10, type: "message", project: "trantor", by: "hub:duty", text: "⚠️ UNDELIVERED for 12m: #77 codex:trantor -> glm:trantor — \"please review\"" },
+    ];
+    const rows = escalationEpisodes(events);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: "message:77", from: "codex:trantor", to: "glm:trantor", reason: "please review", ts: 20 });
+    expect(rows[0].events).toHaveLength(2);
+    expect(rows[0].events.map(event => event.text).join(" ")).not.toContain("⚠");
   });
 });
 

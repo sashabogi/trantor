@@ -86,6 +86,43 @@ export function escalationLedger(events: HubEvent[]): HubEvent[] {
     .sort((a, b) => b.ts - a.ts);
 }
 
+export type EscalationEpisode = {
+  key: string;
+  project: string;
+  from: string;
+  to: string;
+  reason: string;
+  ts: number;
+  events: HubEvent[];
+};
+
+function cleanEscalationText(text: string): string {
+  return text.replace(/^\s*\p{Extended_Pictographic}(?:\uFE0F)?\s*/u, "").trim();
+}
+
+export function escalationEpisodes(events: HubEvent[]): EscalationEpisode[] {
+  const by = new Map<string, EscalationEpisode>();
+  for (const original of escalationLedger(events)) {
+    const event = { ...original,
+      text: cleanEscalationText(original.text ?? ""),
+      detail: original.detail ? cleanEscalationText(original.detail) : original.detail,
+    };
+    const text = event.text ?? "";
+    const rest = text.replace(/^UNDELIVERED(?:\s+for\s+[^:]+)?\s*:\s*/i, "");
+    const route = /^(?:#(\d+)\s+)?(\S+)\s+->\s+(\S+)(?:\s+[—-]\s+([\s\S]*))?$/.exec(rest);
+    const project = event.project || "fleet";
+    const from = route?.[2] ?? event.by ?? "unknown";
+    const to = route?.[3] ?? event.toSession ?? "unknown";
+    const rawReason = route?.[4] ?? event.detail ?? rest;
+    const reason = rawReason.trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\s+/g, " ") || "Delivery needs attention";
+    const key = route?.[1] ? `message:${route[1]}` : `route:${project}|${from}|${to}|${reason}`;
+    const current = by.get(key);
+    if (current) current.events.push(event);
+    else by.set(key, { key, project, from, to, reason, ts: event.ts, events: [event] });
+  }
+  return [...by.values()];
+}
+
 export function policyProjects(status: OverseerStatus): string[] {
   const projects = new Set(Object.keys(status.autonomy).filter(p => p !== "*"));
   for (const l of status.links) for (const p of l.projects) projects.add(p);
