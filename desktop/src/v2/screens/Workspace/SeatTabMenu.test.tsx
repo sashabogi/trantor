@@ -117,15 +117,15 @@ describe("the seat tab's hover card and its menu (#14842)", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("opens after a short rest, below the tab, and drops the Machine row", async () => {
+  it("opens below the tab with the machine secondary to the seat name", async () => {
     await mount();
     await enter(tabBox("codex-8"));
     await rest(300);
     expect(card()).toBeNull();
     await rest(150);
     expect(card()).toBeTruthy();
-    expect(card()?.querySelector('[data-row="Machine"]')).toBeNull();
-    expect(tabBox("codex-8")?.querySelector("[data-tab-badge]")?.textContent).toBe("remotehost");
+    expect(card()?.querySelector("[data-seat-machine]")?.textContent).toBe("remotehost");
+    expect(tabBox("codex-8")?.querySelector("[data-tab-badge]")?.textContent).toBe("codex-8");
   });
 
   it("a right-click closes the card, it stays closed after the menu closes until the pointer re-enters", async () => {
@@ -167,10 +167,10 @@ describe("a working seat's astronaut (#14842)", () => {
     expect(art?.querySelector(".v2-sa.working .ky")).toBeTruthy();
   });
 
-  it("the machine caption sits under the astronaut instead of over its typing hands", async () => {
+  it("the seat caption sits under the astronaut instead of over its typing hands", async () => {
     await mount();
     const button = tabBox("codex-8")?.querySelector<HTMLElement>('[role="tab"]');
-    expect(tabBox("codex-8")?.querySelector("[data-tab-badge]")?.textContent).toBe("remotehost");
+    expect(tabBox("codex-8")?.querySelector("[data-tab-badge]")?.textContent).toBe("codex-8");
     expect(button?.className).toContain("items-start");
     expect(button?.className).not.toContain("items-center");
   });

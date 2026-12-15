@@ -1,3 +1,5 @@
+import { MachineLoad } from "../../ui/MachineLoad";
+import { MachineName } from "../../../features/machines/MachineName";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Dashboard's smaller panels: stat tiles, Your move, Collisions, Machines (#13986).
 import { Flame, Server, Wallet } from "lucide-react";
@@ -126,11 +128,11 @@ export function Machines({ report, peers }: { report: MachinesHealthReport | nul
         const seatsLine = `${seats.length} ${seats.length === 1 ? "seat" : "seats"}`;
         return (
           <div key={machine} data-machine={machine} className="flex flex-col gap-2 rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3" style={{ opacity: stale ? 0.55 : 1 }}>
-            <div className="flex items-center justify-between text-v2-base font-medium">
-              <span>{machine}</span><span className="text-v2-small font-normal text-[var(--v2-muted)]">{!m ? seatsLine : stale ? "stale" : machineHealthLine(m)}</span>
+            <div className="flex min-w-0 flex-col gap-1 text-v2-base font-medium">
+              <span className="truncate" title={machine}><MachineName label={machine} /></span><span className="text-v2-small font-normal text-[var(--v2-muted)]">{!m ? seatsLine : stale ? "stale" : machineHealthLine(m)}</span>
             </div>
             {m ? <>
-              <Bar label="Load" pct={m.cpuPct} text={`${Math.round(m.cpuPct)}%`} />
+              <MachineLoad pct={m.cpuPct} />
               <Bar label="Memory" pct={m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0} text={m.memTotal ? `${Math.round((m.memUsed / m.memTotal) * 100)}%` : "unknown"} />
             </> : <p className="m-0 text-v2-small text-[var(--v2-muted)]">No health heartbeat from this machine.</p>}
           </div>

@@ -1,13 +1,10 @@
+import { machineLoad } from "./machineLoad";
 // #13920: live CPU/memory per seat-hosting machine, in the fleet bar beside the seat counts.
 // Monitoring doctrine — STATE, not events: the hub keeps the latest beat per machine, and the
 // greyed "stale" mark IS the honest "unreachable" signal (no alerts). No reporting machine, no
 // segment. Memory renders as GB = GiB-rounded used/total, like every system monitor.
-import { useCallback, useEffect, useState } from "react";
+import { useMachineHealthReading } from "./machineHealthStore";
 import { HubClient, type MachineHealthRow, type MachinesHealthReport } from "../../shared/api/client";
-
-const LOCAL_HUB = "http://127.0.0.1:4477";
-// The runner beats every ~30s; a beat plus this poll keeps the bar within ~30s of a load change.
-const REFRESH_MS = 10_000;
 
 const GiB = 2 ** 30;
 const gb = (bytes: number) => Math.round(bytes / GiB);
@@ -17,7 +14,7 @@ export function machineStale(m: MachineHealthRow, staleAfterMs: number | undefin
 }
 
 export function machineHealthLine(m: MachineHealthRow): string {
-  return `CPU ${Math.round(m.cpuPct)}% · ${gb(m.memUsed)}/${gb(m.memTotal)} GB`;
+  return `Load ${machineLoad(m.cpuPct).text} · ${gb(m.memUsed)}/${gb(m.memTotal)} GB`;
 }
 
 /** The bar segment: one greyed, marked row per machine. Pure — the tests feed rows directly. */
@@ -44,28 +41,8 @@ export function MachineHealthRows({ report }: { report: MachinesHealthReport | n
   );
 }
 
-/** Latest beats from the app's hub (local hub as fallback), refreshed often enough that a load
- * change shows within ~30s. A failed fetch keeps the last report; staleness is recomputed on a
- * local tick so a silent hub flips the marker without new data. */
+/** All screens share the latest beat and the refresh interval chosen in Machines Settings.
+ * Failed reads retain the report; polling ticks still age it into the stale state. */
 export function useMachinesHealth(client: HubClient): MachinesHealthReport | null {
-  const [report, setReport] = useState<MachinesHealthReport | null>(null);
-  // The clock tick re-renders on the same cadence even when the fetch keeps failing, so a silent
-  // hub still flips `stale` on time — staleness must never wait for fresh data to stop arriving.
-  const [, setClock] = useState(0);
-  const isLocal = client.baseUrl.includes("127.0.0.1") || client.baseUrl.includes("localhost");
-  const pull = useCallback(async () => {
-    const read = isLocal
-      ? client.machinesHealth()
-      : client.machinesHealth().catch(() => new HubClient(LOCAL_HUB).machinesHealth());
-    await read.then(r => { setReport(r); }).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
-  useEffect(() => {
-    let alive = true;
-    const tick = () => { if (!alive) return; void pull(); setClock(c => c + 1); };
-    void pull();
-    const t = setInterval(tick, REFRESH_MS);
-    return () => { alive = false; clearInterval(t); };
-  }, [pull]);
-  return report;
+  return useMachineHealthReading(client).value;
 }

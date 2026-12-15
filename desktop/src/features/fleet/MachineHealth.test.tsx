@@ -25,14 +25,14 @@ describe("MachineHealthRows — fresh, stale, absent", () => {
   it("renders the live numbers for a fresh machine, un-greyed", async () => {
     await render({ machines: [remotehost], staleAfterMs: 90_000 });
     const row = host.querySelector('[data-machine="remotehost"]');
-    expect(row?.textContent).toBe("remotehostCPU 34% · 21/62 GB");
+    expect(row?.textContent).toBe("remotehostLoad 34% · 21/62 GB");
     expect(row?.className).not.toContain("opacity-45");
   });
 
   it("greys a stale machine and says so instead of passing old numbers off as live", async () => {
     await render({ machines: [{ ...remotehost, ts: Date.now() - 120_000 }], staleAfterMs: 90_000 });
     const row = host.querySelector('[data-machine="remotehost"]');
-    expect(row?.textContent).toContain("CPU 34% · 21/62 GB · stale");
+    expect(row?.textContent).toContain("Load 34% · 21/62 GB · stale");
     expect(row?.className).toContain("opacity-45");
     expect(row?.getAttribute("title")).toContain("unreachable");
   });
@@ -46,6 +46,6 @@ describe("MachineHealthRows — fresh, stale, absent", () => {
 
   it("keeps an oversubscribed machine honest: load above the cores reads above 100%", async () => {
     await render({ machines: [{ ...remotehost, cpuPct: 150 }], staleAfterMs: 90_000 });
-    expect(host.textContent).toContain("CPU 150%");
+    expect(host.textContent).toContain("Load 150%");
   });
 });

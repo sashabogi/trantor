@@ -1,3 +1,5 @@
+import { MachineLoad } from "../ui/MachineLoad";
+import { machineLoad } from "../../features/fleet/machineLoad";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Icon } from "../ui/Icon";
 import { useEffect, useState } from "react";
@@ -110,7 +112,7 @@ export function MachinesPopover({
             const hot = stale || (cpuKnown && m.cpuPct > loadWarnPct) || (memPct != null && memPct > memWarnPct);
             const dotColor = stale ? "var(--v2-bad)" : hot ? "var(--v2-warn)" : "var(--v2-ok)";
             const valColor = hot ? "var(--v2-warn)" : "var(--v2-text)";
-            const loadText = cpuKnown ? `${Math.round(m.cpuPct)}%` : "unavailable";
+            const loadText = machineLoad(m.cpuPct).text;
             const memShort = memPct != null ? `${memPct}% mem` : "mem unavailable";
             const memDetail = memKnown ? `${(m.memUsed / GiB).toFixed(1)} of ${(m.memTotal / GiB).toFixed(1)} GiB` : "unavailable";
             const open = !!expanded[m.machine];
@@ -133,6 +135,7 @@ export function MachinesPopover({
                     {stale ? "offline" : `${loadText} load · ${memShort}`}
                   </span>
                 </button>
+                <div className="px-3 pb-2"><MachineLoad pct={m.cpuPct} /></div>
                 {open && (
                   <div data-machine-detail={m.machine} className="flex flex-col gap-1.5 pb-2.5 pl-[38px] pr-3 pt-0.5 text-v2-body text-[var(--v2-muted)]">
                     <div className="flex items-center justify-between gap-3">

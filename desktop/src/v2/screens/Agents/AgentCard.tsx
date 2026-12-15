@@ -1,4 +1,3 @@
-import { BrandMark } from "../../../features/fleet/BrandMark";
 import { Icon as UIIcon } from "../../ui/Icon";
 // One seat on the roster: who, what state, what card, what it may do, its plan, and the actions (#13992).
 import { useOwnMachineId } from "../../ui/useMachineId";
@@ -152,15 +151,12 @@ export function AgentCard(props: AgentCardProps) {
     <article data-presence={view.presence} aria-label={seatLabel(p.session, machineId)}
       className="rounded-xl border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3">
       <div className="flex items-center gap-2.5">
-        <Avatar name={p.session} size={28} presence={view.presence} surface="var(--v2-panel)" />
+        <Avatar name={p.session} llm={view.vendor} size={28} presence={view.presence} surface="var(--v2-panel)" />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <span title={seatLabel(p.session, machineId)} className="min-w-0 flex-1 truncate text-v2-base font-semibold">{seatLabel(p.session, machineId)}</span>
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-v2-small text-[var(--v2-muted)]">
-              <BrandMark icon={view.vendor} size={14} />
-              {view.vendor.toLowerCase()}{model && <> · <span className="text-[var(--v2-text-2)]">{model}</span></>}
-            </span>
           </div>
+          {model && <div className="truncate text-v2-small text-[var(--v2-text-2)]" title={model}>{model}</div>}
           <div className="text-v2-body text-[var(--v2-muted)]">
             <span className="inline-flex items-center gap-1" style={{ color: STATE_COLOR[view.presence] }}>{view.presence === "ready" ? <UIIcon icon={Circle} size={14} aria-hidden /> : view.presence === "offline" ? <UIIcon icon={Unplug} size={14} aria-hidden /> : <StatusGlyph status={view.presence === "working" ? "working" : "needs"} size={14} />}{PRESENCE_LABEL[view.presence]}</span> · {stateLine(view)} · {placeOf(p.machine, p.session, machineId) ?? "machine unknown"}
           </div>

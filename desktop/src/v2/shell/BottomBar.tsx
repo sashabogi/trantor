@@ -1,3 +1,4 @@
+import { MACHINE_LOAD_WARN_PCT, machineLoad } from "../../features/fleet/machineLoad";
 import { Icon as UIIcon } from "../ui/Icon";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,7 +19,7 @@ import type { OrchestratorState } from "./useShellData";
 import { UsagePopover } from "./UsagePopover";
 import { MachinesPopover, type LoadSample } from "./MachinesPopover";
 
-export const MACHINE_LOAD_WARN_PCT = 100;
+export { MACHINE_LOAD_WARN_PCT } from "../../features/fleet/machineLoad";
 export const MACHINE_MEM_WARN_PCT = 85;
 
 const CLIP = 100;
@@ -60,7 +61,7 @@ export function machineWarning(
       : null;
     const memHot = memPct != null && memPct > MACHINE_MEM_WARN_PCT;
     if (cpuHot) {
-      const pct = `${Math.round(m.cpuPct)}%`;
+      const pct = machineLoad(m.cpuPct).text;
       flagged.push({ name: m.machine, short: shortMachineName(m.machine), reason: pct, detail: `${m.machine} load ${pct}` });
     } else if (memHot && memPct != null) {
       flagged.push({ name: m.machine, short: shortMachineName(m.machine), reason: `${memPct}% mem`, detail: `${m.machine} memory ${memPct}%` });

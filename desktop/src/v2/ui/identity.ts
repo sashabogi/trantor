@@ -1,3 +1,4 @@
+import { hueOf } from "../../shared/hue";
 // Monograms and colours for seats and projects, matched to the artboard swatches (#v2-F).
 import { dictGet } from "../../shared/dict";
 
@@ -155,22 +156,15 @@ export const PROJECT_HUE_RING = [
   { color: "var(--v2-project-hue-11)", reserved: false },
 ] as const;
 
-const PROJECT_GRADIENTS: [string, string][] = [
-  ["#4C6BC8", "#2B3A5C"], ["#8A5BD1", "#3B2E52"], ["#C77D4A", "#3A2F28"],
-  ["#B8A04A", "#3A3420"], ["#3E9E7E", "#1F3A31"], ["#5A6CD1", "#23284A"],
-  ["#6BA04A", "#26381C"], ["#4AB8A8", "#1C3835"], ["#4A8FB8", "#1F3442"],
-];
-const PINNED_GRADIENT = { trantor: 0, "example-project-c": 1, "trantor-duty": 2 } as const satisfies Record<string, number>;
+/** Stable palette slot, skipping the four hues reserved for status. */
+export function projectColor(name: string): string {
+  let slot = Math.floor(hueOf(name) / 30) % PROJECT_HUE_RING.length;
+  while (PROJECT_HUE_RING[slot].reserved) slot = (slot + 1) % PROJECT_HUE_RING.length;
+  return PROJECT_HUE_RING[slot].color;
+}
 
 export function projectGradient(name: string): string {
-  let idx: number | undefined = dictGet(PINNED_GRADIENT, name);
-  if (idx === undefined) {
-    let h = 0;
-    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    idx = h % PROJECT_GRADIENTS.length;
-  }
-  const [a, b] = PROJECT_GRADIENTS[idx];
-  return `linear-gradient(135deg, ${a}, ${b})`;
+  return `linear-gradient(180deg, color-mix(in srgb, ${projectColor(name)} 14%, var(--v2-panel)), var(--v2-panel))`;
 }
 
 const MODEL_BRANDS = {

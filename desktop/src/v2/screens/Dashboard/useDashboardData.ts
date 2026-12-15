@@ -1,8 +1,9 @@
+import { useMachineHealthReading } from "../../../features/fleet/machineHealthStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   knownProjects, type Card, type Economics, type FileHold, type HubClient, type LocalSession,
-  type MachinesHealthReport, type Message, type OverseerStatus, type Peer, type Proposal,
+  type Message, type OverseerStatus, type Peer, type Proposal,
 } from "../../../shared/api/client";
 import { hasSeen, onSeenChange } from "../../../shared/seen";
 import { orchRestorables, type RestorableSession } from "../../../features/workspace/herdr";
@@ -56,7 +57,7 @@ export function useDashboardData(client: HubClient) {
   const mail = usePoll<Message[]>(() => client.inbox(identity.value).then(r => (r.messages ?? []).filter(m => m.to === identity.value)),
     [client, identity.value], 30_000, [], !!identity.value);
   const econ = usePoll<Economics | null>(() => client.economics(), [client], SLOW_MS, null);
-  const machines = usePoll<MachinesHealthReport | null>(() => client.machinesHealth(), [client], SLOW_MS, null);
+  const machines = useMachineHealthReading(client);
   const overseer = usePoll<OverseerStatus | null>(() => client.overseerStatus(), [client], SLOW_MS, null);
   const open = usePoll<LocalSession[]>(() => invoke<LocalSession[]>("local_sessions"), [client], 30_000, []);
   const known = usePoll<string[]>(() => knownProjects(), [client], 5 * SLOW_MS, []);
