@@ -14,10 +14,9 @@ import { applyFilters, chipForVendor, currentCard, levelFor, rosterSort, type Sc
 import type { AgentsData } from "./useAgentsData";
 import type { OverseerData } from "./useOverseer";
 
-export type RosterTabProps = { client: HubClient; project: string; data: AgentsData; ov: OverseerData; crew: Crew; onNavigate: Navigate };
+export type RosterTabProps = { scope: Scope; onScope: (scope: Scope) => void; client: HubClient; project: string; data: AgentsData; ov: OverseerData; crew: Crew; onNavigate: Navigate };
 
-export function RosterTab({ client, project, data, ov, crew, onNavigate }: RosterTabProps) {
-  const [scope, setScope] = useState<Scope>("project");
+export function RosterTab({ scope, onScope: setScope, client, project, data, ov, crew, onNavigate }: RosterTabProps) {
   const [state, setState] = useState<StateFilter>("all");
   const shown = rosterSort(applyFilters(data.views, scope, project, state));
   const elsewhere = rosterSort(data.views.filter(v => v.project !== project && v.presence !== "offline"));

@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
+import { FLEET_PREFERENCES_KEY } from "../../shell/fleetPreferences";
 import { AgentsScreen } from "./index";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,6 +44,8 @@ let crewResult: CliOutcome;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
   cliCalls = [];
   crewResult = { ok: true };
   mockIPC((command, args) => {
@@ -67,7 +70,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 50)); });
 const mount = async (onNavigate = vi.fn()) => {
@@ -85,8 +88,28 @@ const pick = async (triggerText: string, menuLabel: string, item: string) => {
 };
 
 describe("AgentsScreen", () => {
+  it("opens the fleet roster on All projects with matching header counts", async () => {
+    await mount();
+    expect(textButton("All projects")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('article[aria-label="deepseek-2"]')).not.toBeNull();
+    expect(host.querySelector('[data-page-header]')?.textContent).toContain("All projects");
+    expect(host.textContent).not.toContain("Elsewhere · seats in other projects");
+  });
+
+  it("honors the configured project roster default and still allows All projects", async () => {
+    localStorage.setItem(FLEET_PREFERENCES_KEY, JSON.stringify({ allProjectsRoster: false }));
+    await mount();
+    expect(textButton("This project")?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('article[aria-label="deepseek-2"]')).toBeNull();
+    expect(host.querySelector('[data-page-header]')?.textContent).toContain("trantor");
+    await act(async () => { textButton("All projects")?.click(); });
+    expect(host.querySelector('article[aria-label="deepseek-2"]')).not.toBeNull();
+    expect(host.querySelector('[data-page-header]')?.textContent).toContain("All projects");
+  });
+
   it("lists this project's seats, sorted, with titled icon actions and the Overseer column", async () => {
     const onNavigate = await mount();
+    await act(async () => { textButton("This project")?.click(); });
     // working codex-8 and glm-5 sort before ready kimi-9; deepseek-2 lives in another project
     expect([...host.querySelectorAll("article")].map(a => a.getAttribute("aria-label"))).toEqual(["codex-8", "glm-5", "kimi-9"]);
     for (const b of host.querySelectorAll<HTMLButtonElement>("article button[aria-label]")) expect(b.title).not.toBe("");

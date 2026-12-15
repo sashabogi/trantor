@@ -104,7 +104,9 @@ async function createProject(name: string) {
 
 describe("Start a project in the 2.0 shell", () => {
   it("opens the same sheet from the top bar switcher", async () => {
+    localStorage.setItem("trantor.v2.rail.open", JSON.stringify(["example-project-c"]));
     await mount();
+    await click(need('nav button[aria-label="example-project-c"]'));
     await click(q('button[title="Switch project"]'));
     const first = q('[role="menu"][aria-label="Projects"] [role="menuitem"]');
     expect(first?.textContent).toContain("Start a project");
@@ -280,8 +282,7 @@ describe("Start a project in the 2.0 shell", () => {
 
   it("does not offer a Plan first checkbox or assume the session's starting mode", async () => {
     await mount();
-    await click(q('button[title="Switch project"]'));
-    await click(byText('[role="menuitem"]', "Start a project"));
+    await click(need('button[aria-label="Start a project"]'));
     expect(dialog()?.querySelector('input[type="checkbox"]')).toBeNull();
     expect(dialog()?.textContent).not.toMatch(/plan first/i);
     await key(need('[role="dialog"]'), { key: "Escape" });
