@@ -4,7 +4,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 // Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
 // frequent fleet screens move below it.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
+import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import { shellProjectStyle } from "./ProjectFrame";
 import { NavRow } from "../ui/NavRow";
@@ -20,6 +20,7 @@ import { openSettingsAt, watchSettingsSection } from "./settingsIntent";
 import { MODE_CONFIG, useShellMode } from "./shellMode";
 import { MenuItem, Popover } from "./Popover";
 import { markLabel, nextAfterClose, noDecisions, pickMark, useOpenProjects, type DecisionsFor, type RailMark } from "./openProjects";
+import { useLearningRail } from "./learningPreference";
 
 function readExpanded(key: string) {
   try { return localStorage.getItem(key) === "true"; } catch { return false; }
@@ -97,6 +98,7 @@ const FLEET_TOP: FleetEntry[] = [
   { screen: "inbox", label: "Inbox", icon: <UIIcon icon={Inbox} size={16} aria-hidden /> },
 ];
 const FLEET_BOTTOM: FleetEntry[] = [
+  { screen: "learning", label: "Learning", icon: <UIIcon icon={BookOpen} size={16} /> },
   { screen: "messages", label: "Messages", icon: <UIIcon icon={MessagesSquare} size={16} aria-hidden /> },
   { screen: "agents", label: "Agents", icon: <UIIcon icon={Bot} size={16} aria-hidden /> },
   { screen: "usage", label: "Usage and costs", icon: <UIIcon icon={Gauge} size={16} aria-hidden /> },
@@ -109,6 +111,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
   const { railKey, landing } = MODE_CONFIG[useShellMode()];
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const expanded = picked[railKey] ?? readExpanded(railKey);
+  const showLearning = useLearningRail();
   const inProject = isLensScreen(screen);
   const { open, close, closeOthers } = useOpenProjects(project, inProject, live);
   // A stored name the hub no longer knows stays stored but is not drawn, unless it is live or on screen.
@@ -220,7 +223,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
         </section>
       </div>
       <div data-fleet="bottom" className={`mb-2.5 flex shrink-0 flex-col gap-1 border-t border-[var(--v2-edge)] pt-1.5 ${expanded ? "" : "items-center"}`}>
-        {FLEET_BOTTOM.map(fleet)}
+        {FLEET_BOTTOM.filter(entry => entry.screen !== "learning" || showLearning).map(fleet)}
         {update?.updateAvailable && (
           <RailButton label={`Update v${update.latest}`} title={`Update v${update.latest}`} expanded={expanded} onClick={() => { openSettingsAt("general"); onNavigate("settings"); }}>
             <UIIcon icon={ArrowDownToLine} size={16} aria-hidden className="text-[var(--v2-accent)]" />

@@ -97,3 +97,19 @@ it("refreshes both panels and clears its polling timer on unmount", async () => 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(calls).toHaveLength(count);
 });
+
+
+it("keeps handoffs and lessons visible together after a refresh (#14495)", async () => {
+  vi.useFakeTimers();
+  handoffs = [{ project: "trantor", session: "codex:trantor", ts: now, trigger: "context limit" }];
+  globalLessons = [{ text: "Keep the source", scope: "global", by: "codex:trantor", ts: now }];
+  await mount();
+  expect(panels()[0].textContent).toContain("codex:trantor · context limit");
+  expect(panels()[1].textContent).toContain("Keep the source");
+  handoffs = [{ project: "trantor", session: "claude:trantor", ts: now + 1, trigger: "manual" }];
+  agentLessons = [{ text: "Verify the result", scope: "claude", by: "claude:trantor", ts: now + 1 }];
+  await act(async () => { vi.advanceTimersByTime(60_000); });
+  expect(panels()[0].textContent).toContain("claude:trantor · manual");
+  expect(panels()[1].textContent).toContain("Verify the result");
+  expect(panels()[1].textContent).toContain("Keep the source");
+});

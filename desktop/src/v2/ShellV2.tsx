@@ -39,6 +39,7 @@ import { DashboardScreen } from "./screens/Dashboard";
 import { WorkspaceScreen } from "./screens/Workspace";
 import { BoardScreen } from "./screens/Board";
 import { InboxScreen } from "./screens/Inbox";
+import { LearningScreen } from "./screens/Learning";
 import { UsageScreen } from "./screens/Usage";
 import { AgentsScreen } from "./screens/Agents";
 import { ExtensionsScreen } from "./screens/Extensions";
@@ -70,6 +71,7 @@ function FleetScreenView({ screen, props, projects, live, me }: {
     case "inbox": return <InboxScreen {...props} />;
     case "messages": return <MessagesLens client={props.client} me={me} />;
     case "agents": return <AgentsScreen {...props} />;
+    case "learning": return <LearningScreen {...props} />;
     case "usage": return <UsageScreen {...props} />;
     case "extensions": return <ExtensionsScreen {...props} />;
     case "settings": return <SettingsScreen {...props} />;

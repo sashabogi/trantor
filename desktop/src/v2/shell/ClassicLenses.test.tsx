@@ -88,7 +88,7 @@ describe("embedded classic lenses", () => {
   });
 
   // #14495: the file the graph opens must land in Code with the intent and the way back recorded.
-  it("a file clicked on the graph sets Code's file intent, the graph origin, and navigates to Code", async () => {
+  it.each(["trantor", "other"])("a graph file sets its exact intent and Workspace destination for %s (#14495)", async project => {
     mockIPC(command => {
       if (command === "code_graph") return JSON.stringify(SIX_NODE_GRAPH);
       if (command === "code_attribution") return JSON.stringify({ head: "abc", files: [], agents: [], coverage: { total: 0, rules: [] } });
@@ -101,7 +101,7 @@ describe("embedded classic lenses", () => {
     vi.spyOn(client, "events").mockResolvedValue({ events: [] });
     vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
     const gone: [Screen, string | undefined][] = [];
-    act(() => root.render(<ClassicLens client={client} project="trantor" me="operator" lens="graph" onNavigate={(s, p) => gone.push([s, p])} />));
+    act(() => root.render(<ClassicLens client={client} project={project} me="operator" lens="graph" onNavigate={(s, p) => gone.push([s, p])} />));
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     // The districts view starts collapsed: open a cluster to surface its file nodes.
     act(() => { host.querySelector('[data-graph-kind="cluster"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -109,9 +109,10 @@ describe("embedded classic lenses", () => {
     const path = file?.getAttribute("data-graph-node") ?? "";
     expect(path).not.toBe("");
     act(() => { file?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-    expect(takeOpenIntent("trantor")).toEqual({ kind: "file", path, fromGraph: true });
-    expect(currentGraphBack()).toEqual({ project: "trantor", path });
+    expect(takeOpenIntent(project)).toEqual({ kind: "file", path, fromGraph: true });
+    expect(currentGraphBack()).toEqual({ project, path });
     expect(gone).toEqual([["workspace", undefined]]);
+    expect(takeOpenIntent(project)).toBeUndefined();
   });
 });
 

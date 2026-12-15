@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GeneralPage } from "../screens/Settings/GeneralPages";
+import { LEARNING_RAIL_KEY } from "./learningPreference";
 import { Rail, type RailProps } from "./Rail";
 import { openSettingsAt, takeSettingsSection } from "./settingsIntent";
 import { OPEN_KEY, pickMark } from "./openProjects";
@@ -246,7 +248,7 @@ describe("Open projects (#14589)", () => {
     const top = host.querySelector('[data-fleet="top"]')!;
     const bottom = host.querySelector('[data-fleet="bottom"]')!;
     expect([...top.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Dashboard", "Inbox"]);
-    expect([...bottom.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Messages", "Agents", "Usage and costs", "Extensions"]);
+    expect([...bottom.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Learning", "Messages", "Agents", "Usage and costs", "Extensions"]);
     // #14588: Settings moved to the title row's gear
     expect(host.querySelector('nav button[aria-label="Settings"]')).toBeNull();
     expect(top.compareDocumentPosition(scroll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -291,4 +293,21 @@ it("keeps eight projects reachable in collapsed and expanded rails without chang
     expect(host.querySelector('[aria-current="page"][aria-label="project-0, open"]')?.className).toContain("v2-project-selected");
     if (!expanded) toggle();
   }
+});
+
+
+it("opens Learning and applies its persisted General setting to the rail immediately", () => {
+  const navigate = vi.fn();
+  act(() => root.render(<><Rail screen="learning" project="trantor" live={[]} needsYou={0} update={null} onNavigate={navigate} /><GeneralPage query="Learning" /></>));
+  const learning = host.querySelector<HTMLButtonElement>('button[aria-label="Learning"]');
+  expect(learning?.getAttribute("aria-current")).toBe("page");
+  act(() => learning?.click());
+  expect(navigate).toHaveBeenCalledWith("learning");
+  const setting = host.querySelector<HTMLButtonElement>('[role="switch"]');
+  expect(setting?.getAttribute("aria-checked")).toBe("true");
+  act(() => setting?.click());
+  expect(localStorage.getItem(LEARNING_RAIL_KEY)).toBe("false");
+  expect(host.querySelector('button[aria-label="Learning"]')).toBeNull();
+  mount();
+  expect(host.querySelector('button[aria-label="Learning"]')).toBeNull();
 });

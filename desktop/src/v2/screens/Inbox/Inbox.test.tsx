@@ -336,13 +336,13 @@ describe("InboxScreen", () => {
   });
 
   // #14495: the conversation opens on the sender's thread, not an arbitrary one.
-  it("Open the conversation names the sender for Messages and navigates there", async () => {
+  it.each(["codex-8:trantor", "claude:other"])("Open the conversation focuses sender %s (#14495)", async sender => {
     const client = new HubClient("http://test");
-    stub(client, { messages: [{ ...message(7002, "codex-8:trantor", [], Date.now()), text: "Where is the ring?" }] });
+    stub(client, { messages: [{ ...message(7002, sender, [], Date.now()), text: "Where is the ring?" }] });
     const gone: string[] = [];
     await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={s => gone.push(s)} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Open the conversation"]')?.click(); });
-    expect(takeMessagesFocus()).toBe("codex-8:trantor");
+    expect(takeMessagesFocus()).toBe(sender);
     expect(gone).toEqual(["messages"]);
     takeMessagesFocus();
   });
