@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.105 (2026-12-15)
+
+- Fixed: clicking an answer on an orchestrator's question in Chat said "The terminal prompt changed. Nothing was sent." and only the Terminal face worked. Chat now checks that the question is really on screen and sends your answer even while the session still shows as working.
+
 ## Trantor 2.1.104 (2026-12-15)
 
 - Orchestrator mode puts the orchestrator back in the middle, and the right column is for the browser and previews again. Click a file in Changes and it opens in the middle while the orchestrator slides to the right with its seat tabs. Close the last file and it slides back.
