@@ -6,12 +6,14 @@ import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
 import { rememberProjectEnabled, reviewPreviewsEnabled, reviewTabsEnabled, saveRememberProject, saveReviewPreviews, saveReviewTabsEnabled, watchSessionPreferences } from "../Workspace/chatColumnState";
+import { isSeatIdleCutoff, saveSeatIdleCutoff, useSeatIdleCutoff } from "../Workspace/seatVisibility";
 
 export const SESSION_WORDS = {
   terminal: "terminal prompts in chat questions permissions elicitations",
   review: "use review tabs for changes and commits center preview history file diff",
   memory: "remember per project session face chat terminal review target restore",
   system: "show system messages all compact hide chat envelopes harness raw",
+  idleSeats: "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
   frozen: "frozen projects frozenProjects exclude automatic restore",
   retire: "idle orchestrator panes paneRetireHours off unattended sweep",
@@ -32,6 +34,7 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
   const reviewPreviews = useSyncExternalStore(watchSessionPreferences, reviewPreviewsEnabled);
   const rememberProject = useSyncExternalStore(watchSessionPreferences, rememberProjectEnabled);
   const systemMessages = useSyncExternalStore(watchSystemMessageMode, systemMessageMode);
+  const idleCutoff = useSeatIdleCutoff();
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
@@ -51,6 +54,15 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
         <option value="all">All</option>
         <option value="compact">Compact</option>
         <option value="hide">Hide</option>
+      </Select>
+    </Section>}
+    {keep.has("idleSeats") && <Section title="Seat tabs" sub="Keep active seats within reach. Hidden seats remain in the +N menu and Branches and seats; this does not retire them.">
+      <Select label="Hide seats idle longer than" value={idleCutoff} onChange={event => { if (isSeatIdleCutoff(event.target.value)) saveSeatIdleCutoff(event.target.value); }}>
+        <option value="off">Off</option>
+        <option value="30m">30 minutes</option>
+        <option value="1h">1 hour</option>
+        <option value="2h">2 hours</option>
+        <option value="4h">4 hours</option>
       </Select>
     </Section>}
     {keep.has("restore") && <StringListSetting api={api} setting="resumeOnRestore" title="Restore after reboot" projects={projects}

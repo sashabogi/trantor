@@ -175,7 +175,7 @@ describe("seat strip", () => {
     expect(host.querySelector('[role="group"][aria-label="Layout"]')).not.toBeNull();
   });
 
-  it("orders seat tabs with orchestrator pinned first, then waiting, finished, working, idle (#16258)", async () => {
+  it("orders seat tabs with orchestrator pinned first, then needs-you, working, finished, idle (#16458)", async () => {
     localPanes = [{ project: "trantor", agent: "orch", surface: "s1", kind: "orch", status: "idle" }];
     const peers: Peer[] = [
       { session: "kimi-9:trantor", project: "trantor", online: true, lastSeen: now - 1_000, status: "idle", kind: "agent", llm: "kimi" },
@@ -187,7 +187,7 @@ describe("seat strip", () => {
     await mountScreen(fakeClient([], [], peers));
     const names = [...host.querySelectorAll('[role="tablist"][aria-label="Seats"] [role="tab"]')]
       .map(t => (t.getAttribute("aria-label") ?? "").split(",")[0]);
-    expect(names).toEqual(["orchestrator", "codex-8", "glm-5", "deepseek-2", "kimi-9"]);
+    expect(names).toEqual(["orchestrator", "codex-8", "deepseek-2", "glm-5", "kimi-9"]);
   });
 
   it("focuses the requested seat tab when a workspace seat intent arrives (#16258)", async () => {

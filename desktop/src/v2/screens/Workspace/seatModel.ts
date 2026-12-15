@@ -1,7 +1,7 @@
 // Pure seat model for the 2.0 Workspace: peers and hub holds in, chip and inspector facts out (#13987).
 import type { HerdrSeat } from "../../../features/workspace/herdr";
 import type { Card, FileHold, Message, Peer, Proposal } from "../../../shared/api/client";
-import { attentionOf, latestCardForSeat, sortByAttention, type Attention } from "../../../shared/attention";
+import { attentionOf, latestCardForSeat, type Attention } from "../../../shared/attention";
 import { hubActivity } from "../../../features/workspace/seatActivity";
 import { isAgentPeer, type PaneTarget } from "../../../features/workspace/paneTargets";
 import { ago } from "../../../shared/time";
@@ -181,7 +181,7 @@ export type SeatOrderContext = {
   now?: number;
 };
 
-/** Classify one Workspace seat tab with the shared attention ranking (`needs-you` > `done` > `working` > `idle`). */
+/** Classify one Workspace seat tab with the shared attention signals. */
 export function seatAttention(seat: SeatView, ctx: SeatOrderContext = {}): Attention {
   if (seat.agentInfo) {
     return attentionOf({
@@ -224,16 +224,47 @@ export function seatAttention(seat: SeatView, ctx: SeatOrderContext = {}): Atten
   });
 }
 
-/** Order Workspace seat tabs with the orchestrator pinned first, then crew, helpers, and sub-agents by shared attention rank. */
+function seatAttentionOrder(attention: Attention): number {
+  if (attention.reason === "pending-ask") return 2;
+  if (attention.rank === "needs-you") return 0;
+  if (attention.rank === "working") return 1;
+  if (attention.rank === "done") return 3;
+  return 4;
+}
+
+function sortSeatGroup(seats: readonly SeatView[], ctx: SeatOrderContext): SeatView[] {
+  return seats
+    .map((seat, index) => ({ seat, index, order: seatAttentionOrder(seatAttention(seat, ctx)) }))
+    .sort((a, b) => a.order - b.order || a.index - b.index)
+    .map(entry => entry.seat);
+}
+
+/** Orchestrator first, then needs-you, working, waiting, finished and idle; ties keep their prior order. */
 export function orderSeatTabs(seats: readonly SeatView[], ctx: SeatOrderContext = {}): SeatView[] {
   const orch = seats.filter(s => s.isOrchestrator);
-  const crew = sortByAttention(
-    seats.filter(s => !s.isOrchestrator && !s.isHelper && !s.agentInfo),
-    s => seatAttention(s, ctx),
-  );
-  const helpers = sortByAttention(seats.filter(s => s.isHelper), s => seatAttention(s, ctx));
-  const agents = sortByAttention(seats.filter(s => s.agentInfo), s => seatAttention(s, ctx));
+  const crew = sortSeatGroup(seats.filter(s => !s.isOrchestrator && !s.isHelper && !s.agentInfo), ctx);
+  const helpers = sortSeatGroup(seats.filter(s => s.isHelper), ctx);
+  const agents = sortSeatGroup(seats.filter(s => s.agentInfo), ctx);
   return [...orch, ...crew, ...helpers, ...agents];
+}
+
+/** Only online crew idle past the visual cutoff folds; hiding never retires the seat itself. */
+export function isIdleOverflow(seat: SeatView, ctx: SeatOrderContext, cutoffMs: number): boolean {
+  if (!cutoffMs || seat.isOrchestrator || seat.isHelper || seat.agentInfo || seat.presence === "offline" || !seat.lastSeen) return false;
+  return seatAttention(seat, ctx).rank === "idle" && (ctx.now ?? Date.now()) - seat.lastSeen >= cutoffMs;
+}
+
+export function nextIdleExpiry(seats: readonly SeatView[], ctx: SeatOrderContext, cutoffMs: number): number | undefined {
+  if (!cutoffMs) return undefined;
+  const now = ctx.now ?? Date.now();
+  let next: number | undefined;
+  for (const seat of seats) {
+    if (seat.isOrchestrator || seat.isHelper || seat.agentInfo || seat.presence === "offline" || !seat.lastSeen) continue;
+    if (seatAttention(seat, ctx).rank !== "idle") continue;
+    const expiry = seat.lastSeen + cutoffMs;
+    if (expiry > now && (next === undefined || expiry < next)) next = expiry;
+  }
+  return next;
 }
 
 /** Resolve a seat focus target (tab key, session id, agent name, or `"__orchestrator__"`) to a SeatView key. */

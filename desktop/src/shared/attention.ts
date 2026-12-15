@@ -10,8 +10,8 @@ import {
 import { isHostSession, seatLabel } from "../v2/ui/identity";
 
 /**
- * Shared attention rank used everywhere (Workspace seat tabs, Inbox, Agents, BottomBar, Cmd-J jump palette):
- * `needs-you` > `done` > `working` > `idle`.
+ * Shared attention classification for Workspace, Inbox, Agents, BottomBar and Cmd-J.
+ * The default display order is `needs-you` > `done` > `working` > `idle`; Workspace has an ask-aware order.
  */
 export type AttentionRank = "needs-you" | "done" | "working" | "idle";
 
@@ -268,7 +268,7 @@ export function attentionOf(input: AttentionInput): Attention {
 }
 
 /**
- * The single attention order everywhere: rank (`needs-you` < `done` < `working` < `idle`), then most
+ * The default ranked-surface order: rank (`needs-you` < `done` < `working` < `idle`), then most
  * recent first (`ts` descending); `0` on a tie, so `Array.prototype.sort` stays stable.
  */
 export function compareAttention(
