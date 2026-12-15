@@ -25,6 +25,7 @@ export type Composer2Props = {
   placeholder?: string;
   /** Who answers: a seat or session name ("orchestrator", "codex-8"). */
   agent: string;
+  sendHint?: string;
   /** Model id ("claude-opus-5-5") and the name shown ("Opus 5.5"). */
   model: { id: string; label: string };
   /** The models this agent can switch to; omit and the model is a plain label. */
@@ -288,6 +289,7 @@ export function Composer2(p: Composer2Props) {
         {/* #14487: one action slot, two states — the classic composer's #5556 pattern. While the
             parent says a turn is running (onStop set) the slot stops it in warn amber; Esc and the
             click ride the same handler, and the button never sits beside a Send. */}
+        {!p.onStop && p.sendHint && <span className="text-v2-small text-[var(--v2-muted)]">{p.sendHint}</span>}
         {p.onStop ? (
           <button type="button" aria-label="Stop" title="Interrupt this turn (Esc)" onClick={p.onStop}
             className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border-0 bg-[var(--v2-warn)] text-[var(--v2-warn-ink)]">

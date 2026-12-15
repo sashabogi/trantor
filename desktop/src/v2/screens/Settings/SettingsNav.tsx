@@ -1,6 +1,6 @@
 // The left nav: search box, then the artboard's four groups (#13994).
 import type { KeyboardEvent } from "react";
-import { Check } from "lucide-react";
+import { NavRow } from "../../ui/NavRow";
 import { Input } from "../../ui/Input";
 import { arrowTarget } from "../../ui/arrowKeys";
 import { GROUPS, type SectionDef, type SectionId } from "./sections";
@@ -36,11 +36,11 @@ export function SettingsNav({ sections, active, query, onQuery, onPick }: Settin
           <div key={g} role="group" aria-label={g} className="flex flex-col gap-0.5">
             <div className="px-1 pb-1 text-v2-small font-semibold uppercase tracking-[0.08em] text-[var(--v2-muted)]">{g}</div>
             {items.map(s => (
-              <button key={s.id} type="button" data-section={s.id} aria-current={s.id === active ? "page" : undefined} onClick={() => onPick(s.id)}
-                className={`v2-control flex flex-col items-start rounded-lg border-l-[3px] px-2.5 py-1.5 text-left ${s.id === active ? "border-[var(--v2-accent-text)] bg-[var(--v2-card-selected)] text-[var(--v2-text)]" : "border-transparent bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-panel-2)]"}`}>
-                <span className="flex items-center gap-2 text-v2-base font-medium">{s.label}{s.id === active && <Check size={14} aria-hidden />}</span>
+              <NavRow key={s.id} selected={s.id === active} data-section={s.id} aria-current={s.id === active ? "page" : undefined} onClick={() => onPick(s.id)}
+                className="flex flex-col items-start rounded-lg border-0 px-2.5 py-1.5 text-left">
+                <span className="flex items-center gap-2 text-v2-base font-medium">{s.label}</span>
                 <span className="text-v2-small text-[var(--v2-muted)]">{s.desc}</span>
-              </button>
+              </NavRow>
             ))}
           </div>
         );

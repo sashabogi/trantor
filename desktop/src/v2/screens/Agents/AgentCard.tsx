@@ -1,7 +1,7 @@
 // One seat on the roster: who, what state, what card, what it may do, its plan, and the actions (#13992).
 import { useOwnMachineId } from "../../ui/useMachineId";
 import { useState } from "react";
-import { AlertTriangle, Circle, Unplug, ArrowLeftRight, MessageSquare, RotateCw, ShieldCheck, Square, Terminal, X } from "lucide-react";
+import { AlertTriangle, Circle, Unplug, ArrowLeftRight, MessageSquare, RotateCw, ShieldCheck, Terminal, X } from "lucide-react";
 import type { BalanceChip } from "../../../features/fleet/balanceChips";
 import { LEVEL_LABEL } from "../../../features/overseer/model";
 import { seatName } from "../../../features/workspace/paneTargets";
@@ -114,7 +114,7 @@ function Actions({ view, onNavigate, duty, crew, onMessage }: Pick<AgentCardProp
       <IconButton label={`Message ${name}`} title={offline ? `${name} is offline, so it cannot get a message` : `Message ${name}`} onClick={onMessage} disabled={offline}><MessageSquare size={14} /></IconButton>
       <IconButton label="Open its terminal" title="Open its terminal in the Workspace" onClick={() => onNavigate("workspace", view.project || undefined)}><Terminal size={14} /></IconButton>
       {crew && (host
-        ? <IconButton label={`Swap ${name}`} title={ORCH_NOTE} disabled><ArrowLeftRight size={14} /></IconButton>
+        ? <IconButton label={`Swap ${name}`} title={ORCH_NOTE} disabledReason={ORCH_NOTE}><ArrowLeftRight size={14} /></IconButton>
         : <div>
             <IconButton label={`Swap ${name}`} title="Swap model, keep the card" disabled={crew.busy}
               aria-haspopup="menu" aria-expanded={swapping} onClick={() => setSwapping(value => !value)}><ArrowLeftRight size={14} /></IconButton>
@@ -130,7 +130,7 @@ function Actions({ view, onNavigate, duty, crew, onMessage }: Pick<AgentCardProp
       {duty
         ? <Button variant="danger" size="sm" aria-label={`Stop ${name}`} title={`Stop ${name}: ${STOP_TITLE}`} disabledReason={duty.busy ? "Another duty action is running" : null} onClick={() => setAsking(true)}>Stop</Button>
         : crew && (host
-          ? <IconButton label={`Stop ${name}`} title={ORCH_NOTE} disabled><Square size={13} /></IconButton>
+          ? <Button variant="quiet" size="sm" aria-label={`Stop ${name}`} disabledReason={ORCH_NOTE}>Stop</Button>
           : <Button variant="danger" size="sm" aria-label={`Stop ${name}`} title={`Stop ${name}: ${STOP_TITLE}`} disabledReason={crew.busy ? "Another seat action is running" : null}
               onClick={() => setAsking(true)}>Stop</Button>)}
     </div>

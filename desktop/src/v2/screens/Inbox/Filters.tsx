@@ -1,3 +1,4 @@
+import { NavRow } from "../../ui/NavRow";
 import type { ReactNode } from "react";
 import { Check, CircleHelp, MessagesSquare, Shield, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import { ProjectTile } from "../../index";
@@ -16,12 +17,11 @@ function FilterButton({ id, label, icon, count, active, onClick }: {
   id: InboxFilter; label: string; icon: ReactNode; count: number; active: boolean; onClick: (id: InboxFilter) => void;
 }) {
   return (
-    <button type="button" aria-pressed={active} onClick={() => onClick(id)}
-      className={`v2-hover flex w-full items-center gap-2 rounded-md border-0 px-2.5 py-1.5 text-left text-v2-base ${
-        active ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)] text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-text-2)]"}`}>
+    <NavRow selected={active} aria-pressed={active} onClick={() => onClick(id)}
+      className="flex w-full items-center gap-2 rounded-md border-0 px-2.5 py-1.5 text-left text-v2-base">
       <span className={id === "needs" ? "text-[var(--v2-warn)]" : "text-[var(--v2-muted)]"}>{icon}</span>
-      <span className="flex-1">{label}</span>{active && <Check size={14} aria-label="Selected" />}<span className="text-v2-small text-[var(--v2-muted)]">{count}</span>
-    </button>
+      <span className="flex-1">{label}</span><span className="text-v2-small text-[var(--v2-muted)]">{count}</span>
+    </NavRow>
   );
 }
 
@@ -57,11 +57,11 @@ export function InboxFilters({ items, settled, filter, project, onFilter, onProj
       </button>
       <div className="px-2.5 pt-3.5 pb-1.5 text-v2-small font-semibold tracking-[0.08em] text-[var(--v2-muted)]">PROJECTS</div>
       {projects.map(name => (
-        <button key={name} type="button" aria-pressed={project === name} onClick={() => onProject(project === name ? "" : name)}
-          className={`v2-hover flex items-center gap-2 rounded-md border-0 px-2.5 py-1.5 text-left text-v2-base ${project === name ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent"}`}>
-          {project === name && <Check size={14} aria-label="Selected" />}<ProjectTile name={name} size={16} /><span className="min-w-0 flex-1 truncate text-[var(--v2-text-2)]">{name}</span>
+        <NavRow key={name} selected={project === name} aria-pressed={project === name} onClick={() => onProject(project === name ? "" : name)}
+          className="flex items-center gap-2 rounded-md border-0 px-2.5 py-1.5 text-left text-v2-base">
+          <ProjectTile name={name} size={16} /><span className="min-w-0 flex-1 truncate text-[var(--v2-text-2)]">{name}</span>
           <span className="text-v2-small text-[var(--v2-muted)]">{waiting.filter(item => item.project === name).length}</span>
-        </button>
+        </NavRow>
       ))}
       <div className="flex-1" />
       <div className="mx-1.5 flex gap-1.5 rounded-lg border border-[var(--v2-edge)] p-2.5 text-v2-small leading-[1.45] text-[var(--v2-muted)]">

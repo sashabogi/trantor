@@ -76,13 +76,12 @@ function MessageDetail({ client, item, cards, onSettled, onOpenCard }: Omit<Deta
       <CardRefs item={item} cards={cards} onOpenCard={onOpenCard} />
       {!blocked && (
         <>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label="Quick answers" className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-v2-small text-[var(--v2-muted)]">Quick answer</span>
             {QUICK_ANSWERS.map(answer => <Button key={answer} disabledReason={busy ? "Sending…" : null} onClick={() => void reply(answer)}>{answer}</Button>)}
-            <span className="flex-1" /><span className="text-v2-small text-[var(--v2-muted)]">⏎ send</span>
           </div>
           <Composer2 value={text} onChange={setText} onSend={value => void reply(value)}
-            label={`Answer ${seatLabel(item.from)}`} placeholder={`Answer ${seatLabel(item.from)} in your own words (it reads this as the answer)`}
+            sendHint="⏎ send" label={`Answer ${seatLabel(item.from)}`} placeholder={`Answer ${seatLabel(item.from)} in your own words (it reads this as the answer)`}
             agent={item.from} model={{ id: "not-reported", label: "model not reported" }} contextPct={null}
             disabledReason={busy ? "Sending…" : null} />
         </>

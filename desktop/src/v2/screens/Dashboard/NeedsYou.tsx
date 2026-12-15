@@ -1,6 +1,6 @@
 // "Needs you": the ranked queue across projects, each row with its own actions (#13986).
 import { useId, useState } from "react";
-import { AlertTriangle, FileWarning, GitPullRequest, MessageCircleQuestion, ShieldQuestion, type LucideIcon } from "lucide-react";
+import { ChevronDown, AlertTriangle, FileWarning, GitPullRequest, MessageCircleQuestion, ShieldQuestion, type LucideIcon } from "lucide-react";
 import { setInboxProject } from "../../shell/inboxIntent";
 import type { Navigate } from "../../routes";
 import { DecisionActions } from "../../ui/DecisionActions";
@@ -86,7 +86,7 @@ export function NeedsYou({ items, d, onNavigate }: { items: QueueItem[]; d: Deci
       )}
       {shownDrills.map(item => <QueueRow key={item.key} item={item} d={d} onNavigate={onNavigate} />)}
       {hidden > 0 && (
-        <div className="px-[14px] py-2.5"><Button variant="quiet" onClick={() => setAll(true)}>Show {hidden} more</Button></div>
+        <div className="px-[14px] py-2.5"><Button variant="quiet" className="w-full" icon={<ChevronDown size={14} aria-hidden />} onClick={() => setAll(true)}>Show {hidden} more</Button></div>
       )}
     </section>
   );

@@ -3,6 +3,7 @@
 // directory (rule 7), each cluster expanding in place. Clusters / Activity / Cycles are tones
 // over the same cards. No drag, no persisted positions: the layout is deterministic.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Seg } from "../../v2/ui/Seg";
 import { agentColor, whoFill, whoTitle, type Attribution } from "./graph/attribution";
 import { hueOf } from "../../shared/Avatar";
 import { DistrictsView } from "./DistrictsView";
@@ -297,19 +298,13 @@ export function GraphView({ project, seat, onOpen, api = graphApi }: {
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="graph-view">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-1.5 pb-1.5 pt-0.5">
-        <div className="tr-seg" data-testid="graph-lens" role="tablist" aria-label="Graph lens">
-          {LENSES.map(l => (
-            <button key={l} type="button" role="tab" data-on={lens === l} aria-selected={lens === l} onClick={() => setLens(l)}>
-              {l === "who" ? "Who" : l}
-            </button>
-          ))}
+        <div data-testid="graph-lens">
+          <Seg label="Graph lens" value={lens} onChange={setLens}
+            options={LENSES.map(value => ({ value, label: value === "who" ? "Who" : value }))} />
         </div>
-        <div className="tr-seg" data-testid="graph-layout" role="tablist" aria-label="Graph layout">
-          {LAYOUTS.map(l => (
-            <button key={l} type="button" role="tab" data-on={layout === l} aria-selected={layout === l} onClick={() => setLayout(l)}>
-              {l}
-            </button>
-          ))}
+        <div data-testid="graph-layout">
+          <Seg label="Graph layout" value={layout} onChange={setLayout}
+            options={LAYOUTS.map(value => ({ value, label: value }))} />
         </div>
         {lens === "hotspots" && hottest && hottest.heat > 0 && (
           <span className="tr-mono text-[11px] text-tr-muted" data-testid="graph-hottest">

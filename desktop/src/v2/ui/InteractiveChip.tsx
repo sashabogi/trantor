@@ -1,4 +1,4 @@
-import { Check, ChevronDown, X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { Button, type ButtonProps } from "./Button";
 
 export type InteractiveChipProps = Omit<ButtonProps, "variant" | "size" | "icon" | "role" | "aria-pressed" | "aria-checked" | "aria-expanded"> & {
@@ -10,7 +10,7 @@ export type InteractiveChipProps = Omit<ButtonProps, "variant" | "size" | "icon"
 };
 
 export function InteractiveChip({ selected = false, mode = "filter", expanded = false, size = "md", children, className = "", ...rest }: InteractiveChipProps) {
-  const Cue = mode === "menu" ? ChevronDown : mode === "remove" ? X : Check;
+  const Cue = mode === "menu" ? ChevronDown : mode === "remove" ? X : null;
   return <Button {...rest} size={size} variant="secondary" role={mode === "radio" ? "radio" : undefined}
     aria-pressed={mode === "filter" ? selected : undefined} aria-checked={mode === "radio" ? selected : undefined}
     tabIndex={rest.tabIndex ?? (mode === "radio" ? (selected ? 0 : -1) : undefined)}
@@ -27,7 +27,7 @@ export function InteractiveChip({ selected = false, mode = "filter", expanded = 
     }}
     aria-expanded={mode === "menu" ? expanded : undefined} aria-haspopup={mode === "menu" ? "menu" : undefined}
     data-selected={selected || undefined} className={`v2-interactive-chip ${className}`}
-    icon={<Cue size={14} aria-hidden style={{ opacity: mode === "filter" || mode === "radio" ? (selected ? 1 : .45) : 1 }} />}>
+    icon={Cue ? <Cue size={14} aria-hidden /> : undefined}>
     {children}
   </Button>;
 }

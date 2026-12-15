@@ -1,5 +1,6 @@
+import { NavRow } from "../../ui/NavRow";
 import { EmptyState } from "../../ui/EmptyState";
-import { Check, CircleHelp, ListOrdered, Search, Shield, TriangleAlert } from "lucide-react";
+import { CircleHelp, ListOrdered, Search, Shield, TriangleAlert } from "lucide-react";
 import type { Card, Peer } from "../../../shared/api/client";
 import { seatSeenAt } from "../../../shared/attention";
 import { arrowNav } from "../../ui/arrowNav";
@@ -23,10 +24,8 @@ function KindLabel({ kind }: { kind: InboxItem["kind"] }) {
 function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boolean; onSelect: (key: string) => void }) {
   const unread = item.kind === "question" && !hasSeen(item.message.id);
   return (
-    <button type="button" data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
-      className={`flex w-full gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-[11px] text-left ${
-        selected ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent hover:bg-[var(--v2-raised)]"}`}>
-      {selected && <Check size={14} aria-label="Selected" className="shrink-0 text-[var(--v2-accent-text)]" />}
+    <NavRow selected={selected} data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
+      className="flex w-full gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-[11px] text-left">
       <span className="relative shrink-0">
         <Avatar name={item.from} size={30} />
         {item.project && <span className="absolute -right-1 -bottom-1"><ProjectTile name={item.project} size={15} /></span>}
@@ -41,22 +40,21 @@ function InboxRow({ item, selected, onSelect }: { item: InboxItem; selected: boo
         <span className={`line-clamp-2 text-v2-base leading-[1.35] ${unread ? "font-semibold" : "font-normal"}`}>{item.title}</span>
         <span className="truncate text-v2-body text-[var(--v2-warn)]">{item.unblockLabel}</span>
       </span>
-    </button>
+    </NavRow>
   );
 }
 
 function StaleRow({ item, selected, onSelect }: { item: MessageItem; selected: boolean; onSelect: (key: string) => void }) {
   return (
-    <button type="button" data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
-      className={`flex w-full items-center gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-2 text-left ${selected ? "bg-[var(--v2-accent-soft)] shadow-[inset_3px_0_var(--v2-accent-text)]" : "bg-transparent hover:bg-[var(--v2-raised)]"}`}>
-      {selected && <Check size={14} aria-label="Selected" />}
+    <NavRow selected={selected} data-nav="" data-inbox-key={item.key} aria-pressed={selected} onClick={() => onSelect(item.key)}
+      className="flex w-full items-center gap-2.5 border-0 border-b border-[var(--v2-edge)] px-3.5 py-2 text-left">
       <Avatar name={item.from} size={22} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-v2-body">{item.title}</span>
         <span className="text-v2-small text-[var(--v2-muted)]">{item.stale.stale ? item.stale.reason : ""}</span>
       </span>
       {item.project && <ProjectTile name={item.project} size={14} />}
-    </button>
+    </NavRow>
   );
 }
 

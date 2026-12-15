@@ -1,10 +1,9 @@
 import { useId, useRef, type ReactNode } from "react";
-import { Check } from "lucide-react";
 import { Tooltip } from "./Tooltip";
 import { StatusGlyph } from "./StatusGlyph";
 
 export type SegOption<T extends string> = {
-  value: T; label: string; icon?: ReactNode; title?: string;
+  value: T; label: string; ariaLabel?: string; icon?: ReactNode; title?: string;
   disabled?: boolean;
   disabledReason?: string;
   count?: number;
@@ -34,7 +33,7 @@ export function Seg<T extends string>({ label, options, value, onChange, fill, c
         const reason = option.disabledReason ?? (disabled ? option.title : undefined);
         return <Tooltip key={option.value} content={option.title ?? option.label}>
           <button ref={element => { buttons.current[index] = element; }} type="button" aria-pressed={on} disabled={disabled}
-            aria-label={compact ? option.label : undefined} aria-describedby={reason ? `${id}-${index}` : undefined}
+            aria-label={option.ariaLabel ?? (compact ? option.label : undefined)} aria-describedby={reason ? `${id}-${index}` : undefined}
             onClick={() => onChange(option.value)} onKeyDown={event => {
               const available = options.map((o, i) => ({ o, i })).filter(item => !item.o.disabled && !item.o.disabledReason);
               const current = available.findIndex(item => item.i === index);
@@ -44,7 +43,7 @@ export function Seg<T extends string>({ label, options, value, onChange, fill, c
               event.preventDefault(); onChange(available[next].o.value); buttons.current[available[next].i]?.focus();
             }}
             className={`v2-control relative inline-flex items-center justify-center gap-2 rounded-md border ${on ? "border-[var(--v2-accent-text)]" : "border-transparent"} px-2 text-v2-body ${on ? `${fill ? "bg-transparent" : "bg-[var(--v2-accent-solid)]"} text-[var(--v2-on-accent)]` : "bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)]"}`}>
-            {on && <Check size={14} aria-hidden />}{option.icon}{!compact && option.label}
+            {option.icon}{!compact && option.label}
             {!!option.count && <span className="v2-mono rounded-full bg-[var(--v2-raised)] px-1 text-v2-small text-[var(--v2-text-2)]">{option.count}</span>}
             {option.signal && <span className="rounded-sm bg-[var(--v2-panel-2)]"><StatusGlyph status={option.signal === "needs" ? "needs" : "working"} size={14} /></span>}
           </button>

@@ -37,7 +37,7 @@ export function ChipMenu({ label, title, group, className = "", chip, menuLabel,
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!children) {
-    return <span data-group={group} aria-label={label} title={title} className={`${PILL} ${className}`}>{chip}</span>;
+    return <span data-group={group} aria-label={label} title={title} className={`inline-flex min-h-7 min-w-0 items-center text-v2-body ${className}`}>{chip}</span>;
   }
   return (
     <div data-group={group} className={`min-w-0 ${className.includes("shrink") ? "shrink" : "flex-none"}`}>
