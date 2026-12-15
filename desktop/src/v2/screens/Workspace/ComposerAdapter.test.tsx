@@ -537,7 +537,7 @@ describe("ComposerAdapter Mode menu × the version table", () => {
   });
 });
 
-it("searches this project's files and sends a selected path as an attachment (#14495)", async () => {
+it.each(["Tab", "Enter"])("searches project files and attaches the path with %s (#14495)", async key => {
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
     if (cmd === "search_files") return JSON.stringify(["/repo/src/example.ts"]);
@@ -555,7 +555,7 @@ it("searches this project's files and sends a selected path as an attachment (#1
   });
   await flush();
   expect(calls.find(c => c.cmd === "search_files")?.args).toEqual({ project: "trantor", query: "example", seat: null });
-  await act(async () => { ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })); });
+  await act(async () => { ta.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
   expect(ta.value).toBe("Read ");
   expect(host.querySelector("[data-chip]")?.getAttribute("title")).toBe("/repo/src/example.ts");
   expect(calls.filter(c => c.cmd === "pane_send")).toHaveLength(0);

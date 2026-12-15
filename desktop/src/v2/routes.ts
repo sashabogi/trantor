@@ -5,7 +5,7 @@ import type { WakeRowState } from "../features/genesis/wakeRow";
 export const LENS_SCREENS = ["workspace", "graph", "board", "feed", "bus"] as const;
 export type LensScreen = (typeof LENS_SCREENS)[number];
 
-export const FLEET_SCREENS = ["dashboard", "inbox", "messages", "agents", "usage", "extensions", "settings", "projects"] as const;
+export const FLEET_SCREENS = ["dashboard", "inbox", "messages", "agents", "usage", "learning", "extensions", "settings", "projects"] as const;
 export type FleetScreen = (typeof FLEET_SCREENS)[number];
 
 export type Screen = FleetScreen | LensScreen;

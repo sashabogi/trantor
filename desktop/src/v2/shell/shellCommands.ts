@@ -18,7 +18,7 @@ export type ShellCommandContext = {
 };
 
 const FLEET_TITLE = {
-  dashboard: "Go to Dashboard", inbox: "Go to Inbox", messages: "Go to Messages", agents: "Go to Agents",
+  learning: "Go to Learning", dashboard: "Go to Dashboard", inbox: "Go to Inbox", messages: "Go to Messages", agents: "Go to Agents",
   usage: "Go to Usage and costs", extensions: "Go to Extensions", settings: "Open Settings", projects: "Go to All projects",
 } satisfies Record<FleetScreen, string>;
 

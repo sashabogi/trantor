@@ -69,3 +69,13 @@ describe("restoredTab", () => {
     expect(restoredTab(null, true)).toBe("terminal");
   });
 });
+
+
+it("remembers the latest selected tab independently for each project (#14495)", () => {
+  storeTab("trantor", "changes");
+  storeTab("other", "terminal");
+  storeTab("trantor", "browser");
+  expect(restoredTab(readStoredTab("trantor"), true)).toBe("browser");
+  expect(restoredTab(readStoredTab("other"), true)).toBe("terminal");
+  expect(restoredTab(readStoredTab("trantor"), false)).toBe("terminal");
+});

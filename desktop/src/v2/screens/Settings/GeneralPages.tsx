@@ -17,6 +17,15 @@ import { keptRows } from "./sections";
 import { FleetSettings, FLEET_SETTINGS_WORDS } from "./FleetSettings";
 import { OmniboxSettings } from "./OmniboxSettings";
 import { WhatsNewButton } from "../../shell/WhatsNew";
+import { setLearningRail, useLearningRail } from "../../shell/learningPreference";
+
+function LearningRailRow() {
+  const visible = useLearningRail();
+  const [failed, setFailed] = useState(false);
+  return <Row title="Learning in the rail" body={<>Show the fleet lesson browser.{failed && <span role="alert"> Could not save preference. Try again.</span>}</>}>
+    <Toggle label="Show Learning" on={visible} onToggle={() => setFailed(!setLearningRail(!visible))} />
+  </Row>;
+}
 
 function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
   return (
@@ -128,6 +137,7 @@ function OnboardingRow() {
 const GENERAL_WORDS = {
   fleet: FLEET_SETTINGS_WORDS,
   context: "add to chat selection file terminal diff screenshot numbered pins",
+  learning: "learning lessons browser rail show hide",
   omnibox: "omnibox new tab search sources open tabs project files URLs agents",
   appearance: "appearance vitality calm standard lively density compact comfortable reduce motion animations contrast transparency",
   projects: "projects folder root directory checkout development TRANTOR_DEV_ROOT",
@@ -142,6 +152,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
     <Section title="General" sub="App behaviour on this machine." flush>
       {keep.has("fleet") && <FleetSettings />}
       {keep.has("context") && <ChatContextRows />}
+      {keep.has("learning") && <LearningRailRow />}
       {keep.has("appearance") && <AppearanceRows />}
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
