@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.101 (2026-12-15)
+
+- Clicking a file or a commit in Changes or History opens its diff in the right column when that column is showing, instead of a new tab in the middle. Each project remembers which view its session was on and what the right column was showing. Both can be turned off in Settings > Sessions.
+- Crew seats get the same Chat and Terminal switch as the orchestrator. A seat's messages go out on its next turn, and its terminal stays read-only so you can scroll and select without typing into its run.
+
 ## Trantor 2.1.100 (2026-12-15)
 
 - Fixed: the orchestrator chat opened scrolled to the top of the conversation when you came back to it. It now opens at the newest message, or where you left it if you had scrolled up.
