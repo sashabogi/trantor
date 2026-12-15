@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { Terminal } from "@xterm/xterm";
 import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
@@ -51,6 +52,34 @@ describe("TerminalPane", () => {
     expect(d.attached).toEqual(["pane-1"]);
     d.emitBytes([36, 32]);
     expect(d.writes).toEqual([new Uint8Array([36, 32])]);
+  });
+
+  it("keeps scrollback when an unattended handoff reopens the same pane while another project is selected", async () => {
+    const pane = makeTerminalDouble({ surface: "w9:p1G" });
+    const other = makeTerminalDouble({ surface: "w2:pF" });
+    let terminal: Terminal;
+    pane.deps.createSession = () => {
+      terminal = new Terminal({ cols: 40, rows: 3 });
+      return Object.assign(terminal, { fit() {} });
+    };
+    const show = async (project: string, source: TerminalDouble) => {
+      await act(async () => root.render(<TerminalPane key={project} project={project} agent="orchestrator" deps={source.deps} />));
+    };
+    const output = async (text: string) => {
+      pane.emitBytes(new TextEncoder().encode(text));
+      await new Promise<void>(resolve => terminal.write("", resolve));
+      const buffer = terminal.buffer.active;
+      return Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true));
+    };
+    await show("first", pane);
+    expect(await output("predecessor\r\nworking\r\nhandoff\r\n")).toContain("predecessor");
+    await show("other", other);
+    expect(pane.detached).toEqual([42]);
+    await show("first", pane);
+    const lines = await output("\x1b[2J\x1b[Hsuccessor");
+    expect(lines).toContain("successor");
+    expect(lines).toContain("predecessor");
+    expect(pane.attached).toEqual(["w9:p1G", "w9:p1G"]);
   });
 
   it("changes input permission without replacing its attachment", async () => {
