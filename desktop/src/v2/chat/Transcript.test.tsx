@@ -72,6 +72,26 @@ describe("UserMessage", () => {
     await show(<Transcript turns={[{ ...user("later"), queued: true }]} results={{}} />);
     expect(host.textContent).toContain("queued");
   });
+
+  it("renders a cross-session wake as one compact system row, not a queued user bubble", async () => {
+    const wake = `<cross-session-message from="trantor:wake">\nYour Trantor bus inbox has unread message ids #12, #13.\nRead them with relay_inbox.\n</cross-session-message>`;
+    await show(<Transcript turns={[{ ...user(wake), queued: true }]} results={{}} />);
+    const row = host.querySelector<HTMLElement>("[data-system-message]");
+    expect(row).not.toBeNull();
+    expect(row?.getAttribute("role")).toBe("note");
+    expect(row?.textContent).toContain("trantor:wake");
+    expect(row?.textContent).toContain("Your Trantor bus inbox has unread message ids #12, #13. Read them with relay_inbox.");
+    expect(row?.className).toContain("truncate");
+    expect(host.textContent).not.toContain("<cross-session-message");
+    expect(host.textContent).not.toContain("queued");
+    expect(host.querySelector("[data-prompt-id]")).toBeNull();
+  });
+
+  it("leaves ordinary prose that merely mentions the wrapper in a user bubble", async () => {
+    await show(<Transcript turns={[user("Explain <cross-session-message> in this protocol")]} results={{}} />);
+    expect(host.querySelector("[data-system-message]")).toBeNull();
+    expect(host.querySelector("[data-prompt-id]")?.textContent).toContain("Explain <cross-session-message>");
+  });
 });
 
 describe("tool rows", () => {

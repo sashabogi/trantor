@@ -11,6 +11,8 @@ import { seatSeenAt } from "../../../shared/attention";
 import { InboxFilters } from "./Filters";
 import { InboxList } from "./InboxList";
 import { EmptyInboxDetail, InboxDetail } from "./Detail";
+import { Skeleton } from "../../ui/Skeleton";
+import { LoadingState } from "../../ui/Spinner";
 
 const NEXT_SORT = { ranked: "newest", newest: "project", project: "ranked" } satisfies Record<InboxSort, InboxSort>;
 
@@ -89,7 +91,10 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
             onOpenCard={() => onNavigate("board", selected.project || undefined)} />
         ) : <EmptyInboxDetail title={search || project || filter !== "needs" ? "No matching items" : undefined} />}
       </div>}
-      {data.loading && <span role="status" className="absolute top-2 right-2 text-v2-small text-[var(--v2-muted)]">Reading your inbox…</span>}
+      {!data.loaded && !data.error && <div data-inbox-loading className="p-5">
+        <LoadingState loading={data.loading} label="Reading your inbox…" skeleton={<Skeleton lines={6} />} completionLabel="Inbox loaded" />
+      </div>}
+      {data.loading && data.loaded && <span role="status" className="absolute top-2 right-2 text-v2-small text-[var(--v2-muted)]">Reading your inbox…</span>}
     </div>
   );
 }

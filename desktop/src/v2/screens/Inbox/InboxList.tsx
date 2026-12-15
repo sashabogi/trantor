@@ -107,6 +107,9 @@ export function InboxList({ items, filter, selected, search, sort, peers, cards 
           <EmptyState title={search || filtered ? "No matching items" : "Nothing waiting on you."}
             action={search || filtered ? { label: "Clear filters", onClick: onClearFilters ?? (() => onSearch("")) } : undefined} />
         )}
+        {items.length > 0 && <p data-inbox-end className="m-0 px-3.5 py-3 text-center text-v2-small text-[var(--v2-muted)]">
+          {filter === "needs" && !search && !filtered ? "Nothing else needs you" : "No more matching items"}
+        </p>}
       </div>
     </section>
   );

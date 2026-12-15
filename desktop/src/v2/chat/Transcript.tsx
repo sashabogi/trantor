@@ -10,6 +10,7 @@ import { foldBeforeReply, groupBlocks } from "../../features/chat/toolGroups";
 import { AssistantText } from "./Reply";
 import { AskedRow, ItemView } from "./ToolItems";
 import { UserMessage, type PromptData } from "./UserMessage";
+import { parseCrossSessionMessage, SystemMessage } from "./SystemMessage";
 import { WorkedFooter } from "./WorkedFooter";
 
 const isAsk = (tool: string | undefined) => tool === "AskUserQuestion";
@@ -71,6 +72,8 @@ const Turns = memo(function Turns({ turns, results, working }: { turns: Turn[]; 
                 {t.blocks.map((b, j) => {
                   if (b.kind === "image") return <div key={j} className="text-v2-small text-[var(--v2-muted)]">[image]</div>;
                   if (b.kind !== "text") return null;
+                  const system = parseCrossSessionMessage(b.text);
+                  if (system) return <SystemMessage key={j} message={system} />;
                   const data: PromptData = { id: `${i}.${j}`, ts: t.ts, reply: facts[i]?.reply, workedMs: facts[i]?.workedMs, files: changed[i] };
                   return <UserMessage key={j} text={b.text} queued={t.queued} prompt={data} />;
                 })}

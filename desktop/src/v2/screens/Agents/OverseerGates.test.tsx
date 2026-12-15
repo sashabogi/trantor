@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { AgentsScreen } from "./index";
+import { stubMemoryStorage } from "../../ui/memoryStorage.testkit";
+import { setAppearance } from "../../ui/appearance";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,9 +26,11 @@ const GATES = { gates: [
   { id: 8, project: "other", claim: "gate in another project", status: "open", by: "kimi-9:other", ts: now - 60_000 },
 ] };
 const CARD = { task: { id: 12345, project: "trantor", title: "migrate", status: "doing", log: [{ text: "blast: 14 files depend on the 3 changed" }] }, related: [] };
+const WARNING = String.fromCodePoint(0x26a0, 0xfe0f);
 const MESSAGES = { events: [
-  { id: 1, ts: now - 3600_000, type: "message", project: "trantor", text: "UNDELIVERED: gate ping to glm-5", toSession: "glm-5:trantor" },
-  { id: 2, ts: now - 1000, type: "message", project: "trantor", text: "hello" },
+  { id: 2, ts: now - 1000, type: "message", by: "hub:duty", project: "trantor", text: `${WARNING} UNDELIVERED for 2m: #12345 codex-8:trantor -> glm-5:trantor — "gate ping"`, toSession: "claude:trantor-duty" },
+  { id: 1, ts: now - 3600_000, type: "message", by: "hub:duty", project: "trantor", text: `${WARNING} UNDELIVERED for 62m: #12345 codex-8:trantor -> glm-5:trantor — "gate ping"`, toSession: "claude:trantor-duty" },
+  { id: 3, ts: now - 500, type: "message", project: "trantor", text: "hello" },
 ] };
 const EMPTY = { tasks: [], proposals: [], holds: [], entries: [], machines: [], events: [], ts: now, staleAfterMs: 90_000 };
 
@@ -35,6 +39,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   sent = [];
+  stubMemoryStorage();
   mockIPC((command, args) => {
     if (command === "hub_request") {
       // SAFETY: hub_request args are { base, method, path, body } by the HubClient transport contract.
@@ -62,7 +67,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
+afterEach(() => { act(() => { root.unmount(); setAppearance({ density: "standard" }); }); host.remove(); clearMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 50)); });
 const mount = async () => {
@@ -109,10 +114,34 @@ describe("Overseer column: verification gates and the escalation ledger (#14491)
     expect(host.textContent).toContain("Hold sent to 2 seats");
   });
 
-  it("shows undelivered notices in the escalation ledger and leaves ordinary messages out", async () => {
+  it("rolls repeated alerts into one expandable episode without emoji or a paragraph wall", async () => {
     await mount();
     const ledger = host.querySelector('section[aria-label="Escalation ledger"]');
-    expect(ledger?.textContent).toContain("UNDELIVERED: gate ping to glm-5");
+    const rows = ledger?.querySelectorAll("[data-escalation-episode]") ?? [];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("codex-8");
+    expect(rows[0].textContent).toContain("glm-5");
+    expect(rows[0].textContent).toContain("gate ping");
+    expect(rows[0].textContent).not.toContain(WARNING);
+    expect(rows[0].querySelector("svg")).not.toBeNull();
+    const toggle = rows[0].querySelector("button");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { toggle?.click(); });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(rows[0].textContent).toContain("#12345");
+    expect(rows[0].textContent).not.toContain(WARNING);
     expect(ledger?.textContent).not.toContain("hello");
+  });
+
+  it("uses the Density setting to start episodes expanded in Comfortable mode", async () => {
+    act(() => setAppearance({ density: "comfortable" }));
+    await mount();
+    const row = host.querySelector('[data-escalation-episode="message:12345"]');
+    const toggle = row?.querySelector("button");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(row?.textContent).toContain("#12345");
+    await act(async () => { toggle?.click(); });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(row?.textContent).not.toContain("#12345");
   });
 });

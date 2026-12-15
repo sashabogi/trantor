@@ -70,6 +70,23 @@ describe("embedded classic lenses", () => {
     expect([...host.querySelectorAll("button")].some(b => b.textContent === "all")).toBe(true);
   });
 
+  it.each(["feed", "bus"] as const)("%s shows a delayed skeleton instead of empty success while its first read is pending", async lens => {
+    vi.useFakeTimers();
+    try {
+      const client = new HubClient("http://127.0.0.1:1");
+      vi.spyOn(client, "events").mockReturnValue(new Promise(() => {}));
+      vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+      vi.spyOn(client, "peers").mockResolvedValue([]);
+      vi.spyOn(client, "tasks").mockResolvedValue([]);
+      await act(async () => { root.render(<ClassicLens client={client} project="trantor" me="operator" lens={lens} onNavigate={() => {}} />); await Promise.resolve(); await Promise.resolve(); });
+      expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
+      expect(host.textContent).not.toContain("No events yet");
+      expect(host.textContent).not.toContain("This is the beginning");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(host.querySelector('[data-loading-phase="loading"] [aria-hidden="true"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   // #14495: the file the graph opens must land in Code with the intent and the way back recorded.
   it("a file clicked on the graph sets Code's file intent, the graph origin, and navigates to Code", async () => {
     mockIPC(command => {

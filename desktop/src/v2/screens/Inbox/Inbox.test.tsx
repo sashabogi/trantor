@@ -95,6 +95,7 @@ describe("InboxScreen", () => {
     act(() => root.unmount());
     host.remove();
     clearMocks();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -210,6 +211,26 @@ describe("InboxScreen", () => {
     expect(host.querySelectorAll("[data-inbox-key]").length).toBe(2);
   });
 
+  it("shows a skeleton while the first inbox read is pending, not a blank panel", async () => {
+    vi.useFakeTimers();
+    const client = new HubClient("http://test");
+    stub(client, {});
+    vi.mocked(client.inbox).mockReturnValue(new Promise(() => {}));
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    expect(host.querySelector("[data-inbox-loading] [aria-busy=\"true\"]")).not.toBeNull();
+    expect(host.textContent).not.toContain("Nothing waiting on you.");
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(host.querySelector('[data-inbox-loading] [data-loading-phase="loading"] [aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it("closes a non-empty list with a quiet end-of-list line", async () => {
+    const client = new HubClient("http://test");
+    stub(client, { messages: [{ ...message(1, "codex-8:trantor", [], Date.now()), text: "Ship the fix?" }] });
+    await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
+    expect(host.querySelectorAll("[data-inbox-key]")).toHaveLength(1);
+    expect(host.querySelector("[data-inbox-end]")?.textContent).toBe("Nothing else needs you");
+  });
+
   it("shows a connection failure without claiming the Inbox is empty, and retries", async () => {
     const client = new HubClient("http://test");
     stub(client, {});
@@ -280,7 +301,7 @@ describe("InboxScreen", () => {
     const finishes: Array<(value: { messages: Message[]; cursor: number }) => void> = [];
     vi.mocked(client.inbox).mockImplementation(() => new Promise(resolve => { finishes.push(resolve); }));
     await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
-    expect(host.textContent).toContain("Reading your inbox…");
+    expect(host.querySelector('[data-inbox-loading] [aria-busy="true"]')).not.toBeNull();
     for (let i = 0; i < 20; i++) {
       await act(async () => emit({ type: "message", ts: Date.now() }));
       expect(finishes).toHaveLength(i + 2);
@@ -302,7 +323,7 @@ describe("InboxScreen", () => {
     let fail: (reason: Error) => void = () => {};
     vi.mocked(client.inbox).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
     await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
-    expect(host.textContent).toContain("Reading your inbox…");
+    expect(host.querySelector('[data-inbox-loading] [aria-busy="true"]')).not.toBeNull();
     expect(host.textContent).not.toContain("Nothing waiting on you.");
     await act(async () => emit({ type: "message", ts: Date.now() }));
     expect(host.textContent).toContain("Nothing waiting on you.");

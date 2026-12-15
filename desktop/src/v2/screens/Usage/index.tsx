@@ -94,7 +94,7 @@ export function UsageScreen({ client }: ScreenProps) {
     downloadCsv("usage-all.csv", parts.map(p => toCsv(p.head, p.rows)).join("\n"));
   };
   const econError = data.economics.state === "failed" ? data.economics.error : null;
-  const kpis = buildKpis({ stats, turnsDaily: bars.turns, savedDaily: savedBars, econ, projectScoped: !!filters.project, econError });
+  const kpis = buildKpis({ stats, turnsDaily: bars.turns, savedDaily: savedBars, econ, projectScoped: !!filters.project, econError, rangeLabel: rangeName });
   const rescan = () => { data.reload(); balances.refetch(); };
   const hasTurns = bars.turns.some(day => day.total > 0);
   const lastRowTs = dataOf(data.health)?.telemetry?.lastRowTs ?? 0;
@@ -107,6 +107,11 @@ export function UsageScreen({ client }: ScreenProps) {
       {learning ? (
         <>
           <KpiRow kpis={kpis} />
+          {kpis.some(kpi => kpi.unavailable) && <p data-econ-unavailable className="m-0 rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)] px-4 py-3 text-v2-body text-[var(--v2-muted)]">
+            {econError
+              ? `Economics are unavailable for ${rangeName}: ${econError}. Rescan or choose another range above.`
+              : `Economics are unavailable for ${rangeName}; the hub serves 24 hours, 7 days, 30 days and All time. Choose a supported range above.`}
+          </p>}
           {!hasTurns && (
             <p data-empty-turns className="m-0 rounded-lg border border-[var(--v2-accent-edge)] bg-[var(--v2-panel)] px-4 py-3 text-v2-body text-[var(--v2-muted)]">
               No turns in this range. {lastRowTs

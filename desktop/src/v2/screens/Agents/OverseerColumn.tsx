@@ -1,9 +1,9 @@
 import { Icon as UIIcon } from "../../ui/Icon";
 // The Overseer column beside the roster: duty seat, autonomy ladder, open episodes, grants, project links (#13992).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { X, AlertTriangle } from "lucide-react";
 import { dutyLogPath, openCode, policyLink, policyUnlink, type HubClient, type Peer, type VerifyGate } from "../../../shared/api/client";
-import { episodeCards, escalationLedger, quietEvidence } from "../../../features/overseer/model";
+import { episodeCards, escalationEpisodes, quietEvidence } from "../../../features/overseer/model";
 import { resolveGateBlast, type GateBlast } from "../../../features/overseer/gateBlast";
 import { blastText, blastTier } from "../../../features/code/reviewTier";
 import { stateOf } from "../../../shared/presence";
@@ -11,6 +11,7 @@ import { lasting } from "../../../shared/rollup";
 import { ago } from "../../../shared/presence";
 import { Avatar, Button, Chip, IconButton, seatLabel } from "../../index";
 import { ErrorState } from "../../ui/ErrorState";
+import { useAppearance } from "../../ui/appearance";
 import { StopConfirm } from "./StopConfirm";
 import { AutonomyLadder } from "./AutonomyLadder";
 import { SECTION_LABEL } from "./Machines";
@@ -143,15 +144,28 @@ function Gates({ client, project, ov, peers }: { client: HubClient; project: str
 }
 
 function Ledger({ ov }: { ov: OverseerData }) {
-  const rows = escalationLedger(ov.messages);
+  const rows = escalationEpisodes(ov.messages);
+  const { density } = useAppearance();
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const isOpen = (key: string) => overrides[key] ?? density === "comfortable";
   return (
-    <Panel title="Escalation ledger" count={ov.duty?.queuedEscalations ?? rows.length}>
+    <Panel title="Escalation ledger" count={rows.length}>
       {rows.length === 0 && <p className={MUTED}>No undelivered escalations in the recent window.</p>}
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {rows.slice(0, 8).map(e => (
-          <li key={e.id ?? e.ts} className="text-v2-body">
-            <div className="break-words">{e.text || e.detail || e.type}</div>
-            <div className="text-v2-small text-[var(--v2-muted)]">{e.project ? `${e.project} · ` : ""}{lasting(e.ts)}{e.toSession ? ` · to ${seatLabel(e.toSession)}` : ""}</div>
+          <li key={e.key} data-escalation-episode={e.key} className="text-v2-body">
+            <button type="button" aria-expanded={isOpen(e.key)}
+              aria-label={`Undelivered from ${e.from} to ${e.to}: ${e.reason}. ${e.events.length} alert${e.events.length === 1 ? "" : "s"}`}
+              onClick={() => setOverrides(current => ({ ...current, [e.key]: !isOpen(e.key) }))}
+              className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-[var(--v2-raised)]">
+              <AlertTriangle size={14} aria-hidden className="shrink-0 text-[var(--v2-warn)]" />
+              <span className="w-[104px] shrink-0 truncate text-[var(--v2-muted)]">{seatLabel(e.from)} → {seatLabel(e.to)}</span>
+              <span className="min-w-0 flex-1 truncate" title={e.reason}>{e.reason}</span>
+              <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">{lasting(e.ts)}</span>
+            </button>
+            {isOpen(e.key) && <div className="ml-6 flex flex-col gap-1 border-l border-[var(--v2-warn-edge)] py-1 pl-2 text-v2-small text-[var(--v2-muted)]">
+              {e.events.map((event, index) => <div key={`${event.id ?? event.ts}:${index}`} className="whitespace-pre-wrap break-words">{event.text}</div>)}
+            </div>}
           </li>
         ))}
       </ul>

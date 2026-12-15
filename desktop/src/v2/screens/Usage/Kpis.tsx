@@ -6,8 +6,6 @@ import type { AgentStat, DailyBar, EconPick } from "./model";
 /** ring: a 0-100 share drawn as the shared Ring; null means the share is undefined (no turns), not zero. */
 export type Kpi = { key: string; label: string; value: string; sub: string; spark: number[] | null; ring?: { pct: number | null; warnAt: number }; warn?: boolean; unavailable?: boolean };
 
-const UNAVAILABLE = "Unavailable";
-
 /** Area plus line, as on the WorkspaceAlive status bar; the numbers it draws are the tile's own series. */
 function Sparkline({ values, label }: { values: number[]; label: string }) {
   const w = 96, h = 26;
@@ -26,16 +24,16 @@ function Sparkline({ values, label }: { values: number[]; label: string }) {
 
 export type KpiInput = {
   stats: AgentStat[]; turnsDaily: DailyBar[]; savedDaily: DailyBar[]; econ: EconPick; projectScoped: boolean;
-  /** Set when the hub's economics read failed, so the tiles name the failure instead of the range. */
+  /** Set when the hub's economics read failed; the screen shows one shared range note. */
   econError?: string | null;
+  rangeLabel: string;
 };
 
-export function buildKpis({ stats, turnsDaily, savedDaily, econ, projectScoped, econError = null }: KpiInput): Kpi[] {
+export function buildKpis({ stats, turnsDaily, savedDaily, econ, projectScoped, rangeLabel }: KpiInput): Kpi[] {
   const turns = stats.reduce((s, a) => s + a.turns, 0);
   const failed = stats.reduce((s, a) => s + a.failures, 0);
   const scope = projectScoped ? " · all projects" : "";
-  const na = UNAVAILABLE;
-  const naSub = econError ? `the hub's economics read failed: ${econError}` : "not served at this range; the hub serves 24h, 7d, 30d and all-time windows";
+  const na = `Unavailable for ${rangeLabel}`;
   const out: Kpi[] = [
     { key: "turns", label: "TURNS", value: fmtInt(turns), sub: `across ${stats.length} agent${stats.length === 1 ? "" : "s"}`, spark: turnsDaily.map(d => d.total) },
     { key: "wasted", label: "WASTED TURNS", value: fmtInt(failed),
@@ -43,17 +41,17 @@ export function buildKpis({ stats, turnsDaily, savedDaily, econ, projectScoped, 
       spark: null, ring: { pct: turns > 0 ? (failed / turns) * 100 : null, warnAt: 15 }, warn: turns > 0 && failed / turns >= 0.15 },
     econ.available
       ? { key: "tokens", label: "SCROOGE TOKENS", value: fmtTokens(econ.tokens), sub: `metered one-shots only · ${econ.label}${scope}`, spark: null }
-      : { key: "tokens", label: "SCROOGE TOKENS", value: na, sub: naSub, spark: null, unavailable: true },
+      : { key: "tokens", label: "SCROOGE TOKENS", value: na, sub: "", spark: null, unavailable: true },
     econ.available
       ? { key: "spend", label: "REAL SPEND", value: fmtMoney(econ.cost), sub: `metered only: scrooge ledger · ${econ.label}${scope}`, spark: null }
-      : { key: "spend", label: "REAL SPEND", value: na, sub: naSub, spark: null, unavailable: true },
+      : { key: "spend", label: "REAL SPEND", value: na, sub: "", spark: null, unavailable: true },
   ];
   if (econ.apiValue != null) {
     out.push({ key: "api", label: "API VALUE", value: fmtMoney(econ.apiValue), sub: `plan-covered Claude work at list prices* · ${econ.label}${scope}`, spark: null });
   }
   out.push(econ.available
     ? { key: "saved", label: "SAVED VS ALL-FRONTIER", value: fmtMoney(econ.saved), sub: `had every scrooge call run on Opus · ${econ.label}${scope}`, spark: savedDaily.some(d => d.total > 0) ? savedDaily.map(d => d.total) : null }
-    : { key: "saved", label: "SAVED VS ALL-FRONTIER", value: na, sub: naSub, spark: null, unavailable: true });
+    : { key: "saved", label: "SAVED VS ALL-FRONTIER", value: na, sub: "", spark: null, unavailable: true });
   return out;
 }
 
@@ -75,7 +73,7 @@ export function KpiRow({ kpis }: { kpis: Kpi[] }) {
             {k.ring && <KpiRing pct={k.ring.pct} warnAt={k.ring.warnAt} />}
             {k.spark && k.spark.length > 1 && <Sparkline values={k.spark} label={k.label.toLowerCase()} />}
           </div>
-          <span className="text-v2-small text-[var(--v2-muted)]">{k.sub}</span>
+          {k.sub && <span className="text-v2-small text-[var(--v2-muted)]">{k.sub}</span>}
         </div>
       ))}
     </div>
