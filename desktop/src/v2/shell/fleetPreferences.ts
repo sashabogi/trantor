@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 export const FLEET_PREFERENCES_KEY = "trantor.v2.fleet.preferences";
-export type FleetPreferences = { adaptTopBar: boolean; allProjectsRoster: boolean };
-const defaults: FleetPreferences = { adaptTopBar: true, allProjectsRoster: true };
+export type FleetPreferences = { adaptTopBar: boolean; allProjectsRoster: boolean; projectsInNewWindows: boolean };
+const defaults: FleetPreferences = { adaptTopBar: true, allProjectsRoster: true, projectsInNewWindows: false };
 const changed = "trantor:fleet-preferences";
 
 function stored(): string | null {
@@ -10,9 +10,9 @@ function stored(): string | null {
 }
 function parse(value: string | null): FleetPreferences {
   try {
-    // SAFETY: persisted values are untrusted; only literal false overrides either default.
+    // SAFETY: persisted values are untrusted; each preference accepts only its explicit boolean override.
     const data = JSON.parse(value ?? "null") as Partial<FleetPreferences> | null;
-    return { adaptTopBar: data?.adaptTopBar !== false, allProjectsRoster: data?.allProjectsRoster !== false };
+    return { adaptTopBar: data?.adaptTopBar !== false, allProjectsRoster: data?.allProjectsRoster !== false, projectsInNewWindows: data?.projectsInNewWindows === true };
   } catch { return defaults; }
 }
 function subscribe(notify: () => void) {

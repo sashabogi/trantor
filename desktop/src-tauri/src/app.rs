@@ -214,6 +214,8 @@ pub fn run() {
             // #5917 guard: tauri has no catch_unwind, so a panic in any command would unwind through
             // the AppKit extern "C" callback and abort. Catch: log it, drop the invoke, the app lives.
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            crate::project_window::project_window_open,
+            crate::project_window::project_window_focus,
             identity_name,
             hub_for_project,
             known_projects,

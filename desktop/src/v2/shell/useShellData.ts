@@ -16,9 +16,9 @@ function savedProject(): string {
   try { return localStorage.getItem(PROJECT_KEY) ?? ""; } catch { return ""; }
 }
 
-function useProjects() {
+export function useProjects(pinnedProject: string | null = null) {
   const [projects, setProjects] = useState<string[]>([]);
-  const [active, setActive] = useState<string>(savedProject);
+  const [active, setActive] = useState<string>(() => pinnedProject ?? savedProject());
   // #13984: a project just created is real before the next poll lists it; a poll that began earlier must not drop it.
   const added = useRef(new Set<string>());
   const addProject = useCallback((name: string) => {
@@ -32,20 +32,23 @@ function useProjects() {
       for (const f of found) added.current.delete(f);
       const all = [...new Set([...found, ...added.current])].sort();
       setProjects(prev => (all.length === prev.length && all.every((v, i) => v === prev[i]) ? prev : all));
-      setActive(a => (a && all.includes(a) ? a : all[0] || ""));
+      setActive(a => pinnedProject ?? (a && all.includes(a) ? a : all[0] || ""));
     });
     void pull();
     const t = setInterval(pull, 45_000);
     return () => { alive = false; clearInterval(t); };
-  }, []);
+  }, [pinnedProject]);
   useEffect(() => {
     if (!active) return;
-    try { localStorage.setItem(PROJECT_KEY, active); } catch { /* storage blocked */ }
+    if (!pinnedProject) {
+      try { localStorage.setItem(PROJECT_KEY, active); } catch { /* storage blocked */ }
+    }
     void invoke("operator_checkout_set", { project: active }).catch(e => {
       console.warn(`[trantor] could not record the operator checkout for ${active}:`, e instanceof Error ? e.message : String(e));
     });
-  }, [active]);
-  return { projects, active, setActive, addProject };
+  }, [active, pinnedProject]);
+  const select = useCallback((project: string) => setActive(pinnedProject ?? project), [pinnedProject]);
+  return { projects, active, setActive: select, addProject };
 }
 
 function useIdentity(hub: string) {
@@ -86,10 +89,15 @@ export function useLiveProjects() {
   return { live, states };
 }
 
-export function useShellData() {
-  const { projects, active, setActive, addProject } = useProjects();
+export function useShellData(pinnedProject: string | null = null) {
+  const { projects, active, setActive, addProject } = useProjects(pinnedProject);
   const [hub, setHub] = useState("");
-  useEffect(() => { if (active) void hubForProject(active).then(setHub).catch(() => setHub("")); }, [active]);
+  useEffect(() => {
+    let alive = true;
+    setHub("");
+    if (active) void hubForProject(active).then(value => { if (alive) setHub(value); }).catch(() => { if (alive) setHub(""); });
+    return () => { alive = false; };
+  }, [active]);
   const me = useIdentity(hub);
   // With no pinned hub yet the local hub still answers, so screens always get a client.
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);

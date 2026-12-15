@@ -11,12 +11,12 @@ use tauri_plugin_window_state::AppHandleExt;
 /// once after it settles instead of on every mouse move.
 pub(crate) const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// #14557: only the app's main window is remembered by the window-state plugin. It tracked every
+/// Workspace windows are remembered by the window-state plugin. It once tracked every
 /// window, so the browser's pop-out ("browser-<project>") and site popups ("bv-…") were restored
 /// over the browser's own sizing: the pop-out reopened squashed to a 1px sliver at an old spot.
 /// The browser keeps its windows' frames itself, and site popups are not remembered at all.
 pub(crate) fn tracks_window_state(label: &str) -> bool {
-    label == "main"
+    label == "main" || label.starts_with("project-")
 }
 
 /// The window events that carry new geometry: Moved and Resized. Fullscreen has no event of
@@ -26,14 +26,18 @@ pub(crate) fn is_geometry_event(event: &WindowEvent) -> bool {
     matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_))
 }
 
-/// Arm the debounced saver on the main window: every geometry event pings a watcher thread,
+/// Arm the debounced saver on a workspace window: every geometry event pings a watcher thread,
 /// which waits for the stream to go quiet, then flushes the state file on the main thread
 /// (AppKit geometry reads are main-thread-only). A closed channel ends the thread; the
 /// plugin's exit write and in-memory cache are untouched.
 pub(crate) fn arm(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return; };
+    arm_window(&window.as_ref().window());
+}
+
+pub(crate) fn arm_window(window: &tauri::Window) {
     let (tx, rx) = mpsc::channel::<()>();
-    let app = app.clone();
+    let app = window.app_handle().clone();
     window.on_window_event(move |event| {
         if is_geometry_event(event) {
             let _ = tx.send(());
@@ -69,8 +73,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_main_window_is_remembered() {
+    fn workspace_windows_are_remembered() {
         assert!(tracks_window_state("main"));
+        assert!(tracks_window_state("project-7472616e746f72"));
         for label in ["browser-trantor", "bv-trantor-pop0", "bv-trantor-pg1", "browser-drill-browser"] {
             assert!(!tracks_window_state(label), "{label} must not be restored by the window-state plugin");
         }

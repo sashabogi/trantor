@@ -1,8 +1,9 @@
 // The shell's mode: one stored choice every screen reads, and what each mode changes (#14070).
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { LensScreen } from "../routes";
 
 export type Mode = "orchestrator" | "mixed" | "developer";
+export const ShellModeContext = createContext<Mode | null>(null);
 export const MODE_KEY = "trantor.v2.mode";
 
 export type ModeConfig = {
@@ -66,7 +67,8 @@ function subscribe(notify: () => void) {
 
 /** The mode on screen; every component that calls this follows the top bar's switch. */
 export function useShellMode(): Mode {
-  return useSyncExternalStore(subscribe, readMode);
+  const saved = useSyncExternalStore(subscribe, readMode);
+  return useContext(ShellModeContext) ?? saved;
 }
 
 /** #14618: the layout whose column sizes a mode uses; Mixed shares Developer's regions (#14621). */

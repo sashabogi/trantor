@@ -76,6 +76,8 @@ async function revealProject(project: string) {
 export type RailProps = {
   screen: Screen;
   project: string;
+  pinnedProject?: string | null;
+  onOpenWindow?: (project: string) => void;
   /** All known projects, including those without an orchestrator. */
   projects?: string[];
   /** Projects with hosted orchestrator panes. */
@@ -105,10 +107,11 @@ const FLEET_BOTTOM: FleetEntry[] = [
   { screen: "extensions", label: "Extensions", icon: <UIIcon icon={Blocks} size={16} aria-hidden /> },
 ];
 
-export function Rail({ screen, project, projects = [], live, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
+export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = [], live, states, needsYou, decisionsFor = noDecisions, update, onNavigate, onWake }: RailProps) {
   useEffect(() => watchSettingsSection(() => onNavigate("settings")), [onNavigate]);
   // #14070: each mode keeps its own choice, so Developer starts on icons whatever Orchestrator shows.
-  const { railKey, landing } = MODE_CONFIG[useShellMode()];
+  const { railKey: modeRailKey, landing } = MODE_CONFIG[useShellMode()];
+  const railKey = pinnedProject ? `${modeRailKey}.window.${pinnedProject}` : modeRailKey;
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const expanded = picked[railKey] ?? readExpanded(railKey);
   const showLearning = useLearningRail();
@@ -186,7 +189,10 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
                     event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect();
                     setMenu({ project: p, x: rect.right, y: rect.top });
                   }}
-                  onClick={() => onNavigate(landing, p)}
+                  onClick={event => {
+                    if (onOpenWindow && (event.metaKey || event.ctrlKey)) onOpenWindow(p);
+                    else onNavigate(landing, p);
+                  }}
                   className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 pr-14 pl-2" : "w-10 justify-center"} ${
                     current ? "v2-project-selected" : ""}`}>
                   <span className={`relative flex shrink-0 ${!current && !expanded && (mark.kind === "idle" || mark.kind === "stopped") ? "opacity-60" : ""}`}>
@@ -233,6 +239,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
       {menu && (
         <div className="fixed z-50 h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>
           <Popover open onClose={closeMenu} label={`Actions for ${menu.project}`}>
+            {onOpenWindow && <MenuItem onSelect={() => { const p = menu.project; setMenu(null); onOpenWindow(p); }}>Open in new window</MenuItem>}
             <MenuItem onSelect={() => closeProject(menu.project)}>Close</MenuItem>
             <MenuItem onSelect={() => closeOtherProjects(menu.project)}>Close others</MenuItem>
             {onWake && !live.includes(menu.project) && (

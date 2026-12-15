@@ -140,9 +140,10 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 return;
             };
             crate::app_trace(&format!(
-                "drag #15451 native window={:?} {}={label:?} {detail} {}",
+                "drag #15451 native window={:?} {}={label:?} role={} {detail} {}",
                 window.label(),
                 if child { "webview" } else { "window_event" },
+                if child && label == window.label() { "main" } else { "child" },
                 screen_info(&window)
             ));
         })

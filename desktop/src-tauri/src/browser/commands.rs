@@ -4,7 +4,7 @@
 use super::device::Device;
 use super::types::*;
 use super::BrowserHandle;
-use tauri::State;
+use tauri::{Manager, State};
 
 type Res<T> = Result<T, String>;
 
@@ -13,17 +13,20 @@ fn msg<T>(r: BrowserResult<T>) -> Res<T> {
 }
 
 #[tauri::command]
-pub async fn browser_open(h: State<'_, BrowserHandle>, project: String, url: Option<String>, rect: Rect) -> Res<BrowserState> {
+pub async fn browser_open(window: tauri::Window, h: State<'_, BrowserHandle>, project: String, url: Option<String>, rect: Rect) -> Res<BrowserState> {
+    if !crate::project_window::owns(window.app_handle(), &project, &window) { return Ok(h.0.state(&project)); }
     msg(h.0.open(&project, url, rect))
 }
 
 #[tauri::command]
-pub async fn browser_set_rect(h: State<'_, BrowserHandle>, project: String, rect: Rect) -> Res<()> {
+pub async fn browser_set_rect(window: tauri::Window, h: State<'_, BrowserHandle>, project: String, rect: Rect) -> Res<()> {
+    if !crate::project_window::owns(window.app_handle(), &project, &window) { return Ok(()); }
     msg(h.0.set_rect(&project, rect))
 }
 
 #[tauri::command]
-pub async fn browser_set_visible(h: State<'_, BrowserHandle>, project: String, visible: bool) -> Res<()> {
+pub async fn browser_set_visible(window: tauri::Window, h: State<'_, BrowserHandle>, project: String, visible: bool) -> Res<()> {
+    if !crate::project_window::owns(window.app_handle(), &project, &window) { return Ok(()); }
     msg(h.0.set_visible(&project, visible))
 }
 
