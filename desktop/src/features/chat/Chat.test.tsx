@@ -16,6 +16,10 @@ import { HANDOFF_COUNTDOWN_MS } from "./banner";
 // SAFETY: React's act() reads this flag off globalThis; the cast adds the one key TS does not know
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function binding(pane = "surf1", sessionId = "s1") {
+  return { project: "p", seat: "orchestrator", machine: "mac", pane, sessionId, worktree: "/projects/p" };
+}
+
 type Invoked = { cmd: string };
 // The container holds handlers for BOTH payload shapes the chat listens to: chat-rows /
 // chat-session-changed / orch-status arrive as JSON strings, wake-progress as a structured
@@ -47,7 +51,7 @@ function makeDeps(wakeProjects: string[] = []) {
       if (cmd === "chat_watch") {
         // SAFETY: Chat types this call Promise<ChatWatchResult> — the row count the watcher
         // started at, plus the generation token #6113 added for chat_unwatch to echo back.
-        return Promise.resolve({ current: 0, generation: 1 } as T);
+        return Promise.resolve({ current: 0, generation: 1, binding: binding() } as T);
       }
       if (cmd === "orchestrator_status") {
         // SAFETY: Chat types this call Promise<string> and treats the value as herdr's status text.
@@ -79,7 +83,7 @@ const META = { model: "", version: "", branch: "", context: { tokens: null, wind
 
 function rowsPayload(extra: Partial<{ project: string; sessionId: string; after: number; total: number; turn_ended: boolean; turns: unknown[] }> = {}): string {
   return JSON.stringify({
-    project: "p", sessionId: "s1", after: 0, total: 0, turns: [], results: [], meta: META,
+    project: "p", generation: 1, sessionId: "s1", after: 0, total: 0, turns: [], results: [], meta: META,
     ...extra,
   });
 }
@@ -157,9 +161,78 @@ describe("Chat status re-seed (#5993)", () => {
     await flush();
     expect(handlers.has("chat-session-changed")).toBe(true);
     const baseline = statusSeeds();
-    await fire("chat-session-changed", JSON.stringify({ project: "p", sessionId: "s2" }));
+    await fire("chat-session-changed", JSON.stringify({ project: "p", generation: 1, sessionId: "s1" }));
     await flush();
     expect(statusSeeds()).toBe(baseline + 1);
+  });
+
+  it("accepts only successor rows and ignores an outstanding predecessor snapshot on the same pane", async () => {
+    const d = makeDeps();
+    handlers = d.handlers;
+    let generation = 1;
+    let finishOld: (raw: string) => void = () => {};
+    const reads: InvokeArgs[] = [];
+    const hostPane = async () => ({ project: "p", agent: "orchestrator", surface: "surf1", kind: "orch" });
+    const deps: ChatDeps = {
+      ...d.deps,
+      orchestratorOf: hostPane,
+      Composer: ({ target }) => <output>{target}</output>,
+      invoke: async <T,>(cmd: string, args?: InvokeArgs) => {
+        if (cmd === "chat_watch") {
+          // SAFETY: the fixture returns the ChatWatchResult for this subscription.
+          return { generation, current: 0, binding: binding("surf1", `s${generation}`) } as T;
+        }
+        if (cmd === "orchestrator_chat") {
+          reads.push(args ?? {});
+          if (generation === 1) {
+            // SAFETY: the predecessor read resolves to a serialized Backfill.
+            return new Promise<string>(resolve => { finishOld = resolve; }) as Promise<T>;
+          }
+        }
+        return d.deps.invoke<T>(cmd, args);
+      },
+    };
+    const turn = (text: string) => ({ role: "assistant", blocks: [{ kind: "text", text }] });
+    const push = async (generation: number, sessionId: string, text: string) => {
+      const payload = { project: "p", generation, sessionId, after: 0, total: 1, turns: [turn(text)], results: [], meta: META };
+      await act(async () => { for (const cb of handlers.get("chat-rows") ?? []) cb({ payload }); });
+    };
+    await act(async () => root.render(<Chat project="p" dock="pane" onDock={() => {}} onClose={() => {}} deps={deps} />));
+    expect(host.querySelector("output")?.textContent).toBe("chat:1");
+    await push(1, "s1", "predecessor");
+    expect(host.textContent).toContain("predecessor");
+    generation = 2;
+    const retired = JSON.stringify({ project: "p", generation: 1, sessionId: "s1" });
+    await fire("chat-session-changed", retired);
+    expect(host.querySelector("output")?.textContent).toBe("chat:2");
+    expect(reads[1]).toMatchObject({ project: "p", after: 0, generation: 2, sessionId: "s2" });
+    await fire("chat-session-changed", retired);
+    await push(1, "s2", "late generation");
+    await push(2, "s1", "late session");
+    await act(async () => finishOld(JSON.stringify([[turn("late snapshot")], [], 1, META, []])));
+    await push(2, "s2", "successor");
+    expect(host.textContent).toContain("successor");
+    expect(host.textContent).not.toMatch(/predecessor|late generation|late session|late snapshot/);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("keeps a hosted pane read-only without an exact binding", async () => {
+    const d = makeDeps();
+    const deps: ChatDeps = {
+      ...d.deps,
+      orchestratorOf: async () => ({ project: "p", agent: "orchestrator", surface: "surf1", kind: "orch" }),
+      Composer: ({ target, live }) => <output>{target ?? "disabled"} {String(live)}</output>,
+      invoke: async <T,>(cmd: string, args?: InvokeArgs) => {
+        if (cmd === "chat_watch") {
+          // SAFETY: this deliberately simulates a watch without a verified live binding.
+          return { current: 0, generation: 1, binding: null } as T;
+        }
+        return d.deps.invoke<T>(cmd, args);
+      },
+    };
+    await act(async () => root.render(<Chat project="p" dock="pane" onDock={() => {}} onClose={() => {}} deps={deps} />));
+    expect(host.querySelector("output")?.textContent).toBe("disabled false");
+    expect(d.invokes.some(call => call.cmd === "orchestrator_chat")).toBe(false);
   });
 
   it("a history view never re-seeds — its status stays 'ended'", async () => {
@@ -237,7 +310,7 @@ describe("Chat wake chain note (#6201)", () => {
       render();
       await flush();
       // The exact lie example-project-a told: the session's own startup reads "working" in the ticker.
-      await fireJson("orch-status", JSON.stringify({ project: "p", status: "working" }));
+      await fireJson("orch-status", JSON.stringify({ project: "p", generation: 1, status: "working" }));
       await flush();
       expect(host.textContent).toContain("working");
 
@@ -315,7 +388,7 @@ function makeBlockedDeps() {
       if (cmd === "chat_watch") {
         // SAFETY: Chat types this call Promise<ChatWatchResult> — current=1 matches the one
         // turn the backfill above already seeded, so the post-mount watch never re-fetches it.
-        return Promise.resolve({ current: 1, generation: 1 } as T);
+        return Promise.resolve({ current: 1, generation: 1, binding: binding("surf1", "ask-session") } as T);
       }
       if (cmd === "orchestrator_status") {
         // SAFETY: Chat types this call Promise<string> and treats the value as herdr's status
@@ -380,7 +453,7 @@ describe("orch-status as the Rust emitter sends it (#6094)", () => {
         }
         if (cmd === "chat_watch") {
           // SAFETY: Chat types chat_watch as Promise<ChatWatchResult>.
-          return Promise.resolve({ current: 0, generation: 1 } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding() } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: Chat types orchestrator_status as Promise<string>.
@@ -403,7 +476,7 @@ describe("orch-status as the Rust emitter sends it (#6094)", () => {
     act(() => { root.render(<Chat project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush(); await flush();
     expect(host.textContent).toContain("working");
-    await act(async () => { for (const cb of handlers.get("orch-status") ?? []) cb({ payload: { project: "p", status: "blocked" } }); });
+    await act(async () => { for (const cb of handlers.get("orch-status") ?? []) cb({ payload: { project: "p", generation: 1, status: "blocked" } }); });
     await flush(); await flush();
     expect(logged.some(l => l.includes("FAILED to parse"))).toBe(false);
     expect(host.textContent).not.toContain("working");
@@ -469,7 +542,7 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     const traces: string[] = [];
     const commands: string[] = [];
     let answered = false;
-    let answerTarget: string | null = "w2:p19";
+    let answerTarget: string | null = "w2:p8";
     const deps: ChatDeps = {
       invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
         commands.push(cmd);
@@ -491,14 +564,14 @@ describe("orch-ask is the pending-card source (#6533)", () => {
         }
         if (cmd === "chat_watch") {
           // SAFETY: Chat assigns this command the exact ChatWatchResult type returned here.
-          return Promise.resolve({ current: 0, generation: 1 } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding("w2:p8", "drill-session") } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: orchestrator_status is requested as a status string.
           return Promise.resolve("idle" as T);
         }
         if (cmd === "ask_target") {
-          // SAFETY: ask_target is requested as string|null; the drill session lives in w2:p19.
+          // SAFETY: ask_target is requested as string|null; the drill session lives in w2:p8.
           return Promise.resolve(answerTarget as T);
         }
         // SAFETY: Chat ignores every other command's resolved value in this fixture.
@@ -546,12 +619,12 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     expect(host.querySelector('[data-testid="ask-card"]')).toBeNull();
 
     answerTarget = null;
-    await fire("orch-ask", { ...ask, session_id: "terminal-only", tool_use_id: "ask2" });
+    await fire("orch-ask", { ...ask, tool_use_id: "ask2" });
     expect(host.textContent).toContain("answer it in its terminal");
-    await fire("orch-ask", { ...ask, session_id: "terminal-only", tool_use_id: "ask2", open: false });
-    answerTarget = "w2:p19";
+    await fire("orch-ask", { ...ask, tool_use_id: "ask2", open: false });
+    answerTarget = "w2:p8";
 
-    const fallbackAsk = { ...ask, session_id: "fallback-session", tool_use_id: "ask3", visible: false };
+    const fallbackAsk = { ...ask, tool_use_id: "ask3", visible: false };
     await fire("orch-ask", fallbackAsk);
     let fallbackNo = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("No"));
     expect(fallbackNo?.disabled).toBe(true);
@@ -559,12 +632,12 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     await flush();
     fallbackNo = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("No"));
     expect(fallbackNo?.disabled).toBe(false);
-    expect(traces.some(line => line.includes("ask visible session=fallback-session via=fallback"))).toBe(true);
+    expect(traces.some(line => line.includes("ask visible session=drill-session via=fallback"))).toBe(true);
     await fire("orch-ask", { ...fallbackAsk, open: false });
 
     await fire("orch-ask", nullIdAsk);
     answered = true;
-    await fire("chat-session-changed", JSON.stringify({ project: "p", sessionId: "s1" }));
+    await fire("chat-session-changed", JSON.stringify({ project: "p", generation: 1, sessionId: "drill-session" }));
     expect(host.querySelectorAll('[data-testid="ask-card"]')).toHaveLength(1);
     expect(host.textContent).toContain("answered");
     await fire("orch-ask", nullIdAsk);
@@ -698,7 +771,7 @@ function makeRealTranscriptDeps() {
       if (cmd === "chat_watch") {
         // SAFETY: Chat types this call Promise<ChatWatchResult>; current=33 matches the fixture's
         // own total, so the post-mount watch never re-fetches what the backfill already seeded.
-        return Promise.resolve({ current: 33, generation: 1 } as T);
+        return Promise.resolve({ current: 33, generation: 1, binding: binding() } as T);
       }
       if (cmd === "orchestrator_status") {
         // SAFETY: Chat types this call Promise<string>; "blocked" is the one status that surfaces
@@ -782,7 +855,7 @@ describe("real transcript regression via the PUSH path (chat-rows then orch-stat
         if (cmd === "chat_watch") {
           // SAFETY: Chat types this call Promise<ChatWatchResult> — current=0 matches the empty
           // backfill above.
-          return Promise.resolve({ current: 0, generation: 1 } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding() } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: Chat types this call Promise<string>; the pane starts "working" — blocked
@@ -819,7 +892,7 @@ describe("real transcript regression via the PUSH path (chat-rows then orch-stat
 
     // Batch 1: the Bash call + its thinking block land first.
     await fire("chat-rows", JSON.stringify({
-      project: "p", sessionId: "s1", after: 0, total: 3,
+      project: "p", generation: 1, sessionId: "s1", after: 0, total: 3,
       turns: [REAL_ASK_TURNS[1], REAL_ASK_TURNS[2]],
       results: REAL_ASK_RESULTS, meta: REAL_ASK_META, receiptTexts: [],
     }));
@@ -827,14 +900,14 @@ describe("real transcript regression via the PUSH path (chat-rows then orch-stat
 
     // Batch 2: the AskUserQuestion tool_use itself.
     await fire("chat-rows", JSON.stringify({
-      project: "p", sessionId: "s1", after: 3, total: 4,
+      project: "p", generation: 1, sessionId: "s1", after: 3, total: 4,
       turns: [REAL_ASK_TURNS[3]],
       results: [], meta: REAL_ASK_META, receiptTexts: [],
     }));
     await flush();
 
     // herdr flips the pane to blocked once the tool_use lands.
-    await fire("orch-status", JSON.stringify({ project: "p", status: "blocked" }));
+    await fire("orch-status", JSON.stringify({ project: "p", generation: 1, status: "blocked" }));
     await flush();
     await flush();
 
@@ -873,12 +946,9 @@ describe("concurrent backfill data loss (#6094 root cause, 2026-09-05)", () => {
 
   it("does not lose the ask when a second concurrent backfill resolves after the first", async () => {
     type Resolver = (raw: string) => void;
-    // sync()'s busy-guard collapses a concurrent re-run (mount effect re-firing sync() when
-    // target resolves null -> live pane, #5495) into a deferred "pending" catch-up instead of a
-    // second in-flight dispatch: only one call is ever open, and the catch-up re-syncs from
-    // wherever `after` actually sits once it resolves. Fixes the #6094 concurrency bug.
+    // A missing row requests a second backfill while the first is open.
     const manual: Resolver[] = [];
-    let resolvePane: (() => void) | null = null;
+    const { deps: events, handlers } = makeDeps();
 
     const deps: ChatDeps = {
       invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
@@ -901,7 +971,7 @@ describe("concurrent backfill data loss (#6094 root cause, 2026-09-05)", () => {
         if (cmd === "chat_watch") {
           // SAFETY: Chat types this call Promise<ChatWatchResult>; the exact generation value is
           // never asserted on, only that a watcher exists.
-          return Promise.resolve({ current: 0, generation: manual.length } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding() } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: Chat types this call Promise<string>; "blocked" is the one status that
@@ -911,16 +981,8 @@ describe("concurrent backfill data loss (#6094 root cause, 2026-09-05)", () => {
         // SAFETY: unknown commands resolve to null, matching the real seam's unhandled default.
         return Promise.resolve(null as T);
       },
-      listen: () => Promise.resolve(() => {}),
-      // Resolves on the SECOND call (mirrors #5495's "keep looking" poll finding the pane after
-      // the mount effect has already run once with target=null) — never on the first, so the
-      // chat_watch effect is guaranteed to tear down and re-run at least once.
-      orchestratorOf: async () => {
-        if (!resolvePane) {
-          await new Promise<void>(r => { resolvePane = r; });
-        }
-        return { project: "p", agent: "orch", surface: "surf1", kind: "orch" };
-      },
+      listen: events.listen,
+      orchestratorOf: async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" }),
       answerAtSession: async () => {},
       Composer: () => null,
       TerminalPane: () => null,
@@ -928,15 +990,12 @@ describe("concurrent backfill data loss (#6094 root cause, 2026-09-05)", () => {
 
     act(() => { root.render(<Chat project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush();
-    // Let the pane resolve now, forcing the chat_watch effect to tear down and re-run — a second
-    // concurrent orchestrator_chat call fires while the first is still unresolved.
-    act(() => { resolvePane?.(); });
-    await flush();
-    await flush();
-
+    await act(async () => {
+      for (const cb of handlers.get("chat-rows") ?? []) cb({ payload: rowsPayload({ after: 1, total: 33 }) });
+    });
     expect(manual.length).toBe(1);
     // The one held-open call resolves: a small backfill, no ask yet. Its OWN completion is what
-    // fires the deferred catch-up (the mount re-run's sync() call that the busy-guard put on
+    // fires the deferred catch-up (the gap's sync() call that the busy-guard put on
     // hold) — that catch-up's mocked answer (above) carries the ask, from the real cursor.
     act(() => { manual[0](JSON.stringify([[REAL_ASK_TURNS[0]], [], 1, REAL_ASK_META, ["check"]])); });
     await flush();
@@ -970,8 +1029,6 @@ describe("chat_unwatch never sends a stale generation-less unwatch (#6094 real-p
     type Invoked = { cmd: string; args: unknown };
     const invokes: Invoked[] = [];
     const watchResolvers: Array<(r: { current: number; generation: number }) => void> = [];
-    let resolvePane: (() => void) | null = null;
-
     const deps: ChatDeps = {
       invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
         invokes.push({ cmd, args });
@@ -999,15 +1056,7 @@ describe("chat_unwatch never sends a stale generation-less unwatch (#6094 real-p
         return Promise.resolve(null as T);
       },
       listen: () => Promise.resolve(() => {}),
-      // Resolves on the SECOND call — mirrors #5495's "keep looking" poll finding the pane after
-      // the mount effect already ran once with target=null, forcing the chat_watch effect to
-      // tear down and re-run while generation 1's chat_watch is still unresolved.
-      orchestratorOf: async () => {
-        if (!resolvePane) {
-          await new Promise<void>(r => { resolvePane = r; });
-        }
-        return { project: "p", agent: "orch", surface: "surf1", kind: "orch" };
-      },
+      orchestratorOf: async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" }),
       answerAtSession: async () => {},
       Composer: () => null,
       TerminalPane: () => null,
@@ -1015,9 +1064,8 @@ describe("chat_unwatch never sends a stale generation-less unwatch (#6094 real-p
 
     act(() => { root.render(<Chat project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush();
-    // Force the remount: target flips null -> "surf1", tearing generation 1's effect down before
-    // its own chat_watch has resolved.
-    act(() => { resolvePane?.(); });
+    // A second mount begins before the first watch resolves.
+    act(() => { root.render(<Chat key="second" project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush();
     await flush();
 
@@ -1074,7 +1122,7 @@ describe("orch-status listener traces every arrival, never silently (#6094, 2026
         }
         if (cmd === "chat_watch") {
           // SAFETY: T is inferred as `{ current: number; generation: number }` at chat_watch's call site.
-          return Promise.resolve({ current: 0, generation: 1 } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding() } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: T is inferred as `string` at orchestrator_status's call site.
@@ -1133,7 +1181,7 @@ describe("orch-status listener traces every arrival, never silently (#6094, 2026
 
     await act(async () => {
       for (const cb of handlers.get("orch-status") ?? []) {
-        cb({ payload: JSON.stringify({ project: "p", status: "blocked" }) });
+        cb({ payload: JSON.stringify({ project: "p", generation: 1, status: "blocked" }) });
       }
       await Promise.resolve();
     });
@@ -1195,7 +1243,7 @@ describe("an ask adjacent to another tool call in the same turn (#6094, 2026-09-
         }
         if (cmd === "chat_watch") {
           // SAFETY: T is inferred as ChatWatchResult; current=2 matches this fixture's own total.
-          return Promise.resolve({ current: 2, generation: 1 } as T);
+          return Promise.resolve({ current: 2, generation: 1, binding: binding() } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: T is inferred as `string`; "blocked" is what surfaces the open ask under test.
@@ -1255,7 +1303,7 @@ describe("the handoff offer needs a live agent in the pane (#6668)", () => {
         }
         if (cmd === "chat_watch") {
           // SAFETY: Chat types this call Promise<ChatWatchResult>.
-          return Promise.resolve({ current: 0, generation: 1 } as T);
+          return Promise.resolve({ current: 0, generation: 1, binding: binding("w9:p1") } as T);
         }
         if (cmd === "orchestrator_status") {
           // SAFETY: Chat types this call Promise<string> — herdr's status word for the pane.
@@ -1351,7 +1399,7 @@ describe("the transcript stays put while you read (#6697)", () => {
   const fire = (event: string, payload: string) =>
     act(async () => { for (const cb of handlers.get(event) ?? []) cb({ payload }); });
   const turnRows = (after: number) => JSON.stringify({
-    project: "p", sessionId: "s1", after, total: after + 1, results: [], meta: META,
+    project: "p", generation: 1, sessionId: "s1", after, total: after + 1, results: [], meta: META,
     turns: [{ role: "assistant", blocks: [{ kind: "text", text: `line ${after}` }] }],
   });
   const transcript = () => {
@@ -1460,7 +1508,7 @@ describe("prose chips read with their question (#6702)", () => {
     const ask = "Want me to verify those handoff cards?";
     await act(async () => {
       for (const cb of d.handlers.get("chat-rows") ?? []) cb({ payload: JSON.stringify({
-        project: "p", sessionId: "s1", after: 0, total: 1, results: [], meta: META,
+        project: "p", generation: 1, sessionId: "s1", after: 0, total: 1, results: [], meta: META,
         turns: [{ role: "assistant", blocks: [{ kind: "text", text: `Both are parked in testing. ${ask}` }] }],
       }) });
     });
@@ -1515,7 +1563,7 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
   async function land(handlers: Map<string, Handler[]>, text: string) {
     await act(async () => {
       for (const cb of handlers.get("chat-rows") ?? []) cb({ payload: JSON.stringify({
-        project: "p", sessionId: "s1", after: 0, total: 1, results: [], meta: META,
+        project: "p", generation: 1, sessionId: "s1", after: 0, total: 1, results: [], meta: META,
         turns: [{ role: "assistant", blocks: [{ kind: "text", text }] }],
       }) });
     });
@@ -1545,7 +1593,7 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
     // The operator spoke last and the asking turn has not flushed: prose alone shows nothing.
     await act(async () => {
       for (const cb of handlers.get("chat-rows") ?? []) cb({ payload: JSON.stringify({
-        project: "p", sessionId: "s1", after: 0, total: 1, results: [], meta: META,
+        project: "p", generation: 1, sessionId: "s1", after: 0, total: 1, results: [], meta: META,
         turns: [{ role: "user", blocks: [{ kind: "text", text: "go on" }] }],
       }) });
     });
@@ -1596,7 +1644,7 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
     // The relay_ask tool returns at once, so its tool_result is a receipt, not the answer.
     await act(async () => {
       for (const cb of handlers.get("chat-rows") ?? []) cb({ payload: JSON.stringify({
-        project: "p", sessionId: "s1", after: 0, total: 1,
+        project: "p", generation: 1, sessionId: "s1", after: 0, total: 1,
         results: [{ tool_id: "toolu_RELAY", ok: true, preview: "asked" }], meta: META,
         turns: [{ role: "assistant", blocks: [{ kind: "tool", text: "", tool: "mcp__plugin_trantor_relay__relay_ask", tool_id: "toolu_RELAY" }] }],
       }) });
@@ -1611,13 +1659,13 @@ describe("chip trace: the app names the input that hid the chips (#5993)", () =>
     await flush();
     await flush();
     await act(async () => {
-      for (const cb of handlers.get("orch-status") ?? []) cb({ payload: JSON.stringify({ project: "p", status: "working" }) });
+      for (const cb of handlers.get("orch-status") ?? []) cb({ payload: JSON.stringify({ project: "p", generation: 1, status: "working" }) });
     });
     await land(handlers, "Staged on the seat. Say the word and it goes in.");
     expect(host.querySelector('[data-testid="suggestion-chips"]')).toBeNull();
     expect(chipLines(lines)).toEqual(["chat chips p: hidden by working"]);
     await act(async () => {
-      for (const cb of handlers.get("orch-status") ?? []) cb({ payload: JSON.stringify({ project: "p", status: "idle" }) });
+      for (const cb of handlers.get("orch-status") ?? []) cb({ payload: JSON.stringify({ project: "p", generation: 1, status: "idle" }) });
     });
     await flush();
     const chips = host.querySelector('[data-testid="suggestion-chips"]');
@@ -1661,7 +1709,7 @@ describe("Claude Code's own suggested next prompt (#11649)", () => {
   const chipLabels = () => [...(host.querySelector('[data-testid="suggestion-chips"]')?.querySelectorAll("button") ?? [])]
     .filter(b => b.getAttribute("aria-label") !== "Hide suggestions").map(b => b.textContent);
   const status = async (handlers: Map<string, ((ev: { payload: unknown }) => void)[]>, payload: { status?: string; suggestion?: string | null }) => {
-    await act(async () => { for (const cb of handlers.get("orch-status") ?? []) cb({ payload: { project: "p", ...payload } }); });
+    await act(async () => { for (const cb of handlers.get("orch-status") ?? []) cb({ payload: { project: "p", generation: 1, ...payload } }); });
     await flush();
   };
 
@@ -1673,7 +1721,7 @@ describe("Claude Code's own suggested next prompt (#11649)", () => {
     await flush();
     await act(async () => {
       for (const cb of d.handlers.get("chat-rows") ?? []) cb({ payload: JSON.stringify({
-        project: "p", sessionId: "s1", after: 0, total: 1, results: [], meta: META,
+        project: "p", generation: 1, sessionId: "s1", after: 0, total: 1, results: [], meta: META,
         turns: [{ role: "assistant", blocks: [{ kind: "text", text: "Both are parked in testing. Want me to verify those handoff cards?" }] }],
       }) });
     });
