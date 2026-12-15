@@ -13,8 +13,8 @@ export type SettingsConfigApi = ReturnType<typeof config.createConfigApi>;
 export const settingsConfigApi: SettingsConfigApi = config;
 
 export function ConfigRow({ title, children, doc, configKey }: { title: string; children: ReactNode; doc?: ReactNode; configKey?: string }) {
-  return <div data-settings-control={title} data-settings-key={configKey} className="flex flex-wrap items-center gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
-    <div className="min-w-0 flex-1"><div className="text-v2-base font-medium">{title}</div>{doc && <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">{doc}</div>}</div>
+  return <div data-settings-control={title} data-settings-key={configKey} className="v2-settings-row flex flex-wrap items-center border-b border-[var(--v2-edge)] last:border-b-0">
+    <div className="min-w-0 flex-1"><div className="text-v2-base font-medium leading-[var(--v2-density-leading)]">{title}</div>{doc && <div className="mt-0.5 text-v2-body leading-[var(--v2-density-leading)] text-[var(--v2-muted)]">{doc}</div>}</div>
     {children}
   </div>;
 }

@@ -106,6 +106,18 @@ describe("BoardScreen lanes", () => {
     expect(q('[data-card="3"]')?.textContent).toContain("drill");
   });
 
+  it("keeps status, identity, age and action together on a density-aware card", async () => {
+    await mount(fakeClient().client);
+    const card = q('[data-card="2"]')!;
+    const meta = card.querySelector<HTMLElement>("[data-card-meta]")!;
+    expect(card.className).toContain("v2-density-card");
+    expect(meta).not.toBeNull();
+    expect(meta.textContent).toContain("doing");
+    expect(meta.textContent).toContain("Watch");
+    expect(meta.querySelector('[role="img"][aria-label*="codex-8"]')).not.toBeNull();
+    expect(card.querySelector('[aria-label="Open card #2"]')?.className).toContain("leading-[var(--v2-density-leading)]");
+  });
+
   it("keeps one primary New card, secondary lane actions and shaped lane statuses", async () => {
     await mount(fakeClient().client);
     expect(host.querySelectorAll('button[data-variant="primary"]')).toHaveLength(1);

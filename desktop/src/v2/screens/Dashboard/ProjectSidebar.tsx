@@ -95,7 +95,7 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
               if (e.key === "ArrowUp") { e.preventDefault(); void move(i, i - 1); }
               if (e.key === "ArrowDown") { e.preventDefault(); void move(i, i + 1); }
             }}
-            className="group rounded-lg px-1 py-1 text-v2-base text-[var(--v2-text-2)] v2-hover">
+            className="v2-density-row group rounded-lg text-v2-base leading-[var(--v2-density-leading)] text-[var(--v2-text-2)] v2-hover">
             <div className="flex items-center gap-1.5">
               <UIIcon icon={GripVertical} size={14} aria-hidden className="cursor-grab text-[var(--v2-muted)]" />
               <span className="min-w-0 flex-1 truncate">{r.project}</span>

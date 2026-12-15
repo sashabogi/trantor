@@ -68,6 +68,19 @@ const click = (el: Element | null) => act(async () => { if (el instanceof HTMLEl
 const byText = (sel: string, text: string) => [...host.querySelectorAll(sel)].find(e => e.textContent?.includes(text)) ?? null;
 
 describe("Dashboard", () => {
+  it("uses density-aware priority rows without bringing back repeated deadline text", async () => {
+    localStorage.setItem("trantor.v2.rail.open", JSON.stringify(["attic", "example-project-c", "example-project-e", "trantor"]));
+    await mount();
+    const rows = [...host.querySelectorAll<HTMLElement>('ol[aria-label="Priority order"] > li')];
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      expect(row.className).toContain("v2-density-row");
+      expect(row.className).toContain("leading-[var(--v2-density-leading)]");
+    }
+    expect(host.querySelector('[aria-label="Set deadline for trantor"]')).not.toBeNull();
+    expect(host.querySelector('ol[aria-label="Priority order"]')?.textContent).not.toContain("Set deadline");
+  });
+
   // #14516 follow-up: the right-hand panel listed only remotehost (the one health beat) while Agents > Machines
   // also listed this Mac, where a live seat runs. Both read machineRows now.
   it("lists the same machines Agents > Machines does, this Mac included", async () => {

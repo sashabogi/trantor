@@ -18,10 +18,10 @@ import { WhatsNewButton } from "../../shell/WhatsNew";
 
 function Row({ title, body, children }: { title: string; body: ReactNode; children: ReactNode }) {
   return (
-    <div data-settings-control={title} className="flex flex-wrap items-center gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
+    <div data-settings-control={title} className="v2-settings-row flex flex-wrap items-center border-b border-[var(--v2-edge)] last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-v2-base font-medium text-[var(--v2-text)]">{title}</div>
-        <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">{body}</div>
+        <div className="text-v2-base font-medium leading-[var(--v2-density-leading)] text-[var(--v2-text)]">{title}</div>
+        <div className="mt-0.5 text-v2-body leading-[var(--v2-density-leading)] text-[var(--v2-muted)]">{body}</div>
       </div>
       <div className="shrink-0">{children}</div>
     </div>

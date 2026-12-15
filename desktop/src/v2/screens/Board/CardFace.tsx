@@ -99,27 +99,22 @@ export function CardFace({ card, presence, selected, next, subagents, forceOpenS
   const aged = age > 7;
   return (
     <article data-card={card.id} data-selected={selected || undefined}
-      className={`relative flex flex-col gap-[7px] rounded-lg border p-[9px_10px] ${selected ? "border-[var(--v2-accent)] bg-[var(--v2-card-selected)]" : "border-[var(--v2-edge)] bg-[var(--v2-card)]"}`}>
+      className={`v2-density-card relative flex flex-col rounded-lg border ${selected ? "border-[var(--v2-accent)] bg-[var(--v2-card-selected)]" : "border-[var(--v2-edge)] bg-[var(--v2-card)]"}`}>
       {selected && <span data-selection-bar aria-hidden className="absolute bottom-2 left-0 top-2 w-[3px] rounded-full bg-[var(--v2-accent)]" />}
       <button type="button" onClick={() => onOpen(card.id)} aria-label={`Open card #${card.id}`} data-nav=""
-        className="flex cursor-pointer items-start gap-[7px] border-0 bg-transparent p-0 text-left text-[var(--v2-text)]">
+        className="flex cursor-pointer items-start gap-[7px] border-0 bg-transparent p-0 text-left leading-[var(--v2-density-leading)] text-[var(--v2-text)]">
         <DifficultyDot difficulty={card.difficulty} />
-        <span title={card.summary || cleanTitle(card.title)} className="min-w-0 flex-1 truncate text-v2-base leading-[1.35]">{card.summary || cleanTitle(card.title)}</span>
+        <span title={card.summary || cleanTitle(card.title)} className="min-w-0 flex-1 truncate text-v2-base">{card.summary || cleanTitle(card.title)}</span>
         <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">#{card.id}</span>
       </button>
-      {(seat || card.model) && (
-        <div className="flex flex-wrap items-center gap-[7px]">
-          {seat && <Avatar name={seat} size={18} presence={toPresence(presence)} surface="var(--v2-card)" />}
-          {card.model && <span className="v2-mono whitespace-nowrap text-v2-small text-[var(--v2-muted)]">{card.model}</span>}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div data-card-meta className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {seat && <Avatar name={seat} size={18} presence={toPresence(presence)} surface="var(--v2-card)" />}
+        {card.model && <span className="v2-mono whitespace-nowrap text-v2-small text-[var(--v2-muted)]">{card.model}</span>}
+        <CardStatus status={card.status} />
         <ChecklistBar card={card} />
         <DrillBadge card={card} />
         {aged && <Chip tone={age >= 14 ? "warn" : "neutral"} title="untouched for over a week; the reaper stales it at 14d">{age}d in todo</Chip>}
-      </div>
-      <div className="flex items-center gap-1.5">
-        <span title="last touched" className="flex-1 text-v2-small text-[var(--v2-faint)]">{card.status === "todo" ? `idle ${agoShort(card)}` : agoShort(card)}</span>
+        <span title="last touched" className="min-w-0 flex-1 text-v2-small text-[var(--v2-faint)]">{card.status === "todo" ? `idle ${agoShort(card)}` : agoShort(card)}</span>
         {next && (
           <Button size="sm" variant="secondary" title={next.title} onClick={next.run} className="whitespace-nowrap">
             {next.label}

@@ -65,6 +65,15 @@ it("opens Settings on General with the shared page header", async () => {
   expect(header?.querySelectorAll("p")).toHaveLength(1);
 });
 
+it("ties settings rows, navigation and the content gutter to the density preference", async () => {
+  await render();
+  expect(host.querySelector('[data-settings-control="Density"]')?.className).toContain("v2-settings-row");
+  expect(host.querySelector('aside[aria-label="Settings sections"]')?.className).toContain("v2-settings-nav");
+  expect(host.querySelector("[data-settings-content]")?.className).toContain("v2-settings-content");
+  expect(host.querySelector("[data-settings-page]")?.className).toContain("v2-settings-page");
+  expect(host.querySelector("[data-settings-page]")?.className).not.toContain("mx-auto");
+});
+
 it("renders Phone once on its own page and never under Autonomy", async () => {
   await render(); await pick("phone");
   expect(host.querySelectorAll("#relay-chat-label")).toHaveLength(1);

@@ -28,13 +28,13 @@ export function DialRow({ label, why, configKey, choices, value, changed, blocke
   const labelId = useId();
   const locked = !!blockedNote;
   return (
-    <div data-dial={label} data-settings-control={label} data-settings-key={configKey} className="flex flex-wrap items-start gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
+    <div data-dial={label} data-settings-control={label} data-settings-key={configKey} className="v2-settings-row flex flex-wrap items-start border-b border-[var(--v2-edge)] last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span id={labelId} className="text-v2-base font-medium text-[var(--v2-text)]">{label}</span>
+          <span id={labelId} className="text-v2-base font-medium leading-[var(--v2-density-leading)] text-[var(--v2-text)]">{label}</span>
           <Chip tone={changed ? "info" : "neutral"}>{changed ? "changed" : "default"}</Chip>
         </div>
-        <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">{why}</div>
+        <div className="mt-0.5 text-v2-body leading-[var(--v2-density-leading)] text-[var(--v2-muted)]">{why}</div>
         {blockedNote && <div className="mt-1 text-v2-body text-[var(--v2-warn)]">{blockedNote}</div>}
         {note && <div className="mt-1 text-v2-body text-[var(--v2-warn)]">{note}</div>}
         {provenance && <div className="mt-1 text-v2-small text-[var(--v2-muted)]">{provenance}</div>}

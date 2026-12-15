@@ -40,12 +40,12 @@ function AiGitSettings({ client, project, query }: { client: SourceControlClient
   const seats = peers.filter(peer => !isHostSession(peer.session, machine));
   const stale = preferences.target !== GIT_AI_ORCHESTRATOR && !seats.some(peer => peer.session === preferences.target);
   return <Section title="AI git assistance" flush sub="Send a failed commit or a paused merge or rebase to an agent, with the Git details attached.">
-    <div className="flex flex-wrap items-center gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3">
-      <div className="min-w-0 flex-1 text-v2-base">Show the actions in Source Control and the conflict view.</div>
+    <div className="v2-settings-row flex flex-wrap items-center border-b border-[var(--v2-edge)]">
+      <div className="min-w-0 flex-1 text-v2-base leading-[var(--v2-density-leading)]">Show the actions in Source Control and the conflict view.</div>
       <Toggle label="Show Fix and Resolve with AI actions" on={preferences.enabled} onToggle={() => save({ ...preferences, enabled: !preferences.enabled })} />
     </div>
-    <div className="flex flex-wrap items-center gap-4 px-[14px] py-3">
-      <div className="min-w-0 flex-1 text-v2-base">Default recipient for this project.</div>
+    <div className="v2-settings-row flex flex-wrap items-center">
+      <div className="min-w-0 flex-1 text-v2-base leading-[var(--v2-density-leading)]">Default recipient for this project.</div>
       <Select aria-label="Default AI git recipient" value={preferences.target} onChange={event => save({ ...preferences, target: event.target.value })}>
         <option value={GIT_AI_ORCHESTRATOR}>Orchestrator</option>
         {seats.map(peer => <option key={peer.session} value={peer.session}>{seatLabel(peer.session, machine)}</option>)}

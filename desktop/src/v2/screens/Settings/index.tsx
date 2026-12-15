@@ -83,8 +83,8 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
   return (
     <div className="flex min-h-0 flex-1">
       <SettingsNav sections={matches} active={active} query={query} onQuery={setQuery} onPick={setActive} />
-      <div className="min-w-0 flex-1 overflow-auto px-6 py-5">
-        <div ref={page} className="mx-auto flex max-w-[860px] flex-col gap-4">
+      <div data-settings-content className="v2-settings-content min-w-0 flex-1 overflow-auto">
+        <div ref={page} data-settings-page className="v2-settings-page flex max-w-[860px] flex-col">
           <PageHeader title={def?.label ?? "Settings"} subtitle={def?.desc ?? ""} />
           {matches.length ? <SettingsSchemaContext.Provider value={schema}><Page id={active} props={{ client, project, onStartProject }} data={data} query={query} onNavigate={onNavigate} /></SettingsSchemaContext.Provider> : <p className="text-v2-base text-[var(--v2-muted)]">Try another setting name.</p>}
         </div>

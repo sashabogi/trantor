@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { APPEARANCE_STORAGE_KEY, getAppearance, mountAppearance, observeMotionVisibility, setAppearance, subscribeAppearance } from "./appearance";
 import { stubMemoryStorage } from "./memoryStorage.testkit";
@@ -36,6 +37,20 @@ it("defaults to standard and persists local density/vitality across mounts", () 
   mount();
   expect(getAppearance().vitality).toBe("calm");
   expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toEqual({ density: "comfortable", vitality: "calm" });
+});
+
+it("changes shared spacing and leading with the selected density", () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/v2/ui/appearance.css", "utf8");
+  document.head.append(style);
+  cleanups.push(() => style.remove());
+  mount();
+  for (const [density, space, leading] of [["compact", "6px", "1.25"], ["standard", "8px", "1.35"], ["comfortable", "12px", "1.5"]] as const) {
+    setAppearance({ density });
+    const computed = getComputedStyle(document.documentElement);
+    expect(computed.getPropertyValue("--v2-density-space").trim()).toBe(space);
+    expect(computed.getPropertyValue("--v2-density-leading").trim()).toBe(leading);
+  }
 });
 
 it("lets Reduce Motion override Lively and restores the saved mode when it clears", () => {
