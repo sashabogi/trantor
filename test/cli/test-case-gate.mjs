@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { caseGate } from "../../lib/case-gate.mjs";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const OUT = join(ROOT, ".agent-bus-out");
+mkdirSync(OUT, { recursive: true });
+
+function fixture(t) {
+  const dir = mkdtempSync(join(OUT, "case-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const init = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  return {
+    dir,
+    write(file, text = "fixture\n") {
+      const path = join(dir, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    },
+    add(...files) {
+      const result = spawnSync("git", ["add", "--", ...files], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    },
+  };
+}
+
+test("two tracked paths differing only in case name both paths and suggest a rename", t => {
+  const repo = fixture(t);
+  repo.write("desktop/src/ReviewTabs.ts", "export const review = 1;\n");
+  repo.write("desktop/src/reviewTabs.ts", "export const review = 1;\n");
+  repo.add("desktop/src/ReviewTabs.ts", "desktop/src/reviewTabs.ts");
+  const issues = caseGate({ cwd: repo.dir });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /desktop\/src\/ReviewTabs\.ts/);
+  assert.match(issues[0], /desktop\/src\/reviewTabs\.ts/);
+  assert.match(issues[0], /differ only in letter case/);
+  assert.match(issues[0], /rename one path with git mv/);
+});
+
+test("an untracked new path is compared with tracked paths", t => {
+  const repo = fixture(t);
+  repo.write("src/existing.txt");
+  repo.add("src/existing.txt");
+  repo.write("src/Existing.txt");
+  assert.deepEqual(caseGate({ cwd: repo.dir }), []);
+  const issues = caseGate({ cwd: repo.dir, includeUntracked: true });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /src\/existing\.txt/);
+  assert.match(issues[0], /src\/Existing\.txt/);
+});
+
+test("relative imports must match the tracked file's exact letter case", t => {
+  const repo = fixture(t);
+  repo.write("src/ReviewTabs.ts", "export const review = 1;\n");
+  repo.write("src/consumer.ts", 'import { review } from "./reviewTabs";\nexport { review };\n');
+  repo.add("src/ReviewTabs.ts", "src/consumer.ts");
+  const issues = caseGate({ cwd: repo.dir });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /src\/consumer\.ts imports "\.\/reviewTabs"/);
+  assert.match(issues[0], /only src\/ReviewTabs\.ts matches/);
+  assert.match(issues[0], /correct the import's letter case or rename the imported file/);
+});
+
+test("exact imports, TypeScript's .js specifiers, and extensionless directory imports pass", t => {
+  const repo = fixture(t);
+  repo.write("src/ReviewTabs.ts", "export const review = 1;\n");
+  repo.write("src/model/index.ts", "export const model = 1;\n");
+  repo.write("src/consumer.ts", 'import { review } from "./ReviewTabs.js";\nimport { model } from "./model";\nexport { review, model };\n');
+  repo.add("src/ReviewTabs.ts", "src/model/index.ts", "src/consumer.ts");
+  assert.deepEqual(caseGate({ cwd: repo.dir }), []);
+});
+
+test("slop-gate enforces collisions before its no-lintable-files early exit", t => {
+  const repo = fixture(t);
+  repo.write("src/Name.txt");
+  repo.write("src/name.txt");
+  repo.add("src/Name.txt", "src/name.txt");
+  const run = spawnSync(process.execPath, [join(ROOT, "bin/slop-gate.mjs")], { cwd: repo.dir, encoding: "utf8" });
+  const output = `${run.stdout}${run.stderr}`;
+  assert.equal(run.status, 1, output);
+  assert.match(output, /src\/Name\.txt and src\/name\.txt/);
+  assert.match(output, /slop-gate: 1 case-sensitivity error/);
+});
+
+test("the integration runner invokes the same repository-wide gate", () => {
+  const runner = readFileSync(join(ROOT, "test/run.mjs"), "utf8");
+  assert.match(runner, /import \{ caseGate \} from "\.\.\/lib\/case-gate\.mjs"/);
+  assert.match(runner, /caseGate\(\{ cwd: ROOT \}\)/);
+  assert.match(runner, /case-gate FAILED/);
+});

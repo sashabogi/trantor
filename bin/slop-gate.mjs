@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // trantor slop-gate — the anti-slop lint, scoped to YOUR CHANGES (a gate that fails on code you
-// did not touch teaches agents to ignore it). Rules: tools/oxlint/anti-slop + the comment policy (#6450).
+// did not touch teaches agents to ignore it). Rules: anti-slop + comments (#6450) + case-only paths/imports (#16380).
 //   node bin/slop-gate.mjs [--all]                 # changed + untracked files; --all = whole surface (advisory)
 //   node bin/slop-gate.mjs --surface desktop/src   # ONE paid-off surface in full (hard gate in npm test)
 import { execSync, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, extname } from "node:path";
+import { caseGate } from "../lib/case-gate.mjs";
 
 const ALL = process.argv.includes("--all");
 // A surface that burned its debt down to zero (desktop/src, #4798) is gated in FULL so it stays paid.
@@ -63,8 +64,22 @@ if (SURFACE) {
   const changed = sh("git diff --name-only --diff-filter=d HEAD"); // a deleted file has nothing left to read
   const untracked = sh("git ls-files --others --exclude-standard");
   files = [...new Set([...changed.split("\n"), ...untracked.split("\n")])].filter(f => f && COMMENTABLE.test(f));
-  if (!files.length) { console.log("slop-gate: no lintable changes — pass."); process.exit(0); }
 }
+
+let caseIssues;
+try {
+  caseIssues = caseGate({ cwd: process.cwd(), includeUntracked: true, importFiles: files });
+} catch (error) {
+  console.error(`slop-gate: case-gate could not run: ${error.message}`);
+  process.exit(2);
+}
+if (caseIssues.length) {
+  console.error(caseIssues.join("\n"));
+  console.error(`\nslop-gate: ${caseIssues.length} case-sensitivity error(s) — rename one path or correct the import before moving the card to testing.`);
+  process.exit(1);
+}
+if (!SURFACE && !ALL && !files.length) { console.log("slop-gate: no lintable changes — pass (case-gate clean)."); process.exit(0); }
+
 const oxFiles = files.filter(f => LINTABLE.test(f) && !OXLINT_IGNORED.test(f.replace(/^\.\//, "")));
 
 let hits = [];
