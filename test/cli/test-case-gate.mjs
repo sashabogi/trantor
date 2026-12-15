@@ -102,6 +102,15 @@ test("slop-gate enforces collisions before its no-lintable-files early exit", t 
   assert.doesNotMatch(output, /ambiguous argument 'HEAD'/);
 });
 
+test("a clean case result does not turn the no-lintable exit into a combined verdict", t => {
+  const repo = fixture(t);
+  const run = spawnSync(process.execPath, [join(ROOT, "bin/slop-gate.mjs")], { cwd: repo.dir, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /case-gate: clean \(tracked and new paths, changed relative imports\)\./);
+  assert.match(run.stdout, /slop-gate: no lintable changes — pass\./);
+  assert.doesNotMatch(run.stdout, /pass \(case-gate clean\)/);
+});
+
 test("the integration runner invokes the same repository-wide gate", () => {
   const runner = readFileSync(join(ROOT, "test/run.mjs"), "utf8");
   assert.match(runner, /import \{ caseGate \} from "\.\.\/lib\/case-gate\.mjs"/);

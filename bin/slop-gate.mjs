@@ -66,19 +66,27 @@ if (SURFACE) {
   files = [...new Set([...changed.split("\n"), ...untracked.split("\n")])].filter(f => f && COMMENTABLE.test(f));
 }
 
-let caseIssues;
+let caseIssues = [];
+let caseError = null;
 try {
   caseIssues = caseGate({ cwd: process.cwd(), includeUntracked: true, importFiles: files });
 } catch (error) {
-  console.error(`slop-gate: case-gate could not run: ${error.message}`);
-  process.exit(2);
+  caseError = error;
 }
 if (caseIssues.length) {
   console.error(caseIssues.join("\n"));
   console.error(`\nslop-gate: ${caseIssues.length} case-sensitivity error(s) — rename one path or correct the import before moving the card to testing.`);
   process.exit(1);
 }
-if (!SURFACE && !ALL && !files.length) { console.log("slop-gate: no lintable changes — pass (case-gate clean)."); process.exit(0); }
+if (!SURFACE && !ALL && !files.length) {
+  if (caseError) {
+    console.error(`slop-gate: case-gate could not run: ${caseError.message}`);
+    process.exit(2);
+  }
+  console.log("case-gate: clean (tracked and new paths, changed relative imports).");
+  console.log("slop-gate: no lintable changes — pass.");
+  process.exit(0);
+}
 
 const oxFiles = files.filter(f => LINTABLE.test(f) && !OXLINT_IGNORED.test(f.replace(/^\.\//, "")));
 
@@ -101,6 +109,10 @@ if (oxFiles.length) {
   }
   hits = out.split("\n").filter(l => /error\s+anti-slop\(/.test(l));
   warnings = out.split("\n").filter(l => /\bwarning\b/.test(l)).length;
+}
+if (caseError) {
+  console.error(`slop-gate: case-gate could not run: ${caseError.message}`);
+  process.exit(2);
 }
 for (const f of files) hits.push(...commentPolicy(f));
 
