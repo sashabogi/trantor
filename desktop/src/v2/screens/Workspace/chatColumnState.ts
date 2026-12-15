@@ -1,7 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { readMode } from "../../shell/shellMode";
 import type { JsonValue } from "../../../shared/api/client";
-import { activeReviewTab, closeAllReviewTabs, closeOtherReviewTabs, closeReviewTab, EMPTY_REVIEW_TABS, openReviewTab, pinReviewTab, reviewTabId, type ReviewTabsState } from "./reviewTabs";
+import { activeReviewTab, closeAllReviewTabs, closeOtherReviewTabs, closeReviewTab, EMPTY_REVIEW_TABS, openReviewTab, pinReviewTab, reviewTabId, type ReviewTabsState } from "./reviewTabsModel";
 
 export const OPEN_KEY = "trantor.v2.workspace.chatOpen";
 export const FILES_OPEN_KEY = "trantor.v2.workspace.filesOpen";

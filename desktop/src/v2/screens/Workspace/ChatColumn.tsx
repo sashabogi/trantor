@@ -14,7 +14,7 @@ import type { DiffState } from "./useSeatDiff";
 import { RightReview, type RightReviewProps } from "./RightPanel";
 import type { ReviewTarget } from "./chatColumnState";
 import { ReviewTabs } from "./ReviewTabs";
-import type { ReviewTab } from "./reviewTabs";
+import type { ReviewTab } from "./reviewTabsModel";
 
 const ChangesTab = lazy(() => import("./ChangesTab"));
 const LABELS = { rail: "Changes rail", column: "Changes column", drawer: "Changes drawer", resize: "Resize changes", expand: "Open changes", expandTitle: "Open changes" };

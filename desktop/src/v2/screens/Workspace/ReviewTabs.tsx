@@ -6,7 +6,7 @@ import { InteractiveChip } from "../../ui/InteractiveChip";
 import { NavRow } from "../../ui/NavRow";
 import { MENU_SURFACE, menuKeys, PointMenu } from "./ActionMenu";
 import type { ReviewTarget } from "./chatColumnState";
-import type { ReviewTab } from "./reviewTabs";
+import type { ReviewTab } from "./reviewTabsModel";
 
 export function reviewLabel(target: ReviewTarget): string {
   if (target.path) return target.path.split("/").pop() ?? target.path;
