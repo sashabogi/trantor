@@ -20,24 +20,6 @@
   background: var(--v2-panel);
   border-radius: 8px;
 }
-.v2-shell [data-project-list] button, .v2-shell [data-fleet] button {
-  background-color: var(--v2-chrome);
-}
-.v2-shell [data-project-list] button:hover, .v2-shell [data-fleet] button:hover {
-  background-color: var(--v2-raised);
-}
-.v2-shell [data-fleet] button[aria-current="page"] {
-  background: var(--v2-accent-solid);
-  color: var(--v2-on-accent);
-}
-.v2-shell .v2-project-selected {
-  background-color: var(--v2-raised);
-  box-shadow: inset 3px 0 var(--v2-project-color);
-}
-.v2-project-selected [data-project-tile] {
-  outline: 2px solid var(--v2-project-color);
-  outline-offset: 2px;
-}
 .v2-lens-bar {
   background: var(--v2-panel-2);
   flex-shrink: 0;

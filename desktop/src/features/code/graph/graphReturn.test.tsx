@@ -52,8 +52,8 @@ describe("graph view state", () => {
     root = createRoot(host);
     await mount("p");
 
-    expect(tab("graph-lens", "hotspots")?.getAttribute("data-on")).toBe("true");
-    expect(tab("graph-layout", "flow")?.getAttribute("data-on")).toBe("true");
+    expect(tab("graph-lens", "hotspots")?.getAttribute("aria-pressed")).toBe("true");
+    expect(tab("graph-layout", "flow")?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector(`[data-graph-node="${fileId}"]`)).not.toBeNull();
     expect(clusterId).not.toBe("");
     expect(graphViewState("p").expanded.size).toBe(1);
@@ -64,7 +64,7 @@ describe("graph view state", () => {
   it("restores the districts layout and the pan", async () => {
     saveGraphViewState("p", { layout: "districts", scrollLeft: 40, scrollTop: 25 });
     await mount("p");
-    expect(tab("graph-layout", "districts")?.getAttribute("data-on")).toBe("true");
+    expect(tab("graph-layout", "districts")?.getAttribute("aria-pressed")).toBe("true");
     // SAFETY: graph-canvas is the GraphView's scroll container, a div, and the mount above awaited it.
     const canvas = host.querySelector('[data-testid="graph-canvas"]') as HTMLElement;
     expect(canvas.scrollLeft).toBe(40);
@@ -75,7 +75,7 @@ describe("graph view state", () => {
     await mount("a");
     click(tab("graph-lens", "hotspots"));
     await mount("b");
-    expect(tab("graph-lens", "clusters")?.getAttribute("data-on")).toBe("true");
+    expect(tab("graph-lens", "clusters")?.getAttribute("aria-pressed")).toBe("true");
     expect(graphViewState("a").lens).toBe("hotspots");
     expect(graphViewState("b").lens).toBe("clusters");
   });

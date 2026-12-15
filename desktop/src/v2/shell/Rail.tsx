@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownToLine, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import { shellProjectStyle } from "./ProjectFrame";
+import { NavRow } from "../ui/NavRow";
 import { Tooltip } from "../ui/Tooltip";
 import { StatusGlyph } from "../ui/StatusGlyph";
 import { ProjectTile } from "../ui/ProjectTile";
@@ -28,9 +29,8 @@ function RailButton({ label, title, active, onClick, badge, expanded, className 
   expanded: boolean; className?: string; children: ReactNode;
 }) {
   return (
-    <Tooltip content={title}><button type="button" aria-label={label} title={expanded ? undefined : title} aria-current={active ? "page" : undefined} onClick={onClick}
-      className={`relative flex h-10 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 px-2" : "w-10 justify-center"} ${
-        active ? "bg-[var(--v2-accent-soft)] text-[var(--v2-accent-hi)]" : "bg-transparent text-[var(--v2-muted)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]"} ${className}`}>
+    <Tooltip content={title}><NavRow selected={active} aria-label={label} title={expanded ? undefined : title} aria-current={active ? "page" : undefined} onClick={onClick}
+      className={`relative flex h-10 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 px-2" : "w-10 justify-center"} ${className}`}>
       <span className="flex w-[26px] shrink-0 items-center justify-center">{children}</span>
       {expanded && <span className="min-w-0 flex-1 truncate text-left text-v2-base">{title}</span>}
       {!!badge && (
@@ -38,7 +38,7 @@ function RailButton({ label, title, active, onClick, badge, expanded, className 
           {badge > 99 ? "99+" : badge}
         </span>
       )}
-    </button></Tooltip>
+    </NavRow></Tooltip>
   );
 }
 
@@ -175,7 +175,7 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
             return (
               <div key={p} data-open-project={p} className={`group relative flex shrink-0 ${expanded ? "w-full" : "w-10"}`}
                 onContextMenu={e => { e.preventDefault(); setMenu({ project: p, x: e.clientX, y: e.clientY }); }}>
-                <Tooltip content={`${p}, ${state}`}><button type="button" aria-label={current ? `${p}, open` : p} title={`${p}, ${state}`} aria-current={current ? "page" : undefined}
+                <Tooltip content={`${p}, ${state}`}><NavRow selected={current} aria-label={current ? `${p}, open` : p} title={`${p}, ${state}`} aria-current={current ? "page" : undefined}
                   style={shellProjectStyle(p)}
                   onKeyDown={event => {
                     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
@@ -184,14 +184,14 @@ export function Rail({ screen, project, projects = [], live, states, needsYou, d
                   }}
                   onClick={() => onNavigate(landing, p)}
                   className={`relative flex h-9 shrink-0 items-center rounded-lg border-0 ${expanded ? "w-full gap-2.5 pr-14 pl-2" : "w-10 justify-center"} ${
-                    current ? "v2-project-selected bg-[var(--v2-raised)] text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]"}`}>
+                    current ? "v2-project-selected" : ""}`}>
                   <span className={`relative flex shrink-0 ${!current && !expanded && (mark.kind === "idle" || mark.kind === "stopped") ? "opacity-60" : ""}`}>
                     <ProjectTile name={p} size={expanded ? 22 : 26} />
                     {!expanded && <Mark mark={mark} corner />}
                   </span>
                   {expanded && <span className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
                   {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center "><Mark mark={mark} corner={false} /></span>}
-                </button></Tooltip>
+                </NavRow></Tooltip>
                 {expanded && (
                   <span data-row-actions className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
                     {canStart && (

@@ -1,4 +1,5 @@
 // One dial row of the Autonomy page: name, default/changed tag, help, provenance, Off/On (#13994).
+import { useId } from "react";
 import { Chip } from "../../ui/Chip";
 import { InteractiveChip } from "../../ui/InteractiveChip";
 import { Toggle } from "../../ui/Toggle";
@@ -23,12 +24,13 @@ export type DialRowProps = {
 const isBoolean = (choices: readonly DialChoice[]) => choices.length === 2 && choices[0]?.value === "off" && choices[1]?.value === "on";
 
 export function DialRow({ label, why, choices, value, changed, blockedNote, provenance, note, busy, onPick }: DialRowProps) {
+  const labelId = useId();
   const locked = !!blockedNote;
   return (
     <div data-dial={label} className="flex flex-wrap items-start gap-4 border-b border-[var(--v2-edge)] px-[14px] py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="text-v2-base font-medium text-[var(--v2-text)]">{label}</span>
+          <span id={labelId} className="text-v2-base font-medium text-[var(--v2-text)]">{label}</span>
           <Chip tone={changed ? "info" : "neutral"}>{changed ? "changed" : "default"}</Chip>
         </div>
         <div className="mt-0.5 text-v2-body text-[var(--v2-muted)]">{why}</div>
@@ -37,7 +39,7 @@ export function DialRow({ label, why, choices, value, changed, blockedNote, prov
         {provenance && <div className="v2-mono mt-1 text-v2-small text-[var(--v2-muted)]">{provenance}</div>}
       </div>
       {isBoolean(choices)
-        ? <Toggle label={label} on={value === "on"} disabledReason={blockedNote ?? (busy ? "Saving…" : undefined)} title={blockedNote ?? undefined}
+        ? <Toggle label={label} labelledBy={labelId} on={value === "on"} disabledReason={blockedNote ?? (busy ? "Saving…" : undefined)} title={blockedNote ?? undefined}
             onToggle={() => onPick(value === "on" ? "off" : "on")} />
         : (
       <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1">

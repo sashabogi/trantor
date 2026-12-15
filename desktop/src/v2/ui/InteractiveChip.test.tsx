@@ -15,7 +15,7 @@ it.each(["filter", "radio", "menu", "remove"] as const)("provides %s semantics, 
   const click = vi.fn();
   act(() => root.render(<InteractiveChip mode={mode} selected expanded onClick={click}>Working</InteractiveChip>));
   const button = host.querySelector("button")!;
-  expect(button.querySelector("svg")).not.toBeNull();
+  expect(!!button.querySelector("svg")).toBe(mode === "menu" || mode === "remove");
   expect(button.getAttribute("data-size")).toBe("md");
   expect(button.getAttribute("aria-pressed")).toBe(mode === "filter" ? "true" : null);
   expect(button.getAttribute("aria-checked")).toBe(mode === "radio" ? "true" : null);

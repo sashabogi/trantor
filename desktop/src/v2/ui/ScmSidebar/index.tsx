@@ -143,7 +143,7 @@ export function ScmSidebar(p: ScmSidebarProps) {
   return <WorktreeScoped {...view} own={own ?? remoteScope} scopeName={scopeName} />;
 }
 
-const VIEWS = [{ value: "changes", label: "Changes" }, { value: "files", label: "Files" }, { value: "search", label: "Search" }] as const satisfies readonly { value: ScmView; label: string }[];
+const VIEWS = [{ value: "changes", label: "Changes", ariaLabel: "Working tree changes" }, { value: "files", label: "Files" }, { value: "search", label: "Search" }] as const satisfies readonly { value: ScmView; label: string; ariaLabel?: string }[];
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

@@ -1,6 +1,6 @@
 // The Dashboard's project sidebar: Active now, Interrupted, Projects (#13986).
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { GripVertical, Play, Plus, Search, X } from "lucide-react";
+import { Calendar, GripVertical, Play, Plus, Search, X } from "lucide-react";
 import { computeProjectActivity, activityLine, activityRank, activityTitle } from "../../../app/projectActivity";
 import { orchestratorOpen, type RestorableSession } from "../../../features/workspace/herdr";
 import { dismissedSessionsApi } from "../../../features/workspace/dismissedSessions";
@@ -94,13 +94,15 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
               if (e.key === "ArrowUp") { e.preventDefault(); void move(i, i - 1); }
               if (e.key === "ArrowDown") { e.preventDefault(); void move(i, i + 1); }
             }}
-            className="rounded-lg px-1 py-1 text-v2-base text-[var(--v2-text-2)] v2-hover">
+            className="group rounded-lg px-1 py-1 text-v2-base text-[var(--v2-text-2)] v2-hover">
             <div className="flex items-center gap-1.5">
               <GripVertical size={12} aria-hidden className="cursor-grab text-[var(--v2-muted)]" />
               <span className="min-w-0 flex-1 truncate">{r.project}</span>
+              {r.schedule.deadlineMs === null && editing !== r.project && <IconButton label={`Set deadline for ${r.project}`} title="Set deadline" size={24}
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100" onClick={() => setEditing(r.project)}><Calendar size={14} aria-hidden /></IconButton>}
               <span className="v2-mono text-v2-small text-[var(--v2-muted)]" title={weightTitle(r.weight)} data-weight-ppm={r.weight.weightPpm}>×{formatPpm(r.weight.weightPpm)}</span>
             </div>
-            <div className="flex items-center gap-1.5 pl-[18px] text-v2-small text-[var(--v2-muted)]">
+            {(editing === r.project || r.schedule.deadlineMs !== null) && <div className="flex items-center gap-1.5 pl-[18px] text-v2-small text-[var(--v2-muted)]">
               {editing === r.project ? (
                 <input type="datetime-local" aria-label={`Deadline for ${r.project}`} autoFocus
                   defaultValue={r.schedule.deadlineMs === null ? "" : toLocalInput(r.schedule.deadlineMs)}
@@ -109,13 +111,13 @@ function PriorityList({ rows, nowMs, saving, notice, move, setDeadline }: Priori
                   className="min-w-0 flex-1 bg-transparent text-[var(--v2-text)]" />
               ) : (
                 <button type="button" onClick={() => setEditing(r.project)} className="border-0 bg-transparent p-0 text-left text-[var(--v2-muted)] hover:text-[var(--v2-text)]">
-                  {r.schedule.deadlineMs === null ? "Set deadline" : dueLabel(r.schedule.deadlineMs, nowMs)}
+                  {r.schedule.deadlineMs !== null && dueLabel(r.schedule.deadlineMs, nowMs)}
                 </button>
               )}
               {r.schedule.deadlineMs !== null && editing !== r.project && (
                 <IconButton label={`Clear deadline for ${r.project}`} title="Clear deadline" size={24} onClick={() => void setDeadline(r.project, null)}><X size={16} aria-hidden /></IconButton>
               )}
-            </div>
+            </div>}
           </li>
         ))}
       </ol>

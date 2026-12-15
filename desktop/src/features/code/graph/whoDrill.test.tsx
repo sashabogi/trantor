@@ -29,7 +29,7 @@ const click = (element: Element | null) => {
   if (!(element instanceof HTMLButtonElement)) throw new Error("Expected a rendered button");
   act(() => element.click());
 };
-const tab = (text: string) => [...host.querySelectorAll('[role="tab"]')].find(el => el.textContent === text) ?? null;
+const tab = (text: string) => [...host.querySelectorAll('[data-testid="graph-lens"] button, [data-testid="graph-layout"] button')].find(el => el.textContent === text) ?? null;
 const node = (id: string) => host.querySelector<HTMLElement>(`[data-graph-node="${id}"]`);
 const mount = async (project = "p", graphApi = api) => { await act(async () => { root.render(<GraphView project={project} seat={null} api={graphApi} onOpen={() => {}} />); }); };
 
@@ -57,13 +57,13 @@ it("Who colors collapsed clusters and files, counts distinct commits, filters ei
   expect(graphViewState("p")).toMatchObject({ lens: "who", agentFilter: "glm", layout: "districts" });
   act(() => root.unmount()); root = createRoot(host);
   await mount();
-  expect(tab("Who")?.getAttribute("aria-selected")).toBe("true");
+  expect(tab("Who")?.getAttribute("aria-pressed")).toBe("true");
   expect(host.querySelector('[data-who-agent="glm"]')?.getAttribute("aria-pressed")).toBe("true");
   click(host.querySelector('[data-who-agent="glm"]'));
   expect(node("bin/cli.ts")?.dataset.graphTone).toBe("calm");
   act(() => root.unmount()); root = createRoot(host);
   await mount("other");
-  expect(tab("Who")?.getAttribute("aria-selected")).toBe("false");
+  expect(tab("Who")?.getAttribute("aria-pressed")).toBe("false");
 });
 
 it("an attribution failure is visible while the file graph remains usable", async () => {

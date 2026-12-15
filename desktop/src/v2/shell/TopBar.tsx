@@ -181,8 +181,8 @@ function EffectivePolicyLine({ mode, policy, onNavigate, compact }: { mode: Mode
   return (
     <button type="button" data-effective-policy onClick={open}
       aria-label={`Effective source control policy: ${full}`} title={`${full}${policy.source === "defaults" ? " · strict fallback; hub unavailable" : ""}. Open Source control settings`}
-      className="v2-hover h-7 min-w-0 max-w-[330px] shrink truncate rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2 text-left text-v2-small text-[var(--v2-muted)]">
-      {compact ? short : full}
+      className="v2-control v2-hover inline-flex h-7 min-w-0 max-w-[330px] shrink items-center gap-1.5 rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel-2)] px-2 text-left text-v2-small text-[var(--v2-text-2)]">
+      <span className="truncate">{compact ? short : full}</span><ChevronDown size={14} aria-hidden className="shrink-0" />
     </button>
   );
 }
