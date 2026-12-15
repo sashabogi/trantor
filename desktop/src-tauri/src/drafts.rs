@@ -176,7 +176,7 @@ pub(crate) fn thumb_mime(path: &std::path::Path) -> Option<&'static str> {
 pub(crate) const THUMB_CAP: u64 = 2 * 1024 * 1024;
 
 #[tauri::command]
-pub(crate) fn attachment_info(path: String) -> Option<AttachmentInfo> {
+pub(crate) fn attachment_info(path: String, full_image: Option<bool>) -> Option<AttachmentInfo> {
     let p = std::path::Path::new(&path);
     if !p.is_absolute() || !p.is_file() {
         return None;
@@ -185,12 +185,37 @@ pub(crate) fn attachment_info(path: String) -> Option<AttachmentInfo> {
         return None;
     };
     let bytes = meta.len();
+    let cap = if full_image == Some(true) { 30 * 1024 * 1024 } else { THUMB_CAP };
     let thumb = thumb_mime(p)
-        .filter(|_| bytes > 0 && bytes <= THUMB_CAP)
+        .filter(|_| bytes > 0 && bytes <= cap)
         .and_then(|mime| {
             std::fs::read(p)
                 .ok()
+                .filter(|raw| raw.len() as u64 <= cap)
                 .map(|raw| format!("data:{mime};base64,{}", b64(&raw)))
         });
     Some(AttachmentInfo { bytes, thumb })
+}
+
+
+#[cfg(test)]
+mod screenshot_pin_tests {
+    use super::*;
+
+    #[test]
+    fn full_image_keeps_thumbnail_default_and_caps_at_thirty_megabytes() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.agent-bus-out").join(format!("pin-image-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("screenshot.png");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(THUMB_CAP + 1).unwrap();
+        let name = path.to_string_lossy().into_owned();
+        assert!(attachment_info(name.clone(), None).unwrap().thumb.is_none());
+        assert!(attachment_info(name.clone(), Some(false)).unwrap().thumb.is_none());
+        assert!(attachment_info(name.clone(), Some(true)).unwrap().thumb.is_some());
+        file.set_len(30 * 1024 * 1024 + 1).unwrap();
+        assert!(attachment_info(name, Some(true)).unwrap().thumb.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

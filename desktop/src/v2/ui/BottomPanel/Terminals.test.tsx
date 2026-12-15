@@ -7,6 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Terminals } from "./Terminals";
+import { watchSelectionDraft } from "../../screens/Workspace/selectionDraft";
 import { createShellStore, DEFAULT_SHELL_DEPS, SHELL_EXIT_EVENT, type ShellSession, type ShellStore } from "./shellStore";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -221,7 +222,14 @@ describe("Terminals", () => {
     const prevented = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     await act(async () => { area?.dispatchEvent(prevented); });
     expect(prevented.defaultPrevented).toBe(true);
-    expect([...host.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Copy", "Paste", "Clear"]);
+    expect([...host.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Add to chat", "Copy", "Paste", "Clear"]);
+    const draft = vi.fn();
+    const off = watchSelectionDraft("alpha", draft);
+    await click(item("Add to chat"));
+    expect(draft).toHaveBeenCalledWith("Terminal zsh 1 · pane 10\n```\nselected text\n```");
+    expect(countOf("term_write")).toBe(0);
+    off();
+    await act(async () => { area?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await click(item("Copy"));
     expect(writes).toEqual(["selected text"]);
     expect(menu()).toBeNull();

@@ -1,3 +1,5 @@
+import { useChatContextEnabled } from "../../v2/ui/chatContextSettings";
+import { selectionChatAction } from "./selectionChat";
 // Monaco replaces CodeMirror (#5790), bundled locally via vite workers with no CDN (wiring in
 // monacoSetup.ts). Contract: path is the editor's identity, a new value for the same path
 // replaces text in place, cmd+S saves. No language server (#6437): a month of custom LSP glue
@@ -23,6 +25,11 @@ export function CodeView({ value, path, editable, onChange, onSave, onReady, pro
   /** #14268: the 2.0 editor hides the classic toggle strip; ghost text itself still follows its saved setting. */
   showGhostToggle?: boolean;
 }) {
+  const selectionEnabled = useChatContextEnabled("selection");
+  const selectionEnabledRef = useRef(selectionEnabled);
+  selectionEnabledRef.current = selectionEnabled;
+  const selectionKey = useRef<monaco.editor.IContextKey<boolean> | null>(null);
+  useEffect(() => { selectionKey.current?.set(selectionEnabled); }, [selectionEnabled]);
   const host = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelRef = useRef<monaco.editor.ITextModel | null>(null);
@@ -85,8 +92,13 @@ export function CodeView({ value, path, editable, onChange, onSave, onReady, pro
     // the typed text, and remount resumes stale disk text. The value effect still raises and
     // lowers the guard around its own push.
     setupRef.current = false;
+    const enabledKey = ed.createContextKey("trantorSelectionToChat", selectionEnabledRef.current);
+    selectionKey.current = enabledKey;
+    const selectionAction = ed.addAction(selectionChatAction(project, path, seat, () => selectionEnabledRef.current));
     readyCb.current?.(ed);
     return () => {
+      selectionAction.dispose();
+      selectionKey.current = null;
       sub.dispose();
       ghostDispRef.current?.dispose();
       ghostDispRef.current = null;

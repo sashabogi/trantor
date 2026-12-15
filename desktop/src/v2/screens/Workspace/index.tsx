@@ -1,3 +1,4 @@
+import { watchSelectionDraft } from "./selectionDraft";
 import { Omnibox } from "./Omnibox";
 import { peekReviewMessage, takeReviewMessage, type ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
 import { isWorktreeScope } from "../Code/scopeGitApi";
@@ -333,6 +334,7 @@ function useWorkspaceModel(props: ScreenProps) {
   const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   // Ask about a selection, a hunk or a commit: added to the one project chat's draft, never sent.
   const addToChat = useCallback((text: string) => { setReviewDraft({ project, text }); showChat(true); }, [project, showChat]);
+  useEffect(() => watchSelectionDraft(project, addToChat), [project, addToChat]);
   const [seatDraft, setSeatDraft] = useState<{ seat: string; text: string; nonce: number } | null>(null);
   const messageSeat = (agent: string, text?: string) => {
     const seat = seats.find(s => s.agent === agent);

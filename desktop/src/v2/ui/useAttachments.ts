@@ -16,6 +16,7 @@ export type AttachmentsApi = {
   dropActive: boolean;
   addPath: (path: string) => void;
   remove: (id: string) => void;
+  replaceImage?: (id: string, path: string) => void;
   clear: () => void;
   /** Paperclip door: the picked image files become chips. */
   pick: (files: File[]) => void;
@@ -167,6 +168,7 @@ export function useAttachments(): AttachmentsApi {
   return {
     addPath: path => attach([path], null),
     chips, rootRef, dropActive, error, onPaste, pick: saveAll, restore: next => setChips(next),
+    replaceImage: (id, path) => setChips(cs => cs.map(c => c.id === id ? makeChip(id, path, null) : c)),
     remove: id => setChips(cs => removeChip(cs, id)),
     clear: () => setChips([]),
     serialize: draft => serializeForSend(chips, draft),

@@ -1,3 +1,5 @@
+import { addSelectionToChat, selectionContext } from "../../screens/Workspace/selectionDraft";
+import { useChatContextEnabled } from "../chatContextSettings";
 import { Icon as UIIcon } from "../Icon";
 // The Terminal tab: the active project shell on the left, a list of shells on the right (#14080).
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +14,7 @@ import type { ShellStore } from "./shellStore";
 import { useShells } from "./useShells";
 
 export function Terminals({ project, store }: { project: string; store?: ShellStore }) {
+  const selectionEnabled = useChatContextEnabled("selection");
   const shells = useShells(project, store);
   const host = useRef<HTMLDivElement | null>(null);
   // The keyboard goes to a terminal only when the user picked or made one, never just because the screen opened.
@@ -78,6 +81,10 @@ export function Terminals({ project, store }: { project: string; store?: ShellSt
         {menu && (
           <div className="absolute h-0 w-0" style={{ left: menu.x, top: menu.y - 6 }}>
             <Popover open onClose={closeMenu} label="Terminal actions">
+              {selectionEnabled && current?.session.selection() && <MenuItem onSelect={() => {
+                addSelectionToChat(project, selectionContext(`Terminal ${current.name} · pane ${current.sub}`, current.session.selection()));
+                closeMenu();
+              }}>Add to chat</MenuItem>}
               <MenuItem onSelect={copy}>Copy</MenuItem>
               <MenuItem onSelect={paste}>Paste</MenuItem>
               <MenuItem onSelect={clear}>Clear</MenuItem>

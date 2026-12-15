@@ -1,3 +1,5 @@
+import { useChatContextEnabled } from "../../ui/chatContextSettings";
+import { selectionContext } from "../Workspace/selectionDraft";
 import { Icon as UIIcon } from "../../ui/Icon";
 // Combined lines scroll within their hunk; split lines wrap in equal columns with shared row heights.
 import { useEffect, useState, type MouseEvent } from "react";
@@ -94,6 +96,8 @@ const ACTIONS = { staged: ["unstage"], unstaged: ["stage", "discard"] } as const
 function HunkBlock({ file, hunk, layout, busy, onAddToChat, onApply, blame, side = "unstaged" }: {
   file: DiffFile; hunk: DiffHunk; layout: DiffLayout; busy: boolean; onAddToChat: (text: string) => void; onApply?: ApplyPatch; blame?: Blame; side?: DiffFile["side"];
 }) {
+  const selectionEnabled = useChatContextEnabled("selection");
+  const [textSelection, setTextSelection] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,11 +126,15 @@ function HunkBlock({ file, hunk, layout, busy, onAddToChat, onApply, blame, side
       .then(() => { setSelected(new Set()); setAnchor(null); })
       .catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
   };
+  const readSelection = (root: HTMLDivElement) => {
+    const selection = window.getSelection();
+    setTextSelection(selection && root.contains(selection.anchorNode) && root.contains(selection.focusNode) ? selection.toString() : "");
+  };
   return (
-    <div>
+    <div onMouseUp={event => readSelection(event.currentTarget)} onKeyUp={event => readSelection(event.currentTarget)}>
       <div className="v2-mono flex min-w-0 flex-wrap items-center gap-2 border-y border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 py-1 text-v2-small text-[var(--v2-muted)] whitespace-nowrap">
         <span className="min-w-0 flex-1 truncate" title={hunk.header}>{hunk.header}</span>
-        <Button variant="quiet" className="!px-2 !py-0.5 !text-v2-small" onClick={() => onAddToChat(hunkText(file, hunk))} title="Attach this hunk to the chat">Add to chat</Button>
+        <Button variant="quiet" className="!px-2 !py-0.5 !text-v2-small" onMouseDown={event => event.preventDefault()} onClick={() => onAddToChat(selectionEnabled && textSelection ? selectionContext(`Diff ${file.path} ${hunk.header}`, textSelection) : hunkText(file, hunk))} title={selectionEnabled && textSelection ? "Add selected diff text to the chat" : "Attach this hunk to the chat"}>Add to chat</Button>
         {onApply && ACTIONS[side].map(action => <PatchButton key={action} action={action} unit={unit} busy={busy} onRun={run} />)}
       </div>
       {blame && !blame.lines && !blame.error && <div className="px-3 py-1 text-v2-small text-[var(--v2-muted)]">Reading blame</div>}
