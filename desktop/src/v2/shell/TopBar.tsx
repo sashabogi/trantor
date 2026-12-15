@@ -26,6 +26,7 @@ const MODES: readonly SegOption<Mode>[] = [
 ];
 
 export type TopBarProps = {
+  projectControls?: boolean;
   projects: string[];
   project: string;
   onProject: (p: string) => void;
@@ -196,12 +197,14 @@ export function TopBar(p: TopBarProps) {
     <header data-tauri-drag-region data-title-row
       className="flex h-[44px] shrink-0 items-center gap-2.5 pr-2.5"
       style={{ paddingLeft: fullscreen ? 12 : TRAFFIC_LIGHTS_W }}>
-      <ProjectSwitcher projects={p.projects} project={p.project} onProject={p.onProject} onStartProject={p.onStartProject}
-        cap={width < SEARCH_ICON_BELOW ? "max-w-[120px]" : "max-w-[160px]"} />
-      {width < MODE_MENU_BELOW
-        ? <ModeMenu mode={p.mode} onMode={p.onMode} />
-        : <div className="shrink-0"><Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} /></div>}
-      {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < POLICY_COMPACT_BELOW} />}
+      {p.projectControls !== false && <>
+        <ProjectSwitcher projects={p.projects} project={p.project} onProject={p.onProject} onStartProject={p.onStartProject}
+          cap={width < SEARCH_ICON_BELOW ? "max-w-[120px]" : "max-w-[160px]"} />
+        {width < MODE_MENU_BELOW
+          ? <ModeMenu mode={p.mode} onMode={p.onMode} />
+          : <div className="shrink-0"><Seg label="Mode" options={MODES} value={p.mode} onChange={p.onMode} /></div>}
+        {p.policy && <EffectivePolicyLine mode={p.mode} policy={p.policy} onNavigate={p.onNavigate} compact={width < POLICY_COMPACT_BELOW} />}
+      </>}
       {width < SEARCH_ICON_BELOW ? (
         <IconButton label="Search" title={searchTitle} variant="outline" size={28} onClick={p.onSearch}>
           <UIIcon icon={Search} size={14} aria-hidden />
@@ -210,7 +213,7 @@ export function TopBar(p: TopBarProps) {
         <Tooltip content={searchTitle}><button type="button" onClick={p.onSearch} title={searchTitle} aria-label="Search"
           className="flex h-7 min-w-0 max-w-[340px] flex-[1_1_260px] items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-2.5 text-left text-v2-body text-[var(--v2-muted)]">
           <UIIcon icon={Search} size={14} aria-hidden className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Search {p.project || "everything"}: text, #id, @assignee</span>
+          <span className="min-w-0 flex-1 truncate">Search {(p.projectControls !== false && p.project) || "everything"}: text, #id, @assignee</span>
           <Kbd>⌘K</Kbd>
         </button></Tooltip>
       )}

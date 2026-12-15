@@ -13,7 +13,8 @@ import { useCrew } from "../Workspace/useCrew";
 import { RosterTab } from "./RosterTab";
 import { OverseerColumn } from "./OverseerColumn";
 import { SeatPicker } from "./SeatPicker";
-import { headerCounts, noticeSeat } from "./model";
+import { useFleetPreferences } from "../../shell/fleetPreferences";
+import { headerCounts, noticeSeat, type Scope } from "./model";
 import { useAgentsData } from "./useAgentsData";
 import { useOverseer } from "./useOverseer";
 
@@ -24,11 +25,11 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-function Header({ project, data, crew }: { project: string; data: ReturnType<typeof useAgentsData>; crew: ReturnType<typeof useCrew> }) {
-  const c = headerCounts(data.views);
+function Header({ project, scope, data, crew }: { project: string; scope: Scope; data: ReturnType<typeof useAgentsData>; crew: ReturnType<typeof useCrew> }) {
+  const c = headerCounts(scope === "all" ? data.views : data.views.filter(view => view.project === project));
   return (
     <PageHeader title="Agents" subtitle={<>
-      {project || "no project"} · {c.live} live · {c.working} working
+      {scope === "all" ? "All projects" : project || "no project"} · {c.live} live · {c.working} working
       {c.needsYou > 0 && <> · <span className="text-[var(--v2-warn)]">{c.needsYou} needs you</span></>}
       {c.offline > 0 && <> · {c.offline} offline ({c.offlineNames.join(", ")})</>}
     </>} actions={
@@ -45,6 +46,8 @@ export function AgentsScreen(props: ScreenProps) {
 }
 
 function AgentsContent({ client, project, onNavigate, onRetry }: ScreenProps & { onRetry: () => void }) {
+  const { allProjectsRoster } = useFleetPreferences();
+  const [scope, setScope] = useState<Scope>(() => allProjectsRoster ? "all" : "project");
   const [tab, setTab] = useState<TabId>("roster");
   const data = useAgentsData(client);
   const ov = useOverseer(client);
@@ -54,7 +57,7 @@ function AgentsContent({ client, project, onNavigate, onRetry }: ScreenProps & {
   const claimed = actor !== "" && data.views.some(v => v.project === project && seatName(v.peer.session) === actor);
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto px-5 py-4">
-      <Header project={project} data={data} crew={crew} />
+      <Header scope={scope} project={project} data={data} crew={crew} />
       <Tabs label="Agents sections" variant="lenses" tabs={TABS} activeId={tab} onSelect={setTab} pane="var(--v2-panel)" />
       {crew.notice && !claimed && (
         <div role="status" className={`flex items-center gap-2 text-v2-body ${crew.notice.failed ? "text-[var(--v2-bad)]" : "text-[var(--v2-muted)]"}`}>
@@ -66,7 +69,7 @@ function AgentsContent({ client, project, onNavigate, onRetry }: ScreenProps & {
       {data.peers === null && !data.error && <p role="status" className="m-0 text-v2-base text-[var(--v2-muted)]">Loading roster...</p>}
       {tab === "roster" && data.peers !== null && (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          <RosterTab client={client} project={project} data={data} ov={ov} crew={crew} onNavigate={onNavigate} />
+          <RosterTab scope={scope} onScope={setScope} client={client} project={project} data={data} ov={ov} crew={crew} onNavigate={onNavigate} />
           <OverseerColumn client={client} project={project} ov={ov} peers={data.peers ?? []} />
         </div>
       )}

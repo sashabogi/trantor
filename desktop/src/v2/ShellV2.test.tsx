@@ -105,7 +105,7 @@ describe("ShellV2", () => {
     }
     expect(rail?.querySelector('button[aria-label="trantor"]')).not.toBeNull();
     expect(host.querySelector('footer[aria-label="Plans and balances"]')).not.toBeNull();
-    expect(host.querySelector('[role="group"][aria-label="Mode"]')).not.toBeNull();
+    expect(host.querySelector('[role="group"][aria-label="Mode"]')).toBeNull();
     expect(rail?.querySelector('button[aria-label="Settings"]')).toBeNull();
     expect(host.querySelector('header[data-title-row] button[aria-label="Settings"]')).not.toBeNull();
   });
@@ -118,6 +118,40 @@ describe("ShellV2", () => {
       await click(label === "Settings" ? 'header button[aria-label="Settings"]' : `nav button[aria-label="${label}"]`);
       expect(heading(), label).toBe(title);
     }
+  });
+
+  it("keeps fleet controls and search global, then restores the project cluster", async () => {
+    await mount();
+    for (const label of ["Dashboard", "Inbox", "Agents", "Usage and costs", "Settings"]) {
+      await click(label === "Settings" ? 'header button[aria-label="Settings"]' : `nav button[aria-label="${label}"]`);
+      expect(host.querySelector('[data-project-menu]'), label).toBeNull();
+      expect(host.querySelector('[aria-label="Mode"]'), label).toBeNull();
+      expect(host.querySelector('[data-effective-policy]'), label).toBeNull();
+      expect(host.querySelector('header')?.textContent).toContain("Search everything");
+      expect(host.querySelector('[data-project-list] [aria-current="page"]')).toBeNull();
+    }
+    await click('header button[aria-label="Search"]');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Search scope"]')?.value).toBe("global");
+    expect(host.querySelector('input[placeholder="Search all projects"]')).not.toBeNull();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await click('nav button[aria-label="trantor"]');
+    expect(host.querySelector('[data-project-menu]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Mode"]')).not.toBeNull();
+    expect(host.querySelector('[data-effective-policy]')).not.toBeNull();
+    expect(host.querySelector('header')?.textContent).toContain("Search trantor");
+  });
+
+  it("Settings can restore project controls on fleet screens", async () => {
+    await mount();
+    await click('header button[aria-label="Settings"]');
+    await click('button[aria-label="Adapt the top bar to the current screen"]');
+    expect(host.querySelector('[data-project-menu]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Mode"]')).not.toBeNull();
+    expect(host.querySelector('header')?.textContent).toContain("Search example-project-c");
+    await click('nav button[aria-label="Dashboard"]');
+    expect(host.querySelector('[data-project-menu]')).not.toBeNull();
+    await click('header button[aria-label="Search"]');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Search scope"]')?.value).toBe("project");
   });
 
   it("frames project screens with the header and the six lens tabs", async () => {

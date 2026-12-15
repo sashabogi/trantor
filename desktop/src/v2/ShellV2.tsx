@@ -21,6 +21,7 @@ import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigat
 import { MODE_CONFIG, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
 import { useShellData } from "./shell/useShellData";
+import { useFleetPreferences } from "./shell/fleetPreferences";
 import { TopBar } from "./shell/TopBar";
 import { ShortcutLayer } from "./shell/ShortcutLayer";
 import { keepInputsPlain } from "./shell/plainInputs";
@@ -149,6 +150,8 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
     void projectLensGet(data.active).then(apply);
     return () => { alive = false; };
   }, [restored, data.projects.length, data.active]);
+  const { adaptTopBar } = useFleetPreferences();
+  const projectControls = isLensScreen(screen) || !adaptTopBar;
   const localMode = useShellMode();
   const gitPolicy = useGitPolicy(data.active, data.client);
   const mode = data.active ? gitPolicy.mode : localMode;
@@ -190,8 +193,8 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   }, [closeOnboardingGate, onNavigate]);
   const togglePalette = useCallback(() => {
     setJumpOpen(false);
-    setPalette(cur => (cur ? null : data.active ? { kind: "project", project: data.active } : { kind: "global" }));
-  }, [data.active]);
+    setPalette(cur => (cur ? null : projectControls && data.active ? { kind: "project", project: data.active } : { kind: "global" }));
+  }, [data.active, projectControls]);
   const toggleJump = useCallback(() => {
     setPalette(null);
     setJumpOpen(cur => !cur);
@@ -211,9 +214,9 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   useEffect(() => keepInputsPlain(document.body), []);
   return (
     <div className="v2-root v2-shell flex flex-col" style={shellProjectStyle(data.active)} {...start.rootProps}>
-      <TopBar projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
+      <TopBar projectControls={projectControls} projects={data.projects} project={data.active} onProject={p => onNavigate(isLensScreen(screen) ? screen : landing, p)}
         mode={mode} policy={gitPolicy} onMode={onMode}
-        onSearch={() => { setJumpOpen(false); setPalette(data.active ? { kind: "project", project: data.active } : { kind: "global" }); }}
+        onSearch={() => { setJumpOpen(false); setPalette(projectControls && data.active ? { kind: "project", project: data.active } : { kind: "global" }); }}
         needsYou={data.needsYou} me={data.me} onNavigate={onNavigate} onStartProject={start.startProject}
         notice={<WakeNotice wakes={start.wakes} wakeStarts={start.wakeStarts} activeProject={data.active} />}
         updateVersion={updatePending(data.update) ? data.update.latest : null} />
