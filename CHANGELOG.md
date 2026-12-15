@@ -4,6 +4,24 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.98 (2026-12-15)
+
+- A polish pass across the app. Icons now come from one set at four sizes with a thinner 1.5px stroke, and providers always show their own logo. Selected rows, tabs and switches look the same everywhere, and text that isn't clickable no longer looks like a button.
+- Screens open with the same page header and type sizes, and numbers line up without the monospace look in the chrome.
+- Feed, Bus, Graph and Inbox show a loading state instead of a blank panel, and messages from other sessions show as a short system row in the chat instead of raw text.
+- Long project, seat and branch names cut off with an ellipsis and show the full name on hover, instead of running into each other.
+- Press + in the tab strip to search open tabs, files, URLs and seats in one field. Picking a file that's already open jumps to its tab.
+- When a commit fails on a pre-commit hook, "Fix with AI" sends the hook output to an agent and lets you retry the commit. A merge or rebase stopped on conflicts gets "Resolve with AI".
+- Settings has a search field, and you can save prompts and run them from the composer or the jump palette (Cmd-J).
+- The Browser tab has a Design Mode: click an element on a page to send its HTML, styles, a screenshot and its source file to an agent.
+- What you type and paste always goes to the session it was meant for, even across a handoff, and a paste is never lost when a terminal closes.
+
+## CLI 0.18.207 (2026-12-15)
+
+- New seat worktrees get the project's `.env` files and `node_modules`, so a new seat can run its tests right away. `node_modules` is only linked when the seat's lockfile matches the main checkout; otherwise the seat installs its own. Choose link, clone or off with the `sharedFiles` setting.
+- `trantor up` refuses a flag it doesn't know instead of starting seats anyway, and `--dry-run` shows what it would start without starting anything.
+- `trantor up --machine` no longer says a new seat isn't online when it is. If it really can't find the seat, it says what it saw.
+
 ## Trantor 2.1.97 (2026-12-15)
 
 - Dropping a file onto the chat works again with the window on an iPad used as a second screen. A hidden browser page from another project was catching the drop.
