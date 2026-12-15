@@ -86,7 +86,7 @@ beforeEach(() => {
   panelReply = null;
   state = { kind: "ok", snap: SEAT_SNAP };
   reviewReader = undefined;
-  // #14730: staging, commit and stash are Developer mode's sidebar; the per-mode tests set their own.
+  // Local seat mutations and stashes use Developer mode. Checkout tests set the mode explicitly.
   const mem = new Map<string, string>([["trantor.v2.mode", "developer"]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -138,6 +138,7 @@ const render = async (project = "trantor", scope: string | null = "glm-5", selec
   await flush(); await flush();
 };
 const click = (el: Element | null) => act(async () => { if (el instanceof HTMLElement) el.click(); });
+const key = (el: Element | null, k: string) => act(async () => { el?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
 const byLabel = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const sectionBody = (s: string) => host.querySelector(`[data-section-body="${s}"]`);
 const openGroup = (s: string) => click(host.querySelector(`button[data-section-toggle="${s}"]`));
@@ -245,6 +246,28 @@ describe("section persistence", () => {
 });
 
 describe("the sidebar", () => {
+  it("ignores timestamp-only updates while a clock sharing the same Git read still advances", async () => {
+    function Watchers() {
+      const sidebar = useScopeGit("trantor", null, "changes");
+      const clock = useScopeGit("trantor", null);
+      if (sidebar.state.kind !== "ok" || clock.state.kind !== "ok") return null;
+      return <button onClick={sidebar.refresh}>{sidebar.state.snap.branch} {sidebar.state.snap.readAt} {clock.state.snap.readAt}</button>;
+    }
+    const now = vi.spyOn(Date, "now").mockReturnValue(100);
+    try {
+      await act(async () => { root.render(<Watchers />); });
+      expect(host.textContent).toBe("seat/glm-5 100 100");
+      now.mockReturnValue(200);
+      await click(host.querySelector("button"));
+      expect(host.textContent).toBe("seat/glm-5 100 200");
+      panelReply = JSON.stringify({ ...PANEL, branch: "main" });
+      now.mockReturnValue(300);
+      await click(host.querySelector("button"));
+      expect(host.textContent).toBe("main 300 300");
+      expect(calls.filter(c => c.command === "git_panel")).toHaveLength(3);
+    } finally { now.mockRestore(); }
+  });
+
   it("is one header row: state dot, branch, and no uppercase title or section for the files", async () => {
     await render();
     const header = host.querySelector("header");
@@ -698,7 +721,6 @@ describe("Controls a developer expects (#14268)", () => {
   const stash = [{ name: "stash@{0}", sha: "abcdef123456", created_at: 1_700_000_000, message: "wip" }];
   const dropButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Drop stash@{0}"]');
   const confirmBox = () => host.querySelector("[data-stash-drop-confirm]");
-  const key = (el: Element | null, k: string) => act(async () => { el?.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
 
   it("asks before dropping a stash, and Cancel keeps it", async () => {
     stashReply = JSON.stringify(stash);
@@ -912,18 +934,78 @@ describe("the sidebar per mode (#14730)", () => {
     review: async (_project, seat) => ({ pendingCount: counts[seat] ?? 0 }) as Awaited<ReturnType<ReviewReader["review"]>>,
   });
 
-  it("Orchestrator is an activity view: changes open their diffs, but nothing stages, discards, commits or stashes", async () => {
-    localStorage.setItem("trantor.v2.mode", "orchestrator");
+  it.each(["orchestrator", "mixed", "developer"])("stages, unstages and commits in the project checkout in %s", async mode => {
+    localStorage.setItem("trantor.v2.mode", mode);
+    state = { kind: "ok", snap: { ...CHECKOUT_SNAP, status: STATUS.filter(row => row.path !== "src/c.ts") } };
+    await render("trantor", null);
+    await click(byLabel("Stage bin/a.mjs"));
+    await click(byLabel("Unstage src/staged.ts"));
+    await click(host.querySelector("[data-stage]"));
+    expect(calls.filter(c => c.command === "git_stage").map(c => c.args)).toEqual([
+      { project: "trantor", scope: "project", paths: ["bin/a.mjs"], unstage: false },
+      { project: "trantor", scope: "project", paths: ["src/staged.ts"], unstage: true },
+      { project: "trantor", scope: "project", paths: ["fresh.ts"], unstage: false },
+    ]);
+    await typeMessage("Commit staged files");
+    await click(host.querySelector("[data-split-button] button"));
+    expect(calls.filter(c => c.command === "git_commit").map(c => c.args)).toEqual([
+      { project: "trantor", scope: "project", message: "Commit staged files" },
+    ]);
+    expect(calls.some(c => c.command === "git_push")).toBe(false);
+    expect(mutations).toBe(4);
+  });
+
+  it.each(["orchestrator", "mixed"])("keeps the checkout discard refusal visible in %s", async mode => {
+    localStorage.setItem("trantor.v2.mode", mode);
     state = { kind: "ok", snap: CHECKOUT_SNAP };
     await render("trantor", null);
-    expect(host.querySelector('[data-change="bin/a.mjs"]')).not.toBeNull();
-    expect(commitBox()).toBeNull();
-    expect(byLabel("Discard bin/a.mjs")).toBeNull();
-    expect(byLabel("Stage bin/a.mjs")).toBeNull();
-    expect(host.querySelector("[data-stage]")).toBeNull();
+    const discard = byLabel("Discard bin/a.mjs");
+    expect(discard?.disabled).toBe(true);
+    expect(discard?.title).toContain("orchestrator");
+    await click(discard);
+    await key(host.querySelector('[data-change="bin/a.mjs"] button'), "Delete");
+    expect(host.querySelector("[data-discard-confirm]")).toBeNull();
+    expect(calls.some(c => c.command === "git_discard")).toBe(false);
+    expect(byLabel("Stage src/c.ts")?.disabled).toBe(true);
+    expect(byLabel("Stash bin/a.mjs")).toBeNull();
+    expect(byLabel("Show hunks for bin/a.mjs")).toBeNull();
     expect(host.querySelector('[data-section="stashes"]')).toBeNull();
     await click(host.querySelector('button[title="Show the diff for bin/a.mjs"]'));
     expect(opened.change).toEqual(["bin/a.mjs"]);
+  });
+
+  it("Developer confirms discard for the checkout path and drops a pending confirmation across modes", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    await click(byLabel("Discard bin/a.mjs"));
+    expect(host.querySelector("[data-discard-confirm]")).toBeTruthy();
+    for (const mode of ["mixed", "developer"]) {
+      localStorage.setItem("trantor.v2.mode", mode);
+      await render("trantor", null);
+      expect(host.querySelector("[data-discard-confirm]")).toBeNull();
+    }
+    await click(byLabel("Discard bin/a.mjs"));
+    expect(calls.some(c => c.command === "git_discard")).toBe(false);
+    await click(host.querySelector('[data-discard-confirm] [data-variant="danger-confirm"]'));
+    expect(calls.find(c => c.command === "git_discard")?.args).toEqual({ project: "trantor", scope: "project", paths: ["bin/a.mjs"] });
+  });
+
+  it("does not carry checkout drafts or discard requests across scopes", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
+    await render("trantor", null);
+    await typeMessage("Main checkout draft");
+    await click(byLabel("Discard bin/a.mjs"));
+    state = { kind: "ok", snap: SEAT_SNAP };
+    await render();
+    expect(host.querySelector<HTMLInputElement>("#v2-commit-msg")?.value).toBe("");
+    expect(host.querySelector("[data-discard-confirm]")).toBeNull();
+    const scope = "wt:/repo/agent";
+    state = { kind: "ok", snap: { ...SEAT_SNAP, scope } };
+    await render("trantor", scope);
+    expect(commitBox()).toBeNull();
+    expect(byLabel("Stage bin/a.mjs")).toBeNull();
+    expect(byLabel("Discard bin/a.mjs")).toBeNull();
+    expect(host.querySelector("[data-stage]")).toBeNull();
   });
 
   // #14728: a Settings override that makes a mode click-only must leave the operator a way to land.
@@ -977,12 +1059,13 @@ describe("the sidebar per mode (#14730)", () => {
     expect(rows).toEqual(expected);
     const firstSection = host.querySelector("[data-section]")?.getAttribute("data-section");
     expect(firstSection).toBe("review");
-    expect(commitBox()).toBeNull();
+    expect(commitBox()).toBeTruthy();
     await click(host.querySelector(`[data-review-row="${expected[0]}"]`));
     expect(picked).toEqual([expected[0]]);
   });
 
   it("Mixed shows no review group when nothing is pending, and Developer never reads reviews", async () => {
+    state = { kind: "ok", snap: CHECKOUT_SNAP };
     localStorage.setItem("trantor.v2.mode", "mixed");
     reviewReader = pendingReader({});
     await render("trantor", null);
@@ -1022,6 +1105,8 @@ describe("the sidebar per mode (#14730)", () => {
     for (const mode of ["orchestrator", "mixed"]) {
       localStorage.setItem("trantor.v2.mode", mode);
       await render();
+      expect(commitBox()).toBeNull();
+      expect(byLabel("Stage bin/a.mjs")).toBeNull();
       expect(byLabel("Show hunks for bin/a.mjs")).toBeNull();
       expect(byLabel("Stash bin/a.mjs")).toBeNull();
     }

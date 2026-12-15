@@ -54,7 +54,7 @@ export type FilesColumnProps = {
 
 /** The open column: the shared sidebar with this scope's git state (#14512: the top bar's left toggle collapses it). */
 function ScmColumn(p: FilesColumnProps) {
-  const { state, refresh } = useScopeGit(p.project, p.scope);
+  const { state, refresh } = useScopeGit(p.project, p.scope, "changes");
   return (
     <ScmSidebar project={p.project} scope={p.scope} scopeName={p.scopeName} state={state} seats={p.seats} onPickScope={p.onPickScope}
       onOpenRemoteFile={p.onOpenRemoteFile}

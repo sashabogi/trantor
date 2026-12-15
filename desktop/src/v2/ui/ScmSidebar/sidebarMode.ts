@@ -1,10 +1,10 @@
-// Only Developer mode offers controls that change the checkout.
-// Orchestrator shows activity; Mixed puts seats waiting for review first.
+// Every mode stages and commits in the project checkout. Developer also works on local seats.
 import type { Mode } from "../../shell/shellMode";
 import type { GitPolicyState } from "../../gitPolicy";
+import { isWorktreeScope } from "../../screens/Code/scopeGitApi";
 
 export type SidebarLayout = {
-  /** stage, unstage, discard and the commit box */
+  /** stage, unstage and commit. Discard also checks the checkout policy. */
   staging: boolean;
   /** pull, push, branch create and switch, per-hunk staging and a Land button per seat */
   manualGit: boolean;
@@ -13,12 +13,15 @@ export type SidebarLayout = {
 };
 
 export const SIDEBAR_LAYOUT = {
-  orchestrator: { staging: false, manualGit: false, reviewFirst: false },
-  mixed: { staging: false, manualGit: false, reviewFirst: true },
+  orchestrator: { staging: true, manualGit: false, reviewFirst: false },
+  mixed: { staging: true, manualGit: false, reviewFirst: true },
   developer: { staging: true, manualGit: true, reviewFirst: false },
 } as const satisfies Record<Mode, SidebarLayout>;
 
-export const sidebarLayout = (mode: Mode): SidebarLayout => SIDEBAR_LAYOUT[mode];
+export function sidebarLayout(mode: Mode, scope: string | null = null): SidebarLayout {
+  const layout = SIDEBAR_LAYOUT[mode];
+  return scope === null ? layout : { ...layout, staging: layout.manualGit && !isWorktreeScope(scope) };
+}
 
 // Land per seat (#14728): Developer always has it; a hub-confirmed "click" land rule offers it in any
 // mode, or a click-only override would leave nobody able to land. Until the hub answers, the mode decides.

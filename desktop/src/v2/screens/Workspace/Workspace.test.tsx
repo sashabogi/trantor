@@ -131,12 +131,12 @@ describe("seat strip", () => {
     const peers = PEERS.map(p => p.session === "codex-8:trantor" ? { ...p, machine: "server-1" } : p);
     await mountScreen(fakeClient([], [], peers));
     await click(chipFor("codex-8"));
-    await click(host.querySelector('button[aria-label="Open files"]'));
     await act(async () => { await new Promise(r => setTimeout(r, 20)); });
     expect(host.querySelector('[data-review-band]')?.textContent).toContain("Reviewing codex-8's work");
   });
 
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {
+    mem.set("trantor.v2.workspace.filesOpen", "false");
     await mountScreen(fakeClient([]));
     const terminal = host.querySelector('[data-testid="terminal"]');
     const work = terminal?.closest("[data-v2-pane]");
@@ -225,7 +225,7 @@ describe("helper panes", () => {
     expect(tabs[2].getAttribute("title")).toBe("review");
     await click(tabs[2]);
     expect(terminalAgents()).toEqual(["helper:w1:p2"]);
-    expect(host.querySelector('input[placeholder*="Message"]')).toBeNull();
+    expect(host.querySelector('[data-slot="seat"] input[placeholder*="Message"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Send to review"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Message review"]')).toBeNull();
     expect(await surfaceFor("trantor", "helper:w1:p2")).toEqual({ surface: "w1:p2", machine: null });

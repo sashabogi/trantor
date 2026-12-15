@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { landOffered, pendingFirst, sidebarLayout } from "./sidebarMode";
 
 describe("sidebarLayout (#14730)", () => {
-  it("only Developer stages and runs manual git; only Mixed leads with review", () => {
-    expect(sidebarLayout("orchestrator")).toEqual({ staging: false, manualGit: false, reviewFirst: false });
-    expect(sidebarLayout("mixed")).toEqual({ staging: false, manualGit: false, reviewFirst: true });
+  it("all modes stage on the checkout and Mixed leads the groups with review", () => {
+    expect(sidebarLayout("orchestrator")).toEqual({ staging: true, manualGit: false, reviewFirst: false });
+    expect(sidebarLayout("mixed")).toEqual({ staging: true, manualGit: false, reviewFirst: true });
     expect(sidebarLayout("developer")).toEqual({ staging: true, manualGit: true, reviewFirst: false });
+  });
+  it.each(["orchestrator", "mixed", "developer"] as const)("keeps agent worktrees read only in %s", mode => {
+    expect(sidebarLayout(mode, "wt:/repo/agent").staging).toBe(false);
+    expect(sidebarLayout(mode, "codex-8").staging).toBe(mode === "developer");
   });
 });
 

@@ -9,7 +9,7 @@ import { HubClient } from "../../../shared/api/client";
 import { WorkspaceScreen } from "./index";
 import { RightPanel } from "./RightPanel";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { OPEN_KEY } from "./chatColumnState";
+import { FILES_OPEN_KEY, OPEN_KEY } from "./chatColumnState";
 import { LEGACY_KEYS, sizeKey } from "./layoutState";
 import { getCommands } from "../../shell/commands";
 import { takeOpenIntent } from "../../shell/openIntent";
@@ -89,7 +89,7 @@ const drag = async (from: number, to: number) => {
 
 describe("resizing", () => {
   // #14618: a 1024px window in Orchestrator mode: files are a 40px rail, so chat may take 1000 - 360 - 40 = 600.
-  beforeEach(() => { vi.stubGlobal("innerWidth", 1024); });
+  beforeEach(() => { vi.stubGlobal("innerWidth", 1024); localStorage.setItem(FILES_OPEN_KEY, "false"); });
 
   it("is a focusable vertical separator with its range", async () => {
     await mountScreen();
@@ -227,6 +227,7 @@ describe("panes as panels (#14250)", () => {
 
 describe("collapsing", () => {
   it("closes to a rail from the top bar's right toggle, reopens at the same width, and remembers", async () => {
+    vi.stubGlobal("innerWidth", 1400);
     await mountScreen();
     await drag(600, 520);
     expect(getPanelSlot("right")?.open).toBe(true);
@@ -371,9 +372,9 @@ describe("branch chip into the left column (#14630)", () => {
   const seatTab = () => [...host.querySelectorAll('[role="tab"]')].find(b => (b.getAttribute("aria-label") ?? "").includes("codex-8")) ?? null;
 
   it("the orchestrator chat's chip opens the left column with the main checkout's row selected", async () => {
+    localStorage.setItem(FILES_OPEN_KEY, "false");
     await mountReal();
     expect(chip()?.textContent).toContain("on wave7");
-    // Orchestrator mode keeps files as a rail and the Branches and seats group starts folded.
     expect(host.querySelector('aside[aria-label="Source control"]')).toBeNull();
     expect(host.querySelector('[data-section-body="branches"]')).toBeNull();
     await click(chip());

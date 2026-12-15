@@ -172,8 +172,8 @@ export function useReviewTarget(project: string) {
 export type ColumnConfig = { openKey: string; defaultOpen: () => boolean };
 
 export const CHAT_COLUMN: ColumnConfig = { openKey: OPEN_KEY, defaultOpen: () => true };
-// #13987 drill: Orchestrator mode keeps files out of the way (a rail); Developer mode opens them. A stored choice wins.
-export const FILES_COLUMN: ColumnConfig = { openKey: FILES_OPEN_KEY, defaultOpen: () => readMode() === "developer" };
+// Open Changes beside the project icons on first use. An explicit collapse still wins.
+export const FILES_COLUMN: ColumnConfig = { openKey: FILES_OPEN_KEY, defaultOpen: () => true };
 
 function readOpen(cfg: ColumnConfig): boolean {
   try {
