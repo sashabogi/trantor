@@ -66,7 +66,12 @@ export async function upElsewhere(ctx, machine, args, {
     if (peers.ok && !missing.length) return { ...result, machine };
     if (now() >= deadline) {
       const detail = peers.ok ? missing.join("; ") : `could not read the bus (${peers.reason || peers.json?.error || `HTTP ${peers.status}`})`;
-      return { ...result, ok: false, machine, reason: `The remote command returned, but could not verify its seats on ${machine}: ${detail}. Check the machine before retrying.` };
+      const observed = seats.map(seat => {
+        const session = `${seat}:${ctx.project}`;
+        const peer = peers.json?.peers?.find(row => row.session === session);
+        return { session, online: peer?.online ?? null, machine: peer?.machine ?? null, lastSeen: peer?.lastSeen ?? null };
+      });
+      return { ...result, ok: false, machine, reason: `The remote command returned, but could not verify its seats on ${machine}: ${detail}. HTTP ${peers.status ?? "unknown"}; reader=${session}; observed=${JSON.stringify(observed)}. Check the machine before retrying.` };
     }
     await pause(1000);
   }

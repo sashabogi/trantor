@@ -4,7 +4,7 @@ import { upElsewhere } from "../../bin/crew/remote-up.mjs";
 const ctx = { project: "trantor", hub: "https://hub.example", env: { RELAY_SESSION: "test:trantor" } };
 const names = ["kimi-12", "kimi-13", "codex-13", "codex-14"];
 const rows = (machine = "netcup", online = true) => names.map(name => ({ session: `${name}:trantor`, lastSeen: Date.now(), online, machine }));
-const response = peers => ({ ok: true, json: { peers } });
+const response = peers => ({ ok: true, status: 200, json: { peers } });
 let checks = 0;
 async function check(label, snapshots, expected, pattern) {
   let reads = 0;
@@ -26,6 +26,14 @@ async function check(label, snapshots, expected, pattern) {
   assert.equal(result.machine, "netcup");
   assert.equal(launches, 1);
   if (pattern) assert.match(result.reason, pattern);
+  if (!expected) {
+    const final = snapshots.at(-1);
+    assert.match(result.reason, new RegExp(`HTTP ${final.status}`));
+    for (const name of names) {
+      const peer = final.json?.peers?.find(row => row.session === `${name}:trantor`);
+      assert(result.reason.includes(JSON.stringify({ session: `${name}:trantor`, online: peer?.online ?? null, machine: peer?.machine ?? null, lastSeen: peer?.lastSeen ?? null })));
+    }
+  }
   assert.equal(reads, expected ? snapshots.length : 3);
   console.log(`ok ${++checks} - ${label}`);
 }
