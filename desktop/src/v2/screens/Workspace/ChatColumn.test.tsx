@@ -24,6 +24,18 @@ import type { SeatView } from "./seatModel";
 const PANES = { ...DEFAULT_PANES, TerminalPane: () => <div data-testid="terminal" />, RightPanel: () => <section aria-label="Project panel" /> };
 const client = () => new HubClient("http://hub.test", async () => ({ status: 200, body: JSON.stringify({ peers: [], tasks: [], holds: [] }) }));
 
+// Live Chat reads branch metadata only after chat_watch binds the selected seat.
+function chatWatch(seat: string) {
+  const orch = seat === "orchestrator";
+  return {
+    current: 0, generation: orch ? 1 : 2,
+    binding: {
+      project: "trantor", machine: "mac", seat, sessionId: `session-${seat}`,
+      pane: orch ? "s1" : "s2", worktree: orch ? "/projects/trantor" : `/worktrees/${seat}`,
+    },
+  };
+}
+
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -32,11 +44,12 @@ beforeEach(() => {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
   });
-  mockIPC(command => {
+  mockIPC((command, args) => {
     if (command === "herdr_seats") return "[]";
     if (command === "identity_name") return "operator";
     if (command === "handoff_states") return [];
     if (command === "sessions_list") return "[]";
+    if (command === "chat_watch" && args && "seat" in args && (args.seat === "orchestrator" || args.seat === "codex-8")) return chatWatch(args.seat);
     // #14630: the chat's branch, so the header's chip renders; no turns, just the session meta.
     if (command === "orchestrator_chat") return JSON.stringify([[], [], 0, { model: "", version: "", branch: "wave7", context: { tokens: null, window: 0, frac: null } }]);
     if (command === "plugin:event|listen") return 1;
@@ -339,6 +352,7 @@ describe("branch chip into the left column (#14630)", () => {
       if (command === "identity_name") return "operator";
       if (command === "handoff_states") return [];
       if (command === "sessions_list") return "[]";
+      if (command === "chat_watch" && args && "seat" in args && (args.seat === "orchestrator" || args.seat === "codex-8")) return chatWatch(args.seat);
       if (command === "orchestrator_chat") return CHAT;
       if (command === "git_panel") {
         // SAFETY: mockIPC hands args as unknown; git_panel arrives as { project, agent } for a seat, { project, scope: "project" } otherwise.
