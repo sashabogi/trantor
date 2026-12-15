@@ -18,6 +18,12 @@ function put(root, path, body) {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, body);
 }
+function config(home, ...args) {
+  return spawnSync(process.execPath, [join(process.cwd(), "bin/cli.mjs"), "config", "--json", "--", ...args], {
+    env: { ...process.env, HOME: home, AGENT_BUS_DIR: join(home, ".agent-bus") },
+    encoding: "utf8", timeout: 10000,
+  });
+}
 function check(name, fn) { fn(); passed++; console.log(`PASS ${name}`); }
 try {
   for (const mode of [undefined, "link", "clone", "off", "invalid"]) {
@@ -29,8 +35,23 @@ try {
     git(root, "config", "user.email", "test@example.test");
     put(root, "desktop/package.json", '{}');
     put(root, ".env.tracked", "tracked\n");
-    if (mode) put(root, ".trantor/worktree.json", JSON.stringify({ sharedFiles: mode }));
-    git(root, "add", "desktop/package.json", ".env.tracked", ...(mode ? [".trantor/worktree.json"] : []));
+    const home = join(base, `home-${name}`);
+    const key = `projects.${name}.sharedFiles`;
+    if (mode === "invalid") {
+      check("config rejects invalid sharing mode", () => assert.notEqual(config(home, "set", key, mode).status, 0));
+      put(home, ".agent-bus/config.json", JSON.stringify({ projects: { [name]: { sharedFiles: mode } } }));
+    } else {
+      const result = config(home, "set", mode ? key : "projects.other.sharedFiles", mode || "off");
+      assert.equal(result.status, 0, result.stderr);
+      check(`${name} is exposed by config with project scope`, () => {
+        const read = config(home, "get", key);
+        assert.equal(read.status, 0, read.stderr);
+        assert.equal(JSON.parse(read.stdout).value, mode || "link");
+        const list = JSON.parse(config(home, "list").stdout);
+        assert.ok(list.settings.some(row => row.key === (mode ? key : "projects.other.sharedFiles") && row.doc.includes("link")));
+      });
+    }
+    git(root, "add", "desktop/package.json", ".env.tracked");
     git(root, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
     put(root, ".env", "SECRET=local\n");
     put(root, "desktop/.env.local", "DESKTOP=local\n");
@@ -39,7 +60,7 @@ try {
     put(root, "node_modules/.pnpm/linked/node_modules/linked/index.js", 'module.exports = 23;');
     symlinkSync(".pnpm/linked/node_modules/linked", join(root, "node_modules/linked"));
     symlinkSync(".", join(root, "node_modules/.pnpm/linked/node_modules/linked/cycle"));
-    const opts = { sourceDir: root, project: name, agent: "seat", home: join(base, "home"), env: {}, log: () => {} };
+    const opts = { sourceDir: root, project: name, agent: "seat", home, env: {}, log: () => {} };
     const seat = ensureSeatWorktree(opts).dir;
     if (mode === "off" || mode === "invalid") {
       check(`${name} disables sharing`, () => assert.equal(existsSync(join(seat, ".env")), false));

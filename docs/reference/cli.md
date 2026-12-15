@@ -99,6 +99,12 @@ Run this snippet from the repository root. `node bin/cli.mjs --help` prints the 
 | `trantor -v` | Alias of `trantor version`; accepts the same arguments and has the same effects. | [dispatch:280](../../bin/cli.mjs#L280); [bin/cli.mjs:280](../../bin/cli.mjs#L280) |
 | `trantor --version` | Alias of `trantor version`; accepts the same arguments and has the same effects. | [dispatch:280](../../bin/cli.mjs#L280); [bin/cli.mjs:280](../../bin/cli.mjs#L280) |
 
+## Shared worktree files
+
+Seats link the main checkout’s `.env`, `.env.*`, and `node_modules` by default, at the root and in directories containing tracked project files (including `desktop`). Use `trantor config set projects.<project>.sharedFiles clone` for independent copies, `off` to disable, or `link` for the default. The setting is registered in the shared config schema used by the CLI and desktop Settings; `trantor config unset projects.<project>.sharedFiles` restores the default.
+
+Clones preserve dependency symlinks, including pnpm’s relative store links; links to external packages still require those packages. Existing seat paths, including dangling symlinks, are kept on reuse; changing the setting affects only missing paths. Tracked files and env templates are skipped. Shared paths are excluded through Git’s local `info/exclude`; no env files or dependencies are committed. Explicit `provision` entries take precedence. In link mode, edits through a link also change the main checkout’s file.
+
 ## Source/help differences
 
 `app` has window/input/read controls beyond the four actions shown by top-level help; its own parser lists them. `disk install` is daily at 09:00 in code, although top-level help says Monday. Sources: [bin/app.mjs:73](../../bin/app.mjs#L73), [lib/disk.mjs:748](../../lib/disk.mjs#L748), [bin/cli.mjs:345](../../bin/cli.mjs#L345).
