@@ -1,7 +1,7 @@
 // Bottom panel state: mode-aware defaults and per-user choices remembered across app restarts (#14071).
 import { useCallback, useState } from "react";
 import { useLayoutSizes } from "../../screens/Workspace/layoutState";
-import { layoutOf, type Mode } from "../../shell/shellMode";
+import type { Mode } from "../../shell/shellMode";
 import { MINIMA, allocateBottom } from "../layoutAllocator";
 
 export type BottomPanelTab = "terminal" | "agent" | "output" | "problems";
@@ -43,7 +43,7 @@ function readActiveTab(): BottomPanelTab {
 
 export function useBottomPanelState(mode: Mode, project: string) {
   const [open, setOpenState] = useState(() => readBoolean(OPEN_KEY, mode === "developer"));
-  const geometry = useLayoutSizes(project, layoutOf(mode));
+  const geometry = useLayoutSizes(project, mode);
   const height = geometry.sizes.bottom;
   const setHeight = (value: number) => geometry.setLive("bottom", value);
   const commitHeight = (value: number) => geometry.commit("bottom", value);

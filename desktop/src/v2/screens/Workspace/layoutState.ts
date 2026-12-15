@@ -1,7 +1,7 @@
-// The Workspace columns' desired sizes, saved per project and layout, fed through the shared allocator (#14618).
+// The Workspace columns' desired sizes, saved per project and mode, fed through the shared allocator (#14618).
 // Desired sizes are what the person dragged; the allocator clamps them to the window without writing them back.
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
-import { layoutOf, useShellMode, type LayoutName } from "../../shell/shellMode";
+import { useShellMode, type Mode } from "../../shell/shellMode";
 import { useRegisterCommands } from "../../shell/commands";
 import { DEFAULT_SIZES, MINIMA, allocateColumns } from "../../ui/layoutAllocator";
 import type { ColumnFrame } from "./SideColumn";
@@ -11,8 +11,8 @@ export type Dimension = Side | "bottom";
 export type ColumnSizes = { left: number; chat: number; bottom: number };
 const SIZE_EVENT = "v2-layout-size";
 
-export const sizeKey = (layout: LayoutName, project: string, dim: Dimension) => `trantor.v2.layout.v1.${layout}.${project}.${dim}`;
-/** The global keys the columns used before sizes were kept per project and layout. */
+export const sizeKey = (mode: Mode, project: string, dim: Dimension) => `trantor.v2.layout.v1.${mode}.${project}.${dim}`;
+/** The global keys the columns used before sizes were kept per project and mode. */
 export const LEGACY_KEYS = {
   left: "trantor.v2.workspace.filesWidth",
   chat: "trantor.v2.workspace.chatWidth",
@@ -33,26 +33,26 @@ function write(key: string, value: number) {
 }
 
 /** The saved sizes; a dimension never saved here is seeded once from the old global key, never over a saved one. */
-export function readSizes(project: string, layout: LayoutName): ColumnSizes {
+export function readSizes(project: string, mode: Mode): ColumnSizes {
   const out: ColumnSizes = { ...DEFAULT_SIZES };
   for (const dim of DIMENSIONS) {
-    const saved = readNumber(sizeKey(layout, project, dim), MINIMA[dim]);
+    const saved = readNumber(sizeKey(mode, project, dim), MINIMA[dim]);
     if (saved !== null) { out[dim] = saved; continue; }
     const legacy = readNumber(LEGACY_KEYS[dim], MINIMA[dim]);
     if (legacy === null) continue;
     out[dim] = legacy;
-    write(sizeKey(layout, project, dim), legacy);
+    write(sizeKey(mode, project, dim), legacy);
   }
   return out;
 }
 
-/** Desired sizes for one project and layout: live values while dragging, saved on commit and reset. */
-export function useLayoutSizes(project: string, layout: LayoutName) {
-  const scope = `${layout}\u0000${project}`;
-  const [held, setHeld] = useState(() => ({ scope, sizes: readSizes(project, layout) }));
+/** Desired sizes for one project and mode: live values while dragging, saved on commit and reset. */
+export function useLayoutSizes(project: string, mode: Mode) {
+  const scope = `${mode}\u0000${project}`;
+  const [held, setHeld] = useState(() => ({ scope, sizes: readSizes(project, mode) }));
   let sizes = held.sizes;
   if (held.scope !== scope) {
-    sizes = readSizes(project, layout);
+    sizes = readSizes(project, mode);
     setHeld({ scope, sizes });
   }
   useEffect(() => {
@@ -69,9 +69,9 @@ export function useLayoutSizes(project: string, layout: LayoutName) {
   }, []);
   const commit = useCallback((dim: Dimension, value: number) => {
     setHeld(h => ({ ...h, sizes: { ...h.sizes, [dim]: value } }));
-    write(sizeKey(layout, project, dim), value);
+    write(sizeKey(mode, project, dim), value);
     window.dispatchEvent(new CustomEvent(SIZE_EVENT, { detail: { scope, dim, value } }));
-  }, [layout, project, scope]);
+  }, [mode, project, scope]);
   const reset = useCallback((dim: Dimension) => commit(dim, DEFAULT_SIZES[dim]), [commit]);
   const resetAll = useCallback(() => { for (const dim of DIMENSIONS) commit(dim, DEFAULT_SIZES[dim]); }, [commit]);
   return { sizes, setLive, commit, reset, resetAll };
@@ -94,10 +94,9 @@ export function useContainerWidth(ref: RefObject<HTMLElement | null>): number {
 
 type OpenState = { open: boolean; setOpen: (open: boolean) => void };
 
-/** Both side columns' frames for this project and the shell's layout, plus the Reset layout command. */
+/** Both side columns' frames for this project and mode, plus the Reset layout command. */
 export function useWorkspaceColumns(project: string, workspace: RefObject<HTMLElement | null>, files: OpenState, chat: OpenState) {
-  const layout = layoutOf(useShellMode());
-  const { sizes, setLive, commit, reset, resetAll } = useLayoutSizes(project, layout);
+  const { sizes, setLive, commit, reset, resetAll } = useLayoutSizes(project, useShellMode());
   const alloc = allocateColumns(useContainerWidth(workspace), { open: files.open, desired: sizes.left }, { open: chat.open, desired: sizes.chat });
   const narrow = alloc.mode === "drawers";
   const [drawerState, setDrawer] = useState<Side | null>(null);
