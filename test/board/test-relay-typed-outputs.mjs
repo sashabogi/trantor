@@ -7,13 +7,16 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { formatInboxPage } from "../../hooks/lib/inbox-page.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { freezeClock } from "../lib/freeze-clock.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
+const FROZEN_TS = 1700000000000;
+const CLOCK_PRELOAD = `--import=${pathToFileURL(join(ROOT, "test/lib/freeze-clock.mjs")).href}`;
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
 
@@ -30,7 +33,9 @@ function spawnMcp(session) {
   const m = spawn("node", [join(ROOT, "mcp.mjs")], {
     cwd: W,
     env: { ...drillEnv(), HOME: W, AGENT_BUS_DIR: join(W, ".agent-bus"), RELAY_URL: HUB,
-      RELAY_SESSION: session, RELAY_PROJECT: PROJ, RELAY_HEARTBEAT_MS: "600000" },
+      RELAY_SESSION: session, RELAY_PROJECT: PROJ, RELAY_HEARTBEAT_MS: "600000", TRANTOR_SEAT: PROJ,
+      TRANTOR_TEST_FROZEN_TS: String(FROZEN_TS),
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, CLOCK_PRELOAD].filter(Boolean).join(" ") },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let buf = "";
@@ -105,6 +110,7 @@ function validate(name, r) {
   const sc = validate("relay_send", r);
   ok("relay_send text is the sent line", text === `sent #${sc?.id} to ${PEER}`, text.slice(0, 120));
   ok("relay_send typed carries id, to and empty delivery", Number.isInteger(sc?.id) && sc.to === PEER && sc.delivery === "");
+  await call(mcp, "relay_send", { to: PEER, text: "second typed message" });
 }
 
 // ---- relay_inbox --------------------------------------------------------------------------
@@ -112,9 +118,14 @@ function validate(name, r) {
   const r = await call(peer, "relay_inbox", {});
   const text = textOf(r);
   const sc = validate("relay_inbox", r);
-  ok("relay_inbox text is formatInboxPage(messages) byte-for-byte", text === formatInboxPage(sc?.messages || []).text, text.slice(0, 120));
+  const ascending = [...(sc?.messages || [])].reverse();
+  const restoreClock = freezeClock(FROZEN_TS);
+  let expected;
+  try { expected = formatInboxPage(ascending).text; } finally { restoreClock(); }
+  ok("relay_inbox text is formatInboxPage(messages) byte-for-byte", text === expected, text.slice(0, 120));
   const m = (sc?.messages || []).find(x => x.text === "hello from typed");
   ok("relay_inbox typed messages carry the sent message", !!m && m.from === SESSION && m.to === PEER);
+  ok("relay_inbox typed messages are newest first", sc?.messages?.[0]?.text === "second typed message" && sc?.messages?.[1]?.text === "hello from typed");
   const empty = await call(peer, "relay_inbox", {});
   const emptySc = validate("relay_inbox", empty);
   ok("relay_inbox empty read says (no new messages)", textOf(empty) === "(no new messages)");
