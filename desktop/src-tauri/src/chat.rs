@@ -22,10 +22,8 @@ pub(crate) fn orch_session_id(project: &str) -> Option<String> {
 type SessionMap = Option<std::collections::HashMap<String, String>>;
 type SessionMapCache = std::sync::Mutex<Option<(Instant, SessionMap)>>;
 
-/// The herdr leg is cached (3s) as ONE map for every pane (#14775 part 3): the chat watcher calls
-/// this every 300ms and the phone mirror once per hosted seat per tick, so a one-pane slot evicted
-/// itself on every call and each tick sent one failing `agent.get` per bare-shell pane. Identity
-/// moves at handoff speed, so 3s of staleness is invisible.
+/// Share a three-second map across projects for read-only consumers (#14775).
+/// Live Chat resolves its pane afresh before it grants input.
 fn cached_agent_sessions(cache: &SessionMapCache, fetch: impl FnOnce() -> SessionMap) -> SessionMap {
     if let Some((at, map)) = lock_or_recover(cache).as_ref() {
         if at.elapsed() < Duration::from_secs(3) {
@@ -444,6 +442,7 @@ pub(crate) struct ChatSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ChatRowsPayload {
+    pub(crate) generation: u64,
     pub(crate) project: String,
     #[serde(rename = "sessionId")]
     pub(crate) session_id: String,
@@ -461,6 +460,7 @@ pub(crate) struct ChatRowsPayload {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ChatSessionChangedPayload {
+    pub(crate) generation: u64,
     pub(crate) project: String,
     #[serde(rename = "sessionId")]
     pub(crate) session_id: String,
@@ -569,16 +569,86 @@ pub(crate) fn complete_lines(raw: &str) -> Vec<&str> {
 
 pub(crate) fn orchestrator_transcript_path(project: &str, sid: &str) -> Result<PathBuf, String> {
     let dir = project_dir(project).ok_or_else(|| format!("no local checkout for {project}"))?;
+    Ok(chat_transcript_path(&dir, sid))
+}
+
+fn chat_transcript_path(dir: &Path, sid: &str) -> PathBuf {
     let slug: String = dir
         .to_string_lossy()
         .chars()
         .map(|c| if c == '/' || c == '.' { '-' } else { c })
         .collect();
     let home = std::env::var("HOME").unwrap_or_default();
-    Ok(std::path::Path::new(&home)
+    std::path::Path::new(&home)
         .join(".claude/projects")
         .join(&slug)
-        .join(format!("{sid}.jsonl")))
+        .join(format!("{sid}.jsonl"))
+}
+
+/// The transcript and input must agree on one local session. History can
+/// use the durable map, but it cannot grant a live input handle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatBinding {
+    pub(crate) project: String,
+    pub(crate) machine: String,
+    pub(crate) seat: String,
+    pub(crate) pane: String,
+    pub(crate) session_id: String,
+    pub(crate) worktree: PathBuf,
+}
+
+impl ChatBinding {
+    pub(crate) fn resolve(project: &str, seat: &str, machine: Option<&str>) -> Option<Self> {
+        let local = Self::local_machine(own_machine_names(), machine)?;
+        let bus = desktop_bus_dir();
+        let rows = std::fs::read_to_string(bus.join("crew-windows.txt")).ok()?;
+        let seats = local_sessions::parse_herdr_seats(&rows);
+        let row = seats.iter().find(|r| r.project == project && r.agent == seat)?;
+        if seats.iter().filter(|r| r.surface == row.surface).count() != 1 {
+            return None;
+        }
+        let dir = match row.kind.as_str() {
+            "orch" => project_dir(project)?,
+            "herdr" => git_panel::seat_worktree(&bus, project, seat).ok()?,
+            _ => return None,
+        };
+        let (session_id, cwd) = herdr::chat_session(&row.surface)?;
+        let worktree = dir.canonicalize().ok()?;
+        let binding = Self {
+            project: project.to_string(),
+            machine: local,
+            seat: seat.to_string(),
+            pane: row.surface.clone(),
+            session_id,
+            worktree,
+        };
+        // A new conversation may have no transcript until the first prompt.
+        // Older herdr replies without cwd need the worktree-specific file.
+        binding.matches_worktree(cwd.as_deref()).then_some(binding)
+    }
+
+    fn local_machine(names: Vec<String>, requested: Option<&str>) -> Option<String> {
+        if requested.is_some_and(|id| !names.iter().any(|name| name == id)) {
+            return None;
+        }
+        names.into_iter().next()
+    }
+
+    fn matches_worktree(&self, cwd: Option<&Path>) -> bool {
+        match cwd {
+            Some(path) => path.is_absolute() && path.canonicalize().ok().as_ref() == Some(&self.worktree),
+            None => self.path().is_file(),
+        }
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        chat_transcript_path(&self.worktree, &self.session_id)
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        Self::resolve(&self.project, &self.seat, Some(&self.machine)).as_ref() == Some(self)
+    }
 }
 
 /// Tool inputs are objects of wildly different shapes. The one-line summary is the field a person
@@ -1159,7 +1229,11 @@ pub(crate) fn read_chat_snapshot(project: &str, after: usize, session_id: Option
             orchestrator_transcript_path(project, &sid)?
         }
     };
-    let raw = match std::fs::read_to_string(&path) {
+    read_chat_path(&path, after)
+}
+
+fn read_chat_path(path: &Path, after: usize) -> Result<ChatSnapshot, String> {
+    let raw = match std::fs::read_to_string(path) {
         Ok(r) => r,
         Err(_) => {
             return Ok(ChatSnapshot {
@@ -1185,8 +1259,22 @@ pub(crate) fn read_chat_snapshot(project: &str, after: usize, session_id: Option
 }
 
 #[tauri::command]
-pub(crate) fn orchestrator_chat(project: String, after: usize, session_id: Option<String>) -> Result<String, String> {
-    let snap = read_chat_snapshot(&project, after, session_id.as_deref())?;
+pub(crate) fn orchestrator_chat(project: String, after: usize, session_id: Option<String>, generation: Option<u64>) -> Result<String, String> {
+    let snap = match generation {
+        Some(g) => {
+            let binding = live_chat_binding(g)?;
+            if binding.project != project || session_id.as_ref() != Some(&binding.session_id) {
+                return Err("Chat session changed".into());
+            }
+            let snapshot = read_chat_path(&binding.path(), after)?;
+            if !binding.current() {
+                return Err("Chat session changed".into());
+            }
+            live_chat_binding(g)?;
+            snapshot
+        }
+        None => read_chat_snapshot(&project, after, session_id.as_deref())?,
+    };
     serde_json::to_string(&(
         snap.turns,
         snap.results,
@@ -1470,6 +1558,26 @@ mod timeline_facts_tests {
 mod orch_session_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn live_chat_requires_the_local_machine_and_matching_checkout() {
+        let names = || vec!["id".to_string(), "mac".to_string()];
+        assert_eq!(ChatBinding::local_machine(names(), Some("mac")).as_deref(), Some("id"));
+        assert_eq!(ChatBinding::local_machine(names(), Some("remote")), None);
+        assert_eq!(ChatBinding::local_machine(Vec::new(), None), None);
+        let worktree = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let binding = ChatBinding {
+            project: "p".into(),
+            machine: "id".into(),
+            seat: "orchestrator".into(),
+            pane: "w1:p1".into(),
+            session_id: "sid".into(),
+            worktree,
+        };
+        assert!(binding.matches_worktree(Some(&binding.worktree)));
+        assert!(!binding.matches_worktree(binding.worktree.parent()));
+        assert!(!binding.matches_worktree(Some(Path::new("."))));
+    }
 
     fn bus_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("trantor-orch-sid-{tag}-{}", std::process::id()));

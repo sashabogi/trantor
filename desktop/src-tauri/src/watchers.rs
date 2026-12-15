@@ -3,7 +3,13 @@ use super::*;
 
 // Status and chat watchers share one stop flag keyed by `project:session`, tagged with the
 // generation it was created with: a stale unwatch must not kill a fresh watcher (#6113).
-pub(crate) static CHAT_WATCHERS: std::sync::Mutex<Option<std::collections::HashMap<String, (u64, Arc<AtomicBool>)>>> =
+struct ChatWatch {
+    generation: u64,
+    stop: Arc<AtomicBool>,
+    binding: Option<ChatBinding>,
+}
+
+static CHAT_WATCHERS: std::sync::Mutex<Option<std::collections::HashMap<String, ChatWatch>>> =
     std::sync::Mutex::new(None);
 pub(crate) static CHAT_WATCH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -36,45 +42,74 @@ pub(crate) fn seed_tail(path: &Path) -> (TranscriptTail, u64, ChatMeta) {
     (tail, total, meta)
 }
 
-pub(crate) fn chat_watcher_key(project: &str, session_id: Option<&str>) -> String {
-    format!("{project}:{}", session_id.unwrap_or("orchestrator"))
+fn chat_watcher_key(project: &str, session_id: Option<&str>, seat: &str) -> String {
+    match session_id {
+        Some(id) => format!("{project}:history:{id}"),
+        None => format!("{project}:live:{seat}"),
+    }
+}
+
+pub(crate) fn live_chat_binding(generation: u64) -> Result<ChatBinding, String> {
+    lock_or_recover(&CHAT_WATCHERS).as_ref()
+        .and_then(|map| map.values().find(|w| w.generation == generation && !w.stop.load(Ordering::SeqCst)))
+        .and_then(|w| w.binding.clone())
+        .ok_or_else(|| "Chat session changed. Nothing was sent.".into())
+}
+
+/// Raw pane ids still belong to Terminal. Only a live watch grants Chat
+/// a target. Recheck the registration after the uncached herdr round trip.
+pub(crate) fn chat_pane(target: &str) -> Result<String, String> {
+    resolve_chat_pane(target, ChatBinding::current)
+}
+
+fn resolve_chat_pane(target: &str, current: impl FnOnce(&ChatBinding) -> bool) -> Result<String, String> {
+    let Some(handle) = target.strip_prefix("chat:") else { return Ok(target.to_string()) };
+    let generation = handle.parse().map_err(|_| "Invalid Chat target")?;
+    let binding = live_chat_binding(generation)?;
+    if !current(&binding) {
+        return Err("Chat session changed. Nothing was sent.".into());
+    }
+    Ok(live_chat_binding(generation)?.pane)
 }
 
 pub(crate) fn forget_chat_watcher(key: &str, stop: &Arc<AtomicBool>) {
     let mut g = lock_or_recover(&CHAT_WATCHERS);
     if let Some(map) = g.as_mut() {
-        if map.get(key).is_some_and(|(_, live)| Arc::ptr_eq(live, stop)) {
+        if map.get(key).is_some_and(|w| Arc::ptr_eq(&w.stop, stop)) {
             map.remove(key);
         }
     }
 }
 
-/// Look up (or create) the watcher entry for `key`. Returns the entry's generation, its stop
-/// flag, and whether this call just created it (false means a live watcher was already there —
-/// the caller should not spawn a second one).
-pub(crate) fn chat_watchers_watch(key: &str) -> (u64, Arc<AtomicBool>, bool) {
+/// A live mount owns a fresh generation. Pinned history can reuse a running
+/// tail. The last return value tells the caller whether to spawn a task.
+pub(crate) fn chat_watchers_watch(key: &str, binding: Option<ChatBinding>) -> (u64, Arc<AtomicBool>, bool) {
     let mut g = lock_or_recover(&CHAT_WATCHERS);
     let map = g.get_or_insert_with(std::collections::HashMap::new);
-    if let Some((generation, stop)) = map.get(key) {
-        return (*generation, Arc::clone(stop), false);
+    if let Some(w) = map.get(key) {
+        if binding.is_none() && !w.stop.load(Ordering::SeqCst) {
+            return (w.generation, Arc::clone(&w.stop), false);
+        }
+        // An overlapping live mount must not inherit its predecessor's handle.
+        w.stop.store(true, Ordering::SeqCst);
     }
     let stop = Arc::new(AtomicBool::new(false));
     let generation = CHAT_WATCH_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    map.insert(key.to_string(), (generation, Arc::clone(&stop)));
+    map.insert(key.to_string(), ChatWatch { generation, stop: Arc::clone(&stop), binding });
     (generation, stop, true)
 }
 
-/// Stop and remove the watcher at `key` only when `generation` matches (or is None, for older
-/// callers). A stale unwatch after a fresh chat_watch is a no-op (#6113).
+/// Stop and remove the watcher at `key` only when `generation` matches. Older
+/// callers may still unwatch history without a generation. A stale unwatch after a fresh chat_watch is a no-op (#6113).
 pub(crate) fn chat_watchers_unwatch(key: &str, generation: Option<u64>) -> Option<Arc<AtomicBool>> {
     let mut g = lock_or_recover(&CHAT_WATCHERS);
     let map = g.as_mut()?;
     let matches = match generation {
-        Some(gen) => map.get(key).is_some_and(|(live_gen, _)| *live_gen == gen),
-        None => true,
+        Some(gen) => map.get(key).is_some_and(|w| w.generation == gen),
+        None => map.get(key).is_some_and(|w| w.binding.is_none()),
     };
     if matches {
-        map.remove(key).map(|(_, stop)| stop)
+        map.remove(key).map(|w| w.stop)
     } else {
         None
     }
@@ -83,9 +118,10 @@ pub(crate) fn chat_watchers_unwatch(key: &str, generation: Option<u64>) -> Optio
 pub(crate) fn spawn_chat_watcher(
     window: tauri::Window,
     project: String,
-    initial_session_id: String,
-    initial_path: PathBuf,
-    pinned: bool,
+    session_id: String,
+    path: PathBuf,
+    binding: Option<ChatBinding>,
+    generation: u64,
     watcher_key: String,
     mut tail: TranscriptTail,
     mut meta: ChatMeta,
@@ -94,58 +130,49 @@ pub(crate) fn spawn_chat_watcher(
     use tauri::Emitter;
 
     tauri::async_runtime::spawn(async move {
-        let mut session_id = initial_session_id;
-        let mut path = Some(initial_path);
-        loop {
+        let mut checked = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            let batch = tail.read_new_lines(&path);
+            let has_rows = matches!(&batch, Ok((_, lines, _)) if !lines.is_empty());
+            if has_rows || checked.elapsed() >= Duration::from_secs(2) {
+                checked = Instant::now();
+                if binding.as_ref().is_some_and(|b| !b.current()) {
+                    // Invalidate writes before telling the view to subscribe again.
+                    stop.store(true, Ordering::SeqCst);
+                    let _ = window.emit("chat-session-changed", ChatSessionChangedPayload {
+                        generation,
+                        project: project.clone(),
+                        session_id: session_id.clone(),
+                    });
+                    break;
+                }
+            }
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-
-            if !pinned {
-                if let Some(next_session_id) = orch_session_id(&project) {
-                    if next_session_id != session_id {
-                        session_id = next_session_id;
-                        tail.reset();
-                        meta = ChatMeta {
-                            context: chat_context(None, read_context_window()),
-                            ..ChatMeta::default()
-                        };
-                        path = orchestrator_transcript_path(&project, &session_id).ok();
-                        let payload = ChatSessionChangedPayload {
-                            project: project.clone(),
-                            session_id: session_id.clone(),
-                        };
-                        if window.emit("chat-session-changed", payload).is_err() {
-                            break;
-                        }
+            match batch {
+                Ok((after, lines, total)) if !lines.is_empty() => {
+                    let snap = decode_chat_lines(lines, total);
+                    merge_chat_meta(&mut meta, snap.meta.clone());
+                    let payload = ChatRowsPayload {
+                        generation,
+                        project: project.clone(),
+                        session_id: session_id.clone(),
+                        after,
+                        total,
+                        turns: snap.turns,
+                        results: snap.results,
+                        meta: meta.clone(),
+                        receipt_texts: snap.receipt_texts,
+                        turn_ended: snap.turn_ended,
+                    };
+                    if window.emit("chat-rows", payload).is_err() {
+                        break;
                     }
                 }
-            }
-
-            if let Some(p) = path.as_deref() {
-                match tail.read_new_lines(p) {
-                    Ok((after, lines, total)) if !lines.is_empty() => {
-                        let snap = decode_chat_lines(lines, total);
-                        merge_chat_meta(&mut meta, snap.meta.clone());
-                        let payload = ChatRowsPayload {
-                            project: project.clone(),
-                            session_id: session_id.clone(),
-                            after,
-                            total,
-                            turns: snap.turns,
-                            results: snap.results,
-                            meta: meta.clone(),
-                            receipt_texts: snap.receipt_texts,
-                            turn_ended: snap.turn_ended,
-                        };
-                        if window.emit("chat-rows", payload).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(_) => {}
-                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {}
             }
 
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -259,6 +286,7 @@ mod machine_id_tests {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct OrchStatusPayload {
+    pub(crate) generation: u64,
     pub(crate) project: String,
     pub(crate) pane: String,
     pub(crate) status: String,
@@ -267,10 +295,13 @@ pub(crate) struct OrchStatusPayload {
     pub(crate) suggestion: Option<String>,
 }
 
-/// Push the orchestrator's lifecycle state instead of polling for it: one per-pane
+/// Push the bound session's lifecycle state instead of polling for it: one per-pane
 /// `pane.agent_status_changed` subscription replaces a 3s `herdr agent list` subprocess loop.
 /// The stream's quiet tick doubles as the health loop (re-check pane mapping, re-seed status).
-pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop: Arc<AtomicBool>) {
+pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, generation: u64, stop: Arc<AtomicBool>) {
+    let path = binding.path();
+    let project = binding.project;
+    let pane = binding.pane;
     use tauri::Emitter;
     // Emits go through an async task, never straight from this OS thread: a `window.emit()` from a
     // raw std::thread reports ok and never reaches the frontend listener (#5993).
@@ -295,6 +326,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
             }
             *last = (status.to_string(), suggestion.clone());
             tx.send(OrchStatusPayload {
+                generation,
                 project: project.clone(),
                 pane: pane.to_string(),
                 status: status.to_string(),
@@ -312,11 +344,6 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
             trace(format!("status: suggestion pane={pane} st={status} found={}", found.is_some()));
             found
         };
-        let orch_pane = |project: &str| -> Option<String> {
-            let rows = std::fs::read_to_string(desktop_bus_dir().join("crew-windows.txt"))
-                .unwrap_or_default();
-            orch_pane_from_rows(&rows, project)
-        };
         let nap = |stop: &AtomicBool, ticks: u32| -> bool {
             for _ in 0..ticks {
                 if stop.load(Ordering::SeqCst) {
@@ -328,22 +355,12 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
         };
         trace(format!("status: watcher start project={project}"));
         while !stop.load(Ordering::SeqCst) {
-            let Some(pane) = orch_pane(&project) else {
-                trace(format!("status: no orch pane for project={project}"));
-                if !emit("none", "", None, &mut last) {
-                    return;
-                }
-                if !nap(&stop, 10) {
-                    return;
-                }
-                continue;
-            };
             // #14644: herdr's published status can stay `working` for an idle Claude pane, so the
             // seed and every quiet tick defer to the transcript's turn end when it has one. Live
             // frames stay herdr's: they are real transitions, and a prompt row can land a beat
             // after herdr sees the turn start.
             let reconciled = |st: String| -> String {
-                crate::turn_state::reconcile_orch_status(&st, crate::turn_state::orch_turn_state(&project))
+                crate::turn_state::reconcile_orch_status(&st, crate::turn_state::transcript_turn_state(&path))
             };
             let seeded = reconciled(herdr::agent_status(&pane).unwrap_or_else(|| "unknown".to_string()));
             trace(format!("status: seed pane={pane} st={seeded}"));
@@ -403,11 +420,6 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
                             }
                         }
                         Ok(None) => {
-                            // Quiet tick: is this still the orch pane, and did we miss a frame?
-                            if orch_pane(&project).as_deref() != Some(pane.as_str()) {
-                                trace(format!("status: orch pane moved away from {pane}, resubscribing"));
-                                break;
-                            }
                             let st = herdr::agent_status(&pane);
                             trace(format!("status: quiet tick pane={pane} agent_status={st:?}"));
                             match st {
@@ -455,48 +467,50 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, project: String, stop:
 pub(crate) struct ChatWatchResult {
     pub(crate) current: u64,
     pub(crate) generation: u64,
+    pub(crate) binding: Option<ChatBinding>,
 }
 
 #[tauri::command]
-pub(crate) fn chat_watch(window: tauri::Window, project: String, session_id: Option<String>) -> Result<ChatWatchResult, String> {
+pub(crate) fn chat_watch(
+    window: tauri::Window, project: String, session_id: Option<String>,
+    seat: Option<String>, machine: Option<String>,
+) -> Result<ChatWatchResult, String> {
     let project = project.trim().to_string();
     if project.is_empty() {
         return Err("project is required".into());
     }
-    let pinned = session_id.is_some();
-    let sid = match session_id.as_deref() {
-        Some(id) => id.to_string(),
-        None => orch_session_id(&project)
-            .ok_or_else(|| "no orchestrator session for this project yet".to_string())?,
-    };
-    let path = match session_id.as_deref() {
-        Some(id) => sessions::claude_transcript_path(&project, id)?,
-        None => orchestrator_transcript_path(&project, &sid)?,
+    let seat = seat.as_deref().unwrap_or("orchestrator");
+    let watcher_key = chat_watcher_key(&project, session_id.as_deref(), seat);
+    let (sid, path, binding) = match session_id {
+        Some(id) => {
+            let path = sessions::claude_transcript_path(&project, &id)?;
+            (id, path, None)
+        }
+        None => {
+            let binding = ChatBinding::resolve(&project, seat, machine.as_deref())
+                .ok_or("No verified live Chat session")?;
+            (binding.session_id.clone(), binding.path(), Some(binding))
+        }
     };
     let (tail, current, meta) = seed_tail(&path);
-    let watcher_key = chat_watcher_key(&project, session_id.as_deref());
-
-    let (generation, stop, is_new) = chat_watchers_watch(&watcher_key);
-    if !is_new {
-        trace(format!("chat_watch key={watcher_key} pinned={pinned} existing=true generation={generation}"));
-        return Ok(ChatWatchResult { current, generation });
+    let (generation, stop, is_new) = chat_watchers_watch(&watcher_key, binding.clone());
+    trace(format!("chat_watch key={watcher_key} existing={} generation={generation}", !is_new));
+    if is_new {
+        if let Some(live) = &binding {
+            spawn_status_watcher(window.clone(), live.clone(), generation, Arc::clone(&stop));
+        }
+        spawn_chat_watcher(window, project, sid, path, binding.clone(), generation, watcher_key, tail, meta, stop);
     }
-    trace(format!("chat_watch key={watcher_key} pinned={pinned} existing=false generation={generation}"));
-
-    if !pinned {
-        spawn_status_watcher(window.clone(), project.clone(), Arc::clone(&stop));
-    }
-    spawn_chat_watcher(window, project, sid, path, pinned, watcher_key, tail, meta, stop);
-    Ok(ChatWatchResult { current, generation })
+    Ok(ChatWatchResult { current, generation, binding })
 }
 
 #[tauri::command]
-pub(crate) fn chat_unwatch(project: String, session_id: Option<String>, generation: Option<u64>) {
+pub(crate) fn chat_unwatch(project: String, session_id: Option<String>, generation: Option<u64>, seat: Option<String>) {
     let project = project.trim();
     if project.is_empty() {
         return;
     }
-    let key = chat_watcher_key(project, session_id.as_deref());
+    let key = chat_watcher_key(project, session_id.as_deref(), seat.as_deref().unwrap_or("orchestrator"));
     let stop = chat_watchers_unwatch(&key, generation);
     trace(format!(
         "chat_unwatch key={key} found={} generation={generation:?}",
@@ -522,13 +536,46 @@ mod chat_watcher_tests {
     #[test]
     fn handoff_rejects_stale_generation_before_old_task_finishes() {
         let key = unique_key("handoff");
-        let (old, retiring, _) = chat_watchers_watch(&key);
+        let (old, retiring, _) = chat_watchers_watch(&key, None);
         retiring.store(true, Ordering::SeqCst);
-        let (next, successor, started) = chat_watchers_watch(&key);
+        let (next, successor, started) = chat_watchers_watch(&key, None);
         assert!(started && next != old, "a retiring task cannot own the successor");
         forget_chat_watcher(&key, &retiring);
         assert!(chat_watchers_unwatch(&key, Some(old)).is_none());
         assert!(Arc::ptr_eq(&chat_watchers_unwatch(&key, Some(next)).unwrap(), &successor));
+    }
+
+    #[test]
+    fn same_pane_handoff_rejects_retired_writes_and_backfills() {
+        let key = unique_key("write");
+        let binding = ChatBinding {
+            project: key.clone(),
+            machine: "mac".into(),
+            seat: "orchestrator".into(),
+            pane: "w1:p1".into(),
+            session_id: "before".into(),
+            worktree: PathBuf::from("/projects/p"),
+        };
+        let (old, retiring, _) = chat_watchers_watch(&key, Some(binding.clone()));
+        let handle = format!("chat:{old}");
+        assert!(resolve_chat_pane(&handle, |_| false).is_err());
+        let successor = ChatBinding { session_id: "after".into(), ..binding };
+        let (next, _, _) = chat_watchers_watch(&key, Some(successor.clone()));
+        assert_ne!(old, next);
+        assert!(retiring.load(Ordering::SeqCst));
+        assert!(chat_watchers_unwatch(&key, None).is_none());
+        assert!(live_chat_binding(old).is_err());
+        assert!(orchestrator_chat(key.clone(), 0, Some("before".into()), Some(old)).is_err());
+        assert!(orchestrator_chat(key.clone(), 0, Some("before".into()), Some(next)).is_err());
+        assert!(chat_pane(&handle).is_err());
+        assert!(ask_answer(handle.clone(), "late".into()).is_err());
+        assert!(pane_keys(handle.clone(), "Escape".into()).is_err());
+        assert_eq!(pane_send(handle, "late".into()).outcome, "no_agent");
+        assert_eq!(resolve_chat_pane(&format!("chat:{next}"), |b| b == &successor).unwrap(), "w1:p1");
+        assert!(resolve_chat_pane(&format!("chat:{next}"), |_| {
+            chat_watchers_unwatch(&key, Some(next));
+            true
+        }).is_err());
     }
 
     #[test]
@@ -538,12 +585,12 @@ mod chat_watcher_tests {
         // The old watcher: created, then its own task tears itself down the way
         // spawn_chat_watcher's loop does on natural exit (forget_chat_watcher), leaving the
         // stop flag alone — this mirrors a watcher that finished without ever being unwatched.
-        let (old_generation, old_stop, old_is_new) = chat_watchers_watch(&key);
+        let (old_generation, old_stop, old_is_new) = chat_watchers_watch(&key, None);
         assert!(old_is_new);
         forget_chat_watcher(&key, &old_stop);
 
         // A fresh chat_watch for the SAME key lands next, minting a new generation.
-        let (fresh_generation, fresh_stop, fresh_is_new) = chat_watchers_watch(&key);
+        let (fresh_generation, fresh_stop, fresh_is_new) = chat_watchers_watch(&key, None);
         assert!(fresh_is_new, "fresh watch must recreate the entry once the old one is gone");
         assert_ne!(old_generation, fresh_generation, "each watch gets its own generation token");
 
@@ -554,7 +601,7 @@ mod chat_watcher_tests {
         assert!(!fresh_stop.load(Ordering::SeqCst), "the fresh watcher's stop flag must be untouched");
 
         // The fresh entry is still there, unharmed.
-        let (still_generation, _, still_is_new) = chat_watchers_watch(&key);
+        let (still_generation, _, still_is_new) = chat_watchers_watch(&key, None);
         assert!(!still_is_new, "the fresh entry must still be registered");
         assert_eq!(still_generation, fresh_generation);
 
@@ -565,7 +612,7 @@ mod chat_watcher_tests {
         assert!(fresh_stop.load(Ordering::SeqCst), "the shared stop flag must now be set");
 
         // And the entry is gone from the map.
-        let (_, _, recreated_is_new) = chat_watchers_watch(&key);
+        let (_, _, recreated_is_new) = chat_watchers_watch(&key, None);
         assert!(recreated_is_new, "unwatch must have removed the entry");
         forget_chat_watcher(&key, &fresh_stop); // cleanup: don't leak this test's key into CHAT_WATCHERS
     }
@@ -573,7 +620,7 @@ mod chat_watcher_tests {
     #[test]
     fn unwatch_with_no_generation_keeps_old_caller_behavior() {
         let key = unique_key("no-generation");
-        let (_, stop, is_new) = chat_watchers_watch(&key);
+        let (_, stop, is_new) = chat_watchers_watch(&key, None);
         assert!(is_new);
 
         // An older caller that never learned about generations passes None — it should still

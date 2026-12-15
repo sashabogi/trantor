@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, PanelRight, PanelRightClose, Wrench } from "lucide-react";
-import { orchestratorOf, type HerdrSeat } from "../workspace/herdr";
+import { orchestratorOf, surfaceFor, type HerdrSeat } from "../workspace/herdr";
 import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
 import { clearQueuedEchoes, useLocalEchoes } from "./composerDraft";
@@ -50,7 +50,17 @@ export type Dock = "right" | "bottom" | "pane";
 /** chat_watch's return shape (#6113): `current` is the tail cursor at seed time, `generation` is
  *  the token chat_unwatch must echo back so a stale unwatch can't stop a fresher watcher sharing
  *  the same project:session key. */
-type ChatWatchResult = { current: number; generation: number };
+type ChatBinding = {
+  project: string; machine: string; seat: string; pane: string; sessionId: string; worktree: string;
+};
+type ChatWatchResult = { current: number; generation: number; binding: ChatBinding | null };
+type WatchFrame<T> = T & { generation: number };
+
+function watchFrame<T extends object>(payload: T | string): T {
+  // SAFETY: Tauri delivers the Rust struct directly. Serialized events use
+  // the same schema and both forms must pass the session and generation checks.
+  return payload instanceof Object ? payload : JSON.parse(payload);
+}
 
 type OrchAsk = {
   project: string;
@@ -391,7 +401,7 @@ export type ChatDeps = {
   /** Answers an AskUserQuestion card by writing its keystrokes into the pane (#6094) — the same
    *  path the live terminal's keyboard uses, not the prompt path (`pane_send` refuses while
    *  blocked). Its own seam so a test can assert what a click sent without a real pty. */
-  answerAtSession: (sessionId: string, data: string) => Promise<void>;
+  answerAtSession: (sessionId: string, data: string, target: string) => Promise<void>;
   /** Heavy neighbours Chat mounts; the chat tests replace them with null renderers. */
   Composer: React.ComponentType<React.ComponentProps<typeof Composer>>;
   TerminalPane: React.ComponentType<React.ComponentProps<typeof TerminalPane>>;
@@ -403,7 +413,7 @@ export const DEFAULT_CHAT_DEPS: ChatDeps = {
   invoke: <T,>(cmd: string, args?: InvokeArgs) => invoke<T>(cmd, args),
   listen: (event, cb) => listen(event, cb),
   orchestratorOf,
-  answerAtSession: (sessionId, data) => invoke("ask_answer_session", { sessionId, data }),
+  answerAtSession: (_sessionId, data, target) => invoke("ask_answer", { target, data }),
   Composer,
   TerminalPane,
 };
@@ -411,24 +421,25 @@ export const DEFAULT_CHAT_DEPS: ChatDeps = {
 /** An orch-status payload arrives as the emitter's OrchStatusPayload object; a string is the test
  *  harness's shape (Chat's `deps.listen` fake, unlike Tauri's real one, hands events through as
  *  whatever `JSON.stringify` the test wrote — never a live object). */
-type OrchStatusFields = { project?: string; status?: string; suggestion?: string | null };
+type OrchStatusFields = { generation?: number; pane?: string; project?: string; status?: string; suggestion?: string | null };
 type OrchStatusRaw = string | OrchStatusFields;
 /** `suggestion` is Claude Code's own suggested next prompt (#11649), null when none is showing. */
-type OrchStatusDecoded = { project: string; status: string; suggestion: string | null };
+type OrchStatusDecoded = { generation?: number; pane?: string; project: string; status: string; suggestion: string | null };
 function decodeOrchStatus(payload: OrchStatusRaw): OrchStatusDecoded {
   // SAFETY: a string payload is always this same {project,status} shape JSON-encoded (the test
   // harness's fake `listen`); both fields are re-checked below before use, and a wrong shape falls
   // through to the empty-string default rather than being trusted.
   const obj: OrchStatusFields = payload instanceof Object ? payload : (JSON.parse(payload) as OrchStatusFields);
   return {
+    generation: obj.generation, pane: obj.pane,
     project: String(obj.project ?? ""),
     status: String(obj.status ?? ""),
     suggestion: obj.suggestion?.trim() ? obj.suggestion : null,
   };
 }
 
-export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
-  project: string; sessionId?: string; dock: Dock; onDock: (d: Dock) => void; onClose: () => void;
+export function Chat({ project, seat = "orchestrator", machine, sessionId, dock, onDock, onClose, deps = DEFAULT_CHAT_DEPS, emptyAction, variant = "classic", renderHeader }: {
+  project: string; seat?: string; machine?: string; sessionId?: string; dock: Dock; onDock: (d: Dock) => void; onClose: () => void;
   /** The shell adds workspace actions to the session header through this render seam. */
   renderHeader?: (state: ChatHeaderState) => ReactNode;
   /** #14327: "v2" draws the 2.0 transcript and a single session header. */
@@ -443,10 +454,18 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   const v2 = variant === "v2";
   const [chat, setChat] = useState<ChatState>(emptyChat);
   const [liveAsks, setLiveAsks] = useState<Record<string, LiveAsk>>({});
-  const [askReadyProject, setAskReadyProject] = useState<string | null>(() => history ? project : null);
   const chatRef = useRef(chat);
   chatRef.current = chat;
-  const [target, setTarget] = useState<string | null>(() => history ? "history" : null);
+  const [revision, rebind] = useState(0);
+  const scope = useMemo(() => ({ project, seat, machine, sessionId, revision }), [project, seat, machine, sessionId, revision]);
+  const [askReady, setAskReady] = useState<typeof scope | null>(null);
+  const [discovery, setDiscovery] = useState<{ scope: typeof scope; pane: string | null } | null>(null);
+  const surface = discovery?.scope === scope ? discovery.pane : undefined;
+  const watchRef = useRef<ChatWatchResult | null>(null);
+  const [active, setActive] = useState<ChatWatchResult | null>(null);
+  const binding = active?.binding;
+  const target = history ? "history" : binding && binding.project === project && binding.seat === seat &&
+    binding.pane === surface && active === watchRef.current ? `chat:${active.generation}` : null;
   const userTexts = chat.receiptTexts.length ? chat.receiptTexts
     : chat.turns.filter(t => t.role === "user").map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join("\n"));
   const echoes = useLocalEchoes(project, history ? null : target, userTexts);
@@ -499,8 +518,8 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   // What the session REPORTED, versus what we sent and have not seen confirmed.
   const [modelSource, setModelSource] = useState<Provenance>("unknown");
   const [pending, setPending] = useState<string>("");
+  const [activeSuggestion, setActiveSuggestion] = useState<string | null>(null);
   const [ccSuggestion, setCcSuggestion] = useState<string | null>(null);
-  useEffect(() => { setCcSuggestion(null); }, [project, sessionId]);
   // The model this project's next session starts on (#11657): local settings over the user file.
   // Re-read after a pick, since a pick rewrites the project's settings.
   const [configuredModel, setConfiguredModel] = useState<ConfiguredModel>(null);
@@ -569,21 +588,28 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     arbiterRef.current = initialArbiterState;
     seqRef.current = 0;
     commitStatus("seed", nextSeq(), "unknown");
-    if (sessionId) setTarget("history");
-    else paneOf(project).then(o => setTarget(o?.surface ?? null)).catch(() => setTarget(null));
-  }, [project, sessionId]);
+    setHandoffConfirm(false);
+    setActive(null);
+    setPending("");
+    setModelSource("unknown");
+    setCcSuggestion(null);
+    setActiveSuggestion(null);
+    rePin();
+  }, [project, sessionId, machine, seat, revision]);
 
-  // A takeover hosts the pane AFTER this panel looked for one (#5495): while none is hosted,
-  // keep looking, so the conversation — and the composer's liveness — arrive on their own the
-  // moment `trantor open` lands, without a project switch to notice.
+  // Discovery is only a hint. Never give a raw surface to the composer, even
+  // briefly while the new watch is being established.
   useEffect(() => {
-    if (history || target !== null) return;
+    if (history) return;
     let alive = true;
-    const iv = setInterval(() => {
-      paneOf(project).then(o => { if (alive && o) setTarget(o.surface); }).catch(() => {});
-    }, 5_000);
-    return () => { alive = false; clearInterval(iv); };
-  }, [history, project, target]);
+    const lookup = machine || seat !== "orchestrator"
+      ? surfaceFor(project, seat, machine).then(location => location.machine ? null : location.surface)
+      : paneOf(project).then(row => row?.surface ?? null);
+    lookup.catch(() => null).then(pane => {
+      if (alive) setDiscovery({ scope, pane });
+    });
+    return () => { alive = false; };
+  }, [history, project, seat, machine, scope, paneOf]);
 
   // The hook sidecar is the live authority for a pending question (#6533). Subscribe BEFORE
   // asking Rust to watch: ask_watch replays files already present, which is how a cold Chat tab
@@ -649,7 +675,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
       if (!alive) { unlisten(); return; }
       off = unlisten;
       const watch = invokeFn("ask_watch");
-      setAskReadyProject(project);
+      setAskReady(scope);
       watch.catch(error => setError(String(error)));
     }).catch(error => setError(String(error)));
     return () => {
@@ -657,25 +683,32 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
       off?.();
       for (const timer of visibilityTimers.values()) clearTimeout(timer);
     };
-  }, [history, project, invokeFn, listenFn]);
+  }, [history, project, scope, invokeFn, listenFn]);
 
   // #6094: sync() can be asked for concurrently from several independent sources (mount, gap
   // checks, cursor-mismatch resync, handoff restart) that don't know about each other, and a slow
   // decode round trip let two stale-cursor calls retrigger each other forever. One fetch in flight
-  // globally: a call that arrives mid-flight marks `pending` and returns; completion picks it up.
-  const syncBusyRef = useRef(false);
+  // per watch: a call that arrives mid-flight marks `pending` and returns; completion picks it up.
+  const syncBusyRef = useRef<ChatWatchResult | null>(null);
   const syncPendingRef = useRef(false);
   /** Fetch everything past the cursor and fold it in. This is the backfill, the mismatch repair
    *  and the post-send refresh — one path, so they cannot disagree. */
   const sync = useCallback((): Promise<void> => {
-    if (syncBusyRef.current) {
+    const watch = watchRef.current;
+    if (!watch || (!history && !watch.binding)) return Promise.resolve();
+    if (syncBusyRef.current === watch) {
       syncPendingRef.current = true;
       return Promise.resolve();
     }
-    syncBusyRef.current = true;
+    syncBusyRef.current = watch;
+    syncPendingRef.current = false;
     const after = seenRef.current;
-    return invokeFn<string>("orchestrator_chat", { project, after, sessionId: sessionId ?? null })
+    return invokeFn<string>("orchestrator_chat", {
+      project, after, sessionId: sessionId ?? watch.binding?.sessionId,
+      generation: history ? null : watch.generation,
+    })
       .then(raw => {
+        if (watchRef.current !== watch) return;
         // JSON.parse's `any` flows into the tuple without a cast — Rust owns validation, the
         // same boundary herdr.ts documents for herdr_seats().
         const b: Backfill = JSON.parse(raw);
@@ -697,10 +730,8 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
           syncRef.current();
           return;
         }
-        // #6094: a second sync() can dispatch before this one resolves (target moving null to a
-        // live pane, #5495, retriggers chat_watch's own unconditional call) with both captured on
-        // the same stale `after`. Merging two overlapping reads can silently drop live rows, so on
-        // a cursor mismatch we re-sync from wherever the cursor NOW sits instead of guessing.
+        // A push may have advanced the cursor while this snapshot was in flight.
+        // Resume at the new cursor so overlapping reads cannot drop live rows.
         if (seenRef.current !== after) {
           if (b[2] > seenRef.current) syncRef.current();
           return;
@@ -709,19 +740,27 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
         setChat(s => applyBackfill(s, b, after));
         setError(null);
       })
-      .catch(e => setError(String(e)))
+      .catch(e => { if (watchRef.current === watch) setError(String(e)); })
       .finally(() => {
-        syncBusyRef.current = false;
+        if (syncBusyRef.current !== watch) return;
+        syncBusyRef.current = null;
         if (syncPendingRef.current) {
           syncPendingRef.current = false;
-          void sync();
+          void syncRef.current();
         }
       });
-  }, [project, sessionId]);
+  }, [project, sessionId, history, invokeFn]);
   syncRef.current = sync;
 
+  const seedStatus = useCallback((watch: ChatWatchResult) => {
+    const seq = nextSeq();
+    invokeFn<string>("orchestrator_status", { project, generation: watch.generation })
+      .then(st => { if (watchRef.current === watch && st) commitStatus("seed", seq, st); })
+      .catch(() => {});
+  }, [project, invokeFn, commitStatus, nextSeq]);
+
   useEffect(() => {
-    if (!history && askReadyProject !== project) return;
+    if (!history && (askReady !== scope || surface === undefined)) return;
     let alive = true;
     const offs: Array<() => void> = [];
     let badFrames = 0;
@@ -732,10 +771,16 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     // fallback (#6113), which can kill a DIFFERENT, later mount's live watcher under the same key.
     let resolveGeneration: (g: number | undefined) => void = () => {};
     const generationPromise = new Promise<number | undefined>(resolve => { resolveGeneration = resolve; });
-    // The contract keeps the initial whole-file read on orchestrator_chat; the watcher takes over
-    // from there. Until it can (its command missing on an older build, or no session yet), the
-    // poll below is the transport this view has always had.
-    sync();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const subscribe = async <T,>(event: string, receive: (payload: T, watch: ChatWatchResult) => void) => {
+      const off = await listenFn<T>(event, async ev => {
+        const generation = await generationPromise;
+        const watch = watchRef.current;
+        if (alive && watch && watch.generation === generation) receive(ev.payload, watch);
+      });
+      if (alive) offs.push(off);
+      else off();
+    };
     void (async () => {
       try {
         // #6146: the "orch-status" listener must be registered, and its registration awaited,
@@ -743,22 +788,15 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
         // can emit its first frame within microseconds of returning; a listener wired up after
         // would miss it (same race fixed for LSP's TauriMessageReader). The re-seed below is the belt.
         if (!history) {
-          offs.push(await listenFn<OrchStatusRaw>("orch-status", ev => {
-            // #6094: a silent `catch {}` and a silent project-mismatch fall-through were both
-            // indistinguishable from "the event never arrived at all". Every arrival now traces
-            // itself, so a bounce names exactly which of the four outcomes (dead listener,
-            // not-alive, parse failure, project mismatch) happened instead of leaving no evidence.
-            if (!alive) {
-              void invokeFn("app_log", { line: `chat orch-status received but listener not alive: project=${project} raw=${ev.payload}` }).catch(() => {});
-              return;
-            }
+          await subscribe<OrchStatusRaw>("orch-status", (payload, watch) => {
             try {
               // SAFETY: payload comes from our own Rust emitter (orch-status); both fields are
               // re-checked before use and a malformed payload falls through the guard or catch.
               // Tauri hands the listener the emitted struct as an OBJECT, never a JSON string
               // (only tests ever sent a string, #6094): decodeOrchStatus must parse an object.
-              const p = decodeOrchStatus(ev.payload);
+              const p = decodeOrchStatus(payload);
               if (p.project === project && p.status) {
+                if (p.generation !== watch.generation || (p.pane && p.pane !== watch.binding?.pane)) return;
                 commitStatus("push", nextSeq(), p.status);
                 // Claude Code's suggestion rides the same payload (#11649); every payload restates
                 // it, so a working/none status or a screen without ghost text clears it.
@@ -770,35 +808,21 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
               }
             } catch (e) {
               void invokeFn("app_log", {
-                line: `chat orch-status FAILED to parse: project=${project} raw=${ev.payload} error=${e instanceof Error ? e.message : String(e)}`,
+                line: `chat orch-status FAILED to parse: project=${project} raw=${payload} error=${e instanceof Error ? e.message : String(e)}`,
               }).catch(() => {});
             }
-          }));
+          });
         }
-        const watch = await invokeFn<ChatWatchResult>("chat_watch", { project, sessionId: sessionId ?? null });
-        // Resolved unconditionally, even if `alive` already flipped false: cleanup may be
-        // waiting on exactly this promise to learn what to unwatch.
-        resolveGeneration(watch.generation);
-        if (!alive) return;
-        // Rows that landed while the watcher was spinning up would otherwise sit between our
-        // cursor and the first event's after — close the gap now.
-        if (watch.current > seenRef.current) sync();
-        offs.push(await listenFn<string>("chat-rows", ev => {
-          if (!alive) return;
+        await subscribe<WatchFrame<RowsPayload> | string>("chat-rows", (payload, watch) => {
           try {
-            const p: RowsPayload = JSON.parse(ev.payload);
-            if (p.project !== project) return;
-            if (sessionId && p.sessionId !== sessionId) return;
+            const p = watchFrame<WatchFrame<RowsPayload>>(payload);
+            if (p.project !== project || p.generation !== watch.generation ||
+                p.sessionId !== (sessionId ?? watch.binding?.sessionId)) return;
             // #5993 — the transcript says a turn ended. Re-seed the pushed status ONCE (never a
             // polling loop): the stream can freeze on `working`, and a frozen gate must not
             // outlive the batch that proves the turn is over. Fires even when the batch misses
             // the cursor — the resync heals rows, not the gate. History views keep "ended".
-            if (p.turn_ended && !sessionId) {
-              const seq = nextSeq();
-              invokeFn<string>("orchestrator_status", { project })
-                .then(st => { if (alive && st) commitStatus("seed", seq, st); })
-                .catch(() => {});
-            }
+            if (p.turn_ended && !history) seedStatus(watch);
             badFrames = 0;
             if (p.after !== seenRef.current) { syncRef.current(); return; }
             seenRef.current = p.total ?? p.after + p.turns.length;
@@ -808,46 +832,61 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             // falling back to polling rather than dying silently.
             if (++badFrames >= 3) setStreamed(false);
           }
-        }));
-        offs.push(await listenFn<string>("chat-session-changed", ev => {
-          if (!alive) return;
+        });
+        await subscribe<WatchFrame<SessionPayload> | string>("chat-session-changed", (payload, watch) => {
           try {
-            const p: SessionPayload = JSON.parse(ev.payload);
-            if (p.project !== project) return;
-            if (sessionId) return;
+            const p = watchFrame<WatchFrame<SessionPayload>>(payload);
+            if (history || p.project !== project || p.generation !== watch.generation ||
+                p.sessionId !== watch.binding?.sessionId) return;
+            watchRef.current = null;
+            setActive(null);
+            setChat(emptyChat);
             seenRef.current = 0;
-            setChat(s => applySessionChanged(s));
             setDismissedAt(null); saveDismissedAt(null);
-            syncRef.current();
-            // #5993 — a handoff may have restarted the pane; the pushed stream may never have
-            // covered the successor. One seed here, so the gate starts honest — no loop.
-            const seq = nextSeq();
-            invokeFn<string>("orchestrator_status", { project })
-              .then(st => { if (alive && st) commitStatus("seed", seq, st); })
-              .catch(() => {});
+            rebind(n => n + 1);
           } catch { if (++badFrames >= 3) setStreamed(false); }
-        }));
-        if (alive) setStreamed(true);
+        });
+        if (!alive) { resolveGeneration(undefined); return; }
+        const watch = await invokeFn<ChatWatchResult>("chat_watch", { project, seat, machine, sessionId: sessionId ?? null });
+        resolveGeneration(watch.generation);
+        if (!alive) return;
+        const b = watch.binding;
+        if (!history && (!Number.isSafeInteger(watch.generation) || watch.generation <= 0 ||
+            !b || b.project !== project || b.seat !== seat || !b.machine ||
+            !b.worktree || !b.sessionId || !b.pane || (surface && b.pane !== surface))) {
+          throw new Error("Cannot verify this Chat session");
+        }
+        watchRef.current = watch;
+        setActive(watch);
+        setStreamed(true);
+        if (!history) seedStatus(watch);
+        void sync();
+        if (!history && !surface) retry = setTimeout(() => rebind(n => n + 1), 5_000);
       } catch {
-        // No watcher to be had — the poll fallback carries the view. chat_watch may have failed
-        // before resolving at all (or never got called): nothing to unwatch, so the fallback
-        // below sends the generation-less form, correctly a no-op-if-nothing-matches on the
-        // Rust side rather than a false "unconditional remove".
         resolveGeneration(undefined);
+        if (!alive) return;
+        if (history) {
+          watchRef.current = { current: 0, generation: 0, binding: null };
+          void sync();
+        } else {
+          retry = setTimeout(() => rebind(n => n + 1), 2_000);
+        }
       }
     })();
     return () => {
       alive = false;
+      watchRef.current = null;
+      clearTimeout(retry);
       for (const off of offs) off();
       // Echo back the generation THIS instance's OWN chat_watch resolved to (#6113, #6094),
       // awaited, never read from the ref synchronously: a mount torn down early must still learn
       // its true generation before unwatching, or it sends the generation-less fallback and can
       // kill a DIFFERENT, later mount's live watcher instead of its own.
       void generationPromise.then(generation => {
-        invokeFn("chat_unwatch", { project, sessionId: sessionId ?? null, generation: generation ?? null }).catch(() => {});
+        if (generation !== undefined) invokeFn("chat_unwatch", { project, seat, sessionId: sessionId ?? null, generation }).catch(() => {});
       });
     };
-  }, [project, sessionId, target !== null, sync, history, askReadyProject, commitStatus, nextSeq]);
+  }, [project, sessionId, seat, machine, surface, revision, sync, history, askReady, scope, commitStatus, nextSeq, invokeFn, listenFn, seedStatus]);
 
   // The poll transport: runs until the watcher takes over, and again if it ever gives up.
   useEffect(() => {
@@ -857,24 +896,17 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   }, [streamed, sync]);
 
   // Status is PUSHED (Phase 3): backend emits on every lifecycle change via the chat_watch
-  // subscription (#6146). This effect owns only the SEED side: one dispatch at mount, plus a
+  // subscription (#6146). The watch seeds on registration. This effect owns a
   // bounded re-seed at RESEED_DELAYS_MS offsets while status is still closed ("none"/"unknown"),
   // guarding against a seed landing after a push already arrived. Finite, never a polling loop.
   useEffect(() => {
     if (history) { commitStatus("seed", nextSeq(), "ended"); return; }
-    let alive = true;
-    const dispatch = () => {
-      const seq = nextSeq();
-      invokeFn<string>("orchestrator_status", { project })
-        .then(st => { if (alive && st) commitStatus("seed", seq, st); })
-        .catch(() => {});
-    };
-    dispatch();
+    if (!active || watchRef.current !== active) return;
     const timers = RESEED_DELAYS_MS.map(ms => setTimeout(() => {
-      if (alive && needsReseed(arbiterRef.current.value)) dispatch();
+      if (watchRef.current === active && needsReseed(arbiterRef.current.value)) seedStatus(active);
     }, ms));
-    return () => { alive = false; for (const t of timers) clearTimeout(t); };
-  }, [history, project, commitStatus, nextSeq]);
+    return () => { for (const t of timers) clearTimeout(t); };
+  }, [history, active, commitStatus, nextSeq, seedStatus]);
   // #6697 — new turns pull the view down ONLY while it already sits at the foot; scrolled up, the
   // operator keeps reading where they are and the jump button lights its "more below" dot.
   useEffect(() => {
@@ -935,7 +967,9 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
       return changed ? next : current;
     });
   }, [chat.results]);
-  const liveAskList = Object.values(liveAsks).filter(ask => ask.project === project);
+  const liveAskList = Object.values(liveAsks).filter(ask =>
+    target && ask.project === project && ask.session_id === binding?.sessionId)
+    .map(ask => ask.target === binding?.pane ? ask : { ...ask, target: null });
   const activeLiveAsk = liveAskList[liveAskList.length - 1] ?? null;
   const openAsk: OpenQuestion | null = activeLiveAsk
     ? { tool_id: activeLiveAsk.tool_use_id ?? askKey(activeLiveAsk), questions: activeLiveAsk.questions }
@@ -946,7 +980,6 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   // tool-shaped ask and produced zero chips (#5993), so structured options are read too.
   const [composerDraft, setComposerDraft] = useState("");
   const [chipsDismissed, setChipsDismissed] = useState(false);
-  const [activeSuggestion, setActiveSuggestion] = useState<string | null>(null);
   const orchestratorTexts = useMemo(() => {
     const out: string[] = [];
     for (const t of [...chat.turns].reverse()) {
@@ -1042,15 +1075,19 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   }, [working]);
   const ticker = tickerText(status, turnSeenAt != null ? Date.now() - turnSeenAt : null,
     lastToolLabel(chat.turns), chat.meta.context.tokens);
-  const liveness = sessionLiveness(status, target);
+  const liveness = !history && surface && !target
+    ? { live: false, why: "Waiting to verify the session in this pane" }
+    : sessionLiveness(status, target);
   const answerAsk = useCallback(async (ask: LiveAsk, data: string) => {
-    if (!ask.target) throw new Error("No pane hosts this session — answer it in its terminal.");
+    if (!target || !ask.target || !active || watchRef.current !== active || ask.session_id !== active.binding?.sessionId) {
+      throw new Error("No pane hosts this session — answer it in its terminal.");
+    }
     const clickedAt = Date.now();
     void invokeFn("app_log", {
       line: `ask answer clicked session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${clickedAt}`,
     }).catch(() => {});
     try {
-      await deps.answerAtSession(ask.session_id, data);
+      await deps.answerAtSession(ask.session_id, data, target);
       const resolvedAt = Date.now();
       void invokeFn("app_log", {
         line: `ask answer resolved session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${resolvedAt}`,
@@ -1063,7 +1100,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
       }).catch(() => {});
       throw error;
     }
-  }, [deps, invokeFn, project, sync]);
+  }, [deps, invokeFn, project, sync, active, target]);
   const side = dock === "right";
   const hosted = dock === "pane";
 
@@ -1118,20 +1155,20 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
   // not a cosmetic choice. Caught live at integration: the seats shipped "button"/"long-run"
   // and every hand-off would have errored at the seam.
   const startHandoff = useCallback((reason: "clicked" | "countdown") => {
-    if (handoffBusy) return;
+    if (handoffBusy || !target || !active || watchRef.current !== active || seat !== "orchestrator") return;
     setHandoffBusy(true);
     setHandoffError(null);
     if (reason === "countdown") addDivider("handoff countdown expired - handing off now");
     invokeFn<string>("handoff_now", { project, reason })
       .catch(e => setHandoffError(String(e)))
       .finally(() => setHandoffBusy(false));
-  }, [addDivider, handoffBusy, project]);
+  }, [addDivider, handoffBusy, project, target, active, seat, invokeFn]);
 
   // #6668: the offer (banner, countdown, unattended auto-fire) needs a LIVE agent in the pane,
   // the same liveness the composer gates on. A gauge is a property of a transcript; a handoff
   // is an act on a session. No session, no offer, and the withheld gauge is traced once per
   // status so a bad read reads itself.
-  const gaugeOver = !history && bannerVisible(chat.meta.context.frac, dismissedAt);
+  const gaugeOver = seat === "orchestrator" && !history && bannerVisible(chat.meta.context.frac, dismissedAt);
   const bannerOffered = gaugeOver && liveness.live;
   const withheldKey = useRef<string | null>(null);
   useEffect(() => {
@@ -1186,7 +1223,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
     tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : "doing",
     text: history ? null : wakeNote?.text ?? ticker,
     model: chat.meta.model,
-    handoff: target && !history ? {
+    handoff: seat === "orchestrator" && target && !history ? {
       confirming: handoffConfirm,
       disabledReason: handoffBusy ? "A handoff is already running" : liveness.live ? null : liveness.why,
       onAsk: () => setHandoffConfirm(true),
@@ -1226,7 +1263,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
             to the composer bar (#5521), where the dials that fill the window live. */}
         {chat.meta.model && <span className="tr-chip shrink-0 text-[10.5px]">{chat.meta.model}</span>}
         <div className="flex shrink-0 items-center gap-1">
-          {target && !history && (handoffConfirm ? <>
+          {seat === "orchestrator" && target && !history && (handoffConfirm ? <>
             <button type="button" disabled={handoffBusy || !liveness.live}
               title="End this session and open a successor to recap the handoff"
               onClick={() => { setHandoffConfirm(false); startHandoff("clicked"); }}
@@ -1292,7 +1329,7 @@ export function Chat({ project, sessionId, dock, onDock, onClose, deps = DEFAULT
 
       <div className="relative min-h-0 min-w-0 flex-1">
       <div ref={transcript} onScroll={onTranscriptScroll} className={`h-full min-w-0 overflow-x-hidden overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
-        {!target && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
+        {!target && surface === null && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
           <div className="tr-card-ghost px-4 py-3 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed">
             No orchestrator session is hosted for this project yet. Open one from the Workspace lens
             and this becomes the conversation with it.
