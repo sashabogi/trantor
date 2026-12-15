@@ -7,6 +7,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 ## Trantor 2.1.102 (2026-12-15)
 
 - Fixed: you couldn't select text in a terminal running Claude Code or Codex. The program kept switching mouse reporting back on and sent hover moves, and each one wiped the selection. Option-drag (or a plain drag with the setting on) now keeps what you selected.
+- Files you open from Changes or History in the right column use tabs you can close. A click opens a preview tab that the next click replaces; double-click or comment to keep it. Every tab has a close button, plus Close others and Close all, names show the folder underneath and the full path on hover, and extra tabs collapse into a list. Each project remembers its open tabs.
 - Cmd+Shift+J flips the focused session between Chat and Terminal, for the orchestrator or a selected seat. Rebind or turn it off in Settings > Keyboard; Cmd+J still opens the jump palette.
 
 ## Trantor 2.1.101 (2026-12-15)
