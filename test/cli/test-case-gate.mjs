@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const init = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
   assert.equal(init.status, 0, init.stderr);
-  return {
+  const repo = {
     dir,
     write(file, text = "fixture\n") {
       const path = join(dir, file);
@@ -26,29 +26,44 @@ function fixture(t) {
       const result = spawnSync("git", ["add", "--", ...files], { cwd: dir, encoding: "utf8" });
       assert.equal(result.status, 0, result.stderr);
     },
+    index(file, text = "fixture\n") {
+      const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: dir, input: text, encoding: "utf8" });
+      assert.equal(blob.status, 0, blob.stderr);
+      const result = spawnSync("git", ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${file}`], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    },
+    commit(message) {
+      const result = spawnSync("git", ["-c", "user.email=fixture@example.test", "-c", "user.name=fixture", "-c", "commit.gpgsign=false", "commit", "-qm", message], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    },
   };
+  repo.write("README.md");
+  repo.add("README.md");
+  repo.commit("initial");
+  return repo;
 }
 
-test("two tracked paths differing only in case name both paths and suggest a rename", t => {
+test("two indexed paths differing only in case name both paths and suggest a rename", t => {
   const repo = fixture(t);
-  repo.write("desktop/src/ReviewTabs.ts", "export const review = 1;\n");
-  repo.write("desktop/src/reviewTabs.ts", "export const review = 1;\n");
-  repo.add("desktop/src/ReviewTabs.ts", "desktop/src/reviewTabs.ts");
+  repo.index("desktop/src/ReviewTabs.txt");
+  repo.index("desktop/src/reviewTabs.txt");
+  assert.equal(existsSync(join(repo.dir, "desktop/src/ReviewTabs.txt")), false);
+  assert.equal(existsSync(join(repo.dir, "desktop/src/reviewTabs.txt")), false);
   const issues = caseGate({ cwd: repo.dir });
   assert.equal(issues.length, 1);
-  assert.match(issues[0], /desktop\/src\/ReviewTabs\.ts/);
-  assert.match(issues[0], /desktop\/src\/reviewTabs\.ts/);
+  assert.match(issues[0], /desktop\/src\/ReviewTabs\.txt/);
+  assert.match(issues[0], /desktop\/src\/reviewTabs\.txt/);
   assert.match(issues[0], /differ only in letter case/);
   assert.match(issues[0], /rename one path with git mv/);
 });
 
-test("an untracked new path is compared with tracked paths", t => {
+test("a newly indexed path is compared with committed paths without using the disk", t => {
   const repo = fixture(t);
   repo.write("src/existing.txt");
   repo.add("src/existing.txt");
-  repo.write("src/Existing.txt");
-  assert.deepEqual(caseGate({ cwd: repo.dir }), []);
-  const issues = caseGate({ cwd: repo.dir, includeUntracked: true });
+  repo.commit("tracked file");
+  repo.index("src/Existing.txt");
+  const issues = caseGate({ cwd: repo.dir });
   assert.equal(issues.length, 1);
   assert.match(issues[0], /src\/existing\.txt/);
   assert.match(issues[0], /src\/Existing\.txt/);
@@ -77,14 +92,14 @@ test("exact imports, TypeScript's .js specifiers, and extensionless directory im
 
 test("slop-gate enforces collisions before its no-lintable-files early exit", t => {
   const repo = fixture(t);
-  repo.write("src/Name.txt");
-  repo.write("src/name.txt");
-  repo.add("src/Name.txt", "src/name.txt");
+  repo.index("src/Name.txt");
+  repo.index("src/name.txt");
   const run = spawnSync(process.execPath, [join(ROOT, "bin/slop-gate.mjs")], { cwd: repo.dir, encoding: "utf8" });
   const output = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 1, output);
   assert.match(output, /src\/Name\.txt and src\/name\.txt/);
   assert.match(output, /slop-gate: 1 case-sensitivity error/);
+  assert.doesNotMatch(output, /ambiguous argument 'HEAD'/);
 });
 
 test("the integration runner invokes the same repository-wide gate", () => {
