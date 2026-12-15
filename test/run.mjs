@@ -7,6 +7,7 @@ import { testIdentityFiles } from "./lib/identity-files.mjs";
 import { userInfo } from "node:os";
 import { DRILL_IDENTITY_VARS } from "./drill-env.mjs";
 import { realHerdrSocket } from "./lib/herdr-stub.mjs";
+import { caseGate } from "../lib/case-gate.mjs";
 
 const REAL_HOME = userInfo().homedir;
 const realKeys = join(REAL_HOME, ".agent-bus", "keys");
@@ -36,8 +37,20 @@ const TIMEOUT_MS = Number(flag("--timeout") || process.env.RUN_SUITE_TIMEOUT_MS 
 const CONCURRENCY = Number(flag("--concurrency") || process.env.RUN_SUITE_CONCURRENCY || 6);
 const QUARANTINE_DIR = join(ROOT, "test", "quarantine");
 
-// ---- 2. paid-off surface gate (was the first link of the old &&-chain) ----
+// ---- 2. repository case gate and paid-off lint surface ----
 if (!LIST) {
+  try {
+    const issues = caseGate({ cwd: ROOT });
+    if (issues.length) {
+      console.error(issues.join("\n"));
+      console.error(`\ncase-gate FAILED: ${issues.length} case-sensitivity error(s) — suite not started.`);
+      process.exit(1);
+    }
+    console.log("case-gate: clean (tracked paths and relative imports).");
+  } catch (error) {
+    console.error(`case-gate could not run: ${error.message}`);
+    process.exit(2);
+  }
   const gate = spawnSync(process.execPath, [join("bin", "slop-gate.mjs"), "--surface", "desktop/src"], { stdio: "inherit" });
   if (gate.status !== 0) {
     console.error("\nslop-gate (desktop/src surface) FAILED — suite not started.");
