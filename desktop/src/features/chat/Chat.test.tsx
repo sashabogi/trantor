@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { Chat, type ChatDeps } from "./Chat";
+import { takeWorkspaceSeat } from "../../v2/shell/seatIntent";
 import type { HerdrSeat } from "../workspace/herdr";
 import { WAKE_OUTCOME_MS } from "../genesis/wakeRow";
 import type { WakeProgress } from "../genesis/wakeProgress";
@@ -1871,5 +1872,112 @@ describe("prompt timeline facts on the bubbles (#14084, #14250)", () => {
     const bubble = host.querySelector<HTMLElement>('[data-prompt-id="0.0"]');
     expect(bubble?.hasAttribute("data-prompt-reply")).toBe(false);
     expect(bubble?.hasAttribute("data-prompt-worked-ms")).toBe(false);
+  });
+});
+
+describe("terminal prompts before transcript flush (#16346)", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const question = {
+    project: "p", session_id: "s1", tool_use_id: "first", open: true, visible: true,
+    kind: "AskUserQuestion", questions: askBlock.ask,
+  };
+  const permission = {
+    ...question, kind: "permission", tool_use_id: "second", questions: [],
+    dialog: { id: "second", kind: "permission", title: "Allow Bash?", text: "pwd",
+      options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }] },
+  };
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    takeWorkspaceSeat("p");
+  });
+  const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
+  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]")) => {
+    const { deps, handlers } = makeDeps();
+    const original = deps.invoke;
+    const answer = vi.fn(async (..._args: unknown[]) => {});
+    deps.answerAtSession = answer;
+    deps.orchestratorOf = async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" });
+    deps.Composer = ({ live }) => <button disabled={!live}>Send message</button>;
+    deps.invoke = async <T,>(cmd: string, args?: InvokeArgs) => {
+      // SAFETY: these commands return the resolved pane and redacted text, respectively.
+      if (cmd === "ask_target") return "surf1" as T;
+      // SAFETY: the screen command returns a string for the bound, blocked session.
+      if (cmd === "chat_prompt_screen") return await screen as T;
+      return original<T>(cmd, args);
+    };
+    const fire = async (event: string, payload: unknown) => {
+      await act(async () => { for (const cb of handlers.get(event) ?? []) cb({ payload }); });
+    };
+    await act(async () => { root.render(<Chat project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
+    const status = (value: string) => fire("orch-status", { project: "p", generation: 1, pane: "surf1", status: value });
+    return { fire, status, answer };
+  };
+
+  it("keeps only the replacement, ignores late closes and unlocks Send on unblock", async () => {
+    const { fire, status, answer } = await mount();
+    await status("blocked");
+    await fire("orch-ask", question);
+    expect(host.textContent).toContain("Ship it?");
+    expect(button("Send message")?.disabled).toBe(true);
+    await fire("orch-ask", { ...permission, session_id: "other" });
+    expect(host.textContent).not.toContain("Allow Bash?");
+    await fire("orch-ask", permission);
+    expect(host.textContent).not.toContain("Ship it?");
+    await fire("orch-ask", { ...question, open: false });
+    expect(host.textContent).toContain("Allow Bash?");
+    expect(host.textContent).toContain("pwd");
+    await act(async () => { button("Deny")?.click(); });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({
+      generation: 1, sessionId: "s1", toolId: "second", choice: "deny", dialog: permission.dialog,
+    }));
+    await status("idle");
+    expect(host.textContent).not.toContain("Allow Bash?");
+    expect(button("Send message")?.disabled).toBe(false);
+  });
+
+  it("replaces enum choices with the same tool id and submits only the current offer", async () => {
+    const { fire, status, answer } = await mount();
+    await status("blocked");
+    const form = (label: string) => ({ ...permission, kind: "elicitation", dialog: {
+      ...permission.dialog, kind: "elicitation", title: "Choose a lane", options: [{ id: "value:0", label }],
+    } });
+    await fire("orch-ask", form("Canary"));
+    expect(button("Canary")).toBeDefined();
+    await fire("orch-ask", form("Stable"));
+    expect(button("Canary")).toBeUndefined();
+    await act(async () => { button("Stable")?.click(); });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({ choice: "value:0", dialog: form("Stable").dialog }));
+  });
+
+  it("opens the bound terminal for an unknown block and clears its preview on unblock", async () => {
+    const { status, answer } = await mount();
+    await status("blocked");
+    expect(host.textContent).toContain("Trust folder? [REDACTED]");
+    expect(button("Send message")?.disabled).toBe(true);
+    await act(async () => { button("Open Terminal")?.click(); });
+    expect(takeWorkspaceSeat("p")).toBe("orchestrator");
+    expect(answer).not.toHaveBeenCalled();
+    await status("working");
+    expect(host.textContent).not.toContain("Trust folder?");
+    expect(button("Open Terminal")).toBeUndefined();
+    expect(button("Send message")?.disabled).toBe(false);
+  });
+
+  it("discards screen reads overtaken by a known picker", async () => {
+    let resolve!: (value: string) => void;
+    const { fire, status } = await mount(new Promise<string>(done => { resolve = done; }));
+    await status("blocked");
+    await fire("orch-ask", question);
+    await act(async () => { resolve("obsolete preview"); });
+    expect(host.textContent).not.toContain("obsolete preview");
+    await status("idle");
+    expect(host.textContent).not.toContain("Ship it?");
   });
 });
