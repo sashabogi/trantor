@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport, type MachinesHealthReport, type Peer } from "../../shared/api/client";
+import { BRAND_PATHS, BRAND_SVGS } from "../../features/fleet/brands";
 import type { RankedSeat } from "../../shared/attention";
 import type { Machine } from "../../features/machines/api";
 import { BottomBar, MACHINE_LOAD_WARN_PCT, MACHINE_MEM_WARN_PCT, machineWarning, PlansBar } from "./BottomBar";
@@ -40,6 +41,40 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); });
 
 describe("PlansBar", () => {
+  it.each(["claude", "codex", "glm", "kimi", "deepseek", "openrouter", "qwen", "local"])(
+    "renders the %s provider mark in its chip and Usage row (#16312)", provider => {
+      const plans: PlansReport = {
+        ...report(),
+        entries: [{ provider, label: provider, kind: "windows", ok: true, low: false,
+          windows: [{ name: "7d", usedPct: 33 }] }],
+      };
+      act(() => root.render(<PlansBar report={plans} failure={null} refreshError={null} machines={oneMachine()} spinning={false} onRefresh={() => {}} onOpenUsage={() => {}} />));
+      const chip = host.querySelector(`[data-chip="${provider}"]`);
+      const expectMark = (container: Element | null) => {
+        expect(container).not.toBeNull();
+        if (provider === "local") {
+          expect(container?.querySelector("svg")).toBeNull();
+          expect(container?.querySelector("span.rounded-full")?.textContent).toBe("LO");
+        } else {
+          const svg = container?.querySelector("svg");
+          expect(svg).not.toBeNull();
+          if (BRAND_SVGS[provider]) {
+            const expected = document.createElement("div");
+            expected.innerHTML = BRAND_SVGS[provider];
+            expect(svg?.outerHTML).toBe(expected.querySelector("svg")?.outerHTML);
+          } else {
+            expect(svg?.querySelector("path")?.getAttribute("d")).toBe(BRAND_PATHS[provider]);
+          }
+        }
+      };
+      expectMark(chip);
+      expect(chip?.className).toContain("gap-[7px]");
+      expect(chip?.querySelector(`[data-bar-meter="${provider}"]`)).not.toBeNull();
+      act(() => host.querySelector<HTMLButtonElement>("[data-bar-chips]")?.click());
+      expectMark(host.querySelector(`[data-usage-row="${provider}"]`));
+    },
+  );
+
   it("fits 3 machines on one 26px line with a single hosts item and no per-machine rows or provider names in the bar", () => {
     const now = Date.now();
     const multi: PlansReport = {

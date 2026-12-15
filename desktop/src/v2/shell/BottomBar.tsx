@@ -6,6 +6,7 @@ import { rankFleetSeats } from "../../shared/attention";
 import { inboxItemSession, makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
 import { onSeenChange } from "../../shared/seen";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
+import { BrandMark } from "../../features/fleet/BrandMark";
 import { machineStale, useMachinesHealth } from "../../features/fleet/MachineHealth";
 import { machineApi, type Machine } from "../../features/machines/api";
 import { Button } from "../ui/Button";
@@ -233,11 +234,7 @@ export function PlansBar({
               title={chip.tooltip}
               className="inline-flex shrink-0 items-center gap-[7px]"
             >
-              <span
-                aria-hidden
-                className="inline-block h-[11px] w-[11px] shrink-0 rounded-sm"
-                style={{ background: chip.hue }}
-              />
+              <BrandMark icon={chip.icon} mono={chip.mono} hue={chip.hue} fg={chip.fg} />
               {chip.barPct != null && (
                 <span
                   aria-hidden
