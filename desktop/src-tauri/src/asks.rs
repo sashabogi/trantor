@@ -176,24 +176,13 @@ fn answers_keystrokes(questions: Vec<AskQuestion>, answers: Vec<AskAnswer>) -> S
 pub(crate) fn live_answer_keys(
     dir: &Path,
     session: &str,
-    tool_id: &str,
+    tool_id: Option<&str>,
     answers: Vec<AskAnswer>,
 ) -> Option<String> {
-    if session.is_empty()
-        || tool_id.is_empty()
-        || Path::new(session).components().count() != 1
-        || !matches!(
-            Path::new(session).components().next(),
-            Some(std::path::Component::Normal(_))
-        )
-    {
-        return None;
-    }
-    let ask = read_sidecar(&dir.join(format!("{session}.json")), |ask| {
-        Some(ask.project.clone())
-    })
-    .ok()?;
-    if ask.tool_use_id.as_deref() != Some(tool_id)
+    let ask = session_sidecar(dir, session)?;
+    if tool_id == Some("")
+        || ask.tool_use_id.as_deref() != tool_id
+        || !matches!(ask.kind.as_str(), "" | "AskUserQuestion")
         || ask.questions.len() != answers.len()
         || answers.len() > 4
     {
@@ -299,7 +288,11 @@ pub(crate) fn open_prompt(dir: &Path, session: &str) -> OpenPrompt {
         let id = ask.tool_use_id.as_deref().filter(|id| !id.is_empty());
         return OpenPrompt::Question(id.and_then(|id| question_block(id, &ask.questions)));
     }
-    let options = dialog_options(&ask);
+    dialog_prompt(&ask)
+}
+
+fn dialog_prompt(ask: &AskSidecar) -> OpenPrompt {
+    let options = dialog_options(ask);
     let Some(id) = ask.tool_use_id.as_deref().filter(|id| !id.is_empty() && !options.is_empty())
     else {
         return OpenPrompt::Unknown;
@@ -357,6 +350,9 @@ pub(crate) fn live_choice(
         return ChoiceOutcome::Stale;
     }
     let offered = choice == "cancel" || dialog_options(&ask).iter().any(|(id, _)| *id == choice);
+    if !offered {
+        return ChoiceOutcome::NotOffered;
+    }
     let keys = match choice {
         "allow" | "accept" => vec!["Enter"],
         "deny" | "decline" | "cancel" => vec!["Escape"],
@@ -365,9 +361,6 @@ pub(crate) fn live_choice(
             _ => return ChoiceOutcome::NotOffered,
         },
     };
-    if !offered {
-        return ChoiceOutcome::NotOffered;
-    }
     if !blocked() {
         return ChoiceOutcome::Stale;
     }
@@ -394,7 +387,8 @@ pub struct OrchAsk {
     kind: String,
     ask: Option<AskDeclared>,
     questions: Vec<AskQuestion>,
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dialog: Option<serde_json::Value>,
     ts: u64,
     #[serde(skip_serializing)]
     visible_ts: Option<u64>,
@@ -448,9 +442,17 @@ fn read_sidecar(
     project_for: impl Fn(&AskSidecar) -> Option<String>,
 ) -> Result<OrchAsk, String> {
     let ask = parse_sidecar(path)?;
-    if ask.questions.is_empty() {
-        return Err("session_id and questions are required".into());
-    }
+    let dialog = if DIALOG_KINDS.contains(&ask.kind.as_str()) {
+        let OpenPrompt::Dialog(prompt) = dialog_prompt(&ask) else {
+            return Err("no offered dialog choices".into());
+        };
+        Some(prompt)
+    } else {
+        if ask.questions.is_empty() {
+            return Err("session_id and questions are required".into());
+        }
+        None
+    };
     let project =
         project_for(&ask).ok_or_else(|| "session and cwd resolve no project".to_string())?;
     Ok(OrchAsk {
@@ -460,8 +462,10 @@ fn read_sidecar(
         open: true,
         visible: ask.visible_ts.is_some() || ask.event == "PermissionRequest",
         kind: ask.kind,
-        ask: ask.ask,
-        questions: ask.questions,
+        // Only the bounded, redacted dialog goes to the webview.
+        ask: if dialog.is_none() { ask.ask } else { None },
+        questions: if dialog.is_none() { ask.questions } else { Vec::new() },
+        dialog,
         ts: ask.ts,
         visible_ts: ask.visible_ts,
     })
@@ -477,10 +481,6 @@ fn scan_with(
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-            continue;
-        }
-        // A dialog sidecar is the phone prompt's source, not a question card: skipped, not logged.
-        if parse_sidecar(&path).is_ok_and(|ask| DIALOG_KINDS.contains(&ask.kind.as_str())) {
             continue;
         }
         match read_sidecar(&path, project_for) {
@@ -555,7 +555,9 @@ fn reconcile(previous: &AskMap, current: &AskMap) -> Vec<OrchAsk> {
     for (path, old) in previous {
         if current.get(path) != Some(old)
             && current.get(path).is_none_or(|ask| {
-                ask.session_id != old.session_id || ask.tool_use_id != old.tool_use_id
+                ask.project != old.project
+                    || ask.session_id != old.session_id
+                    || ask.tool_use_id != old.tool_use_id
             })
         {
             let mut closed = old.clone();
@@ -697,6 +699,188 @@ fn live_pane_for_session(session_id: &str) -> Option<String> {
 #[tauri::command]
 pub fn ask_target(session_id: String) -> Option<String> {
     live_pane_for_session(session_id.trim())
+}
+
+/// Code Mode's inner tool calls carry a repl_ id even when the transcript has no question row.
+pub(crate) fn repl_question(id: &str) -> bool {
+    id.starts_with("repl_")
+}
+
+const STALE_PROMPT: &str = "The terminal prompt changed. Nothing was sent.";
+
+/// Check the seat, worktree and harness session, including after the uncached pane lookup.
+fn prompt_pane(generation: u64, session: &str) -> Result<(crate::ChatBinding, String), String> {
+    let binding = crate::live_chat_binding(generation)?;
+    if binding.session_id != session || !binding.current() {
+        return Err(STALE_PROMPT.into());
+    }
+    let (status, reported) = crate::herdr::agent_status_and_session(&binding.pane);
+    if reported.as_deref() != Some(session) || crate::live_chat_binding(generation)? != binding {
+        return Err(STALE_PROMPT.into());
+    }
+    Ok((binding, status.ok_or(STALE_PROMPT)?))
+}
+
+#[tauri::command]
+pub(crate) async fn chat_prompt_screen(generation: u64, session_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (binding, status) = prompt_pane(generation, &session_id)?;
+        if status != "blocked" {
+            return Err(STALE_PROMPT.into());
+        }
+        let raw = crate::panes::visible_screen(&binding.pane);
+        let (current, status) = prompt_pane(generation, &session_id)?;
+        if current != binding || status != "blocked" {
+            return Err(STALE_PROMPT.into());
+        }
+        Ok(crate::panes::screen_lines(&raw))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatPromptAnswer {
+    generation: u64,
+    project: String,
+    session_id: String,
+    tool_id: Option<String>,
+    ts: u64,
+    questions: Vec<AskQuestion>,
+    dialog: Option<serde_json::Value>,
+    choice: Option<String>,
+    answers: Option<Vec<AskAnswer>>,
+}
+
+impl ChatPromptAnswer {
+    // A replacement may reuse an elicitation id but reorder its enum. Check the whole
+    // offer, even for a numeric pick, and the hook timestamp for older anonymous pickers.
+    fn matches(&self, ask: &OrchAsk) -> bool {
+        self.project == ask.project
+            && self.session_id == ask.session_id
+            && self.tool_id == ask.tool_use_id
+            && self.ts == ask.ts
+            && self.questions == ask.questions
+            && self.dialog == ask.dialog
+            && ask.kind != "relay_ask"
+    }
+}
+
+fn send_prompt_answer(
+    dir: &Path,
+    mut request: ChatPromptAnswer,
+    current: impl FnOnce() -> Result<OrchAsk, String>,
+    send: impl FnOnce(String) -> Result<(), String>,
+    press: impl FnOnce(&[&'static str]) -> Result<(), String>,
+) -> Result<(), String> {
+    let session = &request.session_id;
+    let id = request.tool_id.as_deref();
+    match (request.answers.take(), request.choice.take(), &request.dialog) {
+        (Some(answers), None, None) => {
+            let keys = live_answer_keys(dir, session, id, answers).ok_or(STALE_PROMPT)?;
+            if keys.is_empty() {
+                return Err("Choose an offered answer.".into());
+            }
+            if !request.matches(&current()?) {
+                return Err(STALE_PROMPT.into());
+            }
+            send(keys)
+        }
+        (None, Some(choice), Some(_)) if choice != "cancel" => {
+            match live_choice(
+                dir,
+                session,
+                id.ok_or(STALE_PROMPT)?,
+                &choice,
+                || current().is_ok_and(|ask| request.matches(&ask)),
+                press,
+            ) {
+                ChoiceOutcome::Pressed => Ok(()),
+                ChoiceOutcome::Stale => Err(STALE_PROMPT.into()),
+                ChoiceOutcome::NotOffered => Err("That choice is unavailable.".into()),
+                ChoiceOutcome::Failed(error) => Err(error),
+            }
+        }
+        _ => Err("Choose an offered answer.".into()),
+    }
+}
+
+/// PreToolUse can arrive before the picker is painted. A timer alone cannot
+/// establish visibility. Code Mode also reports working throughout a nested ask.
+fn prompt_visible(ask: &OrchAsk, status: &str, screen: impl FnOnce() -> String) -> bool {
+    if status == "blocked" && ask.visible {
+        return true;
+    }
+    let nested = status == "working" && ask.tool_use_id.as_deref().is_some_and(repl_question);
+    if (status != "blocked" && !nested) || ask.dialog.is_some() {
+        return false;
+    }
+    let Some(question) = ask.questions.first() else {
+        return false;
+    };
+    let compact = |s: &str| s.split_whitespace().collect::<String>();
+    let text = compact(&screen());
+    let title = compact(&question.question);
+    !title.is_empty()
+        && text.contains(&title)
+        && question.options.iter().any(|option| {
+            let label = compact(&option.label);
+            !label.is_empty() && text.contains(&label)
+        })
+}
+
+#[tauri::command]
+pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = request.generation;
+        let binding = crate::live_chat_binding(generation)?;
+        if request.project != binding.project || request.session_id != binding.session_id {
+            return Err(STALE_PROMPT.into());
+        }
+        let bus = crate::desktop_bus_dir();
+        let dir = bus.join("asks");
+        let current = || {
+            let (live, status) = prompt_pane(generation, &binding.session_id)?;
+            if live != binding {
+                return Err(STALE_PROMPT.into());
+            }
+            let rows = std::fs::read_to_string(bus.join("orch-sessions.txt")).unwrap_or_default();
+            let root = crate::identity::dev_root();
+            let read = || {
+                read_sidecar(&dir.join(format!("{}.json", live.session_id)), |ask| {
+                    resolve_project_with(ask, &rows, &bus, &root.to_string_lossy())
+                })
+                .map_err(|_| STALE_PROMPT)
+            };
+            let ask = read()?;
+            let mut read_screen = false;
+            if !prompt_visible(&ask, &status, || {
+                read_screen = true;
+                crate::panes::visible_screen(&live.pane)
+            }) {
+                return Err(STALE_PROMPT.into());
+            }
+            // The screen read is a separate herdr round trip. Recheck both sources
+            // before a delayed read can authorize a replacement.
+            if read_screen
+                && (prompt_pane(generation, &live.session_id)? != (live.clone(), status) || read()? != ask)
+            {
+                return Err(STALE_PROMPT.into());
+            }
+            crate::live_chat_binding(generation)?;
+            Ok(ask)
+        };
+        send_prompt_answer(
+            &dir,
+            request,
+            current,
+            |keys| crate::herdr::send_text(&binding.pane, &keys),
+            |keys| crate::panes::press_keys(&binding.pane, keys),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn answer_session_with(
@@ -1181,8 +1365,90 @@ mod tests {
         fs::write(dir.join(format!("{sid}.json")), value.to_string()).unwrap();
     }
 
-    /// #15166 (1): a permission or elicitation sidecar is read with no questions, and stays out of
-    /// the desktop question-card scan.
+    fn prompt_request(ask: &OrchAsk) -> ChatPromptAnswer {
+        ChatPromptAnswer {
+            generation: 1,
+            project: ask.project.clone(),
+            session_id: ask.session_id.clone(),
+            tool_id: ask.tool_use_id.clone(),
+            ts: ask.ts,
+            questions: ask.questions.clone(),
+            dialog: ask.dialog.clone(),
+            choice: ask.dialog.as_ref().map(|_| "value:0".into()),
+            answers: ask.dialog.is_none().then(|| vec![AskAnswer { picks: vec![0], other: None }]),
+        }
+    }
+
+    #[test]
+    fn chat_visibility_requires_the_live_picker_for_a_pre_tool_or_nested_ask() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("repl_inner"), "/tmp/trantor");
+        let mut ask = read_sidecar(&path, |_| Some("trantor".into())).unwrap();
+        let picker = || "Ship\n it?\n1. Yes".to_string();
+        assert!(!prompt_visible(&ask, "idle", picker));
+        assert!(!prompt_visible(&ask, "working", || "Ship it?".into()));
+        assert!(!prompt_visible(&ask, "blocked", || "different confirmation".into()));
+        assert!(prompt_visible(&ask, "working", picker));
+        assert!(prompt_visible(&ask, "blocked", picker));
+        ask.tool_use_id = Some("ordinary".into());
+        ask.visible = true;
+        assert!(!prompt_visible(&ask, "working", picker));
+        assert!(prompt_visible(&ask, "blocked", || panic!("hook confirms visibility")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chat_prompt_rechecks_a_replaced_question_and_a_reordered_enum_before_writing() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("tool"), "/tmp/trantor");
+        let read = || read_sidecar(&path, |_| Some("trantor".into()));
+        let ask = read().unwrap();
+        let reject = |request| {
+            assert!(send_prompt_answer(&dir, request, read,
+                |_| panic!("stale question"), |_| panic!("stale dialog")).is_err());
+        };
+        send_prompt_answer(&dir, prompt_request(&ask), read, |data| {
+            assert_eq!(data, "\r");
+            Ok(())
+        }, |_| panic!("unexpected dialog")).unwrap();
+        let mut other_project = prompt_request(&ask);
+        other_project.project = "other".into();
+        reject(other_project);
+        let mut changed_options = prompt_request(&ask);
+        changed_options.questions[0].options[0].label = "No".into();
+        reject(changed_options);
+        let mut invalid = prompt_request(&ask);
+        invalid.answers.as_mut().unwrap()[0].picks = vec![1];
+        reject(invalid);
+        write_ask(&dir, "sid", Some("new-tool"), "/tmp/trantor");
+        reject(prompt_request(&ask));
+        write_ask(&dir, "sid", None, "/tmp/trantor");
+        let mut anonymous = prompt_request(&read().unwrap());
+        anonymous.ts += 1;
+        reject(anonymous);
+        let offer = |values: [&str; 2]| {
+            write_dialog(&dir, "sid", "elicitation", &[values[0], values[1], "Decline"],
+                serde_json::json!({"values": values}));
+        };
+        offer(["one", "two"]);
+        let old = read().unwrap();
+        offer(["two", "one"]);
+        reject(prompt_request(&old));
+        let mut forged = prompt_request(&read().unwrap());
+        forged.choice = Some("cancel".into());
+        reject(forged);
+        let current = prompt_request(&read().unwrap());
+        send_prompt_answer(&dir, current, read, |_| panic!("unexpected text"), |keys| {
+            assert_eq!(keys, enum_keys(0));
+            Ok(())
+        }).unwrap();
+        let current = prompt_request(&read().unwrap());
+        assert!(send_prompt_answer(&dir, current, || Err("unblocked".into()),
+            |_| panic!("unblocked"), |_| panic!("unblocked")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Dialogs replay alongside questions, with only the safe dialog fields exposed.
     #[test]
     fn dialog_sidecars_are_read_with_empty_questions_and_are_not_question_cards() {
         let dir = temp_dir();
@@ -1221,7 +1487,10 @@ mod tests {
 
         let logged = std::cell::RefCell::new(Vec::new());
         let cards = scan_with(&dir, |_| Some("trantor".to_string()), |line| logged.borrow_mut().push(line)).unwrap();
-        assert!(cards.is_empty(), "a dialog sidecar mounts no question card");
+        assert_eq!(cards.len(), 3);
+        assert!(cards.values().all(|a| a.questions.is_empty() && a.ask.is_none()));
+        assert_eq!(cards[&dir.join("sid-perm.json")].dialog.as_ref(), Some(&permission));
+        assert_eq!(cards[&dir.join("sid-url.json")].dialog.as_ref(), Some(&url));
         assert!(logged.borrow().is_empty(), "and is not logged as a broken ask on every scan");
         let _ = fs::remove_dir_all(dir);
     }
@@ -1249,6 +1518,10 @@ mod tests {
             panic!("a permission sidecar is a dialog");
         };
         assert_eq!(prompt["text"], "curl -H 'Authorization: [REDACTED:bearer-token]' https://example.com");
+        let event = read_sidecar(&dir.join("sid-secret.json"), |_| Some("trantor".into())).unwrap();
+        let emitted = serde_json::to_value(event).unwrap();
+        assert_eq!(emitted["dialog"], prompt);
+        assert!(!emitted.to_string().contains(&"a1B2".repeat(6)));
         let _ = fs::remove_dir_all(dir);
     }
 

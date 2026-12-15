@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { Chat, type ChatDeps } from "./Chat";
+import { SessionsPage } from "../../v2/screens/Settings/SessionsPage";
 import { takeWorkspaceSeat } from "../../v2/shell/seatIntent";
 import type { HerdrSeat } from "../workspace/herdr";
 import { WAKE_OUTCOME_MS } from "../genesis/wakeRow";
@@ -363,19 +364,13 @@ const askTurn = { role: "assistant", blocks: [askBlock] };
 /** A live pane (orchestratorOf resolves a surface) with one blocked AskUserQuestion already in
  *  the backfilled transcript — the render() every test using it starts from. */
 function makeBlockedDeps() {
-  const answered: Array<{ target: string; data: string }> = [];
-  const mappings: InvokeArgs[] = [];
+  const answered: Parameters<ChatDeps["answerAtSession"]>[0][] = [];
   const handlers = new Map<string, Handler[]>();
   const deps: ChatDeps = {
     // The real backend answers `after` — a second fetch past line 0 gets nothing new, never
     // the same turn again. A mock that ignored `after` doubled the ask (2 tool blocks batched
     // into one collapsed "2 tools" row) the instant `target` resolved and re-ran the effect.
     invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
-      if (cmd === "answer_keystrokes") {
-        if (args) mappings.push(args);
-        // SAFETY: this command returns a string; mapping bytes are tested by Rust.
-        return Promise.resolve("\x1b[B\r" as T);
-      }
       if (cmd === "orchestrator_chat") {
         // SAFETY: Chat always calls orchestrator_chat with a plain `{ after: number }` object —
         // never the array/buffer arms of InvokeArgs — so this narrow read is exactly what
@@ -404,7 +399,7 @@ function makeBlockedDeps() {
         queueMicrotask(() => {
           const payload = {
             project: "p", session_id: "ask-session", tool_use_id: "ask1", open: true,
-            questions: askBlock.ask,
+            questions: askBlock.ask, visible: true, ts: 91,
           };
           for (const cb of handlers.get("orch-ask") ?? []) cb({ payload });
         });
@@ -420,11 +415,11 @@ function makeBlockedDeps() {
       return Promise.resolve(() => {});
     },
     orchestratorOf: async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" }),
-    answerAtSession: async (target: string, data: string) => { answered.push({ target, data }); },
+    answerAtSession: async request => { answered.push(request); },
     Composer: () => null,
     TerminalPane: () => null,
   };
-  return { deps, answered, mappings };
+  return { deps, answered };
 }
 
 // #6094 — the question card: a blocked AskUserQuestion tool_use renders as something the
@@ -511,17 +506,18 @@ describe("AskCard question card (#6094)", () => {
     expect(buttons.some(t => t.includes("No"))).toBe(true);
   });
 
-  it("picking an option invokes the Rust mapping and sends its returned keys", async () => {
-    const { deps, answered, mappings } = makeBlockedDeps();
+  it("picking an option sends the offer and selection for Rust to verify and map", async () => {
+    const { deps, answered } = makeBlockedDeps();
     act(() => { root.render(<Chat project="p" dock="right" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     await flush();
     await flush();
     const noButton = [...host.querySelectorAll("button")].find(b => (b.textContent ?? "").includes("No"))!;
     await act(async () => { noButton.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await flush();
-    // "No" is index 1: one Down arrow to reach it, then Enter — never a typed digit.
-    expect(mappings).toEqual([{ question: askBlock.ask[0], picks: [1], other: null }]);
-    expect(answered).toEqual([{ target: "ask-session", data: "\x1b[B\r" }]);
+    expect(answered).toEqual([{
+      generation: 1, project: "p", sessionId: "ask-session", toolId: "ask1", ts: 91,
+      questions: askBlock.ask, answers: [{ picks: [1], other: null }],
+    }]);
   });
 
   it("stays a question card (not answered) until the transcript's own tool_result lands", async () => {
@@ -539,7 +535,7 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     const host = document.createElement("div"); document.body.appendChild(host);
     const root = createRoot(host);
     const handlers = new Map<string, Handler[]>();
-    const answers: Array<{ sessionId: string; data: string }> = [];
+    const answers: Parameters<ChatDeps["answerAtSession"]>[0][] = [];
     const traces: string[] = [];
     const commands: string[] = [];
     let answered = false;
@@ -547,10 +543,6 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     const deps: ChatDeps = {
       invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
         commands.push(cmd);
-        if (cmd === "answer_keystrokes") {
-          // SAFETY: Rust returns the mapped string for this fixture's No choice.
-          return Promise.resolve("\x1b[B\r" as T);
-        }
         if (cmd === "app_log") {
           // SAFETY: Chat sends app_log the documented object containing a string line.
           const fields = args as { line?: unknown } | undefined;
@@ -584,7 +576,7 @@ describe("orch-ask is the pending-card source (#6533)", () => {
         return Promise.resolve(() => {});
       },
       orchestratorOf: async () => ({ project: "p", agent: "orch", surface: "w2:p8", kind: "orch" }),
-      answerAtSession: async (sessionId, data) => { answers.push({ sessionId, data }); },
+      answerAtSession: async request => { answers.push(request); },
       Composer: () => null,
       TerminalPane: () => null,
     };
@@ -614,7 +606,9 @@ describe("orch-ask is the pending-card source (#6533)", () => {
     expect(traces.some(line => line.includes("ask visible session=drill-session via=permission-request"))).toBe(true);
     await act(async () => { no?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await flush();
-    expect(answers).toEqual([{ sessionId: "drill-session", data: "\x1b[B\r" }]);
+    expect(answers).toEqual([expect.objectContaining({
+      sessionId: "drill-session", toolId: null, questions: askBlock.ask, answers: [{ picks: [1], other: null }],
+    })]);
 
     await fire("orch-ask", { ...nullIdAsk, open: false });
     expect(host.querySelector('[data-testid="ask-card"]')).toBeNull();
@@ -689,9 +683,10 @@ describe("suggestion chips from an open AskUserQuestion (#5993)", () => {
     const noChip = [...chips.querySelectorAll("button")].find(b => (b.textContent ?? "") === "No")!;
     await act(async () => { noChip.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await flush();
-    // "No" is index 1: one Down arrow to reach it, then Enter — the exact bytes the ask card's
-    // own button sends (#6094), proving the chip took the keystroke path, not the composer's.
-    expect(answered).toEqual([{ target: "ask-session", data: "\x1b[B\r" }]);
+    expect(answered).toEqual([{
+      generation: 1, project: "p", sessionId: "ask-session", toolId: "ask1", ts: 91,
+      questions: askBlock.ask, answers: [{ picks: [1], other: null }],
+    }]);
   });
 });
 
@@ -749,7 +744,7 @@ const REAL_ASK_META = {
 };
 
 function makeRealTranscriptDeps() {
-  const answered: Array<{ target: string; data: string }> = [];
+  const answered: Parameters<ChatDeps["answerAtSession"]>[0][] = [];
   const traced: string[] = [];
   const deps: ChatDeps = {
     invoke: <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
@@ -784,7 +779,7 @@ function makeRealTranscriptDeps() {
     },
     listen: () => Promise.resolve(() => {}),
     orchestratorOf: async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" }),
-    answerAtSession: async (target: string, data: string) => { answered.push({ target, data }); },
+    answerAtSession: async request => { answered.push(request); },
     Composer: () => null,
     TerminalPane: () => null,
   };
@@ -1880,7 +1875,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
   let root: Root;
   const question = {
     project: "p", session_id: "s1", tool_use_id: "first", open: true, visible: true,
-    kind: "AskUserQuestion", questions: askBlock.ask,
+    kind: "AskUserQuestion", questions: askBlock.ask, ts: 11,
   };
   const permission = {
     ...question, kind: "permission", tool_use_id: "second", questions: [],
@@ -1888,6 +1883,11 @@ describe("terminal prompts before transcript flush (#16346)", () => {
       options: [{ id: "allow", label: "Allow once" }, { id: "deny", label: "Deny" }] },
   };
   beforeEach(() => {
+    const mem = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => mem.get(key) ?? null,
+      setItem: (key: string, value: string) => { mem.set(key, value); },
+    });
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -1896,23 +1896,29 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     act(() => root.unmount());
     host.remove();
     takeWorkspaceSeat("p");
+    vi.unstubAllGlobals();
   });
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
   const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]")) => {
     const { deps, handlers } = makeDeps();
     const original = deps.invoke;
-    const answer = vi.fn(async (..._args: unknown[]) => {});
+    const answer = vi.fn<ChatDeps["answerAtSession"]>(async () => {});
     deps.answerAtSession = answer;
     deps.orchestratorOf = async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" });
     deps.Composer = ({ live }) => <button disabled={!live}>Send message</button>;
     deps.invoke = async <T,>(cmd: string, args?: InvokeArgs) => {
-      // SAFETY: these commands return the resolved pane and redacted text, respectively.
-      if (cmd === "ask_target") return "surf1" as T;
-      // SAFETY: the screen command returns a string for the bound, blocked session.
-      if (cmd === "chat_prompt_screen") return await screen as T;
+      if (cmd === "ask_target") {
+        // SAFETY: this command returns the resolved pane id as a string.
+        return "surf1" as T;
+      }
+      if (cmd === "chat_prompt_screen") {
+        // SAFETY: the screen command returns a string for the bound, blocked session.
+        return await screen as T;
+      }
       return original<T>(cmd, args);
     };
-    const fire = async (event: string, payload: unknown) => {
+    type Status = { project: string; generation: number; pane: string; status: string };
+    const fire = async (event: string, payload: AskEventPayload | Status) => {
       await act(async () => { for (const cb of handlers.get(event) ?? []) cb({ payload }); });
     };
     await act(async () => { root.render(<Chat project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
@@ -1942,6 +1948,36 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     expect(button("Send message")?.disabled).toBe(false);
   });
 
+  it("waits for a block, ignores an older replay and clears the dialog on close", async () => {
+    const { fire, status, answer } = await mount();
+    const latest = { ...permission, ts: 22 };
+    await fire("orch-ask", latest);
+    expect(button("Allow once")).toBeUndefined();
+    await status("blocked");
+    await fire("orch-ask", question);
+    expect(button("Allow once")?.disabled).toBe(false);
+    await fire("orch-ask", { ...latest, open: false });
+    expect(button("Allow once")).toBeUndefined();
+    expect(button("Open Terminal")).toBeDefined();
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("accepts a nested picker while the pane reports working and retires it at idle", async () => {
+    const { fire, status, answer } = await mount();
+    await status("working");
+    await fire("orch-ask", { ...question, tool_use_id: "repl_inner" });
+    expect(button("Send message")?.disabled).toBe(true);
+    const no = host.querySelectorAll<HTMLButtonElement>('[data-testid="ask-card"] button')[1];
+    await act(async () => { no.click(); });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({
+      generation: 1, project: "p", sessionId: "s1", toolId: "repl_inner", ts: 11,
+      questions: question.questions, answers: [{ picks: [1], other: null }],
+    }));
+    await status("idle");
+    expect(host.textContent).not.toContain("Ship it?");
+    expect(button("Send message")?.disabled).toBe(false);
+  });
+
   it("replaces enum choices with the same tool id and submits only the current offer", async () => {
     const { fire, status, answer } = await mount();
     await status("blocked");
@@ -1968,6 +2004,46 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     expect(host.textContent).not.toContain("Trust folder?");
     expect(button("Open Terminal")).toBeUndefined();
     expect(button("Send message")?.disabled).toBe(false);
+  });
+
+  it("drops a queued click when the prompt changes before the input queue drains", async () => {
+    const { fire, status, answer } = await mount();
+    await status("blocked");
+    await fire("orch-ask", permission);
+    let finish!: () => void;
+    answer.mockImplementationOnce(() => new Promise<void>(done => { finish = done; }));
+    await act(async () => { button("Deny")?.click(); });
+    expect(answer).toHaveBeenCalledOnce();
+    await fire("orch-ask", question);
+    const no = host.querySelectorAll<HTMLButtonElement>('[data-testid="ask-card"] button')[1];
+    expect(no.disabled).toBe(false);
+    await act(async () => { no.click(); });
+    await fire("orch-ask", { ...question, tool_use_id: "third" });
+    await act(async () => { finish(); });
+    expect(answer).toHaveBeenCalledOnce();
+  });
+
+  it("lets Settings hide previews and choices while keeping the Send lock and terminal link", async () => {
+    const { fire, status } = await mount();
+    const settingsHost = document.createElement("div");
+    const settings = createRoot(settingsHost);
+    try {
+      await act(async () => { settings.render(<SessionsPage project="p" projects={["p"]} query="terminal prompts" />); });
+      const toggle = settingsHost.querySelector<HTMLButtonElement>('[role="switch"]');
+      expect(toggle?.getAttribute("aria-checked")).toBe("true");
+      await act(async () => { toggle?.click(); });
+      expect(localStorage.getItem("trantor.chat.terminalPrompts")).toBe("off");
+      await status("blocked");
+      expect(host.textContent).not.toContain("Trust folder?");
+      await fire("orch-ask", permission);
+      expect(button("Deny")).toBeUndefined();
+      expect(button("Send message")?.disabled).toBe(true);
+      expect(button("Open Terminal")).toBeDefined();
+      await act(async () => { toggle?.click(); });
+      expect(button("Deny")).toBeDefined();
+    } finally {
+      act(() => settings.unmount());
+    }
   });
 
   it("discards screen reads overtaken by a known picker", async () => {

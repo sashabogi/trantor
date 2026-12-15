@@ -1,10 +1,12 @@
+import { Button } from "../../v2/ui/Button";
+import { openWorkspaceSeat } from "../../v2/shell/seatIntent";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
 import { HandoffRecapStatus } from "../workspace/HandoffRecapStatus";
 // Talking to the orchestrator, as a conversation: renders the transcript the session writes to
 // its terminal, since a terminal is a bad place to read one. Tool calls render as collapsed cards
 // that fill in when a result arrives. Liveness is row-level (#5475/#5474): the watcher pushes each
 // row live in streaming.ts, falling back to polling when no watcher is offered.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type PointerEvent as RPointerEvent } from "react";
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, PanelRight, PanelRightClose, Wrench } from "lucide-react";
@@ -16,7 +18,7 @@ import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { MultiAskCard } from "./MultiAskCard";
-import { hasSeveralQuestions } from "./askPicks";
+import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
 import { askLeadIn, CC_LEAD_IN, declaredFromQuestion, selectChips, trimAsk, type DeclaredAsk } from "./suggestions";
 import { SuggestionChips } from "./SuggestionChips";
 import { isPinned } from "./scrollPin";
@@ -25,7 +27,7 @@ import { ChatHeader, type ChatHeaderState } from "../../v2/screens/Workspace/Cha
 import { Transcript } from "../../v2/chat/Transcript";
 import { batch, group } from "./groupTurns";
 import {
-  clampPanel, fontScale, loadDismissedAt, loadFontStep, loadPanelSize, loadTrayOpen,
+  terminalPromptsEnabled, watchTerminalPrompts, clampPanel, fontScale, loadDismissedAt, loadFontStep, loadPanelSize, loadTrayOpen,
   saveDismissedAt, saveFontStep, savePanelSize, saveTrayOpen, type FontStep,
 } from "./prefs";
 import {
@@ -59,7 +61,26 @@ function watchFrame<T extends object>(payload: T | string): T {
   return payload instanceof Object ? payload : JSON.parse(payload);
 }
 
+type TerminalDialog = {
+  id: string;
+  kind: "permission" | "elicitation";
+  title: string;
+  text: string;
+  options: { id: string; label: string }[];
+};
+type PromptPick = { answers: AskAnswerOut[] } | { choice: string };
+type PromptAnswer = PromptPick & {
+  generation: number;
+  sessionId: string;
+  project: string;
+  toolId: string | null;
+  ts: number;
+  questions: AskQuestion[];
+  dialog?: TerminalDialog;
+};
 type OrchAsk = {
+  ts: number;
+  dialog?: TerminalDialog;
   project: string;
   session_id: string;
   tool_use_id: string | null;
@@ -88,7 +109,7 @@ function sameAskQuestions(left: AskQuestion[], right: AskQuestion[]): boolean {
 
 function transcriptAnswered(ask: OrchAsk, chat: ChatState): boolean {
   // A relay_ask's tool_result is the bus receipt, not the answer (#7776): the next prompt closes it.
-  if (ask.kind === "relay_ask") return false;
+  if (ask.kind === "relay_ask" || ask.dialog) return false;
   if (ask.tool_use_id) return Boolean(chat.results[ask.tool_use_id]);
   return chat.turns.some(turn => turn.blocks.some(block =>
     block.tool === "AskUserQuestion" && Boolean(block.tool_id && chat.results[block.tool_id]) &&
@@ -128,7 +149,7 @@ function ToolRun({ blocks, results }: {
 function ToolCard({ block, result }: { block: Block; result?: ToolResult }) {
   const [open, setOpen] = useState(false);
   if (block.tool === "AskUserQuestion" && block.ask && block.tool_id && result) {
-    return <AskCard tool_id={block.tool_id} questions={block.ask} result={result} target={null} onAnswer={async () => {}} />;
+    return <AskCard questions={block.ask} result={result} target={null} onAnswer={async () => {}} />;
   }
   if (block.tool === "AskUserQuestion") return null;
   // Running until its answer arrives. Saying so beats an empty card that looks finished.
@@ -161,10 +182,10 @@ function ToolCard({ block, result }: { block: Block; result?: ToolResult }) {
  *  answer, with buttons, a multi-select tray, or free text. Answered state comes only from the
  *  transcript's tool_result landing, never asserted locally. A click writes keystrokes into the
  *  pane hosting that session rather than claiming success itself. */
-function AskCard({ tool_id, questions, result, target, visible = true, onAnswer, invokeFn = invoke }: {
-  tool_id: string | null; questions: AskQuestion[]; result?: ToolResult;
-  target: string | null; visible?: boolean; invokeFn?: ChatDeps["invoke"];
-  onAnswer: (toolId: string | null, data: string) => Promise<void>;
+function AskCard({ questions, result, target, visible = true, onAnswer }: {
+  questions: AskQuestion[]; result?: ToolResult;
+  target: string | null; visible?: boolean;
+  onAnswer: (answers: AskAnswerOut[]) => Promise<void>;
 }) {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [otherText, setOtherText] = useState("");
@@ -175,7 +196,7 @@ function AskCard({ tool_id, questions, result, target, visible = true, onAnswer,
   const q = questions[0];
   if (!q) return null;
   if (questions.length > 1 && !result) {
-    return <MultiAskCard toolId={tool_id} questions={questions} enabled={!!target && visible} waiting={!!target && !visible} invokeFn={invokeFn} onAnswer={onAnswer} />;
+    return <MultiAskCard questions={questions} enabled={!!target && visible} waiting={!!target && !visible} onAnswer={onAnswer} />;
   }
 
   if (result) {
@@ -194,8 +215,7 @@ function AskCard({ tool_id, questions, result, target, visible = true, onAnswer,
     if (!target || !visible || busy) return;
     setBusy(true); setError(null);
     try {
-      const data = await invokeFn<string>("answer_keystrokes", { question: q, picks, other });
-      if (data) await onAnswer(tool_id, data);
+      await onAnswer([{ picks, other }]);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -285,9 +305,36 @@ function AskCard({ tool_id, questions, result, target, visible = true, onAnswer,
   );
 }
 
+// Resolve only the bound session. Replay can arrive before chat_watch, and neither a
+// delayed pane lookup nor the legacy picker timer may enable a replacement.
+function useLiveAsk(offer: OrchAsk | null, pane: string | undefined, invokeFn: ChatDeps["invoke"]) {
+  const [resolved, setResolved] = useState<OrchAsk | null>(null);
+  const [fallback, setFallback] = useState<OrchAsk | null>(null);
+  useEffect(() => {
+    if (!offer || !pane || offer.kind === "relay_ask") return;
+    let alive = true;
+    const session = offer.session_id;
+    invokeFn<string | null>("ask_target", { sessionId: session }).then(target => {
+      if (alive && target === pane) setResolved(offer);
+    }).catch(() => {});
+    const trace = (via: string) => {
+      void invokeFn("app_log", { line: `ask visible session=${session} via=${via} ts=${Date.now()}` }).catch(() => {});
+    };
+    if (offer.visible) trace("permission-request");
+    const timer = !offer.visible && !offer.dialog ? setTimeout(() => {
+      setFallback(offer);
+      trace("fallback");
+    }, 1_500) : undefined;
+    return () => { alive = false; clearTimeout(timer); };
+  }, [offer, pane, invokeFn]);
+  return useMemo((): LiveAsk | null => offer && ({
+    ...offer, visible: offer.visible || fallback === offer, target: resolved === offer ? pane ?? null : null,
+  }), [offer, resolved, fallback, pane]);
+}
+
 function LiveAskCard({ ask, onAnswer, invokeFn }: {
   ask: LiveAsk;
-  onAnswer: (ask: LiveAsk, data: string) => Promise<void>;
+  onAnswer: (ask: LiveAsk, pick: PromptPick) => Promise<void>;
   invokeFn: ChatDeps["invoke"];
 }) {
   useEffect(() => {
@@ -305,13 +352,47 @@ function LiveAskCard({ ask, onAnswer, invokeFn }: {
   }, [ask.visible, ask.session_id, ask.tool_use_id, invokeFn]);
   return (
     <AskCard
-      tool_id={ask.tool_use_id}
       questions={ask.questions}
       target={ask.target}
       visible={ask.visible}
-      invokeFn={invokeFn}
-      onAnswer={(_toolId, data) => onAnswer(ask, data)}
+      onAnswer={answers => onAnswer(ask, { answers })}
     />
+  );
+}
+
+function TerminalPrompt({ dialog, preview, open, choose }: {
+  dialog?: TerminalDialog; preview: string; open: () => void;
+  choose?: (id: string) => Promise<void>;
+}) {
+  const [sending, setSending] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const pick = async (id: string) => {
+    if (!choose || sending) return;
+    setSending(id);
+    setError("");
+    try {
+      await choose(id);
+    } catch (e) {
+      setSending(null);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const body = dialog ? dialog.text : preview;
+  return (
+    <section aria-label="Terminal prompt" className="mx-3 mb-3 flex flex-col gap-2 rounded-lg border border-[var(--v2-warn)] p-3 text-v2-body">
+      <div className="break-words font-medium">{dialog?.title || "The session is waiting for input in Terminal."}</div>
+      {body && body !== dialog?.title && <pre className="m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words text-v2-small">{body}</pre>}
+      <div className="flex flex-wrap gap-2">
+        {dialog?.options.map(option => (
+          <Button key={option.id} size="sm" disabled={!choose || !!sending} busy={sending === option.id}
+            busyLabel="Sending…" onClick={() => void pick(option.id)} className="max-w-full whitespace-normal break-words">
+            {option.label}
+          </Button>
+        ))}
+        <Button size="sm" variant="quiet" onClick={open}>Open Terminal</Button>
+      </div>
+      {error && <div role="alert" className="text-v2-small text-[var(--v2-danger-text)]">{error}</div>}
+    </section>
   );
 }
 
@@ -395,10 +476,8 @@ export type ChatDeps = {
   invoke: <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
   listen: <T>(event: string, cb: (ev: { payload: T }) => void) => Promise<() => void>;
   orchestratorOf: (project: string) => Promise<HerdrSeat | null>;
-  /** Answers an AskUserQuestion card by writing its keystrokes into the pane (#6094) — the same
-   *  path the live terminal's keyboard uses, not the prompt path (`pane_send` refuses while
-   *  blocked). Its own seam so a test can assert what a click sent without a real pty. */
-  answerAtSession: (sessionId: string, data: string, target: string) => Promise<void>;
+  /** Rust verifies the offer against the current sidecar and maps picks to keys. */
+  answerAtSession: (request: PromptAnswer) => Promise<void>;
   /** Heavy neighbours Chat mounts; the chat tests replace them with null renderers. */
   Composer: React.ComponentType<React.ComponentProps<typeof Composer>>;
   TerminalPane: React.ComponentType<React.ComponentProps<typeof TerminalPane>>;
@@ -410,7 +489,7 @@ export const DEFAULT_CHAT_DEPS: ChatDeps = {
   invoke: <T,>(cmd: string, args?: InvokeArgs) => invoke<T>(cmd, args),
   listen: (event, cb) => listen(event, cb),
   orchestratorOf,
-  answerAtSession: (_sessionId, data, target) => invoke("ask_answer", { target, data }),
+  answerAtSession: request => invoke("chat_prompt_answer", { request }),
   Composer,
   TerminalPane,
 };
@@ -450,9 +529,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   const history = Boolean(sessionId);
   const v2 = variant === "v2";
   const [chat, setChat] = useState<ChatState>(emptyChat);
-  const [liveAsks, setLiveAsks] = useState<Record<string, LiveAsk>>({});
-  const chatRef = useRef(chat);
-  chatRef.current = chat;
+  const [liveAsks, setLiveAsks] = useState<Record<string, OrchAsk>>({});
   const [revision, rebind] = useState(0);
   const scope = useMemo(() => ({ project, seat, machine, sessionId, revision }), [project, seat, machine, sessionId, revision]);
   const [askReady, setAskReady] = useState<typeof scope | null>(null);
@@ -506,7 +583,24 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   const commitStatus = useCallback((source: StatusSource, seq: number, value: string) => {
     const next = applyStatus(arbiterRef.current, { source, seq, value });
     const applied = next !== arbiterRef.current;
-    if (applied) { arbiterRef.current = next; setStatus(next.value); }
+    if (applied) {
+      const previous = arbiterRef.current.value;
+      const unblocked = previous === "blocked" && value !== "blocked";
+      const ended = previous === "working" && (value === "idle" || value === "done");
+      arbiterRef.current = next;
+      setStatus(next.value);
+      const session = watchRef.current?.binding?.sessionId;
+      if ((unblocked || ended) && session) {
+        // Escape may dismiss a permission dialog without a closing hook.
+        setLiveAsks(current => {
+          if (!current[session] || current[session].kind === "relay_ask") return current;
+          if (ended && !current[session].tool_use_id?.startsWith("repl_")) return current;
+          const next = { ...current };
+          delete next[session];
+          return next;
+        });
+      }
+    }
     invokeFn("app_log", {
       line: `chat status ${project}: ${source}=${value} (seq ${seq})${applied ? "" : ` dropped stale, effective=${arbiterRef.current.value}`}`,
     }).catch(() => {});
@@ -616,58 +710,27 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
     if (history) return;
     let alive = true;
     let off: (() => void) | null = null;
-    const visibilityTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const listener = listenFn<OrchAsk>("orch-ask", event => {
       const ask = event.payload;
-      const ts = Date.now();
+      const session = ask.session_id;
+      const bound = watchRef.current?.binding;
+      if (!alive || ask.project !== project || (bound && bound.sessionId !== session)) return;
       void invokeFn("app_log", {
-        line: `ask event in webview session=${ask.session_id} open=${ask.open} visible=${ask.visible} tool=${ask.tool_use_id ?? "null"} ts=${ts}`,
+        line: `ask event in webview session=${session} open=${ask.open} visible=${ask.visible} tool=${ask.tool_use_id ?? "null"} ts=${Date.now()}`,
       }).catch(() => {});
-      if (!alive || ask.project !== project) return;
-      const key = askKey(ask);
-      if (!ask.open) {
-        const timer = visibilityTimers.get(key);
-        if (timer) clearTimeout(timer);
-        visibilityTimers.delete(key);
-        setLiveAsks(current => {
-          if (!current[key]) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
-        return;
-      }
-      if (transcriptAnswered(ask, chatRef.current)) return;
-      if (ask.visible) {
-        const timer = visibilityTimers.get(key);
-        if (timer) clearTimeout(timer);
-        visibilityTimers.delete(key);
-        void invokeFn("app_log", {
-          line: `ask visible session=${ask.session_id} via=permission-request ts=${ts}`,
-        }).catch(() => {});
-      } else if (!visibilityTimers.has(key)) {
-        visibilityTimers.set(key, setTimeout(() => {
-          visibilityTimers.delete(key);
-          if (!alive) return;
-          const fallbackTs = Date.now();
-          setLiveAsks(current => current[key]
-            ? { ...current, [key]: { ...current[key], visible: true } }
-            : current);
-          void invokeFn("app_log", {
-            line: `ask visible session=${ask.session_id} via=fallback ts=${fallbackTs}`,
-          }).catch(() => {});
-        }, 1_500));
-      }
+      // One sidecar per session. A replay can cross a newer open, and a close
+      // belongs to the tool and hook timestamp it names.
       setLiveAsks(current => {
-        const existing = current[key];
-        return { ...current, [key]: { ...ask, target: existing?.target ?? null } };
+        const previous = current[session];
+        if (ask.open) {
+          if (previous && previous.ts > ask.ts) return current;
+          return { ...current, [session]: ask };
+        }
+        if (!previous || askKey(previous) !== askKey(ask) || previous.ts !== ask.ts) return current;
+        const next = { ...current };
+        delete next[session];
+        return next;
       });
-      invokeFn<string | null>("ask_target", { sessionId: ask.session_id }).then(answerTarget => {
-        if (!alive) return;
-        setLiveAsks(current => current[key]
-          ? { ...current, [key]: { ...current[key], target: answerTarget } }
-          : current);
-      }).catch(() => {});
     });
     listener.then(unlisten => {
       if (!alive) { unlisten(); return; }
@@ -679,7 +742,6 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
     return () => {
       alive = false;
       off?.();
-      for (const timer of visibilityTimers.values()) clearTimeout(timer);
     };
   }, [history, project, scope, invokeFn, listenFn]);
 
@@ -952,23 +1014,34 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
     return () => { alive = false; drop(); void un.then(f => f()); };
   }, [history, project, invokeFn, listenFn]);
 
-  // A transcript result is also a close signal: Claude can omit the closing hook, but a card must
-  // never remain answerable after the answer is recorded (#6533 stale-open protection).
+  // A result closes an ask even when the closing hook was omitted. Only compare
+  // against the bound session's results, since tool ids are local to a session.
+  const showPrompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
+  const offer = !history && target && binding ? liveAsks[binding.sessionId] : null;
+  const pendingAsk = offer && offer.project === project && !transcriptAnswered(offer, chat) ? offer : null;
+  const blocked = status === "blocked";
+  const busAsk = pendingAsk?.kind === "relay_ask";
+  const locked = blocked || !!(pendingAsk && !busAsk && !pendingAsk.dialog);
+  const live = useLiveAsk(showPrompts || busAsk ? pendingAsk : null, binding?.pane, invokeFn);
+  const activeLiveAsk = live?.dialog ? null : live;
+  const dialog = blocked ? live?.dialog : undefined;
+  const showTerminal = !!target && !history && locked && (!activeLiveAsk || busAsk);
+  const unknown = showTerminal && blocked && showPrompts && !dialog;
+  const currentOffer = useRef<LiveAsk | null>(null);
+  currentOffer.current = !busAsk && (!live?.dialog || blocked) ? live : null;
+  const [preview, setPreview] = useState("");
   useEffect(() => {
-    setLiveAsks(current => {
-      let changed = false;
-      const next: Record<string, LiveAsk> = {};
-      for (const [key, ask] of Object.entries(current)) {
-        if (transcriptAnswered(ask, chat)) changed = true;
-        else next[key] = ask;
-      }
-      return changed ? next : current;
-    });
-  }, [chat.results]);
-  const liveAskList = Object.values(liveAsks).filter(ask =>
-    target && ask.project === project && ask.session_id === binding?.sessionId)
-    .map(ask => ask.target === binding?.pane ? ask : { ...ask, target: null });
-  const activeLiveAsk = liveAskList[liveAskList.length - 1] ?? null;
+    setPreview("");
+    if (!unknown || !active || !binding) return;
+    let reading = true;
+    invokeFn<string>("chat_prompt_screen", { generation: active.generation, sessionId: binding.sessionId })
+      .then(text => { if (reading) setPreview(text); })
+      .catch(() => { /* Open Terminal remains available if the read fails. */ });
+    return () => { reading = false; };
+  }, [unknown, active, binding, invokeFn]);
+  useEffect(() => {
+    if (pinnedRef.current && (live || showTerminal)) foot.current?.scrollIntoView({ behavior: "smooth" });
+  }, [live, showTerminal, preview]);
   const openAsk: OpenQuestion | null = activeLiveAsk
     ? { tool_id: activeLiveAsk.tool_use_id ?? askKey(activeLiveAsk), questions: activeLiveAsk.questions }
     : null;
@@ -1015,7 +1088,8 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   // it counts as the turn having asked before the asking turn lands.
   const turnAsked = declared !== null || lastSpeechRole === "assistant";
   const chipsVisible =
-    !hasSeveralQuestions(openAsk) && !history && !!(activeLiveAsk?.target ?? target) && !working && suggestions.length > 0 &&
+    (!locked || (activeLiveAsk?.visible && !busAsk)) && !hasSeveralQuestions(openAsk) &&
+    !history && !!target && !working && suggestions.length > 0 &&
     (turnAsked || ccChip !== null) && !composerDraft.trim() && !chipsDismissed;
   useEffect(() => { setChipsDismissed(false); }, [orchestratorTexts, ccChip]);
   // #5993: whenever the chip row should show but is hidden, one line traces the first gate
@@ -1076,16 +1150,28 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
   const liveness = !history && surface && !target
     ? { live: false, why: "Waiting to verify the session in this pane" }
     : sessionLiveness(status, target);
-  const answerAsk = useCallback(async (ask: LiveAsk, data: string) => {
-    if (!input || !target || !ask.target || !active || watchRef.current !== active || ask.session_id !== active.binding?.sessionId) {
+  const answering = useRef<LiveAsk | null>(null);
+  const answerAsk = useCallback(async (ask: LiveAsk, pick: PromptPick) => {
+    if (!input || !target || !ask.visible || !ask.target || ask.target !== binding?.pane ||
+        !active || watchRef.current !== active || ask.session_id !== binding.sessionId) {
       throw new Error("No pane hosts this session — answer it in its terminal.");
     }
+    if (answering.current === ask) return;
+    answering.current = ask;
     const clickedAt = Date.now();
     void invokeFn("app_log", {
       line: `ask answer clicked session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${clickedAt}`,
     }).catch(() => {});
     try {
-      await input.run(() => deps.answerAtSession(ask.session_id, data, target));
+      await input.run(() => {
+        if (currentOffer.current !== ask || watchRef.current !== active) {
+          throw new Error("The terminal prompt changed. Nothing was sent.");
+        }
+        return deps.answerAtSession({
+          generation: active.generation, sessionId: ask.session_id, project, toolId: ask.tool_use_id,
+          ts: ask.ts, questions: ask.questions, dialog: ask.dialog, ...pick,
+        });
+      });
       const resolvedAt = Date.now();
       void invokeFn("app_log", {
         line: `ask answer resolved session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${resolvedAt}`,
@@ -1096,9 +1182,10 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
       void invokeFn("app_log", {
         line: `ask answer rejected session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${Date.now()} error=${message}`,
       }).catch(() => {});
+      if (answering.current === ask) answering.current = null;
       throw error;
     }
-  }, [deps, invokeFn, project, sync, active, target, input]);
+  }, [deps, invokeFn, project, sync, active, binding, target, input]);
   const side = dock === "right";
   const hosted = dock === "pane";
 
@@ -1338,7 +1425,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
         {/* The "session continued" divider is a TURN now (#5646): applySessionChanged keeps the
             predecessor thread and appends a divider item, so a second panel-level rule here would
             draw the same line twice. */}
-        {target && !chat.turns.length && !echoes.length && !liveAskList.length && !chat.continued && !error && (
+        {target && !chat.turns.length && !echoes.length && !activeLiveAsk && !showTerminal && !chat.continued && !error && (
           <div className={`px-1 py-2 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed text-tr-muted ${v2 ? "mx-4 mt-2" : ""}`}>
             {history
               ? "Nothing renderable was written to this session transcript."
@@ -1414,14 +1501,18 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
         )}
         {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} working={working} onSent={sync}
           send={(text, target) => invokeFn("pane_send", { target, text })} />}
-        {liveAskList.map(ask => (
-          <div key={askKey(ask)} className={`mb-3 ${v2 ? "px-4" : ""}`}>
+        {activeLiveAsk && (
+          <div key={JSON.stringify([askKey(activeLiveAsk), activeLiveAsk.ts, activeLiveAsk.questions])} className={`mb-3 ${v2 ? "px-4" : ""}`}>
             <div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">
-              session · {ask.session_id.slice(0, 8)}
+              session · {activeLiveAsk.session_id.slice(0, 8)}
             </div>
-            <LiveAskCard ask={ask} onAnswer={answerAsk} invokeFn={invokeFn} />
+            {busAsk ? <div data-testid="ask-card" className="text-v2-body">{activeLiveAsk.questions[0]?.question}</div>
+              : <LiveAskCard ask={activeLiveAsk} onAnswer={answerAsk} invokeFn={invokeFn} />}
           </div>
-        ))}
+        )}
+        {showTerminal && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
+          dialog={dialog} preview={unknown ? preview : ""} open={() => openWorkspaceSeat(project, seat)}
+          choose={dialog && live?.visible && live.target === binding?.pane ? choice => answerAsk(live, { choice }) : undefined} />}
         <div ref={foot} />
       </div>
       {!pinned && v2 && (
@@ -1495,8 +1586,7 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
             if (activeLiveAsk && askQuestion) {
               const idx = askQuestion.options.findIndex(o => o.label === text);
               if (idx >= 0) {
-                void invokeFn<string>("answer_keystrokes", { question: askQuestion, picks: [idx], other: null })
-                  .then(data => { if (data) return answerAsk(activeLiveAsk, data); })
+                void answerAsk(activeLiveAsk, { answers: [{ picks: [idx], other: null }] })
                   .catch(error => { void invokeFn("app_log", { line: `ask suggestion failed: ${String(error)}` }).catch(() => {}); });
                 return;
               }
@@ -1510,8 +1600,8 @@ export function Chat({ project, seat = "orchestrator", machine, sessionId, dock,
       {!history && <ComposerView
         project={project}
         target={target}
-        live={liveness.live}
-        liveWhy={liveness.why}
+        live={liveness.live && !locked}
+        liveWhy={locked ? "Answer the terminal prompt before sending a message." : liveness.why}
         blockedAsk={openAsk}
         model={dial.model}
         modelSource={dial.source}

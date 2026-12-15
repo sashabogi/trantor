@@ -110,3 +110,34 @@ export function saveDismissedAt(frac: number | null, store: Store | null = domSt
   // loadDismissedAt decodes back to null (Number("none") is NaN).
   try { store?.setItem(DISMISSED_KEY, frac === null ? "none" : String(frac)); } catch { /* refusing store — this session only */ }
 }
+
+const TERMINAL_PROMPTS = "trantor.chat.terminalPrompts";
+const promptListeners = new Set<() => void>();
+let temporaryChoice: boolean | undefined;
+
+export function terminalPromptsEnabled(): boolean {
+  if (temporaryChoice !== undefined) return temporaryChoice;
+  try { return domStore()?.getItem(TERMINAL_PROMPTS) !== "off"; }
+  catch { return true; }
+}
+
+export function saveTerminalPrompts(enabled: boolean): void {
+  temporaryChoice = enabled;
+  try {
+    const store = domStore();
+    if (store) {
+      store.setItem(TERMINAL_PROMPTS, enabled ? "on" : "off");
+      temporaryChoice = undefined;
+    }
+  } catch { /* Keep the preference in memory when storage is unavailable. */ }
+  promptListeners.forEach(listener => listener());
+}
+
+export function watchTerminalPrompts(listener: () => void) {
+  promptListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    promptListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}

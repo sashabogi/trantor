@@ -320,6 +320,8 @@ pub fn run() {
             pane_mode::pane_mode_set,
             ask_answer,
             asks::ask_watch,
+            asks::chat_prompt_screen,
+            asks::chat_prompt_answer,
             asks::ask_target,
             asks::ask_answer_session,
             asks::answer_keystrokes,

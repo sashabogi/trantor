@@ -1,10 +1,13 @@
-import { useCallback, useState } from "react";
+import { Toggle } from "../../ui/Toggle";
+import { terminalPromptsEnabled, saveTerminalPrompts, watchTerminalPrompts } from "../../../features/chat/prefs";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
 
 export const SESSION_WORDS = {
+  terminal: "terminal prompts in chat questions permissions elicitations",
   restore: "restore after reboot resumeOnRestore interrupted orchestrators",
   frozen: "frozen projects frozenProjects exclude automatic restore",
   retire: "idle orchestrator panes paneRetireHours off unattended sweep",
@@ -20,10 +23,14 @@ export const SESSION_WORDS = {
 };
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
+  const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
   const keep = useKeptRows(query, "Sessions and handoffs", SESSION_WORDS);
   const [picked, setPicked] = useState(project);
   const selected = projects.includes(picked) ? picked : projects[0] ?? "";
   return <div className="flex flex-col gap-4">
+    {keep.has("terminal") && <Section title="Terminal prompts in Chat" sub="Show questions, permission requests and redacted previews. When off, open Terminal to respond.">
+      <Toggle label="Show terminal prompts in Chat" on={prompts} onToggle={() => saveTerminalPrompts(!prompts)} />
+    </Section>}
     {keep.has("restore") && <StringListSetting api={api} setting="resumeOnRestore" title="Restore after reboot" projects={projects}
       description="Choose projects whose interrupted orchestrators may resume after reboot. Frozen projects remain excluded." />}
     {keep.has("frozen") && <StringListSetting api={api} setting="frozenProjects" title="Frozen projects" projects={projects}

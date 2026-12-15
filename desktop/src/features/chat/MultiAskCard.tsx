@@ -1,15 +1,12 @@
 import { useState } from "react";
-import type { InvokeArgs } from "@tauri-apps/api/core";
-import { choose, isComplete, moveTo, startPicks, toAnswers, typeOther } from "./askPicks";
+import { choose, isComplete, moveTo, startPicks, toAnswers, typeOther, type AskAnswerOut } from "./askPicks";
 import type { AskQuestion } from "./streaming";
-
-type Invoke = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
 /** The card for an ask with several questions: one at a time, picks kept as you move, and one
  *  Submit that sends every answer in question order as a single keystroke run. */
-export function MultiAskCard({ toolId, questions, enabled, waiting, invokeFn, onAnswer }: {
-  toolId: string | null; questions: AskQuestion[]; enabled: boolean; waiting: boolean;
-  invokeFn: Invoke; onAnswer: (toolId: string | null, data: string) => Promise<void>;
+export function MultiAskCard({ questions, enabled, waiting, onAnswer }: {
+  questions: AskQuestion[]; enabled: boolean; waiting: boolean;
+  onAnswer: (answers: AskAnswerOut[]) => Promise<void>;
 }) {
   const [state, setState] = useState(() => startPicks(questions));
   const [busy, setBusy] = useState(false);
@@ -24,8 +21,7 @@ export function MultiAskCard({ toolId, questions, enabled, waiting, invokeFn, on
     if (off || !isComplete(state)) return;
     setBusy(true); setError(null);
     try {
-      const data = await invokeFn<string>("answer_all_keystrokes", { questions, answers: toAnswers(state) });
-      if (data) await onAnswer(toolId, data);
+      await onAnswer(toAnswers(state));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

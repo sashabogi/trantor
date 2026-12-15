@@ -2,9 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import type { InvokeArgs } from "@tauri-apps/api/core";
 import { MultiAskCard } from "./MultiAskCard";
-import { choose, hasSeveralQuestions, isComplete, startPicks, toAnswers, typeOther } from "./askPicks";
+import { choose, hasSeveralQuestions, isComplete, startPicks, toAnswers, typeOther, type AskAnswerOut } from "./askPicks";
 import type { AskQuestion } from "./streaming";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -54,20 +53,15 @@ describe("MultiAskCard", () => {
   afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
 
   function mount() {
-    const calls: Array<{ cmd: string; args?: InvokeArgs }> = [];
-    const sent: string[] = [];
-    const invokeFn = <T,>(cmd: string, args?: InvokeArgs): Promise<T> => {
-      calls.push({ cmd, args });
-      return Promise.resolve(JSON.parse('"KEYS"'));
-    };
+    const sent: AskAnswerOut[][] = [];
     const host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
     act(() => root?.render(
-      <MultiAskCard toolId="t1" questions={questions} enabled waiting={false} invokeFn={invokeFn}
-        onAnswer={async (_id, data) => { sent.push(data); }} />,
+      <MultiAskCard questions={questions} enabled waiting={false}
+        onAnswer={async answers => { sent.push(answers); }} />,
     ));
-    return { host, calls, sent };
+    return { host, sent };
   }
   const buttons = (host: HTMLElement) => [...host.querySelectorAll("button")];
   const byText = (host: HTMLElement, text: string) => {
@@ -79,7 +73,7 @@ describe("MultiAskCard", () => {
   const counter = (host: HTMLElement) => host.querySelector("[data-testid=ask-counter]")?.textContent;
 
   it("moves with Next and Back, keeps picks, and submits all answers in order", async () => {
-    const { host, calls, sent } = mount();
+    const { host, sent } = mount();
     expect(counter(host)).toBe("Question 1 of 3");
     expect(byText(host, "Back").disabled).toBe(true);
     expect(byText(host, "Submit").disabled).toBe(true);
@@ -99,16 +93,10 @@ describe("MultiAskCard", () => {
     expect(byText(host, "Two").getAttribute("aria-pressed")).toBe("true");
     click(byText(host, "Submit"));
     await act(async () => {});
-    expect(calls).toHaveLength(1);
-    expect(calls[0].cmd).toBe("answer_all_keystrokes");
-    expect(calls[0].args).toEqual({
-      questions,
-      answers: [
-        { picks: [1], other: null },
-        { picks: [0, 1], other: null },
-        { picks: [0], other: null },
-      ],
-    });
-    expect(sent).toEqual(["KEYS"]);
+    expect(sent).toEqual([[
+      { picks: [1], other: null },
+      { picks: [0, 1], other: null },
+      { picks: [0], other: null },
+    ]]);
   });
 });

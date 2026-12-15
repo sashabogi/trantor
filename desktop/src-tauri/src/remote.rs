@@ -294,7 +294,7 @@ fn hosted() -> Result<Vec<local_sessions::HerdrSeat>, String> {
 /// A question asked from inside a Code Mode REPL script: Claude Code gives its inner tool calls a
 /// `repl_` tool_use_id.
 fn is_repl_question(block: &Value) -> bool {
-    block["tool_id"].as_str().is_some_and(|id| id.starts_with("repl_"))
+    block["tool_id"].as_str().is_some_and(asks::repl_question)
 }
 
 #[derive(Default)]
@@ -729,7 +729,7 @@ where
     };
     let keys = answers
         .ok()
-        .and_then(|answers| asks::live_answer_keys(dir, session, tool_id, answers));
+        .and_then(|answers| asks::live_answer_keys(dir, session, Some(tool_id), answers));
     let Some(keys) = keys else {
         return panes::PromptDelivery {
             outcome: "stale",
