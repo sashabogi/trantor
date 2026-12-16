@@ -36,8 +36,9 @@ def process_arguments(raw):
     return executable, argv, offset
 
 
-def marker_environment(raw):
-    _, _, offset = process_arguments(raw)
+def marker_environment(raw, offset=None):
+    if offset is None:
+        _, _, offset = process_arguments(raw)
     markers = {}
     allowed = {'TRANTOR_AGENT_IDENTITY', 'RELAY_SESSION', 'CLAUDE_CODE_SESSION_ID',
                'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT'}
@@ -51,23 +52,22 @@ def marker_environment(raw):
     return markers
 
 
-def arguments_and_markers(libc, pid, include_environment):
+def arguments_and_markers(libc, pid, include_environment, data):
     mib = (c.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
-    size = c.c_size_t(1024 * 1024)
-    data = c.create_string_buffer(size.value)
+    size = c.c_size_t(c.sizeof(data))
     unavailable = {'argv': None, 'executable': '', 'env': {}}
     if libc.sysctl(mib, 3, data, c.byref(size), None, 0) != 0:
         return unavailable
     try:
-        raw = data.raw[:size.value]
-        executable, argv, _ = process_arguments(raw)
+        raw = c.string_at(data, size.value)
+        executable, argv, offset = process_arguments(raw)
         return {'executable': executable, 'argv': argv,
-                'env': marker_environment(raw) if include_environment else {}}
+                'env': marker_environment(raw, offset) if include_environment else {}}
     except (ValueError, struct.error):
         return unavailable
 
 
-def row_for(libproc, libc, pid, known):
+def row_for(libproc, libc, pid, known, data):
     bsd, task = BsdInfo(), TaskInfo()
     if libproc.proc_pidinfo(pid, 3, 0, c.byref(bsd), c.sizeof(bsd)) != c.sizeof(bsd):
         return None
@@ -76,7 +76,7 @@ def row_for(libproc, libc, pid, known):
     if libproc.proc_pidinfo(pid, 4, 0, c.byref(task), c.sizeof(task)) != c.sizeof(task):
         return None
     start = f'{bsd.start_sec}:{bsd.start_usec}'
-    metadata = arguments_and_markers(libc, pid, f'{pid}:{start}' not in known)
+    metadata = arguments_and_markers(libc, pid, f'{pid}:{start}' not in known, data)
     after = BsdInfo()
     if libproc.proc_pidinfo(pid, 3, 0, c.byref(after), c.sizeof(after)) != c.sizeof(after):
         return None
@@ -100,7 +100,9 @@ def main():
             raise RuntimeError('proc_listpids failed')
         pids = list(buffer[:count // 4])
     known = set(request.get('known', []))
-    rows = [row_for(libproc, libc, pid, known) for pid in pids if pid > 1]
+    # KERN_PROCARGS2 writes only the returned byte count. Reuse one buffer across the scan.
+    data = c.create_string_buffer(1024 * 1024)
+    rows = [row_for(libproc, libc, pid, known, data) for pid in pids if pid > 1]
     print(json.dumps([row for row in rows if row]))
 
 

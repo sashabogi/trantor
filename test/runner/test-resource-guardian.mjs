@@ -235,8 +235,9 @@ class FakeKernel:
         m.c.memmove(destination, m.c.byref(value), size)
         return size
 kernel = FakeKernel()
-first = m.row_for(kernel, kernel, 42, set())
-known = m.row_for(kernel, kernel, 42, {'42:100:0'})
+data = m.c.create_string_buffer(1024 * 1024)
+first = m.row_for(kernel, kernel, 42, set(), data)
+known = m.row_for(kernel, kernel, 42, {'42:100:0'}, data)
 assert first['env'] == {'RELAY_SESSION': 'seat-a:example'}
 assert known['env'] == {}
 assert first['argv'] == known['argv'] == ['node', '/repo/node_modules/vitest/vitest.mjs']
@@ -738,4 +739,30 @@ test('owner text states observation or completed enforcement with thresholds and
     // #15751: app name, memory and the one thing to do lead; PIDs come last.
     else assert.match(text, /^worker stopped by the resource guardian: 3.00 GiB RSS released \(estimate\)\. To keep worker running in future, add "worker" to resourceGuardian.keep in config.json and restart the guardian\..*Processes stopped: 10 worker$/);
   }
+});
+
+test('Mac full sampling has a bounded longer deadline, PID rechecks remain short', () => {
+  const timeouts = [];
+  const command = (file, args, options) => { timeouts.push(options.timeout); return '[]'; };
+  processSnapshot({ platform: 'darwin', command });
+  processSnapshot({ platform: 'darwin', command, pid: 101 });
+  assert.deepEqual(timeouts, [12000, 4000]);
+});
+
+test('running guardian reloads config safely and returns to dry run on removal', async t => {
+  const bus = scratch(t);
+  const file = join(bus, 'config.json');
+  const runtime = createGuardianRuntime({ bus, snapshot: async () => [], health: async () => ({}),
+    signal: () => assert.fail('unexpected signal'), log: () => {} });
+  assert.equal(runtime.config.dryRun, true);
+  writeFileSync(file, JSON.stringify({ resourceGuardian: { dryRun: false, sampleMs: 6000 } }));
+  await runtime.tick();
+  assert.equal(runtime.config.dryRun, false);
+  assert.equal(runtime.config.sampleMs, 6000);
+  writeFileSync(file, '{"resourceGuardian":{"sampleMs":-1}}');
+  await assert.rejects(runtime.tick(), /must be positive/);
+  rmSync(file);
+  await runtime.tick();
+  assert.equal(runtime.config.dryRun, true);
+  assert.equal(runtime.config.sampleMs, 5000);
 });
