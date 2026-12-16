@@ -926,8 +926,13 @@ fn recent_picker(pane: &str) -> String {
         .unwrap_or_default()
 }
 
+// Claude Code adds a box gutter to every wrapped question row and a cursor to the active choice.
+fn picker_layout(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{2500}'..='\u{257f}' | '❯')
+}
+
 fn compact(text: &str) -> String {
-    text.split_whitespace().collect()
+    text.chars().filter(|&ch| !picker_layout(ch)).collect()
 }
 
 // An old picker can have the same labels. Only accept the title immediately
@@ -937,14 +942,13 @@ fn clipped_title_matches(recent: &str, visible: &str, title: &str, question: &As
         return false;
     }
     let rows: Vec<_> = recent.lines().collect();
-    let Some(first) = rows.iter().rposition(|row| {
-        row.trim_start().trim_start_matches('❯').trim_start().starts_with("1.")
-    }) else { return false };
+    let Some(first) = rows.iter().rposition(|row| row.trim_start_matches(picker_layout).starts_with("1."))
+    else { return false };
     let choices = compact(&rows[first..].join(""));
     let Some(label) = question.options.first().map(|option| compact(&option.label)) else {
         return false;
     };
-    let first_choice = choices.trim_start_matches('❯').trim_start_matches("1.").trim_start_matches('☐');
+    let first_choice = choices.trim_start_matches("1.").trim_start_matches('☐');
     !label.is_empty() && first_choice.starts_with(&label) && compact(&rows[..first].join("")).ends_with(title)
 }
 
@@ -1618,6 +1622,45 @@ mod tests {
     }
 
     #[test]
+    fn chat_matches_a_question_wrapped_in_the_picker_gutter() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("toolu_drill"), "/tmp/trantor");
+        let mut ask = read_sidecar(&path, |_| Some("trantor".into())).unwrap();
+        ask.kind = "AskUserQuestion".into();
+        ask.visible = true;
+        ask.questions[0].question = concat!(
+            "Which approach should the team take when preparing the next release ",
+            "given the number of changes still waiting for approval ",
+            "and the remaining time for review?"
+        ).into();
+        ask.questions[0].options = ["Freeze and batch review", "Keep merging", "Delay the release"]
+            .map(|label| AskOption { label: label.into(), description: String::new() })
+            .to_vec();
+        let screen = [
+            "  Ask · Drill",
+            "  │ Which approach should the team take when preparing the next release",
+            "  │ given the number of changes still waiting for approval",
+            "  │ and the remaining time for review?",
+            "  ❯ 1. Freeze and batch review",
+            "       Review all pending changes together.",
+            "    2. Keep merging",
+            "    3. Delay the release",
+            "    4. Type something else",
+            "  ↑/↓ to navigate · enter to select · esc to cancel",
+        ].join("\n");
+        let mut trace = prompt_request(&ask).trace();
+        let proof = check_visibility(
+            &ask, "working", || screen.clone(), || panic!("title is visible"), &mut trace,
+        );
+        assert_eq!(proof, Ok(VisibilityProof::Screen), "{}", trace.screen);
+        assert!(trace.screen.contains("title_match=true option_match=true"));
+        let other = screen.replace("waiting for approval", "already approved");
+        let proof = check_visibility(&ask, "working", || other.clone(), || other.clone(), &mut trace);
+        assert_eq!(proof, Err("screen-question"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn chat_matches_a_tall_picker_with_the_title_above_the_visible_rows() {
         let dir = temp_dir();
         let path = dir.join("sid.json");
@@ -1648,7 +1691,8 @@ mod tests {
         rows.extend(["4. Type something.", "Enter to select"].map(String::from));
         assert_eq!(rows.len(), 23);
         let visible = rows.join("\n");
-        let recent = format!("{}\n\n{visible}", title.replace("the team", "the\n   team"));
+        let wrapped = title.replace("the team", "the\n  ┃ team").replace("still waiting", "still\n  │ waiting");
+        let recent = format!("  ╭ {wrapped}\n  ╰────\n\n{visible}");
         let mut request = prompt_request(&ask);
         request.answers.as_mut().unwrap()[0].picks = vec![1];
         let mut sent = String::new();
