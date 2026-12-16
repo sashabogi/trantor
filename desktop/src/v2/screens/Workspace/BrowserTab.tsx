@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 // and the placeholder the native webview covers (#14489 contract, #14505). Wave 2 (#14516) adds the
 // page strip (D), the Inspector and Devices buttons, the More menu, the find bar, the device bar and
 // the history/favorites/permissions panel (F); every action is one Tauri command.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { addressToUrl, drivingLine, rectOf, type BrowserPreview } from "./browserModel";
 import { BrowserFailurePage } from "./BrowserFailurePage";
@@ -121,12 +121,15 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     return () => commands.setVisible(false);
   }, [commands, state.url, state.popped_out, overlayOpen, sitesOpen, failure, serverDown]);
 
+  const toolbar = (designToggle?: ReactNode) => <BrowserToolbar designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
+    onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />;
+
   return (
     <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
-      {client && !emptyPreview && <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} header={dock && <PreviewHeader dock={dock} />} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} />}
+      {dock && <PreviewHeader dock={dock} />}
       {dock?.error && <div role="alert" className="p-2 text-v2-small text-[var(--v2-bad)]">{dock.error}</div>}
-      <BrowserToolbar onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
-        onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />
+      {client && !emptyPreview ? <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} renderToolbar={toolbar} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={read && state.project === project && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} /> : toolbar()}
+
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">

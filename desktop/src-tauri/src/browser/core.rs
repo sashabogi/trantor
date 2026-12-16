@@ -1432,6 +1432,9 @@ impl BrowserCore {
 
     /// Operator-only picker. Page is explicit so a tab switch cannot capture another page.
     pub fn design_mode(&self, project: &str, page: &str, action: &str) -> BrowserResult<Value> {
+        // Starting after a restore must create the native page before evaluating the picker.
+        // Stop/capture must not resurrect a page that the operator has already closed.
+        if action == "start" { self.ensure_live(project, false)?; }
         let page = self.find_page(project, Some(page))?;
         match action {
             "start" => self.run_script(project, &page, include_str!("design_mode.js")),

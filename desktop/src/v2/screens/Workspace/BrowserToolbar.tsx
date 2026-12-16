@@ -1,6 +1,6 @@
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Icon as UIIcon } from "../../ui/Icon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, Smartphone, X } from "lucide-react";
 import { Button } from "../../ui/Button";
@@ -16,7 +16,8 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle }: {
+  designToggle?: ReactNode;
   onHome?: () => void;
   focusAddress?: number;
   browser: BrowserView;
@@ -119,6 +120,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             <UIIcon icon={Smartphone} size={14} aria-hidden /><span className="v2-mono text-v2-small">{state.emulation.w}</span>
           </button>
         ) : <IconButton label="Devices" title="Device emulation" size={28} aria-pressed={devicesOn} onClick={() => setDevicesOn(o => !o)}><UIIcon icon={Smartphone} size={14} aria-hidden /></IconButton>)}
+        {designToggle}
         <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />
         {onPutBack ? (
           <Button size="sm" aria-label="Put back into the Workspace" title="Put back · the page returns to the Browser tab" onClick={onPutBack}

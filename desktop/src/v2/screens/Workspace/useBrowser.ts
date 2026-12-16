@@ -81,16 +81,20 @@ export function useBrowser(project: string): BrowserView {
 
   useEffect(() => {
     let alive = true;
+    let receivedState = false;
+    setRead(false);
     const subs = [
       listen<BrowserState>(BROWSER_STATE_EVENT, e => {
-        if (e.payload.project !== project) return;
+        if (!alive || e.payload.project !== project) return;
+        receivedState = true;
+        setRead(true);
         setState(normalize(e.payload));
         void invoke<BrowserStep[]>("browser_steps", { project }).then(s => { if (alive && Array.isArray(s)) setSteps(s); }).catch(() => {});
       }),
       listen<BrowserAsk>(BROWSER_ASK_EVENT, e => { if (e.payload.project === project) setAsk(e.payload); }),
     ];
     invoke<BrowserState>("browser_state", { project })
-      .then(known => { if (alive) { setRead(true); if (known) setState(normalize(known)); } })
+      .then(known => { if (alive) { setRead(true); if (known && !receivedState) setState(normalize(known)); } })
       .catch(() => { if (alive) setRead(true); });
     return () => {
       alive = false;
