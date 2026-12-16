@@ -105,18 +105,16 @@ afterEach(() => {
   takeOpenIntent("trantor"); resetOpenTabs(); clearGraphBack();
 });
 
-const flush = () => act(async () => { await new Promise(r => setTimeout(r, 30)); });
 const mount = async (onNavigate: (s: string) => void = () => undefined, panes = PANES) => {
   await act(async () => {
     root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={onNavigate} /></WorkspacePanesContext.Provider>);
   });
-  await flush(); await flush();
 };
 const docTabs = () => [...host.querySelectorAll('[role="tablist"][aria-label="Open documents"] [role="tab"]')].map(t => t.id.replace(/^doc-tab-/, ""));
 const activeDoc = () => host.querySelector('[role="tablist"][aria-label="Open documents"] [role="tab"][aria-selected="true"]')?.id.replace(/^doc-tab-/, "") ?? null;
 const column = () => host.querySelector('aside[aria-label="Source control"]');
 const button = (text: string, scope: ParentNode = host) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === text) ?? null;
-const click = async (el: Element | null) => { expect(el).not.toBeNull(); await act(async () => { if (el instanceof HTMLElement) el.click(); }); await flush(); };
+const click = async (el: Element | null) => { expect(el).not.toBeNull(); await act(async () => { if (el instanceof HTMLElement) el.click(); }); };
 const typeInto = async (field: HTMLTextAreaElement | null, text: string) => {
   expect(field).not.toBeNull();
   await act(async () => {
@@ -124,7 +122,7 @@ const typeInto = async (field: HTMLTextAreaElement | null, text: string) => {
     field?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-const setMode = async (mode: "developer" | "orchestrator") => { await act(async () => { saveMode(mode); }); await flush(); };
+const setMode = async (mode: "developer" | "orchestrator") => { await act(async () => { saveMode(mode); }); };
 
 describe("lenses without Code", () => {
   it("has five lenses in one order in every mode, and Developer and Mixed land on the Workspace", () => {
@@ -164,7 +162,6 @@ describe("the Developer layout", () => {
     await switchSeats(right());
     expect(center?.querySelector('[data-review-target="diff:"]')).toBeTruthy();
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
-    await flush();
     await click(center?.querySelector('[aria-label="Close a.mjs"]') ?? null);
     expect(activeDoc()).toBe("file::README.md");
     expect(right()?.querySelector("[data-ws-seats]")).toBeTruthy();
@@ -219,7 +216,6 @@ describe("the Developer layout", () => {
     await act(async () => { preview?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
     expect(center?.querySelector("[data-review-tab][data-preview]")).toBeNull();
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
-    await flush();
     expect(activeDoc()).toBe("file::README.md");
     expect(preview?.getAttribute("aria-selected")).toBe("false");
     await click(preview ?? null);
@@ -312,7 +308,6 @@ describe("the Developer layout", () => {
     expect(docTabs()).toEqual(["diff::bin/a.mjs"]);
     expect(host.querySelector('[data-testid="document-body"]')?.textContent).toContain("new");
     await click(button("Files", column() ?? host));
-    await flush();
     await click(column()?.querySelector('[role="treeitem"][data-path="README.md"]') ?? null);
     expect(docTabs()).toEqual(["diff::bin/a.mjs", "file::README.md"]);
     expect(activeDoc()).toBe("file::README.md");
@@ -373,10 +368,8 @@ describe("the Developer layout", () => {
     await act(async () => { togglePanel("right"); });
     expect(terminal?.closest("[data-agent-parking]")).toBeTruthy();
     await act(async () => { sendBottomPanel("show-agent"); });
-    await flush();
     expect(host.querySelector('[aria-label="Session column"] [data-interactive="true"]')).toBe(terminal);
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "README.md" }); });
-    await flush();
     const editor = host.querySelector('textarea[aria-label="Editor README.md"]');
     expect(editor).not.toBeNull();
     const seat = (name: string) => [...host.querySelectorAll('[aria-label="Seats"] [role="tab"]')].find(t => t.getAttribute("aria-label")?.startsWith(name)) ?? null;
@@ -395,7 +388,7 @@ describe("the Developer layout", () => {
   it("registers Focus search in files, which shows the Search view", async () => {
     await mount();
     await click(button("Changes", column() ?? host));
-    await act(async () => { getCommands().find(c => c.id === "search.inFiles")?.run(); await new Promise(r => setTimeout(r, 10)); });
+    await act(async () => { getCommands().find(c => c.id === "search.inFiles")?.run(); });
     expect(column()?.querySelector('[role="group"][aria-label="Source control view"] button[aria-pressed="true"]')?.textContent).toBe("Search");
   });
 
@@ -408,7 +401,6 @@ describe("the Developer layout", () => {
     await act(async () => {
       root.render(<WorkspacePanesContext.Provider value={panes}><WorkspaceScreen client={client()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
     });
-    await flush(); await flush();
     expect(host.querySelector('[data-preview="markdown"]')).not.toBeNull();
     // One title row: the context row names it once; the body below (preview toolbar included) never repeats it.
     const context = host.querySelector("[data-context-row]")?.textContent ?? "";
@@ -471,7 +463,6 @@ describe("switching modes keeps work", () => {
     await mount();
     for (const path of ["one.ts", "two.ts", "three.ts", "four.ts"]) {
       await act(async () => { setOpenIntent("trantor", { kind: "file", path }); });
-      await flush();
     }
     await click(button("4 open"));
     const menu = () => host.querySelector('[role="menu"][aria-label="Open files"]');
@@ -509,7 +500,6 @@ describe("switching modes keeps work", () => {
     expect(views.every(t => !t.textContent)).toBe(true);
     expect(host.querySelector('[aria-label="Scroll tabs right"]')).not.toBeNull();
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "four.ts" }); });
-    await flush();
     expect(scrolled).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
     vi.restoreAllMocks();
   });
@@ -549,11 +539,8 @@ describe("intents that opened Code land in the Workspace", () => {
   it("change, conflict and commit intents open the diff, the merge view and the history document", async () => {
     await mount();
     await act(async () => { setOpenIntent("trantor", { kind: "change", path: "bin/a.mjs" }); });
-    await flush();
     await act(async () => { setOpenIntent("trantor", { kind: "conflict", path: "src/c.ts" }); });
-    await flush();
     await act(async () => { setOpenIntent("trantor", { kind: "commit", sha: "fedcba9" }); });
-    await flush();
     expect(docTabs()).toEqual(["diff::bin/a.mjs", "conflict:", "history:"]);
     expect(host.querySelector('[data-testid="history-document"]')?.textContent).toContain("Land the checkout panel");
   });
@@ -561,7 +548,6 @@ describe("intents that opened Code land in the Workspace", () => {
   it("a change intent for a file with no uncommitted change opens the file itself", async () => {
     setOpenIntent("trantor", { kind: "change", path: "src/clean.ts" });
     await mount();
-    await flush();
     expect(docTabs()).toEqual(["file::src/clean.ts"]);
   });
 
@@ -575,7 +561,6 @@ describe("intents that opened Code land in the Workspace", () => {
   it("a remote source-control intent opens the read-only remote review document", async () => {
     await mount();
     await act(async () => { setOpenIntent("trantor", { kind: "source-control", seat: "kimi-9", machine: "other-host" }); });
-    await flush();
     expect(docTabs()).toEqual(["remote:other-host:kimi-9"]);
     expect(host.querySelector('[data-testid="remote-code"]')).not.toBeNull();
   });
@@ -612,7 +597,6 @@ describe("Mixed mode (#14621)", () => {
     await act(async () => {
       root.render(<WorkspacePanesContext.Provider value={PANES}><WorkspaceScreen client={mixedClient()} project="trantor" onNavigate={() => undefined} /></WorkspacePanesContext.Provider>);
     });
-    await flush(); await flush();
   };
 
   it("shows the seat's per-hunk review with Approve in the Developer layout's centre", async () => {
