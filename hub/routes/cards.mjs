@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
+import { cardRow } from "../../lib/capture/status.mjs";
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
@@ -572,6 +573,21 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const last = events[events.length - 1];
       const meta = task || (last ? { id, title: last.title, project: last.project, status: "deleted", assignee: last.assignee, difficulty: last.difficulty } : null);
       return json(res, 200, { task: meta, events, messages });
+    }
+    // Capture's progress poll (#16748): the cards and the delivery mark of ONE hand-off in a single
+    // small read, so a 60-second poll never pulls the whole project board.
+    if (req.method === "GET" && P === "/capture/status") {
+      const proj = canon(q.project || "");
+      if (!proj) return json(res, 400, { error: "project required" });
+      if (!canRead(auth, proj)) return json(res, 403, { error: "forbidden" });
+      const ids = String(q.cards || "").split(",").map(Number).filter(Number.isInteger).slice(0, 200);
+      const cards = state.tasks.filter(t => ids.includes(t.id) && canon(t.project) === proj)
+        .map(cardRow);
+      const messageId = Number(q.message);
+      if (!Number.isInteger(messageId)) return json(res, 200, { project: proj, cards, message: null });
+      const sent = state.messages.find(m => m.id === messageId && canon(m.project || "") === proj);
+      const read = !!sent && Number(state.peers[sent.to]?.deliveredUpTo || 0) >= messageId;
+      return json(res, 200, { project: proj, cards, message: { id: messageId, read } });
     }
     if (req.method === "POST" && P === "/project") {        // set a project's brief (what & why)
       const b = await body(req); const k = canon(String(b.project || "").slice(0, 80));
