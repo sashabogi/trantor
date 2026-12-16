@@ -8,13 +8,7 @@ import TrantorStore
 
 @MainActor
 final class IOSProjectsTests: XCTestCase {
-    func testProjectPresentationKeepsPortraitAndAccessibilityFullHeight() {
-        for size in [CGSize(width: 466, height: 678), CGSize(width: 669, height: 951), CGSize(width: 669, height: 400)] {
-            XCTAssertEqual(ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true, size: size), .phone)
-        }
-        XCTAssertEqual(ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true, size: CGSize(width: 951, height: 669)), .duo)
-        XCTAssertEqual(ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true, size: CGSize(width: 951, height: 300)), .duo)
-        XCTAssertEqual(ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true, size: CGSize(width: 951, height: 669), typeSize: .accessibility3), .phone)
+    func testProjectHue() {
         XCTAssertEqual(ProjectHue.slot(for: "trantor"), 10)
     }
 
@@ -173,8 +167,6 @@ final class IOSProjectsTests: XCTestCase {
         }
         let short = ProjectMessageBubble(message: AttributedString("check"), mine: true)
         XCTAssertLessThan(size(short, width: 430).width, 150, "Short user messages remain compact bubbles")
-        XCTAssertEqual(ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true,
-            size: CGSize(width: 951, height: 669), typeSize: .accessibility5), .phone)
     }
 
     func testComposerRemainsEditableAtDefaultXLAndAX5() async throws {
@@ -350,24 +342,14 @@ final class IOSProjectsTests: XCTestCase {
         XCTAssertEqual(Array(ordered.prefix(3)).map(\.state), [.working, .working, .working])
     }
 
-    func testNineSeatHeaderKeepsLongStatusOnOneLine() {
-        let seats = ProjectCrewDisplay.ordered((1...9).map {
-            CrewSeatDisplay(id: "seat\($0)", name: "codex-\($0)", vendor: "codex",
-                state: $0 > 6 ? .working : .ready, cardLine: "#14986 " + String(repeating: "Title ", count: 23) + "xx")
-        })
-        let short = "3 working · codex-7 on #14986"
-        let long = short + " " + String(repeating: "Title ", count: 23) + "xx"
+    func testProjectBannerFitsAtLargeTextSizes() {
         for width: CGFloat in [280, 390, 620] {
-            for type in [DynamicTypeSize.large, .accessibility3] {
-                func header(_ line: String) -> ProjectChatHeader {
-                    ProjectChatHeader(project: "trantor", seats: seats, leaderLine: line,
-                        orchestratorWorking: true, contextFraction: 0.58)
-                }
-                let compact = size(header(short), width: width, type: type)
-                let expanded = size(header(long), width: width, type: type)
-                XCTAssertEqual(expanded.height, compact.height, accuracy: 1,
-                    "A long card title must not add status lines at \(type), width \(width)")
-                XCTAssertLessThanOrEqual(expanded.width, width + 1)
+            for type in [DynamicTypeSize.large, .xLarge, .accessibility5] {
+                let header = ProjectChatHeader(project: "trantor", host: "sasha@mac",
+                    waiting: 12, working: 14, crew: 9, contextFraction: 0.58, expanded: .constant(false))
+                let measured = size(header, width: width, type: type)
+                XCTAssertLessThanOrEqual(measured.width, width + 1)
+                XCTAssertGreaterThanOrEqual(measured.height, HitTarget.minimum)
             }
         }
     }

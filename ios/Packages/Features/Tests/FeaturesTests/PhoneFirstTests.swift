@@ -100,8 +100,6 @@ final class PhoneFirstTests: XCTestCase {
         for size in [DynamicTypeSize.large, .xLarge, .accessibility5] {
             XCTAssertFalse(ProjectListLayout.showsSummary(size: closed, regular: true, typeSize: size))
             XCTAssertEqual(ProjectListLayout.showsSummary(size: open, regular: true, typeSize: size), !size.isAccessibilitySize)
-            let layout = ProjectPresentation.resolve(shell: .tabs, regular: true, phone: true, size: open, typeSize: size)
-            XCTAssertEqual(layout, size.isAccessibilitySize ? .phone : .duo)
         }
         let fold = CGRect(x: open.width / 2, y: 0, width: 0, height: open.height)
         XCTAssertEqual(duoFoldClearInset(width: open.width, divisions: [fold]), 475.5)
@@ -134,6 +132,7 @@ final class PhoneFirstTests: XCTestCase {
                 .environment(\.horizontalSizeClass, width > 466 ? .regular : .compact)
                 .trantorTheme()
             let host = UIHostingController(rootView: content)
+            host.safeAreaRegions = [] // These are content sizes after system bar insets.
             container.addChild(host)
             host.view.frame = CGRect(origin: .zero, size: size)
             container.view.addSubview(host.view)

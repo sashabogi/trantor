@@ -6,7 +6,7 @@ final class ChatScreensTests: XCTestCase {
         app.launchArguments = ["-demo", "-project", "trantor"]
         app.launch()
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts["Context use"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["project.banner"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["The focused tests pass. I'm checking how live replies appear on the iPad."].exists)
         let composer = app.textFields["chat.composer"].exists ? app.textFields["chat.composer"] : app.textViews["chat.composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
@@ -29,7 +29,7 @@ final class ChatScreensTests: XCTestCase {
         project.tap()
         let composer = app.textFields["chat.composer"].exists ? app.textFields["chat.composer"] : app.textViews["chat.composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Context use"].exists)
+        XCTAssertTrue(app.buttons["project.banner"].exists)
         XCTAssertTrue(app.buttons["chat.ask.option.demo-project-question.0"].exists)
         XCTAssertFalse(app.buttons["chat.send"].isEnabled)
         capture("project-chat")
@@ -40,6 +40,7 @@ final class ChatScreensTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Queued"].waitForExistence(timeout: 5))
         capture("prompt-queued")
         app.swipeDown()   // the transcript dismisses the keyboard interactively; there is no keyboard toolbar
+        app.buttons["project.actions"].tap()
         app.buttons["project.board"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "iOS companion: the full build")).firstMatch.waitForExistence(timeout: 8))
         app.terminate()
@@ -72,6 +73,7 @@ final class ChatScreensTests: XCTestCase {
         let composer = app.textFields["chat.composer"].exists ? app.textFields["chat.composer"] : app.textViews["chat.composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2))
+        app.buttons["project.actions"].tap()
         app.buttons["project.crew"].tap()
         XCTAssertTrue(app.buttons["crew.add"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2))
@@ -83,25 +85,47 @@ final class ChatScreensTests: XCTestCase {
         capture("chat-keyboard-on-tap")
     }
 
-    @MainActor func testExpandedLandscapeHasNoSidebarToolbarBand() throws {
+    @MainActor func testProjectBannerOverlaysChatAndDismisses() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-project", "trantor"]
         app.launch()
         defer { app.terminate() }
-        let window = app.windows.firstMatch
-        guard max(window.frame.width, window.frame.height) >= 900 else { throw XCTSkip("Run on the open Duo") }
-        if window.frame.width < window.frame.height {
-            XCUIDevice.shared.orientation = .landscapeLeft
-            let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                window.frame.width > window.frame.height
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
+        let banner = app.buttons["project.banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        for label in ["Needs you", "In progress", "Crew"] {
+            XCTAssertTrue(banner.label.contains(label))
         }
-        let glance = app.staticTexts["At a glance"]
-        XCTAssertTrue(glance.waitForExistence(timeout: 10))
-        XCTAssertLessThan(glance.frame.minY, 50, "The glance starts at the content inset, without a sidebar toolbar row")
-        XCTAssertFalse(app.buttons["Toggle Sidebar"].exists)
-        capture("expanded-landscape-aligned")
+        let transcript = app.scrollViews["chat.transcript"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(transcript.frame.width, app.windows.firstMatch.frame.width * 0.75)
+        XCTAssertFalse(app.staticTexts["At a glance"].exists)
+        capture("project-closed")
+        let composer = app.textFields["chat.composer"].exists ? app.textFields["chat.composer"] : app.textViews["chat.composer"]
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let frame = transcript.frame
+        capture("project-keyboard")
+        let handle = app.buttons["project.collapse"]
+        banner.tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        capture("project-dropdown")
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1))
+            .withOffset(CGVector(dx: 0, dy: 20)).tap()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(transcript.frame, frame)
+        banner.tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        handle.swipeUp()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(transcript.frame, frame)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        banner.tap()
+        let question = app.buttons["Which project should we review next?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.tap()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["chat.ask.option.demo-project-question.0"].isHittable)
     }
 
     // Send empties the field with the tap while the keyboard stays up, dims Send, and shows the

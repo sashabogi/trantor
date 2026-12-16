@@ -4,14 +4,6 @@ import TrantorCore
 import TrantorDesign
 import TrantorStore
 
-enum ProjectPresentation: Equatable {
-    case phone, duo
-
-    static func resolve(shell: ShellLayout, regular: Bool, phone: Bool, size: CGSize, typeSize: DynamicTypeSize = .large) -> Self {
-        regular && size.width >= 700 && size.width > size.height && !typeSize.isAccessibilitySize ? .duo : .phone
-    }
-}
-
 enum ProjectPanel: String, Identifiable {
     case board, crew, seats, actions, settings
     var id: String { rawValue }
@@ -67,46 +59,18 @@ enum ProjectCrewDisplay {
 
 struct ProjectView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.shellLayout) private var shell
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
     let project: String
-    var besideList = false
     private var panel: Binding<ProjectPanel?> {
         Binding(get: { model.openProjectSection.flatMap(ProjectPanel.init(rawValue:)) },
                 set: { model.openProjectSection = $0?.rawValue })
     }
     @State private var photos = ChatAttachmentQueue()
 
-    private var cards: [Card] { model.board.project == project ? model.board.cards : [] }
-    private var peers: [Peer] { model.crew(project: project).seats.sorted { $0.session < $1.session } }
-    private var seats: [CrewSeatDisplay] {
-        ProjectCrewDisplay.ordered(peers.map { ProjectCrewDisplay.seat($0, cards: cards) })
-    }
     private var chat: ChatStore { model.chat(project: project) }
-    private var leaderLine: String {
-        ProjectCrewDisplay.leaderLine(seats: seats, orchestratorWorking: chat.snapshot.meta.working,
-                                     blocked: chat.snapshot.meta.blocked, includeTitle: false)
-    }
 
     var body: some View {
-        GeometryReader { geometry in
-            let pose = DuoPose.read(geometry)
-            let wide = ProjectPresentation.resolve(shell: shell, regular: sizeClass == .regular,
-                phone: UIDevice.current.userInterfaceIdiom == .phone, size: geometry.size, typeSize: typeSize) == .duo
-            if !besideList && !typeSize.isAccessibilitySize &&
-                (pose == .landscape || pose == .portrait || (pose == .single && wide)) {
-                DuoSplitView {
-                    // A live preview can occupy this pane when the hub advertises one.
-                    ProjectOverview(project: project).conversationPane(glow: Palette.warnText)
-                } detail: {
-                    conversation
-                }
-            } else {
-                conversation
-            }
-        }
-        .background(Palette.bg)
+        ProjectChatView(store: chat, photos: photos)
+        .conversationPane(glow: chat.pendingQuestions.isEmpty && chat.snapshot.prompt == nil ? Palette.working : Palette.warn)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -140,12 +104,6 @@ struct ProjectView: View {
             if target != nil { panel.wrappedValue = nil }
         }
     }
-
-    private var conversation: some View {
-        ProjectChatView(store: chat, photos: photos, seats: seats, leaderLine: leaderLine,
-                        onOpenCrew: { panel.wrappedValue = .crew })
-            .conversationPane(glow: chat.pendingQuestions.isEmpty && chat.snapshot.prompt == nil ? Palette.working : Palette.warn)
-    }
 }
 
 struct ProjectChatView: View {
@@ -161,9 +119,7 @@ struct ProjectChatView: View {
     @State private var contentFrame = CGRect.zero
     @State private var pickedPhotos: [PhotosPickerItem] = []
     var photos = ChatAttachmentQueue()
-    var seats: [CrewSeatDisplay] = []
-    var leaderLine = ""
-    var onOpenCrew: () -> Void = {}
+    @State private var showingOverview = false
     // The keyboard belongs to a deliberate tap on the composer: nothing here ever sets `composing`
     // programmatically (no autofocus on appear); a transcript tap or drag ends it.
     @FocusState private var composing: Bool
@@ -177,12 +133,33 @@ struct ProjectChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !typeSize.isAccessibilitySize { header }
+            header
+            conversation
+                .accessibilityHidden(showingOverview)
+                .overlay(alignment: .top) {
+                    if showingOverview {
+                        ProjectDropdown(project: store.project, isPresented: $showingOverview)
+                    }
+                }
+        }
+        .background(Palette.panel)
+        // A destination can appear before the scene becomes active; load its first snapshot on appearance.
+        .task { await store.refresh() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await store.follow()
+        }
+        // Leaving the chat (section switch or nav pop) drops the keyboard, so returning can't restore focus.
+        .onDisappear { composing = false }
+        .onChange(of: composing) { _, focused in duoComposing?.wrappedValue = focused }
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: Space.md) {
-                            if typeSize.isAccessibilitySize { header }
                             if store.freshness.hasConfirmedData && store.turns.isEmpty && store.outgoing.isEmpty {
                                 StageEmpty("Your project conversation", systemImage: "bubble.left.and.bubble.right",
                                            message: store.snapshot.host.isEmpty ? "Open this project in Trantor on your Mac to see the session here." : "Send a message to your orchestrator.")
@@ -293,16 +270,6 @@ struct ProjectChatView: View {
             Divider()
             composer.modifier(DuoFoldClear(includeInactive: typeSize.isAccessibilitySize))
         }
-        .background(Palette.panel)
-        // A destination can appear before the scene becomes active; load its first snapshot on appearance.
-        .task { await store.refresh() }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            await store.follow()
-        }
-        // Leaving the chat (section switch or nav pop) drops the keyboard, so returning can't restore focus.
-        .onDisappear { composing = false }
-        .onChange(of: composing) { _, focused in duoComposing?.wrappedValue = focused }
     }
 
     // Delivery receipts and polling timestamps do not count as new transcript text.
@@ -340,12 +307,13 @@ struct ProjectChatView: View {
     }
 
     private var header: some View {
-        ProjectChatHeader(project: store.project, seats: seats,
-            leaderLine: store.snapshot.meta.blocked ? ProjectCrewDisplay.blockedLine : leaderLine,
-            orchestratorWorking: store.snapshot.meta.working,
-            contextFraction: store.snapshot.meta.context.fraction, host: store.snapshot.host,
-            waiting: requests.count + store.pendingQuestions.count + (store.snapshot.prompt == nil ? 0 : 1),
-            onOpenCrew: onOpenCrew)
+        let cards = model.board.project == store.project ? model.board.cards : []
+        let waiting = requests.count + store.pendingQuestions.count +
+            (store.hasLiveSnapshot && store.snapshot.prompt != nil ? 1 : 0)
+        return ProjectChatHeader(project: store.project, host: store.snapshot.host,
+            waiting: waiting, working: BoardPresentation.lane(cards, status: "doing").count,
+            crew: model.crew(project: store.project).seats.count,
+            contextFraction: store.snapshot.meta.context.fraction, expanded: $showingOverview)
     }
 
     private var canSend: Bool {

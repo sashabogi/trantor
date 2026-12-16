@@ -7,17 +7,6 @@ import TrantorStore
 
 @MainActor
 final class IOSChatScrollTests: XCTestCase {
-    @Observable final class CrewFixture {
-        var seats: [CrewSeatDisplay] = []
-    }
-    private struct ChatFixture: View {
-        let store: ChatStore
-        let crew: CrewFixture
-        var body: some View {
-            ProjectChatView(store: store, seats: crew.seats, leaderLine: "Crew is working")
-        }
-    }
-
     func testRefreshPreservesReadingPositionAndOnlyNewTextFollowsBottom() async throws {
         try await checkRefreshes(type: .large)
     }
@@ -27,10 +16,9 @@ final class IOSChatScrollTests: XCTestCase {
     }
 
     private func checkRefreshes(type: DynamicTypeSize) async throws {
-        let model = AppModel(stub: DemoData.hub(), demo: true)
         let hub = StubHub()
+        let model = AppModel(stub: hub, demo: true)
         let store = ChatStore(project: "scroll-regression", api: hub)
-        let crew = CrewFixture()
         var snapshot = ChatSnapshot(session: "stable", total: 30, turns: (0..<30).map {
             ChatTurn(idx: $0, role: "assistant", blocks: [ChatBlock(text: "Message \($0). A stable line the reader can follow.\nA second line of content.")])
         }, host: "relay")
@@ -38,7 +26,7 @@ final class IOSChatScrollTests: XCTestCase {
         await store.refresh()
         let previous = TestWindow.keyWindow
         let window = TestWindow.make()
-        window.rootViewController = UIHostingController(rootView: ChatFixture(store: store, crew: crew)
+        window.rootViewController = UIHostingController(rootView: ProjectChatView(store: store)
             .environment(model).environment(\.dynamicTypeSize, type).trantorTheme())
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible(); model.stopFeed() }
@@ -65,12 +53,13 @@ final class IOSChatScrollTests: XCTestCase {
                 try await settle(window)
                 XCTAssertEqual(scroll.contentOffset.y, offset, accuracy: 2, "Identical refresh \(tick), history=\(readingHistory)")
             }
-            // The row above the message box goes from a short line ("No crew connected") to one too
-            // long for a line at AX3 and back; the transcript keeps its height and the reader's place.
+            // Roster changes must not move the transcript or the reader.
             let viewport = scroll.bounds.height
             for working in [true, false, true] {
                 snapshot.meta.working = working
-                crew.seats = working ? [CrewSeatDisplay(id: "codex", name: "codex-11:trantor", vendor: "codex", state: .working, cardLine: "#15170 Current work")] : []
+                hub.peersData = working ? [Peer(session: "codex-11:scroll-regression", online: true,
+                    status: "working", project: store.project, kind: "agent")] : []
+                await model.fleet.refresh()
                 hub.chatsData = [store.project: snapshot]
                 await store.refresh()
                 try await settle(window)

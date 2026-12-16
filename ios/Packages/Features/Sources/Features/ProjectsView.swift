@@ -45,7 +45,6 @@ public struct ProjectsView: View {
     @State private var listSelection: String?
     @State private var searching = false
     @State private var composing = false
-    @State private var expanded = false
     @State private var order: [String] = []
     @State private var atTop = true
 
@@ -62,16 +61,13 @@ public struct ProjectsView: View {
             let split = !typeSize.isAccessibilitySize && (pose == .landscape ||
                 (pose == .single && ProjectListLayout.showsSummary(size: geometry.size, regular: sizeClass == .regular, typeSize: typeSize)))
             let rows = conversations
-            let besideList = split && !expanded && (model.openProject == nil || model.openProject == listSelection)
             NavigationStack {
                 Group {
-                    if besideList {
+                    if split {
                         DuoSplitView {
                             projectList(rows, split: true)
                         } detail: {
-                            if let project = model.openProject {
-                                ProjectView(project: project, besideList: true).id(project)
-                            } else if let selected = rows.first(where: { $0.id == listSelection }) {
+                            if let selected = rows.first(where: { $0.id == listSelection }) {
                                 ProjectOverview(project: selected.id, open: { open(selected.id, split: true) })
                                     .id(selected.id).conversationPane()
                             } else {
@@ -92,23 +88,15 @@ public struct ProjectsView: View {
                             if !searching { query = ""; filter = .all }
                         } label: { Label("Search", systemImage: "magnifyingglass") }
                     }
-                    if !besideList || model.openProject == nil {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button { composing = true } label: { Label("New conversation", systemImage: "plus") }
-                        }
-                    } else {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { expanded = true } label: { Label("Expand conversation", systemImage: "arrow.up.left.and.arrow.down.right") }
-                        }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { composing = true } label: { Label("New conversation", systemImage: "plus") }
                     }
                 }
                 .navigationDestination(item: Binding(
-                    get: { besideList ? nil : model.openProject },
+                    get: { model.openProject },
                     set: { value in
-                        if !besideList {
-                            model.openProject = value
-                            if value == nil { expanded = false; model.openProjectSection = nil }
-                        }
+                        model.openProject = value
+                        if value == nil { model.openProjectSection = nil }
                     }
                 )) { ProjectView(project: $0).id($0) }
             }
@@ -136,7 +124,6 @@ public struct ProjectsView: View {
 
     private func open(_ name: String, split: Bool) {
         listSelection = split ? name : nil
-        expanded = false
         model.open(.project(name, section: "chat"))
     }
 

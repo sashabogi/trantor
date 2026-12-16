@@ -70,10 +70,43 @@ struct ProjectSheet: View {
     }
 }
 
+struct ProjectDropdown: View {
+    let project: String
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.24)
+                    .onTapGesture { isPresented = false }
+                    .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    ProjectOverview(project: project, dismiss: { isPresented = false })
+                    Button { isPresented = false } label: {
+                        Image(systemName: "chevron.compact.up")
+                            .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close project overview")
+                    .accessibilityIdentifier("project.collapse")
+                    .simultaneousGesture(DragGesture().onEnded { drag in
+                        if drag.translation.height < -24 { isPresented = false }
+                    })
+                }
+                .frame(maxHeight: max(0, proxy.size.height - HitTarget.minimum))
+                .background(Palette.panel, in: RoundedRectangle(cornerRadius: Radius.card))
+                .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+                .accessibilityAction(.escape) { isPresented = false }
+            }
+        }
+    }
+}
+
 struct ProjectOverview: View {
     @Environment(AppModel.self) private var model
     let project: String
     var open: (() -> Void)?
+    var dismiss: (() -> Void)?
     @State private var selectedCard: Card?
     @State private var selectedSeat: Peer?
     private var store: CrewStore { model.crew(project: project) }
@@ -93,9 +126,6 @@ struct ProjectOverview: View {
                         Text("\(peers.count) seats")
                         if chat.snapshot.updatedAt > 0 { TimeAgo(millis: chat.snapshot.updatedAt) }
                     }.font(.caption).foregroundStyle(Palette.muted)
-                } else {
-                    Text("At a glance").font(.title2.bold())
-                    Text(project).font(.subheadline).foregroundStyle(Palette.muted)
                 }
                 requests(decisions)
                 if open == nil {
@@ -137,25 +167,29 @@ struct ProjectOverview: View {
         let questions = chat.pendingQuestions
         let prompt = chat.hasLiveSnapshot ? chat.snapshot.prompt : nil
         let count = items.count + questions.count + (prompt == nil ? 0 : 1)
-        if count > 0 {
+        if count > 0 || open == nil {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Label("Needs you · \(count)", systemImage: "exclamationmark.triangle")
                     .font(.subheadline.bold()).foregroundStyle(Palette.warnText)
                 if let prompt {
                     Button(prompt.title.isEmpty ? prompt.text : prompt.title) {
                         chat.focusedToolID = prompt.id
+                        dismiss?()
                         open?()
                     }.frame(minHeight: HitTarget.minimum)
                 }
                 ForEach(questions, id: \.toolID) { block in
-                    Text(block.ask.first?.question ?? block.text)
-                    Button("Answer in chat") {
+                    Button(block.ask.first?.question ?? block.text) {
                         chat.focusedToolID = block.toolID
+                        dismiss?()
                         open?()
                     }.frame(minHeight: HitTarget.minimum)
                 }
                 ForEach(items) { item in
-                    Button { model.open(.decision(item.id)) } label: {
+                    Button {
+                        dismiss?()
+                        model.open(.decision(item.id))
+                    } label: {
                         Text(NowDecisionSummary(item: item).title).foregroundStyle(Palette.text)
                             .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
                     }
