@@ -945,19 +945,11 @@ fn compact(text: &str) -> String {
 fn picker_footer(rows: &[&str]) -> Option<std::ops::Range<usize>> {
     for start in (0..rows.len()).rev() {
         let mut hint = String::new();
-        let mut end = None;
         for (offset, row) in rows[start..].iter().take(3).enumerate() {
             hint.push_str(&compact(row).to_ascii_lowercase());
             if hint.split('·').any(|key| matches!(key, "entertoselect" | "spacetoselect")) {
-                let next = start + offset + 1;
-                end.get_or_insert(next);
-                if hint.ends_with("esctocancel") {
-                    return Some(start..next);
-                }
+                return Some(start..start + offset + 1);
             }
-        }
-        if let Some(end) = end {
-            return Some(start..end);
         }
     }
     None
@@ -965,16 +957,8 @@ fn picker_footer(rows: &[&str]) -> Option<std::ops::Range<usize>> {
 
 fn picker_body(recent: &str) -> Option<Vec<&str>> {
     let mut rows: Vec<_> = recent.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
-    let footer = picker_footer(&rows)?;
-    // Status rows can follow the picker. Ordinary output means it is already in scrollback.
-    let status = |row: &str| {
-        row.starts_with("──") || row.starts_with(['⏵', '⏸']) || row.contains("● bus ")
-            || (row.contains('@') && row.contains(" · ")) || row == "/rc" || row.ends_with("/effort")
-    };
-    if !rows[footer.end..].iter().copied().all(status) {
-        return None;
-    }
-    rows.truncate(footer.start);
+    // Pane status and shell rows below the newest selection hint are outside the picker.
+    rows.truncate(picker_footer(&rows)?.start);
     let lower = picker_footer(&rows).map_or(0, |previous| previous.end);
     let body = &rows[lower..];
     let first = body.iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;
@@ -1763,6 +1747,64 @@ mod tests {
     }
 
     #[test]
+    fn chat_matches_statusline_under_picker_with_a_trailing_shell_prompt() {
+        // Captured statusline-under-picker pane with local identifiers anonymized.
+        let screen = [
+            "anyone entering AI keys. The capture worker would call the model on the server. Which model should it use?\" Three optio",
+            "ns with one-sentence descriptions. Do nothing else.'",
+            " ▐▛███▛█   Claude Code v2.1.341",
+            "▝▜██████▀  Haiku 5.5 · Claude Ultra",
+            " ▝▝   ▝▝   ~/development/trantor",
+            "",
+            "  ⎿  SessionStart:startup says: provider status",
+            "     Additional startup details",
+            "     balances",
+            "",
+            "❯ Use the AskUserQuestion tool now with ONE question. Header \"Drafting AI\". Question: \"Ticket drafting needs an AI",
+            "  model, and Capture should use your Example sign-in rather than anyone entering AI keys. The capture worker would",
+            "  call the model on the server. Which model should it use?\" Three options with one-sentence descriptions. Do nothing",
+            "  else.",
+            "",
+            "───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+            "  Ask · Drafting AI",
+            "",
+            "  │ Ticket drafting needs an AI model, and Capture should use your Example sign-in rather than anyone entering AI",
+            "  │ keys. The capture worker would call the model on the server. Which model should it use?",
+            "  ❯ 1. Sonnet tier (Recommended)",
+            "       Balanced quality and cost, a good fit for drafting tickets from captured notes at volume.",
+            "    2. Haiku tier",
+            "       Cheapest and fastest, best when drafts are short and speed matters more than nuance.",
+            "    3. Opus tier",
+            "       Most capable and most expensive, best when ticket quality matters more than cost per capture.",
+            "    4. Type something else",
+            "",
+            "  ↑/↓ to navigate · enter to select · esc to cancel",
+            "────────────────────────────────────────────────────────────── trantor · /tmp/example… ─",
+            "  user@studio-mac example · ● bus 0 live                                                    /rc",
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · ⧉ Example mockups · ← 1 agent",
+            "user@studio-mac drill16470 %",
+        ].join("\n");
+        let raw: AskSidecar = serde_json::from_value(serde_json::json!({
+            "session_id": "sid", "project": "trantor", "cwd": "/tmp/trantor",
+            "tool_use_id": "toolu_status", "kind": "AskUserQuestion",
+            "event": "PermissionRequest", "visible_ts": 12, "ts": 11,
+            "questions": [{
+                "header": "Drafting AI", "question": "Ticket drafting needs an AI model, and Capture should use your Example sign-in rather than anyone entering AI keys. The capture worker would call the model on the server. Which model should it use?",
+                "options": [
+                    {"label": "Sonnet tier (Recommended)", "description": "Balanced quality and cost, a good fit for drafting tickets from captured notes at volume."},
+                    {"label": "Haiku tier", "description": "Cheapest and fastest, best when drafts are short and speed matters more than nuance."},
+                    {"label": "Opus tier", "description": "Most capable and most expensive, best when ticket quality matters more than cost per capture."},
+                ]
+            }]
+        })).unwrap();
+        let ask = sidecar_offer(raw, |ask| Some(ask.project.clone())).unwrap();
+        let mut trace = prompt_request(&ask).trace();
+        let proof = check_visibility(&ask, "working", || screen, &mut trace);
+        assert_eq!(proof, Ok(VisibilityProof::Screen(0)), "{}", trace.screen);
+        assert!(trace.screen.contains("lines=33 picker_lines=9 title_match=true option_match=true"));
+    }
+
+    #[test]
     fn chat_finds_single_and_tabbed_pickers_above_the_orchestrator_status() {
         let dir = temp_dir();
         let path = write_ask(&dir, "sid", Some("toolu_status"), "/tmp/trantor");
@@ -1826,9 +1868,8 @@ mod tests {
         }
         let wrapped = tabbed.replace("enter to select · esc to cancel", "enter to\n  select · esc to\n  cancel");
         assert_eq!(check(&ask, format!("{wrapped}{status}")), Ok(VisibilityProof::Screen(1)));
-        for next in ["Done", "  │ New question?\n  ❯ 1. Other", "❯ Back to typing"] {
-            assert!(check(&ask, format!("{tabbed}\n{next}{status}")).is_err());
-        }
+        let suffix = "additional pane output\n".repeat(30);
+        assert_eq!(check(&ask, format!("{tabbed}\n{suffix}{status}")), Ok(VisibilityProof::Screen(1)));
         let changed = tabbed.replace("Install Trantor locally", "Skip installation");
         assert_eq!(check(&ask, format!("{tabbed}\n{changed}{status}")), Err("screen-option"));
         fs::remove_dir_all(dir).unwrap();
@@ -1856,7 +1897,7 @@ mod tests {
         ] {
             assert!(check(&format!("{recent}\n{next}")).is_err(), "old picker authorized a new one");
         }
-        assert!(check(&format!("{recent}\nDone")).is_err());
+        assert!(check(&format!("{recent}\nOther?\nEnter to select")).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1955,7 +1996,7 @@ mod tests {
         let proof = check_visibility(&ask, "working", || replaced, &mut trace);
         assert_eq!(proof, Err("screen-question"));
         let proof = check_visibility(&ask, "working", || format!("{recent}\nDone"), &mut trace);
-        assert_eq!(proof, Err("screen-question"));
+        assert_eq!(proof, Ok(VisibilityProof::Screen(0)));
         let proof = check_visibility(&ask, "working", || "Ready".into(), &mut trace);
         assert_eq!(proof, Err("screen-question"));
         fs::remove_dir_all(dir).unwrap();
