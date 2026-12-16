@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync, mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { resolve, join } from "node:path";
 import test from "node:test";
-import { generate, verifyRequest } from "../lib/identity.mjs";
-import { machineHealthRows, recordMachineBeat, resetMachinesForTest } from "../lib/capacity-machines.mjs";
-import { heartbeatService, runHeartbeat, sendHeartbeat } from "../lib/machine-heartbeat.mjs";
+import { generate, verifyRequest } from "../../lib/identity.mjs";
+import { machineHealthRows, recordMachineBeat, resetMachinesForTest } from "../../lib/capacity-machines.mjs";
+import { heartbeatService, runHeartbeat, sendHeartbeat } from "../../lib/machine-heartbeat.mjs";
 
 function fixture(t) {
   const root = resolve(".agent-bus-out");
