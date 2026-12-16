@@ -10,7 +10,7 @@ import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
 import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, BROWSER_REVEAL_EVENT } from "./browserModel";
 import { saveAutoPreview } from "./chatColumnState";
-import { createPreviewStore, previewStore } from "./previewStore";
+import { createPreviewStore, observePreviewOutput, previewStore } from "./previewStore";
 import { WorkspaceScreen } from "./index";
 
 // SAFETY: React's test-only flag enables act warnings for the fixture.
@@ -32,6 +32,7 @@ const click = async (query: string) => {
 const detect = (seat: string, url: string) => act(async () => previewStore.detect(project, seat, seat, url, "vite"));
 const navigate = vi.fn();
 const announcements = vi.fn();
+const visible = vi.fn();
 const peers = () => ["codex-18", "kimi-14"].map(name => ({ session: name + ":" + project, project, online: true, kind: "agent", llm: name }));
 const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200,
   body: JSON.stringify(path.startsWith("/peers") ? { peers: peers() } : { tasks: [], holds: [], messages: [], entries: [] }) }));
@@ -41,12 +42,14 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   navigate.mockClear();
+  visible.mockClear();
   announcements.mockReset().mockReturnValue([]);
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => mem.set(k, v), removeItem: (k: string) => mem.delete(k) });
   let current = { ...EMPTY_BROWSER_STATE, project };
   mockIPC(async (command, args) => {
     if (command === "browser_state") return current;
+    if (command === "browser_set_visible") visible(args);
     if (command === "browser_new_page" || command === "browser_navigate") {
       // SAFETY: these two native commands have a URL argument in this fixture.
       const { url } = args as { url: string };
@@ -65,6 +68,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   clearMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   resetOpenTabs();
 });
@@ -150,4 +154,59 @@ it("folds on file open, peeks beside the editor, restores only on last close wit
   expect(column()?.textContent).toContain("5174");
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(previewStore.read(project)[0].running).toBe(true);
+});
+
+async function stopServer() {
+  await act(async () => {
+    await previewStore.probe(project, async () => false);
+    await previewStore.probe(project, async () => false);
+  });
+}
+
+it("replaces a dead page with its log and sends Restart only to the owner, then accepts a fresh launch", async () => {
+  const send = vi.spyOn(client, "send").mockResolvedValue({ ok: true, id: 1 });
+  await mount();
+  const scan = observePreviewOutput(project, "codex-18");
+  const announce = () => act(async () => { scan(new TextEncoder().encode("VITE ready\nLocal: " + first + "\n")); });
+  await announce();
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
+  scan(new TextEncoder().encode("Compile failed\nVite exited with code 7\n"));
+  await stopServer();
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: false });
+  expect(column()?.querySelector('[aria-label="The page"]')).toBeNull();
+  expect(column()?.textContent).toContain("Server stopped");
+  expect(column()?.textContent).toContain("codex-18 :5174");
+  expect(column()?.textContent).toContain("exited with code 7");
+  await click('[aria-label="Server stopped"] [aria-expanded="false"]');
+  expect(column()?.querySelector('[aria-label="Preview log"]')?.textContent).toContain("Compile failed");
+  expect(send).not.toHaveBeenCalled();
+  await click('[aria-label="Server stopped"] [data-variant="primary"]');
+  expect(send).toHaveBeenCalledExactlyOnceWith("codex-18:" + project, expect.stringContaining("port 5174"), project);
+  expect(column()?.textContent).toContain("Restart requested");
+  await announce();
+  expect(column()?.textContent).not.toContain("Server stopped");
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
+  expect(navigate).toHaveBeenCalledTimes(2);
+});
+
+it("reports unknown when another command exits and refuses restart after the seat moves", async () => {
+  const send = vi.spyOn(client, "send").mockResolvedValue({ ok: true, id: 1 });
+  await mount();
+  await detect("codex-18", first);
+  previewStore.append(project, "codex-18", "git exited with code 1");
+  await stopServer();
+  expect(column()?.textContent).toContain("exit code unknown");
+  vi.spyOn(client, "peers").mockResolvedValue(peers().map(p => ({ ...p, machine: "moved" })));
+  await click('[aria-label="Server stopped"] [data-variant="primary"]');
+  expect(send).not.toHaveBeenCalled();
+  expect(column()?.textContent).toContain("Could not send");
+});
+
+it("keeps an unrelated link visible if a seat server dies", async () => {
+  await mount();
+  await detect("codex-18", first);
+  await act(async () => emit(BROWSER_STATE_EVENT, page("https://example.com")));
+  await stopServer();
+  expect(column()?.textContent).not.toContain("Server stopped");
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
 });

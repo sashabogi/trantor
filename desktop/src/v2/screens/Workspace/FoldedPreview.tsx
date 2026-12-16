@@ -13,7 +13,7 @@ export function FoldedPreview({ active, peek, setPeek, children }: {
     <button type="button" aria-label={`${peek ? "Fold" : "Peek"} preview · ${title}`} aria-expanded={peek}
       onClick={() => setPeek(!peek)} title={peek ? "Fold preview" : "Peek at preview"}
       className="v2-hover flex w-8 shrink-0 flex-col items-center gap-2 overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)] py-3 text-v2-small text-[var(--v2-text-2)]">
-      <Icon icon={Globe} size={15} aria-hidden />
+      <Icon icon={Globe} size={16} aria-hidden />
       <span className="font-semibold [writing-mode:vertical-rl]">Preview</span>
       {active && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${active.running ? "bg-[var(--v2-ok)]" : "bg-[var(--v2-bad)]"}`} />}
       <span className="v2-mono truncate [writing-mode:vertical-rl]">{title}</span>

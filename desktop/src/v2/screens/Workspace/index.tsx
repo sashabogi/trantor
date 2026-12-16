@@ -476,7 +476,7 @@ function WorkspaceRight(s: WorkspaceModel) {
 
 function LiveBrowser(s: WorkspaceModel) {
   return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
-    dock={s.preview} maximized={s.browserFull} onMaximize={s.setBrowserMax} />;
+    dock={s.preview} owner={s.seats.find(seat => seat.agent === s.preview.active?.seat)} maximized={s.browserFull} onMaximize={s.setBrowserMax} />;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
