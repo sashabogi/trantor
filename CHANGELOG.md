@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.114 (2026-12-16)
+
+- The browser has three clear states: closed, beside the session, or wide. Its header always has Side, Wide and Close, and closing it leaves nothing behind. The Browser button, Cmd-L and the top bar icon reopen it the way you left it.
+- Desktop, Tablet and Phone each open a list of real devices (iPhone 15, iPhone SE, Pixel 8, Pixel 8 Pro, Galaxy S24, iPad, iPad mini, iPad Pro 11, Galaxy Tab S9) or a custom size. Picking a phone or tablet shrinks the browser to that width so the chat gets the rest of the room. Desktop gives back the width you had, and you can still drag the edge. Each project remembers its choice.
+- In a narrow browser, the less used toolbar buttons move into More so the address bar stays readable.
+- If your Trantor CLI is too old for Sites, the browser says so and tells you to update, instead of showing an error.
+
 ## Trantor 2.1.113 (2026-12-16)
 
 - Fixed: in 2.1.112, opening the browser with Design Mode left on could draw the page in the top-left corner of the window, over the chat and terminal, and leave an empty band at the top of the browser. Design Mode now waits until the browser has opened before it starts, and the page stays inside the browser.
