@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.109 (2026-12-16)
+
+- Fixed: picking an answer in Chat to a long question, or to one with several tabs, still said "The terminal prompt changed. Nothing was sent." The app now checks the newest question at the bottom of the session's recent output, including the tab you are on, instead of only the rows that happen to be on screen.
+- Fixed: switching from Chat to Terminal opened at the very beginning of the session. The terminal now opens at the newest line after switching faces, after the session moves between columns and after you come back to a project, and keeps your place if you had scrolled up.
+
 ## Trantor 2.1.108 (2026-12-15)
 
 - One browser instead of two. The Browser option in the middle is gone; the right column is the browser, and it stays hidden until there's something to show.
