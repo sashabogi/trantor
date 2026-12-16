@@ -1432,10 +1432,12 @@ impl BrowserCore {
 
     /// Operator-only picker. Page is explicit so a tab switch cannot capture another page.
     pub fn design_mode(&self, project: &str, page: &str, action: &str) -> BrowserResult<Value> {
-        // Starting after a restore must create the native page before evaluating the picker.
-        // Stop/capture must not resurrect a page that the operator has already closed.
-        if action == "start" { self.ensure_live(project, false)?; }
+        // Only open may restore the operator's page: it supplies the browser slot's bounds.
+        // A persisted Design Mode can ask to start before that slot has mounted.
         let page = self.find_page(project, Some(page))?;
+        if self.peek(project, |p| p.page(&page).is_some_and(|r| r.restored)).unwrap_or(false) {
+            return Err(BrowserError::new("not_ready", "open the browser slot before using Design Mode"));
+        }
         match action {
             "start" => self.run_script(project, &page, include_str!("design_mode.js")),
             "stop" => self.run_script(project, &page, "(function(){window.__trantorDesignMode?.stop();return JSON.stringify({ok:true});})()"),
