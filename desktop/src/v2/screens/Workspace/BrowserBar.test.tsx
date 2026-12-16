@@ -67,9 +67,10 @@ it("folds Forward and Inspector into More, shows the host until focused, and ret
   expect(address?.value).toBe("example.com");
   await act(async () => address?.focus());
   expect(address?.value).toBe("https://example.com/path");
-  expect(button("Put back into the Workspace")?.textContent).toBe("");
+  expect(button("Put back into the Workspace")).toBeNull();
   await click(button("More"));
   const rows = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(rows.some(b => b.textContent === "Put back into the Workspace")).toBe(true);
   expect(rows.some(b => b.textContent === "Inspect the page")).toBe(true);
   expect(rows.some(b => b.textContent?.startsWith("Device emulation"))).toBe(true);
   await click(rows.find(b => b.textContent === "Forward") ?? null);

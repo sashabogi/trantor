@@ -27,18 +27,28 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
   useEffect(() => {
     let alive = true;
     let changed = false;
+    let hadPage = false;
     setHeld({ project, present: false, url: "", error: "" });
     const state = listen<BrowserState>(BROWSER_STATE_EVENT, e => {
       if (!alive || e.payload.project !== project) return;
       changed = true;
-      const next = { project, present: browserHasPage(e.payload), url: pageUrl(e.payload), error: "" };
-      setHeld(h => h.project === project && h.present === next.present && h.url === next.url && !h.error ? h : next);
+      const present = browserHasPage(e.payload);
+      const closedLastPage = hadPage && !present;
+      hadPage = present;
+      setHeld(h => {
+        const next = { project, present: present || (!closedLastPage && h.project === project && h.present), url: pageUrl(e.payload), error: "" };
+        return h.project === project && h.present === next.present && h.url === next.url && !h.error ? h : next;
+      });
     });
     const show = listen<{ project: string }>(BROWSER_REVEAL_EVENT, e => {
       if (alive && e.payload.project === project) { changed = true; reveal(); }
     });
     void invoke<BrowserState>("browser_state", { project }).then(known => {
-      if (alive && !changed && browserHasPage(known)) setHeld({ project, present: true, url: pageUrl(known), error: "" });
+      if (alive && !changed && browserHasPage(known)) {
+        hadPage = true;
+        setHeld({ project, present: true, url: pageUrl(known), error: "" });
+        if (preference.open) onReveal();
+      }
     }).catch(() => {});
     return () => {
       alive = false;

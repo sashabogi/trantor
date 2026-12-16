@@ -126,6 +126,7 @@ it("honors opt-out, follows a badge on demand and keeps the last preview on a se
     menu.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(navigate).toHaveBeenLastCalledWith(second);
+  await click('[aria-label="More"]');
   expect(column()?.textContent).toContain("Design Mode");
 });
 it("checks a background seat's loopback announcement without selecting it", async () => {
@@ -143,7 +144,7 @@ it("folds on file open, peeks beside the editor, restores only on last close wit
   expect(column()).toBeNull();
   expect(host.querySelector('[aria-label="Session column"]')).toBeTruthy();
   expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
-  await click('[aria-label="Peek preview · codex-18 :5174"]');
+  await click('[aria-label="Browser"]');
   expect(host.querySelector('[aria-label="Preview peek"] [data-side-preview]')).toBeTruthy();
   await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
   expect(host.querySelector('[aria-label="Preview peek"]')).toBeNull();

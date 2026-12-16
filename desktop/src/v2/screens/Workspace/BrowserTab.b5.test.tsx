@@ -160,7 +160,7 @@ describe("the F1 toolbar", () => {
   it("keeps the wave-1 buttons, Inspector and device size choices", async () => {
     await sendState(PAGED());
     await mount();
-    for (const label of ["Back", "Forward", "Reload", "Wide browser mode", "Pop out into its own window", "Inspect the page", "Desktop", "Tablet", "Phone", "More"]) {
+    for (const label of ["Back", "Forward", "Reload", "Wide browser", "Pop out into its own window", "Inspect the page", "Desktop", "Tablet", "Phone", "More"]) {
       expect(button(label)).not.toBeNull();
     }
     expect(button("Screenshot to chat")).toBeNull();
@@ -458,16 +458,16 @@ describe("the find bar (artboard F3)", () => {
   it("Esc closes the find bar, clears the find, and restores the page only after", async () => {
     await sendState(PAGED());
     await mount();
-    await click(button("Wide browser mode"));
+    await click(button("Wide browser"));
     await chord("f");
     await typeInto(findInput(), "line");
     await press(findInput(), "Enter");
     await press(document, "Escape");
     expect(findInput()).toBeNull();
     expect(last("browser_find_clear")).toEqual({ project: "trantor" });
-    expect(button("Right-column browser")).not.toBeNull();
+    expect(button("Side browser")).not.toBeNull();
     await press(document, "Escape");
-    expect(button("Wide browser mode")).not.toBeNull();
+    expect(button("Wide browser")).not.toBeNull();
   });
 
   it("the close button closes too", async () => {
@@ -707,7 +707,7 @@ describe("the wave-2 model", () => {
   });
 
   it("keeps the contract's device presets and user agents", () => {
-    expect(DEVICE_PRESETS).toHaveLength(6);
+    expect(DEVICE_PRESETS).toHaveLength(11);
     expect(DEVICE_PRESETS[0]).toEqual(IPHONE);
     expect(DEVICE_PRESETS[3]).toEqual({ name: "iPad", w: 820, h: 1180, mobile: true });
     expect(DEVICE_PRESETS[4]).toEqual({ name: "Laptop", w: 1280, h: 800, mobile: false });

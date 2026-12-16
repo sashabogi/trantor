@@ -71,7 +71,7 @@ beforeEach(() => {
   attached = [];
   detached = [];
   written = [];
-  mem = new Map([[MODE_KEY, "developer"], ["trantor.v2.workspace.filesOpen", "true"]]);
+  mem = new Map([["trantor.browser.defaultMode", "column"], [MODE_KEY, "developer"], ["trantor.v2.workspace.filesOpen", "true"]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,

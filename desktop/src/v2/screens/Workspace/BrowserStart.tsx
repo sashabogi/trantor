@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../ui/Button";
 import { hostOf, type BrowserHistoryEntry, type BrowserPreview } from "./browserModel";
-import { loadProjectSites, type ProjectSite } from "./projectSites";
+import { loadProjectSites, sitesFailure, type ProjectSite } from "./projectSites";
 import type { BrowserLoad } from "./useBrowser";
 
 export function BrowserStart({ project, previews, load, onNavigate, onSites }: {
@@ -13,7 +13,7 @@ export function BrowserStart({ project, previews, load, onNavigate, onSites }: {
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
-    void loadProjectSites(project).then(rows => { if (alive) setSites(rows); }).catch(e => { if (alive) setError(`Could not load sites: ${String(e)}`); });
+    void loadProjectSites(project).then(rows => { if (alive) setSites(rows); }).catch(e => { if (alive) setError(sitesFailure(e, "load")); });
     void load.history().then(rows => { if (alive && rows) setRecent(rows.slice(0, 6)); });
     return () => { alive = false; };
   }, [project, load]);

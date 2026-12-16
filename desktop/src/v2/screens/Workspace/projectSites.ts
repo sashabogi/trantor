@@ -9,6 +9,11 @@ export async function loadProjectSites(project: string): Promise<ProjectSite[]> 
   return (entry.value as { sites: ProjectSite[] }).sites;
 }
 export const saveProjectSites = (project: string, sites: ProjectSite[]) => configSet(sitesKey(project), { sites });
+export function sitesFailure(error: Error | string, action: "load" | "save"): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unknown config key:\s*projects\..+\.sites\b/i.test(message)) return "Update the Trantor CLI to use Sites";
+  return `Could not ${action} sites: ${message}`;
+}
 export function siteAddress(address: string): string {
   const url = new URL(address.includes("://") ? address : `https://${address}`);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Use an http or https address.");

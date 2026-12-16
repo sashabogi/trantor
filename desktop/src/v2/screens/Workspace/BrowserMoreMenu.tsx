@@ -37,7 +37,11 @@ function ActionRow({ label, kbd, title, disabled, onPick, trailing }: {
 }
 
 export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClosePage, onZoom, onUserAgent,
-  maxHeight, onForward, onInspect, onFind, onDevices, onPanel, onSettings, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
+  extraControls, onHome, onPopOut, onPutBack, maxHeight, onForward, onInspect, onFind, onDevices, onPanel, onSettings, onFavorite, onClearStorage, onScreenshot, onPickElement, onOpenExternal }: {
+  extraControls?: ReactNode;
+  onHome?: () => void;
+  onPopOut?: () => void;
+  onPutBack?: () => void;
   maxHeight?: number;
   onForward?: () => void;
   onInspect?: () => void;
@@ -97,6 +101,10 @@ export function BrowserMoreMenu({ open, onOpen, onClose, state, onNewPage, onClo
             </>
           ) : (
             <>
+              {extraControls && <div role="group" aria-label="More toolbar controls" className="flex flex-wrap items-center gap-2 p-2">{extraControls}</div>}
+              {onHome && <ActionRow label="Project sites and recent pages" onPick={() => { onHome(); onClose(); }} />}
+              {onPopOut && <ActionRow label="Pop out into its own window" onPick={() => { onPopOut(); onClose(); }} />}
+              {onPutBack && <ActionRow label="Put back into the Workspace" onPick={() => { onPutBack(); onClose(); }} />}
               {onForward && <ActionRow label="Forward" disabled={!state.can_forward} onPick={() => { onForward(); onClose(); }} />}
               {onInspect && <ActionRow label="Inspect the page" onPick={() => { onInspect(); onClose(); }} />}
               <ActionRow label="New page" kbd="⌘T" onPick={() => { onNewPage(); onClose(); }} />

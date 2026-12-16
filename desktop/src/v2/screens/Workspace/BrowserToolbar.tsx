@@ -5,9 +5,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, X } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
-import { PanelToggle } from "../../ui/PanelToggle";
 import { useEscape } from "../../ui/useEscape";
 import { addressToUrl, hostOf, zoomStep } from "./browserModel";
+import { useContainerWidth } from "./layoutState";
 import { BrowserDeviceControl } from "./BrowserDeviceControl";
 import { BrowserDeviceBar } from "./BrowserDeviceBar";
 import { BrowserFindBar } from "./BrowserFindBar";
@@ -17,7 +17,8 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle, onClose }: {
+  onClose?: () => void;
   designToggle?: ReactNode;
   onHome?: () => void;
   focusAddress?: number;
@@ -32,16 +33,20 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   narrow?: boolean;
 }) {
   const { state, commands, load } = browser;
+  const toolbar = useRef<HTMLDivElement>(null);
+  const toolbarWidth = useContainerWidth(toolbar);
+  const compact = narrow || toolbarWidth < 900;
   const address = useRef<HTMLInputElement>(null);
   useEffect(() => { if (focusAddress) { address.current?.focus(); address.current?.select(); } }, [focusAddress]);
   const [findOpen, setFindOpen] = useState(false);
   const [devicesOn, setDevicesOn] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<BrowserPanelTab | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const overlayOpen = moreOpen || panelTab !== null || settingsOpen;
+  const overlayOpen = deviceMenuOpen || moreOpen || panelTab !== null || settingsOpen;
   // The tab hides its native page for popovers; the pop-out has its own overlay webview.
   useEffect(() => {
     onOverlayChange?.(overlayOpen);
@@ -94,43 +99,52 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   const doneDevices = () => { commands.emulate(null); setDevicesOn(false); };
   const navigateFromPanel = (url: string) => { setPanelTab(null); commands.navigate(url); };
 
+  const devices = <BrowserDeviceControl onOverlayChange={setDeviceMenuOpen} device={state.emulation} narrow={compact}
+    align={compact ? "left" : "right"} onChange={commands.emulate} />;
+
   return <>
+      {!onPutBack && <div aria-label="Browser placement" className="flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1">
+        {compact ? devices : <span className="text-v2-small text-[var(--v2-muted)]">Browser</span>}
+        <span className="flex-1" />
+        <Button size="sm" aria-label="Side browser" aria-pressed={!maximized} onClick={() => onMaximize(false)}>Side</Button>
+        <Button size="sm" aria-label="Wide browser" aria-pressed={maximized} onClick={() => onMaximize(true)}>Wide</Button>
+        {onClose && <IconButton label="Close browser" title="Close browser" size={28} onClick={onClose}><UIIcon icon={X} size={14} aria-hidden /></IconButton>}
+      </div>}
       {(onPutBack || state.pages.length >= 2) && (
         <BrowserPageStrip pages={state.pages} activePage={state.active_page}
           onSelect={commands.selectPage} onClose={commands.closePage} onNew={() => commands.newPage(null)} />
       )}
 
-      <div className={`@container/browser-toolbar flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 ${onPutBack ? "h-10" : "py-1.5"}`}>
+      <div ref={toolbar} data-browser-toolbar data-toolbar-layout={compact ? "compact" : "full"} className={`@container/browser-toolbar flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 ${onPutBack ? "h-10" : "py-1.5"}`}>
         <IconButton label="Back" title={state.can_back ? "Go back one page" : "Nothing to go back to"} size={28} disabled={!state.can_back} onClick={commands.back}><UIIcon icon={ArrowLeft} size={14} aria-hidden /></IconButton>
-        {!narrow && <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><UIIcon icon={ArrowRight} size={14} aria-hidden /></IconButton>}
+        {!compact && <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><UIIcon icon={ArrowRight} size={14} aria-hidden /></IconButton>}
         <IconButton label="Reload" title="Reload the page" size={28} onClick={commands.reload}><UIIcon icon={RotateCw} size={14} aria-hidden /></IconButton>
-        {onHome && <IconButton label="Project sites and recent pages" title="Sites" size={28} onClick={onHome}><UIIcon icon={Globe} size={14} aria-hidden /></IconButton>}
-        <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
+        {onHome && !compact && <IconButton label="Project sites and recent pages" title="Sites" size={28} onClick={onHome}><UIIcon icon={Globe} size={14} aria-hidden /></IconButton>}
+        <label style={{ minWidth: 202 }} className="flex h-7 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
           {state.url !== null && <UIIcon icon={Lock} size={12} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />}
-          <input ref={address} aria-label="Address" placeholder="Type an address or search" value={narrow && !focused && draft === null ? hostOf(state.url ?? "") : shown}
+          <input ref={address} style={{ minWidth: 160 }} aria-label="Address" placeholder="Type an address or search" value={compact && !focused && draft === null ? hostOf(state.url ?? "") : shown}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             className="v2-mono min-w-0 flex-1 border-0 bg-transparent text-v2-small text-[var(--v2-text-2)] outline-none"
             onChange={e => setDraft(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitAddress(); } }} />
         </label>
-        {!narrow && <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><UIIcon icon={Code2} size={14} aria-hidden /></IconButton>}
-        <BrowserDeviceControl device={state.emulation} narrow={narrow} onChange={commands.emulate} />
-        {onPutBack && state.emulation && <span title={`${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`} className="v2-mono text-v2-small">{state.emulation.w}</span>}
-        {designToggle}
-        <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />
-        {onPutBack ? (
+        {!compact && <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><UIIcon icon={Code2} size={14} aria-hidden /></IconButton>}
+        {!compact && devices}
+        {onPutBack && !compact && state.emulation && <span title={`${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`} className="v2-mono text-v2-small">{state.emulation.w}</span>}
+        {!compact && designToggle}
+        {!compact && <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />}
+        {!compact && (onPutBack ? (
           <Button size="sm" aria-label="Put back into the Workspace" title="Put back · the page returns to the Browser tab" onClick={onPutBack}
             icon={<UIIcon icon={PictureInPicture2} size={14} aria-hidden />}>{narrow ? null : "Put back"}</Button>
         ) : <>
-        {/* #14512: the Focus icon from the panel-toggle language; the fill means maximized. */}
-        {maximized
-          ? <PanelToggle side="focus" open tooltip="Right-column browser" onToggle={() => onMaximize(false)} />
-          : <PanelToggle side="focus" open={false} tooltip="Wide browser mode" onToggle={() => onMaximize(true)} />}
         <IconButton label="Pop out into its own window" title="Pop out into its own window" size={28} onClick={commands.popOut}><UIIcon icon={PictureInPicture2} size={14} aria-hidden /></IconButton>
-        </>}
+        </>)}
         <span className="relative inline-flex">
           <BrowserMoreMenu maxHeight={onPutBack ? 560 : undefined} open={moreOpen} onOpen={() => { setPanelTab(null); setSettingsOpen(false); setMoreOpen(true); }} onClose={() => setMoreOpen(false)} state={state}
-            onForward={narrow ? commands.forward : undefined} onInspect={narrow ? inspect : undefined}
+            onForward={compact ? commands.forward : undefined} onInspect={compact ? inspect : undefined}
+            onHome={compact ? onHome : undefined} onPopOut={compact && !onPutBack ? commands.popOut : undefined}
+            onPutBack={compact ? onPutBack : undefined}
+            extraControls={compact && (onPutBack || designToggle) ? <>{onPutBack && devices}{designToggle}</> : undefined}
             onNewPage={() => commands.newPage(null)}
             onClosePage={() => { if (state.active_page) commands.closePage(state.active_page); }}
             onZoom={commands.zoom} onUserAgent={userAgent}

@@ -4,7 +4,7 @@ import { openSettingsAt } from "../../shell/settingsIntent";
 import type { DesignCapture } from "./browserDesign";
 import { designCaptureText } from "./browserDesign";
 import { makeChip } from "../../../features/chat/attachments";
-import { defaultBrowserMode } from "./browserMode";
+import { useBrowserPresentation } from "./browserPresentation";
 import { watchSelectionDraft } from "./selectionDraft";
 import { Omnibox } from "./Omnibox";
 import { peekReviewMessage, takeReviewMessage, type ReviewMessage } from "../../ui/ScmSidebar/reviewScope";
@@ -143,7 +143,11 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
     storeTab(project, t);
   }, [project]);
   // #14505: a maximized browser fills the Workspace; Esc or Restore puts the columns back.
-  const [browserMax, setBrowserMax] = useState(false);
+  const browserPresentation = useBrowserPresentation(project);
+  const browserMax = browserPresentation.state === "wide";
+  const setBrowserMax = useLatest((wide: boolean) => {
+    if (wide || browserPresentation.state !== "closed") browserPresentation.change(wide ? "wide" : "side");
+  });
   const messageRef = useRef<HTMLInputElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const mayDo = useMayDo(project);
@@ -169,7 +173,7 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   }, []);
 
   return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, seenAt, layout, tab, setTab,
-    pickTab, browserMax, setBrowserMax, messageRef, workspaceRef, face, setFace, orchestrator, mayDo,
+    pickTab, browserPresentation, browserMax, setBrowserMax, messageRef, workspaceRef, face, setFace, orchestrator, mayDo,
     crew, previews, seats, selected, tiles, reviewSeat, reviewTarget, reviews, tabsEnabled, pickLayout };
 }
 
@@ -194,12 +198,14 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     const view = seat === null ? seats.find(s => s.isOrchestrator) : seats.find(s => s.agent === seat);
     if (view) setSelKey(view.key);
   }, [dev, seats, setSelKey]);
-  const [peek, setPeek] = useState(false);
+  const peek = s.browserPresentation.state === "side";
+  const setPeek = useLatest((open: boolean) => s.browserPresentation.change(open ? "side" : "closed"));
+  const suspendedBrowser = useRef<string | null>(null);
   const foldedDrawer = useRef<string | null>(null);
   const revealCenter = useLatest((view: "document" | "review") => {
     setFront(view);
+    if (s.browserPresentation.state !== "closed") suspendedBrowser.current = project;
     setPeek(false);
-    s.setBrowserMax(false);
     if (!dev) pickTab("terminal");
     if (filesCol.frame.placement === "drawer") filesCol.show(false);
     if (chatCol.frame.placement === "drawer") {
@@ -231,12 +237,16 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const hasDocs = bench.docs.tabs.length > 0;
   const sessionCenter = !dev && !hasDocs && !s.reviewTarget;
   const session = useChatColumn();
-  useEffect(() => { setPeek(false); }, [project, sessionCenter]);
+  useEffect(() => {
+    if (suspendedBrowser.current !== project) suspendedBrowser.current = null;
+    if (sessionCenter && suspendedBrowser.current === project) {
+      suspendedBrowser.current = null;
+      s.browserPresentation.open();
+    }
+  }, [project, sessionCenter, s.browserPresentation.open]);
   const revealPreview = useLatest(() => {
-    const wide = defaultBrowserMode() === "wide";
-    s.setBrowserMax(wide);
-    if (!sessionCenter) setPeek(true);
-    else if (narrow && !wide) chatCol.show(true);
+    s.browserPresentation.open();
+    if (narrow) chatCol.show(true);
   });
   const preview = usePreviewDock(project, s.previews, revealPreview);
   usePreviewDiscovery(project, seats, sessionCenter || peek || browserMax);
@@ -248,19 +258,15 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   useEffect(() => {
     if (!preview.present) {
       foldedDrawer.current = null;
-      s.setBrowserMax(false);
+      s.browserPresentation.change("closed");
       if (narrow && sessionCenter) showRight(false);
     } else if (sessionCenter && foldedDrawer.current === project) {
       foldedDrawer.current = null;
       if (narrow) showRight(true);
     }
-  }, [project, preview.present, narrow, sessionCenter, showRight, s.setBrowserMax]);
+  }, [project, preview.present, narrow, sessionCenter, showRight, s.browserPresentation.change]);
   // #14512: the top-bar cluster drives these columns; the old chevron and X controls are gone.
   usePanelSlot("left", { open: filesCol.shown, toggle: () => filesCol.show(!filesCol.shown) });
-  usePanelSlot("right", { open: chatCol.shown, toggle: () => {
-    if (sessionCenter && narrow && !chatCol.shown) preview.setOpen(true);
-    chatCol.show(!chatCol.shown);
-  } });
   const showFiles = useLatest(filesCol.show);
   const showSession = useLatest(() => {
     s.setBrowserMax(false);
@@ -365,23 +371,31 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const docsShown = hasDocs && !reviewShown && (front !== "overview" || (dev && !mixed));
   const active = reviewShown ? s.reviewTarget : docsShown ? bench.docs.active : null;
   const openedPath = active?.scope === leftScope ? active.path ?? null : null;
-  const browserFull = browserMax && preview.open;
+  const browserFull = s.browserPresentation.state === "wide";
   const [browserFocus, setBrowserFocus] = useState(0);
-  const browserShown = browserFull || (sessionCenter ? preview.open : peek);
+  const browserShown = s.browserPresentation.state !== "closed";
+  useEffect(() => {
+    if (narrow && sessionCenter && s.browserPresentation.state === "side" && !chatCol.shown) {
+      s.browserPresentation.change("closed");
+      preview.setOpen(false);
+    }
+  }, [narrow, sessionCenter, chatCol.shown, s.browserPresentation.state, s.browserPresentation.change, preview.setOpen]);
   const openBrowser = useLatest(() => {
-    const wide = browserShown ? browserFull : defaultBrowserMode() === "wide";
     preview.setOpen(true);
-    setPeek(true);
-    s.setBrowserMax(wide);
-    if (narrow && !wide) chatCol.show(true);
+    if (!browserShown) s.browserPresentation.open();
+    if (narrow) chatCol.show(true);
     setBrowserFocus(n => n + 1);
   });
-  const toggleBrowser = () => {
-    if (!browserShown) { openBrowser(); return; }
+  const closeBrowser = useLatest(() => {
+    suspendedBrowser.current = null;
     preview.setOpen(false);
-    setPeek(false);
-    s.setBrowserMax(false);
-  };
+    s.browserPresentation.change("closed");
+    if (narrow && sessionCenter) chatCol.show(false);
+  });
+  const toggleBrowser = () => browserShown ? closeBrowser() : openBrowser();
+  usePanelSlot("right", sessionCenter || browserShown || preview.present
+    ? { open: browserShown, toggle: toggleBrowser }
+    : { open: chatCol.shown, toggle: () => chatCol.show(!chatCol.shown) });
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "l") {
@@ -400,15 +414,14 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
 
   return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, peek, setPeek, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
-    openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, browserFocus, toggleBrowser, docsShown, reviewShown, askSeats };
+    openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, browserFocus, closeBrowser, toggleBrowser, docsShown, reviewShown, askSeats };
 }
 
 function useWorkspaceEvents(s: ReturnType<typeof useWorkspaceDocuments>) {
-  const { project, setTab, setBrowserMax } = s;
+  const { project, setTab } = s;
   useEffect(() => {
     setTab(readStoredTab(project) === "changes" ? "changes" : "terminal");
-    setBrowserMax(false);
-  }, [project, setTab, setBrowserMax]);
+  }, [project, setTab]);
 }
 
 function useWorkspaceModel(props: ScreenProps) {
@@ -535,18 +548,18 @@ function WorkspaceRight(s: WorkspaceModel) {
       <SessionNavigation {...s} />
       <WorkspaceBody {...s} />
     </SessionColumn>
-    {s.preview.present && <FoldedPreview active={s.preview.active} peek={s.peek} setPeek={s.setPeek}>
+    {s.preview.present && <FoldedPreview project={s.project} workspace={s.workspaceRef} peek={s.peek} setPeek={s.setPeek}>
       <LiveBrowser {...s} />
     </FoldedPreview>}
     </>
   );
-  if (!s.preview.present) return null;
+  if (!s.browserShown) return null;
   return <PreviewColumn frame={frame}><LiveBrowser {...s} /></PreviewColumn>;
 }
 
 function LiveBrowser(s: WorkspaceModel) {
   return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
-    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === s.preview.active?.seat)} maximized={s.browserFull} onMaximize={s.setBrowserMax} />;
+    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === s.preview.active?.seat)} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
@@ -650,7 +663,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       chat: <SessionChat chatVisible={!!orchestratorShown && s.face === "chat" && sessionVisible} reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
         onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => s.setFace("terminal")} />,
     }}>
-    <div ref={workspaceRef} data-browser-mode={browserFull ? "wide" : "column"} data-workspace data-layout={dev ? "developer" : "orchestrator"}
+    <div ref={workspaceRef} data-browser-mode={s.browserPresentation.state} data-workspace data-layout={dev ? "developer" : "orchestrator"}
       className="relative flex min-h-0 min-w-0 flex-1 gap-[6px] bg-transparent p-[6px]">
       {!browserFull && <FilesColumn frame={filesCol.frame} project={project} scope={scope}
         onReviewMessage={reviewMessage} canAskOrchestrator={seats.some(s => s.isOrchestrator)}

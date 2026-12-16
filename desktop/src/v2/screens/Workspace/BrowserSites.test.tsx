@@ -57,3 +57,40 @@ it("accepts web addresses and rejects executable and file URLs", () => {
   expect(() => siteAddress("file:///tmp/page")).toThrow();
   expect(() => siteAddress("javascript://alert(1)")).toThrow();
 });
+it("explains an older CLI without exposing its unknown-key error", async () => {
+  mockIPC(command => {
+    if (command === "config_command") throw new Error("Unknown config key: projects.p.sites");
+    return null;
+  });
+  const load = { history: async () => [], favorites: async () => [], permissions: async () => [] };
+  await act(async () => root.render(<BrowserStart project="p" previews={[]} load={load} onNavigate={() => {}} />));
+  expect(host.textContent).toContain("Update the Trantor CLI to use Sites");
+  expect(host.textContent).not.toContain("Unknown config key");
+  await act(async () => root.render(<SitesPage project="p" projects={["p"]} />));
+  expect(host.textContent).toContain("Update the Trantor CLI to use Sites");
+  expect(host.textContent).not.toContain("Unknown config key");
+});
+
+it("preserves other site errors instead of suggesting a CLI update", async () => {
+  mockIPC(command => {
+    if (command === "config_command") throw new Error("CLI connection unavailable");
+    return null;
+  });
+  const load = { history: async () => [], favorites: async () => [], permissions: async () => [] };
+  await act(async () => root.render(<BrowserStart project="p" previews={[]} load={load} onNavigate={() => {}} />));
+  expect(host.textContent).toContain("Could not load sites: CLI connection unavailable");
+  expect(host.textContent).not.toContain("Update the Trantor CLI");
+});
+it("shows the CLI update hint when saving sites meets an old CLI", async () => {
+  mockIPC((command, args) => {
+    if (command !== "config_command") return null;
+    // SAFETY: config_command receives the config API's string argument vector.
+    const argv = (args as { args: string[] }).args;
+    if (argv[2] === "set") throw new Error("Unknown config key: projects.p.sites");
+    return JSON.stringify({ value: { sites } });
+  });
+  await act(async () => root.render(<SitesPage project="p" projects={["p"]} />));
+  await click("Save sites");
+  expect(host.textContent).toContain("Update the Trantor CLI to use Sites");
+  expect(host.textContent).not.toContain("Unknown config key");
+});

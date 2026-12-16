@@ -18,9 +18,9 @@ export type ColumnFrame = {
 
 export type SideColumnLabels = { rail: string; column: string; drawer: string; resize: string; expand: string; expandTitle: string };
 
-type Props = { frame: ColumnFrame; side: "left" | "right"; railWidth: number; working?: boolean; icon: ReactNode; labels: SideColumnLabels; children: ReactNode };
+type Props = { hideRail?: boolean; frame: ColumnFrame; side: "left" | "right"; railWidth: number; working?: boolean; icon: ReactNode; labels: SideColumnLabels; children: ReactNode };
 
-export function SideColumn({ frame, side, railWidth, working, icon, labels, children }: Props) {
+export function SideColumn({ hideRail = false, frame, side, railWidth, working, icon, labels, children }: Props) {
   const pane = useActivePane(working);
   const splitter = (
     <Splitter orientation="columns" edge={side === "left" ? "right" : "left"} label={labels.resize} title="Drag to resize, double-click to reset"
@@ -44,10 +44,10 @@ export function SideColumn({ frame, side, railWidth, working, icon, labels, chil
       <IconButton label={labels.expand} title={labels.expandTitle} size={30} onClick={frame.onExpand}>{icon}</IconButton>
     </aside>
   );
-  if (frame.placement === "rail") return rail;
+  if (frame.placement === "rail") return hideRail ? null : rail;
   return (
     <>
-      {rail}
+      {!hideRail && rail}
       <aside aria-label={labels.drawer} data-drawer={side} style={{ width: frame.width, maxWidth: "calc(100% - 12px)" }}
         className={`absolute bottom-[6px] top-[6px] z-40 flex min-h-0 flex-col shadow-xl ${side === "left" ? "left-[6px]" : "right-[6px]"}`}>
         {body}{splitter}

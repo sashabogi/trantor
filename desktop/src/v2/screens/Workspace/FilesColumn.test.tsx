@@ -61,7 +61,7 @@ beforeEach(() => {
   untrackedPath = null;
   stagedPaths = [];
   ipc = [];
-  const mem = new Map<string, string>();
+  const mem = new Map<string, string>([["trantor.browser.defaultMode", "column"]]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,

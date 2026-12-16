@@ -1,25 +1,23 @@
-import { Globe } from "lucide-react";
-import type { ReactNode } from "react";
-import { Icon } from "../../ui/Icon";
+import type { ReactNode, RefObject } from "react";
+import { useShellMode } from "../../shell/shellMode";
+import { Splitter } from "../../ui/Splitter";
+import { MINIMA } from "../../ui/layoutAllocator";
 import { useEscape } from "../../ui/useEscape";
-import { previewName, previewPort, type SeatPreview } from "./previewStore";
+import { useContainerWidth, useLayoutSizes } from "./layoutState";
 
-export function FoldedPreview({ active, peek, setPeek, children }: {
-  active?: SeatPreview; peek: boolean; setPeek: (value: boolean) => void; children: ReactNode;
+export function FoldedPreview({ project, workspace, peek, setPeek, children }: {
+  project: string; workspace: RefObject<HTMLDivElement | null>;
+  peek: boolean; setPeek: (value: boolean) => void; children: ReactNode;
 }) {
+  const { sizes, setLive, commit, reset } = useLayoutSizes(project, useShellMode(), "preview");
+  const max = Math.max(MINIMA.chat, useContainerWidth(workspace) - 12);
+  const width = Math.min(max, Math.max(MINIMA.chat, sizes.chat));
   useEscape(() => setPeek(false), peek, 10);
-  const title = active ? `${previewName(active)} :${previewPort(active)}` : "Browser";
-  return <>
-    <button type="button" aria-label={`${peek ? "Fold" : "Peek"} preview · ${title}`} aria-expanded={peek}
-      onClick={() => setPeek(!peek)} title={peek ? "Fold preview" : "Peek at preview"}
-      className="v2-hover flex w-8 shrink-0 flex-col items-center gap-2 overflow-hidden rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)] py-3 text-v2-small text-[var(--v2-text-2)]">
-      <Icon icon={Globe} size={16} aria-hidden />
-      <span className="font-semibold [writing-mode:vertical-rl]">Preview</span>
-      {active && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${active.running ? "bg-[var(--v2-ok)]" : "bg-[var(--v2-bad)]"}`} />}
-      <span className="v2-mono truncate [writing-mode:vertical-rl]">{title}</span>
-    </button>
-    {peek && <aside aria-label="Preview peek" className="absolute inset-y-[6px] right-11 z-50 flex w-[min(520px,calc(100%-52px))] min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-panel)] shadow-xl">
-      {children}
-    </aside>}
-  </>;
+  return peek && <aside aria-label="Preview peek" style={{ width, maxWidth: "calc(100% - 12px)" }}
+    className="absolute inset-y-[6px] right-[6px] z-50 flex min-w-0 flex-col rounded-lg border border-[var(--v2-edge-2)] bg-[var(--v2-panel)] shadow-xl">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">{children}</div>
+    <Splitter orientation="columns" edge="left" label="Resize preview" title="Drag to resize, double-click to reset"
+      value={width} min={MINIMA.chat} max={max} onChange={value => setLive("chat", value)}
+      onCommit={value => commit("chat", value)} onReset={() => reset("chat")} />
+  </aside>;
 }
