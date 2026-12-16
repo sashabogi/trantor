@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { HubClient } from "../../../shared/api/client";
+import { setOpenIntent } from "../../shell/openIntent";
 import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
 import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, BROWSER_REVEAL_EVENT } from "./browserModel";
@@ -128,4 +129,25 @@ it("checks a background seat's loopback announcement without selecting it", asyn
   await mount();
   expect(navigate).toHaveBeenCalledExactlyOnceWith(second);
   expect(column()?.textContent).toContain("kimi-14");
+});
+
+it("folds on file open, peeks beside the editor, restores only on last close without another navigation", async () => {
+  await mount();
+  await detect("codex-18", first);
+  const open = (path: string) => act(async () => { setOpenIntent(project, { kind: "file", path }); });
+  await open("a.ts");
+  expect(column()).toBeNull();
+  expect(host.querySelector('[aria-label="Session column"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
+  await click('[aria-label="Peek preview · codex-18 :5174"]');
+  expect(host.querySelector('[aria-label="Preview peek"] [data-side-preview]')).toBeTruthy();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect(host.querySelector('[aria-label="Preview peek"]')).toBeNull();
+  await open("b.ts");
+  await click('[aria-label="Close b.ts"]');
+  expect(column()).toBeNull();
+  await click('[aria-label="Close a.ts"]');
+  expect(column()?.textContent).toContain("5174");
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(previewStore.read(project)[0].running).toBe(true);
 });

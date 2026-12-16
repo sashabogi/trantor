@@ -11,6 +11,7 @@ import { usePreviewDiscovery } from "./usePreviewDiscovery";
 import type { ScreenProps } from "../../routes";
 import { usePreviews } from "./usePreviews";
 import { CHECKOUT_SEAT, previewStore } from "./previewStore";
+import { FoldedPreview } from "./FoldedPreview";
 import { BrowserTab } from "./BrowserTab";
 import { ChatLinks } from "../../chat/LinkContext";
 import { ChangesOverview, PreviewColumn, SessionColumn } from "./ChatColumn";
@@ -186,8 +187,10 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     const view = seat === null ? seats.find(s => s.isOrchestrator) : seats.find(s => s.agent === seat);
     if (view) setSelKey(view.key);
   }, [dev, seats, setSelKey]);
+  const [peek, setPeek] = useState(false);
   const revealCenter = useLatest((view: "document" | "review") => {
     setFront(view);
+    setPeek(false);
     s.setBrowserMax(false);
     if (!dev) pickTab("terminal");
     if (filesCol.frame.placement === "drawer") filesCol.show(false);
@@ -217,9 +220,13 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const hasDocs = bench.docs.tabs.length > 0;
   const sessionCenter = !dev && !hasDocs && !s.reviewTarget;
   const session = useChatColumn();
-  const revealPreview = useLatest(() => { if (sessionCenter && narrow) chatCol.show(true); });
+  useEffect(() => { setPeek(false); }, [project, sessionCenter]);
+  const revealPreview = useLatest(() => {
+    if (!sessionCenter) setPeek(true);
+    else if (narrow) chatCol.show(true);
+  });
   const preview = usePreviewDock(project, s.previews, revealPreview);
-  usePreviewDiscovery(project, seats, sessionCenter && !browserMax);
+  usePreviewDiscovery(project, seats, (sessionCenter || peek) && !browserMax);
   // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
   const { files: filesCol, chat: chatCol, narrow } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
     sessionCenter ? preview : session, sessionCenter ? "preview" : "chat");
@@ -337,7 +344,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const diff = useSeatDiff(project, s.reviewSeat, !mixed && !reviewShown);
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
-  return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
+  return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, peek, setPeek, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
     openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, docsShown, reviewShown, askSeats };
 }
@@ -453,10 +460,15 @@ function SessionNavigation(s: WorkspaceModel) {
 function WorkspaceRight(s: WorkspaceModel) {
   const frame = s.chatCol.frame;
   if (!s.sessionCenter) return (
+    <>
     <SessionColumn frame={frame} working={!s.tiles && s.selected?.presence === "working"}>
       <SessionNavigation {...s} />
       <WorkspaceBody {...s} />
     </SessionColumn>
+    {s.preview.present && <FoldedPreview active={s.preview.active} peek={s.peek} setPeek={s.setPeek}>
+      <LiveBrowser {...s} />
+    </FoldedPreview>}
+    </>
   );
   if (!s.preview.present) return null;
   return <PreviewColumn frame={frame}><LiveBrowser {...s} /></PreviewColumn>;
