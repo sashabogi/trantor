@@ -181,7 +181,7 @@ it("opens a browser with persisted Design Mode without a growing band above the 
   expect(tabs.nextElementSibling?.contains(address)).toBe(true);
   expect(tabs.nextElementSibling?.nextElementSibling?.textContent).toContain("Hover an element");
   expect(tabs.nextElementSibling?.nextElementSibling?.nextElementSibling).toBe(region);
-  expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain("Design Mode");
+  expect([...column.querySelectorAll("button")].find(button => button.textContent === "Design Mode")?.getAttribute("aria-pressed")).toBe("true");
 });
 it("waits for the browser slot to open before starting persisted Design Mode or showing the page", async () => {
   await mount(); restoreDesignBrowser(); holdOpen = true;

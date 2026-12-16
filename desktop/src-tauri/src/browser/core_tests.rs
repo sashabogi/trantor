@@ -1588,6 +1588,7 @@ fn design_start_waits_for_the_restored_page_slot_and_targets_the_selected_tab() 
     assert!(b.fake.last("eval ").is_none());
     assert!(b.core.state("p").pages.iter().all(|page| page.restored));
     b.core.set_rect("p", R).expect("slot bounds");
+    assert!(b.core.design_mode("p", "pg1", "start").is_err());
     assert_eq!(opens(&b), 0);
     b.core.open("p", None, R).expect("restore inside the browser slot");
     assert_eq!(opens(&b), 2);

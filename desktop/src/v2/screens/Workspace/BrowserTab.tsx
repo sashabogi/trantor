@@ -66,7 +66,9 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   const [sitesOpen, setSitesOpen] = useState(false);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const regionRef = useRef<HTMLDivElement | null>(null);
-  const openedRef = useRef(false);
+  const openedRef = useRef<{ project: string; result: Promise<boolean> } | null>(null);
+  const [openedProject, setOpenedProject] = useState<string | null>(null);
+  const slotReady = openedProject === project;
   const line = drivingLine(state);
 
   // The region is where the native page sits: once the state is known, open the browser into it
@@ -75,12 +77,13 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   useEffect(() => {
     const el = regionRef.current;
     if (!read || !el || state.popped_out || emptyPreview || serverDown) return;
-    if (!openedRef.current) {
-      openedRef.current = true;
+    let alive = true;
+    if (openedRef.current?.project !== project) {
       const r = rectOf(el);
       traceBrowser(`open rect=${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)}x${Math.round(r.h)} url=${state.url ?? "none"}`);
-      commands.open(r);
+      openedRef.current = { project, result: commands.open(r) };
     }
+    void openedRef.current.result.then(ok => { if (alive && ok) setOpenedProject(project); });
     // The native page does not move with the DOM: a banner or the seat strip shifting the region
     // without resizing it left the page covering the address bar. #14997: a frame callback that
     // never stopped kept the page drawing sixty times a second with nothing moving. The region is
@@ -110,25 +113,25 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     const ro = new ResizeObserver(check);
     ro.observe(el);
     const watch = setInterval(check, MOVE_CHECK_MS);
-    return () => { ro.disconnect(); clearInterval(watch); if (frame) cancelAnimationFrame(frame); };
-  }, [commands, read, state.popped_out, maximized, emptyPreview, serverDown]);
+    return () => { alive = false; ro.disconnect(); clearInterval(watch); if (frame) cancelAnimationFrame(frame); };
+  }, [commands, project, read, state.popped_out, maximized, emptyPreview, serverDown]);
 
   // Native pages paint above HTML; hide this tab's page while its popovers need the space.
+  const show = slotReady && state.url !== null && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown;
   useEffect(() => {
-    const show = state.url !== null && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown;
     traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen}`);
     commands.setVisible(show);
     return () => commands.setVisible(false);
-  }, [commands, state.url, state.popped_out, overlayOpen, sitesOpen, failure, serverDown]);
+  }, [commands, show, state.url, state.popped_out, overlayOpen]);
 
   const toolbar = (designToggle?: ReactNode) => <BrowserToolbar designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
     onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />;
 
   return (
     <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
-      {dock && <PreviewHeader dock={dock} />}
+      {dock && <div className="flex h-8 shrink-0 items-center border-b border-[var(--v2-edge)] px-2"><PreviewHeader dock={dock} /></div>}
       {dock?.error && <div role="alert" className="p-2 text-v2-small text-[var(--v2-bad)]">{dock.error}</div>}
-      {client && !emptyPreview ? <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} renderToolbar={toolbar} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={read && state.project === project && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} /> : toolbar()}
+      {client && !emptyPreview ? <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} renderToolbar={toolbar} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={slotReady && read && state.project === project && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} /> : toolbar()}
 
 
       {ask ? (

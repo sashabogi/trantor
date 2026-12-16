@@ -13,7 +13,7 @@ import {
 } from "./browserModel";
 
 type BrowserCommands = {
-  open: (rect: BrowserRect) => void;
+  open: (rect: BrowserRect) => Promise<boolean>;
   setRect: (rect: BrowserRect) => void;
   setVisible: (visible: boolean) => void;
   navigate: (url: string) => void;
@@ -116,7 +116,7 @@ export function useBrowser(project: string): BrowserView {
       .catch((e): string => (e instanceof Error ? e.message : String(e))), [project]);
 
   const commands = useMemo<BrowserCommands>(() => ({
-    open: rect => send("browser_open", { url: null, rect }),
+    open: rect => invoke("browser_open", { project, url: null, rect }).then(() => true).catch(() => false),
     setRect: rect => send("browser_set_rect", { rect }),
     setVisible: visible => send("browser_set_visible", { visible }),
     navigate: url => send("browser_navigate", { url }),
