@@ -13,11 +13,11 @@ A machine is a computer that runs seats: a laptop, a desktop in your office, or 
 
 ## Keep an idle machine visible
 
-On the remote computer, run `trantor machine heartbeat install --project <project>` to send signed health readings to that project's hub every 30 seconds, even with no seats. The service uses the host's project key or the configured `ownerIdentity`. One service runs per account. Reinstall to change the project. Setting `healthHeartbeat` to `false` pauses reporting.
+On the remote computer, run `trantor machine heartbeat install --project <project>` to send signed health readings to that project's hub every 30 seconds, even with no seats. The service tries the host's project key first. If the key is missing or refused, it tries the configured owner or discovers local human identities when no owner is set. One service runs per account. Reinstall to change the project. Setting `healthHeartbeat` to `false` pauses reporting.
 
 The macOS LaunchAgent runs while you are logged in. Linux uses a systemd user service (a system service for root). For a user service to run after logout, enable lingering with `loginctl enable-linger "$(id -un)"`.
 
-Check `trantor machine heartbeat status` for a recent successful beat. `trantor doctor` warns when the service is missing, stopped, or failing to publish. Remove it with `trantor machine heartbeat uninstall`.
+Check `trantor machine heartbeat status` for the last successful beat, the current error, and the log location. The next successful beat clears the error. On macOS, launchd writes errors to `~/.agent-bus/machine-heartbeat.log`. On Linux, status shows the journal command. `trantor doctor` warns when the service is missing, stopped, or failing to publish. Remove it with `trantor machine heartbeat uninstall`.
 
 ## Add and name it
 

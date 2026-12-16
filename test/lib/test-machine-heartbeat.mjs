@@ -16,7 +16,7 @@ function fixture(t) {
 }
 
 const options = {
-  host: "studio-mac", hub: "https://hub.invalid/", config: { machineLabel: "studio" },
+  candidates: () => [], host: "studio-mac", hub: "https://hub.invalid/", config: { machineLabel: "studio" },
   os: { cpus: () => [1, 2], loadavg: () => [1], totalmem: () => 1024, freemem: () => 256 },
 };
 
@@ -107,21 +107,33 @@ for (const [platform, uid] of [["darwin", 501], ["linux", 1000], ["linux", 0]]) 
     assert.match(readFileSync(launcher, "utf8"), /'heartbeat' 'run' 'demo'/);
     if (mac) {
       if (process.platform === "darwin") execFileSync("plutil", ["-lint", unit]);
+      assert.match(contents, /<key>StandardErrorPath<\/key><string>.*machine-heartbeat\.log<\/string>/);
       assert.match(contents, /<key>KeepAlive<\/key><true\/>/);
       assert.ok(contents.includes(launcher.replaceAll("&", "&amp;").replaceAll("'", "&apos;")));
       assert.ok(calls.includes(`bootstrap gui/501 ${unit}`));
     } else {
       assert.ok(contents.includes("50%% $$test"));
       assert.ok(contents.includes(uid ? "WantedBy=default.target" : "WantedBy=multi-user.target"));
+      assert.match(contents, /StandardError=journal/);
       assert.match(contents, /Restart=always/);
       assert.ok(calls.some(call => call.endsWith("restart trantor-machine-heartbeat.service")));
     }
     assert.equal(service("status").state, "stopped");
     active = true;
     assert.equal(service("status").state, "no recent successful beat");
+    const errors = [];
+    runHeartbeat("demo", {
+      bus: paths.bus, send: async () => { throw new Error("hub offline"); },
+      report: message => errors.push(message), schedule: () => {},
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, ["hub offline"]);
+    assert.equal(service("status").lastError, "hub offline");
+    assert.match(service("status").log, mac ? /machine-heartbeat\.log$/ : /^journalctl .*trantor-machine-heartbeat.service$/);
     runHeartbeat("demo", { bus: paths.bus, send: async () => true, schedule: () => {} });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(service("status").state, "healthy");
+    assert.equal(service("status").lastError, null);
     utimesSync(join(paths.bus, "machine-heartbeat.ok"), 1, 1);
     assert.equal(service("status").state, "no recent successful beat");
     calls.length = 0;
@@ -132,29 +144,31 @@ for (const [platform, uid] of [["darwin", 501], ["linux", 1000], ["linux", 0]]) 
   });
 }
 
-test("generated launcher runs the CLI against the pinned hub with no seat environment", t => {
-  const paths = fixture(t);
-  const { bus } = paths;
-  const identity = generate();
-  mkdirSync(join(bus, "keys"), { recursive: true });
-  writeFileSync(join(bus, "keys", "studio-mac_demo.json"), JSON.stringify(identity));
-  writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { demo: "https://hub.invalid" } }));
-  heartbeatService("install", {
-    ...paths, platform: "linux", uid: 1000, project: "demo", runner: () => ({ status: 0 }),
+for (const name of ["studio-mac:demo", "human", "operator"]) {
+  test(`generated launcher signs for the pinned hub with only ${name} enrolled`, t => {
+    const paths = fixture(t);
+    const { bus } = paths;
+    const identity = { ...generate(), name, kind: "human" };
+    mkdirSync(join(bus, "keys"), { recursive: true });
+    writeFileSync(join(bus, "keys", name.replace(":", "_") + ".json"), JSON.stringify(identity));
+    writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { demo: "https://hub.invalid" } }));
+    heartbeatService("install", {
+      ...paths, platform: "linux", uid: 1000, project: "demo", runner: () => ({ status: 0 }),
+    });
+    const stub = `
+      globalThis.setInterval = () => {};
+      globalThis.fetch = async (url, { method, headers, body }) => {
+        console.log(JSON.stringify({ url, method, headers, body }));
+        return Response.json({ ok: true });
+      };
+    `;
+    const preload = "data:text/javascript;base64," + Buffer.from(stub).toString("base64");
+    const output = execFileSync("/bin/bash", [join(bus, "launchers", "trantor-machine-heartbeat")], {
+      encoding: "utf8", timeout: 8000, env: { TRANTOR_NO_KEYCHAIN: "1", RELAY_HOST_ID: "studio-mac", NODE_OPTIONS: "--import=" + preload },
+    });
+    const post = output.trim().split("\n").map(line => JSON.parse(line)).find(row => row.url);
+    assert.equal(post.url, "https://hub.invalid/machines/health");
+    assert.equal(verifyRequest({ ...post, path: "/machines/health" }).pubkey, identity.pubkey);
+    assert.equal(readFileSync(join(bus, "machine-heartbeat.ok"), "utf8"), "demo");
   });
-  const stub = `
-    globalThis.setInterval = () => {};
-    globalThis.fetch = async (url, { method, headers, body }) => {
-      console.log(JSON.stringify({ url, method, headers, body }));
-      return Response.json({ ok: true });
-    };
-  `;
-  const preload = "data:text/javascript;base64," + Buffer.from(stub).toString("base64");
-  const output = execFileSync("/bin/bash", [join(bus, "launchers", "trantor-machine-heartbeat")], {
-    encoding: "utf8", timeout: 8000, env: { RELAY_HOST_ID: "studio-mac", NODE_OPTIONS: "--import=" + preload },
-  });
-  const post = output.trim().split("\n").map(line => JSON.parse(line)).find(row => row.url);
-  assert.equal(post.url, "https://hub.invalid/machines/health");
-  assert.equal(verifyRequest({ ...post, path: "/machines/health" }).pubkey, identity.pubkey);
-  assert.equal(readFileSync(join(bus, "machine-heartbeat.ok"), "utf8"), "demo");
-});
+}
