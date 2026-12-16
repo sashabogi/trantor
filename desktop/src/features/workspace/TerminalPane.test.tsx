@@ -60,6 +60,91 @@ describe("TerminalPane", () => {
     expect(d.writes).toEqual([new Uint8Array([36, 32])]);
   });
 
+  it("lands on the latest line after face flips, equal-size slot moves and a parked project return", async () => {
+    const middle = document.createElement("div");
+    const right = document.createElement("div");
+    middle.dataset.agentSlot = right.dataset.agentSlot = "__orchestrator__";
+    document.body.append(middle, right);
+    middle.append(host);
+    let terminal!: Terminal;
+    const other = makeTerminalDouble({ surface: "other" });
+    d.deps.createSession = node => {
+      terminal = new Terminal({ cols: 60, rows: 23, scrollback: 5000 });
+      terminal.open(node);
+      return Object.assign(terminal, { fit() {}, viewport: terminal });
+    };
+    const show = (visible: boolean, source = d) => act(async () => root.render(
+      <div className={visible ? "" : "hidden"} inert={!visible}>
+        <TerminalPane project={source === d ? "long" : "other"} agent="orchestrator" interactive={visible} deps={source.deps} />
+      </div>,
+    ));
+    const latest = () => {
+      const buf = terminal.buffer.active;
+      expect(buf.baseY).toBe(5000);
+      expect(buf.viewportY).toBe(buf.baseY);
+      expect(buf.getLine(buf.viewportY + terminal.rows - 1)?.translateToString(true)).toBe("last line");
+    };
+    try {
+      await show(false);
+      d.emitBytes(new TextEncoder().encode("old output\r\n".repeat(9043) + "last line"));
+      await new Promise<void>(resolve => terminal.write("", resolve));
+      // Model the scroll reset when WebKit hides or reparents the viewport.
+      terminal.scrollToTop();
+      await show(true);
+      latest();
+      // A queued scroll event can arrive after the face has already changed.
+      const viewport = host.querySelector<HTMLElement>(".xterm-viewport")!;
+      terminal.scrollToTop();
+      viewport.dispatchEvent(new Event("scroll"));
+      await new Promise(requestAnimationFrame);
+      latest();
+      right.append(host);
+      terminal.scrollToTop();
+      await show(true);
+      latest();
+      terminal.scrollToTop();
+      d.fireResize();
+      latest();
+      expect(d.attached).toHaveLength(1);
+      await show(true, other);
+      terminal.scrollToTop();
+      await show(true);
+      latest();
+      expect(d.attached).toHaveLength(2);
+
+      // A real reader scroll differs from a layout reset, even all the way to line zero.
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, bubbles: true }));
+      terminal.scrollLines(-37);
+      await new Promise(requestAnimationFrame);
+      await show(false);
+      terminal.scrollToTop();
+      await show(true);
+      expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY - 37);
+      await show(true, other);
+      terminal.scrollToTop();
+      await show(true);
+      expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY - 37);
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, bubbles: true }));
+      terminal.scrollToTop();
+      await new Promise(requestAnimationFrame);
+      await show(false);
+      terminal.scrollToBottom();
+      await show(true);
+      expect(terminal.buffer.active.viewportY).toBe(0);
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, bubbles: true }));
+      terminal.scrollToBottom();
+      await new Promise(requestAnimationFrame);
+      await show(false);
+      terminal.scrollToTop();
+      await show(true);
+      latest();
+    } finally {
+      document.body.append(host);
+      middle.remove();
+      right.remove();
+    }
+  });
+
   it("keeps scrollback when an unattended handoff reopens the same pane while another project is selected", async () => {
     const predecessor = makeTerminalDouble({ surface: "w9:p1G", sub: 42 });
     const successor = makeTerminalDouble({ surface: "w9:p1G", sub: 43 });

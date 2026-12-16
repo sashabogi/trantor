@@ -53,6 +53,7 @@ export type PaneDragDropEvent =
 // The three xterm objects collapse into ONE session because they share a lifetime: terminal, fit
 // addon and webgl addon are used together and disposed as a unit.
 export type PaneSession = {
+  readonly viewport?: Pick<Terminal, "buffer" | "scrollToLine" | "scrollToBottom">;
   getSelection?(): string;
   onSelectionChange?(cb: () => void): { dispose(): void };
   onData(cb: (data: string) => void): { dispose(): void };
@@ -120,6 +121,7 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
   const detachInteraction = attachTerminalInteraction(term, host, context.project, context.agent);
   try { fit.fit(); } catch { /* host not laid out yet; the ResizeObserver fits again shortly. */ }
   return {
+    viewport: term,
     getSelection: () => term.getSelection(),
     onSelectionChange: cb => term.onSelectionChange(cb),
     onData: cb => term.onData(data => { if (terminalDataAllowed(data)) cb(data); }),
@@ -202,6 +204,81 @@ function mountTerminal(host: HTMLDivElement, project: string, surface: string, a
   };
 }
 
+// A reparented or formerly hidden xterm can report line zero without any
+// reader input. Remember only deliberate scrolling, with the cached renderer.
+const readingOffsets = new WeakMap<PaneSession, number>();
+
+function trackViewport(host: HTMLElement, session: PaneSession) {
+  const term = session.viewport;
+  if (!term) return;
+  let frame = 0;
+  let reading = false;
+  let slot: Element | null | undefined;
+  let shown = false;
+  const visible = () => host.isConnected && !host.closest("[hidden], [inert], .hidden");
+  const restore = () => {
+    if (!visible() || reading) return;
+    const distance = readingOffsets.get(session) ?? 0;
+    if (distance > 0) term.scrollToLine(Math.max(0, term.buffer.active.baseY - distance));
+    else term.scrollToBottom();
+  };
+  const remember = () => {
+    if (!reading || !visible()) return;
+    const buffer = term.buffer.active;
+    readingOffsets.set(session, buffer.baseY - buffer.viewportY);
+  };
+  const gesture = () => {
+    if (!visible()) return;
+    reading = true;
+    cancelAnimationFrame(frame);
+    // xterm handles wheel and page keys after capture. Native scrollbar
+    // scrolling also updates the buffer through the viewport's scroll event.
+    frame = requestAnimationFrame(() => {
+      remember();
+      reading = false;
+    });
+  };
+  const pageKey = (event: KeyboardEvent) => {
+    if (["PageUp", "PageDown", "Home", "End"].includes(event.key)) gesture();
+  };
+  const drag = (event: PointerEvent) => { if (event.buttons) gesture(); };
+  host.addEventListener("wheel", gesture, { capture: true, passive: true });
+  host.addEventListener("pointerdown", gesture, true);
+  host.addEventListener("pointermove", drag, true);
+  host.addEventListener("keydown", pageKey, true);
+  const viewport = host.querySelector(".xterm-viewport");
+  const onScroll = () => {
+    if (reading) remember();
+    else if (term.buffer.active.viewportY === 0 && term.buffer.active.baseY > 0) restore();
+  };
+  viewport?.addEventListener("scroll", onScroll);
+  return {
+    sync(fitted = false) {
+      const nextSlot = host.closest("[data-agent-slot]");
+      if (!visible()) {
+        shown = false;
+        return;
+      }
+      if (shown && slot === nextSlot && !fitted) return;
+      shown = true;
+      slot = nextSlot;
+      if (reading) return;
+      restore();
+      // The browser can dispatch the detached viewport's scroll after commit.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(restore);
+    },
+    dispose() {
+      cancelAnimationFrame(frame);
+      host.removeEventListener("wheel", gesture, true);
+      host.removeEventListener("pointerdown", gesture, true);
+      host.removeEventListener("pointermove", drag, true);
+      host.removeEventListener("keydown", pageKey, true);
+      viewport?.removeEventListener("scroll", onScroll);
+    },
+  };
+}
+
 // Keep late discovery, wake, and attachment replies inside the seat that requested them.
 export function TerminalPane(props: PaneProps) {
   return <SeatTerminal key={JSON.stringify([props.project, props.agent, props.peer?.machine])} {...props} />;
@@ -218,6 +295,9 @@ function SeatTerminal({
   // A visible runner still supports selection and scrolling. Its only prompt path is the bus.
   const acceptsInput = interactive && !readOnly;
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<ReturnType<typeof trackViewport>>(undefined);
+  // A portal can move between equal-size slots without a ResizeObserver tick.
+  useLayoutEffect(() => { viewportRef.current?.sync(); });
   const acceptsInputRef = useRef(acceptsInput);
   const inputRef = useRef<ReturnType<typeof attachTerminalInput> | null>(null);
   useLayoutEffect(() => {
@@ -300,6 +380,9 @@ function SeatTerminal({
     subRef.current = null;
     const { session, release } = mountTerminal(hostRef.current, project, surface, agent,
       agent === "orchestrator" && !surfaceMachine, deps.createSession);
+    const viewport = trackViewport(hostRef.current, session);
+    viewportRef.current = viewport;
+    viewport?.sync();
     setSelectedText("");
     const selectionSub = session.onSelectionChange?.(() => setSelectedText(session.getSelection?.() ?? ""));
 
@@ -348,6 +431,7 @@ function SeatTerminal({
     const resize = () => {
       if (!hostRef.current) return;
       try { session.fit(); } catch { return; }
+      viewport?.sync(true);
       if (resizeTimer !== null) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(sendResize, PANE_RESIZE_DEBOUNCE_MS);
     };
@@ -357,6 +441,7 @@ function SeatTerminal({
     const resizeNow = () => {
       if (!hostRef.current) return;
       try { session.fit(); } catch { return; }
+      viewport?.sync(true);
       sendResize();
     };
     const ro = new ResizeObserver(resize);
@@ -402,6 +487,8 @@ function SeatTerminal({
     return () => {
       alive = false;
       ro.disconnect();
+      viewport?.dispose();
+      viewportRef.current = undefined;
       if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
       selectionSub?.dispose();
       onData.dispose();
