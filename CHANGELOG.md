@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.113 (2026-12-16)
+
+- Fixed: in 2.1.112, opening the browser with Design Mode left on could draw the page in the top-left corner of the window, over the chat and terminal, and leave an empty band at the top of the browser. Design Mode now waits until the browser has opened before it starts, and the page stays inside the browser.
+
 ## Trantor 2.1.112 (2026-12-16)
 
 - Fixed: Design Mode could fail to start with "no page pg1 in this project's browser" while a page was open. It now starts on the tab you are looking at.
