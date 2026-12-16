@@ -941,35 +941,53 @@ fn compact(text: &str) -> String {
     text.chars().filter(|&ch| !picker_layout(ch)).collect()
 }
 
-// The visible viewport can contain only the tail of an option description.
-// Bound the search to the last open picker, never all the text in scrollback.
+// Navigation hints can wrap across three rows in a narrow pane.
+fn picker_footer(rows: &[&str]) -> Option<std::ops::Range<usize>> {
+    for start in (0..rows.len()).rev() {
+        let mut hint = String::new();
+        let mut end = None;
+        for (offset, row) in rows[start..].iter().take(3).enumerate() {
+            hint.push_str(&compact(row).to_ascii_lowercase());
+            if hint.split('·').any(|key| matches!(key, "entertoselect" | "spacetoselect")) {
+                let next = start + offset + 1;
+                end.get_or_insert(next);
+                if hint.ends_with("esctocancel") {
+                    return Some(start..next);
+                }
+            }
+        }
+        if let Some(end) = end {
+            return Some(start..end);
+        }
+    }
+    None
+}
+
 fn picker_body(recent: &str) -> Option<Vec<&str>> {
     let mut rows: Vec<_> = recent.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
-    // Claude draws a bottom rule, sometimes with a session title embedded.
-    if rows.last().is_some_and(|row| row.starts_with("──") && row.ends_with('─')) {
-        rows.pop();
-    }
-    let is_footer = |row: &str| {
-        let text = compact(row).to_ascii_lowercase();
-        text.contains("entertoselect") || text.contains("spacetoselect")
+    let footer = picker_footer(&rows)?;
+    // Status rows can follow the picker. Ordinary output means it is already in scrollback.
+    let status = |row: &str| {
+        row.starts_with("──") || row.starts_with(['⏵', '⏸']) || row.contains("● bus ")
+            || (row.contains('@') && row.contains(" · ")) || row == "/rc" || row.ends_with("/effort")
     };
-    let last = rows.len().checked_sub(1)?;
-    // Narrow terminals may wrap the navigation hints onto another line.
-    let footer = (last.saturating_sub(2)..=last).rev().find(|&i| {
-        is_footer(&rows[i..].join("")) &&
-            (i == last || rows[last].to_ascii_lowercase().contains("cancel"))
-    })?;
-    rows.truncate(footer);
-    let start = rows.iter().rposition(|row| {
-        row.starts_with("Ask ") || row.starts_with("──") || is_footer(row)
-    }).map_or(0, |index| index + 1);
-    // A long tab strip can wrap before the guttered question starts.
-    let body = &rows[start..];
-    let skip = body.iter().take_while(|row| {
-        !row.starts_with(['╭', '│', '┃']) && numbered_option(row).is_none()
-    }).count();
-    let wrapped_header = body.get(skip).is_some_and(|row| row.starts_with(['╭', '│', '┃']));
-    Some(rows.split_off(if wrapped_header { start + skip } else { start }))
+    if !rows[footer.end..].iter().copied().all(status) {
+        return None;
+    }
+    rows.truncate(footer.start);
+    let lower = picker_footer(&rows).map_or(0, |previous| previous.end);
+    let body = &rows[lower..];
+    let first = body.iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;
+    // Walk back from option one so a wrapped tab strip or an "Ask …" description
+    // cannot cut the question short. Older plain pickers have no gutter.
+    let title = &body[..first];
+    let gutter = title.iter().rev().take_while(|row| row.starts_with(['╭', '│', '┃', '╰'])).count();
+    let start = if gutter > 0 {
+        first - gutter
+    } else {
+        title.iter().rposition(|row| row.starts_with("Ask ")).map_or(0, |i| i + 1)
+    };
+    Some(rows.split_off(lower + start))
 }
 
 fn numbered_option(row: &str) -> Option<(usize, &str)> {
@@ -1797,14 +1815,16 @@ mod tests {
         for suffix in ["", status] {
             assert_eq!(check(&ask, format!("{single}{suffix}")), Ok(VisibilityProof::Screen(0)));
         }
-        let description = single.replace("Use the worker key.", "Ask the worker to draft.");
+        let description = single.replace("Use the worker key.", "Ask the worker to show ‘enter to select’.");
         assert_eq!(check(&ask, description), Ok(VisibilityProof::Screen(0)));
+        let no_rule = single.rsplit_once('\n').unwrap().0.replace("enter to select", "space to select");
+        assert_eq!(check(&ask, format!("{no_rule}{status}")), Ok(VisibilityProof::Screen(0)));
         ask.questions.push(question("How should sessions reach the project?",
             ["Upload bundle to the bucket (Recommended)", "Install Trantor locally", "Bucket for quick shots only"]));
         for suffix in ["", status] {
             assert_eq!(check(&ask, format!("{single}\n{tabbed}{suffix}")), Ok(VisibilityProof::Screen(1)));
         }
-        let wrapped = tabbed.replace("enter to select", "enter to\n  select");
+        let wrapped = tabbed.replace("enter to select · esc to cancel", "enter to\n  select · esc to\n  cancel");
         assert_eq!(check(&ask, format!("{wrapped}{status}")), Ok(VisibilityProof::Screen(1)));
         for next in ["Done", "  │ New question?\n  ❯ 1. Other", "❯ Back to typing"] {
             assert!(check(&ask, format!("{tabbed}\n{next}{status}")).is_err());
