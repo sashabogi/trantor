@@ -8,7 +8,7 @@ import { HubClient } from "../../../shared/api/client";
 import { setOpenIntent } from "../../shell/openIntent";
 import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT } from "./browserModel";
+import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
 import { previewStore } from "./previewStore";
 import { WorkspaceScreen } from "./index";
 
@@ -32,6 +32,10 @@ const detect = (seat: string, url: string) => act(async () => previewStore.detec
 const navigate = vi.fn();
 const announcements = vi.fn();
 const visible = vi.fn();
+const design = vi.fn();
+let current: BrowserState;
+let finishOpen: (() => void) | undefined;
+let holdOpen = false;
 const peers = () => ["codex-18", "kimi-14"].map(name => ({ session: name + ":" + project, project, online: true, kind: "agent", llm: name }));
 const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200,
   body: JSON.stringify(path.startsWith("/peers") ? { peers: peers() } : { tasks: [], holds: [], messages: [], entries: [] }) }));
@@ -42,12 +46,20 @@ beforeEach(() => {
   root = createRoot(host);
   navigate.mockClear();
   visible.mockClear();
+  design.mockClear();
+  holdOpen = false;
+  finishOpen = undefined;
   announcements.mockReset().mockReturnValue([]);
   const mem = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => mem.set(k, v), removeItem: (k: string) => mem.delete(k) });
-  let current = { ...EMPTY_BROWSER_STATE, project };
+  current = { ...EMPTY_BROWSER_STATE, project };
   mockIPC(async (command, args) => {
     if (command === "browser_state") return current;
+    if (command === "browser_open") {
+      if (holdOpen) await new Promise<void>(resolve => { finishOpen = resolve; });
+      return current;
+    }
+    if (command === "browser_design_mode") design(args);
     if (command === "browser_set_visible") visible(args);
     if (command === "browser_new_page" || command === "browser_navigate") {
       // SAFETY: these two native commands have a URL argument in this fixture.
@@ -142,4 +154,42 @@ it("keeps the hidden session preference when wide browsing over a narrow documen
   await click('[aria-label="Browser"]');
   await click('[aria-label="Browser"]');
   expect(localStorage.getItem("trantor.v2.workspace.chatOpen")).toBe(before);
+});
+
+const restoreDesignBrowser = () => {
+  localStorage.setItem(`trantor.browser.design.${project}`, JSON.stringify({ enabled: true, recipient: "" }));
+  current = { ...page(first), pages: [
+    { id: "one", url: first, title: "Pricing", driver: null, loading: false, restored: true },
+    { id: "two", url: "https://example.com/", title: "Example", driver: null, loading: false, restored: true },
+  ] };
+};
+it("opens a browser with persisted Design Mode without a growing band above the tabs", async () => {
+  await mount(); restoreDesignBrowser();
+  await click('[aria-label="Browser"]');
+  const region = host.querySelector('[data-testid="browser-region"]')!;
+  const tabs = host.querySelector('[role="tablist"][aria-label="Pages"]')!;
+  const column = region.parentElement!;
+  expect(tabs.parentElement).toBe(column);
+  const rows = [...column.children];
+  const preceding = rows.slice(0, rows.indexOf(tabs));
+  expect(preceding.length).toBeGreaterThan(0);
+  for (const row of preceding) {
+    expect(row.classList.contains("flex-1")).toBe(false);
+    expect(row.classList.contains("shrink-0")).toBe(true);
+  }
+  const address = host.querySelector('[aria-label="Address"]')!;
+  expect(tabs.nextElementSibling?.contains(address)).toBe(true);
+  expect(tabs.nextElementSibling?.nextElementSibling?.textContent).toContain("Hover an element");
+  expect(tabs.nextElementSibling?.nextElementSibling?.nextElementSibling).toBe(region);
+  expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain("Design Mode");
+});
+it("waits for the browser slot to open before starting persisted Design Mode or showing the page", async () => {
+  await mount(); restoreDesignBrowser(); holdOpen = true;
+  await click('[aria-label="Browser"]');
+  expect(finishOpen).toBeDefined();
+  expect(design).not.toHaveBeenCalledWith(expect.objectContaining({ action: "start" }));
+  expect(visible).not.toHaveBeenCalledWith(expect.objectContaining({ visible: true }));
+  await act(async () => finishOpen?.());
+  expect(design).toHaveBeenCalledWith({ project, page: "one", action: "start" });
+  expect(visible).toHaveBeenCalledWith({ project, visible: true });
 });

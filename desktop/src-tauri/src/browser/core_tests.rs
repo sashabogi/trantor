@@ -1575,14 +1575,25 @@ fn design_capture_writes_cropped_png_and_requires_explicit_live_page() {
 mod project_window_tests;
 
 #[test]
-fn design_start_materializes_restored_pg1_and_targets_the_selected_tab() {
+fn design_start_waits_for_the_restored_page_slot_and_targets_the_selected_tab() {
     let (dir, b) = relaunched("design-restore");
     b.fake.strict_visible.store(true, std::sync::atomic::Ordering::SeqCst);
     set_eval(&b, |_| json!({"ok": true}).to_string());
     assert_eq!(b.core.state("p").active_page, "pg1");
     assert_eq!(opens(&b), 0);
-    b.core.design_mode("p", "pg1", "start").expect("restore before evaluating pg1");
+    b.core.set_visible("p", true).expect("visibility can arrive before bounds");
+    assert!(b.core.design_mode("p", "pg1", "start").is_err());
+    assert_eq!(opens(&b), 0, "Design Mode must not create a page at the default rect");
+    assert!(b.fake.last("visible ").is_none());
+    assert!(b.fake.last("eval ").is_none());
+    assert!(b.core.state("p").pages.iter().all(|page| page.restored));
+    b.core.set_rect("p", R).expect("slot bounds");
+    assert_eq!(opens(&b), 0);
+    b.core.open("p", None, R).expect("restore inside the browser slot");
     assert_eq!(opens(&b), 2);
+    assert_eq!(b.core.peek("p", |p| p.page("pg1").and_then(|page| page.applied_rect)), Some(Some(R)));
+    assert!(b.core.peek("p", |p| p.page("pg1").is_some_and(|page| page.shown)).unwrap());
+    b.core.design_mode("p", "pg1", "start").expect("start after opening the slot");
     assert_eq!(b.fake.last("eval ").as_deref(), Some("eval p pg1"));
     b.core.create_page("p", Some("https://claude.ai/artifacts/three"), false, true).unwrap();
     b.core.select_page("p", "pg2").unwrap();
