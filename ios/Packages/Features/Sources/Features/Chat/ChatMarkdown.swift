@@ -84,10 +84,11 @@ struct ChatMarkdown: View {
     @ViewBuilder private func blockText(_ block: ChatMarkdownBlock) -> some View {
         switch block.kind {
         case .code:
-            ScrollView(.horizontal) {
-                Text(block.text).font(.tData).fixedSize(horizontal: true, vertical: true).padding(Space.sm)
-            }
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.sm))
+            Text(block.text).font(.tData)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.sm))
         case .heading(let level):
             Text(block.text).font(level == 1 ? .tTitle : .tHeadline)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
@@ -101,18 +102,20 @@ struct ChatMarkdown: View {
         let columns = rows.map(\.count).max() ?? 0
         if columns > 0 {
             if !typeSize.isAccessibilitySize && width >= minimumColumnWidth * Double(columns) {
-                Grid(alignment: .topLeading, horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
+                // A fixed cell width derived from the previous layout can keep the entire
+                // transcript wider than the viewport after rotation or a safe-area change.
+                VStack(spacing: Space.sm) {
                     ForEach(rows.indices, id: \.self) { row in
-                        GridRow {
+                        HStack(alignment: .top, spacing: Space.sm) {
                             ForEach(0..<columns, id: \.self) { column in
                                 Text(column < rows[row].count ? rows[row][column] : AttributedString())
                                     .font(row == 0 ? .tCaption : .tBody)
                                     .foregroundStyle(row == 0 ? Palette.text2 : Palette.text)
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: max(0, (width - CGFloat(columns - 1) * Space.sm) / CGFloat(columns)), alignment: .leading)
+                                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        if row < rows.count - 1 { Divider().gridCellColumns(columns) }
+                        if row < rows.count - 1 { Divider() }
                     }
                 }
                 .accessibilityIdentifier("chat.markdown.table")
