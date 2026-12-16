@@ -1343,7 +1343,7 @@ exit $turn_exit`;
     TRANTOR_HEAVY_GATE_BUS_DIR: process.env.TRANTOR_HEAVY_GATE_BUS_DIR || join(homedir(), ".agent-bus"),
     TRANTOR_DOCKER_SEAT: `${PERSONA}:${PROJ}`,
     // Spelled out here, not HEAVY_SHIM_DIR: the turn drills run this function alone, without the module's constants (#14048).
-    PATH: `${join(import.meta.dirname, "heavy-gate-shim")}:${process.env.PATH || ""}`,
+    PATH: `${join(import.meta.dirname, "heavy-gate-shim", "apple")}:${join(import.meta.dirname, "heavy-gate-shim")}:${process.env.PATH || ""}`,
     // #6206: the seat's transcript dir — a real CLI ignores it, a drill's fake CLI writes
     // its transcript lines there so the watchdog sees the liveness a real claude shows.
     TRANTOR_TRANSCRIPT_DIR: TRANSCRIPT_DIR };

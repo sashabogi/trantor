@@ -6,7 +6,7 @@ import os
 import plistlib
 import signal
 from pathlib import Path
-from shared_cache import derived_data_path
+from shared_cache import derived_data_path, hold_apple_run
 import subprocess
 import sys
 import time
@@ -17,7 +17,7 @@ OUT = ROOT / ".agent-bus-out/12228"
 
 def load_gate(wait_seconds=0):
     deadline = time.monotonic() + wait_seconds
-    while os.getloadavg()[0] >= 40:
+    while os.getloadavg()[0] > 40:
         load = os.getloadavg()[0]
         if time.monotonic() >= deadline:
             raise SystemExit(f"iOS run deferred: 1-minute load {load:.2f} is not below 40")
@@ -103,6 +103,7 @@ def main():
     spec_path.write_text(json.dumps(spec, indent=2))
     subprocess.run(["xcodegen", "generate", "--spec", str(spec_path)], cwd=ROOT, check=True)
     load_gate(args.wait_for_load)
+    lock = hold_apple_run()
     devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "--json"]))
     booted = [device["udid"] for runtime in devices["devices"].values() for device in runtime if device["state"] == "Booted"]
     if any(device != args.device for device in booted):

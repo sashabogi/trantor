@@ -11,7 +11,7 @@ started: its own xcodebuild, and the simulator if this run booted it.
   run-ios-standard-drill.py --device <udid> --build-only
 """
 import argparse
-import fcntl
+from shared_cache import hold_apple_run
 import json
 import os
 from pathlib import Path
@@ -34,8 +34,6 @@ TARGETS = {
 }
 UI_RUNNER_BUNDLE = "ai.trantor.iosstandard.ui.tests.xctrunner"
 DUO_NAME = "Trantor Duo 13"
-# Shared by every checkout on this Mac, so builds never run concurrently.
-LOCKS = Path("/tmp/trantor-sim-locks")
 POSE_CONTROLS = {"open": (7, "Open"), "closed": (5, "Closed"), "half-fold": (6, "Partially Open")}
 
 
@@ -68,22 +66,6 @@ def device_record(udid):
             if device["udid"] == udid:
                 return device
     raise SystemExit(f"--device {udid}: no such simulator")
-
-
-def hold_device(udid):
-    """Serialize Xcode builds across every checkout; released when the process exits."""
-    LOCKS.mkdir(parents=True, exist_ok=True)
-    lock = open(LOCKS / "xcodebuild.lock", "w")
-    deadline = time.monotonic() + 1800
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return lock
-        except BlockingIOError:
-            if time.monotonic() > deadline:
-                raise SystemExit(f"Build slot stayed in use for 30 minutes")
-            print(f"Waiting for build slot: another run holds it", flush=True)
-            time.sleep(15)
 
 
 def device_hub(button, expected_help):
@@ -170,7 +152,7 @@ def main():
     if Path(name).name != name:
         raise SystemExit("--result-name must be a filename, not a path")
 
-    lock = hold_device(args.device)
+    lock = hold_apple_run()
     record = device_record(args.device)
     if args.pose and record["name"] != DUO_NAME:
         raise SystemExit(f"--pose needs the {DUO_NAME} simulator, not {record['name']}")
