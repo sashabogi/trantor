@@ -18,7 +18,7 @@ import { ShortcutLayer } from "../../shell/ShortcutLayer";
 import { WorkspaceScreen } from "./index";
 import { resetOpenTabs } from "../Code/useTabs";
 import { tabKey } from "./tabState";
-import type { BrowserState } from "./browserModel";
+import { EMPTY_BROWSER_STATE, type BrowserState } from "./browserModel";
 import { ComposerAdapter } from "./ComposerAdapter";
 import { DEFAULT_PANES, WorkspacePanesContext, type WorkspacePanes } from "./panes";
 import { gridColumns, takesSeatMessage, visibleSeats, type SeatView } from "./seatModel";
@@ -137,6 +137,7 @@ describe("seat strip", () => {
 
   it("activates Workspace panes and reflects each focused or tiled seat's working state", async () => {
     mem.set("trantor.v2.workspace.filesOpen", "false");
+    browserStateReply = { ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://example.com/" };
     await mountScreen(fakeClient([]));
     const terminal = host.querySelector('[data-testid="terminal"]');
     const work = terminal?.closest("[data-v2-pane]");
@@ -294,7 +295,7 @@ describe("selection and inspector", () => {
       return json({ ok: true, id: 1 });
     });
     await mountScreen(client);
-    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Session", "Browser"]);
+    expect([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].map(b => b.textContent)).toEqual(["Session"]);
     // The orchestrator leads the strip and is picked first: its row reads the touched-last card.
     expect(host.textContent).toContain("#14516");
     expect(host.textContent).toContain("The browser contract, wave 2");
@@ -456,7 +457,7 @@ describe("middle column (#14351)", () => {
   it("the seat bar replaces the inspector: view tabs, card link, Message focuses the input, no disabled hand off", async () => {
     await mountScreen(fakeClient([]));
     const views = [...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')];
-    expect(views.map(v => v.textContent)).toEqual(["Terminal", "Changes1", "Browser"]);
+    expect(views.map(v => v.textContent)).toEqual(["Terminal", "Changes1"]);
     expect(host.querySelector('button[aria-label="Hand off codex-8\'s session"]')).toBeNull();
     expect(host.textContent).not.toContain("Hand off");
     await click(host.querySelector('button[aria-label="Card #13970"]'));
@@ -489,8 +490,8 @@ describe("middle column (#14351)", () => {
       observer!.callback([{ contentRect: { width: 420 } } as ResizeObserverEntry], {} as ResizeObserver);
     });
     const buttons = [...group.querySelectorAll("button")];
-    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Terminal", "Changes", "Browser"]);
-    expect(buttons.map(b => b.textContent)).toEqual(["", "1", ""]);
+    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Terminal", "Changes"]);
+    expect(buttons.map(b => b.textContent)).toEqual(["", "1"]);
     expect(buttons[0].querySelector('[role="img"][data-status-glyph="needs"]')).not.toBeNull();
     const card = host.querySelector('button[aria-label="Card #13970"]');
     expect(card?.textContent).toBe("#13970");
@@ -528,11 +529,11 @@ describe("middle column (#14351)", () => {
   });
 
   // #14505: the Browser tab is the project's; maximize fills the Workspace and Esc restores it.
-  it("the Browser tab opens, maximizes over the Workspace and Esc puts the columns back", async () => {
+  it("the right browser opens, maximizes over the Workspace and Esc puts the columns back", async () => {
+    browserStateReply = { ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://example.com/" };
     await mountScreen(fakeClient([]));
-    await click([...host.querySelectorAll('[role="group"][aria-label="Seat views"] button')].find(v => v.textContent === "Browser") ?? null);
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
-    expect(host.textContent).toContain("Nothing open");
+    expect(host.textContent).not.toContain("Nothing open");
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
     expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
@@ -643,13 +644,14 @@ describe("reopen state", () => {
     expect(selected()).toContain("Terminal");
   });
 
-  it("a remembered Browser tab reopens when the project's browser has a page", async () => {
+  it("a remembered Browser page reopens beside the terminal", async () => {
     mem.set(tabKey("trantor"), "browser");
     browserStateReply = { project: "trantor", url: "https://github.com", title: "GitHub", loading: false, can_back: true, can_forward: false,
       popped_out: false, driver: null, held_by_user: false, pages: [{ id: "p1", url: "https://github.com", title: "GitHub", loading: false, driver: null }],
       active_page: "p1", zoom: 1, user_agent: "Safari", emulation: null };
     await mountScreen(fakeClient([]));
-    expect(selected()).toContain("Browser");
+    expect(selected()).toContain("Terminal");
+    expect(host.querySelector('[aria-label="Preview column"] [data-side-preview]')).toBeTruthy();
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
   });
 

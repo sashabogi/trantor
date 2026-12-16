@@ -4,7 +4,7 @@ import { useMachineNames } from "../../../features/machines/MachineName";
 // #14241: seats read as tabs joined to the workspace pane below, not pills.
 // #14365: a crew seat tab is just its compact astronaut; the name and what it is doing live in the aria-label, the hover card and the seat bar.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Clapperboard, Columns2, Ellipsis, Grid2x2, Plus, Square } from "lucide-react";
+import { Clapperboard, Columns2, Ellipsis, Grid2x2, Globe, Plus, Square } from "lucide-react";
 import type { Card, Message, Proposal } from "../../../shared/api/client";
 import { ago } from "../../../shared/time";
 import { activityLine, seatState, type SeatState } from "../../ui/identity";
@@ -14,7 +14,6 @@ import { StatusGlyph } from "../../ui/StatusGlyph";
 import { useMotionFrame } from "../../ui/motionTicker";
 import { Tabs, type TabSpec } from "../../ui/Tabs";
 import "./workspaceMotion.css";
-import { PreviewChip } from "./PreviewChip";
 import type { SeatPreview } from "./previewStore";
 import { ActionMenu, PointMenu } from "./ActionMenu";
 import { seatMenuItems } from "./SeatBar";
@@ -267,7 +266,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
     const hover = s.agentInfo ? undefined : <SeatHoverCard project={project} seat={s} card={cardOf(cards, s)} mayDo={mayDo} />;
     const place = places && !kind && s.place ? machineName(s.place) : undefined;
     const under = kind ? underLine(s, now) : undefined;
-    const offers = previews.filter(p => p.seat === s.agent && p.running && p.offered);
+    const server = previews.find(p => p.seat === s.agent && p.running && !p.machine);
     const hasMenu = seatMenuItems(s, crew).length > 0;
     return {
       // #14265: helpers and sub-agents are icon tabs too, as wide as a seat's; the full name rides on the tooltip and aria-label.
@@ -283,7 +282,10 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
       sub: compact && needs[s.key] ? <span data-needs-you role="img" aria-label="needs you" title={needs[s.key]} className="h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--v2-warn)]" /> : undefined,
       hoverCard: hover,
       menuOpen: menu?.key === s.key,
-      beside: offers.length ? offers.map(p => <PreviewChip key={p.url} project={project} preview={p} />) : undefined,
+      beside: server ? <button type="button" aria-label={`Preview ${s.label}`} title={server.url} onClick={() => onSelect(s.key)}
+        className="v2-hover inline-flex shrink-0 items-center rounded-md border-0 bg-transparent p-1 text-[var(--v2-ok)]">
+        <UIIcon icon={Globe} size={14} aria-hidden />
+      </button> : undefined,
       onContextMenu: hasMenu ? e => { e.preventDefault(); setMenu({ key: s.key, x: e.clientX, y: e.clientY }); } : undefined,
       corner: hasMenu && !compact ? (
         <button type="button" aria-label={`Stop ${s.label}`} title={crew.busy ? "Another seat action is running" : `Stop ${s.label}`} disabled={crew.busy}

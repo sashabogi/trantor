@@ -5,10 +5,11 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { NumberSetting, ReadConfig, StringListSetting, ToggleSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
-import { rememberProjectEnabled, reviewPreviewsEnabled, reviewTabsEnabled, saveRememberProject, saveReviewPreviews, saveReviewTabsEnabled, watchSessionPreferences } from "../Workspace/chatColumnState";
+import { autoPreviewEnabled, saveAutoPreview, rememberProjectEnabled, reviewPreviewsEnabled, reviewTabsEnabled, saveRememberProject, saveReviewPreviews, saveReviewTabsEnabled, watchSessionPreferences } from "../Workspace/chatColumnState";
 import { isSeatIdleCutoff, saveSeatIdleCutoff, useSeatIdleCutoff } from "../Workspace/seatVisibility";
 
 export const SESSION_WORDS = {
+  preview: "automatically open live previews dev server browser seat",
   terminal: "terminal prompts in chat questions permissions elicitations",
   review: "use review tabs for changes and commits center preview history file diff",
   memory: "remember per project session face chat terminal review target restore",
@@ -29,6 +30,7 @@ export const SESSION_WORDS = {
 };
 type Props = { query?: string; projects: string[]; project: string; api?: CrewConfigApi };
 export function SessionsPage({ query = "", projects, project, api = crewConfigApi }: Props) {
+  const autoPreview = useSyncExternalStore(watchSessionPreferences, autoPreviewEnabled);
   const prompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
   const tabsEnabled = useSyncExternalStore(watchSessionPreferences, reviewTabsEnabled);
   const reviewPreviews = useSyncExternalStore(watchSessionPreferences, reviewPreviewsEnabled);
@@ -41,6 +43,9 @@ export function SessionsPage({ query = "", projects, project, api = crewConfigAp
   return <div className="flex flex-col gap-4">
     {keep.has("terminal") && <Section title="Terminal prompts in Chat" sub="Show questions, permission requests and redacted previews. When off, open Terminal to respond.">
       <Toggle label="Show terminal prompts in Chat" on={prompts} onToggle={() => saveTerminalPrompts(!prompts)} />
+    </Section>}
+    {keep.has("preview") && <Section title="Live previews" sub="Show the page on the right when a local dev server starts. You can still open previews from seat tabs when this is off.">
+      <Toggle label="Automatically open live previews" on={autoPreview} onToggle={() => saveAutoPreview(!autoPreview)} />
     </Section>}
     {keep.has("review") && <Section title="Review tabs" sub="Open changes and commits in the center beside the file list. Turn this off to use regular document tabs.">
       <Toggle label="Use review tabs for changes and commits" on={tabsEnabled} onToggle={() => saveReviewTabsEnabled(!tabsEnabled)} />

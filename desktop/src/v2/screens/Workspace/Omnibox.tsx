@@ -78,7 +78,7 @@ export function Omnibox({ project, bench, seats, data, onDocument, onSeat, onClo
   const url = sources.urls ? omniboxUrl(q) : null;
   if (url) results.push({ key: `url:${url}`, label: url, detail: "Open in Browser", pick: () => {
     setOpening(true); setError("");
-    void openInBrowserTab(project, url).then(() => { bench.openBrowser(true); onClose(); }, reason => {
+    void openInBrowserTab(project, url).then(onClose, reason => {
       setError(`Could not open URL: ${String(reason)}`); setOpening(false);
     });
   } });

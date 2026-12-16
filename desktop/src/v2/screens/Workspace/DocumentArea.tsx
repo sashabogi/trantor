@@ -1,5 +1,5 @@
 // The Workspace's document centre (#14619): a 32px context row and the active
-// document's body, the editor, previews, diffs, conflicts, history, a remote review or the browser.
+// document's body, the editor, previews, diffs, conflicts, history, or a remote review.
 // It is the Code screen's editor column without the Code screen around it.
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { HubClient } from "../../../shared/api/client";
@@ -21,8 +21,6 @@ import { DiffReview } from "../Code/DiffReview";
 import { DiffDocument, HistoryDocument, type ChatActs } from "../Code/SourceDocuments";
 import type { CodeTab } from "../Code/TabBar";
 import { useScopeGit, type ScopeGit, type ScopeSnapshot } from "../Code/useScopeGit";
-import { BrowserTab } from "./BrowserTab";
-import type { BrowserPreview } from "./browserModel";
 import { usePanes } from "./panes";
 import { diffId, type Workbench } from "./workbench";
 
@@ -37,9 +35,7 @@ export type DocumentAreaProps = {
   onOpenCommit: (sha: string, scope: string | null) => void;
   onSendToSeat: (seat: string, text: string) => void;
   onMessageSeat: (seat: string) => void;
-  /** false while the slot is hidden: the native browser page must not stay over another view */
   visible: boolean;
-  previews?: BrowserPreview[];
 };
 
 /** The active document's git snapshot; every reader of one scope shares a subscription. */
@@ -93,10 +89,6 @@ function Body({ tab, p, acts, picker, onError }: { tab: CodeTab; p: DocumentArea
   if (tab.kind === "remote") {
     return <RemoteSeatCode key={tab.id} project={p.project} seat={tab.scope ?? ""} machine={tab.machine ?? ""} path={tab.path ?? null}
       onCheckout={() => { bench.docs.close(tab.id); bench.openHistory(null); }} onAddToChat={p.onAddToChat} />;
-  }
-  if (tab.kind === "browser") {
-    // The native page sits over this region only while it shows; unmounting hides it (#14505).
-    return p.visible ? <BrowserTab client={p.client} project={p.project} previews={p.previews} onMaximize={() => {}} /> : null;
   }
   return (
     <WithSnap project={p.project} scope={tab.scope}>
@@ -158,7 +150,7 @@ export function DocumentArea(p: DocumentAreaProps) {
       {active && (
         <div data-context-row className="flex h-8 shrink-0 items-center gap-2 border-b border-[var(--v2-edge)] bg-[var(--v2-panel-2)] px-3 text-v2-body text-[var(--v2-muted)]">
           {active && <span className="v2-mono min-w-0 flex-1 truncate text-[var(--v2-text-2)]" title={active.path ?? active.label}>{active.path ?? active.label}</span>}
-          {active && active.kind !== "browser" && <span className="shrink-0 truncate" data-doc-scope>{active.kind === "remote" ? `${active.scope} on ${active.machine}, read only` : scopeName(active.scope)}</span>}
+          {active && <span className="shrink-0 truncate" data-doc-scope>{active.kind === "remote" ? `${active.scope} on ${active.machine}, read only` : scopeName(active.scope)}</span>}
           {graph.origin && <BackToGraph origin={graph.origin} project={p.project} activePath={activePath} onBack={graph.back} />}
         </div>
       )}

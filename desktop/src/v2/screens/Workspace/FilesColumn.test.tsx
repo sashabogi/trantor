@@ -201,6 +201,8 @@ describe("resizing", () => {
     await mountScreen();
     expect(handle()?.getAttribute("aria-orientation")).toBe("vertical");
     expect(handle()?.getAttribute("aria-valuemin")).toBe("180");
+    expect(handle()?.getAttribute("aria-valuemax")).toBe("596");
+    await act(async () => { togglePanel("right"); });
     expect(handle()?.getAttribute("aria-valuemax")).toBe("300");
     expect(widthNow()).toBe(240);
   });
@@ -269,7 +271,7 @@ describe("panes as panels (#14250)", () => {
     expect(handle()?.className).toContain("-right-[6px]");
   });
 
-  it("the center holds the seat strip above the session with previews on the right", async () => {
+  it("the center holds the seat strip above the session without an empty preview", async () => {
     // SAFETY: a seat needs a hub peer, so this mount answers /peers with one live orchestrator.
     const seated = () => new HubClient("http://hub.test", async ({ path }) => {
       const peers = [{ session: "orchestrator:trantor", project: "trantor", online: true, kind: "agent", llm: "claude" }];
@@ -286,9 +288,7 @@ describe("panes as panels (#14250)", () => {
     expect(centre?.className).not.toContain("border-[var(--v2-edge)]");
     expect(centre?.className).toContain("bg-[var(--v2-panel)]");
     expect(centre?.className).toContain("overflow-hidden");
-    const preview = region?.nextElementSibling;
-    expect(preview?.getAttribute("aria-label")).toBe("Preview column");
-    expect(preview?.querySelector('[data-testid="terminal"]')).toBeNull();
+    expect(region?.nextElementSibling).toBeNull();
     expect(centre?.querySelector("[data-ws-seats]")).toBeTruthy();
     const frame = centre?.querySelector('[data-testid="terminal"]')?.closest<HTMLElement>("[data-seat-content]");
     expect(frame?.className).toContain("border");
@@ -312,6 +312,7 @@ describe("panes as panels (#14250)", () => {
     });
     await mountScreen(seated());
     await settle(); await settle();
+    await act(async () => { togglePanel("right"); });
     const bodies = [...host.querySelectorAll<HTMLElement>("[data-workspace] [data-ws-column]")];
     expect(bodies.length).toBeGreaterThanOrEqual(3);
     for (const body of bodies) expect(body.className).toContain("rounded-lg");

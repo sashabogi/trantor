@@ -1,7 +1,7 @@
 import { useMemo, type ComponentProps } from "react";
 import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../../../features/workspace/TerminalPane";
 import { terminalBytes } from "../../../features/workspace/herdr";
-import { previewScanner, previewStore, type PreviewStore } from "./previewStore";
+import { observePreviewOutput, previewStore, type PreviewStore } from "./previewStore";
 
 export function previewTerminalDeps(project: string, agent: string, deps: TerminalDeps, store: PreviewStore = previewStore): TerminalDeps {
   return {
@@ -12,10 +12,9 @@ export function previewTerminalDeps(project: string, agent: string, deps: Termin
       return location;
     },
     termAttach: (target, onBytes, machine) => {
-      const decoder = new TextDecoder();
-      const scan = previewScanner((url, tool) => store.detect(project, agent, agent, url, tool, machine ?? undefined));
+      const scan = observePreviewOutput(project, agent, machine ?? undefined, store);
       return deps.termAttach(target, bytes => {
-        scan(decoder.decode(terminalBytes(bytes), { stream: true }));
+        scan(terminalBytes(bytes));
         onBytes(bytes);
       }, machine);
     },
