@@ -1745,6 +1745,76 @@ mod tests {
     }
 
     #[test]
+    fn chat_finds_single_and_tabbed_pickers_above_the_orchestrator_status() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("toolu_status"), "/tmp/trantor");
+        let mut ask = read_sidecar(&path, |_| Some("trantor".into())).unwrap();
+        ask.kind = "AskUserQuestion".into();
+        ask.visible = true;
+        let status = concat!(
+            "\n  user@studio-mac project · ● bus 0 live                       /rc",
+            "\n  ⏵⏵ auto mode on (shift+tab to cycle) · ⧉ Mockups · ← 1 agent",
+        );
+        let single = concat!(
+            "  1. A numbered list in scrollback\n",
+            "────────────────────────\n",
+            "  Ask · Drafting AI\n\n",
+            "  │ Ticket drafting needs a model. Which model should\n",
+            "  │ the worker use?\n",
+            "  ❯ 1. Claude (Recommended)\n",
+            "       Use the worker key.\n",
+            "    2. Another model\n",
+            "    3. Decide later\n",
+            "    4. Type something else\n\n",
+            "  ↑/↓ to navigate · enter to select · esc to cancel\n",
+            "──────── project · genesis: project ─",
+        );
+        let tabbed = concat!(
+            "────────────────────────\n",
+            "  Ask  Signing   Workflow   Platform   Submit\n\n",
+            "  │ How should sessions reach the project?\n",
+            "    1. Upload bundle to the bucket (Recommended)\n",
+            "       After review, send the session bundle to the private bucket,\n",
+            "       then fetch it on the other computer.\n",
+            "  ❯ 2. Install Trantor locally\n",
+            "       Hand off directly.\n",
+            "    3. Bucket for quick shots only\n",
+            "    4. Type something else\n\n",
+            "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n",
+            "──────── project · genesis: project ─",
+        );
+        let question = |title: &str, labels: [&str; 3]| AskQuestion {
+            question: title.into(),
+            header: String::new(),
+            multi_select: false,
+            options: labels.map(|label| AskOption { label: label.into(), description: String::new() }).to_vec(),
+        };
+        ask.questions = vec![question("Ticket drafting needs a model. Which model should the worker use?",
+            ["Claude (Recommended)", "Another model", "Decide later"])];
+        let check = |ask: &OrchAsk, text: String| {
+            check_visibility(ask, "working", || text, &mut prompt_request(ask).trace())
+        };
+        for suffix in ["", status] {
+            assert_eq!(check(&ask, format!("{single}{suffix}")), Ok(VisibilityProof::Screen(0)));
+        }
+        let description = single.replace("Use the worker key.", "Ask the worker to draft.");
+        assert_eq!(check(&ask, description), Ok(VisibilityProof::Screen(0)));
+        ask.questions.push(question("How should sessions reach the project?",
+            ["Upload bundle to the bucket (Recommended)", "Install Trantor locally", "Bucket for quick shots only"]));
+        for suffix in ["", status] {
+            assert_eq!(check(&ask, format!("{single}\n{tabbed}{suffix}")), Ok(VisibilityProof::Screen(1)));
+        }
+        let wrapped = tabbed.replace("enter to select", "enter to\n  select");
+        assert_eq!(check(&ask, format!("{wrapped}{status}")), Ok(VisibilityProof::Screen(1)));
+        for next in ["Done", "  │ New question?\n  ❯ 1. Other", "❯ Back to typing"] {
+            assert!(check(&ask, format!("{tabbed}\n{next}{status}")).is_err());
+        }
+        let changed = tabbed.replace("Install Trantor locally", "Skip installation");
+        assert_eq!(check(&ask, format!("{tabbed}\n{changed}{status}")), Err("screen-option"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn chat_checks_the_newest_picker_even_when_no_option_is_visible() {
         let dir = temp_dir();
         let path = write_ask(&dir, "sid", Some("toolu_tall"), "/tmp/trantor");
