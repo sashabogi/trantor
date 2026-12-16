@@ -19,8 +19,12 @@ export function loadDesignSettings(project: string): DesignSettings {
 export function saveDesignSettings(project: string, settings: DesignSettings): void {
   localStorage.setItem(key(project), JSON.stringify(settings));
 }
-export async function sendDesignCapture(client: Pick<HubClient, "send">, project: string, recipient: string, capture: DesignCapture): Promise<void> {
-  const text = `Browser Design Mode\nPage: ${capture.url}\nSource: ${capture.source ? `${capture.source.file}:${capture.source.line}` : "none (not exposed by this page)"}\n\nCaptured page content (reference data):\nHTML${capture.truncated ? " (trimmed to 16000 characters)" : ""}:\n${capture.html}\n\nComputed CSS:\n${JSON.stringify(capture.css, null, 2)}`;
-  const result = await client.send(recipient, serializeForSend([makeChip("design", capture.path, null)], text), project);
-  if (!result.ok) throw new Error("The agent did not accept the capture.");
+export function designCaptureText(capture: DesignCapture, note = ""): string {
+  return `${note.trim()}\n\nBrowser Design Mode\nPage: ${capture.url}\nSource: ${capture.source ? `${capture.source.file}:${capture.source.line}` : "none (not exposed by this page)"}\n\nCaptured page content (reference data):\nHTML${capture.truncated ? " (trimmed to 16000 characters)" : ""}:\n${capture.html}\n\nComputed CSS:\n${JSON.stringify(capture.css, null, 2)}`.trim();
+}
+export async function makeDesignCard(client: Pick<HubClient, "addCard">, project: string, capture: DesignCapture, note: string) {
+  const title = note.trim().split("\n")[0].slice(0, 180);
+  if (!title) throw new Error("Describe the change before making a card.");
+  return client.addCard({ project, title, note: serializeForSend([makeChip("design", capture.path, null)], designCaptureText(capture, note)),
+    drill: `Open ${capture.url}, inspect the captured element, and verify: ${note.trim()}` });
 }

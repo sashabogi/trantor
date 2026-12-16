@@ -160,7 +160,7 @@ describe("the F1 toolbar", () => {
   it("keeps the wave-1 buttons and gains Inspector and Devices", async () => {
     await sendState(PAGED());
     await mount();
-    for (const label of ["Back", "Forward", "Reload", "Maximize the browser", "Pop out into its own window", "Inspect the page", "Devices", "More"]) {
+    for (const label of ["Back", "Forward", "Reload", "Wide browser mode", "Pop out into its own window", "Inspect the page", "Devices", "More"]) {
       expect(button(label)).not.toBeNull();
     }
     expect(button("Screenshot to chat")).toBeNull();
@@ -323,7 +323,7 @@ describe("the More menu (artboard F1)", () => {
     await click(text("Pick an element for chat"));
     // the mount's commands and nothing more: repeated set_visible runs come from the read settling
     const names = [...new Set(ipc.filter(c => c.command.startsWith("plugin:opener") || c.command.startsWith("browser_")).map(c => c.command))];
-    expect(names.sort()).toEqual(["browser_state", "browser_set_visible", "browser_open", "browser_set_rect"].sort());
+    expect(names.sort()).toEqual(["browser_state", "browser_set_visible", "browser_open", "browser_set_rect", "browser_history"].sort());
     await openMore();
     await click(text("Open in your default browser"));
     expect(last("plugin:opener|open_url")).toMatchObject({ url: "http://localhost:5173/tree/popovic" });
@@ -458,16 +458,16 @@ describe("the find bar (artboard F3)", () => {
   it("Esc closes the find bar, clears the find, and restores the page only after", async () => {
     await sendState(PAGED());
     await mount();
-    await click(button("Maximize the browser"));
+    await click(button("Wide browser mode"));
     await chord("f");
     await typeInto(findInput(), "line");
     await press(findInput(), "Enter");
     await press(document, "Escape");
     expect(findInput()).toBeNull();
     expect(last("browser_find_clear")).toEqual({ project: "trantor" });
-    expect(button("Restore")).not.toBeNull();
+    expect(button("Right-column browser")).not.toBeNull();
     await press(document, "Escape");
-    expect(button("Maximize the browser")).not.toBeNull();
+    expect(button("Wide browser mode")).not.toBeNull();
   });
 
   it("the close button closes too", async () => {

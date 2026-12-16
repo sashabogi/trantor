@@ -1,8 +1,8 @@
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Icon as UIIcon } from "../../ui/Icon";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, Code2, Lock, PictureInPicture2, RotateCw, Smartphone, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, Smartphone, X } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { PanelToggle } from "../../ui/PanelToggle";
@@ -16,7 +16,9 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome }: {
+  onHome?: () => void;
+  focusAddress?: number;
   browser: BrowserView;
   sidePreview?: boolean;
   maximized?: boolean;
@@ -28,6 +30,8 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   narrow?: boolean;
 }) {
   const { state, commands, load } = browser;
+  const address = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusAddress) { address.current?.focus(); address.current?.select(); } }, [focusAddress]);
   const [findOpen, setFindOpen] = useState(false);
   const [devicesOn, setDevicesOn] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -98,9 +102,10 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
         <IconButton label="Back" title={state.can_back ? "Go back one page" : "Nothing to go back to"} size={28} disabled={!state.can_back} onClick={commands.back}><UIIcon icon={ArrowLeft} size={14} aria-hidden /></IconButton>
         {!narrow && <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><UIIcon icon={ArrowRight} size={14} aria-hidden /></IconButton>}
         <IconButton label="Reload" title="Reload the page" size={28} onClick={commands.reload}><UIIcon icon={RotateCw} size={14} aria-hidden /></IconButton>
+        {onHome && <IconButton label="Project sites and recent pages" title="Sites" size={28} onClick={onHome}><UIIcon icon={Globe} size={14} aria-hidden /></IconButton>}
         <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
           {state.url !== null && <UIIcon icon={Lock} size={12} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />}
-          <input aria-label="Address" placeholder="Type an address or search" value={narrow && !focused && draft === null ? hostOf(state.url ?? "") : shown}
+          <input ref={address} aria-label="Address" placeholder="Type an address or search" value={narrow && !focused && draft === null ? hostOf(state.url ?? "") : shown}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             className="v2-mono min-w-0 flex-1 border-0 bg-transparent text-v2-small text-[var(--v2-text-2)] outline-none"
             onChange={e => setDraft(e.target.value)}
@@ -121,8 +126,8 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
         ) : <>
         {/* #14512: the Focus icon from the panel-toggle language; the fill means maximized. */}
         {maximized
-          ? <PanelToggle side="focus" open tooltip="Restore" onToggle={() => onMaximize(false)} />
-          : <PanelToggle side="focus" open={false} tooltip="Maximize the browser" onToggle={() => onMaximize(true)} />}
+          ? <PanelToggle side="focus" open tooltip="Right-column browser" onToggle={() => onMaximize(false)} />
+          : <PanelToggle side="focus" open={false} tooltip="Wide browser mode" onToggle={() => onMaximize(true)} />}
         <IconButton label="Pop out into its own window" title="Pop out into its own window" size={28} onClick={commands.popOut}><UIIcon icon={PictureInPicture2} size={14} aria-hidden /></IconButton>
         </>}
         <span className="relative inline-flex">

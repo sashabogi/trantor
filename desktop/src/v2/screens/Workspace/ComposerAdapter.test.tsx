@@ -1,3 +1,4 @@
+import { makeChip } from "../../../features/chat/attachments";
 // @vitest-environment happy-dom
 // #14022: the orchestrator composer's Mode menu reads the live mode off the pane and switches it through
 // the native closed loop. Fakes sit only at the Tauri IPC boundary.
@@ -583,6 +584,14 @@ it.each(["Tab", "Enter"])("searches project files and attaches the path with %s 
 
 
 describe("worktree review draft", () => {
+  it("adds a design screenshot chip and words without sending", async () => {
+    ipc(claudeAt("default"));
+    const request = { project: "trantor", text: "Make the heading smaller", chips: [makeChip("design", "/tmp/shot.png", null)] };
+    await act(async () => root.render(<ReviewDraftContext.Provider value={request}><ComposerAdapter {...props()} /></ReviewDraftContext.Provider>));
+    expect(host.querySelector("textarea")?.value).toBe(request.text);
+    expect(host.querySelector('[data-chip]')?.getAttribute("title")).toBe("/tmp/shot.png");
+    expect(calls.some(c => c.cmd === "pane_send")).toBe(false);
+  });
   it("prefills and focuses the orchestrator without sending, preserving existing words", async () => {
     ipc(claudeAt("default"));
     draftSlots.put({ ...emptyDraft("trantor"), text: "An existing question" });

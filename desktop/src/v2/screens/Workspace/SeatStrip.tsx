@@ -219,7 +219,16 @@ function useDebouncedSeatOrder(ordered: SeatView[]): SeatView[] {
   });
 }
 
-export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false }: {
+export function BrowserButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  return <button type="button" aria-label="Browser" aria-pressed={open} title="Browser (⌘L)" onClick={onClick}
+    className="v2-control inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--v2-control-edge)] bg-[var(--v2-panel-2)] px-2 py-1 text-v2-small text-[var(--v2-text)] hover:bg-[var(--v2-raised)]">
+    <UIIcon icon={Globe} size={14} aria-hidden />Browser
+  </button>;
+}
+
+export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLayout, crew, cards, mayDo, needs, proposals = [], pendingAsks = [], seenAt, previews = [], compact = false, onBrowser, browserOpen = false }: {
+  onBrowser?: () => void;
+  browserOpen?: boolean;
   previews?: SeatPreview[];
   /** #14619: Developer's 36px strip: a small mark and short name per seat, no Focus / Split / Grid. */
   compact?: boolean;
@@ -365,6 +374,7 @@ export function SeatStrip({ project, seats, selectedKey, onSelect, layout, onLay
               <UIIcon icon={Ellipsis} size={14} aria-hidden />
             </IconButton>
           )} />
+        {onBrowser && <BrowserButton open={browserOpen} onClick={onBrowser} />}
       </>} />
     </div>
   );

@@ -6,7 +6,7 @@ import type { ConfigMetadata } from "../../../shared/api/config";
 
 export type SectionId =
   | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
-  | "agents" | "autonomy" | "seats" | "sessions"
+  | "sites" | "agents" | "autonomy" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
 export type SectionDef = {
@@ -33,6 +33,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope"] },
   { id: "seats", group: "Crew", label: "Seats", desc: "retirement, commit authors, environment and limits", rows: ["seatRetirement.idleHours seatRetirement.keep idle hours", "commitAuthor name email git", "per-seat env files", "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS"] },
   { id: "sessions", group: "Crew", label: "Sessions and handoffs", desc: "restore, context and handoff behavior", rows: ["terminal prompts in chat questions permissions elicitations", "use review tabs for changes and commits center preview history file diff", "remember per project session face chat terminal review target restore memory", "show system messages all compact hide chat envelopes harness raw", "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h", "resumeOnRestore reboot frozenProjects", "idle orchestrator panes paneRetireHours off unattended sweep", "contextWarnFrac threshold percent warning", "contextWindow tokens auto", "autoHandoffPrompt handoffPromptTimeout timeout seconds", "batonSpawn successor batonClose predecessor autoCloseOriginal window", "operatorNames list", "probes commands per project file path"] },
+  { id: "sites", group: "Code and git", label: "Sites", desc: "Project settings · browser addresses and default mode", rows: ["projects sites production staging local dev browser wide column"] },
   { id: "source", group: "Code and git", label: "Source control", desc: "who may land and push in each mode", rows: ["git policy", "land", "push", "integrate", "orchestrator", "mixed", "developer", "override", "review-gated", "click"] },
   { id: "extensions", group: "Code and git", label: "Extensions and tools", desc: "opens its own screen", rows: ["mcp", "open vsx"] },
   { id: "hub", group: "System", label: "Hub", desc: "Project connections", rows: ["hub", "pins", "reachable"] },
@@ -52,6 +53,7 @@ export function rowMatches(query: string, ...texts: string[]): boolean {
 }
 
 function configSection(key: string): SectionId | null {
+  if (key.startsWith("projects.") && key.endsWith(".sites")) return "sites";
   if (key.startsWith("seatRetirement.") || key.startsWith("projects.")) return "seats";
   if (["resumeOnRestore", "frozenProjects", "paneRetireHours", "contextWindow", "contextWarnFrac", "autoHandoffPrompt", "handoffPromptTimeout", "batonSpawn", "batonClose", "autoCloseOriginal", "operatorNames"].includes(key)) return "sessions";
   if (key.startsWith("lowBalance.") || ["lowQuotaPct", "publishUsage"].includes(key)) return "accounts";

@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import script from "../../../../src-tauri/src/browser/design_mode.js?raw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadDesignSettings, saveDesignSettings, sendDesignCapture, type DesignCapture } from "./browserDesign";
+import { loadDesignSettings, saveDesignSettings, makeDesignCard, type DesignCapture } from "./browserDesign";
 
 type Picker = { capture: DesignCapture & { rect: {x: number; y: number; w: number; h: number} } | null; stop: () => void };
 declare global { interface Window { __trantorDesignMode?: Picker } }
 const picker = () => window.__trantorDesignMode;
-beforeEach(() => { localStorage.clear(); document.body.innerHTML = ""; });
+beforeEach(() => { const storage = new Map<string, string>(); vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) }); document.body.innerHTML = ""; });
 afterEach(() => { picker()?.stop(); vi.restoreAllMocks(); });
 function element() {
   const button = document.createElement("button");
@@ -50,16 +50,20 @@ describe("Design Mode page capture", () => {
     expect(loadDesignSettings("b")).toEqual({enabled: false, recipient: ""});
   });
 });
-describe("Design Mode delivery", () => {
+describe("Design Mode cards", () => {
   const capture: DesignCapture = {url: "http://localhost:5173", html: "<button>Save</button>", truncated: false, css: {color: "red"}, source: {file: "/src/Button.tsx", line: 12}, path: "/tmp/browser-shots/shot.png"};
-  it("uses the diff review send path and the chat attachment serialization", async () => {
-    const send = vi.fn().mockResolvedValue({ok: true});
-    await sendDesignCapture({send}, "trantor", "codex-1:trantor", capture);
-    expect(send).toHaveBeenCalledWith("codex-1:trantor", expect.stringContaining("/tmp/browser-shots/shot.png Browser Design Mode"), "trantor");
-    const text = send.mock.calls[0][1];
-    for (const part of [capture.html, '"color": "red"', "/src/Button.tsx:12", capture.url]) expect(text).toContain(part);
+  it("files an unassigned card with screenshot, element, note and a drill", async () => {
+    const addCard = vi.fn().mockResolvedValue({id: 42});
+    await makeDesignCard({addCard}, "trantor", capture, "Make Save bigger");
+    expect(addCard).toHaveBeenCalledWith({ project: "trantor", title: "Make Save bigger", note: expect.stringContaining(capture.path), drill: expect.stringContaining(capture.url) });
+    const input = addCard.mock.calls[0][0];
+    expect(input.assignee).toBeUndefined();
+    for (const part of [capture.html, '"color": "red"', "/src/Button.tsx:12", capture.url]) expect(input.note).toContain(part);
   });
-  it("rejects unsuccessful sends so the UI retains the capture for retry", async () => {
-    await expect(sendDesignCapture({send: vi.fn().mockResolvedValue({ok: false})}, "trantor", "seat", capture)).rejects.toThrow("did not accept");
+  it("requires a note and surfaces creation failures", async () => {
+    const addCard = vi.fn().mockRejectedValue(new Error("offline"));
+    await expect(makeDesignCard({addCard}, "p", capture, "")).rejects.toThrow("Describe");
+    expect(addCard).not.toHaveBeenCalled();
+    await expect(makeDesignCard({addCard}, "p", capture, "Fix Save")).rejects.toThrow("offline");
   });
 });

@@ -2,7 +2,8 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { reportIfTrantorCliCompatibilityError } from "./trantorCliCompatibility";
 
 export type CommitAuthor = { name: string; email: string };
-export type ConfigValue = string | number | boolean | string[] | CommitAuthor | null;
+export type ProjectSite = { name: string; url: string };
+export type ConfigValue = string | number | boolean | string[] | { sites: ProjectSite[] } | CommitAuthor | null;
 export type ConfigMetadata = {
   key: string;
   type: "string" | "number" | "boolean" | "string[]" | "object";

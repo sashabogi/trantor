@@ -1,6 +1,7 @@
+import type { AttachmentChip } from "../../../features/chat/attachments";
 import { createContext } from "react";
 
-export type ReviewDraft = { project: string; text: string };
+export type ReviewDraft = { project: string; text: string; chips?: AttachmentChip[] };
 export const ReviewDraftContext = createContext<ReviewDraft | null>(null);
 
 const applied = new WeakSet<ReviewDraft>();

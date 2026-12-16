@@ -1,34 +1,30 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { HubClient, Peer } from "../../../shared/api/client";
+import type { HubClient } from "../../../shared/api/client";
 import { Button } from "../../ui/Button";
-import { Select } from "../../ui/Select";
-import { isHostSession, seatLabel } from "../../ui/identity";
-import { useOwnMachineId } from "../../ui/useMachineId";
-import { loadDesignSettings, saveDesignSettings, sendDesignCapture, type DesignCapture } from "./browserDesign";
+import { attachmentInfo } from "../../../shared/api/client";
+import { loadDesignSettings, saveDesignSettings, makeDesignCard, type DesignCapture } from "./browserDesign";
 
-export function BrowserDesignMode({ client, project, page, url, loading, available, header }: {
+export function BrowserDesignMode({ client, project, page, url, loading, available, header, onDraft, onCardCreated, onEnabled }: {
+  onDraft?: (capture: DesignCapture, note: string) => void;
+  onCardCreated?: (id: number, title: string) => void;
+  onEnabled?: () => void;
   header?: ReactNode;
   client: HubClient; project: string; page: string; url: string | null; loading: boolean; available: boolean;
 }) {
   const [settings, setSettings] = useState(() => loadDesignSettings(project));
-  const [peers, setPeers] = useState<Peer[]>([]);
+  const [note, setNote] = useState("");
   const [capture, setCapture] = useState<DesignCapture | null>(null);
+  const [thumbnail, setThumbnail] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setThumbnail(null);
+    if (capture) void attachmentInfo(capture.path).then(info => { if (alive) setThumbnail(info?.thumb ?? null); });
+    return () => { alive = false; };
+  }, [capture]);
   const [notice, setNotice] = useState("");
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
-  const machine = useOwnMachineId();
-  useEffect(() => {
-    let alive = true;
-    const refresh = () => client.peers().then(rows => {
-      if (alive) setPeers(rows.filter(p => p.kind !== "tool" && (p.project === project || p.session.endsWith(`:${project}`))));
-    }).catch(e => { if (alive) setNotice(`Cannot load recipients: ${String(e)}`); });
-    void refresh();
-    const timer = setInterval(refresh, 15000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [client, project]);
-  const recipient = settings.recipient || peers.find(p => isHostSession(p.session, machine))?.session || peers[0]?.session || "";
-  const validRecipient = peers.some(p => p.session === recipient);
   const update = (change: Partial<typeof settings>) => {
     const next = { ...settings, ...change };
     setSettings(next);
@@ -44,7 +40,7 @@ export function BrowserDesignMode({ client, project, page, url, loading, availab
       try {
         const result = await command("capture");
         if (!alive) return;
-        if (result) { setCapture(result); setNotice("Element captured. Send it to the selected recipient."); }
+        if (result) { setCapture(result); setNotice("Element captured. Describe what you want to change."); }
         else timer = setTimeout(poll, 300);
       } catch (e) { if (alive) setNotice(`Capture failed: ${String(e)}. Toggle Design Mode to retry.`); }
     };
@@ -52,22 +48,24 @@ export function BrowserDesignMode({ client, project, page, url, loading, availab
       .catch(e => { if (alive) setNotice(`Design Mode could not start: ${String(e)}`); });
     return () => { alive = false; clearTimeout(timer); void command("stop").catch(() => {}); };
   }, [settings.enabled, project, page, url, loading, available, capture]);
-  const send = async () => {
-    if (!capture || !validRecipient || busy.current) return;
+  const makeCard = async () => {
+    if (!capture || !note.trim() || busy.current) return;
     busy.current = true; setSending(true);
-    try { await sendDesignCapture(client, project, recipient, capture); setCapture(null); setNotice("Capture sent."); }
-    catch (e) { setNotice(`Capture not sent: ${String(e)}`); }
+    try {
+      const card = await makeDesignCard(client, project, capture, note);
+      onCardCreated?.(card.id, card.title);
+      setCapture(null); setNote(""); setNotice(`Card #${card.id} filed. The orchestrator will route it.`);
+    } catch (e) { setNotice(`Card not created: ${String(e)}`); }
     finally { busy.current = false; setSending(false); }
   };
   return <section aria-label="Browser design settings" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-edge)] px-2 py-1.5 text-v2-small">
     {header}
-    <Button size="sm" aria-pressed={settings.enabled} onClick={() => update({ enabled: !settings.enabled })}>Design Mode</Button>
-    {(!header || settings.enabled || capture) && <Select aria-label="Default design recipient" value={recipient} onChange={e => update({ recipient: e.target.value })}>
-      {!validRecipient && <option value={recipient}>{recipient ? `${seatLabel(recipient)} (unavailable)` : "No agent available"}</option>}
-      {peers.map(p => <option key={p.session} value={p.session}>{isHostSession(p.session, machine) ? "Orchestrator chat" : seatLabel(p.session)}</option>)}
-    </Select>}
+    <Button size="sm" aria-pressed={settings.enabled} onClick={() => { if (!settings.enabled) onEnabled?.(); update({ enabled: !settings.enabled }); }}>Design Mode</Button>
     {capture ? <>
-      <Button size="sm" disabled={!validRecipient || sending} onClick={() => void send()}>{sending ? "Sending…" : "Send to agent"}</Button>
+      {thumbnail && <img src={thumbnail} alt="Captured element" className="max-h-20 max-w-36 rounded border border-[var(--v2-edge)]" />}
+      <textarea aria-label="Describe the change" placeholder="What should change?" value={note} onChange={e => setNote(e.target.value)} className="min-w-0 flex-1 rounded border border-[var(--v2-edge)] bg-[var(--v2-side)] p-2 text-v2-body" />
+      <Button size="sm" disabled={!onDraft || sending} onClick={() => { onDraft?.(capture, note); setCapture(null); setNote(""); setNotice("Added to chat draft. Review it before sending."); }}>Send to chat</Button>
+      <Button size="sm" disabled={!note.trim() || sending} onClick={() => void makeCard()}>{sending ? "Creating…" : "Make a card"}</Button>
       <Button size="sm" disabled={sending} onClick={() => { setCapture(null); setNotice(""); }}>Discard capture</Button>
       <span>Source: {capture.source ? `${capture.source.file}:${capture.source.line}` : "none"}</span>
     </> : settings.enabled && <span>Hover an element, then click to capture.</span>}
