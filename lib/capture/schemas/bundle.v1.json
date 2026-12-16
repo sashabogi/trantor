@@ -4,61 +4,167 @@
   "title": "Crebral Capture session bundle v1",
   "$ref": "#/$defs/session",
   "$defs": {
-    "milliseconds": { "type": "number", "minimum": 0 },
-    "counter": { "type": "integer", "minimum": 0 },
+    "milliseconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "counter": {
+      "type": "integer",
+      "minimum": 0
+    },
     "session": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "id", "status", "started_at", "ended_at", "title", "paused", "apps", "sites", "stats"],
+      "required": [
+        "schema",
+        "id",
+        "status",
+        "started_at",
+        "ended_at",
+        "title",
+        "paused",
+        "apps",
+        "sites",
+        "stats"
+      ],
       "properties": {
-        "schema": { "const": 1 },
-        "id": { "type": "string", "minLength": 1 },
-        "status": { "enum": ["recording", "paused", "stopping", "drafting", "review", "handed_off", "interrupted"] },
-        "started_at": { "type": "string", "format": "date-time" },
-        "ended_at": { "type": ["string", "null"], "format": "date-time" },
-        "title": { "type": "string" },
+        "schema": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "recording",
+            "paused",
+            "stopping",
+            "drafting",
+            "review",
+            "handed_off",
+            "interrupted"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "title": {
+          "type": "string"
+        },
         "paused": {
           "type": "array",
           "items": {
             "type": "array",
             "prefixItems": [
-              { "$ref": "#/$defs/milliseconds" },
-              { "type": ["number", "null"], "minimum": 0 }
+              {
+                "$ref": "#/$defs/milliseconds"
+              },
+              {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
             ],
             "minItems": 2,
             "maxItems": 2
           }
         },
-        "apps": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-        "sites": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-        "shots_capped_at": { "$ref": "#/$defs/milliseconds" },
-        "stats": { "$ref": "#/$defs/stats" }
+        "heartbeat_t": {
+          "$ref": "#/$defs/milliseconds",
+          "description": "Rewritten every 10 s while recording or paused; crash recovery uses it as the session's last known moment."
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "shots_capped_at": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "stats": {
+          "$ref": "#/$defs/stats"
+        }
       }
     },
     "stats": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["shots", "events", "bridge", "drafting"],
+      "required": [
+        "shots",
+        "events",
+        "bridge",
+        "drafting"
+      ],
       "properties": {
         "shots": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["taken", "bytes", "skipped"],
+          "required": [
+            "taken",
+            "bytes",
+            "skipped"
+          ],
           "properties": {
-            "taken": { "$ref": "#/$defs/counter" },
-            "bytes": { "$ref": "#/$defs/counter" },
+            "taken": {
+              "$ref": "#/$defs/counter"
+            },
+            "bytes": {
+              "$ref": "#/$defs/counter"
+            },
             "skipped": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["rate", "same", "budget", "late", "own_window", "secure_field", "unverified"],
+              "required": [
+                "rate",
+                "same",
+                "budget",
+                "late",
+                "own_window",
+                "secure_field",
+                "unverified"
+              ],
               "properties": {
-                "rate": { "$ref": "#/$defs/counter" },
-                "same": { "$ref": "#/$defs/counter" },
-                "budget": { "$ref": "#/$defs/counter" },
-                "late": { "$ref": "#/$defs/counter" },
-                "own_window": { "$ref": "#/$defs/counter" },
-                "secure_field": { "$ref": "#/$defs/counter" },
-                "unverified": { "$ref": "#/$defs/counter" }
+                "rate": {
+                  "$ref": "#/$defs/counter"
+                },
+                "same": {
+                  "$ref": "#/$defs/counter"
+                },
+                "budget": {
+                  "$ref": "#/$defs/counter"
+                },
+                "late": {
+                  "$ref": "#/$defs/counter"
+                },
+                "own_window": {
+                  "$ref": "#/$defs/counter"
+                },
+                "secure_field": {
+                  "$ref": "#/$defs/counter"
+                },
+                "unverified": {
+                  "$ref": "#/$defs/counter"
+                }
               }
             }
           }
@@ -66,19 +172,40 @@
         "events": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["chrome", "mac", "dropped"],
+          "required": [
+            "chrome",
+            "mac",
+            "dropped"
+          ],
           "properties": {
-            "chrome": { "$ref": "#/$defs/counter" },
-            "mac": { "$ref": "#/$defs/counter" },
+            "chrome": {
+              "$ref": "#/$defs/counter"
+            },
+            "mac": {
+              "$ref": "#/$defs/counter"
+            },
             "dropped": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["staleSession", "paused", "outsideSession", "duplicate"],
+              "required": [
+                "staleSession",
+                "paused",
+                "outsideSession",
+                "duplicate"
+              ],
               "properties": {
-                "staleSession": { "$ref": "#/$defs/counter" },
-                "paused": { "$ref": "#/$defs/counter" },
-                "outsideSession": { "$ref": "#/$defs/counter" },
-                "duplicate": { "$ref": "#/$defs/counter" }
+                "staleSession": {
+                  "$ref": "#/$defs/counter"
+                },
+                "paused": {
+                  "$ref": "#/$defs/counter"
+                },
+                "outsideSession": {
+                  "$ref": "#/$defs/counter"
+                },
+                "duplicate": {
+                  "$ref": "#/$defs/counter"
+                }
               }
             }
           }
@@ -86,32 +213,74 @@
         "bridge": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["reconnects", "gaps", "coverage_reports"],
+          "required": [
+            "reconnects",
+            "gaps",
+            "coverage_reports"
+          ],
           "properties": {
-            "reconnects": { "$ref": "#/$defs/counter" },
-            "gaps": { "$ref": "#/$defs/counter" },
-            "coverage_reports": { "$ref": "#/$defs/counter" }
+            "reconnects": {
+              "$ref": "#/$defs/counter"
+            },
+            "gaps": {
+              "$ref": "#/$defs/counter"
+            },
+            "coverage_reports": {
+              "$ref": "#/$defs/counter"
+            }
           }
         },
         "drafting": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["windows", "condensing_step_reached", "overflow", "calls", "retries", "ms"],
+          "required": [
+            "windows",
+            "condensing_step_reached",
+            "overflow",
+            "calls",
+            "retries",
+            "ms"
+          ],
           "properties": {
-            "windows": { "$ref": "#/$defs/counter" },
-            "condensing_step_reached": { "type": "integer", "minimum": 0, "maximum": 6 },
-            "overflow": { "$ref": "#/$defs/counter" },
-            "calls": { "$ref": "#/$defs/counter" },
-            "retries": { "$ref": "#/$defs/counter" },
+            "windows": {
+              "$ref": "#/$defs/counter"
+            },
+            "condensing_step_reached": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "overflow": {
+              "$ref": "#/$defs/counter"
+            },
+            "calls": {
+              "$ref": "#/$defs/counter"
+            },
+            "retries": {
+              "$ref": "#/$defs/counter"
+            },
             "ms": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["stop", "condense", "draft", "validate"],
+              "required": [
+                "stop",
+                "condense",
+                "draft",
+                "validate"
+              ],
               "properties": {
-                "stop": { "$ref": "#/$defs/milliseconds" },
-                "condense": { "$ref": "#/$defs/milliseconds" },
-                "draft": { "$ref": "#/$defs/milliseconds" },
-                "validate": { "$ref": "#/$defs/milliseconds" }
+                "stop": {
+                  "$ref": "#/$defs/milliseconds"
+                },
+                "condense": {
+                  "$ref": "#/$defs/milliseconds"
+                },
+                "draft": {
+                  "$ref": "#/$defs/milliseconds"
+                },
+                "validate": {
+                  "$ref": "#/$defs/milliseconds"
+                }
               }
             }
           }
@@ -121,26 +290,52 @@
     "transcriptSegment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "t_start", "t_end", "text"],
+      "required": [
+        "id",
+        "t_start",
+        "t_end",
+        "text"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^s[1-9][0-9]*$" },
-        "t_start": { "$ref": "#/$defs/milliseconds" },
-        "t_end": { "$ref": "#/$defs/milliseconds" },
-        "text": { "type": "string" }
+        "id": {
+          "type": "string",
+          "pattern": "^s[1-9][0-9]*$"
+        },
+        "t_start": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "t_end": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "text": {
+          "type": "string"
+        }
       }
     },
     "target": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "role": { "type": "string" },
-        "label": { "type": "string" },
-        "selector": { "type": "string" },
-        "name": { "type": "string" },
-        "input_type": { "type": "string" },
+        "role": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "input_type": {
+          "type": "string"
+        },
         "rect": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "minItems": 4,
           "maxItems": 4
         }
@@ -149,56 +344,182 @@
     "event": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "t", "source", "kind"],
+      "required": [
+        "id",
+        "t",
+        "source",
+        "kind"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^e[1-9][0-9]*$" },
-        "t": { "$ref": "#/$defs/milliseconds" },
-        "source": { "enum": ["chrome", "mac"] },
-        "kind": { "enum": ["click", "scroll", "tab", "navigate", "focus", "form", "app_switch", "window_switch", "marker", "shot", "shot_deleted", "gap"] },
-        "url": { "type": "string", "format": "uri" },
-        "app": { "type": "string" },
-        "window": { "type": "string" },
-        "target": { "$ref": "#/$defs/target" },
-        "for": { "type": "string", "pattern": "^e[1-9][0-9]*$" },
-        "file": { "type": "string", "pattern": "^shots/[^/]+\\.jpg$" },
-        "marker": { "enum": ["problem", "idea"] },
-        "detail": { "type": "object" }
+        "id": {
+          "type": "string",
+          "pattern": "^e[1-9][0-9]*$"
+        },
+        "t": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "source": {
+          "enum": [
+            "chrome",
+            "mac"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "click",
+            "scroll",
+            "tab",
+            "navigate",
+            "focus",
+            "form",
+            "app_switch",
+            "window_switch",
+            "marker",
+            "shot",
+            "shot_deleted",
+            "gap"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "app": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "for": {
+          "type": "string",
+          "pattern": "^e[1-9][0-9]*$"
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^shots/[^/]+\\.jpg$"
+        },
+        "marker": {
+          "enum": [
+            "problem",
+            "idea"
+          ]
+        },
+        "detail": {
+          "type": "object"
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "kind": { "const": "shot" } }, "required": ["kind"] },
-          "then": { "required": ["file"] }
-        },
-        {
-          "if": { "properties": { "kind": { "const": "shot_deleted" } }, "required": ["kind"] },
-          "then": { "required": ["for"] }
-        },
-        {
-          "if": { "properties": { "kind": { "const": "marker" } }, "required": ["kind"] },
-          "then": { "required": ["marker"] }
-        },
-        {
-          "if": { "properties": { "kind": { "const": "form" } }, "required": ["kind"] },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shot"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
           "then": {
-            "required": ["target"],
+            "required": [
+              "file"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shot_deleted"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "for"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "marker"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "marker"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "form"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "target"
+            ],
             "properties": {
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "input_type"],
+                "required": [
+                  "name",
+                  "input_type"
+                ],
                 "properties": {
-                  "name": { "type": "string" },
-                  "input_type": { "type": "string" }
+                  "name": {
+                    "type": "string"
+                  },
+                  "input_type": {
+                    "type": "string"
+                  }
                 }
               }
             }
           }
         },
         {
-          "if": { "properties": { "kind": { "const": "gap" } }, "required": ["kind"] },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "gap"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
           "then": {
-            "required": ["detail"],
-            "properties": { "detail": { "required": ["reason"] } }
+            "required": [
+              "detail"
+            ],
+            "properties": {
+              "detail": {
+                "required": [
+                  "reason"
+                ]
+              }
+            }
           }
         }
       ]
@@ -206,31 +527,75 @@
     "handoffTicket": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["revision", "card", "state"],
+      "required": [
+        "revision",
+        "card",
+        "state"
+      ],
       "properties": {
-        "revision": { "type": "string", "minLength": 1 },
-        "card": { "type": ["integer", "null"], "minimum": 0 },
-        "state": { "enum": ["pending", "done"] }
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "card": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "done"
+          ]
+        }
       }
     },
     "handoff": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "project", "tickets", "message"],
+      "required": [
+        "schema",
+        "project",
+        "tickets",
+        "message"
+      ],
       "properties": {
-        "schema": { "const": 1 },
-        "project": { "type": "string", "minLength": 1 },
+        "schema": {
+          "const": 1
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
         "tickets": {
           "type": "object",
-          "additionalProperties": { "$ref": "#/$defs/handoffTicket" }
+          "additionalProperties": {
+            "$ref": "#/$defs/handoffTicket"
+          }
         },
         "message": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["state", "id"],
+          "required": [
+            "state",
+            "id"
+          ],
           "properties": {
-            "state": { "enum": ["pending", "done"] },
-            "id": { "type": ["integer", "null"], "minimum": 0 }
+            "state": {
+              "enum": [
+                "pending",
+                "done"
+              ]
+            },
+            "id": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
           }
         }
       }
