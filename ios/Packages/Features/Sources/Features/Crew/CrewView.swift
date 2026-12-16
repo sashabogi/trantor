@@ -8,21 +8,36 @@ struct CrewView: View {
     @Environment(AppModel.self) private var model
     let store: CrewStore
     var seatsOnly = false
+    var expanded = true
+    @State private var section = FleetSegment.seats
     @State private var picker: CrewPicker?
     @State private var stopCrew = false
     @State private var selectedSeat: Peer?
-    /// The tiles in the order last drawn, and whether the reader is at the top of them.
+    /// Hold row order while the reader is away from the top.
     @State private var drawnOrder: [String] = []
     @State private var atTop = true
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.duoTyping) private var typing
 
     var body: some View {
-        crewList
+        VStack(spacing: Space.sm) {
+            if expanded && !seatsOnly {
+                Picker("Crew", selection: $section) {
+                    Text("Seats").tag(FleetSegment.seats)
+                    Text("Machines").tag(FleetSegment.machines)
+                    Text("Usage").tag(FleetSegment.cost)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Space.md)
+            }
+            switch expanded ? section : .seats {
+            case .seats: crewList
+            case .machines: ScrollView { MachinesView().padding(Space.md) }
+            case .cost: ScrollView { UsageContent().padding(Space.md) }.task { await model.usage.refresh() }
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.bg)
-        .navigationTitle(inPane ? "" : "Crew")
+        .navigationTitle(inPane ? "" : "Crew on \(store.project)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.refresh(); await store.refreshCommands(); await model.board.load(project: store.project) }
         .onChange(of: scenePhase) { _, phase in
@@ -49,35 +64,26 @@ struct CrewView: View {
     }
 
     private var visibleSeats: [Peer] {
-        CrewPresentation.ordered(store.seats + store.fleet.peers.filter {
+        CrewPresentation.prioritized(store.seats + store.fleet.peers.filter {
             $0.project == store.project && $0.kind == "claude"
-        }, cards: model.board.cards)
+        }, cards: model.board.project == store.project ? model.board.cards : [], decisions: model.decisions.items.filter { $0.project == store.project })
     }
 
-    /// Seats where the reader last saw them: away from the top a seat that arrives takes the cell
-    /// after the last one, so no tile changes cells under the reader.
     private var shownSeats: [Peer] { CrewPresentation.held(visibleSeats, order: drawnOrder, atTop: atTop) }
 
     private var crewList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.sm) {
-                if store.fleet.freshness.hasConfirmedData { Text("\(visibleSeats.count) seats · \(visibleSeats.filter { ProjectCrewDisplay.seat($0, cards: model.board.cards).state == .working }.count) working").font(.tCallout) }
-                if typing {
-                    let waiting = model.decisions.items.filter { $0.project == store.project }.count
-                    if waiting > 0 {
-                        Button { model.selection = .decisions } label: { Label { Text("\(waiting) waiting on you") } icon: { Image.trantor(.check) } }
-                            .buttonStyle(AuroraButtonStyle())
-                    }
+                ForEach(shownSeats) { peer in
+                    CrewRow(peer: peer, store: store) { selectedSeat = peer }.readingRow(peer.id)
                 }
-                if !typing, !seatsOnly, !store.machines.isEmpty { machinePicker }
-                if !typing && !seatsOnly {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { controls }
-                        VStack(alignment: .leading, spacing: Space.sm) { controls }
-                    }
-                    .disabled(store.busy || store.disabledReason != nil)
+                if !seatsOnly {
+                    if !store.machines.isEmpty { machinePicker }
+                    controls.disabled(store.busy || store.disabledReason != nil)
                 }
-                if let reason = store.disabledReason { Text(reason).font(.tCallout).foregroundStyle(Palette.textDim).padding(Space.md).auroraPanel() }
+                if let reason = store.disabledReason {
+                    Text(reason).font(.footnote).foregroundStyle(Palette.muted)
+                }
                 StandardReadState(freshness: store.freshness, hasContent: true, recover: { recovery in
                     if recovery == .retry { Task { await store.refresh() } }
                     else { model.settingsSelected = true }
@@ -91,18 +97,7 @@ struct CrewView: View {
                 if store.fleet.freshness.hasConfirmedData && store.seats.isEmpty {
                     StageEmpty("No crew seats", systemImage: "person.3", message: "Add seats to work on this project.").padding(Space.md).auroraPanel()
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 240 : 140), spacing: Space.sm)], spacing: Space.sm) {
-                    ForEach(shownSeats) { peer in
-                        Button { selectedSeat = peer } label: {
-                            CrewSeatTile(seat: ProjectCrewDisplay.seat(peer, cards: model.board.cards))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("crew.row.\(CrewStore.spec(for: peer))")
-                        .readingRow(peer.id)
-                    }
-                }
-                Text("Choose a seat to see its work.").font(.tCallout).foregroundStyle(Palette.text2)
-                if !typing && !seatsOnly {
+                if !seatsOnly {
                     Button("Stop the crew…", role: .destructive) { stopCrew = true }
                         .frame(minHeight: HitTarget.minimum)
                         .disabled(store.busy || store.disabledReason != nil)
@@ -161,6 +156,12 @@ enum CrewPresentation {
         let byID = Dictionary(sorted.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let drawn = Set(order)
         return order.compactMap { byID[$0] } + sorted.filter { !drawn.contains($0.id) }
+    }
+
+    static func prioritized(_ peers: [Peer], cards: [Card], decisions: [DecisionItem]) -> [Peer] {
+        let waiting = Set(decisions.map { NowDecisionSummary(item: $0).requester })
+        let sorted = ordered(peers, cards: cards)
+        return sorted.filter { waiting.contains($0.session) } + sorted.filter { !waiting.contains($0.session) }
     }
 
     static func ordered(_ peers: [Peer], cards: [Card]) -> [Peer] {

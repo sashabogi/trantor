@@ -82,7 +82,7 @@ public final class AppModel {
         inbox = InboxStore(cache: cache)
         fleet = FleetStore(cache: cache)
         cost = CostStore(cache: cache); usage = UsageStore(cache: cache)
-        if settings.isPaired { connect() }
+        if settings.isPaired { destination = .projects; connect() }
     }
 
     /// Previews and tests: every store talks to `hub`.
@@ -90,6 +90,7 @@ public final class AppModel {
                 authenticator: any Authenticator = DeviceAuthenticator()) {
         self.authenticator = authenticator
         isDemo = demo
+        if demo { destination = .projects }
         settings = SettingsStore(defaults: UserDefaults(suiteName: "preview-\(UUID().uuidString)") ?? .standard, keyStore: InMemoryKeyStore())
         cache = StoreCache(directory: nil)
         decisions = DecisionsStore(cache: cache, authenticator: authenticator); projects = ProjectsStore(cache: cache); board = BoardStore(cache: cache)
@@ -146,6 +147,14 @@ public final class AppModel {
     /// beside the decisions, so a blocked session is visible without opening its chat (#15026).
     public var promptChats: [ChatStore] {
         chats.values.filter { $0.snapshot.prompt != nil && $0.hasLiveSnapshot }.sorted { $0.project < $1.project }
+    }
+
+    public var questionChats: [ChatStore] {
+        chats.values.filter { !$0.pendingQuestions.isEmpty }.sorted { $0.project < $1.project }
+    }
+
+    public var needsYouCount: Int {
+        decisions.pendingCount + promptChats.count + questionChats.reduce(0) { $0 + $1.pendingQuestions.count }
     }
 
     /// Reads every known project's chat once so a pending prompt is found for projects whose

@@ -4,10 +4,10 @@ import TrantorDesign
 import TrantorStore
 
 enum BoardPresentation {
-    static let statuses = ["needsYou", "blocked", "doing", "testing", "todo", "done", "failed", "other"]
+    static let statuses = ["needsYou", "doing", "testing", "blocked", "todo", "failed", "other", "done"]
     static let filters = ["", "needsYou", "blocked", "doing", "testing", "todo", "done", "failed"]
 
-    static func title(_ status: String) -> String { status == "needsYou" ? "Needs you" : status.capitalized }
+    static func title(_ status: String) -> String { status == "needsYou" ? "Needs you" : status == "doing" ? "Working" : status.capitalized }
 
     static func lane(_ cards: [Card], status: String) -> [Card] {
         if status == "needsYou" { return cards.filter { $0.status == "failed" } }
@@ -30,7 +30,6 @@ enum BoardPresentation {
 }
 
 public struct BoardView: View {
-    @Environment(\.duoPane) private var inPane
     @Environment(AppModel.self) private var model
     let project: String
     var open: ((Card) -> Void)?
@@ -38,6 +37,7 @@ public struct BoardView: View {
     @State private var query = ""
     @State private var selectedCard: Card?
     @State private var showsDone = false
+    @State private var filtering = false
 
     public init(project: String, open: ((Card) -> Void)? = nil) {
         self.project = project
@@ -46,11 +46,20 @@ public struct BoardView: View {
 
     public var body: some View {
         let board = model.board
-        let rows = BoardPresentation.rows(board.cards, query: query)
+        let cards = board.project == project ? board.cards : []
+        let rows = BoardPresentation.rows(cards, query: query)
         let decisions = BoardPresentation.unlinkedDecisions(model.decisions.items, project: project)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.md) {
-                BoardSummary(cards: board.cards, decisions: decisions)
+            LazyVStack(alignment: .leading, spacing: Space.sm) {
+                HStack { ConversationMark(name: project); Text(project).font(.subheadline) }
+                Text("Board").font(.title.bold())
+                let waiting = decisions + BoardPresentation.lane(cards, status: "needsYou").count
+                if waiting > 0 {
+                    Label("\(waiting) need you", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline.bold()).foregroundStyle(Palette.warnText)
+                }
+                if filtering {
+                BoardSummary(cards: cards, decisions: decisions)
                 BoardLanePicker(options: BoardPresentation.filters.map { ($0, $0.isEmpty ? "All" : BoardPresentation.title($0)) } + (board.cards.contains { !BoardPresentation.statuses.contains($0.status) } ? [("other", "Other")] : []), selection: $selectedLane)
                 HStack(spacing: Space.sm) {
                     Image.trantor(.search).accessibilityHidden(true)
@@ -60,6 +69,7 @@ public struct BoardView: View {
                 }
                 .padding(Space.sm).frame(minHeight: HitTarget.minimum)
                 .background(Palette.raised, in: Capsule())
+                }
                 if board.freshness.isStale { FreshnessBanner(freshness: board.freshness) }
                 if let error = board.writeError { Text(error).font(.tCallout).foregroundStyle(Palette.down) }
                 // Stale covers a failure and its retry, so the panel does not leave while the retry is in flight.
@@ -79,13 +89,21 @@ public struct BoardView: View {
                         && (selectedLane == status || (selectedLane.isEmpty && status != "failed")) {
                         Section {
                             if status == "needsYou" && decisions > 0 {
-                                Button {
-                                    model.openProjectSection = nil
-                                    model.destination = .now
-                                } label: {
-                                    Text("\(decisions) decisions waiting").font(.tBody).lineLimit(1)
-                                        .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
-                                }.accessibilityIdentifier("board.decisions")
+                                ForEach(model.decisions.items.filter { $0.project == project }) { item in
+                                    let summary = NowDecisionSummary(item: item)
+                                    Button {
+                                        model.openProjectSection = nil
+                                        model.open(.decision(item.id))
+                                    } label: {
+                                        HStack {
+                                            SeatAstronaut(seat: summary.requester, status: .needsYou, decorative: true)
+                                            VStack(alignment: .leading) {
+                                                Text(summary.title).font(.headline)
+                                                Text(summary.kind).font(.footnote).foregroundStyle(Palette.muted)
+                                            }.frame(maxWidth: .infinity, alignment: .leading)
+                                        }.padding(Space.md).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
+                                    }.buttonStyle(.plain).accessibilityIdentifier("board.decisions.\(item.id)")
+                                }
                             }
                             if status != "done" || showsDone || selectedLane == "done" {
                                 ForEach(lane) { card in
@@ -94,7 +112,6 @@ public struct BoardView: View {
                                     } label: { CardRow(card: card) }
                                     .buttonStyle(.plain)
                                     .readingRow(card.id)
-                                    Hairline()
                                 }
                             }
                         } header: {
@@ -122,7 +139,15 @@ public struct BoardView: View {
             .padding(Space.md)
         }
         .background(Palette.bg)
-        .navigationTitle(inPane ? "" : "Board")
+        .navigationTitle("")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    filtering.toggle()
+                    if !filtering { selectedLane = ""; query = "" }
+                } label: { Label("Search and filter", systemImage: "line.3.horizontal.decrease.circle") }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedCard) { card in
             NavigationStack { CardDetailView(card: card) }
@@ -214,20 +239,28 @@ struct BoardLanePicker: View {
 }
 
 struct CardRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let card: Card
 
     var body: some View {
-        HStack(spacing: Space.sm) {
-            Text(verbatim: "#\(card.id)").font(.tDataSmall).foregroundStyle(Palette.text2).fixedSize()
-            Text(card.title).font(.tBody).foregroundStyle(Palette.text)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: Space.md) {
             if !card.assignee.isEmpty {
                 SeatAstronaut(seat: card.assignee, state: card.status == "doing" ? .working : .ready,
-                    size: .s24, decorative: true, showsStateMark: false)
+                              size: typeSize.isAccessibilitySize ? .s44 : .s32, decorative: true, showsStateMark: false)
             }
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(card.title).font(.headline).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text(verbatim: "#\(card.id)").font(.footnote.monospacedDigit())
+                    if card.updated > 0 { TimeAgo(millis: card.updated) }
+                }.foregroundStyle(Palette.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
+        .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("#\(card.id), \(card.title), \(card.status), \(card.assignee)")
@@ -242,6 +275,7 @@ struct CardDetailView: View {
     @State private var drill = ""
     @State private var askDone = false
     @State private var discardNote = false
+    @State private var recipient: Peer?
     @Environment(\.dismiss) private var dismiss
 
     private var current: Card { model.board.detail?.task?.id == card.id ? (model.board.detail?.task ?? card) : card }
@@ -260,19 +294,8 @@ struct CardDetailView: View {
                     }
                     Text(c.title).font(.tTitle)
                     if !c.assignee.isEmpty { ProjectAssignee(name: c.assignee) }
-                    if !c.drill.isEmpty { Detail(label: "Drill", text: c.drill) }
                 }.padding(Space.md).auroraPanel()
                 if let error = board.writeError { Label { Text(error) } icon: { Image.trantor(.warning) }.foregroundStyle(Palette.down).padding(Space.md).auroraPanel() }
-                AuroraSection("Move to") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], alignment: .leading, spacing: Space.sm) {
-                        ForEach(["todo", "doing", "testing", "blocked", "failed", "done"].filter { $0 != c.status }, id: \.self) { status in
-                            Button(status.capitalized) {
-                                if status == "done" { askDone = true } else { Task { await board.move(c, to: status) } }
-                            }
-                            .buttonStyle(AuroraButtonStyle()).disabled(board.busy)
-                        }
-                    }
-                }
                 if !c.checklist.isEmpty {
                     AuroraSection("Checklist") {
                         ForEach(Array(c.checklist.enumerated()), id: \.offset) { i, item in
@@ -285,6 +308,25 @@ struct CardDetailView: View {
                                 }.padding(.vertical, Space.sm)
                             }.buttonStyle(.plain).disabled(board.busy)
                                 .accessibilityLabel("\(item.text), \(item.done ? "complete" : "incomplete")")
+                        }
+                    }
+                }
+                if !c.drill.isEmpty {
+                    AuroraSection("Drill") { Text(c.drill).font(.body) }
+                }
+                if !c.assignee.isEmpty {
+                    StandardAction(title: "Message \(InboxSelection.name(c.assignee))", kind: .prominent) {
+                        recipient = model.fleet.peers.first { $0.session == c.assignee }
+                            ?? Peer(session: c.assignee, project: c.project.isEmpty ? board.project : c.project)
+                    }
+                }
+                AuroraSection("Move to") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], alignment: .leading, spacing: Space.sm) {
+                        ForEach(["todo", "doing", "testing", "blocked", "failed", "done"].filter { $0 != c.status }, id: \.self) { status in
+                            Button(status.capitalized) {
+                                if status == "done" { askDone = true } else { Task { await board.move(c, to: status) } }
+                            }
+                            .buttonStyle(AuroraButtonStyle()).disabled(board.busy)
                         }
                     }
                 }
@@ -332,6 +374,9 @@ struct CardDetailView: View {
                 }.disabled(board.busy).accessibilityIdentifier("card.close")
             }
         }
+        .sheet(item: $recipient) { peer in
+            NavigationStack { CrewSeatMessage(peer: peer) }.trantorTheme()
+        }
         .interactiveDismissDisabled(!note.isEmpty || board.busy)
         .confirmationDialog("Discard this note?", isPresented: $discardNote) {
             Button("Keep editing", role: .cancel) {}
@@ -347,4 +392,3 @@ struct CardDetailView: View {
         } message: { Text("The hub needs a drill line to close a card.") }
     }
 }
-

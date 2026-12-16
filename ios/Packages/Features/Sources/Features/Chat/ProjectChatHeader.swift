@@ -8,75 +8,55 @@ struct ProjectChatHeader: View {
     let leaderLine: String
     let orchestratorWorking: Bool
     let contextFraction: Double?
+    var host = ""
+    var waiting = 0
     var onOpenCrew: () -> Void = {}
 
+    private var working: Bool { orchestratorWorking || seats.contains { $0.state == .working } }
+    private var status: String {
+        if waiting > 0 { return waiting == 1 ? "1 waits on you" : "\(waiting) wait on you" }
+        if let first = seats.first(where: { $0.state == .working }) { return "\(first.name) is working" }
+        return leaderLine.isEmpty ? (working ? "Orchestrator is working" : "Crew") : leaderLine
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: Space.sm) { projectName; heads }
-                VStack(alignment: .leading, spacing: Space.sm) { projectName; heads }
+        VStack(alignment: .leading, spacing: Space.xs) {
+            ProjectHeading(project: project)
+            if !host.isEmpty {
+                Text(host).font(.subheadline).foregroundStyle(Palette.muted)
             }
-            if typeSize.isAccessibilitySize {
-                statusLine
-                contextLabel
-            } else {
-                HStack(spacing: Space.sm) {
-                    statusLine
-                    contextLabel
-                }
-            }
-
-        }
-        .padding(Space.md)
-        .background(ProjectHue.color(for: project).opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.card))
-        .padding(Space.sm)
-    }
-
-    private var statusLine: some View {
-        Text(leaderLine.isEmpty ? (orchestratorWorking ? "Orchestrator is working" : "Project conversation") : leaderLine)
-            .font(.tCallout).foregroundStyle(Palette.text2)
-            .lineLimit(1).truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("project.header.status")
-    }
-
-    @ViewBuilder private var contextLabel: some View {
-        if let fraction = contextFraction {
-            let percent = Int((min(fraction, 1) * 100).rounded())
-            Text("context \(percent)%")
-                .font(.tDataSmall).foregroundStyle(Palette.text2)
-                .fixedSize()
-                .accessibilityLabel("Context use")
-                .accessibilityValue("\(percent) percent")
-        }
-    }
-
-    private var projectName: some View {
-        HStack(spacing: Space.sm) {
-            Capsule().fill(ProjectHue.color(for: project)).frame(width: 6, height: 28)
-            Text(project).font(.tTitle).foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var heads: some View {
-        Button(action: onOpenCrew) {
-            HStack(spacing: Space.sm) {
-                HStack(spacing: -4) {
-                    ForEach(seats.prefix(3)) { seat in
-                        SeatAstronaut(seat: seat.vendor, state: seat.state, size: .s32, decorative: true, showsStateMark: false)
+            Button(action: onOpenCrew) {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                layout {
+                    HStack(spacing: -3) {
+                        ForEach(seats.prefix(3)) { seat in
+                            SeatAstronaut(seat: seat.vendor, state: seat.state, size: typeSize.isAccessibilitySize ? .s44 : .s24,
+                                          decorative: true, showsStateMark: false)
+                        }
+                        if seats.isEmpty { Image(systemName: "person.2") }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Label(status, systemImage: waiting > 0 ? "exclamationmark.triangle" : working ? "dot.circle" : "circle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(waiting > 0 ? Palette.warnText : working ? Palette.workingText : Palette.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                        .accessibilityIdentifier("project.header.status")
                 }
-                if seats.count > 3 {
-                    Text("+\(seats.count - 3)").font(.tCaption)
-                        .padding(.horizontal, Space.xs).padding(.vertical, 2)
-                        .background(Palette.panel2, in: Capsule())
+                .padding(.horizontal, Space.sm)
+                .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
+                .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.button))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open crew, \(seats.count) seats, \(status)")
+            .accessibilityIdentifier("project.crew")
+            .contextMenu {
+                if let fraction = contextFraction {
+                    Text("Context use \(min(1, max(0, fraction)), format: .percent.precision(.fractionLength(0)))")
                 }
-            }.fixedSize().frame(minHeight: 44)
+                Button("Open crew", action: onOpenCrew)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open crew, \(seats.count) seats")
-        .disabled(seats.isEmpty)
+        .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
     }
-
 }

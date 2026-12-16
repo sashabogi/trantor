@@ -556,3 +556,15 @@ public final class ChatStore {
         draftAttachments = []
     }
 }
+
+extension ChatStore {
+    /// Only live, addressable questions can be answered from Now. A delivery receipt
+    /// means the answer is in transit, even before it appears in the transcript.
+    public var pendingQuestions: [ChatBlock] {
+        guard hasLiveSnapshot else { return [] }
+        return turns.flatMap(\.blocks).filter {
+            $0.isQuestion && $0.answer == nil && !$0.toolID.isEmpty && !$0.ask.isEmpty
+                && (answers[$0.toolID] == .sending || answers[$0.toolID]?.preventsSending != true)
+        }
+    }
+}

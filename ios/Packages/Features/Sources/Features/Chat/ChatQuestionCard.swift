@@ -35,7 +35,29 @@ struct ChatQuestionCard: View {
     private var perQuestion: Bool { block.ask.count > 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if case .answered(let answer) = delivery {
+                Label("You answered", systemImage: "checkmark")
+                    .font(.subheadline.bold()).foregroundStyle(Palette.okText)
+                Text(block.ask.map(\.question).joined(separator: "\n")).font(.subheadline)
+                Text(answer).font(.body.bold())
+                    .accessibilityIdentifier("chat.ask.status.\(block.toolID)")
+            } else {
+                Label("Orchestrator asks", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline.bold()).foregroundStyle(Palette.warnText)
+                form
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.md)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder((answered ? Palette.okText : Palette.warn).opacity(0.65)))
+        .onChange(of: block.ask) { _, ask in reseed(ask.count) }
+        .onChange(of: composing) { _, focused in duoComposing?.wrappedValue = focused }
+        .onDisappear { if composing { duoComposing?.wrappedValue = false } }
+    }
+
+    @ViewBuilder private var form: some View {
             if block.ask.isEmpty { Text(block.text).font(.tCallout) }
             ForEach(block.ask.indices, id: \.self) { index in
                 choices(block.ask[index], index)
@@ -54,18 +76,12 @@ struct ChatQuestionCard: View {
             } else if let reason = store.disabledReason {
                 Text(reason).font(.tCaption).foregroundStyle(Palette.textDim)
             }
-        }
-        .padding(Space.md)
-        .auroraPanel(stroke: answered ? nil : Glass.waitingStroke, shadow: answered ? nil : Glass.waitingShadow)
-        .onChange(of: block.ask) { _, ask in reseed(ask.count) }
-        .onChange(of: composing) { _, focused in duoComposing?.wrappedValue = focused }
-        .onDisappear { if composing { duoComposing?.wrappedValue = false } }
     }
 
     private func choices(_ question: ChatQuestion, _ qi: Int) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             if !question.header.isEmpty { Eyebrow(question.header) }
-            Text(question.question).font(.tCallout)
+            Text(question.question).font(.headline)
             if block.toolID.isEmpty {
                 ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
                     Text(option.label).font(.tCaption).foregroundStyle(Palette.text2)
@@ -77,6 +93,8 @@ struct ChatQuestionCard: View {
                             if picks[qi].contains(index) { picks[qi].remove(index) } else { picks[qi].insert(index) }
                         } else {
                             picks[qi] = [index]
+                            other[qi] = ""
+                            writingOther[qi] = false
                         }
                     } label: {
                         HStack(alignment: .top, spacing: Space.sm) {
@@ -85,7 +103,7 @@ struct ChatQuestionCard: View {
                                   : (picks[qi].contains(index) ? "circle.inset.filled" : "circle"))
                                 .foregroundStyle(Palette.accent)
                             VStack(alignment: .leading, spacing: Space.xs) {
-                                Text(option.label).font(.tCallout)
+                                Text(option.label).font(.body)
                                 if !option.description.isEmpty { Text(option.description).font(.tCaption).foregroundStyle(Palette.text2) }
                             }
                             Spacer(minLength: 0)
@@ -100,7 +118,11 @@ struct ChatQuestionCard: View {
                     .disabled(disabled)
                 }
                 if !answered {
-                    Button("Something else…") { writingOther[qi].toggle() }
+                    Button("Other, type a reply") {
+                        writingOther[qi].toggle()
+                        if !question.multiSelect { picks[qi].removeAll() }
+                        if !writingOther[qi] { other[qi] = "" }
+                    }
                         .buttonStyle(AuroraButtonStyle())
                         .disabled(disabled)
                         .accessibilityIdentifier(perQuestion ? "chat.ask.other.\(block.toolID).\(qi)" : "chat.ask.other.\(block.toolID)")
@@ -151,5 +173,49 @@ struct ChatQuestionCard: View {
         if picks.count != sized { picks = Array(repeating: [], count: sized) }
         if writingOther.count != sized { writingOther = Array(repeating: false, count: sized) }
         if other.count != sized { other = Array(repeating: "", count: sized) }
+    }
+}
+
+/// A relay ask has a sender and message ID but no structured choices. Share the
+/// draft and authenticated reply path with Now, including the original reply ID.
+struct RelayQuestionCard: View {
+    @Environment(AppModel.self) private var model
+    let item: DecisionItem
+
+    var body: some View {
+        if case .ask(let ask) = item.kind {
+            let store = model.decisions
+            let state = store.actions[item.id]
+            let draft = Binding(get: { store.drafts[item.id, default: ""] },
+                                set: { store.drafts[item.id] = $0 })
+            VStack(alignment: .leading, spacing: Space.sm) {
+                HStack {
+                    SeatAstronaut(seat: ask.from, status: .needsYou, size: .s24, decorative: true)
+                    Text("\(InboxSelection.name(ask.from)) asks").font(.subheadline.bold()).foregroundStyle(Palette.warnText)
+                    ConversationMark(name: item.project)
+                    Text(item.project).font(.caption)
+                }
+                Text(ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
+                if state == .confirmed {
+                    Label("Reply sent", systemImage: "checkmark").foregroundStyle(Palette.okText)
+                } else if case .alreadyDecided(let message) = state {
+                    Text(message)
+                } else {
+                    TextField("Reply", text: draft, axis: .vertical)
+                        .textFieldStyle(.roundedBorder).disabled(state?.isBusy == true)
+                        .accessibilityIdentifier("relay.reply.\(ask.id)")
+                    if case .failed(let error) = state { Text(error).foregroundStyle(Palette.badText) }
+                    Button(state?.isBusy == true ? "Sending…" : "Send reply") {
+                        let text = draft.wrappedValue
+                        Task { await store.reply(to: ask, text: text) }
+                    }
+                    .buttonStyle(AuroraButtonStyle(.primary))
+                    .disabled(state?.isBusy == true || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(Space.md)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Palette.warn.opacity(0.6)))
+        }
     }
 }

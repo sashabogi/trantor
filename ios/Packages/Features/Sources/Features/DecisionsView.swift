@@ -67,13 +67,15 @@ public struct DecisionsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.shellLayout) private var shellLayout
     @State private var queueAnchor: String?
+    @State private var pairedLayout = false
+    @State private var receipt: String?
     @State private var selection = NowSelection()
     @AccessibilityFocusState private var focusedDetail: String?
 
     public init() {}
 
     private var selectedID: String? { model.selectedDecision }
-    private var split: Bool { sizeClass == .regular && shellLayout != .sidebarOverlay && !typeSize.isAccessibilitySize }
+    private var split: Bool { pairedLayout && shellLayout != .sidebarOverlay && !typeSize.isAccessibilitySize }
     private var overlayDetail: Bool { shellLayout == .sidebarOverlay }
     private var selectedItem: DecisionItem? {
         selection.current(id: selectedID, in: model.decisions.items) ??
@@ -81,17 +83,23 @@ public struct DecisionsView: View {
     }
     private var working: [Peer] { NowPresentation.working(model.fleet.peers) }
     private var prompts: [ChatStore] { model.promptChats }
-    private var needsYouCount: Int { model.decisions.items.count + prompts.count }
+    private var needsYouCount: Int { model.needsYouCount }
+    private var orderedIDs: [String] {
+        model.terminalRequests.map(\.id) + model.decisions.items.map(\.id) + model.questionRequests.map(\.id)
+    }
+    private var selectedChat: NowChatRequest? {
+        (model.terminalRequests + model.questionRequests).first { $0.id == selectedID }
+    }
     private var allClear: Bool {
-        selectedID == nil && prompts.isEmpty && NowPresentation.allClear(items: model.decisions.items, peers: model.fleet.peers, connected: model.isConnected,
+        selectedID == nil && needsYouCount == 0 && NowPresentation.allClear(items: model.decisions.items, peers: model.fleet.peers, connected: model.isConnected,
                                  decisions: model.decisions.freshness, fleet: model.fleet.freshness)
     }
 
     public var body: some View {
         Group {
             if split {
-                DuoSplitView { queue } detail: {
-                    detail.padding(Space.md)
+                DuoSplitView { queue.conversationPane(glow: Palette.warn) } detail: {
+                    detail.conversationPane()
                         .accessibilityIdentifier("decisions.detail")
                 }
             } else if overlayDetail {
@@ -101,12 +109,16 @@ public struct DecisionsView: View {
                     detail.padding(Space.md)
                 }
             } else if selectedID != nil {
-                detail.padding(Space.md)
-            } else { queue }
+                detail.conversationPane()
+            } else { queue.conversationPane(glow: needsYouCount > 0 ? Palette.warn : Palette.okText) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .stage()
-        .navigationTitle("Now")
+        .onGeometryChange(for: Bool.self) { proxy in
+            let pose = DuoPose.read(proxy)
+            return pose == .landscape || pose == .portrait || (pose == .single && sizeClass == .regular && proxy.size.width >= 700)
+        } action: { pairedLayout = $0 }
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             SettingsToolbar()
@@ -130,6 +142,18 @@ public struct DecisionsView: View {
             selectFirstIfNeeded()
             selection.select(selectedID, in: items)
         }
+        .onChange(of: orderedIDs) { old, ids in
+            if let selectedID, old.contains(selectedID), !ids.contains(selectedID),
+               model.decisions.conflictItem?.id != selectedID {
+                model.selectedDecision = nil
+            }
+            selectFirstIfNeeded()
+        }
+        .onChange(of: model.decisions.confirmedWriteCount) { _, _ in
+            receipt = "Decision recorded"
+            selectFirstIfNeeded()
+        }
+        .onChange(of: model.destination) { _, _ in selectFirstIfNeeded() }
         .onChange(of: split) { _, isSplit in
             if isSplit { selectFirstIfNeeded() }
         }
@@ -138,32 +162,31 @@ public struct DecisionsView: View {
     private var queue: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Space.md) {
-                    NowUsageLine()
-                    Text(model.decisions.freshness.hasConfirmedData || !model.decisions.items.isEmpty ? "Needs you · \(needsYouCount)" : "Needs you")
-                        .font(.tTitle)
-                        .accessibilityAddTraits(.isHeader)
-                        .id("needs-you")
-                    // A session stopped at a terminal prompt comes first: nothing in that
-                    // project moves until it is answered.
-                    ForEach(prompts, id: \.project) { chat in
-                        if let prompt = chat.snapshot.prompt {
-                            ChatPromptCard(prompt: prompt, store: chat, showsProject: true,
-                                           onOpenProject: { openProject(chat.project) })
-                        }
-                    }
+                LazyVStack(alignment: .leading, spacing: Space.sm) {
+                    Text("Now").font(.title.bold()).accessibilityAddTraits(.isHeader).id("needs-you")
+                    let asks = model.decisions.items.filter { if case .ask = $0.kind { return true }; return false }.count
+                    let questions = asks + model.questionRequests.count
+                    Text("\(needsYouCount) waiting · \(questions) questions · \(needsYouCount - questions) to review")
+                        .font(.subheadline).foregroundStyle(Palette.muted)
+                    if !split, let receipt { Label(receipt, systemImage: "checkmark").foregroundStyle(Palette.okText) }
+                    if split { Label("Needs you · \(needsYouCount)", systemImage: "exclamationmark.triangle").font(.subheadline.bold()) }
+                    ForEach(model.terminalRequests) { request in chatRow(request) }
                     StandardReadState(freshness: model.decisions.freshness, hasContent: !model.decisions.items.isEmpty,
                                       recover: recover) {
                         ForEach(model.decisions.items) { item in
-                            NowDecisionRow(item: item, selected: selectedID == item.id) {
-                                model.open(.decision(item.id))
+                            if split {
+                                NowDecisionRow(item: item, selected: selectedID == item.id) { model.open(.decision(item.id)) }
+                                    .id(item.id).readingRow(item.id)
+                            } else if case .ask = item.kind {
+                                RelayQuestionCard(item: item).readingRow(item.id)
+                            } else {
+                                NowReviewRow(item: item) { model.open(.decision(item.id)) }.readingRow(item.id)
                             }
-                            .id(item.id)
-                            .readingRow(item.id)
                         }
                     } empty: {
-                        if !allClear && prompts.isEmpty { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
+                        if !allClear && needsYouCount == 0 { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
+                    ForEach(model.questionRequests) { request in chatRow(request) }
                     if allClear {
                         StandardEmptyState(title: "All clear", explanation: confirmedDescription,
                                            actionTitle: "Open a project") { model.selection = .projects }
@@ -172,6 +195,7 @@ public struct DecisionsView: View {
                                 .font(.tCallout).foregroundStyle(Palette.muted)
                         }
                     }
+                    NowUsageLine()
                     Text(model.fleet.freshness.hasConfirmedData || !working.isEmpty ? "Working · \(working.count)" : "Working").font(.tTitle)
                         .accessibilityAddTraits(.isHeader)
                     StandardReadState(freshness: model.fleet.freshness, hasContent: !working.isEmpty, recover: recover) {
@@ -182,7 +206,7 @@ public struct DecisionsView: View {
                         if !allClear { Text("No seats working.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
                 }
-                .padding(Space.lg)
+                .padding(Space.md)
                 .scrollTargetLayout()
             }
             .scrollPosition(id: $queueAnchor)
@@ -196,11 +220,37 @@ public struct DecisionsView: View {
         .accessibilityIdentifier("decisions.queue")
     }
 
+    @ViewBuilder private func chatRow(_ request: NowChatRequest) -> some View {
+        if split {
+            StandardRow(selected: selectedID == request.id,
+                        accessibilityText: "\(request.project), \(request.kind), \(request.title)",
+                        action: { model.open(.decision(request.id)) }) {
+                ConversationMark(name: request.project)
+                VStack(alignment: .leading) {
+                    Text("\(request.kind) · \(request.project)").font(.subheadline).foregroundStyle(Palette.warnText)
+                    Text(request.title).font(.headline).lineLimit(1)
+                }
+            }.clipShape(RoundedRectangle(cornerRadius: Radius.lg)).readingRow(request.id)
+        } else { request.card(model: model).readingRow(request.id) }
+    }
+
     /// Says the hub answered, without the time of the answer: a time here would change on every poll.
     private var confirmedDescription: String { "No decisions waiting and no seats working. Connected." }
 
-    @ViewBuilder private var detail: some View {
-        if let item = selectedItem {
+    private var detail: some View {
+        VStack(spacing: 0) {
+            if split, let receipt {
+                Label(receipt, systemImage: "checkmark").font(.subheadline.bold())
+                    .foregroundStyle(Palette.okText).padding(Space.sm)
+            }
+            decisionBody
+        }
+    }
+
+    @ViewBuilder private var decisionBody: some View {
+        if let request = selectedChat {
+            ScrollView { request.card(model: model).padding(Space.md) }.id(request.id)
+        } else if let item = selectedItem {
             let state = model.decisions.actions[item.id]
             if case .alreadyDecided(let message) = state {
                 outcome(title: "Already decided", message: message, item: item)
@@ -250,9 +300,9 @@ public struct DecisionsView: View {
     }
 
     private func selectFirstIfNeeded() {
-        guard model.destination == .now, sizeClass == .regular, !overlayDetail, selectedID == nil,
-              let first = model.decisions.items.first else { return }
-        model.open(.decision(first.id))
+        guard model.destination == .now, split, selectedID == nil,
+              let first = orderedIDs.first else { return }
+        model.selectedDecision = first
     }
 
     private func backToNow() {
@@ -288,6 +338,40 @@ public struct DecisionsView: View {
     }
 }
 
+struct NowReviewRow: View {
+    let item: DecisionItem
+    let action: () -> Void
+
+    var body: some View {
+        let summary = NowDecisionSummary(item: item)
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.sm) {
+                Label(summary.kind, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Palette.warnText)
+                ConversationMark(name: item.project)
+                Text(item.project).foregroundStyle(Palette.muted)
+                SeatAstronaut(seat: summary.requester, status: .needsYou, size: .s24, decorative: true)
+            }.font(.subheadline)
+            Text(summary.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            StandardAction(title: item.kind.reviewLabel, action: action)
+                .accessibilityIdentifier("decisions.select.\(item.id)")
+        }
+        .padding(Space.md)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
+    }
+}
+
+private extension DecisionKind {
+    var reviewLabel: String {
+        switch self {
+        case .proposal: "Review and approve"
+        case .gate: "Review verification"
+        case .hold: "Review file hold"
+        case .ask: "Reply"
+        }
+    }
+}
+
 struct NowDecisionRow: View {
     let item: DecisionItem
     let selected: Bool
@@ -299,7 +383,7 @@ struct NowDecisionRow: View {
             let age = compactAge(item.ts, now: context.date)
             StandardRow(selected: selected,
                         accessibilityText: "\(summary.kind), \(item.project), \(summary.title), \(age)", action: action) {
-                ProjectTile(item.project)
+                SeatAstronaut(seat: summary.requester, status: .needsYou, size: .s32, decorative: true)
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text("\(summary.kind) · \(item.project)").font(.tCallout)
                         .foregroundStyle(Palette.text2).lineLimit(1)
@@ -309,6 +393,7 @@ struct NowDecisionRow: View {
             }
             .accessibilityIdentifier("decisions.select.\(item.id)")
             .accessibilityHint("Open decision")
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
         }
     }
 }
@@ -328,14 +413,12 @@ struct NowWorkingRow: View {
                 SeatAstronaut(seat: peer.llm.isEmpty ? peer.session : peer.llm, status: .working,
                               size: .s32, surface: Palette.panel2, decorative: true)
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(peer.session).font(.tHeadline)
-                    Text(peer.project).font(.tCallout).foregroundStyle(Palette.text2)
-                    StatusGlyph(.working, form: .inline).font(.tCallout)
-                    if peer.status != "working" { Text(peer.status).font(.tCallout).foregroundStyle(Palette.text2) }
-                    if !peer.machine.isEmpty { Text(peer.machine).font(.tData).foregroundStyle(Palette.muted) }
-                    Text(age).font(.tData).foregroundStyle(Palette.muted)
+                    Text("\(CrewStore.spec(for: peer))  \(Text("Working").foregroundStyle(Palette.workingText))").font(.headline)
+                    Text([peer.project, peer.machine].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(Palette.muted)
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
             .accessibilityIdentifier("now.seat.\(peer.id)")
         }
     }
@@ -389,14 +472,14 @@ struct DecisionItemCard: View {
                             projectHeader
                             StatusGlyph(.needsYou, form: .inline).font(.tCallout)
                         }
-                        Text(summary.title).font(.tHeadline)
+                        Text(summary.title).font(.title2.bold())
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Text("\(summary.kind) · \(compactAge(item.ts, now: context.date))")
                             .font(.tData).foregroundStyle(Palette.muted)
                         evidence
                         if let error { Text(error).font(.tBody).foregroundStyle(Palette.badText) }
-                        StandardAction(title: summary.actions(authentication: nil).open, kind: .borderless, action: onOpen)
+                        StandardAction(title: "Open in chat", kind: .borderless, action: onOpen)
                         if model.decisions.requiresAuthentication() {
                             Text("Confirm with \(model.decisions.authenticationMethod())")
                                 .font(.tCaption).foregroundStyle(Palette.muted)
@@ -447,10 +530,7 @@ struct DecisionItemCard: View {
     private var actionFooter: some View {
         let actions = summary.actions(authentication: nil)
         let spoken = summary.actions(authentication: model.decisions.requiresAuthentication() ? model.decisions.authenticationMethod() : nil)
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: Space.sm))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: Space.sm))
-        return layout {
+        return VStack(spacing: Space.sm) {
             if let decline = actions.decline {
                 StandardAction(title: decline) { decide(affirm: false) }
                     .disabled(!actionState.isEnabled)
@@ -458,7 +538,7 @@ struct DecisionItemCard: View {
                     .accessibilityIdentifier("decision.decline")
                     .anchorPreference(key: DecisionActionBounds.self, value: .bounds) { ["decision.decline": $0] }
             }
-            StandardAction(title: actions.affirm, kind: .prominent, state: actionState) { decide(affirm: true) }
+            StandardAction(title: spoken.affirm, kind: .prominent, state: actionState) { decide(affirm: true) }
                 .accessibilityLabel(spoken.affirm)
                 .accessibilityIdentifier("decision.affirm")
                 .anchorPreference(key: DecisionActionBounds.self, value: .bounds) { ["decision.affirm": $0] }
@@ -542,7 +622,7 @@ struct SeatLine: View {
     var body: some View {
         HStack(spacing: Space.sm) {
             SeatOrb(seat, size: 28)
-            Text(seat).font(.mono(13, .medium)).foregroundStyle(Palette.text).lineLimit(1)
+            Text(seat).font(.footnote.monospaced().weight(.medium)).foregroundStyle(Palette.text).lineLimit(1)
             Text(verb).font(.tCallout).foregroundStyle(Palette.textDim)
         }
         .accessibilityElement(children: .combine)

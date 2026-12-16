@@ -32,7 +32,7 @@ public struct RootView: View {
             }
         }
         .appTextSize(usesSystem: model.settings.textSizeUsesSystem, step: model.settings.textSizeStep)
-        .onChange(of: model.isReady) { _, ready in if ready { model.resumePendingTarget() } }
+        .onChange(of: model.isReady) { _, ready in if ready && !model.resumePendingTarget() { model.destination = .projects } }
         .onChange(of: model.pendingLink) { _, link in
             if link != nil && model.settings.isPaired { model.showPairingSummary = true }
         }
@@ -112,7 +112,7 @@ struct TabRoot: View {
                     } label: {
                         Label { Text(destination.title) } icon: { destinationIcon(destination) }
                     }
-                    .badge(destination.badge(needsYou: model.decisions.pendingCount))
+                    .badge(destination.badge(needsYou: model.needsYouCount))
                     .accessibilityIdentifier("shell.tab.\(destination.rawValue)")
                 }
             }
@@ -121,7 +121,7 @@ struct TabRoot: View {
                 ForEach(AppDestination.allCases) { destination in
                     stack(destination)
                         .tabItem { Label { Text(destination.title) } icon: { destinationIcon(destination) } }
-                        .badge(destination.badge(needsYou: model.decisions.pendingCount))
+                        .badge(destination.badge(needsYou: model.needsYouCount))
                         .tag(destination)
                 }
             }
@@ -130,8 +130,8 @@ struct TabRoot: View {
 
     private func destinationIcon(_ destination: AppDestination) -> Image {
         switch destination {
-        case .now: Image.trantor(.now)
-        case .projects: Image.trantor(.projects)
+        case .now: Image(systemName: "exclamationmark.triangle")
+        case .projects: Image(systemName: "text.bubble")
         case .fleet: Image.trantor(.fleet)
         case .activity: Image.trantor(.activity)
         }
@@ -169,10 +169,10 @@ struct BrandMark: View {
     var body: some View {
         HStack(spacing: Space.sm) {
             Image(systemName: "diamond.fill")
-                .font(.system(size: 13, weight: .bold))
+                .font(.caption.bold())
                 .foregroundStyle(Palette.accent)
                 .shadow(color: Palette.accent.opacity(0.6), radius: 8)
-            Text("TRANTOR").font(.mono(13, .semibold)).tracking(2.6).foregroundStyle(Palette.text)
+            Text("TRANTOR").font(.caption.monospaced().weight(.semibold)).tracking(2.6).foregroundStyle(Palette.text)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Trantor")
@@ -187,7 +187,7 @@ struct ConnectionPill: View {
         let stale = model.decisions.freshness.isStale
         HStack(spacing: Space.sm) {
             StatusDot(stale ? Palette.amber : Palette.live, live: !stale)
-            Text(model.isDemo ? "Demo" : stale ? "Reconnecting" : "Connected").font(.ui(13, .medium))
+            Text(model.isDemo ? "Demo" : stale ? "Reconnecting" : "Connected").font(.caption.weight(.medium))
                 .foregroundStyle(Palette.text)
             Text(model.isDemo ? "no hub" : (model.settings.hubURL?.host ?? "")).font(.tDataSmall).foregroundStyle(Palette.textDim)
                 .lineLimit(1)

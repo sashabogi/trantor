@@ -51,3 +51,33 @@ struct DuoSplitView<Leading: View, Detail: View>: View {
         .environment(\.duoPane, true)
     }
 }
+
+/// Read the physical division even when flat. Keyboard and system bar insets
+/// can change the content aspect ratio without changing the display pose.
+enum DuoPose: Equatable {
+    case single, landscape, portrait, halfFold
+
+    static func read(_ proxy: GeometryProxy) -> Self {
+        if #available(iOS 27.1, *),
+           let division = proxy.reservedRegions(kind: .division, options: .includeInactive,
+                                                 layoutDirectionBehavior: .fixed).first {
+            if division.frame.width > division.frame.height { return .portrait }
+            return division.isActive ? .halfFold : .landscape
+        }
+        return .single
+    }
+}
+
+extension View {
+    func conversationPane(glow: Color = Palette.accentText) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card)
+        return frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.panel)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Palette.accentText.opacity(0.25)))
+            .padding(Space.sm)
+            .background(LinearGradient(colors: [glow.opacity(0.14), .clear, Palette.accentSolid.opacity(0.1)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+            .background(Palette.bg)
+    }
+}

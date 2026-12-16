@@ -69,7 +69,7 @@ struct ChatMarkdown: View {
                 } else {
                     HStack(alignment: .top, spacing: Space.sm) {
                         if block.quoted { Rectangle().fill(Palette.accentText).frame(width: 2) }
-                        if let marker = block.marker { Text(marker).font(.tBody).accessibilityHidden(true) }
+                        if let marker = block.marker { Text(marker).font(.body).accessibilityHidden(true) }
                         blockText(block)
                     }
                 }
@@ -92,7 +92,7 @@ struct ChatMarkdown: View {
             Text(block.text).font(level == 1 ? .tTitle : .tHeadline)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
         default:
-            Text(block.text).font(.tBody).fixedSize(horizontal: false, vertical: true)
+            Text(block.text).font(.body).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

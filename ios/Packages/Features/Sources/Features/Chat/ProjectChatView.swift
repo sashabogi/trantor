@@ -13,7 +13,7 @@ enum ProjectPresentation: Equatable {
 }
 
 enum ProjectPanel: String, Identifiable {
-    case board, crew, seats
+    case board, crew, seats, actions, settings
     var id: String { rawValue }
 }
 
@@ -71,16 +71,11 @@ struct ProjectView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     let project: String
+    var besideList = false
     private var panel: Binding<ProjectPanel?> {
         Binding(get: { model.openProjectSection.flatMap(ProjectPanel.init(rawValue:)) },
                 set: { model.openProjectSection = $0?.rawValue })
     }
-    @State private var panelBesideChat = false
-    private var sheetPanel: Binding<ProjectPanel?> {
-        Binding(get: { panelBesideChat ? nil : panel.wrappedValue }, set: { if !panelBesideChat { panel.wrappedValue = $0 } })
-    }
-    @State private var openCard: Card?
-    @State private var selectedSeat: Peer?
     @State private var photos = ChatAttachmentQueue()
 
     private var cards: [Card] { model.board.project == project ? model.board.cards : [] }
@@ -88,61 +83,42 @@ struct ProjectView: View {
     private var seats: [CrewSeatDisplay] {
         ProjectCrewDisplay.ordered(peers.map { ProjectCrewDisplay.seat($0, cards: cards) })
     }
+    private var chat: ChatStore { model.chat(project: project) }
     private var leaderLine: String {
-        let meta = model.chat(project: project).snapshot.meta
-        return ProjectCrewDisplay.leaderLine(seats: seats, orchestratorWorking: meta.working, blocked: meta.blocked)
+        ProjectCrewDisplay.leaderLine(seats: seats, orchestratorWorking: chat.snapshot.meta.working,
+                                     blocked: chat.snapshot.meta.blocked, includeTitle: false)
     }
 
     var body: some View {
         GeometryReader { geometry in
+            let pose = DuoPose.read(geometry)
             let wide = ProjectPresentation.resolve(shell: shell, regular: sizeClass == .regular,
                 phone: UIDevice.current.userInterfaceIdiom == .phone, size: geometry.size, typeSize: typeSize) == .duo
-            if wide {
+            if !besideList && !typeSize.isAccessibilitySize &&
+                (pose == .landscape || pose == .portrait || (pose == .single && wide)) {
                 DuoSplitView {
-                    projectPanel
+                    // A live preview can occupy this pane when the hub advertises one.
+                    ProjectOverview(project: project).conversationPane(glow: Palette.warnText)
                 } detail: {
-                    chat(strip: false)
+                    conversation
                 }
             } else {
-                chat(strip: true)
+                conversation
             }
-            Color.clear.frame(width: 0, height: 0)
-                .onChange(of: wide, initial: true) { _, value in panelBesideChat = value }
         }
         .background(Palette.bg)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { panel.wrappedValue = .board } label: { Label { Text("Board") } icon: { Image.trantor(.board) } }
-                    .accessibilityIdentifier("project.board")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { panel.wrappedValue = .crew } label: { Label { Text("Crew") } icon: { Image.trantor(.crew) } }
-                    .accessibilityIdentifier("project.crew")
+                Button { panel.wrappedValue = .actions } label: { Label("Project actions", systemImage: "ellipsis") }
+                    .accessibilityIdentifier("project.actions")
             }
         }
-        .sheet(item: sheetPanel) { selected in
-            NavigationStack {
-                Group {
-                    if selected == .board { BoardView(project: project) }
-                    else { CrewView(store: model.crew(project: project), seatsOnly: selected == .seats) }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { panel.wrappedValue = nil } }
-                }
-            }
-            .trantorTheme()
-        }
-        .sheet(item: $openCard) { card in
-            NavigationStack {
-                CardDetailView(card: card)
-            }.trantorTheme()
-        }
-        .sheet(item: $selectedSeat) { peer in
-            NavigationStack {
-                CrewSeatSheet(peer: peer, store: model.crew(project: project))
-            }.trantorTheme()
+        .sheet(item: panel) { selected in
+            ProjectSheet(project: project, selected: selected, panel: panel)
+                .environment(\.duoPane, false)
+                .trantorTheme()
         }
         .task(id: project) {
             await model.crew(project: project).refresh()
@@ -165,65 +141,11 @@ struct ProjectView: View {
         }
     }
 
-    private func chat(strip: Bool) -> some View {
-        ProjectChatView(store: model.chat(project: project), photos: photos,
-            seats: seats, leaderLine: leaderLine, showsCrewStrip: strip, onOpenCrew: { panel.wrappedValue = .crew })
+    private var conversation: some View {
+        ProjectChatView(store: chat, photos: photos, seats: seats, leaderLine: leaderLine,
+                        onOpenCrew: { panel.wrappedValue = .crew })
+            .conversationPane(glow: chat.pendingQuestions.isEmpty && chat.snapshot.prompt == nil ? Palette.working : Palette.warn)
     }
-
-    private var projectPanel: some View {
-        VStack(spacing: 0) {
-            if let selected = panel.wrappedValue {
-                HStack {
-                    Text(selected == .board ? "Board" : "Crew").font(.tHeadline)
-                    Spacer()
-                    Button("Done") { panel.wrappedValue = nil }
-                        .frame(minHeight: HitTarget.minimum)
-                        .accessibilityIdentifier("project.panel.close")
-                }.padding(.horizontal, Space.md)
-                if selected == .board { BoardView(project: project, open: { openCard = $0 }) }
-                else { CrewView(store: model.crew(project: project), seatsOnly: selected == .seats) }
-            } else { glance }
-        }
-        .accessibilityIdentifier("project.panel")
-    }
-
-    private var glance: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.md) {
-                Text("At a glance").font(.tCaption).foregroundStyle(Palette.text2)
-                VStack(alignment: .leading, spacing: Space.sm) {
-                    Text("Needs you").font(.tHeadline)
-                    let decisions = model.decisions.items.filter { $0.project == project }
-                    if decisions.isEmpty { Text("Nothing waiting on you").font(.tCallout).foregroundStyle(Palette.text2) }
-                    ForEach(decisions) { item in
-                        Button { model.open(.decision(item.id)) } label: {
-                            HStack(spacing: Space.sm) {
-                                Text(NowDecisionSummary(item: item).title)
-                                    .font(.tCallout).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                Text("Review").font(.tCaption).foregroundStyle(Palette.accentText)
-                            }.frame(minHeight: 44)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(Space.md).background(Palette.panel, in: RoundedRectangle(cornerRadius: Radius.card))
-                CrewStage(seats: seats) { id in selectedSeat = peers.first { $0.session == id } }
-                VStack(alignment: .leading, spacing: Space.sm) {
-                    Text("In progress").font(.tHeadline)
-                    let working = cards.filter { $0.status == "doing" }
-                    if working.isEmpty { Text("No cards in progress").font(.tCallout).foregroundStyle(Palette.text2) }
-                    ForEach(working) { card in
-                        Button { openCard = card } label: {
-                            Text("#\(card.id) · \(card.title)").font(.tCallout).lineLimit(1)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(Space.md).background(Palette.panel, in: RoundedRectangle(cornerRadius: Radius.card))
-            }
-            .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.sm)
-        }.accessibilityIdentifier("project.glance")
-    }
-
-
 }
 
 struct ProjectChatView: View {
@@ -241,11 +163,17 @@ struct ProjectChatView: View {
     var photos = ChatAttachmentQueue()
     var seats: [CrewSeatDisplay] = []
     var leaderLine = ""
-    var showsCrewStrip = true
     var onOpenCrew: () -> Void = {}
     // The keyboard belongs to a deliberate tap on the composer: nothing here ever sets `composing`
     // programmatically (no autofocus on appear); a transcript tap or drag ends it.
     @FocusState private var composing: Bool
+
+    private var requests: [DecisionItem] {
+        model.decisions.items.filter { $0.project == store.project }
+    }
+    private var relayAsks: [DecisionItem] {
+        requests.filter { if case .ask = $0.kind { return true }; return false }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -271,10 +199,9 @@ struct ProjectChatView: View {
                             ForEach(store.unmirroredOutgoing) { prompt in
                                 ChatOutgoingRow(prompt: prompt, store: store)
                             }
-                            StatusGlyph(.working, form: .inline)
-                                .opacity(store.snapshot.meta.working ? 1 : 0)
-                                .accessibilityHidden(!store.snapshot.meta.working)
-                                .accessibilityElement(children: .combine)
+                            ForEach(relayAsks) { item in
+                                RelayQuestionCard(item: item).id(item.id)
+                            }
                             Color.clear.frame(height: 1).padding(.bottom, Space.sm).id("chat-bottom")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,7 +222,7 @@ struct ProjectChatView: View {
                     .coordinateSpace(name: "chat-scroll")
                     .accessibilityIdentifier("chat.transcript")
                     .clipped()
-                    .defaultScrollAnchor(.top)
+                    .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
                     .onTapGesture { composing = false }
                     .onChange(of: store.focusedToolID, initial: true) { _, _ in scrollToQuestion(proxy) }
@@ -363,12 +290,8 @@ struct ProjectChatView: View {
                     .padding(.horizontal, Space.lg)
                 }
             }
-            if showsCrewStrip {
-                CrewStrip(seats: seats, leaderLine: ProjectCrewDisplay.leaderLine(seats: seats,
-                    orchestratorWorking: store.snapshot.meta.working, blocked: store.snapshot.meta.blocked, includeTitle: false), onOpen: onOpenCrew)
-                    .padding(.horizontal, Space.sm)
-            }
-            composer
+            Divider()
+            composer.modifier(DuoFoldClear(includeInactive: typeSize.isAccessibilitySize))
         }
         .background(Palette.panel)
         // A destination can appear before the scene becomes active; load its first snapshot on appearance.
@@ -392,12 +315,19 @@ struct ProjectChatView: View {
                     }.joined(separator: "\n")
             }.joined(separator: "\n")
         } + store.unmirroredOutgoing.map { $0.text + $0.delivery.label }
+            + relayAsks.map(\.id)
             + (store.snapshot.prompt.map { [$0.id, $0.title, $0.text] } ?? [])
     }
 
     private func scrollToQuestion(_ proxy: ScrollViewProxy) {
-        guard let toolID = store.focusedToolID,
-              let turn = store.turns.first(where: { $0.blocks.contains { $0.toolID == toolID } }) else { return }
+        guard let toolID = store.focusedToolID else { return }
+        if relayAsks.contains(where: { $0.id == toolID }) {
+            followingBottom = false
+            proxy.scrollTo(toolID, anchor: .top)
+            store.focusedToolID = nil
+            return
+        }
+        guard let turn = store.turns.first(where: { $0.blocks.contains { $0.toolID == toolID } }) else { return }
         followingBottom = false
         proxy.scrollTo(turn.idx, anchor: .top)
         store.focusedToolID = nil
@@ -407,7 +337,9 @@ struct ProjectChatView: View {
         ProjectChatHeader(project: store.project, seats: seats,
             leaderLine: store.snapshot.meta.blocked ? ProjectCrewDisplay.blockedLine : leaderLine,
             orchestratorWorking: store.snapshot.meta.working,
-            contextFraction: store.snapshot.meta.context.fraction, onOpenCrew: onOpenCrew)
+            contextFraction: store.snapshot.meta.context.fraction, host: store.snapshot.host,
+            waiting: requests.count + store.pendingQuestions.count + (store.snapshot.prompt == nil ? 0 : 1),
+            onOpenCrew: onOpenCrew)
     }
 
     private var canSend: Bool {
@@ -430,63 +362,16 @@ struct ProjectChatView: View {
             if store.draft.utf16.count > 8000 {
                 Text("Keep your message under 8,000 characters.").font(.tCaption).foregroundStyle(Palette.amber)
             }
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: Space.sm))
-            layout {
-                HStack(alignment: .bottom, spacing: Space.xs) {
-                    PhotosPicker(selection: $pickedPhotos,
-                                 maxSelectionCount: max(1, ChatAttachment.maxCount - photos.pending.count),
-                                 matching: .images) {
-                        Image.trantor(.photo)
-                            .font(.tBody)
-                            .foregroundStyle(Palette.text2)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Attach photo")
-                    .accessibilityIdentifier("chat.attach")
-                    .disabled(store.disabledReason != nil || !photos.readyToSend || photos.pending.count >= ChatAttachment.maxCount)
-                    TextField("Message", text: $store.draft, axis: .vertical)
-                        .font(.tBody).foregroundStyle(Palette.text).tint(Palette.accent)
-                        .padding(.vertical, Space.sm)
-                        .lineLimit(1...5).focused($composing)
-                        .accessibilityLabel("Message your orchestrator")
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("chat.composer")
+            if typeSize.isAccessibilitySize {
+                field
+                HStack { photoButton; Spacer(); sendButton }
+            } else {
+                HStack(alignment: .bottom, spacing: Space.sm) {
+                    photoButton
+                    field
+                    sendButton
                 }
-                .padding(.horizontal, Space.sm)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.button))
-                Button {
-                    ComposerField.commit()
-                    guard canSend else { return }
-                    let text = store.draft
-                    let pending = photos.pending
-                    // The field empties with the tap and keeps the keyboard; the message is already
-                    // in the transcript as Sending. Only a send that fails brings the text back.
-                    store.draft = ""
-                    photos.pending = []
-                    ComposerField.empty(showing: text) { store.draft.isEmpty }
-                    followingBottom = true
-                    unreadBelow = false
-                    Task {
-                        if await store.send(text, attachments: pending.map(\.attachment)) { return }
-                        if store.draft.isEmpty { store.draft = text }
-                        if photos.pending.isEmpty { photos.pending = pending }
-                    }
-                } label: {
-                    Group {
-                        if store.sending { ProgressView().tint(Palette.onAccent) }
-                        else { Image.trantor(.send) }
-                    }
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(Palette.onAccent)
-                    .background(Palette.accentSolid, in: RoundedRectangle(cornerRadius: Radius.button))
-                    .opacity(store.sending || canSend ? 1 : 0.35)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(store.sending ? "Sending message" : "Send message")
-                .accessibilityIdentifier("chat.send")
-                .disabled(!canSend)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(Space.sm)
         .onChange(of: pickedPhotos) { _, items in
@@ -494,6 +379,66 @@ struct ProjectChatView: View {
             let count = photos.beginPreparation(count: items.count)
             Task { await attach(Array(items.prefix(count))) }
         }
+    }
+
+    private var field: some View {
+        TextField("Message", text: $store.draft, axis: .vertical)
+            .font(.body).foregroundStyle(Palette.text).tint(Palette.accent)
+            .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
+            .accessibilityLabel("Message your orchestrator")
+            .padding(Space.sm)
+            .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
+            .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.button))
+            .overlay(RoundedRectangle(cornerRadius: Radius.button).strokeBorder(Palette.controlEdge.opacity(0.6)))
+            .accessibilityIdentifier("chat.composer")
+    }
+
+    private var photoButton: some View {
+        PhotosPicker(selection: $pickedPhotos,
+                     maxSelectionCount: max(1, ChatAttachment.maxCount - photos.pending.count),
+                     matching: .images) {
+            Image.trantor(.photo)
+                .font(.tBody)
+                .foregroundStyle(Palette.text2)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Attach photo")
+        .accessibilityIdentifier("chat.attach")
+        .disabled(store.disabledReason != nil || !photos.readyToSend || photos.pending.count >= ChatAttachment.maxCount)
+    }
+
+    private var sendButton: some View {
+        Button {
+            ComposerField.commit()
+            guard canSend else { return }
+            let text = store.draft
+            let pending = photos.pending
+            // The field empties with the tap and keeps the keyboard; the message is already
+            // in the transcript as Sending. Only a send that fails brings the text back.
+            store.draft = ""
+            photos.pending = []
+            ComposerField.empty(showing: text) { store.draft.isEmpty }
+            followingBottom = true
+            unreadBelow = false
+            Task {
+                if await store.send(text, attachments: pending.map(\.attachment)) { return }
+                if store.draft.isEmpty { store.draft = text }
+                if photos.pending.isEmpty { photos.pending = pending }
+            }
+        } label: {
+            Group {
+                if store.sending { ProgressView().tint(Palette.onAccent) }
+                else { Image.trantor(.send) }
+            }
+            .frame(width: 44, height: 44)
+            .foregroundStyle(Palette.onAccent)
+            .background(Palette.accentSolid, in: RoundedRectangle(cornerRadius: Radius.button))
+            .opacity(store.sending || canSend ? 1 : 0.35)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(store.sending ? "Sending message" : "Send message")
+        .accessibilityIdentifier("chat.send")
+        .disabled(!canSend)
     }
 
     /// Downscale the picked library photos in order; the picker selection clears once consumed
@@ -566,11 +511,12 @@ struct ChatTurnRow: View {
         HStack(alignment: .top, spacing: 0) {
             if mine { Spacer(minLength: Space.lg) }
             VStack(alignment: mine ? .trailing : .leading, spacing: Space.sm) {
-                HStack(spacing: Space.xs) {
-                    if !mine { Image(systemName: "sparkle").foregroundStyle(Palette.accentText) }
-                    Text(mine ? "You" : "Orchestrator")
+                if !mine && !turn.blocks.allSatisfy(\.isQuestion) {
+                    HStack(spacing: Space.xs) {
+                        SeatAstronaut(seat: store.snapshot.meta.model, status: .working, size: .s24, decorative: true)
+                        Text("Orchestrator").font(.subheadline.bold())
+                    }
                 }
-                .font(.tCaption).foregroundStyle(mine ? Palette.text2 : Palette.accentText)
                 ForEach(ChatTurnPart.grouped(turn.blocks)) { part in
                     if part.tools {
                         DisclosureGroup {
@@ -605,9 +551,7 @@ struct ChatTurnRow: View {
                     Text(delivery?.label ?? "Queued").font(.tCaption).foregroundStyle(Palette.textDim)
                 }
             }
-            .padding(mine ? 0 : Space.md)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            .background(mine ? Color.clear : Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.card))
         }
     }
 }
@@ -617,7 +561,7 @@ struct ProjectMessageBubble: View {
     let mine: Bool
 
     var body: some View {
-        Text(message).font(.tBody).foregroundStyle(Palette.text)
+        Text(message).font(.body).foregroundStyle(Palette.text)
             .fixedSize(horizontal: false, vertical: true)
             .padding(Space.sm)
             .background(mine ? Palette.selectedBg : Palette.panel2,
