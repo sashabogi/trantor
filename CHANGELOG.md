@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.112 (2026-12-16)
+
+- Fixed: Design Mode could fail to start with "no page pg1 in this project's browser" while a page was open. It now starts on the tab you are looking at.
+- Design Mode moved next to the address bar as a labelled switch. Its hint or error shows on one line under the address bar, only while it is on or has failed.
+- The browser has a Desktop, Tablet and Phone switch in the address bar row, so you can see a page at phone size in one click. Each project remembers its choice. The more detailed device options are still under More.
+- The chat box keeps its buttons on one row when the chat column is narrow, for example with the browser open. Below a certain width the model, effort and Full auto controls show as icons, with the same menus.
+
 ## Trantor 2.1.111 (2026-12-16)
 
 - The browser is easier to find. The session bar has a labelled Browser button, and Cmd-L opens the browser and puts you in the address bar, even while a page has focus.
