@@ -25,6 +25,12 @@ writeFileSync(statePath, JSON.stringify(initialDevices()));
 writeFileSync(callsPath, "");
 
 const writeBin = (name, source) => writeFileSync(join(fakeBin, name), `#!${process.execPath}\n${source}\n`, { mode: 0o755 });
+writeBin("python3", `
+import { spawnSync } from "node:child_process";
+const [flag, guard, tool, ...args] = process.argv.slice(2);
+if (flag !== "-B" || !guard.endsWith("apple_gate.py") || tool !== "xcrun") process.exit(1);
+process.exit(spawnSync(${JSON.stringify(join(fakeBin, "xcrun"))}, args, { stdio: "inherit" }).status);
+`);
 writeBin("xcrun", `
 import fs from "node:fs";
 const state = JSON.parse(fs.readFileSync(process.env.SIMCTL_STATE, "utf8"));

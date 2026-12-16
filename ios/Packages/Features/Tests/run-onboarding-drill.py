@@ -2,11 +2,12 @@
 """Run only onboarding's package and UI tests on the iPad simulator."""
 import json
 from pathlib import Path
-from shared_cache import derived_data_path
+from shared_cache import derived_data_path, hold_apple_run
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[4]
 OUT = ROOT / ".agent-bus-out/12131"
+apple_lock = hold_apple_run()
 OUT.mkdir(parents=True, exist_ok=True)
 DEVICE = "D46A687C-C315-4307-8150-4BC1E9F3E2E1"
 packages = {name: {"path": str(ROOT / "ios/Packages" / name)}

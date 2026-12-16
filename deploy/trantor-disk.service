@@ -3,7 +3,7 @@ Description=Trantor safe disk janitor
 
 [Service]
 Type=oneshot
-ExecStart=@NODE@ @SCRIPT@ --daily
+ExecStart=@NODE@ @SCRIPT@ --hourly
 WorkingDirectory=@WORKDIR@
 Nice=10
 IOSchedulingClass=idle

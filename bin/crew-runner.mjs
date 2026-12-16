@@ -69,7 +69,7 @@ import {
 } from "../lib/state/driver.mjs";
 import { costLine } from "../lib/state/cost.mjs";
 import { resolveStateFlags, stateFeatureOn, defaultFlagsFile } from "../lib/state/flags.mjs";
-import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireIdleSeat } from "../lib/seat-retirement.mjs";
+import { seatRetirementPolicy, seatRetirementReason, pruneDeadSeatRows, retireIdleSeat, closeRetiredPane } from "../lib/seat-retirement.mjs";
 import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 
 import { awaitSwapRelease } from "./crew/stage.mjs";
@@ -1343,7 +1343,7 @@ exit $turn_exit`;
     TRANTOR_HEAVY_GATE_BUS_DIR: process.env.TRANTOR_HEAVY_GATE_BUS_DIR || join(homedir(), ".agent-bus"),
     TRANTOR_DOCKER_SEAT: `${PERSONA}:${PROJ}`,
     // Spelled out here, not HEAVY_SHIM_DIR: the turn drills run this function alone, without the module's constants (#14048).
-    PATH: `${join(import.meta.dirname, "heavy-gate-shim")}:${process.env.PATH || ""}`,
+    PATH: `${join(import.meta.dirname, "heavy-gate-shim", "apple")}:${join(import.meta.dirname, "heavy-gate-shim")}:${process.env.PATH || ""}`,
     // #6206: the seat's transcript dir — a real CLI ignores it, a drill's fake CLI writes
     // its transcript lines there so the watchdog sees the liveness a real claude shows.
     TRANTOR_TRANSCRIPT_DIR: TRANSCRIPT_DIR };
@@ -1666,6 +1666,10 @@ exit $turn_exit`;
       finally { inFollowUp = false; }
     }
   }
+  try {
+    const { trimSeatOutputs } = await import("../lib/disk.mjs");
+    await trimSeatOutputs({ project: PROJ, seat: PERSONA, worktree: TURN_DIR, log });
+  } catch (error) { log(`output cleanup deferred: ${error.message}`); }
   return effExit;
 }
 
@@ -2012,21 +2016,26 @@ async function resolveWakeCard(messages, { session }) {
       owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: false, policy };
     if (!seatRetirementReason({ ...state, cards: [] })) return;
     try {
-      const result = await api(`/tasks?project=${encodeURIComponent(PROJ)}`);
+      const result = await api(`/tasks?project=${encodeURIComponent(PROJ)}&fields=slim`);
       const cards = Array.isArray(result.tasks) ? result.tasks.filter(card => card.assignee === SESSION) : null;
       if (cards && sessionCard > 0 && !cards.some(card => card.id === sessionCard)) {
         const bound = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${sessionCard}`);
         if (!bound.task) return;
-        cards.push(bound.task);
+        if (bound.task.assignee === SESSION) cards.push(bound.task);
       }
       const reason = seatRetirementReason({ ...state, cards });
       if (!reason) return;
-      const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`);
-      if (!Array.isArray(inbox.messages) || inbox.messages.some(shouldWake)) return;
+      const quiet = async () => {
+        const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`);
+        return !inbox.superseded && !inbox.rewound && Array.isArray(inbox.messages) && !inbox.messages.some(shouldWake) && !pendingWake.length && !awaitingAsk && !budgetStop;
+      };
+      if (!await quiet()) return;
       savePending(pendingWake, pendingBcast);
-      await retireIdleSeat({ bus, project: PROJ, persona: PERSONA, session: SESSION,
-        reason, sid, now: Date.now(), attemptId: BOOT_TS, post: api, stopContainers: () => janitorStop("seat retired") });
+      const retired = await retireIdleSeat({ bus, project: PROJ, persona: PERSONA, session: SESSION,
+        reason, sid, now: Date.now(), attemptId: BOOT_TS, post: api, cards, quiet, log,
+        worktree: IN_SEAT_WORKTREE ? TURN_DIR : "", stopContainers: () => janitorStop("seat retired") });
       writeTurnState(PERSONA, PROJ, { phase: "retired", since: Date.now(), reason });
+      closeRetiredPane(retired.rows);
       process.exit(0);
     } catch (error) { log(`retirement held: ${error.message}`); }
   }

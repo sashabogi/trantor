@@ -11,7 +11,8 @@ const root = mkdtempSync(join(output, "retirement-runner-"));
 const bus = join(root, ".agent-bus");
 mkdirSync(bus);
 const calls = [];
-let gate = true;
+const session = "codex-retirement:fixture";
+let cardReads = 0;
 const hub = http.createServer((req, res) => {
   let body = "";
   req.on("data", chunk => { body += chunk; });
@@ -23,7 +24,10 @@ const hub = http.createServer((req, res) => {
     if (path === "/lessons") return reply({ lessons: [] });
     if (path === "/inbox") return reply({ messages: [], cursor: 0 });
     if (path === "/tasks") return reply({ tasks: [] });
-    if (path === "/card") return reply({ task: { id: 15514, status: gate ? "testing" : "done", assignee: "owner:fixture" } });
+    if (path === "/card") {
+      const status = ++cardReads <= 2 ? "doing" : "testing";
+      return reply({ task: { id: 15514, status, assignee: session, updated: Date.now() } });
+    }
     if (path === "/poll") return setTimeout(() => reply({ messages: [], cursor: 0 }), 50);
     return reply({ ok: true });
   });
@@ -44,17 +48,20 @@ const child = reapOnExit(spawn(process.execPath, ["bin/crew-runner.mjs", "codex-
 child.stdout.on("data", data => { logs += data; });
 child.stderr.on("data", data => { logs += data; });
 const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let checks = 0;
 try {
-  const deadline = Date.now() + 15000;
-  while (calls.filter(call => call.path === "/card").length < 2 && child.exitCode === null && Date.now() < deadline) await sleep(50);
-  assert.ok(calls.filter(call => call.path === "/card").length >= 2, logs);
-  assert.equal(calls.some(call => call.path === "/unregister"), false);
-  checks++;
-  gate = false;
-  const result = await Promise.race([exited, sleep(10000).then(() => ({ timeout: true }))]);
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve({ timeout: true }), 15000); });
+  const result = await Promise.race([exited, timeout]).finally(() => clearTimeout(timer));
   assert.equal(result.code, 0, logs);
+  assert.ok(calls.some(call => call.path === "/send" && /runner restarted onto/.test(call.body.text)), logs);
+  checks++;
+  assert.equal(cardReads, 3, "doing holds twice, testing releases the idle seat");
+  const notes = calls.filter(call => call.path === "/task/update");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].body.id, 15514);
+  assert.equal(notes[0].body.status, undefined);
+  assert.match(notes[0].body.note, /resume with trantor up codex-retirement/);
   checks++;
   const notices = calls.filter(call => call.path === "/send" && /retiring/.test(call.body.text));
   assert.equal(notices.length, 1);
@@ -70,4 +77,4 @@ try {
   await new Promise(resolve => hub.close(resolve));
   rmSync(root, { recursive: true, force: true });
 }
-console.log(`${checks} passed, 0 failed — real runner, isolated hub, testing gate then retirement`);
+console.log(`${checks} passed, 0 failed — real runner, isolated hub, doing grace then retirement in testing`);

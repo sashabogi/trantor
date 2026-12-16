@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync, existsSync } from "node:fs";
+import * as nodeFs from "node:fs";
+import { realpathSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildDiskReport, hasActiveHeavyGate, runClean, scanSharedBuildCache } from "../../lib/disk.mjs";
 
+const fixtureFs = { ...nodeFs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 150 }) };
+
 test("disk janitor sees old shared caches, prunes them, and protects active gates", async () => {
-  const home = mkdtempSync(join(tmpdir(), "trantor-cache-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "trantor-cache-")));
   try {
     const cache = join(home, ".agent-bus", "cache", "trantor", "cargo-target");
     mkdirSync(cache, { recursive: true });
@@ -15,7 +18,7 @@ test("disk janitor sees old shared caches, prunes them, and protects active gate
     const old = new Date(now - 4 * 24 * 60 * 60 * 1000);
     utimesSync(join(cache, "artifact"), old, old);
     utimesSync(cache, old, old);
-    const dep = { home, now, isPidAlive: () => false };
+    const dep = { home, fs: fixtureFs, now, isPidAlive: () => false, cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }) };
     const report = scanSharedBuildCache(dep);
     assert.equal(report.plan.length, 1);
     assert.equal(report.plan[0].path, cache);

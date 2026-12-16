@@ -3,13 +3,14 @@
 import datetime
 import json
 from pathlib import Path
-from shared_cache import derived_data_path
+from shared_cache import derived_data_path, hold_apple_run
 import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[4]
 OUT = ROOT / ".agent-bus-out/12122"
+apple_lock = hold_apple_run()
 OUT.mkdir(parents=True, exist_ok=True)
 SIMULATOR = "iPad Pro 13-inch (M5)"
 devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "--json"]))

@@ -19,7 +19,8 @@ function fail(reason) {
 }
 
 function command(file, argv, { optional = false } = {}) {
-  const result = spawnSync(file, argv, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const guard = file === "xcrun" && process.platform === "darwin" && !["list", "shutdown", "io", "get_app_container"].includes(argv[1]);
+  const result = spawnSync(guard ? "python3" : file, guard ? ["-B", join(import.meta.dirname, "apple_gate.py"), file, ...argv] : argv, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   if (result.error?.code === "ENOENT" && optional) return null;
   if (result.error) fail(`${file} failed: ${result.error.message}`);
   if (result.status !== 0) fail((result.stderr || result.stdout || `${file} exited ${result.status}`).trim());

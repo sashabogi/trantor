@@ -83,8 +83,8 @@ if (guardian.ok) ok(guardian.message);
 else warn(guardian.message, guardian.fix);
 if (process.platform === "linux") {
   const system = process.getuid() === 0;
-  if (diskTimerStatus(undefined, { system })) ok(`disk janitor: daily systemd ${system ? "system" : "user"} timer active`);
-  else warn(`disk janitor: daily systemd ${system ? "system" : "user"} timer inactive`, system ? "trantor disk install" : "trantor disk install; loginctl enable-linger $(id -un)");
+  if (diskTimerStatus(undefined, { system })) ok(`disk janitor: hourly systemd ${system ? "system" : "user"} timer active`);
+  else warn(`disk janitor: hourly systemd ${system ? "system" : "user"} timer inactive`, system ? "trantor disk install" : "trantor disk install; loginctl enable-linger $(id -un)");
 }
 // The hub THIS directory's project actually routes to — pins first. Reading only the global
 // default meant the doctor could report a healthy local hub while every session in the project
@@ -273,7 +273,7 @@ section("launch agents (com.trantor.*)");
     "com.trantor.duty": "trantor duty up   (rewrites the duty launcher to resolve node at exec time)",
     "com.trantor.relay": "trantor relay install   (rewrites the phone relay launcher to resolve node at exec time)",
     "com.trantor.wake-nudge": "trantor duty up   (reinstalls the wake-nudge keepalive)",
-    "com.trantor.disk": "trantor disk install   (rewrites the daily disk janitor job)",
+    "com.trantor.disk": "trantor disk install   (rewrites the hourly disk janitor job)",
     "com.trantor.canary": "trantor canary install   (rewrites the daily canary job)",
     "com.trantor.balances": "trantor duty up   (reinstalls the balances collector)",
     "com.trantor.resource-guardian": "trantor duty up   (reinstalls the resource guardian)",
@@ -302,6 +302,10 @@ section("launch agents (com.trantor.*)");
       let text = "";
       try { text = readFileSync(join(AGENTS_DIR, f), "utf8"); } catch { continue; }
       agents++;
+      if (label === "com.trantor.disk" && /<key>(Hour|Weekday)<\/key>/.test(text)) {
+        warn("disk janitor still uses the old daily or weekly schedule", fix);
+        faults++;
+      }
       for (const finding of launcherPathFindings(plistPinnedPaths(text))) { REPORT_FAULT(label, finding, fix); faults++; }
     }
     if (!agents) note("launch agents: no com.trantor.* jobs installed in ~/Library/LaunchAgents (the duty keepalive, disk janitor and hub service each add one)");

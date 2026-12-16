@@ -1,9 +1,9 @@
 [Unit]
-Description=Daily Trantor disk cleanup
+Description=Hourly Trantor disk cleanup
 
 [Timer]
-OnCalendar=*-*-* 09:00:00
-RandomizedDelaySec=15m
+OnCalendar=hourly
+AccuracySec=1s
 Persistent=true
 Unit=trantor-disk.service
 

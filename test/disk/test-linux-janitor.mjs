@@ -6,6 +6,7 @@ import { linuxProcessPaths } from "../../lib/disk-processes.mjs";
 import { scanExternalScratch, runClean, runDisk, DAY, scanStaleWorktrees } from "../../lib/disk.mjs";
 import { diskSystemdUnits, installDiskTimer, diskTimerStatus } from "../../lib/disk-schedule.mjs";
 
+const fixtureFs = { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 150 }) };
 const out = new URL("../../.agent-bus-out/", import.meta.url);
 fs.mkdirSync(out, { recursive: true });
 
@@ -22,7 +23,7 @@ function fixture(t) {
     for (const p of [join(path, "output"), path]) fs.utimesSync(p, new Date(now - days * DAY), new Date(now - days * DAY));
     return path;
   };
-  const d = { home, fs, now, scratchRoots: [root], cwds: () => [], exec: () => ({ status: 1, stdout: "" }), log: () => {} };
+  const d = { home, fs: fixtureFs, now, scratchRoots: [root], cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }), log: () => {} };
   return { home, root, entry, d };
 }
 
@@ -104,11 +105,11 @@ test("live seat worktrees remain protected even when old and clean", t => {
   assert.match(report.kept[0].reason, /live process/);
 });
 
-test("Linux timer installer writes deploy units and enables the daily job", t => {
+test("Linux timer installer writes deploy units and enables the hourly job", t => {
   const w = fixture(t), calls = [];
   const dir = installDiskTimer({ scriptPath: "/srv/example/trantor/bin/disk.mjs", home: w.home, exec: (file, args) => { calls.push([file, ...args]); return { status: 0 }; } });
-  assert.match(fs.readFileSync(join(dir, "trantor-disk.timer"), "utf8"), /OnCalendar=\*-\*-\* 09:00:00/);
-  assert.match(fs.readFileSync(join(dir, "trantor-disk.service"), "utf8"), /disk.mjs" --daily/);
+  assert.match(fs.readFileSync(join(dir, "trantor-disk.timer"), "utf8"), /OnCalendar=hourly/);
+  assert.match(fs.readFileSync(join(dir, "trantor-disk.service"), "utf8"), /disk.mjs" --hourly/);
   assert.match(fs.readFileSync(join(dir, "trantor-disk.service"), "utf8"), /WorkingDirectory=\/srv\/example\/trantor\n/);
   assert.deepEqual(calls, [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "trantor-disk.timer"]]);
   assert.throws(() => installDiskTimer({ scriptPath: "/opt/disk.mjs", home: w.home, exec: () => ({ status: 1, stderr: "no user bus" }) }), /no user bus/);

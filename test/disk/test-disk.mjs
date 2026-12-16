@@ -5,6 +5,7 @@ import {
   mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync, realpathSync, utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import * as fs from "node:fs";
 import { join } from "node:path";
 import {
   assertUnderHome, buildDiskReport, runClean, runDisk, formatHuman,
@@ -85,7 +86,7 @@ try {
   const stamp = join(HOME, ".agent-bus", "turnstamp-stamp-seat-proj.json");
   writeFileSync(stamp, "{}");
   utimesSync(stamp, new Date(NOW), new Date(NOW));
-  const DEAD_BYTES = 4 * 1024 + 2048 + 513 + 256 + 128 + 1; // #12268: 5 build dirs, 3 drill dirs, 1 scratch file
+  const DEAD_BYTES = 4 * 1024 + 2048 + 512 + 256 + 128 + 1; // #12268: 5 build dirs, 3 drill dirs, 1 scratch file
 
   // ---- HF cache fixture: shared-blob layout, the real weights at the end of
   // snapshot symlinks; a per-model blob, a second rev re-linking the same blob, a
@@ -123,17 +124,31 @@ try {
     if (file === "lsof") return { stdout: "n/\n", status: 0 };
     if (file === "ps") return { stdout: `100 1 node /fixture/crew-runner.mjs live-seat ${live}\n101 100 /portless serve ${live}\n`, status: 0 };
     if (file === "opencode" && a.includes("list")) return { stdout: opencodeJson, status: 0 };
-    if (file === "xcrun") return { stdout: "-- iOS 17.2 --\n    iPhone (AAA) (Shutdown)\n-- Unavailable: iOS 15.4 --\n    iPhone (BBB) (Shutdown)\n    iPad (CCC) (Shutdown)\n", status: 0 };
+    if (file === "xcrun") return { stdout: JSON.stringify({ devices: { ios: ["BBB", "CCC"].map(udid => ({ udid, state: "Shutdown", isAvailable: false })) } }), status: 0 };
     if (file === "git") return { stdout: a.includes(" target") && a.includes("tracked-seat") ? "target/keep.js\n" : "", status: 0 };
     return { stdout: "", status: 1 }; // docker etc. — not running in this fixture
   };
   const removed = [];
   const remove = (p, opts) => { removed.push(p); rmSync(p, opts); };
   // cwds injected: no test reads the machine's process cwds (the runner's TMPDIR itself lives under .agent-bus-out)
-  const d = { exec, remove, home: HOME, now: NOW, cwds: () => ["/"] };
+  const d = { exec, remove, home: HOME, now: NOW, cwds: () => ["/"],
+    fs: { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 42 }) } };
 
   // ---- report mode: the plan is built, nothing is deleted ----
   const report = buildDiskReport(d);
+  ok("low space never promotes a seat to a deletion item", !report.plan.some(p =>
+    p.type === "seat-worktree" || [dead, live, stamped, stampLive, tracked].includes(p.path)));
+  const mutation = args => args.includes("delete") || args.includes("remove");
+  for (const args of [[], ["--dry-run"], ["--clean", "--dry-run"], ["--dry-run", "--hourly", "--clean"]]) {
+    const start = calls.length;
+    const preview = await runDisk({ ...d, args });
+    ok("report-only mode leaves all candidates intact " + args.join(" "),
+      !preview.clean && preview.report.plan.length > 0 && preview.results.length === 0
+      && removed.length === 0 && !calls.slice(start).some(mutation)
+      && preview.report.plan.every(p => !p.path || existsSync(p.path)));
+  }
+  const direct = await runClean(report, { ...d, args: ["--dry-run"] });
+  ok("the executor also respects dry-run", !direct.length && !removed.length && !calls.some(mutation));
   const planPaths = report.plan.filter((p) => p.type === "build-dir" || p.type === "build-junk").map((p) => p.path);
   const scratchPaths = report.plan.filter((p) => p.type === "scratch-entry").map((p) => p.path);
   const planSessions = report.plan.filter((p) => p.type === "opencode-session").map((p) => p.id);
@@ -143,10 +158,8 @@ try {
   ok("a fresh turn stamp does not keep an unowned dead seat live",
     planPaths.includes(join(stamped, ".next")), JSON.stringify(planPaths));
   ok("git-tracked target is never planned", !planPaths.some((p) => p === join(tracked, "target")));
-  ok("only the idle >14d session is planned", JSON.stringify(planSessions) === JSON.stringify(["ses_old"]), JSON.stringify(planSessions));
-  ok("#12268: the dead seat's whole drill dir is planned, fresh entries included",
-    report.plan.some((p) => p.type === "drill-output" && p.path === join(dead, ".agent-bus-out")) && !scratchPaths.some((p) => p.startsWith(join(dead, ".agent-bus-out"))),
-    JSON.stringify(report.plan.map((p) => p.type)));
+  ok("unowned sessions stay", !planSessions.length, JSON.stringify(planSessions));
+  ok("a mixed drill directory keeps fresh entries", scratchPaths.includes(join(dead, ".agent-bus-out", "old-entry")));
   ok("the dead seat's OLD scratch FILE is planned", scratchPaths.includes(join(dead, ".scratch", "old-note.txt")), JSON.stringify(scratchPaths));
   ok("the recent scratch file is never planned", !scratchPaths.includes(join(dead, ".scratch", "recent.txt")));
   ok("the LIVE seat's old scratch entry is never planned — liveness outranks age",
@@ -163,7 +176,7 @@ try {
   ok("fresh scratch listed as KEPT with its age reason",
     report.kept.some((k) => k.path === join(dead, ".scratch", "recent.txt") && /touched within/.test(k.reason)));
   ok("unavailable simulators counted from simctl output", report.simulators.unavailable === 2 && report.simulators.available);
-  ok("simulators are one plan entry", report.plan.filter((p) => p.type === "simulators").length === 1);
+  ok("unowned simulators stay", !report.plan.some(p => p.type === "simulators"));
   ok("HF model sizes resolve snapshot symlinks to the blobs, deduped",
     report.hf.models.find((m) => m.model === "models--org--m1")?.bytes === HF_TOTAL,
     JSON.stringify(report.hf.models));
@@ -180,7 +193,7 @@ try {
   const human = formatHuman(report);
   ok("drill: free space, category sizes and the exact deletion list print", human.includes("free of") && human.includes("safe tier would delete") && human.includes("dead-seat"));
   ok("drill: scratch DELETE lines carry their bytes",
-    human.includes(`DELETE 513 B ${join(dead, ".agent-bus-out")}`)
+    human.includes(`DELETE 512 B ${join(dead, ".agent-bus-out", "old-entry")}`)
     && human.includes(`DELETE 256 B ${join(dead, ".scratch", "old-note.txt")}`),
     human.split("\n").filter((l) => l.includes("DELETE")).join(" | "));
   ok("drill: KEPT lines carry their reasons", /KEPT: .*live crew processes/.test(human) && /KEPT: .*git-tracked/.test(human));
@@ -197,16 +210,16 @@ try {
     && !existsSync(join(tracked, ".next"))
     && existsSync(join(live, ".next")) && existsSync(join(tracked, "target")));
   ok("clean removed only the OLD scratch entries",
-    !existsSync(join(dead, ".agent-bus-out")) && !existsSync(join(dead, ".scratch", "old-note.txt"))
+    existsSync(join(dead, ".agent-bus-out", "fresh-entry")) && !existsSync(join(dead, ".agent-bus-out", "old-entry")) && !existsSync(join(dead, ".scratch", "old-note.txt"))
     && !existsSync(join(stamped, ".agent-bus-out"))
     && existsSync(join(dead, ".scratch", "recent.txt"))
     && existsSync(join(live, ".agent-bus-out", "old-but-live"))
     && !existsSync(join(stampLive, ".agent-bus-out")) && !existsSync(join(stampLive, ".next")));
   ok("every removal path was asserted under the temp HOME", removed.length === before + 9 && removed.every((p) => p.startsWith(HOME)));
-  ok("simulators deleted via the official CLI", calls.some((c) => c.join(" ") === "xcrun simctl delete unavailable"));
-  ok("session deleted via the official CLI", calls.some((c) => c.join(" ") === "opencode session delete ses_old"));
+  ok("never bulk delete simulators", !calls.some((c) => c.join(" ") === "xcrun simctl delete unavailable"));
+  ok("unowned session stays", !calls.some((c) => c.join(" ") === "opencode session delete ses_old"));
   ok("fresh session untouched", !calls.some((c) => c.join(" ").includes("ses_fresh")));
-  ok("results report per-item success", results.length === 11 && results.every((r) => r.ok), JSON.stringify(results));
+  ok("results report per-item success", results.length === 9 && results.every((r) => r.ok), JSON.stringify(results));
 
   // ---- the under-$HOME gate refuses escapes ----
   let refused = false;
@@ -215,12 +228,14 @@ try {
   ok("assertUnderHome survives a .. escape attempt", assertUnderHome(join(HOME, "a", "..", "b"), HOME) === join(HOME, "b"));
 
   // ---- runDisk end-to-end in report mode (args gate the clean) ----
+  const beforeReport = removed.length;
+  const firstRead = calls.length;
   const run = await runDisk({ ...d, args: [] });
-  ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === before + 9);
+  ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === beforeReport && !calls.slice(firstRead).some(mutation));
 
-  // ---- launchd plist is daily at 09:00 ----
+  // ---- launchd plist is hourly ----
   const plist = launchdPlist({ bus: "/x/bus", logPath: "/x/log" });
-  ok("plist fires daily at 09:00", !plist.includes("<key>Weekday</key>") && plist.includes("<key>Hour</key><integer>9</integer>"));
+  ok("plist fires hourly", !plist.includes("<key>Weekday</key>") && !plist.includes("<key>Hour</key>") && plist.includes("<key>Minute</key>"));
   // #15497: ProgramArguments is ONLY the named launcher, so Login Items shows "trantor-disk"
   ok("plist execs the named launcher alone, never /bin/bash",
     plist.includes("<key>ProgramArguments</key><array><string>/x/bus/launchers/trantor-disk</string></array>") && !plist.includes("/bin/bash"),
@@ -231,10 +246,10 @@ try {
   const res = [{ type: "build-junk", ok: true, bytes: 3 * GBn }, { type: "drill-output", ok: true, bytes: 2 * GBn }, { type: "build-junk", ok: false, bytes: 9 * GBn }];
   const roomy = diskSummary({ freeBytes: 200 * GBn, totalBytes: 500 * GBn }, res).split("\n");
   ok("plenty of space: one line, freed bytes come from removals only", roomy.length === 1 && roomy[0].includes("freed 5.0 GB") && roomy[0].includes("1 FAILED"), roomy.join("|"));
-  const low = diskSummary({ freeBytes: 30 * GBn, totalBytes: 500 * GBn }, res).split("\n");
-  ok("under 50 GB: a guard line says the full prune ran, no alarm", low.length === 2 && /^low-space guard: under 50\.0 GB/.test(low[0]) && !low.join("").includes("ALARM"), low.join("|"));
+  const low = diskSummary({ freeBytes: 70 * GBn, totalBytes: 500 * GBn }, res).split("\n");
+  ok("under 100 GB: more scanning, no alarm", low.length === 2 && /^low-space guard: under 100\.0 GB/.test(low[0]) && !low.join("").includes("ALARM"), low.join("|"));
   const alarm = diskSummary({ freeBytes: 3.1 * GBn, totalBytes: 500 * GBn }, res).split("\n");
-  ok("under 15 GB: the message STARTS with the alarm line, guard line next", alarm.length === 3 && alarm[0].startsWith("ALARM: disk almost full, only 3.1 GB free") && alarm[1].startsWith("low-space guard"), alarm.join("|"));
+  ok("under 50 GB: the message STARTS with the alarm line, guard line next", alarm.length === 3 && alarm[0].startsWith("ALARM: disk almost full, only 3.1 GB free") && alarm[1].startsWith("low-space guard"), alarm.join("|"));
   ok("an unmeasurable disk raises no false alarm", !diskSummary({ freeBytes: 0, totalBytes: 0 }, []).includes("ALARM"));
 
   // ---- guards: dirSize ignores symlinked dirs, gitTracked reads git ----
@@ -278,7 +293,7 @@ process.exit(Number(readFileSync(${JSON.stringify(launchctlExit)}, 'utf8')) || 0
   };
   const calls = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const good = runInstall("0");
-  ok("a clean install exits 0 and prints the schedule", good.code === 0 && /runs every day at 09:00/.test(good.stdout), `${good.code} ${good.stdout}`);
+  ok("a clean install exits 0 and prints the schedule", good.code === 0 && /runs hourly/.test(good.stdout), `${good.code} ${good.stdout}`);
   ok("bootout precedes bootstrap", calls().findIndex((c) => c[0] === "bootout") < calls().findIndex((c) => c[0] === "bootstrap"));
   ok("the plist landed in the temp home", existsSync(join(HOME, "Library", "LaunchAgents", "com.trantor.disk.plist")));
   // #14646 + #15497: the named launcher carries the exec-time node resolver and --daily
