@@ -108,6 +108,54 @@ final class PhoneFirstTests: XCTestCase {
         XCTAssertEqual(duoFoldClearInset(width: closed.width, divisions: []), 0)
     }
 
+    func testProjectChatSpansDuo() async throws {
+        let model = AppModel(stub: DemoData.hub(), identity: "ios-user", demo: true)
+        await model.refreshAll()
+        model.open(.project("trantor", section: "chat"))
+        let previous = TestWindow.keyWindow
+        let window = TestWindow.make()
+        let container = UIViewController()
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer {
+            model.stopFeed()
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        func scrolls(_ view: UIView) -> [UIScrollView] {
+            if let scroll = view as? UIScrollView, !(scroll is UITextView) { return [scroll] }
+            return view.subviews.flatMap { scrolls($0) }
+        }
+        for (width, height) in [(466, 678), (951, 669), (669, 951), (951, 300), (669, 400)] {
+            let size = CGSize(width: width, height: height)
+            let content = ProjectView(project: "trantor").environment(model)
+                .environment(\.dynamicTypeSize, .xLarge)
+                .environment(\.horizontalSizeClass, width > 466 ? .regular : .compact)
+                .trantorTheme()
+            let host = UIHostingController(rootView: content)
+            container.addChild(host)
+            host.view.frame = CGRect(origin: .zero, size: size)
+            container.view.addSubview(host.view)
+            host.didMove(toParent: container)
+            try await Task.sleep(for: .milliseconds(600))
+            host.view.layoutIfNeeded()
+            let panes = scrolls(host.view)
+            XCTAssertEqual(panes.count, 1, "Only the transcript at \(size)")
+            XCTAssertGreaterThan(try XCTUnwrap(panes.first).bounds.width, size.width * 0.9, "\(size)")
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Project \(width)x\(height)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+    }
+
     /// Exercise the approved content sizes without pretending the host has a physical fold.
     func testHostedContentAtDuoSizes() async throws {
         let model = AppModel(stub: DemoData.hub(), identity: "ios-user", demo: true)
