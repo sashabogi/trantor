@@ -70,6 +70,16 @@ try {
     });
   }
   check("complete one-hour bundle validates", () => assert.equal(readBundle(original).tickets.length, 1));
+  const heartbeat = bundle("heartbeat");
+  const heartbeatSession = { ...read(join(heartbeat, "session.json")), heartbeat_t: 3600000 };
+  writeFileSync(join(heartbeat, "session.json"), JSON.stringify(heartbeatSession));
+  check("Capture 0.1.5 heartbeat fixture stays compatible with vendored schema", () => {
+    assert.equal(readBundle(heartbeat).session.heartbeat_t, 3600000);
+    for (const heartbeat_t of [-1, "3600000", null]) {
+      assert.throws(() => validateCapture({ ...heartbeatSession, heartbeat_t }, "session"));
+    }
+    assert.throws(() => validateCapture({ ...heartbeatSession, unknown_field: true }, "session"));
+  });
   hub = await startTestHub({ dir: join(dir, "hub"), env: { RELAY_PERSIST_RETRY_BASE_MS: "10" } });
   await api("/register", { session: "orch:demo", project: "demo", kind: "orch" });
   const version = await cli(["--version"]);
@@ -105,6 +115,14 @@ try {
   const repeated = await cli(["demo", source]);
   check("completed retry preserves ids", () => { assert.equal(repeated.code, 0); assert.deepEqual(repeated.output.cards, success.output.cards); assert.deepEqual(repeated.output.message, success.output.message); });
   check("git common exclude contains capture once", () => assert.equal(readFileSync(join(checkout, ".git/info/exclude"), "utf8").split("\n").filter(line => line === ".capture/").length, 1));
+
+  const heartbeatResult = await cli(["demo", heartbeat]);
+  check("CLI hands off heartbeat session and preserves its timestamp", () => {
+    assert.equal(heartbeatResult.code, 0, JSON.stringify(heartbeatResult));
+    assert.equal(heartbeatResult.output.cards.length, 1);
+    assert.equal(heartbeatResult.output.message.state, "done");
+    assert.equal(read(join(checkout, ".capture/heartbeat/session.json")).heartbeat_t, 3600000);
+  });
 
   const retarget = await handoff({ ...options(source), project: "other" });
   check("retarget refused", () => { assert.equal(retarget.code, 2); assert.match(retarget.errors[0], /retarget refused/); assert.equal(read(join(source, "handoff.json")).project, "demo"); });
