@@ -1,4 +1,6 @@
 import type { HubClient } from "../../../shared/api/client";
+import { PreviewHeader } from "./PreviewHeader";
+import type { PreviewDock } from "./usePreviewDock";
 import { BrowserDesignMode } from "./BrowserDesignMode";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Icon as UIIcon } from "../../ui/Icon";
@@ -25,9 +27,10 @@ const SETTLED_FRAMES = 12;
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
 
-export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, sidePreview = false }: {
+export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, sidePreview = false }: {
   project: string;
   sidePreview?: boolean;
+  dock?: PreviewDock;
   client?: HubClient;
   onLoadingChange?: (loading: boolean) => void;
   /** Esc restores a maximized browser from anywhere in the tab. */
@@ -107,10 +110,11 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
 
   return (
     <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
-      <BrowserToolbar browser={controls} narrow={sidePreview} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
+      {client && !emptyPreview && <BrowserDesignMode key={project} header={dock && <PreviewHeader dock={dock} />} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !failure} />}
+      {dock?.error && <div role="alert" className="p-2 text-v2-small text-[var(--v2-bad)]">{dock.error}</div>}
+      <BrowserToolbar browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
         onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />
 
-      {client && !emptyPreview && <BrowserDesignMode key={project} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !failure} />}
 
       {ask ? (
         <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1.5">

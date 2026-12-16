@@ -121,10 +121,10 @@ describe("Workspace + omnibox", () => {
     expect(bench.docs.tabs).toHaveLength(2);
     expect(bench.docs.active?.scope).toBeNull();
   });
-  it("opens a URL through the native Browser tab", async () => {
+  it("opens a URL through the right browser without making a document", async () => {
     await mount(); await open(); await type("https://example.com/docs"); await pick("Open in Browser");
     expect(native).toHaveBeenCalledWith("browser_new_page", { project, url: "https://example.com/docs" });
-    expect(bench.docs.active?.kind).toBe("browser");
+    expect(bench.docs.tabs).toHaveLength(0);
   });
   it("reports URL failures and keeps the picker available", async () => {
     native.mockImplementation(command => { if (command === "browser_state") throw new Error("offline"); });

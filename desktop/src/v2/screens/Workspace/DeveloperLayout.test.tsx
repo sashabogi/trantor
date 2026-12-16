@@ -153,7 +153,7 @@ describe("the Developer layout", () => {
     };
     expect(center?.textContent).not.toContain("Changes · Project checkout");
     expect(calls).not.toContain("file_diff");
-    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    expect(right()).toBeNull();
     const chat = center?.querySelector<HTMLTextAreaElement>('[aria-label="Chat draft"]');
     await typeInto(chat ?? null, "keep this draft");
     await switchSeats(center);
@@ -171,7 +171,7 @@ describe("the Developer layout", () => {
     await click(center?.querySelector('[aria-label="Close README.md"]') ?? null);
     expect(center?.querySelector('[aria-label="Chat draft"]')).toBe(chat);
     expect(chat?.value).toBe("keep this draft");
-    expect(right()?.getAttribute("aria-label")).toBe("Preview column");
+    expect(right()).toBeNull();
     await switchSeats(center);
   });
 
@@ -186,6 +186,7 @@ describe("the Developer layout", () => {
     };
     const width = () => host.querySelector<HTMLElement>('[data-region="center"] + aside')?.style.width;
     const open = () => click(column()?.querySelector('button[title="Show the diff for bin/a.mjs"]') ?? null);
+    await act(async () => { togglePanel("right"); });
     await resize("preview");
     expect(width()).toBe("356px");
     await open();
@@ -504,7 +505,7 @@ describe("switching modes keeps work", () => {
     const strip = host.querySelector('[data-region="center"] [aria-label="Seats"]');
     expect(strip?.querySelector('[aria-selected="true"] [data-variant="full"]')).toBeTruthy();
     const views = [...host.querySelectorAll('[aria-label="Seat views"] button')];
-    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Session", "Browser"]);
+    expect(views.map(t => t.getAttribute("aria-label"))).toEqual(["Session"]);
     expect(views.every(t => !t.textContent)).toBe(true);
     expect(host.querySelector('[aria-label="Scroll tabs right"]')).not.toBeNull();
     await act(async () => { setOpenIntent("trantor", { kind: "file", path: "four.ts" }); });

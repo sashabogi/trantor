@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 import { useMachineNames } from "../../../features/machines/MachineName";
 // Views and quiet work context below the pinned agent tab.
 import { useEffect, useRef, useState } from "react";
-import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, Globe, MessageCircle, Shuffle, Square, SquareKanban, X } from "lucide-react";
+import { GitCompare, TerminalSquare, Code2, Ellipsis, GitBranch, MessageCircle, Shuffle, Square, SquareKanban, X } from "lucide-react";
 import type { Card } from "../../../shared/api/client";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
@@ -18,11 +18,10 @@ import type { Crew } from "./useCrew";
 
 export type WorkTab = "terminal" | "changes" | "browser";
 
-// #14505: the browser is the project's, not one seat's, so every seat row — helpers included — gets it.
 function viewTabs(seat: SeatView): { id: WorkTab; label: string }[] {
   const tabs: { id: WorkTab; label: string }[] = [{ id: "terminal", label: seat.isOrchestrator ? "Session" : "Terminal" }];
   if (!seat.isHelper && !seat.isOrchestrator) tabs.push({ id: "changes", label: "Changes" });
-  return [...tabs, { id: "browser", label: "Browser" }];
+  return tabs;
 }
 
 /** The items of the seat's "..." menu: Swap agent and Stop seat. The orchestrator has none (it is managed from its own window) and a helper is stopped from its tab.
@@ -71,9 +70,8 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
   );
 }
 
-export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage, browserLoading = false }: {
+export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavigate, onMessage }: {
   project: string; seat: SeatView; card: Card | undefined; crew: Crew; tab: WorkTab; onTab: (t: WorkTab) => void;
-  browserLoading?: boolean;
   changed: number; onNavigate: Navigate; onMessage: () => void;
 }) {
   const machineName = useMachineNames();
@@ -89,9 +87,9 @@ export function SeatBar({ project, seat, card, crew, tab, onTab, changed, onNavi
   const state = seatState(seat);
   const options: SegOption<WorkTab>[] = viewTabs(seat).map(t => ({
     value: t.id, label: t.label,
-    icon: t.id === "terminal" ? <UIIcon icon={TerminalSquare} size={14} aria-hidden /> : t.id === "changes" ? <UIIcon icon={GitCompare} size={14} aria-hidden /> : <UIIcon icon={Globe} size={14} aria-hidden />,
+    icon: t.id === "terminal" ? <UIIcon icon={TerminalSquare} size={14} aria-hidden /> : <UIIcon icon={GitCompare} size={14} aria-hidden />,
     count: t.id === "changes" ? changed : undefined,
-    signal: t.id === "terminal" && (state === "working" || state === "needs") ? state : t.id === "browser" && browserLoading ? "loading" : undefined,
+    signal: t.id === "terminal" && (state === "working" || state === "needs") ? state : undefined,
   }));
   const branch = useBranch(project, seat);
   const name = seat.label;

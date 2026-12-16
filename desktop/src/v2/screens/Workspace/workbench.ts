@@ -21,12 +21,11 @@ export type WorkbenchHost = {
 
 export const fileId = (scope: string | null, path: string) => `file:${scope ?? ""}:${path}`;
 export const diffId = (scope: string | null, path: string) => `diff:${scope ?? ""}:${path}`;
-export const BROWSER_ID = "browser";
 
 export function useWorkbench(project: string, host: WorkbenchHost = {}) {
   const docs = useTabs(project);
   const [reveal, setReveal] = useState<Reveal | null>(null);
-  const { open, ensure } = docs;
+  const { open } = docs;
   const { onOpened, onRevealFolder, onSourceControl } = host;
   const openFile = useCallback((path: string, scope: string | null, line?: number, column?: number) => {
     const id = fileId(scope, path);
@@ -53,12 +52,6 @@ export function useWorkbench(project: string, host: WorkbenchHost = {}) {
     open({ id: `remote:${machine}:${seat}`, kind: "remote", label: `${seat} on ${machine}`, scope: seat, machine, path });
     onOpened?.();
   }, [open, onOpened]);
-  /** The browser as a document; `focus` false only marks it, so arriving agent activity never steals the editor. */
-  const openBrowser = useCallback((focus: boolean) => {
-    const tab = { id: BROWSER_ID, kind: "browser" as const, label: "Browser", scope: null };
-    if (focus) { open(tab); onOpened?.(); } else ensure(tab);
-  }, [open, ensure, onOpened]);
-
   const take = useCallback((intent: OpenIntent) => {
     const seat = intent.seat ?? null;
     if (intent.kind === "file") {
@@ -80,8 +73,8 @@ export function useWorkbench(project: string, host: WorkbenchHost = {}) {
     return watchOpenIntent(project, () => { const next = takeOpenIntent(project); if (next) take(next); });
   }, [project, take]);
 
-  return useMemo(() => ({ docs, reveal, openFile, openDiff, openConflict, openHistory, openRemote, openBrowser }),
-    [docs, reveal, openFile, openDiff, openConflict, openHistory, openRemote, openBrowser]);
+  return useMemo(() => ({ docs, reveal, openFile, openDiff, openConflict, openHistory, openRemote }),
+    [docs, reveal, openFile, openDiff, openConflict, openHistory, openRemote]);
 }
 
 export type Workbench = { docs: Documents } & Omit<ReturnType<typeof useWorkbench>, "docs">;

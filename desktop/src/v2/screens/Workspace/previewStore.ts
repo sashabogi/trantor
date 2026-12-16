@@ -13,9 +13,9 @@ const PREVIEW_PROBE_MISSES = 2;
 // The webview CSP blocks fetch to dev ports; the app connects to the loopback port instead.
 export const previewOriginAlive: OriginAlive = (host, port) => invoke<boolean>("preview_origin_alive", { host, port });
 
-const originOf = (url: string) => new URL(url).origin;
-// Only a chip on screen for a server on this Mac is probed: a remote seat's loopback is not ours to reach.
-const probed = (p: SeatPreview) => p.offered && p.running && !p.machine;
+export const originOf = (url: string) => new URL(url).origin;
+// The preview keeps its liveness check after its chip is consumed. Only local loopback is reachable.
+const probed = (p: SeatPreview) => p.running && !p.machine;
 export const previewNeedsProbe = (items: SeatPreview[]) => items.some(probed);
 
 export function createPreviewStore() {
@@ -34,8 +34,10 @@ export function createPreviewStore() {
     detect(project: string, seat: string, label: string, url: string, tool: string, machine?: string) {
       // One offer per server: two paths on the same origin are one dev server.
       const origin = originOf(url);
-      if (read(project).some(p => p.seat === seat && originOf(p.url) === origin)) return;
-      publish(project, [...read(project), { url, seat, label, tool, machine, started: Date.now(), note: "", running: true, offered: true }]);
+      const same = (p: SeatPreview) => p.seat === seat && originOf(p.url) === origin;
+      if (read(project).some(p => same(p) && p.running)) return;
+      misses.delete(project + "\n" + origin);
+      publish(project, [...read(project).filter(p => !same(p)), { url, seat, label, tool, machine, started: Date.now(), note: "", running: true, offered: true }]);
     },
     end(project: string, seat: string) {
       if (!read(project).some(p => p.seat === seat && p.running)) return;
@@ -58,7 +60,8 @@ export function createPreviewStore() {
           const missed = (misses.get(key) ?? 0) + 1;
           if (missed < PREVIEW_PROBE_MISSES) { misses.set(key, missed); return; }
           misses.delete(key);
-          publish(project, read(project).filter(p => !(probed(p) && originOf(p.url) === origin)));
+          publish(project, read(project).map(p => probed(p) && originOf(p.url) === origin
+            ? { ...p, running: false, offered: false } : p));
         } finally {
           inFlight.delete(key);
         }
@@ -76,7 +79,7 @@ export const previewNote = (p: SeatPreview): string => `${p.tool}, started by ${
 const ANNOUNCED = /\b(?:local|ready|listening|running|started|serving|server|available)\b[^\n]*$/i;
 
 // Carry only an unfinished line across chunks; ANSI colours may split both names and URLs.
-export function previewScanner(found: (url: string, tool: string) => void) {
+export function previewScanner(found: (url: string, tool: string) => void, repeat = false) {
   let tail = "";
   let tool = "dev server";
   const seen = new Set<string>();
@@ -91,11 +94,38 @@ export function previewScanner(found: (url: string, tool: string) => void) {
       if (!ANNOUNCED.test(text.slice(text.lastIndexOf("\n", match.index) + 1, match.index))) continue;
       try {
         const parsed = new URL(url);
-        if (seen.has(parsed.href)) continue;
-        seen.add(parsed.href);
+        if (!repeat && seen.has(parsed.href)) continue;
+        if (!repeat) seen.add(parsed.href);
         found(parsed.href, tool);
       } catch { /* A malformed port in terminal output is not a preview. */ }
     }
     tail = text.slice(text.lastIndexOf("\n") + 1).slice(-2048);
   };
+}
+
+export const CHECKOUT_SEAT = "orchestrator";
+export const previewName = (p: SeatPreview) => p.seat === CHECKOUT_SEAT ? "main checkout" : p.label;
+export const previewPort = (p: SeatPreview) => {
+  const url = new URL(p.url);
+  return url.port || (url.protocol === "https:" ? "443" : "80");
+};
+
+// A snapshot or reattached PTY may replay an old launch line. Confirm before reviving a stopped server.
+export async function confirmAnnouncement(project: string, seat: string, url: string, tool: string, current: () => boolean,
+  store = previewStore) {
+  const origin = originOf(url);
+  if (store.read(project).some(p => p.seat === seat && p.running && originOf(p.url) === origin)) return;
+  const address = new URL(url);
+  const alive = await previewOriginAlive(address.hostname, Number(address.port) || (address.protocol === "https:" ? 443 : 80)).catch(() => false);
+  if (alive && current()) store.detect(project, seat, seat, url, tool);
+}
+
+export function observePreviewOutput(project: string, seat: string, machine?: string, store = previewStore) {
+  const decoder = new TextDecoder();
+  const scan = previewScanner((url, tool) => {
+    const previous = store.read(project).find(p => p.seat === seat && originOf(p.url) === originOf(url));
+    if (!previous || machine) store.detect(project, seat, seat, url, tool, machine);
+    else if (!previous.running) void confirmAnnouncement(project, seat, url, tool, () => true, store);
+  }, true);
+  return (bytes: Uint8Array) => scan(decoder.decode(bytes, { stream: true }));
 }

@@ -6,18 +6,16 @@ import type { ReviewDraft } from "./reviewDraft";
 import { useActivePane } from "../../ui/useActivePane";
 // One host per seat survives layout changes and document switches within a project.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { BROWSER_REVEAL_EVENT, type BrowserState } from "./browserModel";
+import { usePreviewDock } from "./usePreviewDock";
+import { usePreviewDiscovery } from "./usePreviewDiscovery";
 import type { ScreenProps } from "../../routes";
 import { usePreviews } from "./usePreviews";
-import { PreviewChip } from "./PreviewChip";
-import { previewStore } from "./previewStore";
+import { CHECKOUT_SEAT, previewStore } from "./previewStore";
 import { BrowserTab } from "./BrowserTab";
 import { ChatLinks } from "../../chat/LinkContext";
 import { ChangesOverview, PreviewColumn, SessionColumn } from "./ChatColumn";
 import { ReviewTabs } from "./ReviewTabs";
-import { useChatColumn, useFilesColumn, usePreviewColumn, useReviewTabs, useReviewTabsEnabled, useSessionFace, type ReviewTarget } from "./chatColumnState";
+import { useChatColumn, useFilesColumn, useReviewTabs, useReviewTabsEnabled, useSessionFace, type ReviewTarget } from "./chatColumnState";
 import { FilesColumn } from "./FilesColumn";
 import { useWorkspaceColumns } from "./layoutState";
 import { usePanelSlot } from "../../shell/panelSlots";
@@ -43,7 +41,7 @@ import { markSeatSeen, onAttentionSeenChange, seatSeenAt } from "../../../shared
 import { peekWorkspaceSeat, takeWorkspaceSeat, watchWorkspaceSeat, workspaceSeatFace } from "../../shell/seatIntent";
 import { useCrew } from "./useCrew";
 import { useSeatDiff } from "./useSeatDiff";
-import { browserHasPage, readStoredTab, restoredTab, storeTab } from "./tabState";
+import { readStoredTab, storeTab } from "./tabState";
 import { cardOf, useMayDo, useWorkspaceData } from "./useWorkspaceData";
 import { OfflineSessions, ReviewContent } from "./RightPanel";
 import { StartOrchestrator } from "./StartOrchestrator";
@@ -148,7 +146,7 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   useEffect(() => {
     if (data.seats === null) return;
     for (const p of previewStore.read(project)) {
-      if (!seats.some(s => s.agent === p.seat && s.presence !== "offline")) previewStore.end(project, p.seat);
+      if (p.seat !== CHECKOUT_SEAT && !seats.some(s => s.agent === p.seat && s.presence !== "offline")) previewStore.end(project, p.seat);
     }
   }, [project, seats, data.seats]);
   const selected = pickSeat(seats, selKey);
@@ -171,7 +169,6 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const { client, project, dev, mixed, selected, seats, setSelKey, pickLayout, pickTab, layout, browserMax, tab } = s;
   // The active center view is independent of the documents kept open in the workbench.
   const [front, setFront] = useState<"document" | "review" | "overview">("review");
-  const [browserLoading, setBrowserLoading] = useState(false);
   const [scmView, setScmViewState] = useState<ScmView>(readScmView);
   const setScmView = useCallback((v: ScmView) => { setScmViewState(v); writeScmView(v); }, []);
   const [explorerKey, setExplorerKey] = useState(0);
@@ -220,13 +217,18 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const hasDocs = bench.docs.tabs.length > 0;
   const sessionCenter = !dev && !hasDocs && !s.reviewTarget;
   const session = useChatColumn();
-  const preview = usePreviewColumn();
+  const revealPreview = useLatest(() => { if (sessionCenter && narrow) chatCol.show(true); });
+  const preview = usePreviewDock(project, s.previews, revealPreview);
+  usePreviewDiscovery(project, seats, sessionCenter && !browserMax);
   // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
-  const { files: filesCol, chat: chatCol } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
+  const { files: filesCol, chat: chatCol, narrow } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
     sessionCenter ? preview : session, sessionCenter ? "preview" : "chat");
   // #14512: the top-bar cluster drives these columns; the old chevron and X controls are gone.
   usePanelSlot("left", { open: filesCol.shown, toggle: () => filesCol.show(!filesCol.shown) });
-  usePanelSlot("right", { open: chatCol.shown, toggle: () => chatCol.show(!chatCol.shown) });
+  usePanelSlot("right", { open: chatCol.shown, toggle: () => {
+    if (sessionCenter && narrow && !chatCol.shown) preview.setOpen(true);
+    chatCol.show(!chatCol.shown);
+  } });
   const showFiles = useLatest(filesCol.show);
   const showSession = useLatest(() => {
     s.setBrowserMax(false);
@@ -294,7 +296,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const focusSeat = (key: string) => {
     setSelKey(key);
     const target = seats.find(seat => seat.key === key);
-    if (target) markSeatSeen(target.session);
+    if (target) { markSeatSeen(target.session); preview.follow(target.agent); }
     markSeatSeen(key);
     showSession();
   };
@@ -330,52 +332,22 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const docsShown = hasDocs && !reviewShown && (front !== "overview" || (dev && !mixed));
   const active = reviewShown ? s.reviewTarget : docsShown ? bench.docs.active : null;
   const openedPath = active?.scope === leftScope ? active.path ?? null : null;
-  const browserFull = !dev && browserMax;
-  const browserShown = browserFull || (!dev && !docsShown && !reviewShown && layout === "focus" && tab === "browser");
-  const changesShown = !mixed && !docsShown && !reviewShown && !browserShown && (dev || (layout === "focus" && tab === "changes"));
+  const browserFull = browserMax && preview.present;
+  const changesShown = !mixed && !docsShown && !reviewShown && !browserFull && (dev || (layout === "focus" && tab === "changes"));
   const diff = useSeatDiff(project, s.reviewSeat, !mixed && !reviewShown);
   const askSeats = useMemo(() => seatInfos.filter(s => s.presence !== "offline").map(s => ({ seat: s.seat })), [seatInfos]);
 
-  return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, browserLoading, setBrowserLoading, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
+  return { ...s, diff, filesCol, chatCol, sessionCenter, changesShown, setFront, revealCenter, showSession, preview, selectView, focusSeat, focusOrchestratorChat, scmView, setScmView, pickBranch,
     explorerKey, scope, seatInfos, pickScope, bench, showSearch, setShownScope, openedPath,
-    openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, browserShown, docsShown, reviewShown, askSeats };
+    openFile, openChange, openChangeAt, openConflict, openCommit, openCommitAt, openRemoteFile, browserFull, docsShown, reviewShown, askSeats };
 }
 
 function useWorkspaceEvents(s: ReturnType<typeof useWorkspaceDocuments>) {
-  const { project, setTab, setBrowserMax, setFront, dev, pickLayout, pickTab, bench } = s;
-  const { openBrowser } = bench;
-  // #14513: every project starts on Terminal until its remembered tab settles, and the choice
-  // never crosses projects — a Browser tab only when the browser really has a page.
+  const { project, setTab, setBrowserMax } = s;
   useEffect(() => {
-    setTab("terminal");
+    setTab(readStoredTab(project) === "changes" ? "changes" : "terminal");
     setBrowserMax(false);
-    let alive = true;
-    const stored = readStoredTab(project);
-    if (stored && stored !== "terminal") {
-      const apply = (hasPage: boolean) => {
-        if (alive) setTab(cur => (cur === "terminal" ? restoredTab(stored, hasPage) : cur));
-      };
-      if (stored !== "browser") apply(true);
-      else invoke<BrowserState>("browser_state", { project }).then(known => apply(browserHasPage(known))).catch(() => apply(false));
-    }
-    return () => { alive = false; };
-  }, [project]);
-  // An agent that opens a page brings the Browser tab forward, so you can watch it drive.
-  // #14619: Developer only marks the Browser document, so arriving activity never takes the editor.
-  const revealBrowser = useLatest(() => {
-    if (dev) { openBrowser(false); return; }
-    if (s.sessionCenter) { s.chatCol.show(true); return; }
-    setFront("overview");
-    pickLayout("focus");
-    pickTab("browser");
-  });
-  useEffect(() => {
-    const off = listen<{ project: string }>(BROWSER_REVEAL_EVENT, e => {
-      if (e.payload.project !== project) return;
-      revealBrowser();
-    });
-    return () => { void off.then(stop => stop()).catch(() => {}); };
-  }, [project, revealBrowser]);
+  }, [project, setTab, setBrowserMax]);
 }
 
 function useWorkspaceModel(props: ScreenProps) {
@@ -458,7 +430,7 @@ function WorkspaceBody(s: WorkspaceModel) {
 
 function SessionNavigation(s: WorkspaceModel) {
   const { data, dev, previews, project, seats, selected, focusSeat, layout, pickLayout, crew, mayDo, needs,
-    orchestratorLive, wake, onNavigate, tab, selectView, diff, message, browserLoading } = s;
+    orchestratorLive, wake, onNavigate, tab, selectView, diff, message } = s;
   return (
     <>
       <SeatStrip compact={dev} previews={previews} project={project} seats={seats} selectedKey={selected?.key} onSelect={focusSeat} layout={layout} onLayout={pickLayout}
@@ -473,7 +445,7 @@ function SessionNavigation(s: WorkspaceModel) {
       <CrewNotice crew={crew} />
       {!dev && selected && !selected.agentInfo && <SeatBar project={project} seat={selected} card={cardOf(data.cards, selected)}
         crew={crew} tab={tab} onTab={selectView} changed={diff.diff?.files.length ?? 0}
-        onNavigate={onNavigate} onMessage={message} browserLoading={tab === "browser" && browserLoading} />}
+        onNavigate={onNavigate} onMessage={message} />}
     </>
   );
 }
@@ -486,22 +458,20 @@ function WorkspaceRight(s: WorkspaceModel) {
       <WorkspaceBody {...s} />
     </SessionColumn>
   );
-  // The native page can only occupy one rectangle. The explicit Browser face owns it while selected.
-  return <PreviewColumn frame={frame}>
-    {s.browserShown ? <div className="flex flex-col gap-2 p-3">
-      <h2 className="m-0 text-v2-base font-semibold">Live previews</h2>
-      {s.previews.filter(p => p.running).map(p => <PreviewChip key={p.url} project={s.project} preview={p} />)}
-      {!s.previews.some(p => p.running) && <span className="text-v2-body text-[var(--v2-muted)]">No running previews</span>}
-    </div> : <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.previews}
-      onMaximize={s.setBrowserMax} />}
-  </PreviewColumn>;
+  if (!s.preview.present) return null;
+  return <PreviewColumn frame={frame}><LiveBrowser {...s} /></PreviewColumn>;
+}
+
+function LiveBrowser(s: WorkspaceModel) {
+  return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
+    dock={s.preview} maximized={s.browserFull} onMaximize={s.setBrowserMax} />;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {
   const [omnibox, setOmnibox] = useState(false);
   useEffect(() => setOmnibox(false), [s.project]);
   const pane = useActivePane(s.sessionCenter && !s.tiles && s.selected?.presence === "working");
-  const { client, data, browserFull, previews, project, seats, selected, focusSeat, onNavigate, bench, docsShown,
+  const { client, data, browserFull, project, seats, selected, focusSeat, onNavigate, bench, docsShown,
     reviewShown, reviews, reviewTarget, diff, seatInfos, askSeats, addToChat, messageSeat, mixed } = s;
   const onDocument = (id: string) => { bench.docs.activate(id); s.revealCenter("document"); };
   return (
@@ -516,22 +486,21 @@ function WorkspaceCenter(s: WorkspaceModel) {
         onDocument={onDocument} onSeat={focusSeat} onClose={() => setOmnibox(false)} />}
       {/* #14619: the document slot never unmounts across modes, so open buffers, undo and scroll survive. */}
       {/* Keep the settling fade off the transcript's ancestors in WebKit (#14733). */}
-      <div data-slot="documents" data-settling={s.settling || undefined} inert={!docsShown} className={docsShown ? "v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
+      <div data-slot="documents" data-settling={s.settling || undefined} inert={!docsShown || browserFull} className={docsShown && !browserFull ? "v2-layout-settle flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
         <DocumentArea bench={bench} client={client} project={project} onNavigate={onNavigate} seats={seatInfos} askSeats={askSeats}
           onAddToChat={addToChat} onOpenCommit={(sha, scope) => s.openCommitAt(scope, sha)} onSendToSeat={(seat, text) => messageSeat(seat, text)} onMessageSeat={seat => messageSeat(seat)}
-          visible={docsShown} previews={previews} />
+          visible={docsShown} />
       </div>
-      {reviewShown && reviewTarget && <ReviewContent key={JSON.stringify(reviewTarget)} target={reviewTarget}
+      {!browserFull && reviewShown && reviewTarget && <ReviewContent key={JSON.stringify(reviewTarget)} target={reviewTarget}
         client={client} project={project} seats={seatInfos} onNavigate={onNavigate}
         onAddToChat={text => { reviews.pinActive(); addToChat(text); }}
         onOpenFile={(path, scope) => { reviews.pinActive(); bench.openFile(path, scope); }}
         onOpenCommit={(sha, scope, path) => s.openCommitAt(scope, sha, path)} />}
-      {s.browserShown && <BrowserTab client={client} project={project} previews={previews} maximized={s.browserMax}
-        onLoadingChange={s.setBrowserLoading} onMaximize={s.setBrowserMax} />}
-      {mixed && !docsShown && !reviewShown && <div data-slot="review" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {browserFull && <LiveBrowser {...s} />}
+      {!browserFull && mixed && !docsShown && !reviewShown && <div data-slot="review" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {selected ? <MixedCenter {...s} selected={selected} /> : data.seats === null ? <div className="m-5 text-v2-base text-[var(--v2-muted)]">Reading seats</div> : <EmptyCrew />}
       </div>}
-      {s.sessionCenter && !s.browserShown && !s.changesShown && (
+      {s.sessionCenter && !s.browserFull && !s.changesShown && (
         <div data-slot="seat" className="flex min-h-0 min-w-0 flex-1 flex-col"><WorkspaceBody {...s} /></div>
       )}
       {s.changesShown &&
@@ -569,7 +538,7 @@ export function WorkspaceScreen(props: ScreenProps) {
   const { project, onNavigate, workspaceRef, dev, orchestrator, browserFull, filesCol, scope, reviewMessage, seats,
     seatInfos, pickScope, openFile, openChange, openCommit, openRemoteFile, setShownScope, openedPath, openConflict, scmView, setScmView,
     explorerKey, client, selected, messageRef, messageDraft, bench, chatCol, reviewDraft, pickBranch, wake } = s;
-  const sessionVisible = s.sessionCenter ? !s.browserShown && !s.changesShown : chatCol.shown && !browserFull;
+  const sessionVisible = s.sessionCenter ? !s.browserFull && !s.changesShown : chatCol.shown && !browserFull;
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
@@ -592,7 +561,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       <div data-region="center" className="flex min-h-0 min-w-0 flex-1 flex-col gap-[6px]">
         <WorkspaceCenter {...s} />
         {/* #14080: keyed by project so one project never shows another project's shell; shells outlive the panel. */}
-        {dev && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
+        {dev && !browserFull && <BottomPanel project={project} terminal={<Terminals key={project} project={project} />}
           onShowAgent={s.showSession}
           output={<Output />} problems={<Problems project={project} seat={scope} onOpen={(path, line, column) => bench.openFile(path, scope, line, column)} />} />}
       </div>
