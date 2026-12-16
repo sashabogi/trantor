@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.111 (2026-12-16)
+
+- The browser is easier to find. The session bar has a labelled Browser button, and Cmd-L opens the browser and puts you in the address bar, even while a page has focus.
+- Wide browser mode: the browser can take the whole session area and give it back with the layout you had before.
+- Project sites: name the addresses you visit for a project in Settings, Sites, and they show up on the browser's start page. If the project's package.json has a homepage, it is offered as a suggestion.
+- A Design Mode capture goes into the chat box as a draft with its screenshot, so you can add a note before you send it.
+
 ## Trantor 2.1.110 (2026-12-16)
 
 - Fixed: answering a question from Chat still failed in some orchestrator sessions. The status line under Claude Code's prompt box confused the check that finds the question on screen. The app now finds the question by its options and the "enter to select" line and ignores everything below.
