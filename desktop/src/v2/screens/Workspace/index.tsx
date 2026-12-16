@@ -392,7 +392,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
       if (event.payload.project === project) openBrowser();
     });
     document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("keydown", key); void off.then(stop => stop()); };
+    return () => { document.removeEventListener("keydown", key); off.then(stop => stop()).catch(() => {}); };
   }, [openBrowser, project]);
   const changesShown = !mixed && !docsShown && !reviewShown && !browserFull && (dev || (layout === "focus" && tab === "changes"));
   const diff = useSeatDiff(project, s.reviewSeat, !mixed && !reviewShown);
