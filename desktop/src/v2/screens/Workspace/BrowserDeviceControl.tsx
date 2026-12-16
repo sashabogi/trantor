@@ -10,7 +10,8 @@ import { deviceChoice, type DeviceGroup } from "./browserDevicePreference";
 
 const icons = { Desktop: Monitor, Tablet, Phone: Smartphone };
 const groups: DeviceGroup[] = ["Desktop", "Tablet", "Phone"];
-export function BrowserDeviceControl({ device, narrow, onChange, onOverlayChange }: {
+export function BrowserDeviceControl({ device, narrow, onChange, onOverlayChange, align = "right" }: {
+  align?: "left" | "right";
   device: BrowserDevice | null;
   narrow: boolean;
   onChange: (device: BrowserDevice | null) => void;
@@ -52,7 +53,7 @@ export function BrowserDeviceControl({ device, narrow, onChange, onOverlayChange
       </button>
     </Tooltip>)}
     {group && <div role="menu" aria-label={`${group} presets`} onKeyDown={event => { if (!(event.target instanceof HTMLInputElement)) menuKeys(event); }}
-      className={`absolute right-0 top-full z-30 mt-1 w-64 ${MENU_SURFACE}`}>
+      className={`absolute ${align === "left" ? "left-0" : "right-0"} top-full z-30 mt-1 w-64 ${MENU_SURFACE}`}>
       {group === "Desktop" && <button type="button" role="menuitemradio" aria-checked={device === null} onClick={() => pick(null)} className={MENU_ROW}>Fit to column</button>}
       {DEVICE_PRESETS.filter(preset => deviceChoice(preset) === group).map(preset => <button key={preset.name} type="button" role="menuitemradio"
         aria-label={preset.name} aria-checked={device?.name === preset.name && device.w === preset.w && device.h === preset.h}

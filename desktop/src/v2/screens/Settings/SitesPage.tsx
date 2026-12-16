@@ -3,7 +3,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { defaultBrowserMode, saveBrowserMode, type BrowserMode } from "../Workspace/browserMode";
-import { loadProjectSites, suggestedProjectSite, saveProjectSites, siteAddress, type ProjectSite } from "../Workspace/projectSites";
+import { loadProjectSites, sitesFailure, suggestedProjectSite, saveProjectSites, siteAddress, type ProjectSite } from "../Workspace/projectSites";
 
 export function BrowserModeSetting() {
   const [mode, setMode] = useState(defaultBrowserMode);
@@ -14,7 +14,7 @@ export function BrowserModeSetting() {
   };
   return <div className="flex flex-col gap-2">
     <Select label="Default browser mode" value={mode} onChange={e => choose(e.target.value === "column" ? "column" : "wide")}>
-      <option value="wide">Wide browser · chat on the left</option><option value="column">Right-column browser</option>
+      <option value="wide">Wide browser · chat on the left</option><option value="column">Side browser · beside chat</option>
     </Select>
     {error && <p role="alert">{error}</p>}
   </div>;
@@ -40,7 +40,7 @@ function SitesForm({ project }: { project: string }) {
     let alive = true;
     void suggestedProjectSite(project).then(site => { if (alive) setSuggestion(site); });
     void loadProjectSites(project).then(rows => { if (alive) { setSites(rows); setLoaded(true); } })
-      .catch(e => { if (alive) setNotice(`Could not load sites: ${String(e)}`); });
+      .catch(e => { if (alive) setNotice(sitesFailure(e, "load")); });
     return () => { alive = false; };
   }, [project]);
   const save = async () => {
@@ -48,7 +48,7 @@ function SitesForm({ project }: { project: string }) {
     try {
       const next = sites.map(s => ({ name: s.name.trim(), url: siteAddress(s.url.trim()) }));
       await saveProjectSites(project, next); setSites(next); setNotice("Sites saved.");
-    } catch (e) { setNotice(`Could not save sites: ${String(e)}`); }
+    } catch (e) { setNotice(sitesFailure(e instanceof Error ? e : String(e), "save")); }
     finally { setBusy(false); }
   };
   return <form onSubmit={e => { e.preventDefault(); void save(); }} className="flex flex-col gap-3">

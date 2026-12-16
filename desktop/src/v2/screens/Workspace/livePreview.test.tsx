@@ -126,6 +126,7 @@ it("honors opt-out, follows a badge on demand and keeps the last preview on a se
     menu.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(navigate).toHaveBeenLastCalledWith(second);
+  await click('[aria-label="More"]');
   expect(column()?.textContent).toContain("Design Mode");
 });
 it("checks a background seat's loopback announcement without selecting it", async () => {

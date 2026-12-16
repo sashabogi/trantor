@@ -200,11 +200,11 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   }, [dev, seats, setSelKey]);
   const peek = s.browserPresentation.state === "side";
   const setPeek = useLatest((open: boolean) => s.browserPresentation.change(open ? "side" : "closed"));
-  const suspendedBrowser = useRef(false);
+  const suspendedBrowser = useRef<string | null>(null);
   const foldedDrawer = useRef<string | null>(null);
   const revealCenter = useLatest((view: "document" | "review") => {
     setFront(view);
-    suspendedBrowser.current ||= s.browserPresentation.state !== "closed";
+    if (s.browserPresentation.state !== "closed") suspendedBrowser.current = project;
     setPeek(false);
     if (!dev) pickTab("terminal");
     if (filesCol.frame.placement === "drawer") filesCol.show(false);
@@ -238,11 +238,12 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const sessionCenter = !dev && !hasDocs && !s.reviewTarget;
   const session = useChatColumn();
   useEffect(() => {
-    if (sessionCenter && suspendedBrowser.current) {
-      suspendedBrowser.current = false;
+    if (suspendedBrowser.current !== project) suspendedBrowser.current = null;
+    if (sessionCenter && suspendedBrowser.current === project) {
+      suspendedBrowser.current = null;
       s.browserPresentation.open();
     }
-  }, [sessionCenter, s.browserPresentation.open]);
+  }, [project, sessionCenter, s.browserPresentation.open]);
   const revealPreview = useLatest(() => {
     s.browserPresentation.open();
     if (narrow) chatCol.show(true);
@@ -386,6 +387,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     setBrowserFocus(n => n + 1);
   });
   const closeBrowser = useLatest(() => {
+    suspendedBrowser.current = null;
     preview.setOpen(false);
     s.browserPresentation.change("closed");
     if (narrow && sessionCenter) chatCol.show(false);

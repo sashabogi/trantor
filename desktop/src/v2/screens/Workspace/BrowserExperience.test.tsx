@@ -264,3 +264,12 @@ it("uses the same device width beside an open document", async () => {
   expect(host.querySelector('[aria-label="Preview peek"]')).toBeNull();
   expect(host.querySelector('[aria-label^="Peek preview"]')).toBeNull();
 });
+it("keeps an explicitly closed browser closed when the last document closes", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "column");
+  await mount(); await click('[aria-label="Browser"]');
+  await act(async () => setOpenIntent(project, { kind: "file", path: "a.ts" }));
+  await click('[aria-label="Browser"]'); await click('[aria-label="Close browser"]');
+  await click('[aria-label="Close a.ts"]');
+  expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
+});
