@@ -71,7 +71,7 @@ try {
   // ---- fixtures ----
   // "fresh" means NOW on the FIXED clock: real creation time drifts stale against it, so
   // every must-stay-fresh tree is explicitly stamped with NOW (as test-disk.mjs does).
-  const idle = wt("proj", "idle-clean");       // 8d old, clean, dead → PRUNE
+  const idle = wt("proj", "idle-clean");       // 8d old, clean, dead → inventory only
   const dirty = wt("proj", "dirty");           // 8d old, uncommitted changes → KEPT, NAMED
   const statusUnknown = wt("proj", "status-unknown"); // old, but git status failed → KEPT
   const fresh = wt("proj", "fresh");           // touched now → KEPT
@@ -81,8 +81,7 @@ try {
     mkdirSync(join(w, "src"), { recursive: true });
     writeFileSync(join(w, "src", "a.js"), "x".repeat(2048));
   }
-  // the FRESH nested fixture lives in the `fresh` worktree — inside `idle` its NOW mtime
-  // would (correctly) mark the whole tree touched and keep it out of the prune plan
+  // Keep the fresh fixture separate so idle stays in the old-seat inventory.
   const ddFresh = join(fresh, ".agent-bus-out", "build2", "DerivedData");
 
   // nested build output inside the dead seat's scratch — created BEFORE the whole tree
@@ -107,19 +106,20 @@ try {
   });
 
   // ---- scanStaleWorktrees ----
-  console.log("\nscanStaleWorktrees plans idle clean dead worktrees and keeps the rest:");
+  console.log("\nscanStaleWorktrees inventories idle worktrees without planning removals:");
   const stale = scanStaleWorktrees({ fs: nodeFs, exec, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
-  const planned = stale.plan.map((p) => p.path);
-  ok("idle 8d clean dead worktree is planned for pruning", planned.includes(idle), JSON.stringify(planned));
-  ok("the planned item carries its size (src file + 4 nested blobs)",
-    stale.plan.find((p) => p.path === idle)?.bytes === 2048 + 4 * 4096,
-    String(stale.plan.find((p) => p.path === idle)?.bytes));
+  const inventory = stale.stale.map((p) => p.path);
+  ok("seat inventory has no deletions", stale.plan.length === 0);
+  ok("idle 8d clean dead worktree is reported", inventory.includes(idle), JSON.stringify(inventory));
+  ok("the inventory item carries its size (src file + 4 nested blobs)",
+    stale.stale.find((p) => p.path === idle)?.bytes === 2048 + 4 * 4096,
+    String(stale.stale.find((p) => p.path === idle)?.bytes));
   const keptReasons = Object.fromEntries(stale.kept.map((k) => [k.path, k.reason]));
   ok("a worktree with uncommitted changes is kept", !!keptReasons[dirty]);
   ok("the kept dirty worktree is NAMED with its reason", (keptReasons[dirty] || "").includes("uncommitted changes"), keptReasons[dirty]);
-  ok("a failed git status keeps the whole worktree out of the prune plan",
-    !planned.includes(statusUnknown) && (keptReasons[statusUnknown] || "").includes("could not determine git status"),
-    JSON.stringify({ planned, kept: keptReasons[statusUnknown] }));
+  ok("a failed git status keeps the whole worktree out of the idle inventory",
+    !inventory.includes(statusUnknown) && (keptReasons[statusUnknown] || "").includes("could not determine git status"),
+    JSON.stringify({ inventory, kept: keptReasons[statusUnknown] }));
   ok("a freshly touched worktree is kept", !!keptReasons[fresh], JSON.stringify(Object.keys(keptReasons)));
   ok("a worktree a live process uses is kept", !!keptReasons[live]);
   ok("a freshly touched worktree is kept by the age rule", (keptReasons[stamped] || "").includes("touched within 7 days"), keptReasons[stamped]);
@@ -127,29 +127,29 @@ try {
   const statePath = join(HOME, ".agent-bus", "crew-windows.txt");
   const scan = (run = exec) => scanStaleWorktrees({ fs: nodeFs, exec: run, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
   const stale2 = scan();
-  ok("an old clean seat without a crew row or process is planned", stale2.plan.some(p => p.path === stamped));
+  ok("an old clean seat without a crew row or process is reported", stale2.stale.some(p => p.path === stamped));
   writeFileSync(statePath, "proj\therdr\tstamped\tp1\nother\therdr\tidle-clean\tp2\n");
   const stale3 = scan();
-  ok("#12268: a crew row alone no longer keeps an old clean seat", stale3.plan.some(p => p.path === stamped)
+  ok("#12268: a crew row alone no longer keeps an old clean seat", stale3.stale.some(p => p.path === stamped)
     && !stale3.kept.some(k => k.path === stamped));
-  ok("the same persona in another project does not hold this seat", stale3.plan.some(p => p.path === idle));
+  ok("the same persona in another project does not hold this seat", stale3.stale.some(p => p.path === idle));
   const stampPath = join(HOME, ".agent-bus", "turnstamp-idle-clean-proj.json");
   writeFileSync(stampPath, "{}");
   utimesSync(stampPath, new Date(NOW), new Date(NOW));
-  ok("fresh turnstamp does not replace crew liveness", scan().plan.some(p => p.path === idle));
+  ok("fresh turnstamp does not replace crew liveness", scan().stale.some(p => p.path === idle));
   const unrelated = makeExec({ psLines: [`200 1 /bin/sh ${idle}/some-server`] }).exec;
-  ok("a path mentioned by an unrelated process does not become crew liveness", scan(unrelated).plan.some(p => p.path === idle));
+  ok("a path mentioned by an unrelated process does not become crew liveness", scan(unrelated).stale.some(p => p.path === idle));
   const missingPs = (file, args) => file === "ps" ? { stdout: "", status: 1 } : exec(file, args);
-  ok("failed process lookup keeps worktrees", scan(missingPs).plan.length === 0);
+  ok("failed process lookup keeps worktrees", scan(missingPs).stale.length === 0);
   const seatsDir = join(HOME, ".agent-bus", "seats");
   mkdirSync(seatsDir, { recursive: true });
   writeFileSync(join(seatsDir, "proj-idle-clean.runner.json"), JSON.stringify({ label: "promoted", dir: "/fixture/source" }));
   const promoted = makeExec({ psLines: ["300 1 node /fixture/crew-runner.mjs promoted /fixture/source", "301 300 worker"] }).exec;
-  ok("a promoted runner record keeps the seat without a crew row", !scan(promoted).plan.some(p => p.path === idle));
+  ok("a promoted runner record keeps the seat without a crew row", !scan(promoted).stale.some(p => p.path === idle));
   const source = makeExec({ psLines: ["400 1 node /fixture/crew-runner.mjs live /fixture/main"] }).exec;
   const sourceExec = (file, args) => file === "git" && args.includes("list")
     ? { stdout: "worktree /fixture/main\n", status: 0 } : source(file, args);
-  ok("an ordinary runner is found by its source checkout", !scan(sourceExec).plan.some(p => p.path === live));
+  ok("an ordinary runner is found by its source checkout", !scan(sourceExec).stale.some(p => p.path === live));
 
   // ---- scanNestedBuildOutput ----
   console.log("\nscanNestedBuildOutput finds DerivedData/xcresult/target inside scratch:");
@@ -165,18 +165,18 @@ try {
   // ---- buildDiskReport integrates both scans ----
   console.log("\nbuildDiskReport carries the new plan types and keeps:");
   const report = buildDiskReport({ exec, home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000 });
-  ok("report plan includes the seat-worktree item", report.plan.some((p) => p.type === "seat-worktree" && p.path === idle));
-  ok("the pruned worktree's nested output is not planned a second time",
-    !report.plan.some((p) => p.path !== idle && p.path.startsWith(idle)), JSON.stringify(report.plan.map((p) => p.path)));
+  ok("report inventories old seats without a whole-seat plan",
+    report.seats.stale.some(p => p.path === idle) && !report.plan.some(p => p.type === "seat-worktree" || p.path === idle));
+  ok("nested output is counted once", report.plan.filter(p => p.path && dd.startsWith(p.path)).length === 1);
   ok("report kept names the dirty worktree", report.kept.some((k) => k.path === dirty && k.reason.includes("uncommitted changes")));
   const human = formatHuman(report);
   ok("the human report prints the dirty worktree by name", human.includes(dirty) && human.includes("uncommitted changes"));
-  const onDisk = report.plan.filter((p) => ["build-dir", "scratch-entry", "seat-worktree", "build-output", "build-junk", "drill-output"].includes(p.type));
+  const onDisk = report.plan.filter((p) => ["build-dir", "scratch-entry", "build-output", "build-junk", "drill-output"].includes(p.type));
   ok("freedOnDiskBytes counts every on-disk plan item",
     freedOnDiskBytes(report.plan) === onDisk.reduce((n, p) => n + (p.bytes || 0), 0),
     String(freedOnDiskBytes(report.plan)));
-  ok("freedOnDiskBytes includes the pruned worktree's bytes",
-    freedOnDiskBytes(report.plan) >= report.plan.find((p) => p.type === "seat-worktree").bytes);
+  ok("the worktree size does not count toward reclaimed bytes",
+    freedOnDiskBytes([{ type: "seat-worktree", path: idle, bytes: 2048 }]) === 0);
 
   // ---- runClean ----
   console.log("\nrunClean prints before removing and respects the belts:");
@@ -192,26 +192,26 @@ try {
     { exec: cleanExec, home: HOME, now: NOW, worktreesRoot: ROOT,
       remove: (p) => { events.push(["rm", p]); removed.push(p); }, log: (l) => events.push(["log", l]) },
   );
-  const logIdx = events.findIndex((e) => e[0] === "log" && e[1].includes(idle));
+  const logIdx = events.findIndex((e) => e[0] === "log" && e[1].includes(dd));
   const rmIdx = events.findIndex((e) => e[0] === "rm");
   ok("the print line lands before any removal", logIdx !== -1 && rmIdx !== -1 && logIdx < rmIdx, JSON.stringify(events));
-  ok("the print line names type, path and size", /removing seat-worktree.*\(~2 KB\)/.test(events[logIdx]?.[1] || ""), events[logIdx]?.[1]);
+  ok("the print line names type, path and size", /removing build-output.*\(~4 KB\)/.test(events[logIdx]?.[1] || ""), events[logIdx]?.[1]);
   ok("a path outside the worktrees root is refused", results.some((r) => !r.ok && r.path?.includes("outside") && r.error.includes("not under")));
   ok("nothing outside the root was removed", !removed.some((p) => p.includes("outside")));
-  ok("exactly one seat-worktree item removed ok", results.filter((r) => r.ok && r.type === "seat-worktree").length === 1, JSON.stringify(results));
+  ok("legacy whole-seat plans are refused", !results[0].ok && results[0].error.includes("never disposable"), JSON.stringify(results));
   ok("build-output is removed via the injected remove", removed.includes(dd));
 
   console.log("\nrunClean refuses a worktree that turned dirty between scan and clean:");
   const dirtyExec = makeExec({ dirty: { [idle]: " M src/a.js" } }).exec;
   const results2 = await runClean(
-    { plan: [{ type: "seat-worktree", path: idle, project: "proj", seat: "idle-clean", bytes: 2048 }] },
+    { plan: [{ type: "build-output", path: dd, project: "proj", seat: "idle-clean", bytes: 4096 }] },
     { exec: dirtyExec, home: HOME, now: NOW, worktreesRoot: ROOT, remove: () => { throw new Error("must not be called"); }, log: () => {} },
   );
   ok("the re-check fails the item with the dirty reason", results2.length === 1 && !results2[0].ok && results2[0].error.includes("uncommitted changes"), JSON.stringify(results2));
 
   console.log("\nrunClean checks crew ownership again before each on-disk deletion:");
   const racePlan = [
-    { type: "seat-worktree", path: idle },
+    { type: "drill-output", path: join(idle, ".agent-bus-out") },
     { type: "build-dir", path: join(idle, "target") },
     { type: "scratch-entry", path: join(idle, ".agent-bus-out", "build") },
     { type: "build-output", path: dd },
@@ -242,9 +242,9 @@ try {
   // ---- #12268: dead-seat output pruning, live protection, dry-run ----
   console.log("\n#12268 dead worktrees lose build and drill output; live ones are untouched:");
   const P = "p12268";
-  const rowSeat = wt(P, "row-clean");   // dead, crew row, clean, old → whole worktree goes
-  const dirtySeat = wt(P, "dirty-dead"); // dead, uncommitted → kept, output pruned
-  const oldDirtySeat = wt(P, "old-dirty"); // older than the worktree window, still dirty → output only
+  const rowSeat = wt(P, "row-clean");   // dead, crew row, clean, old → output only
+  const dirtySeat = wt(P, "dirty-dead"); // dead, uncommitted → kept, output retained
+  const oldDirtySeat = wt(P, "old-dirty"); // old and dirty → keep all
   const liveSeat = wt(P, "live-cwd");    // a process cwd inside → untouched
   for (const w of [rowSeat, dirtySeat, oldDirtySeat, liveSeat]) {
     mkdirSync(join(w, "src", "build"), { recursive: true });
@@ -264,8 +264,8 @@ try {
   const dep = { exec: fx.exec, cwds: () => [join(liveSeat, "src")], home: HOME, now: NOW, worktreesRoot: ROOT, entryBudget: 50_000, log: () => {} };
   const rep1 = buildDiskReport(dep);
   const rowItems = rep1.plan.filter((p) => String(p.path).startsWith(rowSeat));
-  ok("a dead seat WITH a crew row is planned for whole-worktree removal",
-    rowItems.length === 1 && rowItems[0].type === "seat-worktree", JSON.stringify(rowItems.map((p) => p.type)));
+  ok("a dead seat WITH a crew row loses only its five output directories",
+    rowItems.length === 5 && rowItems.every(p => p.path !== rowSeat && p.type !== "seat-worktree"), JSON.stringify(rowItems.map((p) => p.type)));
   const oldDirtyItems = rep1.plan.filter((p) => String(p.path).startsWith(oldDirtySeat));
   ok("an old dirty seat is KEPT whole and its build/drill output is kept",
     !oldDirtyItems.some((p) => p.type === "seat-worktree")
@@ -291,8 +291,9 @@ try {
     retained && existsSync(join(dirtySeat, "src", "a.js")) && existsSync(join(dirtySeat, "src", "build", "hand.js")));
   ok("clean never touches the live worktree",
     existsSync(join(liveSeat, "node_modules")) && existsSync(join(liveSeat, ".agent-bus-out")) && existsSync(join(liveSeat, "target")));
-  ok("clean asks git to remove the crew-row seat's clean worktree",
-    fx.calls.some(([f, a]) => f === "git" && a.join(" ").includes(`worktree remove ${rowSeat}`)) && real.results.every((r) => r.ok));
+  ok("clean preserves the seat and its source while removing the old builds",
+    existsSync(join(rowSeat, "src", "a.js")) && !existsSync(join(rowSeat, "target"))
+    && !fx.calls.some(([f, a]) => f === "git" && a.includes("remove")) && real.results.every(r => r.ok));
   const outside = join(HOME, "project-checkout");
   mkdirSync(join(outside, ".agent-bus-out"), { recursive: true });
   const outsideRes = await runClean({ plan: [{ type: "drill-output", path: join(outside, ".agent-bus-out") }] }, { ...dep, remove: () => { throw new Error("no"); } });

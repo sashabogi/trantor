@@ -103,12 +103,12 @@ test("registered clean scratch worktrees require a finished session, including o
   assert.ok(fs.existsSync(other));
 });
 
-test("pressure shortens only clean worktree retention, turn cleanup stays local and respects git", async t => {
+test("pressure preserves clean worktrees, turn cleanup stays local and respects git", async t => {
   const { d, bus, folder, activity } = fixture(t);
   const worktree = folder(join(bus, "worktrees", "demo", "worker"), 4);
   assert.equal(buildDiskReport(d).plan.length, 0);
   activity.free = 99;
-  assert.equal(buildDiskReport(d).plan[0].type, "seat-worktree");
+  assert.equal(buildDiskReport(d).plan.length, 0);
   const expired = folder(join(worktree, ".agent-bus-out", "FocusedDerivedData"));
   const recent = folder(join(worktree, "target"), 1);
   const scoped = { ...d, seat: "worker", project: "demo", worktree };
@@ -131,4 +131,30 @@ test("only declared broken simulator IDs are removed", async t => {
   assert.deepEqual(report.plan.map(p => p.id), [simulator]);
   assert.equal((await runClean(report, d))[0].ok, true);
   assert.deepEqual(calls.filter(args => args.includes("delete")), [["xcrun", "simctl", "delete", simulator]]);
+});
+
+test("pressure prioritizes eligible outputs and rejects stale or disguised whole-seat plans", async t => {
+  const { d, bus, folder, activity, calls } = fixture(t);
+  const root = join(bus, "worktrees", "demo");
+  const seat = folder(join(root, "target"), 30);
+  const build = folder(join(seat, "build"), 30);
+  const cargo = folder(join(d.home, ".cache", "trantor-older-target"), 30);
+  fs.writeFileSync(join(cargo, "larger"), "more bytes");
+  const stamp = new Date(d.now - 30 * DAY);
+  for (const path of [join(cargo, "larger"), cargo, seat]) fs.utimesSync(path, stamp, stamp);
+  for (const free of [150, 100, 99, 50, 42, 0]) {
+    activity.free = free;
+    const { report, results } = await runDisk({ ...d, args: ["--clean", "--dry-run"] });
+    assert.deepEqual(results, []);
+    assert.deepEqual(new Set(report.plan.map(item => item.path)), new Set([build, cargo]));
+    if (free < 100) assert.equal(report.plan[0].path, cargo);
+  }
+  const plan = ["seat-worktree", "build-junk", "scratch-worktree", "declared-build", "external-scratch"].map(type => ({ type, path: seat }));
+  const refused = await runClean({ plan }, d);
+  assert.ok(refused.every(item => !item.ok && /never disposable/.test(item.error)));
+  const cleaned = await runDisk({ ...d, args: ["--clean"] });
+  assert.equal(cleaned.results.length, 2);
+  assert.ok(cleaned.results.every(item => item.ok));
+  assert.ok(fs.existsSync(join(seat, "product")) && !fs.existsSync(build) && !fs.existsSync(cargo));
+  assert.ok(!calls.some(args => args.includes("remove")));
 });

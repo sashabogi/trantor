@@ -5,6 +5,7 @@ import {
   mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync, realpathSync, utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import * as fs from "node:fs";
 import { join } from "node:path";
 import {
   assertUnderHome, buildDiskReport, runClean, runDisk, formatHuman,
@@ -130,10 +131,24 @@ try {
   const removed = [];
   const remove = (p, opts) => { removed.push(p); rmSync(p, opts); };
   // cwds injected: no test reads the machine's process cwds (the runner's TMPDIR itself lives under .agent-bus-out)
-  const d = { exec, remove, home: HOME, now: NOW, cwds: () => ["/"] };
+  const d = { exec, remove, home: HOME, now: NOW, cwds: () => ["/"],
+    fs: { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 42 }) } };
 
   // ---- report mode: the plan is built, nothing is deleted ----
   const report = buildDiskReport(d);
+  ok("low space never promotes a seat to a deletion item", !report.plan.some(p =>
+    p.type === "seat-worktree" || [dead, live, stamped, stampLive, tracked].includes(p.path)));
+  const mutation = args => args.includes("delete") || args.includes("remove");
+  for (const args of [[], ["--dry-run"], ["--clean", "--dry-run"], ["--dry-run", "--hourly", "--clean"]]) {
+    const start = calls.length;
+    const preview = await runDisk({ ...d, args });
+    ok("report-only mode leaves all candidates intact " + args.join(" "),
+      !preview.clean && preview.report.plan.length > 0 && preview.results.length === 0
+      && removed.length === 0 && !calls.slice(start).some(mutation)
+      && preview.report.plan.every(p => !p.path || existsSync(p.path)));
+  }
+  const direct = await runClean(report, { ...d, args: ["--dry-run"] });
+  ok("the executor also respects dry-run", !direct.length && !removed.length && !calls.some(mutation));
   const planPaths = report.plan.filter((p) => p.type === "build-dir" || p.type === "build-junk").map((p) => p.path);
   const scratchPaths = report.plan.filter((p) => p.type === "scratch-entry").map((p) => p.path);
   const planSessions = report.plan.filter((p) => p.type === "opencode-session").map((p) => p.id);
@@ -213,8 +228,10 @@ try {
   ok("assertUnderHome survives a .. escape attempt", assertUnderHome(join(HOME, "a", "..", "b"), HOME) === join(HOME, "b"));
 
   // ---- runDisk end-to-end in report mode (args gate the clean) ----
+  const beforeReport = removed.length;
+  const firstRead = calls.length;
   const run = await runDisk({ ...d, args: [] });
-  ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === before + 9);
+  ok("runDisk without --clean never cleans", run.results.length === 0 && removed.length === beforeReport && !calls.slice(firstRead).some(mutation));
 
   // ---- launchd plist is hourly ----
   const plist = launchdPlist({ bus: "/x/bus", logPath: "/x/log" });
@@ -230,7 +247,7 @@ try {
   const roomy = diskSummary({ freeBytes: 200 * GBn, totalBytes: 500 * GBn }, res).split("\n");
   ok("plenty of space: one line, freed bytes come from removals only", roomy.length === 1 && roomy[0].includes("freed 5.0 GB") && roomy[0].includes("1 FAILED"), roomy.join("|"));
   const low = diskSummary({ freeBytes: 70 * GBn, totalBytes: 500 * GBn }, res).split("\n");
-  ok("under 100 GB: shorter window, no alarm", low.length === 2 && /^low-space guard: under 100\.0 GB/.test(low[0]) && !low.join("").includes("ALARM"), low.join("|"));
+  ok("under 100 GB: more scanning, no alarm", low.length === 2 && /^low-space guard: under 100\.0 GB/.test(low[0]) && !low.join("").includes("ALARM"), low.join("|"));
   const alarm = diskSummary({ freeBytes: 3.1 * GBn, totalBytes: 500 * GBn }, res).split("\n");
   ok("under 50 GB: the message STARTS with the alarm line, guard line next", alarm.length === 3 && alarm[0].startsWith("ALARM: disk almost full, only 3.1 GB free") && alarm[1].startsWith("low-space guard"), alarm.join("|"));
   ok("an unmeasurable disk raises no false alarm", !diskSummary({ freeBytes: 0, totalBytes: 0 }, []).includes("ALARM"));

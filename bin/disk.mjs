@@ -56,8 +56,7 @@ if (args.includes("--help") || args.includes("-h") || args[0] === "help") {
 
   trantor disk              report only (also prints exactly what the safe tier would delete)
   trantor disk --dry-run    the same report, explicit — never cleans
-  trantor disk --clean      run the safe tier for owned simulators, clean seat worktrees
-                            idle 7+ days with no uncommitted changes (branch kept), build
+  trantor disk --clean      keep seat worktrees intact. Trim owned broken simulators, build
                             output (DerivedData, *.xcresult, target/) idle 2+ days, stale
                             scratch (.agent-bus-out/.scratch entries idle 2+ days) and build
                             dirs in seat worktrees with no live turn, seat opencode sessions idle
@@ -73,7 +72,7 @@ Additional exact .agent-bus-out roots: diskScratchRoots in ~/.agent-bus/config.j
 Live processes protect their cwd, command paths and test HOME/TMPDIR.`);
   process.exit(0);
 }
-if (args[0] === "install") { await install(); process.exit(0); }
+if (args[0] === "install" && !args.includes("--dry-run")) { await install(); process.exit(0); }
 
 // Old agents invoke the same policy.
 const periodic = ["--hourly", "--daily", "--weekly"].some(flag => args.includes(flag));
