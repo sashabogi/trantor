@@ -210,3 +210,34 @@ it("keeps an unrelated link visible if a seat server dies", async () => {
   expect(column()?.textContent).not.toContain("Server stopped");
   expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
 });
+
+it("pauses background reads while hidden or folded and resumes when the preview can show", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await mount();
+  expect(announcements).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(announcements).toHaveBeenCalledTimes(2);
+  await detect("codex-18", first);
+  await act(async () => { setOpenIntent(project, { kind: "file", path: "fold.ts" }); });
+  announcements.mockClear();
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(announcements).not.toHaveBeenCalled();
+  await click('[aria-label="Close fold.ts"]');
+  expect(announcements).toHaveBeenCalledTimes(2);
+});
+
+it("restores a narrow preview drawer after a file closes and hides it when the last page closes", async () => {
+  vi.stubGlobal("innerWidth", 680);
+  await mount();
+  await detect("codex-18", first);
+  const drawer = () => host.querySelector('[aria-label="Preview drawer"]');
+  expect(drawer()).toBeTruthy();
+  await act(async () => { setOpenIntent(project, { kind: "file", path: "fold.ts" }); });
+  expect(drawer()).toBeNull();
+  await click('[aria-label="Close fold.ts"]');
+  expect(drawer()).toBeTruthy();
+  await act(async () => emit(BROWSER_STATE_EVENT, { ...EMPTY_BROWSER_STATE, project }));
+  expect(drawer()).toBeNull();
+  expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
+});

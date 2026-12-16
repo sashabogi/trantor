@@ -18,7 +18,7 @@ export function StoppedPreview({ project, client, preview, owner }: {
     try {
       // Ask the original project session. Never run text recovered from terminal output.
       const peers = (await client.peers()).filter(p => p.session === owner.session);
-      if (peers.length !== 1 || !peers[0].online || peers[0].kind === "tool" ||
+      if (owner.machine || peers.length !== 1 || !peers[0].online || peers[0].kind === "tool" ||
         peers[0].machine !== owner.target.machine || (peers[0].project && peers[0].project !== project) ||
         !owner.session.endsWith(":" + project) || owner.agent !== preview.seat) {
         setRequest("failed");

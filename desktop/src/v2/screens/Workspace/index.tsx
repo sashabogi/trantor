@@ -188,13 +188,17 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
     if (view) setSelKey(view.key);
   }, [dev, seats, setSelKey]);
   const [peek, setPeek] = useState(false);
+  const foldedDrawer = useRef<string | null>(null);
   const revealCenter = useLatest((view: "document" | "review") => {
     setFront(view);
     setPeek(false);
     s.setBrowserMax(false);
     if (!dev) pickTab("terminal");
     if (filesCol.frame.placement === "drawer") filesCol.show(false);
-    if (chatCol.frame.placement === "drawer") chatCol.show(false);
+    if (chatCol.frame.placement === "drawer") {
+      if (sessionCenter) foldedDrawer.current = project;
+      chatCol.show(false);
+    }
   });
   const onOpened = useCallback(() => revealCenter("document"), [revealCenter]);
   const onRevealFolder = useLatest((path: string, seat: string | null) => {
@@ -230,6 +234,18 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
   const { files: filesCol, chat: chatCol, narrow } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
     sessionCenter ? preview : session, sessionCenter ? "preview" : "chat");
+  // In a narrow window the open drawer belongs to the session while the file is up.
+  const showRight = useLatest(chatCol.show);
+  useEffect(() => {
+    if (!preview.present) {
+      foldedDrawer.current = null;
+      s.setBrowserMax(false);
+      if (narrow && sessionCenter) showRight(false);
+    } else if (sessionCenter && foldedDrawer.current === project) {
+      foldedDrawer.current = null;
+      if (narrow) showRight(true);
+    }
+  }, [project, preview.present, narrow, sessionCenter, showRight, s.setBrowserMax]);
   // #14512: the top-bar cluster drives these columns; the old chevron and X controls are gone.
   usePanelSlot("left", { open: filesCol.shown, toggle: () => filesCol.show(!filesCol.shown) });
   usePanelSlot("right", { open: chatCol.shown, toggle: () => {
@@ -303,9 +319,10 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const focusSeat = (key: string) => {
     setSelKey(key);
     const target = seats.find(seat => seat.key === key);
-    if (target) { markSeatSeen(target.session); preview.follow(target.agent); }
+    if (target) markSeatSeen(target.session);
     markSeatSeen(key);
     showSession();
+    if (target) preview.follow(target.agent);
   };
   const applySeatIntent = useLatest(() => {
     if (!s.data.seats) return;

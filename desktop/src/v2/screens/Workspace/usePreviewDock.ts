@@ -31,7 +31,8 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
     const state = listen<BrowserState>(BROWSER_STATE_EVENT, e => {
       if (!alive || e.payload.project !== project) return;
       changed = true;
-      setHeld({ project, present: browserHasPage(e.payload), url: pageUrl(e.payload), error: "" });
+      const next = { project, present: browserHasPage(e.payload), url: pageUrl(e.payload), error: "" };
+      setHeld(h => h.project === project && h.present === next.present && h.url === next.url && !h.error ? h : next);
     });
     const show = listen<{ project: string }>(BROWSER_REVEAL_EVENT, e => {
       if (alive && e.payload.project === project) { changed = true; reveal(); }
