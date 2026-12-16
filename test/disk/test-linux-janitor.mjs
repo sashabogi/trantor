@@ -6,6 +6,7 @@ import { linuxProcessPaths } from "../../lib/disk-processes.mjs";
 import { scanExternalScratch, runClean, runDisk, DAY, scanStaleWorktrees } from "../../lib/disk.mjs";
 import { diskSystemdUnits, installDiskTimer, diskTimerStatus } from "../../lib/disk-schedule.mjs";
 
+const fixtureFs = { ...fs, statfsSync: () => ({ bsize: 1024 ** 3, blocks: 500, bavail: 150 }) };
 const out = new URL("../../.agent-bus-out/", import.meta.url);
 fs.mkdirSync(out, { recursive: true });
 
@@ -22,7 +23,7 @@ function fixture(t) {
     for (const p of [join(path, "output"), path]) fs.utimesSync(p, new Date(now - days * DAY), new Date(now - days * DAY));
     return path;
   };
-  const d = { home, fs, now, scratchRoots: [root], cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }), log: () => {} };
+  const d = { home, fs: fixtureFs, now, scratchRoots: [root], cwds: () => [], exec: file => ({ status: file === "ps" ? 0 : 1, stdout: "" }), log: () => {} };
   return { home, root, entry, d };
 }
 
