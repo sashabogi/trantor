@@ -5,29 +5,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
-import { runDisk, formatHuman, launchdPlist, diskLauncherBody, diskSummary } from "../lib/disk.mjs";
+import { runDisk, formatHuman, launchdPlist, diskLauncherBody } from "../lib/disk.mjs";
 import { reloadLaunchAgent, writeServiceLauncher } from "../lib/launchd.mjs";
 import { busDir } from "../lib/project.mjs";
+import { reportScheduledDisk } from "../lib/disk-alerts.mjs";
 import { installDiskTimer } from "../lib/disk-schedule.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-
-async function sendWeeklyMessage(text) {
-  // One message, signed, into the operator's project lane — never a wall of warnings.
-  try {
-    const { resolveProject, resolveHubInfo } = await import(join(ROOT, "lib/project.mjs"));
-    const { sfetchJson } = await import(join(ROOT, "lib/signed-fetch.mjs"));
-    const { loadOrCreate } = await import(join(ROOT, "lib/identity.mjs"));
-    const project = resolveProject(process.cwd());
-    const url = resolveHubInfo(project).url;
-    await sfetchJson(`${url}/send`, {
-      payload: { from: "trantor-disk", to: "all", project, kind: "disk", text },
-      identity: loadOrCreate("trantor-disk", "agent"),
-    });
-  } catch (e) {
-    process.stderr.write(`disk janitor: bus message failed: ${e.message}\n`);
-  }
-}
 
 async function install() {
   if (platform() === "linux") {
@@ -105,4 +89,4 @@ if (json) {
     for (const r of results.filter((r) => !r.ok)) console.log(`  FAILED ${r.type} ${r.path || r.id || ""}: ${r.error}`);
   }
 }
-if (periodic && !dryRun) await sendWeeklyMessage(diskSummary(report, results));
+if (periodic && !dryRun) await reportScheduledDisk(report, results);

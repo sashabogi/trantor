@@ -133,3 +133,5 @@ Declare build roots in the machine's `~/.agent-bus/config.json` under the owning
 ```
 
 Use absolute, non-overlapping real paths below your home directory and a positive integer for `keepNewest`. Only listed simulator UUIDs that are shut down and unavailable qualify. The cleaner skips dirty or unreadable repositories, nested repositories, active builds and live worktrees. Trantor cargo targets, finished scratch worktrees registered to the Trantor checkout, and seat outputs expire after two days. The runner also checks its own outputs at turn end. Below 100 GB free the cleaner shortens the clean, stopped seat worktree window from seven days to three. Git branches stay.
+
+Each scheduled run records folder sizes in `disk-growth.json` in the bus directory. Once a daily baseline exists, increases over 20 GB per day go to the live seat or the project's live orchestrator. Below 50 GB free the cleaner sends a desktop notification and alerts live orchestrators with the fastest growing folders. Before a growth measurement exists it lists the largest measured folders. Alerts repeat every six hours while space stays low.
