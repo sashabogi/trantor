@@ -11,8 +11,8 @@ const state = { persona: "fake-16", now: 8000000, lastTurnAt: 800000, park: null
 const reason = patch => seatRetirementReason({ ...state, ...patch });
 check("default two-hour boundary", () => { assert.equal(policy.idleMs, 7200000); assert.ok(reason({})); assert.equal(reason({ now: state.now - 1 }), ""); });
 check("owed work and active turn hold", () => { assert.equal(reason({ owed: 1 }), ""); assert.equal(reason({ turning: true }), ""); });
-for (const status of ["todo", "doing", "testing", "blocked", "failed"]) {
-  check(`${status} card holds`, () => assert.equal(reason({ cards: [{ status }] }), ""));
+for (const status of ["todo", "testing", "blocked", "failed"]) {
+  check(`${status} card permits idle retirement`, () => assert.ok(reason({ cards: [{ status }] })));
 }
 check("unknown board holds", () => assert.equal(reason({ cards: null }), ""));
 check("done cards release", () => assert.ok(reason({ cards: [{ status: "done" }] })));
@@ -21,13 +21,19 @@ check("keep list survives idle and exhaustion", () => {
   assert.equal(reason({ policy: keep }), "");
   assert.equal(reason({ policy: keep, park: { reason: "exhausted" } }), "");
 });
-check("known reset is respected", () => {
-  assert.equal(reason({ park: { reason: "exhausted", until: state.now + 1 } }), "");
-  assert.match(reason({ park: { reason: "exhausted", until: state.now } }), /past its reset/);
+check("exhaustion and budget parks hold", () => {
+  for (const name of ["exhausted", "budget", "budget-stop", "token-budget"]) assert.equal(reason({ park: { reason: name } }), "");
 });
-check("unknown reset retires", () => assert.match(reason({ park: { reason: "exhausted", until: Number.MAX_SAFE_INTEGER } }), /no known reset/));
-check("exhausted owed seat stays", () => assert.equal(reason({ owed: 1, park: { reason: "exhausted" } }), ""));
-check("other parks stay", () => assert.equal(reason({ park: { reason: "auth" } }), ""));
+check("waiting and ordinary parks are idle", () => {
+  for (const park of [{ reason: "waiting for the next message" }, { reason: "auth" }, true]) assert.ok(reason({ park }));
+});
+check("doing holds for six hours from last activity", () => {
+  const cards = [{ status: "doing", updated: state.lastTurnAt + 10 }];
+  const now = cards[0].updated + 6 * 3600000;
+  assert.equal(reason({ cards, now: now - 1 }), "");
+  assert.match(reason({ cards, now }), /six-hour/);
+  assert.equal(reason({ cards, now, owed: 1 }), "");
+});
 check("idle can be disabled or configured", () => {
   assert.equal(reason({ policy: seatRetirementPolicy({ seatRetirement: { idleHours: 0 } }) }), "");
   assert.equal(reason({ policy: seatRetirementPolicy({ seatRetirement: { idleHours: 3 } }) }), "");
