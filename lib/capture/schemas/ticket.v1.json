@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crebral.local/schemas/ticket.v1.json",
+  "title": "Crebral Capture draft ticket v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "title", "kind", "platform", "url", "shots", "cites", "body"],
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "type": "string", "pattern": "^.+/[1-9][0-9]*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "kind": { "enum": ["problem", "idea"] },
+    "platform": { "type": "string", "minLength": 1 },
+    "url": { "type": "string" },
+    "shots": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^shots/[^/]+\\.jpg$" },
+      "uniqueItems": true
+    },
+    "cites": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/transcriptCitation" },
+          { "$ref": "#/$defs/timelineCitation" }
+        ]
+      }
+    },
+    "body": { "type": "string", "minLength": 1 }
+  },
+  "$defs": {
+    "transcriptCitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["src", "id"],
+      "properties": {
+        "src": { "const": "transcript" },
+        "id": { "type": "string", "pattern": "^s[1-9][0-9]*$" }
+      }
+    },
+    "timelineCitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["src", "id"],
+      "properties": {
+        "src": { "const": "timeline" },
+        "id": { "type": "string", "pattern": "^e[1-9][0-9]*$" }
+      }
+    }
+  }
+}

@@ -49,6 +49,7 @@ const WRITERS = {
   "init-hooks": "trantor init-hooks [--since <date>] [--uninstall]",
   new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]",
   recost: "trantor recost [--dry-run] [--json]",
+  "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --list --json | --version --json",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
   drill: "trantor drill [--keep]",
@@ -239,6 +240,7 @@ switch (cmd) {
   }
   case "capacity": run("bin/capacity.mjs"); break;
   case "recost": run("bin/recost.mjs"); break;
+  case "capture-handoff": run("bin/capture-handoff.mjs"); break;
   case "handoff": run("bin/baton.mjs"); break;
   case "takeover": run("bin/takeover.mjs"); break;
   case "drill": run("bin/drill-surface.mjs"); break;
@@ -418,6 +420,7 @@ switch (cmd) {
   trantor machine     add, list or remove named machines; list --tailnet discovers devices
   trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json] [--version 1 [--snapshot <id>]]
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
+  trantor capture-handoff  send a reviewed Capture bundle to a project, with crash-safe retries
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it); --card <n> (repeatable) or {"cards":[<n>]} asks the hub planner — [--json] [--snapshot <id>] [--policy <v>]
   trantor dispatch    admit planned cards through the hub: --decision <id> [--card <n>] · status <attemptId> · preflight — [--json]

@@ -1,4 +1,5 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
+import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
@@ -83,6 +84,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // optional historical ts (backfill from git/import) — accept a past epoch-ms; else now().
       const ts0 = (Number.isFinite(b.ts) && b.ts > 0 && b.ts <= now() + 864e5) ? Math.floor(b.ts) : now();
       const proj0 = canon(String(b.project || "").slice(0,80));
+      const capture = captureKey(String(b.note || "").split(/\r?\n/, 1)[0]);
+      const priorCapture = findCapture(state, proj0, "card", capture, now());
+      if (priorCapture) return json(res, 200, { ok: true, task: state.tasks.find(t => t.id === priorCapture.id) ?? { id: priorCapture.id, project: proj0 }, deduped: true });
       // Rolling dedup for auto cost-tracking sub-agent cards (source:"cc-subagent"). Collapse identical
       // invocations into ONE card per (project + normalized title): bump count, accumulate cost + tokens.
       // Keeps full board/economics visibility without the hundreds-of-dupes explosion in the FLOW view.
@@ -224,6 +228,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; }                        // #6452 — the card's drill line, rides `extra`
       if (b.source === "cc-subagent") { t._fp = subFp(b.title); if (b.agentType) t._atype = String(b.agentType).slice(0, 40); if (b.agentId) t._aid = String(b.agentId).slice(0, 80); if (b.parent) t.parent = String(b.parent).slice(0, 120); t.count = 1; if (t.status === "doing") { t._everStarted = true; t._inflight = 1; } }
       appendTaskNote(t, b, ts0);
+      rememberCapture(state, proj0, "card", capture, t.id, now());
       state.tasks.push(t); trimTasks(state);
       appendCardEvent("created", t, b.by, null, st0);
       // A COMMIT closes the focus. A focus card says "this session is working on X right now"; the

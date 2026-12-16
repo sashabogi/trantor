@@ -1,0 +1,238 @@
+import { drillEnv } from "../drill-env.mjs";
+import assert from "node:assert/strict";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { startTestHub } from "../lib/test-hub.mjs";
+import { readBundle, validateCapture } from "../../lib/capture/bundle.mjs";
+import { handoff } from "../../lib/capture/handoff.mjs";
+import { lockBundle } from "../../lib/capture/receipt.mjs";
+import { CAPTURE_KEY_TTL, findCapture, rememberCapture } from "../../hub/capture-keys.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), "capture-"));
+const dev = join(dir, "projects");
+const checkout = join(dev, "demo");
+mkdirSync(checkout, { recursive: true });
+execFileSync("git", ["init", "-q", checkout]);
+const fixtures = join(dir, "fixtures");
+mkdirSync(fixtures);
+execFileSync("tar", ["-xzf", join(root, "test/fixtures/capture/1eee291.tar.gz"), "-C", fixtures]);
+const original = join(fixtures, "fixtures/one-hour");
+const read = path => JSON.parse(readFileSync(path, "utf8"));
+const env = drillEnv({ HOME: dir, TRANTOR_DEV_ROOT: dev, RELAY_HOST_ID: "capture-test", RELAY_SESSION: "capture-test:demo", TRANTOR_NO_UPDATE_CHECK: "1" });
+let hub;
+let proxy;
+let checks = 0;
+function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
+function bundle(name, extra = false) {
+  const path = join(dir, name);
+  cpSync(original, path, { recursive: true });
+  const session = read(join(path, "session.json")); session.id = name;
+  writeFileSync(join(path, "session.json"), JSON.stringify(session));
+  const ticket = readFileSync(join(path, "tickets/1.md"), "utf8").replace("one-hour/1", `${name}/1`);
+  writeFileSync(join(path, "tickets/1.md"), ticket);
+  if (extra) writeFileSync(join(path, "tickets/2.md"), ticket.replace(`${name}/1`, `${name}/2`));
+  return path;
+}
+async function api(path, payload) {
+  const response = await fetch(`${hub.base}${path}`, payload === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  return body;
+}
+async function cli(args, url = hub.base, overrides = {}) {
+  const proc = spawn(process.execPath, [join(root, "bin/cli.mjs"), "capture-handoff", ...args, "--json"], { cwd: root, env: { ...env, RELAY_URL: url, ...overrides }, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  proc.stdout.on("data", chunk => { stdout += chunk; });
+  proc.stderr.on("data", chunk => { stderr += chunk; });
+  const [code] = await once(proc, "exit");
+  assert.ok(stdout.trim(), stderr);
+  return { code, output: JSON.parse(stdout) };
+}
+const options = source => ({ project: "demo", source, checkout, sender: "capture-test:demo", request: api, recipient: async () => "orch:demo" });
+
+try {
+  const manifest = read(join(fixtures, "schemas/fixtures/manifest.json"));
+  for (const entry of manifest.cases.filter(item => item.schema !== "bridge.v1.json")) {
+    const raw = readFileSync(join(fixtures, "schemas/fixtures", entry.file), "utf8");
+    const values = entry.file.endsWith(".jsonl") ? raw.trim().split("\n").map(JSON.parse) : [JSON.parse(raw)];
+    const definition = entry.definition || (entry.schema === "ticket.v1.json" ? "ticket" : "session");
+    check(`upstream ${entry.file}`, () => {
+      for (const value of values) {
+        if (entry.valid) assert.doesNotThrow(() => validateCapture(value, definition));
+        else assert.throws(() => validateCapture(value, definition));
+      }
+    });
+  }
+  check("complete one-hour bundle validates", () => assert.equal(readBundle(original).tickets.length, 1));
+  hub = await startTestHub({ dir: join(dir, "hub"), env: { RELAY_PERSIST_RETRY_BASE_MS: "10" } });
+  await api("/register", { session: "orch:demo", project: "demo", kind: "orch" });
+  const version = await cli(["--version"]);
+  check("CLI version advertises supported schemas", () => { assert.equal(version.code, 0); assert.deepEqual(version.output.bundle_schemas, [1]); assert.deepEqual(version.output.ticket_schemas, [1]); });
+  const list = await cli(["--list"]);
+  check("CLI lists local checkouts", () => assert.deepEqual(list.output, [{ id: "demo", checkout }]));
+
+  const bad = bundle("bad");
+  const session = read(join(bad, "session.json")); session.schema = 9;
+  writeFileSync(join(bad, "session.json"), JSON.stringify(session));
+  const before = await api("/tasks?project=demo");
+  const invalid = await cli(["demo", bad]);
+  check("unknown bundle schema has no side effects", () => { assert.equal(invalid.code, 1); assert.equal(existsSync(join(checkout, ".capture")), false); assert.equal(existsSync(join(bad, "handoff.json")), false); assert.equal(existsSync(join(bad, "handoff.lock")), false); });
+  session.schema = 1; writeFileSync(join(bad, "session.json"), JSON.stringify(session));
+  appendFileSync(join(bad, "tickets/1.md"), "\n");
+  writeFileSync(join(bad, "tickets/2.md"), readFileSync(join(bad, "tickets/1.md"), "utf8").replace("schema: 1", "schema: 9").replace("bad/1", "bad/2"));
+  const badTicket = await cli(["demo", bad]);
+  check("all tickets validated before copying or filing", () => { assert.equal(badTicket.code, 1); assert.equal(existsSync(join(checkout, ".capture")), false); });
+  check("invalid schemas file no cards", () => assert.equal(before.tasks.length, 0));
+  assert.equal((await api("/tasks?project=demo")).tasks.length, 0);
+
+  const source = bundle("happy", true);
+  mkdirSync(join(source, "tickets/dropped")); writeFileSync(join(source, "tickets/dropped/3.md"), "schema: 99");
+  appendFileSync(join(source, "timeline.jsonl"), '\n{"id":"e99999","t":3600000,"source":"mac","kind":"shot_deleted","for":"e4"}\n');
+  appendFileSync(join(source, "tickets/1.md"), "\n" + "Long observation. ".repeat(250) + "END-OF-TICKET\n");
+  const success = await cli(["demo", source]);
+  check("CLI files each card and one message", () => { assert.equal(success.code, 0, JSON.stringify(success)); assert.equal(success.output.cards.length, 2); assert.equal(success.output.message.state, "done"); });
+  const destination = join(checkout, ".capture/happy");
+  check("copy excludes dropped drafts, deleted shots, and receipt", () => { assert.ok(existsSync(join(destination, "shots/e2.jpg"))); assert.equal(existsSync(join(destination, "shots/e4.jpg")), false); assert.equal(existsSync(join(destination, "tickets/dropped")), false); assert.equal(existsSync(join(destination, "handoff.json")), false); assert.equal(existsSync(join(destination, "handoff.lock")), false); });
+  check("source receipt matches pinned schema", () => validateCapture(read(join(source, "handoff.json")), "handoff"));
+  const card = (await api(`/card?id=${success.output.cards[0].card}`)).task;
+  check("standalone card retains full ticket and drill", () => { assert.ok(card.log[0].text.startsWith("capture:happy/1\n")); assert.ok(card.log[0].text.includes("END-OF-TICKET")); assert.ok(card.drill.includes(destination)); assert.ok(card.log[0].text.includes(`Bundle: ${destination}`)); });
+  const repeated = await cli(["demo", source]);
+  check("completed retry preserves ids", () => { assert.equal(repeated.code, 0); assert.deepEqual(repeated.output.cards, success.output.cards); assert.deepEqual(repeated.output.message, success.output.message); });
+  check("git common exclude contains capture once", () => assert.equal(readFileSync(join(checkout, ".git/info/exclude"), "utf8").split("\n").filter(line => line === ".capture/").length, 1));
+
+  const retarget = await handoff({ ...options(source), project: "other" });
+  check("retarget refused", () => { assert.equal(retarget.code, 2); assert.match(retarget.errors[0], /retarget refused/); assert.equal(read(join(source, "handoff.json")).project, "demo"); });
+  appendFileSync(join(source, "tickets/1.md"), "edited\n");
+  const edited = await cli(["demo", source]);
+  check("edited filed ticket reported without refiling", () => { assert.equal(edited.code, 2); assert.match(edited.output.errors[0], /edited after submission/); assert.deepEqual(edited.output.cards, success.output.cards); });
+
+  const offline = bundle("offline", true);
+  const unavailable = await handoff({ ...options(offline), request: async (path, payload) => {
+    if (path === "/send") throw new Error("hub disconnected before message");
+    return api(path, payload);
+  } });
+  check("message outage reports partial with every filed card", () => { assert.equal(unavailable.code, 2); assert.equal(unavailable.cards.filter(card => card.state === "done").length, 2); assert.equal(unavailable.message.state, "pending"); });
+  const recovered = await cli(["demo", offline]);
+  check("message outage retry preserves cards", () => { assert.equal(recovered.code, 0); assert.deepEqual(recovered.output.cards, unavailable.cards); });
+
+  const linked = join(dir, "linked-checkout");
+  execFileSync("git", ["-C", checkout, "-c", "user.name=Capture Test", "-c", "user.email=capture@example.invalid", "commit", "--allow-empty", "-qm", "fixture"]);
+  execFileSync("git", ["-C", checkout, "worktree", "add", "--detach", linked], { stdio: "pipe" });
+  const linkedSource = bundle("linked");
+  const linkedResult = await handoff({ ...options(linkedSource), checkout: linked });
+  check("linked worktree uses git common info/exclude", () => { assert.equal(linkedResult.code, 0); assert.ok(existsSync(join(linked, ".capture/linked/session.json"))); assert.equal(readFileSync(join(checkout, ".git/info/exclude"), "utf8").split("\n").filter(line => line === ".capture/").length, 1); });
+  execFileSync("git", ["-C", checkout, "worktree", "remove", "--force", linked]);
+
+  const recopy = bundle("recopy", true);
+  const interrupted = await handoff({ ...options(recopy), request: async () => { throw new Error("offline before first card"); } });
+  assert.equal(interrupted.code, 2);
+  mkdirSync(join(recopy, "tickets/dropped"));
+  rmSync(join(recopy, "tickets/2.md"));
+  appendFileSync(join(recopy, "timeline.jsonl"), '\n{"id":"e99998","t":3600000,"source":"mac","kind":"shot_deleted","for":"e4"}\n');
+  const recopied = await cli(["demo", recopy]);
+  check("retry removes newly dropped drafts and deleted shots from destination", () => { assert.equal(recopied.code, 0); assert.equal(existsSync(join(checkout, ".capture/recopy/tickets/2.md")), false); assert.equal(existsSync(join(checkout, ".capture/recopy/shots/e4.jpg")), false); });
+
+  const locked = bundle("locked");
+  const release = lockBundle(locked);
+  try {
+    const concurrent = await cli(["demo", locked]);
+    check("concurrent handoff is excluded", () => { assert.equal(concurrent.code, 1); assert.match(concurrent.output.errors[0], /locked/); });
+  } finally { release(); }
+
+  const unsafe = bundle("unsafe");
+  rmSync(join(unsafe, "shots/e2.jpg")); symlinkSync(join(original, "shots/e2.jpg"), join(unsafe, "shots/e2.jpg"));
+  const symlink = await cli(["demo", unsafe]);
+  check("bundle symlinks refused", () => { assert.equal(symlink.code, 1); assert.match(symlink.output.errors[0], /Symlink/); });
+
+  // The proxy commits to the real hub, then kills only the CLI child it owns before returning its response.
+  async function crashAt(name, route, afterRead = false) {
+    const taskCount = (await api("/tasks?project=demo")).tasks.length;
+    const crashSource = bundle(name, true);
+    let child;
+    let killed = false;
+    proxy = createServer(async (req, res) => {
+      try {
+        const chunks = []; for await (const chunk of req) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        const upstream = await fetch(`${hub.base}${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: req.method === "GET" ? undefined : body });
+        const response = await upstream.text();
+        if (req.url === route && !killed) {
+          killed = true;
+          if (afterRead) await api("/inbox?session=orch%3Ademo&since=0");
+          child.kill("SIGKILL");
+          res.destroy();
+          return;
+        }
+        res.writeHead(upstream.status, { "content-type": "application/json" }); res.end(response);
+      } catch (error) { res.writeHead(500); res.end(JSON.stringify({ error: error.message })); }
+    });
+    proxy.listen(0, "127.0.0.1"); await once(proxy, "listening");
+    const url = `http://127.0.0.1:${proxy.address().port}`;
+    // Launch the command directly so the PID is the process that owns handoff.lock.
+    child = spawn(process.execPath, [join(root, "bin/capture-handoff.mjs"), "demo", crashSource, "--json"], { cwd: root, env: { ...env, RELAY_URL: url }, stdio: ["ignore", "pipe", "pipe"] });
+    const exited = once(child, "exit");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
+    await exited; clearTimeout(timer);
+    proxy.closeAllConnections(); await new Promise(resolveClose => proxy.close(resolveClose)); proxy = null;
+    assert.ok(killed, `did not reach ${route}`);
+    const pending = read(join(crashSource, "handoff.json"));
+    assert.equal(route === "/task" ? pending.tickets[`${name}/1`].state : pending.message.state, "pending");
+    const retry = await cli(["demo", crashSource]);
+    assert.equal(retry.code, 0, JSON.stringify(retry));
+    assert.equal(retry.output.cards.length, 2);
+    const tasks = (await api("/tasks?project=demo")).tasks;
+    assert.equal(tasks.length - taskCount, 2, "no orphan duplicate cards after crash");
+    const ids = retry.output.cards.map(ticket => ticket.card);
+    assert.equal(tasks.filter(task => ids.includes(task.id)).length, 2);
+    const messages = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.filter(message => message.text.includes(`/.capture/${name}.`));
+    assert.equal(messages.length, 1);
+    check(`SIGKILL after ${route}${afterRead ? " and inbox read" : ""} retries exactly once`, () => assert.equal(existsSync(join(crashSource, "handoff.lock")), false));
+    return retry;
+  }
+  await crashAt("card-crash", "/task");
+  const messageCrash = await crashAt("message-crash", "/send", true);
+
+  const keyMessage = { project: "demo", from: "capture-test:demo", to: "orch:demo", key: "capture:message-crash", text: "retry after trimming" };
+  const savedDir = hub.dir;
+  await new Promise(resolveWait => setTimeout(resolveWait, 100));
+  await hub.stop();
+  const statePath = join(savedDir, "bus.json");
+  const stored = read(statePath); stored.messages = []; stored.tasks = [];
+  writeFileSync(statePath, JSON.stringify(stored));
+  hub = await startTestHub({ dir: savedDir });
+  const afterRestart = await api("/send", keyMessage);
+  const afterCardTrim = await api("/task", { project: "demo", title: "retry", note: "capture:message-crash/1\nretry" });
+  check("durable keys survive hub restart and trimmed records", () => { assert.equal(afterRestart.id, messageCrash.output.message.id); assert.equal(afterCardTrim.task.id, messageCrash.output.cards[0].card); });
+  const other = await api("/send", { ...keyMessage, project: "other", to: "orch:other" });
+  check("capture keys scoped to project", () => assert.notEqual(other.id, afterRestart.id));
+  const ledger = { projectMeta: {} };
+  rememberCapture(ledger, "demo", "message", "capture:ttl", 42, 100);
+  check("dedup expires at 30 days without extending on lookup", () => { assert.equal(findCapture(ledger, "demo", "message", "capture:ttl", CAPTURE_KEY_TTL + 99).id, 42); assert.equal(findCapture(ledger, "demo", "message", "capture:ttl", CAPTURE_KEY_TTL + 100), null); });
+
+  const authHub = await startTestHub({ dir: join(dir, "auth-hub"), env: { RELAY_AUTH: "enforce" } });
+  try {
+    const identityScript = `import { loadOrCreate, signRequest } from ${JSON.stringify(new URL("../../lib/identity.mjs", import.meta.url).href)};
+      const id = loadOrCreate("capture-owner", "human");
+      const body = JSON.stringify({ name: id.name, kind: "human" });
+      const response = await fetch(process.env.CAPTURE_AUTH_HUB + "/enroll", { method: "POST", headers: { "content-type": "application/json", ...signRequest(id, { method: "POST", path: "/enroll", body }) }, body });
+      if (!response.ok) throw new Error(await response.text());`;
+    const enroll = spawn(process.execPath, ["--input-type=module", "-e", identityScript], { cwd: root, env: { ...env, CAPTURE_AUTH_HUB: authHub.base }, stdio: ["ignore", "pipe", "pipe"] });
+    let enrollmentError = ""; enroll.stderr.on("data", chunk => { enrollmentError += chunk; });
+    assert.equal((await once(enroll, "exit"))[0], 0, enrollmentError);
+    const authSource = bundle("authenticated");
+    const authResult = await cli(["demo", authSource], authHub.base, { RELAY_SESSION: "", TRANTOR_IDENTITY: "capture-owner" });
+    check("app invocation signs with existing human identity on enforcing hub", () => { assert.equal(authResult.code, 2); assert.equal(authResult.output.cards[0].state, "done"); assert.match(authResult.output.errors[0], /No orchestrator registered/); });
+  } finally { await authHub.stop(); }
+
+  console.log(`capture-handoff: ${checks} checks passed`);
+} finally {
+  if (proxy) { proxy.closeAllConnections(); proxy.close(); }
+  if (hub) await hub.stop();
+  rmSync(dir, { recursive: true, force: true });
+}

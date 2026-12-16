@@ -18,6 +18,8 @@ function emptyState() {
 
 const CARD_LOG_MAX = 40;
 const CARD_LOG_TEXT_MAX = 2000;
+// Capture cards carry the complete draft so remote seats do not need the local bundle.
+const cardLogLimit = text => String(text).startsWith("capture:") ? 256 * 1024 : CARD_LOG_TEXT_MAX;
 const CARD_LOG_BY_MAX = 120;
 const stripNulText = (value) => String(value ?? "").replace(/\u0000/g, "");
 function normalizeTaskLog(t) {
@@ -28,7 +30,7 @@ function normalizeTaskLog(t) {
     .map(e => ({
       ts: Number.isFinite(Number(e.ts)) && Number(e.ts) > 0 ? Math.floor(Number(e.ts)) : Date.now(),
       by: String(e.by || "").slice(0, CARD_LOG_BY_MAX),
-      text: stripNulText(e.text).slice(0, CARD_LOG_TEXT_MAX),
+      text: stripNulText(e.text).slice(0, cardLogLimit(e.text)),
     }))
     .slice(-CARD_LOG_MAX);
   if (!t.log.length) delete t.log;
@@ -39,7 +41,7 @@ function appendTaskLog(t, by, text, ts = Date.now()) {
   const entry = {
     ts: Number.isFinite(Number(ts)) && Number(ts) > 0 ? Math.floor(Number(ts)) : Date.now(),
     by: String(by || "").slice(0, CARD_LOG_BY_MAX),
-    text: stripNulText(text).slice(0, CARD_LOG_TEXT_MAX),
+    text: stripNulText(text).slice(0, cardLogLimit(text)),
   };
   const log = Array.isArray(t.log) ? t.log : [];
   log.push(entry);

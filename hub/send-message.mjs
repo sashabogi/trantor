@@ -1,3 +1,4 @@
+import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 
 export function sendMessage(ctx, auth, b) {
@@ -15,7 +16,12 @@ export function sendMessage(ctx, auth, b) {
   const fromProj = state.peers[b.from]?.project || (b.from && b.from.includes(":") ? b.from.split(":").pop() : "");
   const re = Number.isFinite(Number(b.re)) && Number(b.re) > 0 ? Number(b.re) : 0;
   const kind = String(b.kind || "").slice(0, 40);
-  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project: String(b.project || fromProj || "").slice(0, 80) };
+  const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
+  const rawProject = String(b.project || fromProj || "").slice(0, 80);
+  const project = key ? ctx.canon(rawProject) : rawProject;
+  const priorCapture = findCapture(state, project, "message", key, now());
+  if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
+  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project };
   if (re) msg.re = re;
   if (kind) msg.kind = kind;
   if (b.wake === false) msg.wake = false;
@@ -26,6 +32,7 @@ export function sendMessage(ctx, auth, b) {
     peer.phase = "idle";
     peer.phaseSince = msg.ts;
   }
+  rememberCapture(state, project, "message", key, msg.id, now());
   state.messages.push(msg); if (state.messages.length > 5000) state.messages.splice(0, 1000);
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
