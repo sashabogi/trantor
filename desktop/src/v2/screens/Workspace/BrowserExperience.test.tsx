@@ -132,3 +132,14 @@ it("accepts Cmd-L from the native page only for this project", async () => {
   await act(async () => emit("browser://focus-address", { project }));
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
 });
+it("keeps the hidden session preference when wide browsing over a narrow document", async () => {
+  vi.stubGlobal("innerWidth", 700);
+  localStorage.setItem("trantor.v2.workspace.chatOpen", "false");
+  await mount();
+  await act(async () => setOpenIntent(project, {kind: "file", path: "a.ts"}));
+  const before = localStorage.getItem("trantor.v2.workspace.chatOpen");
+  expect(host.querySelector('[aria-label="Browser"]')).toBeTruthy();
+  await click('[aria-label="Browser"]');
+  await click('[aria-label="Browser"]');
+  expect(localStorage.getItem("trantor.v2.workspace.chatOpen")).toBe(before);
+});

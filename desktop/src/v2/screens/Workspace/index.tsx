@@ -233,9 +233,10 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const session = useChatColumn();
   useEffect(() => { setPeek(false); }, [project, sessionCenter]);
   const revealPreview = useLatest(() => {
-    s.setBrowserMax(defaultBrowserMode() === "wide");
+    const wide = defaultBrowserMode() === "wide";
+    s.setBrowserMax(wide);
     if (!sessionCenter) setPeek(true);
-    else if (narrow) chatCol.show(true);
+    else if (narrow && !wide) chatCol.show(true);
   });
   const preview = usePreviewDock(project, s.previews, revealPreview);
   usePreviewDiscovery(project, seats, sessionCenter || peek || browserMax);
@@ -368,10 +369,11 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const [browserFocus, setBrowserFocus] = useState(0);
   const browserShown = browserFull || (sessionCenter ? preview.open : peek);
   const openBrowser = useLatest(() => {
+    const wide = browserShown ? browserFull : defaultBrowserMode() === "wide";
     preview.setOpen(true);
     setPeek(true);
-    if (!browserShown) s.setBrowserMax(defaultBrowserMode() === "wide");
-    if (narrow) chatCol.show(true);
+    s.setBrowserMax(wide);
+    if (narrow && !wide) chatCol.show(true);
     setBrowserFocus(n => n + 1);
   });
   const toggleBrowser = () => {
