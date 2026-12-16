@@ -157,10 +157,10 @@ describe("the page strip (artboard D)", () => {
 });
 
 describe("the F1 toolbar", () => {
-  it("keeps the wave-1 buttons and gains Inspector and Devices", async () => {
+  it("keeps the wave-1 buttons, Inspector and device size choices", async () => {
     await sendState(PAGED());
     await mount();
-    for (const label of ["Back", "Forward", "Reload", "Wide browser mode", "Pop out into its own window", "Inspect the page", "Devices", "More"]) {
+    for (const label of ["Back", "Forward", "Reload", "Wide browser mode", "Pop out into its own window", "Inspect the page", "Desktop", "Tablet", "Phone", "More"]) {
       expect(button(label)).not.toBeNull();
     }
     expect(button("Screenshot to chat")).toBeNull();
@@ -186,15 +186,15 @@ describe("the F1 toolbar", () => {
     expect(host.textContent).not.toContain("could not open");
   });
 
-  it("toggles the device bar from the Devices button", async () => {
+  it("toggles advanced device controls from More", async () => {
     await sendState(PAGED());
     await mount();
-    expect(button("Devices")?.getAttribute("aria-pressed")).toBe("false");
-    await click(button("Devices"));
-    expect(button("Devices")?.getAttribute("aria-pressed")).toBe("true");
+    await click(button("More"));
+    await click(text("Device emulation"));
     expect(host.textContent).toContain("iPhone 15");
     expect(host.textContent).toContain("Done");
-    await click(button("Devices"));
+    await click(button("More"));
+    await click(text("Device emulation"));
     expect(host.textContent).not.toContain("iPhone 15");
   });
 });
@@ -484,7 +484,7 @@ describe("the device bar and the letterbox (artboard F2)", () => {
   const widthInput = () => host.querySelector<HTMLInputElement>('input[aria-label="Device width"]');
   const heightInput = () => host.querySelector<HTMLInputElement>('input[aria-label="Device height"]');
 
-  const openDevices = async () => { await click(button("Devices")); };
+  const openDevices = async () => { await click(button("More")); await click(text("Device emulation")); };
 
   it("offers the contract's presets and emulates the pick", async () => {
     await sendState(PAGED());

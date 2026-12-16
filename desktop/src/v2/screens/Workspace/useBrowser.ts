@@ -2,8 +2,9 @@
 // browser://state event — the tab renders from events and never polls (#14489 contract, #14505).
 // B1/B5's Rust commands land in parallel, so every call tolerates a missing backend and leaves the
 // empty state standing (#14516).
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { rememberedDevice, rememberDevice } from "./browserDevicePreference";
 import { listen } from "@tauri-apps/api/event";
 import {
   BROWSER_ASK_EVENT, BROWSER_STATE_EVENT, EMPTY_BROWSER_STATE,
@@ -131,7 +132,7 @@ export function useBrowser(project: string): BrowserView {
     selectPage: page => send("browser_select_page", { page }),
     zoom: level => send("browser_zoom", { level }),
     setUserAgent: preset => perform("browser_set_user_agent", { preset }),
-    emulate: device => send("browser_emulate", { device }),
+    emulate: device => { rememberDevice(project, device); send("browser_emulate", { device }); },
     findClear: () => send("browser_find_clear", {}),
     permissionRevoke: host => invoke("browser_permission_revoke", { project, host }).then(() => true).catch(() => false),
     clearStorage: () => perform("browser_clear_storage", {}),
@@ -139,6 +140,15 @@ export function useBrowser(project: string): BrowserView {
     find: (text, backwards) => call<{ found: boolean }>("browser_find", { text, backwards }).then(r => r?.found ?? null),
     favoriteToggle: (url, title) => call<boolean>("browser_favorite_toggle", { url, title }),
   }), [send, call, perform, project]);
+
+  const restoredDeviceProject = useRef<string | null>(null);
+  useEffect(() => {
+    if (!read || state.project !== project || restoredDeviceProject.current === project) return;
+    restoredDeviceProject.current = project;
+    const device = rememberedDevice(project);
+    // A mounted toolbar must not replace emulation already running in another window.
+    if (state.emulation === null && device) commands.emulate(device);
+  }, [commands, project, read, state.project, state.emulation]);
 
   const load = useMemo<BrowserLoad>(() => ({
     history: () => call<BrowserHistoryEntry[]>("browser_history", {}),

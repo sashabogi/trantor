@@ -40,7 +40,7 @@ const resized = () => calls.filter(c => c.command === "browser_bar_resize").slic
 it("renders one-page strip, shared controls and Put back without placing the native page", async () => {
   await mount();
   expect(host.querySelector('[role="tablist"]')).not.toBeNull();
-  for (const name of ["Back", "Forward", "Reload", "Devices", "Inspect the page", "More"]) expect(button(name)).not.toBeNull();
+  for (const name of ["Back", "Forward", "Reload", "Desktop", "Tablet", "Phone", "Inspect the page", "More"]) expect(button(name)).not.toBeNull();
   expect(button("Maximize the browser")).toBeNull();
   await click(button("Put back into the Workspace"));
   expect(calls).toContainEqual({ command: "browser_put_back", args: { project: "trantor" } });

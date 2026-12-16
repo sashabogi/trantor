@@ -2,12 +2,13 @@ import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Icon as UIIcon } from "../../ui/Icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, Smartphone, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, X } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { PanelToggle } from "../../ui/PanelToggle";
 import { useEscape } from "../../ui/useEscape";
 import { addressToUrl, hostOf, zoomStep } from "./browserModel";
+import { BrowserDeviceControl } from "./BrowserDeviceControl";
 import { BrowserDeviceBar } from "./BrowserDeviceBar";
 import { BrowserFindBar } from "./BrowserFindBar";
 import { BrowserMoreMenu } from "./BrowserMoreMenu";
@@ -99,7 +100,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
           onSelect={commands.selectPage} onClose={commands.closePage} onNew={() => commands.newPage(null)} />
       )}
 
-      <div className={`flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 ${onPutBack ? "h-10" : "py-1.5"}`}>
+      <div className={`@container/browser-toolbar flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 ${onPutBack ? "h-10" : "py-1.5"}`}>
         <IconButton label="Back" title={state.can_back ? "Go back one page" : "Nothing to go back to"} size={28} disabled={!state.can_back} onClick={commands.back}><UIIcon icon={ArrowLeft} size={14} aria-hidden /></IconButton>
         {!narrow && <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><UIIcon icon={ArrowRight} size={14} aria-hidden /></IconButton>}
         <IconButton label="Reload" title="Reload the page" size={28} onClick={commands.reload}><UIIcon icon={RotateCw} size={14} aria-hidden /></IconButton>
@@ -113,13 +114,8 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitAddress(); } }} />
         </label>
         {!narrow && <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><UIIcon icon={Code2} size={14} aria-hidden /></IconButton>}
-        {!narrow && (onPutBack && state.emulation ? (
-          <button type="button" aria-label="Devices" title={`Device · ${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`}
-            aria-pressed={devicesOn} onClick={() => setDevicesOn(o => !o)}
-            className={`v2-control inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border-0 px-2 ${devicesOn ? "bg-[var(--v2-accent-soft)] text-[var(--v2-text)]" : "bg-transparent text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)]"}`}>
-            <UIIcon icon={Smartphone} size={14} aria-hidden /><span className="v2-mono text-v2-small">{state.emulation.w}</span>
-          </button>
-        ) : <IconButton label="Devices" title="Device emulation" size={28} aria-pressed={devicesOn} onClick={() => setDevicesOn(o => !o)}><UIIcon icon={Smartphone} size={14} aria-hidden /></IconButton>)}
+        <BrowserDeviceControl device={state.emulation} narrow={narrow} onChange={commands.emulate} />
+        {onPutBack && state.emulation && <span title={`${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`} className="v2-mono text-v2-small">{state.emulation.w}</span>}
         {designToggle}
         <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />
         {onPutBack ? (
