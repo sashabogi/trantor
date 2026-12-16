@@ -67,6 +67,12 @@ export function readSizes(project: string, mode: Mode, right: RightPane = "chat"
   return out;
 }
 
+/** Commit an explicit preview width through the same channel as its drag handle. */
+export function savePreviewWidth(project: string, mode: Mode, value: number): void {
+  write(sizeKey(mode, project, "preview"), value);
+  window.dispatchEvent(new CustomEvent<SizeChange>(SIZE_EVENT, { detail: { mode, project, dim: "chat", value, right: "preview" } }));
+}
+
 /** Desired sizes for one project and mode: live values while dragging, saved on commit and reset. */
 export function useLayoutSizes(project: string, mode: Mode, right: RightPane = "chat") {
   const scope = `${mode}\u0000${project}\u0000${right}`;

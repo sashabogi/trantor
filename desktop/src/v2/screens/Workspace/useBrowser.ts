@@ -4,6 +4,7 @@
 // empty state standing (#14516).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { resizeBrowserColumn } from "./browserColumn";
 import { rememberedDevice, rememberDevice } from "./browserDevicePreference";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -132,7 +133,7 @@ export function useBrowser(project: string): BrowserView {
     selectPage: page => send("browser_select_page", { page }),
     zoom: level => send("browser_zoom", { level }),
     setUserAgent: preset => perform("browser_set_user_agent", { preset }),
-    emulate: device => { rememberDevice(project, device); send("browser_emulate", { device }); },
+    emulate: device => { resizeBrowserColumn(project, device); rememberDevice(project, device); send("browser_emulate", { device }); },
     findClear: () => send("browser_find_clear", {}),
     permissionRevoke: host => invoke("browser_permission_revoke", { project, host }).then(() => true).catch(() => false),
     clearStorage: () => perform("browser_clear_storage", {}),
@@ -147,8 +148,8 @@ export function useBrowser(project: string): BrowserView {
     restoredDeviceProject.current = project;
     const device = rememberedDevice(project);
     // A mounted toolbar must not replace emulation already running in another window.
-    if (state.emulation === null && device) commands.emulate(device);
-  }, [commands, project, read, state.project, state.emulation]);
+    if (state.emulation === null && device) send("browser_emulate", { device });
+  }, [send, project, read, state.project, state.emulation]);
 
   const load = useMemo<BrowserLoad>(() => ({
     history: () => call<BrowserHistoryEntry[]>("browser_history", {}),

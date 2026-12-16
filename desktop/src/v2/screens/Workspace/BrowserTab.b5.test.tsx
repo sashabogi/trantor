@@ -707,7 +707,7 @@ describe("the wave-2 model", () => {
   });
 
   it("keeps the contract's device presets and user agents", () => {
-    expect(DEVICE_PRESETS).toHaveLength(6);
+    expect(DEVICE_PRESETS).toHaveLength(11);
     expect(DEVICE_PRESETS[0]).toEqual(IPHONE);
     expect(DEVICE_PRESETS[3]).toEqual({ name: "iPad", w: 820, h: 1180, mobile: true });
     expect(DEVICE_PRESETS[4]).toEqual({ name: "Laptop", w: 1280, h: 800, mobile: false });

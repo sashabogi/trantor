@@ -69,7 +69,7 @@ export function SessionColumn({ frame, working, children }: { frame: ColumnFrame
 const PREVIEW_LABELS = { rail: "Preview rail", column: "Preview column", drawer: "Preview drawer", resize: "Resize preview", expand: "Open preview", expandTitle: "Open browser and previews" };
 
 export function PreviewColumn({ frame, children }: { frame: ColumnFrame; children: ReactNode }) {
-  return <SideColumn frame={frame} side="right" railWidth={RAIL.chat} labels={PREVIEW_LABELS}
+  return <SideColumn hideRail frame={frame} side="right" railWidth={RAIL.chat} labels={PREVIEW_LABELS}
     icon={<UIIcon icon={Globe} size={16} aria-hidden />}>
     {children}
   </SideColumn>;

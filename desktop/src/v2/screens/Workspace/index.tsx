@@ -373,6 +373,12 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   const browserFull = s.browserPresentation.state === "wide";
   const [browserFocus, setBrowserFocus] = useState(0);
   const browserShown = s.browserPresentation.state !== "closed";
+  useEffect(() => {
+    if (narrow && sessionCenter && s.browserPresentation.state === "side" && !chatCol.shown) {
+      s.browserPresentation.change("closed");
+      preview.setOpen(false);
+    }
+  }, [narrow, sessionCenter, chatCol.shown, s.browserPresentation.state, s.browserPresentation.change, preview.setOpen]);
   const openBrowser = useLatest(() => {
     preview.setOpen(true);
     if (!browserShown) s.browserPresentation.open();
@@ -540,7 +546,7 @@ function WorkspaceRight(s: WorkspaceModel) {
       <SessionNavigation {...s} />
       <WorkspaceBody {...s} />
     </SessionColumn>
-    {s.preview.present && <FoldedPreview active={s.preview.active} peek={s.peek} setPeek={s.setPeek}>
+    {s.preview.present && <FoldedPreview project={s.project} workspace={s.workspaceRef} peek={s.peek} setPeek={s.setPeek}>
       <LiveBrowser {...s} />
     </FoldedPreview>}
     </>

@@ -8,7 +8,7 @@ import { HubClient } from "../../../shared/api/client";
 import { setOpenIntent } from "../../shell/openIntent";
 import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
+import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, type BrowserState, type BrowserDevice } from "./browserModel";
 import { previewStore } from "./previewStore";
 import { togglePanel } from "../../shell/panelSlots";
 import { WorkspaceScreen } from "./index";
@@ -59,6 +59,12 @@ beforeEach(() => {
     if (command === "browser_open") {
       if (holdOpen) await new Promise<void>(resolve => { finishOpen = resolve; });
       return current;
+    }
+    if (command === "browser_emulate") {
+      // SAFETY: this command's validated device payload is mirrored by the native-state fixture.
+      const { device } = args as { device: BrowserDevice | null };
+      current = { ...current, emulation: device };
+      await emit(BROWSER_STATE_EVENT, current);
     }
     if (command === "browser_design_mode") design(args);
     if (command === "browser_set_visible") visible(args);
@@ -217,4 +223,44 @@ it("uses the top-bar toggle to close and restore the last placement", async () =
   await act(async () => { togglePanel("right"); });
   expect(host.querySelector('[data-browser-mode="side"]')).toBeTruthy();
   expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
+});
+
+it("resizes the side column for a phone, lets its drag handle override, and restores Desktop width", async () => {
+  vi.stubGlobal("innerWidth", 1800);
+  localStorage.setItem("trantor.browser.defaultMode", "column");
+  localStorage.setItem(`trantor.v2.layout.v1.orchestrator.${project}.preview`, "620");
+  await mount(); await click('[aria-label="Browser"]');
+  const width = () => host.querySelector<HTMLElement>('[aria-label="Preview column"]')?.style.width;
+  expect(width()).toBe("620px");
+  await click('[aria-label="Phone"]'); await click('[role="menuitemradio"][aria-label="iPhone SE"]');
+  expect(width()).toBe("391px");
+  const grip = host.querySelector('[aria-label="Resize preview"]')!;
+  await act(async () => grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+  expect(width()).toBe("407px");
+  await click('[aria-label="Close browser"]'); await click('[aria-label="Browser"]');
+  expect(width()).toBe("407px");
+  await click('[aria-label="Desktop"]');
+  expect(width()).toBe("620px");
+});
+it("closes a narrow side drawer with Escape without leaving a rail", async () => {
+  vi.stubGlobal("innerWidth", 700);
+  localStorage.setItem("trantor.browser.defaultMode", "column");
+  await mount(); await click('[aria-label="Browser"]');
+  expect(host.querySelector('[aria-label="Preview drawer"]')).toBeTruthy();
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(host.querySelector('[aria-label="Preview drawer"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
+  await act(async () => { togglePanel("right"); });
+  expect(host.querySelector('[aria-label="Preview drawer"]')).toBeTruthy();
+});
+it("uses the same device width beside an open document", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "column");
+  await mount(); await click('[aria-label="Browser"]');
+  await act(async () => setOpenIntent(project, { kind: "file", path: "a.ts" }));
+  await click('[aria-label="Browser"]');
+  await click('[aria-label="Phone"]'); await click('[role="menuitemradio"][aria-label="iPhone SE"]');
+  expect(host.querySelector<HTMLElement>('[aria-label="Preview peek"]')?.style.width).toBe("391px");
+  await click('[aria-label="Close browser"]');
+  expect(host.querySelector('[aria-label="Preview peek"]')).toBeNull();
+  expect(host.querySelector('[aria-label^="Peek preview"]')).toBeNull();
 });

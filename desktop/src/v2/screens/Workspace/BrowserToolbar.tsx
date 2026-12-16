@@ -36,12 +36,13 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   useEffect(() => { if (focusAddress) { address.current?.focus(); address.current?.select(); } }, [focusAddress]);
   const [findOpen, setFindOpen] = useState(false);
   const [devicesOn, setDevicesOn] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<BrowserPanelTab | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const overlayOpen = moreOpen || panelTab !== null || settingsOpen;
+  const overlayOpen = deviceMenuOpen || moreOpen || panelTab !== null || settingsOpen;
   // The tab hides its native page for popovers; the pop-out has its own overlay webview.
   useEffect(() => {
     onOverlayChange?.(overlayOpen);
@@ -120,7 +121,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitAddress(); } }} />
         </label>
         {!narrow && <IconButton label="Inspect the page" title="Inspect the page (Web Inspector)" size={28} onClick={inspect}><UIIcon icon={Code2} size={14} aria-hidden /></IconButton>}
-        <BrowserDeviceControl device={state.emulation} narrow={narrow} onChange={commands.emulate} />
+        <BrowserDeviceControl onOverlayChange={setDeviceMenuOpen} device={state.emulation} narrow={narrow} onChange={commands.emulate} />
         {onPutBack && state.emulation && <span title={`${state.emulation.name} ${state.emulation.w}×${state.emulation.h}`} className="v2-mono text-v2-small">{state.emulation.w}</span>}
         {designToggle}
         <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--v2-edge-2)]" />

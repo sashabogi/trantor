@@ -86,6 +86,11 @@ export const DEVICE_PRESETS: readonly BrowserDevice[] = [
   { name: "iPad", w: 820, h: 1180, mobile: true },
   { name: "Laptop", w: 1280, h: 800, mobile: false },
   { name: "Desktop", w: 1920, h: 1080, mobile: false },
+  { name: "iPad mini", w: 768, h: 1024, mobile: true },
+  { name: "iPad Pro 11", w: 834, h: 1194, mobile: true },
+  { name: "Galaxy Tab S9", w: 640, h: 1024, mobile: true },
+  { name: "Pixel 8 Pro", w: 448, h: 997, mobile: true },
+  { name: "Galaxy S24", w: 360, h: 780, mobile: true },
 ];
 
 const ZOOM_MIN = 0.3;
