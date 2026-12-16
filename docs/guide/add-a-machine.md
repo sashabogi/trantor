@@ -11,6 +11,14 @@ A machine is a computer that runs seats: a laptop, a desktop in your office, or 
 5. Pin the project to the same hub with `trantor hub set <project> <hub-url>`. Use a URL reachable from both computers, rather than a loopback address. Run `trantor connect` from the remote checkout to wire its agent tools.
 6. For an invite-only hub, the remote computer needs an authorized human key that can enroll its seats. If it has none, run `trantor invite --name office-computer --scope <project>:owner` on your authorized computer. On the remote computer, set `url` in `~/.agent-bus/config.json` to that hub (enrollment reads the global URL), run `trantor enroll <token>`, then set `ownerIdentity` to `human` in that config. Preserve its other config fields. The invite grants ownership only for the named project; the runners enroll with their own project write keys.
 
+## Keep an idle machine visible
+
+On the remote computer, run `trantor machine heartbeat install --project <project>` to send signed health readings to that project's hub every 30 seconds, even with no seats. The service uses the host's project key or the configured `ownerIdentity`. One service runs per account. Reinstall to change the project. Setting `healthHeartbeat` to `false` pauses reporting.
+
+The macOS LaunchAgent runs while you are logged in. Linux uses a systemd user service (a system service for root). For a user service to run after logout, enable lingering with `loginctl enable-linger "$(id -un)"`.
+
+Check `trantor machine heartbeat status` for a recent successful beat. `trantor doctor` warns when the service is missing, stopped, or failing to publish. Remove it with `trantor machine heartbeat uninstall`.
+
 ## Add and name it
 
 Open **Settings → Machines → Add a machine**. Select an online device from the tailnet list, then enter your own name, such as “Office Mac Studio.” Check the SSH destination; add your remote login name if needed. Choose **Check and add**.

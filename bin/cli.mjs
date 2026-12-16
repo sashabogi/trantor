@@ -21,7 +21,7 @@ const WRITERS = {
   relay: "trantor relay [run|install|status|uninstall] [--json]",
   secrets: "trantor secrets <list|set|remove|migrate> [--json] [--dry-run]",
   keys: "trantor keys <status|migrate|prune> [--json] [--dry-run] [--include-tests] [--apply] [--idle-days N]",
-  machine: "trantor machine <self|add|list|remove> [options]",
+  machine: "trantor machine <self|add|list|remove> [options] | heartbeat install [--project <name>] | heartbeat status | heartbeat uninstall",
   memory: "trantor memory check [--project <dir>] [--json] [--strict] | pin <note> | --all [--dry-run]",
   advise: "trantor advise [--demo] [--json] [--card N] [--snapshot ID] [--policy V]",
   dispatch: "trantor dispatch --decision <id> [--card N] [--json] | status <attemptId> | preflight [--snapshot ID]",
@@ -418,6 +418,7 @@ switch (cmd) {
   trantor genesis-kickoff  internal wake prompt selector from the checkout + signed project board
   trantor balances    how much credit is left on each CONFIGURED provider (from your profile) — refill before you stall — [--json]
   trantor machine     add, list or remove named machines; list --tailnet discovers devices
+  trantor machine heartbeat install [--project <name>] | status | uninstall
   trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json] [--version 1 [--snapshot <id>]]
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
   trantor capture-handoff  send a reviewed Capture bundle to a project, with crash-safe retries
