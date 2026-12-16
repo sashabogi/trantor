@@ -1,4 +1,5 @@
 import { TerminalSelectionHint } from "./TerminalSelectionHint";
+import { TerminalScrollbar, trackScrollback, type PaneScroll, type TermScroll } from "./TerminalScrollbar";
 import { attachTerminalInteraction, copyTerminalSelection, terminalDataAllowed, TERMINAL_SELECTION_OPTIONS } from "./terminalInteraction";
 import { Button } from "../../v2/ui/Button";
 import { useChatContextEnabled } from "../../v2/ui/chatContextSettings";
@@ -7,7 +8,7 @@ import { addSelectionToChat, selectionContext } from "../../v2/screens/Workspace
 // onData goes straight back to Rust.
 // HONESTY RULE: without a local herdr surface, an online hub peer gets a stated remote-live
 // fallback; an offline peer keeps the no-pane ghost, never an imitation of a live terminal.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
@@ -53,7 +54,7 @@ export type PaneDragDropEvent =
 // The three xterm objects collapse into ONE session because they share a lifetime: terminal, fit
 // addon and webgl addon are used together and disposed as a unit.
 export type PaneSession = {
-  readonly viewport?: Pick<Terminal, "buffer" | "scrollToLine" | "scrollToBottom">;
+  readonly viewport?: Pick<Terminal, "buffer" | "scrollToLine" | "scrollToBottom" | "onWriteParsed" | "onRender">;
   getSelection?(): string;
   onSelectionChange?(cb: () => void): { dispose(): void };
   onData(cb: (data: string) => void): { dispose(): void };
@@ -72,6 +73,7 @@ export type TerminalDeps = {
   termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, machine?: string | null): Promise<number>;
   termWrite(sub: number, data: string): Promise<string>;
   termResize(sub: number, cols: number, rows: number): Promise<void>;
+  termScroll?: TermScroll;
   termDetach(sub: number): Promise<void>;
   /** Webview-level drag-drop subscription (#5949); returns the unsubscribe. Injectable so the
    *  drop path is driven by a real object in tests, like every other dep here. */
@@ -148,6 +150,7 @@ export const DEFAULT_TERMINAL_DEPS: TerminalDeps = {
   termAttach,
   termWrite,
   termResize,
+  termScroll: (sub, offset) => invoke<PaneScroll>("term_scroll", { sub, offset }),
   termDetach,
   subscribeDragDrop: handler => {
     let off: (() => void) | undefined;
@@ -208,9 +211,10 @@ function mountTerminal(host: HTMLDivElement, project: string, surface: string, a
 // reader input. Remember only deliberate scrolling, with the cached renderer.
 const readingOffsets = new WeakMap<PaneSession, number>();
 
-function trackViewport(host: HTMLElement, session: PaneSession) {
+function trackViewport(host: HTMLElement, session: PaneSession, scroll: TermScroll | undefined, publish: (p: PaneScroll | null) => void) {
   const term = session.viewport;
   if (!term) return;
+  const history = trackScrollback(session, scroll, publish);
   let frame = 0;
   let reading = false;
   let slot: Element | null | undefined;
@@ -253,12 +257,22 @@ function trackViewport(host: HTMLElement, session: PaneSession) {
   };
   viewport?.addEventListener("scroll", onScroll);
   return {
+    attach: history.attach,
+    seek(offset: number) {
+      if (term.buffer.active.type === "alternate") void history.seek(offset);
+      else {
+        readingOffsets.set(session, offset);
+        restore();
+      }
+    },
     sync(fitted = false) {
       const nextSlot = host.closest("[data-agent-slot]");
       if (!visible()) {
+        history.show(false);
         shown = false;
         return;
       }
+      history.show(true);
       if (shown && slot === nextSlot && !fitted) return;
       shown = true;
       slot = nextSlot;
@@ -269,6 +283,7 @@ function trackViewport(host: HTMLElement, session: PaneSession) {
       frame = requestAnimationFrame(restore);
     },
     dispose() {
+      history.dispose();
       cancelAnimationFrame(frame);
       host.removeEventListener("wheel", gesture, true);
       host.removeEventListener("pointerdown", gesture, true);
@@ -295,6 +310,8 @@ function SeatTerminal({
   // A visible runner still supports selection and scrolling. Its only prompt path is the bus.
   const acceptsInput = interactive && !readOnly;
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const hostId = useId();
+  const [position, setPosition] = useState<PaneScroll | null>(null);
   const viewportRef = useRef<ReturnType<typeof trackViewport>>(undefined);
   // A portal can move between equal-size slots without a ResizeObserver tick.
   useLayoutEffect(() => { viewportRef.current?.sync(); });
@@ -380,7 +397,7 @@ function SeatTerminal({
     subRef.current = null;
     const { session, release } = mountTerminal(hostRef.current, project, surface, agent,
       agent === "orchestrator" && !surfaceMachine, deps.createSession);
-    const viewport = trackViewport(hostRef.current, session);
+    const viewport = trackViewport(hostRef.current, session, surfaceMachine ? undefined : deps.termScroll, setPosition);
     viewportRef.current = viewport;
     viewport?.sync();
     setSelectedText("");
@@ -479,6 +496,7 @@ function SeatTerminal({
         input.enable(acceptsInputRef.current);
         if (hostRef.current?.contains(document.activeElement)) input.focus();
         resizeNow();
+        viewport?.attach(sub);
       })
       .catch(err => {
         if (alive) session.writeln(`\r\nterminal attach failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -638,7 +656,9 @@ function SeatTerminal({
       {selectionEnabled && selectedText && <div className="absolute right-2 top-2 z-10">
         <Button onPointerDown={event => event.preventDefault()} onClick={() => addSelectionToChat(project, selectionContext(`Terminal ${agent} · pane ${surface}${surfaceMachine ? ` · ${surfaceMachine}` : ""}`, selectedText))}>Add to chat</Button>
       </div>}
-      <div ref={hostRef} className="h-full min-h-0 px-2 pt-1" />
+      <div id={hostId} ref={hostRef} className="h-full min-h-0 px-2 pt-1 [&_.xterm-viewport]:[scrollbar-width:none]" />
+      {position && <TerminalScrollbar position={position} controls={hostId}
+        seek={offset => viewportRef.current?.seek(offset)} />}
       <TerminalSelectionHint />
       {latencyMs !== null && latencyMs >= SLOW_ECHO_MS && (
         <div className="v2-mono absolute right-2 top-1 text-v2-micro text-[var(--v2-faint,#90929A)]">

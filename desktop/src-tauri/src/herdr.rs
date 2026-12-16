@@ -262,6 +262,34 @@ fn terminal_id_from_pane_get(raw: &str) -> Option<String> {
     if id.is_empty() { None } else { Some(id.to_string()) }
 }
 
+// An attached client paints a screenful in the alternate buffer. Only herdr
+// knows the length and position of the history behind it (#16619).
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) struct PaneScroll {
+    offset_from_bottom: u64,
+    max_offset_from_bottom: u64,
+    viewport_rows: u16,
+}
+
+fn scroll_from_reply(raw: &str) -> Result<PaneScroll, String> {
+    let reply: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    serde_json::from_value(reply["result"]["pane"]["scroll"].clone())
+        .map_err(|_| "herdr did not return a pane scroll position".to_string())
+}
+
+pub(crate) fn pane_scroll(pane: &str, offset: Option<u64>) -> Result<PaneScroll, String> {
+    let mut params = serde_json::json!({ "pane_id": pane });
+    let method = match offset {
+        Some(lines) => {
+            params["offset_from_bottom"] = lines.into();
+            "pane.scroll"
+        }
+        None => "pane.get",
+    };
+    let req = serde_json::json!({ "id": "trantor:scroll", "method": method, "params": params });
+    scroll_from_reply(&request_within(&req, Duration::from_millis(500))?)
+}
+
 /// Which agent herdr detected in `target` ("claude", "codex", ...) and its lifecycle state, from
 /// one `agent.get` (#14022: the mode menu only speaks Claude Code's Shift+Tab cycle).
 pub(crate) fn agent_kind_and_status(target: &str) -> (Option<String>, Option<String>) {
@@ -428,6 +456,18 @@ fn map_prompt_response(raw: &str) -> Result<PromptOutcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_scroll_reads_the_server_offset_and_rejects_missing_history() {
+        let raw = r#"{"result":{"type":"pane_info","pane":{"scroll":{"offset_from_bottom":9023,"max_offset_from_bottom":9023,"viewport_rows":24}}}}"#;
+        let scroll = scroll_from_reply(raw).expect("herdr pane.scroll reply");
+        assert_eq!(scroll.offset_from_bottom, 9023);
+        assert_eq!(scroll.max_offset_from_bottom, 9023);
+        assert_eq!(scroll.viewport_rows, 24);
+        assert!(scroll_from_reply(PANE_NO_AGENT).is_err());
+        assert!(scroll_from_reply(PANE_GET).is_err());
+    }
+
     // #14531: captured from herdr 0.9.5 for a pane whose shell outlived its claude.
     const PANE_NO_AGENT: &str = r#"{"id":"t","error":{"code":"agent_not_found","message":"agent target w4:p1 not found"}}"#;
     const PANE_GET: &str = r#"{"id":"t","result":{"type":"pane_info","pane":{"pane_id":"w4:p1","terminal_id":"term_660f7d7c279fe1","workspace_id":"w4","tab_id":"w4:t1","focused":false}}}"#;

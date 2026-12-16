@@ -511,6 +511,21 @@ pub fn term_write(
 }
 
 #[tauri::command]
+pub(crate) async fn term_scroll(
+    sub: u64,
+    offset: Option<u64>,
+    terminals: State<'_, TerminalManager>,
+) -> Result<crate::herdr::PaneScroll, String> {
+    let session = terminals.session(sub)?;
+    let pane = session
+        .target
+        .as_deref()
+        .filter(|target| !target.starts_with("remote:") && !session.reaped.load(Ordering::SeqCst))
+        .ok_or_else(|| "terminal has no live local pane".to_string())?;
+    crate::herdr::pane_scroll(pane, offset)
+}
+
+#[tauri::command]
 pub fn term_resize(
     sub: u64,
     cols: u16,

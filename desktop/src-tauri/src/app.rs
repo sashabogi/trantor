@@ -409,6 +409,7 @@ pub fn run() {
             remote_terminal::remote_herdr_surface,
             terminal::term_write,
             terminal::term_resize,
+            terminal::term_scroll,
             terminal::term_detach,
             shell_terminal::term_shell_open,
             browser::commands::browser_open,

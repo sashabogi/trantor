@@ -84,6 +84,7 @@ describe("TerminalPane", () => {
       expect(buf.viewportY).toBe(buf.baseY);
       expect(buf.getLine(buf.viewportY + terminal.rows - 1)?.translateToString(true)).toBe("last line");
     };
+    const frame = () => act(async () => { await new Promise(requestAnimationFrame); });
     try {
       await show(false);
       d.emitBytes(new TextEncoder().encode("old output\r\n".repeat(9043) + "last line"));
@@ -96,7 +97,7 @@ describe("TerminalPane", () => {
       const viewport = host.querySelector<HTMLElement>(".xterm-viewport")!;
       terminal.scrollToTop();
       viewport.dispatchEvent(new Event("scroll"));
-      await new Promise(requestAnimationFrame);
+      await frame();
       latest();
       right.append(host);
       terminal.scrollToTop();
@@ -115,7 +116,7 @@ describe("TerminalPane", () => {
       // A real reader scroll differs from a layout reset, even all the way to line zero.
       viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, bubbles: true }));
       terminal.scrollLines(-37);
-      await new Promise(requestAnimationFrame);
+      await frame();
       await show(false);
       terminal.scrollToTop();
       await show(true);
@@ -126,14 +127,14 @@ describe("TerminalPane", () => {
       expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY - 37);
       viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, bubbles: true }));
       terminal.scrollToTop();
-      await new Promise(requestAnimationFrame);
+      await frame();
       await show(false);
       terminal.scrollToBottom();
       await show(true);
       expect(terminal.buffer.active.viewportY).toBe(0);
       viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, bubbles: true }));
       terminal.scrollToBottom();
-      await new Promise(requestAnimationFrame);
+      await frame();
       await show(false);
       terminal.scrollToTop();
       await show(true);
@@ -143,6 +144,102 @@ describe("TerminalPane", () => {
       middle.remove();
       right.remove();
     }
+  });
+
+  it("reveals the live end of a reattached herdr alternate screen and scrolls its server history", async () => {
+    const terminal = new Terminal({ cols: 80, rows: 24 });
+    d.deps.createSession = node => {
+      terminal.open(node);
+      return Object.assign(terminal, { fit() {}, viewport: terminal });
+    };
+    // Scratch attach with 9,043 numbered lines. Only the visible rows reach xterm.
+    let offset = 9023;
+    const moves: number[] = [];
+    const paint = () => d.emitBytes(new TextEncoder().encode(
+      "\x1b[?1049h\x1b[2J\x1b[24;1H" + (offset ? "scratch line 0022" : "LATEST"),
+    ));
+    d.deps.termScroll = async (sub, next) => {
+      expect(sub).toBe(42);
+      if (next !== undefined) {
+        moves.push(next);
+        offset = next;
+        paint();
+      }
+      return { offset_from_bottom: offset, max_offset_from_bottom: 9023, viewport_rows: 24 };
+    };
+    const show = (visible: boolean) => act(async () => root.render(
+      <div className={visible ? "" : "hidden"} inert={!visible}>
+        <TerminalPane project="scratch" agent="codex" interactive={visible} deps={d.deps} />
+      </div>,
+    ));
+    const parsed = () => act(async () => new Promise<void>(resolve => terminal.write("", resolve)));
+    await show(false);
+    paint();
+    await parsed();
+    expect(terminal.buffer.active.type).toBe("alternate");
+    expect(terminal.buffer.active.baseY).toBe(0);
+    expect(moves).toEqual([]);
+    await show(true);
+    await parsed();
+    expect(terminal.buffer.active.getLine(23)?.translateToString(true)).toBe("LATEST");
+    const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    expect(bar.getAttribute("aria-valuemax")).toBe("9023");
+    expect(bar.getAttribute("aria-valuenow")).toBe("9023");
+    const key = (key: string) => act(async () => {
+      bar.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+    await key("Home");
+    await parsed();
+    await show(false);
+    await show(true);
+    d.fireResize();
+    await flush();
+    expect(moves).toEqual([0, 9023]);
+    expect(bar.getAttribute("aria-valuenow")).toBe("0");
+    await key("End");
+    await parsed();
+    expect(moves).toEqual([0, 9023, 0]);
+    expect(d.written).toEqual([]);
+  });
+
+  it("handles late alternate-screen output and coalesces thumb drags while herdr is busy", async () => {
+    const terminal = new Terminal();
+    d.deps.createSession = node => {
+      terminal.open(node);
+      return Object.assign(terminal, { fit() {}, viewport: terminal });
+    };
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const seeks: number[] = [];
+    d.deps.termScroll = async (_, offset) => {
+      if (offset !== undefined) seeks.push(offset);
+      if (offset === 4500) await delayed;
+      return { offset_from_bottom: offset ?? 0, max_offset_from_bottom: 9000, viewport_rows: 24 };
+    };
+    await render(d);
+    expect(seeks).toEqual([]);
+    await act(async () => {
+      d.emitBytes(new TextEncoder().encode("\x1b[?1049hfirst page"));
+      await new Promise<void>(resolve => terminal.write("", resolve));
+    });
+    expect(seeks).toEqual([0]);
+    const bar = host.querySelector<HTMLElement>('[role="scrollbar"]')!;
+    const thumb = bar.firstElementChild!;
+    bar.getBoundingClientRect = () => new DOMRect(0, 0, 12, 424);
+    thumb.getBoundingClientRect = () => new DOMRect(2, 400, 8, 24);
+    const pointer = (type: string, clientY: number) => new PointerEvent(type, { bubbles: true, pointerId: 1, clientY });
+    await act(async () => {
+      thumb.dispatchEvent(pointer("pointerdown", 412));
+      bar.dispatchEvent(pointer("pointermove", 212));
+      bar.dispatchEvent(pointer("pointermove", 104));
+      bar.dispatchEvent(pointer("pointermove", 0));
+      bar.dispatchEvent(pointer("pointerup", 0));
+    });
+    expect(seeks).toEqual([0, 4500]);
+    await act(async () => release());
+    expect(seeks).toEqual([0, 4500, 9000]);
+    expect(bar.getAttribute("aria-valuenow")).toBe("0");
+    expect(d.written).toEqual([]);
   });
 
   it("keeps scrollback when an unattended handoff reopens the same pane while another project is selected", async () => {
