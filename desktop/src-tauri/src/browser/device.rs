@@ -55,7 +55,7 @@ impl Device {
         let n = self.name.to_ascii_lowercase();
         if n.starts_with("ipad") {
             "iPad"
-        } else if n.starts_with("pixel") || n.contains("android") {
+        } else if n.starts_with("pixel") || n.contains("android") || n.contains("galaxy") {
             "Android"
         } else {
             "iPhone"
@@ -141,6 +141,42 @@ mod tests {
         assert!(!lb.frame.contains(TAB.x + 1.0, TAB.y + 1.0));
         assert!(!lb.frame.contains(lb.frame.x - 1.0, lb.frame.y + 10.0));
         assert!(!lb.frame.contains(lb.frame.x + lb.frame.w + 1.0, lb.frame.y + 10.0));
+    }
+
+    fn assert_mobile_ua(name: &str, expected: &str) {
+        let device = Device { name: name.into(), w: 800.0, h: 1000.0, mobile: true };
+        assert_eq!(effective_ua("Safari", Some(&device)), expected);
+    }
+
+    #[test]
+    fn galaxy_s24_uses_android_user_agent() {
+        assert_mobile_ua("Galaxy S24", "Android");
+    }
+
+    #[test]
+    fn galaxy_tab_s9_uses_android_user_agent() {
+        assert_mobile_ua("Galaxy Tab S9", "Android");
+    }
+
+    #[test]
+    fn pixel_8_pro_uses_android_user_agent() {
+        assert_mobile_ua("Pixel 8 Pro", "Android");
+    }
+
+    #[test]
+    fn ipad_mini_uses_ipad_user_agent() {
+        assert_mobile_ua("iPad mini", "iPad");
+    }
+
+    #[test]
+    fn ipad_pro_11_uses_ipad_user_agent() {
+        assert_mobile_ua("iPad Pro 11", "iPad");
+    }
+
+    #[test]
+    fn android_and_galaxy_names_are_recognized_anywhere_ignoring_case() {
+        assert_mobile_ua("Custom ANDROID phone", "Android");
+        assert_mobile_ua("Samsung GALAXY tablet", "Android");
     }
 
     #[test]
