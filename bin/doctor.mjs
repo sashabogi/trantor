@@ -32,6 +32,7 @@ import { readConfig } from "../lib/project.mjs";
 import { rebootRestoreStatus, RESTORE_FIX } from "../lib/restore-status.mjs";
 import { claudeContextWarnings } from "../lib/claude-context-window.mjs";
 import { dutyEpisodeRows, dormantLine, goneQueues, goneSeatLine, liveProjects, orphanLine, pausedProjects, queueSeat, registeredSeats, runnerAlive, seatEnd, worktreeSeats } from "../lib/doctor-standing.mjs";
+import { heartbeatService } from "../lib/machine-heartbeat.mjs";
 import { machineLabel } from "../lib/machine-label.mjs";
 import { fetchKimiSignedInMachines, KIMI_LOGIN_CMD, kimiSignedOutMessage, readKimiAuth } from "../lib/kimi-auth.mjs";
 
@@ -78,6 +79,16 @@ try {
   else note(status.pathSummary);
 } catch (error) { warn(`reboot restore state unreadable: ${error.message}`); }
 ok(`heavy gates: ${slotCount()} concurrent build/test slots (heavyGateSlots in machine config)`);
+if (readConfig().healthHeartbeat === false) note("machine heartbeat disabled in config");
+else if (["darwin", "linux"].includes(process.platform)) {
+  try {
+    const { state } = heartbeatService("status");
+    if (state === "healthy") ok("machine heartbeat running with a recent successful beat");
+    else warn(`machine heartbeat ${state}`, state === "no recent successful beat"
+      ? "Check the project hub pin and machine key enrollment, then run trantor machine heartbeat status"
+      : "trantor machine heartbeat install");
+  } catch (error) { warn(`machine heartbeat status unavailable — ${error.message}`, "trantor machine heartbeat status"); }
+}
 const guardian = guardianStatus({ bus: resolveBusDir(), sampleMs: cfg.resourceGuardian?.sampleMs });
 if (guardian.ok) ok(guardian.message);
 else warn(guardian.message, guardian.fix);
@@ -275,6 +286,7 @@ section("launch agents (com.trantor.*)");
     "com.trantor.wake-nudge": "trantor duty up   (reinstalls the wake-nudge keepalive)",
     "com.trantor.disk": "trantor disk install   (rewrites the hourly disk janitor job)",
     "com.trantor.canary": "trantor canary install   (rewrites the daily canary job)",
+    "com.trantor.machine-heartbeat": "trantor machine heartbeat install",
     "com.trantor.balances": "trantor duty up   (reinstalls the balances collector)",
     "com.trantor.resource-guardian": "trantor duty up   (reinstalls the resource guardian)",
     "com.trantor.herdr": "trantor herdr install   (rewrites herdr's login agent and restore script)",
