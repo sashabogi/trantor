@@ -1059,21 +1059,32 @@ pub fn probe_picker(pane: &str, path: &Path) -> Result<String, String> {
     trace.observe(&raw);
     let offer = |sidecar| sidecar_offer(sidecar, |ask| Some(ask.project.clone()));
     let ask = offer(raw)?;
-    let (status, session) = crate::herdr::agent_status_and_session(pane);
-    trace.status = status.clone().unwrap_or_else(|| "missing".into());
-    if session.as_deref() != Some(&ask.session_id) {
-        return Err(trace.line("herdr-session"));
-    }
-    let proof = check_visibility(&ask, status.as_deref().unwrap_or("missing"), || recent_picker(pane), &mut trace)
+    // Scratch panes may have no agent report. Only this read-only debug probe
+    // accepts an explicit status, and its trace distinguishes that mode.
+    let override_status = std::env::var("TRANTOR_DRILL_STATUS").ok().filter(|s| !s.trim().is_empty());
+    let reported = if let Some(status) = override_status {
+        trace.stage = "drill-status-override";
+        trace.status = status;
+        None
+    } else {
+        let report = crate::herdr::agent_status_and_session(pane);
+        trace.status = report.0.clone().unwrap_or_else(|| "missing".into());
+        if report.1.as_deref() != Some(&ask.session_id) {
+            return Err(trace.line("herdr-session"));
+        }
+        Some(report)
+    };
+    let status = trace.status.clone();
+    let proof = check_visibility(&ask, &status, || recent_picker(pane), &mut trace)
         .map_err(|reason| trace.line(reason))?;
-    if crate::herdr::agent_status_and_session(pane) != (status, session) {
+    if reported.is_some_and(|before| crate::herdr::agent_status_and_session(pane) != before) {
         return Err(trace.line("screen-binding-changed"));
     }
     if offer(parse_sidecar(path)?)? != ask {
         return Err(trace.line("screen-sidecar-changed"));
     }
-    Ok(format!("ask drill proof={proof:?} {} status={} {} {}",
-        trace.context, trace.status, trace.sidecar, trace.screen))
+    Ok(format!("ask drill proof={proof:?} stage={} {} status={} {} {}",
+        trace.stage, trace.context, trace.status, trace.sidecar, trace.screen))
 }
 
 #[tauri::command]
