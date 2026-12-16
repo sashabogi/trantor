@@ -14,6 +14,7 @@ import { setOpenIntent } from "../../shell/openIntent";
 import { ActionMenu, type ActionItem } from "./ActionMenu";
 import { useBranch, worktreeAgent } from "./seatFacts";
 import { takesSeatMessage, type SeatView } from "./seatModel";
+import { cardLine } from "./sessionTitle";
 import type { Crew } from "./useCrew";
 
 export type WorkTab = "terminal" | "changes" | "browser";
@@ -48,14 +49,16 @@ function SeatContext({ card, project, compact, branch, openInCode }: {
   card: Card | undefined; project: string; compact: boolean;
   branch: ReturnType<typeof useBranch>; openInCode: () => void;
 }) {
+  // #16829: a card made from an operator message carries screenshot markers and paste tags.
+  const line = cardLine(card) ?? "untitled";
   return (
     <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
       {card && (
-        <button type="button" title={`Open the card: ${card.title}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
+        <button type="button" title={`Open the card: ${line}`} aria-label={`Card #${card.id}`} onClick={() => openCardSheet(project, card.id)}
           className="v2-control inline-flex min-w-0 items-center gap-1.5 rounded-md border-0 bg-[var(--v2-raised)] px-2 py-[3px] text-v2-small text-[var(--v2-text-2)] hover:bg-[var(--v2-raised)] hover:text-[var(--v2-text)]">
           {!compact && <UIIcon icon={SquareKanban} size={12} aria-hidden className="shrink-0" />}
           <span className="v2-mono shrink-0">#{card.id}</span>
-          {!compact && <span title={card.title} className="min-w-0 max-w-[260px] truncate">{card.title}</span>}
+          {!compact && <span title={line} className="min-w-0 max-w-[260px] truncate">{line}</span>}
         </button>
       )}
       {branch && !compact && (

@@ -24,6 +24,7 @@ import { SuggestionChips } from "./SuggestionChips";
 import { isPinned } from "./scrollPin";
 import { LatestPill } from "../../v2/chat/LatestPill";
 import { ChatHeader, type ChatHeaderState } from "../../v2/screens/Workspace/ChatHeader";
+import { sessionHeaderTitle } from "../../v2/screens/Workspace/sessionTitle";
 import { Transcript } from "../../v2/chat/Transcript";
 import { batch, group } from "./groupTurns";
 import {
@@ -1343,9 +1344,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // #14250: each prompt's reply line and worked time, on the same grouped list.
   const facts = promptFacts(grouped);
 
-  const firstPrompt = chat.turns.find(t => t.role === "user" && !isDividerTurn(t));
+  // #16829: the header names the project and the first prompt that says what the session is doing.
+  const prompts = chat.turns.filter(t => t.role === "user" && !isDividerTurn(t))
+    .map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join(" "));
   const headerState: ChatHeaderState = {
-    title: firstPrompt?.blocks.filter(b => b.kind === "text").map(b => b.text).join(" ").replace(/\s+/g, " ").trim() || "New chat",
+    title: sessionHeaderTitle({ project, prompts }),
     branch: chat.meta.branch,
     tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : "doing",
     text: history ? null : wakeNote?.text ?? ticker,

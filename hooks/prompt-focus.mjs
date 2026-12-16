@@ -16,42 +16,7 @@ function readStdin() {
     process.stdin.on("data", c => (d += c)); process.stdin.on("end", () => res(d));
     setTimeout(() => res(d), 100); });
 }
-// A prompt that is JUST an acknowledgement/continuation (anchored to end) — not a new focus.
-const ACK = /^(y|yes|yep|yeah|ok|okay|sure|go|go ahead|continue|proceed|do it|please|thanks|thank you|ty|next|k|cool|nice|great|perfect|sounds good|👍)[\s.!]*$/i;
-// A paste arrives wrapped in `<pasted_content id="…">…</pasted_content>`: the wrapper is transport,
-// not content — the operator typed what is inside (#10027's chat.rs rule, same channel). Peel it so
-// the marker check and the focus title see the words, never the tag. Unwrapped text passes through.
-function unwrapPasted(t) {
-  const s = String(t || "").trim();
-  if (!s.startsWith("<pasted_content")) return s;
-  const gt = s.indexOf(">");
-  if (gt < 0) return s;
-  const close = s.lastIndexOf("</pasted_content>");
-  return (close > gt ? s.slice(gt + 1, close) : s.slice(gt + 1)).trim();
-}
-// HARNESS-INJECTED prompts are not a human's focus. A CLOSED list of known prefixes, not "starts
-// with <": a paste merely happens to start with a tag, and a human quoting JSON is still a human.
-// (The old ^\s*[<{[] heuristic silently dropped every pasted operator prompt, #11110.)
-const HARNESS_MARKERS = [
-  "<task-notification", "<system-reminder", "<teammate-message", "<cross-session-message",
-  "<command-name", "<environment_context", "[SYSTEM NOTIFICATION",
-];
-const isHarnessInjection = (t) => HARNESS_MARKERS.some(m => t.startsWith(m));
-// CC 2.1.299 runs this hook BEFORE a slash command expands, so it sees the raw `/foo args`.
-// A bare command is never a focus; with arguments the focus is the arguments. Anchored on
-// `/name` then whitespace or end, so an absolute path ("/Users/x/y") is not a command.
-const SLASH_COMMAND = /^\/[A-Za-z][\w:.-]*(?:\s+([\s\S]*))?$/;
-function stripSlashCommand(text) {
-  const m = SLASH_COMMAND.exec(text);
-  return m ? (m[1] || "").trim() : text;
-}
-function titleFrom(prompt) {
-  let s = String(prompt || "").replace(/\s+/g, " ").trim();
-  // strip a leading politeness/imperative wrapper so the card reads as the WORK, not "can you please…"
-  s = s.replace(/^(please|can you|could you|would you|hey,?|ok,?|now,?|let's|lets|i want you to|i'd like you to|i need you to|go ahead and)\s+/i, "");
-  return s.slice(0, 120);
-}
-
+import { focusText, titleFrom } from "./lib/focus-title.mjs";
 
 // §5 recap net (SYSTEM-CONTRACT): while this session carries a claimed-but-unrecapped handoff, EVERY
 // prompt before its first Stop carries the reminder; stop-inbox clears the stamp at the first boundary.
@@ -87,17 +52,9 @@ try {
   const cwd = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   // don't card home-dir sessions (matches sessionstart's phantom-project guard)
   if (!process.env.RELAY_SESSION && !process.env.RELAY_PROJECT && cwd === homedir()) { emitAndExit(); }
-  const trimmed = prompt.replace(/\s+/g, " ").trim();
-  const text = stripSlashCommand(unwrapPasted(trimmed));   // a paste's wrapper is transport; a raw /command is not the work
-  // skip empties, tiny continuations, and pure acks — they're not a new focus
-  if (!text || text.length < 12 || ACK.test(text)) { emitAndExit(); }
-  // The Accounts ask drill launches a real Claude session, so its scripted prompt traverses this
-  // hook just like operator work. It is harness traffic, though, and must never become a focus card.
-  if (/\bTRANTOR ASK DRILL\b/.test(text)) { emitAndExit(); }
-  // Task notifications, hook reminders and protocol frames arrive through the same UserPromptSubmit
-  // channel, and carding one titled a board card "<task-notification> <task-id>bavlqfmzq</task-id>…"
-  // — pure noise a human cannot read.
-  if (isHarnessInjection(text)) { emitAndExit(); }
+  // Which prompts are a focus, and what the card is called: hooks/lib/focus-title.mjs (#16829).
+  const text = focusText(prompt);
+  if (!text) { emitAndExit(); }
   const project = resolveProject(cwd);
   const session = process.env.RELAY_SESSION
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
