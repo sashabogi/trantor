@@ -1,3 +1,4 @@
+import { SitesPage } from "./SitesPage";
 // SETTINGS (#13994): artboard nav, the Autonomy page in full and classic panes re-skinned elsewhere.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConfigMetadata } from "../../../shared/api/config";
@@ -103,6 +104,7 @@ type PageProps = {
 
 function Page({ id, props, data, query, onNavigate }: PageProps) {
   switch (id) {
+    case "sites": return <SitesPage project={props.project} projects={data.projects} />;
     case "general": return <GeneralPage query={query} />;
     case "notifications": return <NotificationsPage query={query} />;
     case "keyboard": return <KeyboardPage query={query} />;

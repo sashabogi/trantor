@@ -33,7 +33,7 @@ const CLOSE_HOST: &str = "trantor-close.invalid";
 /// reports them as a window.open to this host (a user gesture, so never blocked, and unlike a
 /// navigation it fires no beforeunload); `open_popup` swallows it and reports `ZoomKey`.
 const ZOOM_HOST: &str = "trantor-zoom.invalid";
-const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
+const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':k.toLowerCase()==='l'?'address':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
 const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.href='https://trantor-close.invalid/'}catch(e){}};}catch(e){}})();";
 
 #[derive(Clone)]
@@ -164,6 +164,13 @@ macro_rules! wire {
 /// makes WebKit link it to its opener: `window.opener`, `postMessage` and `window.close()` work.
 /// The webview starts in a hidden window; `open_page` moves it into the page strip.
 fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWindowFeatures) -> NewWindowResponse<Wry> {
+    if url.host_str() == Some(ZOOM_HOST) && url.path() == "/address" {
+        let label = crate::project_window::owner(&shared.app, &opener.project)
+            .map(|w| w.label().to_string()).unwrap_or_else(|| "main".into());
+        if let Some(view) = shared.app.get_webview(&label) { let _ = view.set_focus(); }
+        let _ = shared.app.emit_to(&label, "browser://focus-address", json!({ "project": opener.project }));
+        return NewWindowResponse::Deny;
+    }
     if let Some(step) = zoom_step(&url) {
         opener.send(BackendEvent::ZoomKey(step));
         return NewWindowResponse::Deny;

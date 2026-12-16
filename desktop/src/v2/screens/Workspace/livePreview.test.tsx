@@ -44,7 +44,7 @@ beforeEach(() => {
   navigate.mockClear();
   visible.mockClear();
   announcements.mockReset().mockReturnValue([]);
-  const mem = new Map<string, string>();
+  const mem = new Map<string, string>([["trantor.browser.defaultMode", "column"]]);
   vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => mem.set(k, v), removeItem: (k: string) => mem.delete(k) });
   let current = { ...EMPTY_BROWSER_STATE, project };
   mockIPC(async (command, args) => {

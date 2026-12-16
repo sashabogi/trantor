@@ -312,7 +312,7 @@ export class HubClient {
   moveCard(id: number, status: string, note?: string) {
     return this.request("POST", "/task/update", note === undefined ? { id, status } : { id, status, note });
   }
-  addCard(input: { project: string; title: string; drill: string; assignee?: string; difficulty?: string }) {
+  addCard(input: { project: string; title: string; drill: string; note?: string; assignee?: string; difficulty?: string }) {
     return this.request<{ task: Card }, typeof input>("POST", "/task", input).then(r => r.task);
   }
 

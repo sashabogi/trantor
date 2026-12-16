@@ -121,13 +121,6 @@ function SessionComposer(p: ClassicProps & {
   const composerRoot = useRef<HTMLDivElement>(null);
   const [focusReview, setFocusReview] = useState(false);
   useEffect(() => {
-    if (reviewDraft?.project !== p.project || (input && input.seat !== "orchestrator")) return;
-    const text = takeReviewDraft(reviewDraft);
-    if (text === null) return;
-    setCurrent(c => ({ ...c, text: text + (c.text ? `\n${c.text}` : "") }));
-    setFocusReview(true);
-  }, [reviewDraft, p.project, p.target, input]);
-  useEffect(() => {
     if (!focusReview) return;
     const box = composerRoot.current?.querySelector("textarea");
     box?.focus();
@@ -179,6 +172,14 @@ function SessionComposer(p: ClassicProps & {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
+  useEffect(() => {
+    if (reviewDraft?.project !== p.project || (input && input.seat !== "orchestrator")) return;
+    const text = takeReviewDraft(reviewDraft);
+    if (text === null) return;
+    setCurrent(c => ({ ...c, text: text + (c.text ? `\n${c.text}` : "") }));
+    if (reviewDraft.chips?.length) attachments.restore([...attachments.chips, ...reviewDraft.chips]);
+    setFocusReview(true);
+  }, [reviewDraft, p.project, p.target, input]);
   const control = async <T,>(write: () => Promise<T>) => {
     if (!ready() || !p.target) return;
     await (input ? input.run(write) : write()).catch(e => setNote(String(e)));

@@ -528,8 +528,8 @@ describe("middle column (#14351)", () => {
     expect(needing?.textContent).toContain("needs you: approve edit a.ts");
   });
 
-  // #14505: the Browser tab is the project's; maximize fills the Workspace and Esc restores it.
-  it("the right browser opens, maximizes over the Workspace and Esc puts the columns back", async () => {
+  // Wide browser keeps the chat on the left; Esc restores the previous columns.
+  it("the right browser widens beside chat and Esc puts the columns back", async () => {
     browserStateReply = { ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://example.com/" };
     await mountScreen(fakeClient([]));
     expect(ipc.find(c => c.command === "browser_state")?.args).toEqual({ project: "trantor" });
@@ -537,15 +537,14 @@ describe("middle column (#14351)", () => {
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
     expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
-    await click(host.querySelector('button[aria-label="Maximize the browser"]'));
+    await click(host.querySelector('button[aria-label="Wide browser mode"]'));
     expect(host.querySelector("aside[aria-label='Preview column']")).toBeNull();
-    expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).toBeNull();
-    expect(host.querySelector('[role="group"][aria-label="Seat views"]')).toBeNull();
+    expect(host.querySelector('[data-browser-chat] [role="tablist"][aria-label="Seats"]')).not.toBeNull();
     expect(ipc.filter(c => c.command === "browser_set_rect").length).toBeGreaterThanOrEqual(1);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="Maximize the browser"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Wide browser mode"]')).not.toBeNull();
   });
 });
 

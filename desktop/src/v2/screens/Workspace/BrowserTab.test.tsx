@@ -272,7 +272,7 @@ describe("who is driving", () => {
 describe("nothing open yet", () => {
   it("says so, lists the project's previews and a preview navigates", async () => {
     await mount(PREVIEWS);
-    expect(host.textContent).toContain("Nothing open");
+    expect(host.textContent).toContain("Recent pages");
     expect(host.textContent).toContain("Links you click in chat open here");
     expect(host.textContent).toContain("Previews in this project");
     expect(host.textContent).toContain("vite, started by glm-5 four minutes ago");
@@ -289,14 +289,14 @@ describe("bigger", () => {
   it("maximizes on demand and Restore or Esc puts the column back", async () => {
     await sendState(state({ url: "http://localhost:5173/tree/popovic" }));
     await mount();
-    await click(button("Maximize the browser"));
-    expect(button("Restore")).not.toBeNull();
-    expect(button("Maximize the browser")).toBeNull();
+    await click(button("Wide browser mode"));
+    expect(button("Right-column browser")).not.toBeNull();
+    expect(button("Wide browser mode")).toBeNull();
     await press(document, "Escape");
-    expect(button("Maximize the browser")).not.toBeNull();
-    await click(button("Maximize the browser"));
-    await click(button("Restore"));
-    expect(button("Maximize the browser")).not.toBeNull();
+    expect(button("Wide browser mode")).not.toBeNull();
+    await click(button("Wide browser mode"));
+    await click(button("Right-column browser"));
+    expect(button("Wide browser mode")).not.toBeNull();
   });
 
   it("popped out, the tab points at its own window and Show focuses it", async () => {
@@ -351,7 +351,7 @@ describe("the Browser tab against the Rust core's real shapes", () => {
     // BrowserState.url is a String in Rust, so "no page" arrives as "", never null
     cur = state({ url: "", title: "" });
     await mount();
-    expect(host.textContent).toContain("Nothing open");
+    expect(host.textContent).toContain("Recent pages");
     expect(ipc.some(c => c.command === "browser_set_visible" && c.args?.visible === true)).toBe(false);
   });
 

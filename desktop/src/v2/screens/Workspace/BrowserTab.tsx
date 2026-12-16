@@ -1,3 +1,5 @@
+import type { DesignCapture } from "./browserDesign";
+import { BrowserStart } from "./BrowserStart";
 import type { HubClient } from "../../../shared/api/client";
 import { StoppedPreview } from "./StoppedPreview";
 import type { SeatView } from "./seatModel";
@@ -29,7 +31,12 @@ const SETTLED_FRAMES = 12;
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
 
-export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false }: {
+export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites }: {
+  focusAddress?: number;
+  onDesignMode?: () => void;
+  onDesignDraft?: (capture: DesignCapture, note: string) => void;
+  onCardCreated?: (id: number, title: string) => void;
+  onSites?: () => void;
   project: string;
   sidePreview?: boolean;
   dock?: PreviewDock;
@@ -56,6 +63,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
   const loading = state.pages.find(page => page.id === state.active_page)?.loading ?? state.loading;
   useEffect(() => { onLoadingChange?.(loading); }, [onLoadingChange, loading]);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const [sitesOpen, setSitesOpen] = useState(false);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const regionRef = useRef<HTMLDivElement | null>(null);
   const openedRef = useRef(false);
@@ -107,17 +115,17 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
 
   // Native pages paint above HTML; hide this tab's page while its popovers need the space.
   useEffect(() => {
-    const show = state.url !== null && !state.popped_out && !overlayOpen && !failure && !serverDown;
+    const show = state.url !== null && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown;
     traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen}`);
     commands.setVisible(show);
     return () => commands.setVisible(false);
-  }, [commands, state.url, state.popped_out, overlayOpen, failure, serverDown]);
+  }, [commands, state.url, state.popped_out, overlayOpen, sitesOpen, failure, serverDown]);
 
   return (
     <div data-side-preview={sidePreview || undefined} className="flex min-h-0 flex-1 flex-col">
-      {client && !emptyPreview && <BrowserDesignMode key={project} header={dock && <PreviewHeader dock={dock} />} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !failure && !serverDown} />}
+      {client && !emptyPreview && <BrowserDesignMode onEnabled={onDesignMode} onDraft={onDesignDraft} onCardCreated={onCardCreated} key={project} header={dock && <PreviewHeader dock={dock} />} client={client} project={project} page={state.active_page} url={state.url} loading={loading} available={!state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown} />}
       {dock?.error && <div role="alert" className="p-2 text-v2-small text-[var(--v2-bad)]">{dock.error}</div>}
-      <BrowserToolbar browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
+      <BrowserToolbar onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
         onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />
 
       {ask ? (
@@ -159,9 +167,9 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
           </div>
         ) : failure ? (
           <BrowserFailurePage failure={failure} onRetry={() => commands.navigate(failure.url)} />
-        ) : state.url === null ? (
-          <div className="flex flex-col gap-4 p-7">
-            <div className="text-v2-title font-semibold">Nothing open</div>
+        ) : state.url === null || sitesOpen ? (
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-7">
+            <BrowserStart project={project} previews={previews} load={browser.load} onNavigate={url => { setSitesOpen(false); controls.commands.navigate(url); }} onSites={onSites} />
             <p className="m-0 max-w-[560px] text-v2-body leading-relaxed text-[var(--v2-muted)]">
               Links you click in chat open here, and so does the dev server when a seat starts one. Type an address above to browse yourself.
             </p>

@@ -1,0 +1,134 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { HubClient } from "../../../shared/api/client";
+import { setOpenIntent } from "../../shell/openIntent";
+import { resetOpenTabs } from "../Code/useTabs";
+import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
+import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT } from "./browserModel";
+import { previewStore } from "./previewStore";
+import { WorkspaceScreen } from "./index";
+
+// SAFETY: React's test-only flag enables act warnings for the fixture.
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root;
+let host: HTMLDivElement;
+let project: string;
+let n = 0;
+const first = "http://localhost:5174/pricing";
+
+const page = (url: string) => ({ ...EMPTY_BROWSER_STATE, project, url, active_page: "one",
+  pages: [{ id: "one", url, title: "Pricing", driver: null, loading: false }] });
+
+const click = async (query: string) => {
+  const target = host.querySelector<HTMLButtonElement>(query);
+  expect(target, query).toBeTruthy();
+  await act(async () => target?.click());
+};
+const detect = (seat: string, url: string) => act(async () => previewStore.detect(project, seat, seat, url, "vite"));
+const navigate = vi.fn();
+const announcements = vi.fn();
+const visible = vi.fn();
+const peers = () => ["codex-18", "kimi-14"].map(name => ({ session: name + ":" + project, project, online: true, kind: "agent", llm: name }));
+const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200,
+  body: JSON.stringify(path.startsWith("/peers") ? { peers: peers() } : { tasks: [], holds: [], messages: [], entries: [] }) }));
+beforeEach(() => {
+  project = "preview-" + ++n;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  navigate.mockClear();
+  visible.mockClear();
+  announcements.mockReset().mockReturnValue([]);
+  const mem = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => mem.set(k, v), removeItem: (k: string) => mem.delete(k) });
+  let current = { ...EMPTY_BROWSER_STATE, project };
+  mockIPC(async (command, args) => {
+    if (command === "browser_state") return current;
+    if (command === "browser_set_visible") visible(args);
+    if (command === "browser_new_page" || command === "browser_navigate") {
+      // SAFETY: these two native commands have a URL argument in this fixture.
+      const { url } = args as { url: string };
+      navigate(url);
+      current = page(url);
+      await emit(BROWSER_STATE_EVENT, current);
+    }
+    if (command === "preview_announcements") return announcements(args);
+    if (command === "herdr_seats") return "[]";
+    if (command === "preview_origin_alive") return true;
+    if (command === "read_file") return JSON.stringify({ text: "hello", truncated: false, bytes: 5 });
+    return null;
+  }, { shouldMockEvents: true });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  clearMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  resetOpenTabs();
+});
+const mount = async () => {
+  const panes = { ...DEFAULT_PANES, TerminalPane: () => <div />, FileEditor: () => <div /> };
+  await act(async () => root.render(<WorkspacePanesContext.Provider value={panes}>
+    <WorkspaceScreen project={project} client={client} onNavigate={() => {}} />
+  </WorkspacePanesContext.Provider>));
+};
+it("opens a labelled browser, focuses Cmd-L, restores columns and retains the loaded page", async () => {
+  await mount();
+  const files = host.querySelector('[aria-label="Source control"]');
+  expect(files).toBeTruthy();
+  const before = files?.getAttribute("style");
+  expect(host.querySelector('[aria-label="Browser"]')).toBeTruthy();
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-browser-mode="wide"]')).toBeTruthy();
+  expect(host.querySelector('[data-browser-chat] [aria-label="Browser"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="Source control"]')).toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
+  await detect("codex-18", first);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(first);
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-browser-chat]')).toBeNull();
+  expect(host.querySelector('[aria-label="Source control"]')?.getAttribute("style")).toBe(before);
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true, bubbles: true })));
+  expect(host.querySelector('[data-browser-chat]')).toBeTruthy();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(host.querySelectorAll('[data-testid="browser-region"]')).toHaveLength(1);
+});
+it("switches wide and column modes without another navigation", async () => {
+  await mount(); await detect("codex-18", first);
+  await click('[aria-label="Right-column browser"]');
+  expect(host.querySelector('[data-browser-chat]')).toBeNull();
+  expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })));
+  expect(host.querySelector('[data-browser-chat]')).toBeNull();
+  await click('[aria-label="Wide browser mode"]');
+  expect(host.querySelector('[data-browser-chat]')).toBeTruthy();
+  expect(navigate).toHaveBeenCalledTimes(1);
+});
+it("restores an open document after wide browsing", async () => {
+  await mount();
+  await act(async () => setOpenIntent(project, {kind: "file", path: "a.ts"}));
+  expect(host.querySelector('[data-slot="documents"]')?.className).not.toBe("hidden");
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-slot="documents"]')?.className).toBe("hidden");
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-slot="documents"]')?.className).not.toBe("hidden");
+});
+it("honors the default column preference", async () => {
+  localStorage.setItem("trantor.browser.defaultMode", "column");
+  await mount(); await click('[aria-label="Browser"]');
+  expect(host.querySelector('[data-browser-chat]')).toBeNull();
+  expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
+});
+it("accepts Cmd-L from the native page only for this project", async () => {
+  await mount();
+  await act(async () => emit("browser://focus-address", { project: "elsewhere" }));
+  expect(host.querySelector('[data-browser-chat]')).toBeNull();
+  await act(async () => emit("browser://focus-address", { project }));
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
+});
