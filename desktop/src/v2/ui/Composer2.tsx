@@ -108,7 +108,7 @@ function ModeRows({ p, close, busy, setBusy }: {
 }
 
 /** Who answers, its live mode, and what it may do without asking; the menu lists both with what they mean. */
-function AgentChip(p: Composer2Props) {
+function AgentChip(p: Composer2Props & { compact: boolean }) {
   const who = seatLabel(p.agent);
   // Held here, not in the menu, so closing and reopening mid-switch cannot start a second one.
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,10 +124,10 @@ function AgentChip(p: Composer2Props) {
       menuLabel={hasMode ? "Mode and permission" : "Permission level"} className="py-0 pr-[6px] pl-[3px]" onOpen={p.onModeMenuOpen}
       chip={<>
         <Avatar name={p.agent} llm={brandOfModel(p.model.id)} size={20} />
-        {hasMode && !current?.short && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
+        {!p.compact && hasMode && !current?.short && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
         {current && <>
           <span aria-hidden className="px-[3px] text-[var(--v2-muted)]">·</span>
-          <span className={`inline-flex items-center ${current.tone === "warn" ? "text-[var(--v2-warn)]" : "text-[var(--v2-text-2)]"}`}><ChoiceIcon choice={current} />{current.short && <span className="ml-1">{current.short}</span>}</span>
+          <span className={`inline-flex items-center ${current.tone === "warn" ? "text-[var(--v2-warn)]" : "text-[var(--v2-text-2)]"}`}><ChoiceIcon choice={current} />{!p.compact && current.short && <span className="ml-1 whitespace-nowrap">{current.short}</span>}</span>
         </>}
       </>}>
       {canPick || hasMode ? close => (<>
@@ -156,7 +156,7 @@ function PermissionRows({ p, who, close }: { p: Composer2Props; who: string; clo
 }
 
 /** The model and how hard it thinks; the menu lists the models and the effort levels by name. */
-function ModelChip(p: Composer2Props) {
+function ModelChip(p: Composer2Props & { compact: boolean }) {
   const efforts = p.effortChoices ?? [];
   const hasEffort = p.effort !== undefined && efforts.length > 0;
   const at = efforts.findIndex(c => c.value === p.effort);
@@ -169,11 +169,11 @@ function ModelChip(p: Composer2Props) {
       menuLabel="Model and effort" className="shrink py-0 pr-[7px] pl-[8px]"
       chip={<>
         <BrandMark icon={brandOfModel(p.model.id)} size={14} />
-        <span className="ml-[5px] truncate text-[var(--v2-text)]">{p.model.label}</span>
+        {!p.compact && <span className="ml-[5px] truncate text-[var(--v2-text)]">{p.model.label}</span>}
         {hasEffort && <>
           <span aria-hidden className="px-[5px] text-[var(--v2-muted)]">·</span>
           <EffortBars lit={at + 1} total={efforts.length} />
-          <span className={`ml-[5px] flex-none whitespace-nowrap ${at >= 0 ? "text-[var(--v2-text-2)]" : "text-[var(--v2-muted)]"}`}>{effortName}</span>
+          {!p.compact && <span className={`ml-[5px] flex-none whitespace-nowrap ${at >= 0 ? "text-[var(--v2-text-2)]" : "text-[var(--v2-muted)]"}`}>{effortName}</span>}
         </>}
       </>}>
       {canModel || canEffort ? close => (<>
@@ -226,6 +226,21 @@ function SavedPromptMenu({ prompts, onRun }: { prompts: readonly SavedPrompt[]; 
 
 export function Composer2(p: Composer2Props) {
   const id = useId();
+  const footer = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const row = footer.current;
+    if (!row) return;
+    // Leave room for both labelled menus, the context ring and all three actions.
+    const measure = () => {
+      const width = row.clientWidth;
+      if (width > 0) setCompact(width < 520);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -313,9 +328,9 @@ export function Composer2(p: Composer2Props) {
       }} />}
       {att && <AttachmentRow chips={att.chips} onRemove={att.remove} onAnnotate={pinsEnabled && att.replaceImage ? setAnnotating : undefined} />}
       {att?.error && <div role="status" className="text-v2-small text-[var(--v2-warn)]">{att.error}</div>}
-      <div className="relative flex min-w-0 items-center gap-1.5">
-        <AgentChip {...p} />
-        <ModelChip {...p} />
+      <div ref={footer} className="relative flex min-w-0 flex-nowrap items-center gap-1.5">
+        <AgentChip {...p} compact={compact} />
+        <ModelChip {...p} compact={compact} />
         <span className="min-w-0 flex-1" />
         {p.contextPct != null && <Ring pct={p.contextPct} />}
         {att && <input ref={picker} type="file" accept="image/*" multiple hidden aria-label="Choose images to attach"
@@ -327,7 +342,7 @@ export function Composer2(p: Composer2Props) {
         {/* #14487: one action slot, two states — the classic composer's #5556 pattern. While the
             parent says a turn is running (onStop set) the slot stops it in warn amber; Esc and the
             click ride the same handler, and the button never sits beside a Send. */}
-        {!p.onStop && p.sendHint && <span className="text-v2-small text-[var(--v2-muted)]">{p.sendHint}</span>}
+        {!p.onStop && p.sendHint && <span title={p.sendHint} className="truncate text-v2-small text-[var(--v2-muted)]">{p.sendHint}</span>}
         {p.onStop ? (
           <button type="button" aria-label="Stop" title="Interrupt this turn (Esc)" onClick={p.onStop}
             className="v2-control inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--v2-control-edge)] bg-[var(--v2-panel-2)] text-[var(--v2-text-2)]">
