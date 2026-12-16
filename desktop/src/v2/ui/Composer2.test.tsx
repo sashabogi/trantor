@@ -3,6 +3,7 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import workspaceStyles from "../screens/Workspace/workspaceMotion.css?raw";
 import { Composer2, type Choice, type Composer2Props } from "./Composer2";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -10,7 +11,7 @@ import { Composer2, type Choice, type Composer2Props } from "./Composer2";
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 const EFFORTS: readonly Choice[] = [
   { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
@@ -146,6 +147,61 @@ describe("Composer2", () => {
     expect(q('button[aria-label="Send"]')).not.toBeNull();
     act(() => { host.querySelector("textarea")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it.each([360, 480, 720])("keeps the footer controls in one row at %ipx", width => {
+    let resize: () => void = () => {};
+    let observed: Element | undefined;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe(row: Element) { observed = row; }
+      disconnect() {}
+    });
+    const attach = vi.fn();
+    const send = vi.fn();
+    const picks: string[] = [];
+    act(() => root.render(<Harness onSend={send} picks={picks} extra={{
+      permission: "auto", permissionChoices: PERMISSIONS.map(c => ({ ...c, short: c.label })), onAttach: attach,
+    }} />));
+    const row = q("[data-group=agent]")?.parentElement;
+    expect(observed).toBe(row);
+    if (!row) throw new Error("missing footer");
+    // Include the seat rules that previously overrode the flex row in Workspace.
+    host.dataset.slot = "seat";
+    const styles = document.createElement("style");
+    styles.textContent = `.flex { display: flex } .flex-nowrap { flex-wrap: nowrap } ${workspaceStyles}`;
+    host.append(styles);
+    expect(getComputedStyle(row).display).toBe("flex");
+    expect(getComputedStyle(row).flexWrap).toBe("nowrap");
+    const agent = q("[data-group=agent] button");
+    const model = q("[data-group=model] button");
+    const setWidth = (px: number) => {
+      Object.defineProperty(row, "clientWidth", { configurable: true, value: px });
+      act(resize);
+    };
+    setWidth(width === 720 ? 360 : 720);
+    setWidth(width);
+    expect(agent?.textContent?.includes("Full auto")).toBe(width === 720);
+    expect(model?.textContent?.includes("Opus 5.5")).toBe(width === 720);
+    expect(model?.textContent?.includes("Low")).toBe(width === 720);
+    expect(agent?.title).toContain("Full auto");
+    expect(model?.title).toContain("claude-opus-5-5 · effort Low");
+    expect(model?.querySelector("[data-brand=Claude] svg")).not.toBeNull();
+    expect(model?.querySelector("[data-lit]")).not.toBeNull();
+    expect(row?.querySelector('svg[aria-label="Context 48 percent used"]')).not.toBeNull();
+    act(() => agent?.click());
+    act(() => q('[role="menuitemradio"]')?.click());
+    act(() => model?.click());
+    const choice = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find(item => item.textContent?.startsWith(name));
+    act(() => choice("Max")?.click());
+    act(() => choice("Sonnet")?.click());
+    expect(picks).toEqual(["permission:ask", "effort:max", "model:sonnet"]);
+    type("hello");
+    act(() => q('button[aria-label="Attach a file or image"]')?.click());
+    act(() => q('button[aria-label="Send"]')?.click());
+    expect(attach).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("hello");
   });
 
   it("puts the paperclip right before the round send button", () => {
