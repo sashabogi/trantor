@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://crebral.local/schemas/ticket.v1.json",
-  "title": "Crebral Capture draft ticket v1",
+  "$id": "urn:capture:schemas:ticket.v1",
+  "title": "Capture draft ticket v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "id", "title", "kind", "platform", "url", "shots", "cites", "body"],

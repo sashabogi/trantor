@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// trantor policy — the autonomy ladder's admin surface (PRD §6): show levels + links,
-// set a project's level, declare that two projects are codependent.
-//   trantor policy show | set <project> <1-4> | link <a> <b> --reason "<why>" | unlink <a> <b>
-//   trantor policy check <a> <b>   — exit 0 (prints "yes") if linked or identical, else exit 1 ("no")
-// Drafted by scrooge (deepseek-v4-flash), integrated by the orchestrator.
-// `check` is what bin/crew.mjs's cross-project guard (#6228) shells out to: the CLI belt needs to
-// know whether the operator already linked the two projects before it refuses `trantor up`.
+// trantor policy — the autonomy ladder's admin surface (PRD §6):
+//   show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
+// `check` exits 0 ("yes") when two projects are linked or identical, else 1 ("no"): bin/crew.mjs's
+// cross-project guard (#6228) shells out to it before it refuses `trantor up`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -33,7 +30,7 @@ const post = async (hub, payload) => {
 
 const legend = { 1: "1 observe", 2: "2 warn", 3: "3 gate", 4: "4 auto" };
 function usage() {
-  console.log('usage: trantor policy show | set <project> <1-4> | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
+  console.log('usage: trantor policy show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
   process.exit(1);
 }
 
@@ -46,6 +43,8 @@ if (cmd === "show" || !cmd) {
       console.log(hub);
       console.log("  autonomy:");
       for (const [proj, level] of Object.entries(data.autonomy || {})) console.log(`    ${proj}: ${legend[level] || level}`);
+      console.log("  capture tickets:");
+      for (const [proj, mode] of Object.entries(data.capture || {})) console.log(`    ${proj}: ${mode}`);
       console.log("  links:");
       for (const l of data.links || []) console.log(`    ${l.projects.join(" ↔ ")} — ${l.reason} (by ${l.declaredBy})`);
       if (!(data.links || []).length) console.log("    (none)");
@@ -58,6 +57,16 @@ if (cmd === "set") {
   if (!arg1 || !["1", "2", "3", "4"].includes(arg2)) usage();
   for (const hub of hubs) {
     try { await post(hub, { autonomy: { [arg1]: Number(arg2) } }); console.log(`✓ ${arg1} → ${legend[Number(arg2)]} on ${hub}`); }
+    catch (err) { console.warn(`⚠ ${hub}: ${err.message}`); }
+  }
+  process.exit(0);
+}
+
+// Capture tickets: ask = wait for `trantor capture approve`, auto = an ordinary card at once.
+if (cmd === "capture") {
+  if (!arg1 || !["ask", "auto"].includes(arg2)) usage();
+  for (const hub of hubs) {
+    try { await post(hub, { capture: { [arg1]: arg2 } }); console.log(`✓ ${arg1} → capture ${arg2} on ${hub}`); }
     catch (err) { console.warn(`⚠ ${hub}: ${err.message}`); }
   }
   process.exit(0);

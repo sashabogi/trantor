@@ -10,10 +10,11 @@ import { seatsView } from "../lib/capacity.mjs";
 import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
+import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
-  return { messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0 };
+  return { messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, captureIntake: emptyIntake() };
 }
 
 const CARD_LOG_MAX = 40;
@@ -151,6 +152,7 @@ function normalizeState(loaded = {}) {
   s.overseerState = loaded.overseerState || {};
   s.dutySession = String(loaded.dutySession || "");
   s.contractReap = loaded.contractReap && typeof loaded.contractReap === "object" ? loaded.contractReap : {};
+  s.captureIntake = normalizeIntake(loaded.captureIntake);
   // #12129: the phone's prompt queue survives a hub restart (JSON store); the id high-water mark
   // is rebuilt from the rows so a reloaded queue never mints a colliding id.
   s.sessionPrompts = Array.isArray(loaded.sessionPrompts) ? loaded.sessionPrompts : [];

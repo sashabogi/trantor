@@ -251,6 +251,8 @@ try {
     ], message: { id: filed.message.id, read: false } });
     assert.match(fresh.output.tickets[0].updated_at, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
   });
+  // Capture tickets wait for the owner's approval by default (#16685); a seat works them after it.
+  await api("/capture/approve", { id: firstCard, by: "capture-test:demo" });
   await api("/task/update", { id: firstCard, by: "seat:demo", status: "doing", assignee: "seat:demo", reassign: true, note: "Reproduced on the billing tab.\nSecond line stays out." });
   const worked = await captureStatus({ bundle: statusSource, request: hubRead });
   check("status follows the card: seat, doing, last note on one line, one hub read", () => {
@@ -275,7 +277,11 @@ try {
   const intakeSource = bundle("intake", true);
   writeFileSync(join(intakeSource, "handoff.json"), JSON.stringify({ schema: 1, project: null, tickets: { "intake/1": {}, "intake/2": {} } }));
   const intake = await cli(["--status", intakeSource], "http://127.0.0.1:9");
-  check("project-less receipt answers intake without a hub", () => { assert.equal(intake.code, 0); assert.deepEqual(intake.output, { project: null, tickets: [{ id: "intake/1", status: "intake" }, { id: "intake/2", status: "intake" }] }); });
+  check("project-less receipt answers intake without a hub, and says the hub was not read", () => {
+    assert.equal(intake.code, 0);
+    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake" }, { id: "intake/2", intake_id: null, status: "intake" }]);
+    assert.match(intake.output.tickets[0].note, /^hub intake not read: /);
+  });
   const unsent = await cli(["--status", bundle("unsent")]);
   check("status without a receipt fails and says why", () => { assert.equal(unsent.code, 1); assert.match(unsent.output.errors[0], /No handoff\.json receipt/); });
 

@@ -49,12 +49,14 @@ const WRITERS = {
   "init-hooks": "trantor init-hooks [--since <date>] [--uninstall]",
   new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]",
   recost: "trantor recost [--dry-run] [--json]",
-  "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --status <bundle-path> --json | --list --json | --version --json",
+  "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | --list --json | --version --json",
+  capture: "trantor capture approve <card> [--project <name>] [--json]",
+  intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
   drill: "trantor drill [--keep]",
   summarize: "trantor summarize [--project P] [--limit N] [--all] [--dry] [--quiet]",
-  policy: "trantor policy show | set <project> <1-4> | link <a> <b> --reason <why> | unlink <a> <b> | check <a> <b>",
+  policy: "trantor policy show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason <why> | unlink <a> <b> | check <a> <b>",
   proposals: "trantor proposals [--all] | approve|deny|revoke <id> [--note <text>] [--hub <url>]",
   telemetry: "trantor telemetry ship [--all]",
   orchestrate: "trantor orchestrate up [--every 10m] [--agent claude] [--hub <url>] | down | status",
@@ -241,6 +243,8 @@ switch (cmd) {
   case "capacity": run("bin/capacity.mjs"); break;
   case "recost": run("bin/recost.mjs"); break;
   case "capture-handoff": run("bin/capture-handoff.mjs"); break;
+  case "intake": run("bin/intake.mjs"); break;
+  case "capture": run("bin/capture.mjs"); break;
   case "handoff": run("bin/baton.mjs"); break;
   case "takeover": run("bin/takeover.mjs"); break;
   case "drill": run("bin/drill-surface.mjs"); break;
@@ -422,6 +426,8 @@ switch (cmd) {
   trantor capacity    the live ledger: budgets and resets, burn rate, machines, seats — [--json] [--version 1 [--snapshot <id>]]
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
   trantor capture-handoff  send a reviewed Capture bundle to a project, with crash-safe retries
+  trantor intake     Capture tickets with no project: list | start <name> | file <project>
+  trantor capture    approve <card>: release a Capture ticket waiting for approval (policy: trantor policy capture)
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it); --card <n> (repeatable) or {"cards":[<n>]} asks the hub planner — [--json] [--snapshot <id>] [--policy <v>]
   trantor dispatch    admit planned cards through the hub: --decision <id> [--card <n>] · status <attemptId> · preflight — [--json]

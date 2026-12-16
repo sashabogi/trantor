@@ -22,8 +22,12 @@ The command only reads: it takes no lock and writes nothing.
 - `live` is always null: the hub has no deploy tracking yet.
 - A ticket the receipt has not filed, or whose card the hub no longer holds, has
   `status: null` and says which in `note`.
-- A receipt with `project: null` answers `{"project":null,"tickets":[{"id":...,"status":"intake"}]}`
-  from the receipt alone, with no hub request.
+- A receipt with `project: null` is bound to the hub intake (#16685). The command reads
+  `GET /intake?all=1` on the machine's default hub and answers
+  `{"project":null,"tickets":[{"id":...,"intake_id":<n>,"status":"intake"}]}`; a ticket the
+  owner has filed since answers `"status":"filed"` with its `project` and `card`. When the
+  hub cannot be read the receipt's last word stands and each row says why in `note`. A
+  ticket the hand-off has not posted yet has `status: null`.
 - Errors print `{"code":1,"cards":[],"errors":[...]}` and exit 1.
 
 The read is signed with the operator's human key when this Mac has one, so it works for
