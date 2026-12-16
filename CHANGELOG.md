@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.110 (2026-12-16)
+
+- Fixed: answering a question from Chat still failed in some orchestrator sessions. The status line under Claude Code's prompt box confused the check that finds the question on screen. The app now finds the question by its options and the "enter to select" line and ignores everything below.
+- Fixed: the terminal could still open at the start of a long session after the app reconnected to it. It now opens at the newest line.
+- The terminal has a scrollbar, so you can see where you are in a long session and drag to move.
+
 ## Trantor 2.1.109 (2026-12-16)
 
 - Fixed: picking an answer in Chat to a long question, or to one with several tabs, still said "The terminal prompt changed. Nothing was sent." The app now checks the newest question at the bottom of the session's recent output, including the tab you are on, instead of only the rows that happen to be on screen.
