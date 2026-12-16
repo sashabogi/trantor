@@ -95,7 +95,11 @@ impl Backend for Fake {
         self.load(project, page, url);
         Ok(())
     }
-    fn eval(&self, _: &str, _: &str, js: &str, _: Duration) -> BrowserResult<String> {
+    fn eval(&self, project: &str, page: &str, js: &str, _: Duration) -> BrowserResult<String> {
+        if self.strict_visible.load(std::sync::atomic::Ordering::SeqCst) && !lock(&self.pages).iter().any(|(p, g)| p == project && g == page) {
+            return Err(BrowserError::new("not_found", format!("no page {page} in this project's browser")));
+        }
+        self.log(format!("eval {project} {page}"));
         let g = lock(&self.eval);
         match g.as_ref() {
             Some(f) => Ok(f(js)),
@@ -1569,3 +1573,23 @@ fn design_capture_writes_cropped_png_and_requires_explicit_live_page() {
 
 #[path = "project_window_tests.rs"]
 mod project_window_tests;
+
+#[test]
+fn design_start_materializes_restored_pg1_and_targets_the_selected_tab() {
+    let (dir, b) = relaunched("design-restore");
+    b.fake.strict_visible.store(true, std::sync::atomic::Ordering::SeqCst);
+    set_eval(&b, |_| json!({"ok": true}).to_string());
+    assert_eq!(b.core.state("p").active_page, "pg1");
+    assert_eq!(opens(&b), 0);
+    b.core.design_mode("p", "pg1", "start").expect("restore before evaluating pg1");
+    assert_eq!(opens(&b), 2);
+    assert_eq!(b.fake.last("eval ").as_deref(), Some("eval p pg1"));
+    b.core.create_page("p", Some("https://claude.ai/artifacts/three"), false, true).unwrap();
+    b.core.select_page("p", "pg2").unwrap();
+    b.core.design_mode("p", "pg2", "start").expect("visible second tab");
+    assert_eq!(b.fake.last("eval ").as_deref(), Some("eval p pg2"));
+    b.core.close_page("p", "pg1").unwrap();
+    assert!(b.core.design_mode("p", "pg1", "capture").is_err());
+    assert_eq!(b.fake.last("eval ").as_deref(), Some("eval p pg2"));
+    let _ = std::fs::remove_dir_all(dir);
+}

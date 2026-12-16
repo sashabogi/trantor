@@ -5,11 +5,11 @@ import { Button } from "../../ui/Button";
 import { attachmentInfo } from "../../../shared/api/client";
 import { loadDesignSettings, saveDesignSettings, makeDesignCard, type DesignCapture } from "./browserDesign";
 
-export function BrowserDesignMode({ client, project, page, url, loading, available, header, onDraft, onCardCreated, onEnabled }: {
+export function BrowserDesignMode({ client, project, page, url, loading, available, renderToolbar, onDraft, onCardCreated, onEnabled }: {
   onDraft?: (capture: DesignCapture, note: string) => void;
   onCardCreated?: (id: number, title: string) => void;
   onEnabled?: () => void;
-  header?: ReactNode;
+  renderToolbar?: (toggle: ReactNode) => ReactNode;
   client: HubClient; project: string; page: string; url: string | null; loading: boolean; available: boolean;
 }) {
   const [settings, setSettings] = useState(() => loadDesignSettings(project));
@@ -48,6 +48,7 @@ export function BrowserDesignMode({ client, project, page, url, loading, availab
       .catch(e => { if (alive) setNotice(`Design Mode could not start: ${String(e)}`); });
     return () => { alive = false; clearTimeout(timer); void command("stop").catch(() => {}); };
   }, [settings.enabled, project, page, url, loading, available, capture]);
+  useEffect(() => { setNotice(""); }, [page, url]);
   const makeCard = async () => {
     if (!capture || !note.trim() || busy.current) return;
     busy.current = true; setSending(true);
@@ -58,17 +59,17 @@ export function BrowserDesignMode({ client, project, page, url, loading, availab
     } catch (e) { setNotice(`Card not created: ${String(e)}`); }
     finally { busy.current = false; setSending(false); }
   };
-  return <section aria-label="Browser design settings" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-edge)] px-2 py-1.5 text-v2-small">
-    {header}
-    <Button size="sm" aria-pressed={settings.enabled} onClick={() => { if (!settings.enabled) onEnabled?.(); update({ enabled: !settings.enabled }); }}>Design Mode</Button>
-    {capture ? <>
+  const toggle = <Button size="sm" variant={settings.enabled ? "primary" : "secondary"} className="shrink-0 whitespace-nowrap" aria-pressed={settings.enabled} onClick={() => { setNotice(""); if (!settings.enabled) onEnabled?.(); update({ enabled: !settings.enabled }); }}>Design Mode</Button>;
+  return <>
+    {renderToolbar ? renderToolbar(toggle) : toggle}
+    {(settings.enabled || notice) && <div role="status" className="shrink-0 truncate border-b border-[var(--v2-edge)] px-2 py-1 text-v2-small">{notice || "Hover an element, then click to capture."}</div>}
+    {capture && <section aria-label="Browser design capture" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--v2-edge)] px-2 py-1.5 text-v2-small">
       {thumbnail && <img src={thumbnail} alt="Captured element" className="max-h-20 max-w-36 rounded border border-[var(--v2-edge)]" />}
       <textarea aria-label="Describe the change" placeholder="What should change?" value={note} onChange={e => setNote(e.target.value)} className="min-w-0 flex-1 rounded border border-[var(--v2-edge)] bg-[var(--v2-side)] p-2 text-v2-body" />
       <Button size="sm" disabled={!onDraft || sending} onClick={() => { onDraft?.(capture, note); setCapture(null); setNote(""); setNotice("Added to chat draft. Review it before sending."); }}>Send to chat</Button>
       <Button size="sm" disabled={!note.trim() || sending} onClick={() => void makeCard()}>{sending ? "Creating…" : "Make a card"}</Button>
       <Button size="sm" disabled={sending} onClick={() => { setCapture(null); setNotice(""); }}>Discard capture</Button>
       <span>Source: {capture.source ? `${capture.source.file}:${capture.source.line}` : "none"}</span>
-    </> : settings.enabled && <span>Hover an element, then click to capture.</span>}
-    {notice && <span role="status">{notice}</span>}
-  </section>;
+    </section>}
+  </>;
 }
