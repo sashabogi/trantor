@@ -60,7 +60,7 @@ const WRITERS = {
   orchestrate: "trantor orchestrate up [--every 10m] [--agent claude] [--hub <url>] | down | status",
   app: "trantor app [status|install|update|screenshot|window|navigate|click|read|type|key] [options]",
   patrol: "trantor patrol [--json] [--reap]",
-  disk: "trantor disk [--dry-run] [--clean] [--json] [--daily|--weekly] | install",
+  disk: "trantor disk [--dry-run] [--clean] [--json] [--hourly|--daily|--weekly] | install",
   retire: "trantor retire [--hours N] [--yes] [--auto] [--quiet] [--json] [--keep <names>]",
   identity: "trantor identity <show|rotate> [name]",
   invite: "trantor invite --name <name> --scope <project>:<role>",
@@ -445,7 +445,7 @@ switch (cmd) {
   trantor orchestrate a per-project ORCHESTRATOR with a MISSION.md and a pulse: up [--every 10m] | down | status — the loop-orchestrator pattern
   trantor retire      retire orchestrator panes nothing is using — preview by default [--hours N] [--yes] [--json]
   trantor patrol      machine-wide resource sweep: crews/runners/workspaces/orphans — [--json] [--reap] (reap = dead rows + stale artifacts ONLY)
-  trantor disk        where the disk went + the safe tier to reclaim — [--dry-run] [--clean] [--json] · install (Monday 09:00 launchd)
+  trantor disk        where the disk went + the safe tier to reclaim — [--dry-run] [--clean] [--json] · install (hourly launchd/systemd)
 
 Claude Code plugin (the orchestrator side):
   claude plugin marketplace add sashabogi/trantor && claude plugin install trantor

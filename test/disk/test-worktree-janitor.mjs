@@ -22,7 +22,7 @@ console.log("# trantor worktree janitor tests");
 
 // realpath first: macOS tmpdir() hands out /var/... which resolves to /private/var/...,
 // and assertUnderHome's resolve() would otherwise fail the startsWith(HOME) check.
-const HOME = mkdtempSync(join(tmpdir(), "trantor-janitor-home-"));
+const HOME = nodeFs.realpathSync(mkdtempSync(join(tmpdir(), "trantor-janitor-home-")));
 const NOW = 1_800_000_000_000;
 const OLD7 = NOW - 8 * DAY;   // beyond the 7-day worktree window
 
@@ -267,18 +267,15 @@ try {
   ok("a dead seat WITH a crew row is planned for whole-worktree removal",
     rowItems.length === 1 && rowItems[0].type === "seat-worktree", JSON.stringify(rowItems.map((p) => p.type)));
   const oldDirtyItems = rep1.plan.filter((p) => String(p.path).startsWith(oldDirtySeat));
-  ok("an old dirty seat is KEPT whole and only its build/drill output is planned",
+  ok("an old dirty seat is KEPT whole and its build/drill output is kept",
     !oldDirtyItems.some((p) => p.type === "seat-worktree")
-    && oldDirtyItems.length > 0
+    && oldDirtyItems.length === 0
     && oldDirtyItems.every((p) => ["build-junk", "drill-output"].includes(p.type))
     && rep1.kept.some((k) => k.path === oldDirtySeat && k.reason.includes("uncommitted changes")),
     JSON.stringify({ plan: oldDirtyItems.map((p) => `${p.type}:${p.path.slice(oldDirtySeat.length + 1)}`),
       kept: rep1.kept.filter((k) => k.path === oldDirtySeat) }));
   const dirtyTypes = rep1.plan.filter((p) => String(p.path).startsWith(dirtySeat)).map((p) => `${p.type}:${p.path.slice(dirtySeat.length + 1)}`).sort();
-  ok("a dirty dead seat keeps its worktree but plans node_modules, target, .next, dist and .agent-bus-out",
-    JSON.stringify(dirtyTypes) === JSON.stringify([
-      "build-junk:.next", "build-junk:app/dist", "build-junk:node_modules", "build-junk:target", "drill-output:.agent-bus-out",
-    ]), JSON.stringify(dirtyTypes));
+  ok("a dirty dead seat keeps all output", dirtyTypes.length === 0, JSON.stringify(dirtyTypes));
   ok("src/build and flutter/**/build are never planned",
     !rep1.plan.some((p) => p.path.includes(join("src", "build")) || p.path.includes(join("flutter", "bin"))));
   ok("a worktree with a process cwd inside is never planned", !rep1.plan.some((p) => String(p.path).startsWith(liveSeat)));
@@ -286,12 +283,12 @@ try {
   const dryText = formatHuman(dryRun.report);
   ok("--dry-run removes nothing and prints each path it would remove",
     dryRun.results.length === 0 && existsSync(join(dirtySeat, "node_modules")) && existsSync(join(dirtySeat, ".agent-bus-out"))
-    && dryText.includes(`DELETE 1000 B ${join(dirtySeat, "node_modules")}`) && dryText.includes(join(dirtySeat, ".agent-bus-out")));
+    && dryText.includes(dirtySeat) && dryText.includes("uncommitted changes"));
   console.log(dryText.split("\n").filter((l) => l.includes(P)).map((l) => l.replace(HOME, "~")).join("\n"));
   const real = await runDisk({ args: ["--clean"], ...dep });
-  const gone = ["node_modules", "target", ".next", ".agent-bus-out", join("app", "dist")].every((n) => !existsSync(join(dirtySeat, n)));
-  ok("clean prunes the dirty seat's output but keeps its worktree and source",
-    gone && existsSync(join(dirtySeat, "src", "a.js")) && existsSync(join(dirtySeat, "src", "build", "hand.js")));
+  const retained = ["node_modules", "target", ".next", ".agent-bus-out", join("app", "dist")].every((n) => existsSync(join(dirtySeat, n)));
+  ok("clean preserves dirty seat outputs and source",
+    retained && existsSync(join(dirtySeat, "src", "a.js")) && existsSync(join(dirtySeat, "src", "build", "hand.js")));
   ok("clean never touches the live worktree",
     existsSync(join(liveSeat, "node_modules")) && existsSync(join(liveSeat, ".agent-bus-out")) && existsSync(join(liveSeat, "target")));
   ok("clean asks git to remove the crew-row seat's clean worktree",
@@ -301,11 +298,11 @@ try {
   const outsideRes = await runClean({ plan: [{ type: "drill-output", path: join(outside, ".agent-bus-out") }] }, { ...dep, remove: () => { throw new Error("no"); } });
   ok("a drill dir outside the worktrees root is refused", !outsideRes[0].ok && existsSync(join(outside, ".agent-bus-out")));
 
-  // ---- launchd plist is daily ----
-  console.log("\nlaunchdPlist schedules daily and its launcher passes --daily:");
+  // ---- launchd plist is hourly ----
+  console.log("\nlaunchdPlist schedules hourly and its launcher passes --daily:");
   const plist = launchdPlist({ bus: "/x/bus", logPath: "/x/log" });
   ok("no Weekday key (every day, not just Monday)", !plist.includes("Weekday"));
-  ok("still fires at 09:00", plist.includes("<key>Hour</key><integer>9</integer>"));
+  ok("fires hourly", !plist.includes("<key>Hour</key>") && plist.includes("<key>Minute</key>"));
   // #15497: the plist execs only the named launcher; #14646: the launcher resolves node at exec time
   ok("execs the named launcher, never /bin/bash",
     plist.includes("<array><string>/x/bus/launchers/trantor-disk</string></array>") && !plist.includes("/bin/bash"));
@@ -314,7 +311,7 @@ try {
 
   // ---- constants ----
   ok("worktree idle window is 7 days", WORKTREE_IDLE_MAX === 7 * DAY);
-  ok("build-output idle window is 3 days", BUILD_OUTPUT_IDLE_MAX === 3 * DAY);
+  ok("build-output idle window is 2 days", BUILD_OUTPUT_IDLE_MAX === 2 * DAY);
 } finally {
   rmSync(HOME, { recursive: true, force: true });
 }

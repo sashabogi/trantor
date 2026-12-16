@@ -1666,6 +1666,10 @@ exit $turn_exit`;
       finally { inFollowUp = false; }
     }
   }
+  try {
+    const { trimSeatOutputs } = await import("../lib/disk.mjs");
+    await trimSeatOutputs({ project: PROJ, seat: PERSONA, worktree: TURN_DIR, log });
+  } catch (error) { log(`output cleanup deferred: ${error.message}`); }
   return effExit;
 }
 
