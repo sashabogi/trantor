@@ -288,6 +288,7 @@ pub fn run() {
             link_exists::commits_exist,
             link_exists::resolve_link_path,
             preview_probe::preview_origin_alive,
+            preview_probe::preview_announcements,
             subagents::subagents_list,
             subagents::subagent_tail,
             balances_refresh,
