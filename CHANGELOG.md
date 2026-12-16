@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.108 (2026-12-15)
+
+- One browser instead of two. The Browser option in the middle is gone; the right column is the browser, and it stays hidden until there's something to show.
+- The right column is a live preview of the work. When a seat starts a dev server, the preview opens on its own and shows whose page it is, the port and a live dot. Clicking a seat's tab switches to that seat's page, and a switcher lists every running preview. Seats you haven't opened are found too. A setting turns the automatic opening off.
+- Opening a file folds the preview into a slim strip on the edge. The server keeps running, you can click the strip to peek, and the preview comes back when you close the last file.
+- When a seat's dev server stops, the preview says so (with the exit code when there is one) and offers Restart and Show log, instead of leaving a dead page up.
+- New command, `trantor capture-handoff`: it lands a recorded capture session in a project, files one card per ticket and sends the orchestrator a single message. Running it again after a crash never files anything twice.
+
 ## Trantor 2.1.107 (2026-12-15)
 
 - Fixed: picking an answer in Chat to a question longer than one line said "The terminal prompt changed. Nothing was sent." Claude Code draws a bar at the start of each wrapped line of a question, and the app now ignores it when it checks that your question is on screen.
