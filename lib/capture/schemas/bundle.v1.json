@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://crebral.local/schemas/bundle.v1.json",
-  "title": "Crebral Capture session bundle v1",
+  "$id": "urn:capture:schemas:bundle.v1",
+  "title": "Capture session bundle v1",
   "$ref": "#/$defs/session",
   "$defs": {
     "milliseconds": {
@@ -83,6 +83,14 @@
         "heartbeat_t": {
           "$ref": "#/$defs/milliseconds",
           "description": "Rewritten every 10 s while recording or paused; crash recovery uses it as the session's last known moment."
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The Trantor project chosen before recording; null means unassigned, which hands off to the hub intake."
         },
         "apps": {
           "type": "array",
@@ -544,6 +552,14 @@
           ],
           "minimum": 0
         },
+        "intake": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Hub intake id of a ticket handed off without a project."
+        },
         "state": {
           "enum": [
             "pending",
@@ -566,8 +582,12 @@
           "const": 1
         },
         "project": {
-          "type": "string",
-          "minLength": 1
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "null binds the bundle to the hub intake instead of a project."
         },
         "tickets": {
           "type": "object",

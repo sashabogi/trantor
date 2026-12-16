@@ -1,4 +1,5 @@
 import { keyUsageSnapshot } from "../key-usage.mjs";
+import { CAPTURE_MODES, capturePolicy } from "../capture-approval.mjs";
 import { refreshUsageWindowAges } from "../../lib/balances.mjs";
 import { checkoutKey, collisionIdentity, levelFor } from "../../lib/overseer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: These checks preserve the established request and provider-response compatibility boundary during a route-only extraction. */
@@ -142,7 +143,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const policy = overseerPolicy();
       const links = policy.links.filter(link => !auth?.identity ||
         (link.projects || []).some(project => scopeAllows(auth.identity, project, "read")));
-      return json(res, 200, { ...policy, links });
+      return json(res, 200, { ...policy, links, capture: capturePolicy(state) });
     }
     if (req.method === "POST" && P === "/policy") {
       const b = await body(req);
@@ -169,8 +170,16 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         const key = b.unlink.projects.slice(0, 4).map(x => canon(String(x).slice(0, 80))).sort().join(" ");
         p.links = (p.links || []).filter(l => (l.projects || []).slice().sort().join(" ") !== key);
       }
+      if (b.capture && typeof b.capture === "object") {
+        p.capture = { ...(p.capture || {}) };
+        for (const [proj, mode] of Object.entries(b.capture)) {
+          const k = canon(String(proj).slice(0, 80));
+          if (!k || k === "*" || !CAPTURE_MODES.includes(mode)) return json(res, 400, { error: "capture policy takes a project name and ask or auto" });
+          p.capture[k] = mode;
+        }
+      }
       state.orgPolicy = p; markDirty();
-      return json(res, 200, { ok: true, ...overseerPolicy() });
+      return json(res, 200, { ok: true, ...overseerPolicy(), capture: capturePolicy(state) });
     }
     if (req.method === "POST" && P === "/duty/failure") {
       const b = await body(req);

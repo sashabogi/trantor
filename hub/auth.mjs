@@ -94,14 +94,14 @@ function cmpSemver(a, b) {
 const AUTH_HEADERS = ["x-trantor-pubkey", "x-trantor-sig", "x-trantor-ts", "x-trantor-nonce"];
 const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
 const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
-const APPROVER_ENDPOINTS = new Set(["/review/decision"]);
+const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
 // These reads apply project/signer checks to every returned row or stream frame.
 const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning"]);
 // Fleet inventory is deliberately shared; capacity filters its per-seat telemetry separately.
 const SHARED_READ_ENDPOINTS = new Set(["/crew/roster", "/machines/health"]);
 // A project supplied in the payload must not turn a fleet operation into a project operation.
-const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/update", "/keys/usage"]);
+const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/update", "/keys/usage", "/intake", "/intake/announce", "/intake/file"]);
 const HUB_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics", "/crew/roster"]);
 // every enrolled session publishes and reads these fleet figures; a wildcard-only rule froze usage (#15114)
 const FLEET_SHARED_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics"]);
@@ -156,7 +156,7 @@ function projectFromRequest(P, q, b, method) {
     try { return canon(decodeURIComponent(gitPolicyPath[1])); }
     catch { return ""; }
   }
-  if (P === "/task/update" || P === "/task/checklist-toggle" || P === "/card") {
+  if (P === "/task/update" || P === "/task/checklist-toggle" || P === "/card" || P === "/capture/approve") {
     const t = state.tasks.find(x => x.id === Number(b?.id ?? q?.id));
     // A missing card has no project to authorize; admit its declared project only to return 404.
     if (!t && P === "/task/update") return canon(b?.project || "");

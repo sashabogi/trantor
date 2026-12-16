@@ -1,6 +1,7 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
 import { cardRow } from "../../lib/capture/status.mjs";
+import { approvalRefusal, captureApproval, startsWork } from "../capture-approval.mjs";
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
@@ -63,6 +64,43 @@ function missingChecklistEvidence(checklist) {
     });
   }
   return missing;
+}
+
+/** The plain card: every /task that is not a rolling sub-agent or background-agent card, and
+ *  every Capture ticket the owner files out of the hub intake. */
+export function fileCard(ctx, b, { project, status, ts, capture }) {
+  const { state, cleanChecklist, cleanDrill, appendTaskNote, appendCardEvent, subFp, now } = ctx;
+  const t = { id: ++state.taskSeq, project, revision: 0, title: String(b.title||"").slice(0,200),
+    assignee: b.assignee || "", status,
+    phase: String(b.phase || "").slice(0, 40),   // explicit phase tag (FLOW v2) — wins over title-prefix inference
+    source: String(b.source || "").slice(0, 20), // e.g. "git" (backfill), "todo", "cc-subagent" — provenance
+    // economics: how this card's cost should be counted. costKind discriminates the source so the
+    // dashboard can show notional (plan-covered) vs real spend inline-but-differentiated.
+    costKind: String(b.costKind || "").slice(0, 24),         // subagent-notional|orchestrator-notional|crew-subscription|scrooge-real
+    costUsd: (typeof b.costUsd === "number" && isFinite(b.costUsd)) ? b.costUsd : null,
+    costNote: String(b.costNote || "").slice(0, 80),
+    effort: String(b.effort || "").slice(0, 12),
+    tokens: (b.tokens && typeof b.tokens === "object") ? {
+      input: Number(b.tokens.input) || 0, output: Number(b.tokens.output) || 0,
+      cacheWrite: Number(b.tokens.cacheWrite) || 0, cacheRead: Number(b.tokens.cacheRead) || 0,
+    } : null,
+    difficulty: ["easy","medium","hard"].includes(b.difficulty) ? b.difficulty : "",
+    model: String(b.model || "").slice(0, 60),
+    deps: Array.isArray(b.deps) ? [...new Set(b.deps.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 20) : [],
+    by: b.by || "", ts, updated: ts,
+    history: [{ to: status, by: b.by || "", ts }] };
+  { const cl = cleanChecklist(b.checklist); if (cl?.length) t.checklist = cl; }   // #5624 — rides `extra`, survives restarts
+  { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; }                        // #6452 — the card's drill line, rides `extra`
+  if (b.source === "cc-subagent") { t._fp = subFp(b.title); if (b.agentType) t._atype = String(b.agentType).slice(0, 40); if (b.agentId) t._aid = String(b.agentId).slice(0, 80); if (b.parent) t.parent = String(b.parent).slice(0, 120); t.count = 1; if (t.status === "doing") { t._everStarted = true; t._inflight = 1; } }
+  // A Capture ticket in an ASK project waits for the owner; whoever filed it cannot pre-assign it.
+  const waits = !!capture && t.source === "capture" && captureApproval(state, project) === "ask";
+  if (waits) { t.needsApproval = true; t.assignee = ""; }
+  appendTaskNote(t, b, ts);
+  rememberCapture(state, project, "card", capture, t.id, now());
+  state.tasks.push(t); trimTasks(state);
+  if (waits) appendCardEvent("created", t, b.by, null, status, { needsApproval: true });
+  else appendCardEvent("created", t, b.by, null, status);
+  return t;
 }
 
 export async function routeCards({ req, res, q, P, auth, ctx }) {
@@ -206,32 +244,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         appendCardEvent("created", bt, b.by, null, target);
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
-      const t = { id: ++state.taskSeq, project: proj0, revision: 0, title: String(b.title||"").slice(0,200),
-        assignee: b.assignee || "", status: st0,
-        phase: String(b.phase || "").slice(0, 40),   // explicit phase tag (FLOW v2) — wins over title-prefix inference
-        source: String(b.source || "").slice(0, 20), // e.g. "git" (backfill), "todo", "cc-subagent" — provenance
-        // economics: how this card's cost should be counted. costKind discriminates the source so the
-        // dashboard can show notional (plan-covered) vs real spend inline-but-differentiated.
-        costKind: String(b.costKind || "").slice(0, 24),         // subagent-notional|orchestrator-notional|crew-subscription|scrooge-real
-        costUsd: (typeof b.costUsd === "number" && isFinite(b.costUsd)) ? b.costUsd : null,
-        costNote: String(b.costNote || "").slice(0, 80),
-        effort: String(b.effort || "").slice(0, 12),
-        tokens: (b.tokens && typeof b.tokens === "object") ? {
-          input: Number(b.tokens.input) || 0, output: Number(b.tokens.output) || 0,
-          cacheWrite: Number(b.tokens.cacheWrite) || 0, cacheRead: Number(b.tokens.cacheRead) || 0,
-        } : null,
-        difficulty: ["easy","medium","hard"].includes(b.difficulty) ? b.difficulty : "",
-        model: String(b.model || "").slice(0, 60),
-        deps: Array.isArray(b.deps) ? [...new Set(b.deps.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 20) : [],
-        by: b.by || "", ts: ts0, updated: ts0,
-        history: [{ to: st0, by: b.by || "", ts: ts0 }] };
-      { const cl = cleanChecklist(b.checklist); if (cl?.length) t.checklist = cl; }   // #5624 — rides `extra`, survives restarts
-      { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; }                        // #6452 — the card's drill line, rides `extra`
-      if (b.source === "cc-subagent") { t._fp = subFp(b.title); if (b.agentType) t._atype = String(b.agentType).slice(0, 40); if (b.agentId) t._aid = String(b.agentId).slice(0, 80); if (b.parent) t.parent = String(b.parent).slice(0, 120); t.count = 1; if (t.status === "doing") { t._everStarted = true; t._inflight = 1; } }
-      appendTaskNote(t, b, ts0);
-      rememberCapture(state, proj0, "card", capture, t.id, now());
-      state.tasks.push(t); trimTasks(state);
-      appendCardEvent("created", t, b.by, null, st0);
+      const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture });
       // A COMMIT closes the focus. A focus card says "this session is working on X right now"; the
       // commit is X arriving, so the card that was rolling forever now completes with the commit
       // attached to it — the board finally shows a finished unit of work instead of an open card
@@ -256,6 +269,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           missing,
         };
       };
+      const waiting = state.tasks.find(x => x.id === Number(b.id));
+      if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
         try {
           const guarded = crossProjectGuard(auth, P, b);
