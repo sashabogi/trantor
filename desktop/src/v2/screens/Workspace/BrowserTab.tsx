@@ -31,7 +31,8 @@ const SETTLED_FRAMES = 12;
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
 
-export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites }: {
+export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites, onClose }: {
+  onClose?: () => void;
   focusAddress?: number;
   onDesignMode?: () => void;
   onDesignDraft?: (capture: DesignCapture, note: string) => void;
@@ -124,7 +125,7 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     return () => commands.setVisible(false);
   }, [commands, show, state.url, state.popped_out, overlayOpen]);
 
-  const toolbar = (designToggle?: ReactNode) => <BrowserToolbar designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
+  const toolbar = (designToggle?: ReactNode) => <BrowserToolbar onClose={onClose} designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
     onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />;
 
   return (

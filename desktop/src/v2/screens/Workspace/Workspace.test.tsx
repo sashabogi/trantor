@@ -96,7 +96,7 @@ beforeEach(() => {
   });
   // #14030: a fresh store per test. The Workspace persists the picked seat and layout, which leaked between
   // tests where the runtime has a real localStorage, and a bare localStorage does not exist where it has none.
-  mem = new Map();
+  mem = new Map([["trantor.browser.defaultMode", "column"]]);
   browserStateReply = null;
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); },
@@ -537,14 +537,14 @@ describe("middle column (#14351)", () => {
     expect(ipc.filter(c => c.command === "browser_open")).toHaveLength(1);
     expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
-    await click(host.querySelector('button[aria-label="Wide browser mode"]'));
+    await click(host.querySelector('button[aria-label="Wide browser"]'));
     expect(host.querySelector("aside[aria-label='Preview column']")).toBeNull();
     expect(host.querySelector('[data-browser-chat] [role="tablist"][aria-label="Seats"]')).not.toBeNull();
     expect(ipc.filter(c => c.command === "browser_set_rect").length).toBeGreaterThanOrEqual(1);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(host.querySelector("aside[aria-label='Preview column']")).not.toBeNull();
     expect(host.querySelector('[role="tablist"][aria-label="Seats"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="Wide browser mode"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Wide browser"]')).not.toBeNull();
   });
 });
 

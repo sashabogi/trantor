@@ -38,7 +38,10 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
       if (alive && e.payload.project === project) { changed = true; reveal(); }
     });
     void invoke<BrowserState>("browser_state", { project }).then(known => {
-      if (alive && !changed && browserHasPage(known)) setHeld({ project, present: true, url: pageUrl(known), error: "" });
+      if (alive && !changed && browserHasPage(known)) {
+        setHeld({ project, present: true, url: pageUrl(known), error: "" });
+        if (preference.open) onReveal();
+      }
     }).catch(() => {});
     return () => {
       alive = false;

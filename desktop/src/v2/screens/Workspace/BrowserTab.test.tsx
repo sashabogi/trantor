@@ -289,14 +289,14 @@ describe("bigger", () => {
   it("maximizes on demand and Restore or Esc puts the column back", async () => {
     await sendState(state({ url: "http://localhost:5173/tree/popovic" }));
     await mount();
-    await click(button("Wide browser mode"));
-    expect(button("Right-column browser")).not.toBeNull();
-    expect(button("Wide browser mode")).toBeNull();
+    await click(button("Wide browser"));
+    expect(button("Side browser")).not.toBeNull();
+    expect(button("Wide browser")?.getAttribute("aria-pressed")).toBe("true");
     await press(document, "Escape");
-    expect(button("Wide browser mode")).not.toBeNull();
-    await click(button("Wide browser mode"));
-    await click(button("Right-column browser"));
-    expect(button("Wide browser mode")).not.toBeNull();
+    expect(button("Wide browser")).not.toBeNull();
+    await click(button("Wide browser"));
+    await click(button("Side browser"));
+    expect(button("Wide browser")).not.toBeNull();
   });
 
   it("popped out, the tab points at its own window and Show focuses it", async () => {

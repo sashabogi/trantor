@@ -5,7 +5,6 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Globe, Code2, Lock, PictureInPicture2, RotateCw, X } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
-import { PanelToggle } from "../../ui/PanelToggle";
 import { useEscape } from "../../ui/useEscape";
 import { addressToUrl, hostOf, zoomStep } from "./browserModel";
 import { BrowserDeviceControl } from "./BrowserDeviceControl";
@@ -17,7 +16,8 @@ import { BrowserPanel, type BrowserPanelTab } from "./BrowserPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import type { BrowserView } from "./useBrowser";
 
-export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle }: {
+export function BrowserToolbar({ browser, maximized = false, onMaximize = () => {}, onScreenshot, onPickElement, onPutBack, onOverlayChange, narrow = false, sidePreview = false, focusAddress = 0, onHome, designToggle, onClose }: {
+  onClose?: () => void;
   designToggle?: ReactNode;
   onHome?: () => void;
   focusAddress?: number;
@@ -95,6 +95,12 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   const navigateFromPanel = (url: string) => { setPanelTab(null); commands.navigate(url); };
 
   return <>
+      {!onPutBack && <div aria-label="Browser placement" className="flex shrink-0 items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1">
+        <span className="flex-1 text-v2-small text-[var(--v2-muted)]">Browser</span>
+        <Button size="sm" aria-label="Side browser" aria-pressed={!maximized} onClick={() => onMaximize(false)}>Side</Button>
+        <Button size="sm" aria-label="Wide browser" aria-pressed={maximized} onClick={() => onMaximize(true)}>Wide</Button>
+        {onClose && <IconButton label="Close browser" title="Close browser" size={28} onClick={onClose}><UIIcon icon={X} size={14} aria-hidden /></IconButton>}
+      </div>}
       {(onPutBack || state.pages.length >= 2) && (
         <BrowserPageStrip pages={state.pages} activePage={state.active_page}
           onSelect={commands.selectPage} onClose={commands.closePage} onNew={() => commands.newPage(null)} />
@@ -122,10 +128,6 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
           <Button size="sm" aria-label="Put back into the Workspace" title="Put back · the page returns to the Browser tab" onClick={onPutBack}
             icon={<UIIcon icon={PictureInPicture2} size={14} aria-hidden />}>{narrow ? null : "Put back"}</Button>
         ) : <>
-        {/* #14512: the Focus icon from the panel-toggle language; the fill means maximized. */}
-        {maximized
-          ? <PanelToggle side="focus" open tooltip="Right-column browser" onToggle={() => onMaximize(false)} />
-          : <PanelToggle side="focus" open={false} tooltip="Wide browser mode" onToggle={() => onMaximize(true)} />}
         <IconButton label="Pop out into its own window" title="Pop out into its own window" size={28} onClick={commands.popOut}><UIIcon icon={PictureInPicture2} size={14} aria-hidden /></IconButton>
         </>}
         <span className="relative inline-flex">

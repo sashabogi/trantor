@@ -10,6 +10,7 @@ import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
 import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
 import { previewStore } from "./previewStore";
+import { togglePanel } from "../../shell/panelSlots";
 import { WorkspaceScreen } from "./index";
 
 // SAFETY: React's test-only flag enables act warnings for the fixture.
@@ -113,12 +114,12 @@ it("opens a labelled browser, focuses Cmd-L, restores columns and retains the lo
 });
 it("switches wide and column modes without another navigation", async () => {
   await mount(); await detect("codex-18", first);
-  await click('[aria-label="Right-column browser"]');
+  await click('[aria-label="Side browser"]');
   expect(host.querySelector('[data-browser-chat]')).toBeNull();
   expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })));
   expect(host.querySelector('[data-browser-chat]')).toBeNull();
-  await click('[aria-label="Wide browser mode"]');
+  await click('[aria-label="Wide browser"]');
   expect(host.querySelector('[data-browser-chat]')).toBeTruthy();
   expect(navigate).toHaveBeenCalledTimes(1);
 });
@@ -192,4 +193,28 @@ it("waits for the browser slot to open before starting persisted Design Mode or 
   await act(async () => finishOpen?.());
   expect(design).toHaveBeenCalledWith({ project, page: "one", action: "start" });
   expect(visible).toHaveBeenCalledWith({ project, visible: true });
+});
+it("closes without a rail and reopens in the last browser state", async () => {
+  await mount(); await click('[aria-label="Browser"]');
+  await click('[aria-label="Side browser"]');
+  await click('[aria-label="Close browser"]');
+  expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
+  expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
+  await click('[aria-label="Browser"]');
+  expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
+  await click('[aria-label="Wide browser"]');
+  await click('[aria-label="Close browser"]');
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })));
+  expect(host.querySelector('[data-browser-mode="wide"]')).toBeTruthy();
+});
+
+it("uses the top-bar toggle to close and restore the last placement", async () => {
+  await mount(); await click('[aria-label="Browser"]');
+  await click('[aria-label="Side browser"]');
+  await act(async () => { togglePanel("right"); });
+  expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
+  await act(async () => { togglePanel("right"); });
+  expect(host.querySelector('[data-browser-mode="side"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
 });
