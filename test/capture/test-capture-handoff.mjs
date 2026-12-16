@@ -11,6 +11,7 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { readBundle, validateCapture } from "../../lib/capture/bundle.mjs";
 import { handoff } from "../../lib/capture/handoff.mjs";
 import { lockBundle } from "../../lib/capture/receipt.mjs";
+import { captureStatus } from "../../lib/capture/status.mjs";
 import { CAPTURE_KEY_TTL, findCapture, rememberCapture } from "../../hub/capture-keys.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -233,6 +234,51 @@ try {
   rememberCapture(ledger, "demo", "message", "capture:ttl", 42, 100);
   check("dedup expires at 30 days without extending on lookup", () => { assert.equal(findCapture(ledger, "demo", "message", "capture:ttl", CAPTURE_KEY_TTL + 99).id, 42); assert.equal(findCapture(ledger, "demo", "message", "capture:ttl", CAPTURE_KEY_TTL + 100), null); });
 
+  // --status (#16748): Capture's read-only progress poll.
+  const statusSource = bundle("status", true);
+  const filed = await handoff(options(statusSource));
+  assert.equal(filed.code, 0, JSON.stringify(filed));
+  const [firstCard, secondCard] = filed.cards.map(ticket => ticket.card);
+  const receiptBytes = readFileSync(join(statusSource, "handoff.json"), "utf8");
+  const reads = [];
+  const hubRead = async path => { reads.push(path); const response = await fetch(`${hub.base}${path}`); return { status: response.status, body: await response.json() }; };
+  const fresh = await cli(["--status", statusSource]);
+  check("status of a fresh hand-off: todo, unassigned, unseen, message unread", () => {
+    assert.equal(fresh.code, 0);
+    assert.deepEqual(fresh.output, { project: "demo", tickets: [
+      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, live: null, note: "" },
+      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, live: null, note: "" },
+    ], message: { id: filed.message.id, read: false } });
+    assert.match(fresh.output.tickets[0].updated_at, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+  });
+  await api("/task/update", { id: firstCard, by: "seat:demo", status: "doing", assignee: "seat:demo", reassign: true, note: "Reproduced on the billing tab.\nSecond line stays out." });
+  const worked = await captureStatus({ bundle: statusSource, request: hubRead });
+  check("status follows the card: seat, doing, last note on one line, one hub read", () => {
+    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", live: null, note: "Reproduced on the billing tab." });
+    assert.equal(worked.tickets[1].seen, false);
+    assert.equal(reads.length, 1, reads.join(" "));
+  });
+  const wake = (await api("/inbox?session=orch%3Ademo&since=0")).messages.find(message => message.id === filed.message.id);
+  check("hand-off message names every card and asks the orchestrator to assign and move them", () => {
+    assert.ok(wake.text.includes(`2 cards (#${firstCard}, #${secondCard}), bundle at `), wake.text);
+    assert.match(wake.text, /Assign each card to whoever works it and move it as the work goes \(doing, then testing or done\)/);
+  });
+  const signedMover = await captureStatus({ bundle: statusSource, request: async path => path.startsWith("/tasks") ? { status: 200, body: { tasks: [{ id: firstCard, status: "testing", assignee: "orch:demo", workedBy: "codex:demo", updated: 1, log: [] }] } } : { status: 404, body: {} } });
+  check("the seat that signed the move outranks the filing assignee", () => assert.equal(signedMover.tickets[0].assignee, "codex:demo"));
+  const delivered = await cli(["--status", statusSource]);
+  check("a delivered message marks every ticket seen", () => { assert.equal(delivered.output.message.read, true); assert.deepEqual(delivered.output.tickets.map(ticket => ticket.seen), [true, true]); assert.equal(delivered.output.tickets[1].status, "todo"); });
+  const olderHub = await captureStatus({ bundle: statusSource, request: async path => path.startsWith("/capture/status") ? { status: 404, body: { error: "not found" } } : hubRead(path) });
+  check("a hub without /capture/status gives the same answer from existing reads", () => assert.deepEqual(olderHub, delivered.output));
+  const otherProject = await hubRead(`/capture/status?project=other&cards=${firstCard}&message=${filed.message.id}`);
+  check("hub status read never answers for another project's cards or message", () => assert.deepEqual(otherProject.body, { project: "other", cards: [], message: { id: filed.message.id, read: false } }));
+  check("status never writes or locks the bundle", () => { assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes); assert.equal(existsSync(join(statusSource, "handoff.lock")), false); });
+  const intakeSource = bundle("intake", true);
+  writeFileSync(join(intakeSource, "handoff.json"), JSON.stringify({ schema: 1, project: null, tickets: { "intake/1": {}, "intake/2": {} } }));
+  const intake = await cli(["--status", intakeSource], "http://127.0.0.1:9");
+  check("project-less receipt answers intake without a hub", () => { assert.equal(intake.code, 0); assert.deepEqual(intake.output, { project: null, tickets: [{ id: "intake/1", status: "intake" }, { id: "intake/2", status: "intake" }] }); });
+  const unsent = await cli(["--status", bundle("unsent")]);
+  check("status without a receipt fails and says why", () => { assert.equal(unsent.code, 1); assert.match(unsent.output.errors[0], /No handoff\.json receipt/); });
+
   const authHub = await startTestHub({ dir: join(dir, "auth-hub"), env: { RELAY_AUTH: "enforce" } });
   try {
     const identityScript = `import { loadOrCreate, signRequest } from ${JSON.stringify(new URL("../../lib/identity.mjs", import.meta.url).href)};
@@ -245,6 +291,10 @@ try {
     assert.equal((await once(enroll, "exit"))[0], 0, enrollmentError);
     const authSource = bundle("authenticated");
     const authResult = await cli(["demo", authSource], authHub.base, { RELAY_SESSION: "", TRANTOR_IDENTITY: "capture-owner" });
+    const authStatus = await cli(["--status", authSource], authHub.base, { RELAY_SESSION: "", TRANTOR_IDENTITY: "capture-owner" });
+    check("status reads with the operator's key on an enforcing hub, from a session of no project", () => { assert.equal(authStatus.code, 0, JSON.stringify(authStatus)); assert.equal(authStatus.output.tickets[0].status, "todo"); assert.deepEqual(authStatus.output.message, { id: null, read: false }); });
+    const strangerStatus = await cli(["--status", authSource], authHub.base, { RELAY_SESSION: "stranger:elsewhere", TRANTOR_IDENTITY: "nobody-enrolled" });
+    check("a refused read is reported, not guessed", () => { assert.equal(strangerStatus.code, 1); assert.match(strangerStatus.output.errors[0], /^Hub refused the read \(stranger:elsewhere: 40[13]/); });
     check("app invocation signs with existing human identity on enforcing hub", () => { assert.equal(authResult.code, 2); assert.equal(authResult.output.cards[0].state, "done"); assert.match(authResult.output.errors[0], /No orchestrator registered/); });
   } finally { await authHub.stop(); }
 

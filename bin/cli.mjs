@@ -49,7 +49,7 @@ const WRITERS = {
   "init-hooks": "trantor init-hooks [--since <date>] [--uninstall]",
   new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]",
   recost: "trantor recost [--dry-run] [--json]",
-  "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --list --json | --version --json",
+  "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --status <bundle-path> --json | --list --json | --version --json",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
   drill: "trantor drill [--keep]",
