@@ -7,6 +7,8 @@ mod code_attribution;
 mod herdr;
 mod shell_terminal;
 mod asks;
+#[cfg(debug_assertions)]
+pub use asks::probe_picker;
 mod dismissals;
 mod genesis;
 mod graft_cli;

@@ -1050,6 +1050,32 @@ fn check_visibility(
     result.map(VisibilityProof::Screen)
 }
 
+/// Read-only counterpart of the screen check for a scratch pane without a Chat binding.
+#[cfg(debug_assertions)]
+pub fn probe_picker(pane: &str, path: &Path) -> Result<String, String> {
+    let raw = parse_sidecar(path)?;
+    let mut trace = PromptTrace::new(0, &raw.session_id, raw.tool_use_id.as_deref());
+    trace.stage = "drill";
+    trace.observe(&raw);
+    let offer = |sidecar| sidecar_offer(sidecar, |ask| Some(ask.project.clone()));
+    let ask = offer(raw)?;
+    let (status, session) = crate::herdr::agent_status_and_session(pane);
+    trace.status = status.clone().unwrap_or_else(|| "missing".into());
+    if session.as_deref() != Some(&ask.session_id) {
+        return Err(trace.line("herdr-session"));
+    }
+    let proof = check_visibility(&ask, status.as_deref().unwrap_or("missing"), || recent_picker(pane), &mut trace)
+        .map_err(|reason| trace.line(reason))?;
+    if crate::herdr::agent_status_and_session(pane) != (status, session) {
+        return Err(trace.line("screen-binding-changed"));
+    }
+    if offer(parse_sidecar(path)?)? != ask {
+        return Err(trace.line("screen-sidecar-changed"));
+    }
+    Ok(format!("ask drill proof={proof:?} {} status={} {} {}",
+        trace.context, trace.status, trace.sidecar, trace.screen))
+}
+
 #[tauri::command]
 pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
