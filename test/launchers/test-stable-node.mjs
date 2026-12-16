@@ -100,7 +100,8 @@ test("disk janitor launcher resolves node at exec time; the plist carries the PA
   assert.deepEqual(scriptPinnedPaths(body), ["/repo/bin/disk.mjs"]);
   const plist = launchdPlist({ bus: "/Users/x/.agent-bus", logPath: "/Users/x/.agent-bus/disk-launchd.log", path: "/opt/homebrew/bin:/usr/bin:/bin" });
   assert.deepEqual(plistProgramArguments(plist), ["/Users/x/.agent-bus/launchers/trantor-disk"]);
-  assert.match(plist, /<key>Hour<\/key><integer>9<\/integer>/);
+  assert.match(plist, /<key>StartCalendarInterval<\/key>\s*<dict>\s*<key>Minute<\/key>\s*<integer>0<\/integer>\s*<\/dict>/,
+    "the disk janitor runs at the start of every hour");
   assert.match(plist, /<key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/bin:\/bin<\/string>/);
 });
 
