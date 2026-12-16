@@ -58,24 +58,24 @@ struct ChatQuestionCard: View {
     }
 
     @ViewBuilder private var form: some View {
-            if block.ask.isEmpty { Text(block.text).font(.tCallout) }
-            ForEach(block.ask.indices, id: \.self) { index in
-                choices(block.ask[index], index)
-            }
-            if block.toolID.isEmpty {
-                Label("Answer it on the Mac", systemImage: "desktopcomputer").font(.tCaption).foregroundStyle(Palette.amber)
-            } else if !answered {
-                Button(delivery == .sending ? "Sending…" : "Submit") { submit() }
-                    .buttonStyle(AuroraButtonStyle(.primary))
-                    .disabled(disabled || !allAnswered || block.ask.indices.contains { overlong($0) })
-                    .accessibilityIdentifier("chat.ask.submit.\(block.toolID)")
-            }
-            if let delivery {
-                Text(delivery.label).font(.tCaption).foregroundStyle(statusColor)
-                    .accessibilityIdentifier("chat.ask.status.\(block.toolID)")
-            } else if let reason = store.disabledReason {
-                Text(reason).font(.tCaption).foregroundStyle(Palette.textDim)
-            }
+        if block.ask.isEmpty { Text(block.text).font(.tCallout) }
+        ForEach(block.ask.indices, id: \.self) { index in
+            choices(block.ask[index], index)
+        }
+        if block.toolID.isEmpty {
+            Label("Answer it on the Mac", systemImage: "desktopcomputer").font(.tCaption).foregroundStyle(Palette.amber)
+        } else {
+            Button(delivery == .sending ? "Sending…" : "Submit") { submit() }
+                .buttonStyle(AuroraButtonStyle(.primary))
+                .disabled(disabled || !allAnswered || block.ask.indices.contains { overlong($0) })
+                .accessibilityIdentifier("chat.ask.submit.\(block.toolID)")
+        }
+        if let delivery {
+            Text(delivery.label).font(.tCaption).foregroundStyle(statusColor)
+                .accessibilityIdentifier("chat.ask.status.\(block.toolID)")
+        } else if let reason = store.disabledReason {
+            Text(reason).font(.tCaption).foregroundStyle(Palette.textDim)
+        }
     }
 
     private func choices(_ question: ChatQuestion, _ qi: Int) -> some View {
@@ -179,6 +179,7 @@ struct ChatQuestionCard: View {
 /// A relay ask has a sender and message ID but no structured choices. Share the
 /// draft and authenticated reply path with Now, including the original reply ID.
 struct RelayQuestionCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     let item: DecisionItem
 
@@ -189,11 +190,14 @@ struct RelayQuestionCard: View {
             let draft = Binding(get: { store.drafts[item.id, default: ""] },
                                 set: { store.drafts[item.id] = $0 })
             VStack(alignment: .leading, spacing: Space.sm) {
-                HStack {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                layout {
                     SeatAstronaut(seat: ask.from, status: .needsYou, size: .s24, decorative: true)
                     Text("\(InboxSelection.name(ask.from)) asks").font(.subheadline.bold()).foregroundStyle(Palette.warnText)
-                    ConversationMark(name: item.project)
-                    Text(item.project).font(.caption)
+                    HStack {
+                        ConversationMark(name: item.project)
+                        Text(item.project).font(.caption)
+                    }
                 }
                 Text(ask.text).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if state == .confirmed {

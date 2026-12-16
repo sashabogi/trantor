@@ -15,6 +15,7 @@ struct ProjectChatHeader: View {
     private var working: Bool { orchestratorWorking || seats.contains { $0.state == .working } }
     private var status: String {
         if waiting > 0 { return waiting == 1 ? "1 waits on you" : "\(waiting) wait on you" }
+        if leaderLine == ProjectCrewDisplay.blockedLine { return leaderLine }
         if let first = seats.first(where: { $0.state == .working }) { return "\(first.name) is working" }
         return leaderLine.isEmpty ? (working ? "Orchestrator is working" : "Crew") : leaderLine
     }
@@ -35,7 +36,8 @@ struct ProjectChatHeader: View {
                         }
                         if seats.isEmpty { Image(systemName: "person.2") }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: Space.sm) }
                     Label(status, systemImage: waiting > 0 ? "exclamationmark.triangle" : working ? "dot.circle" : "circle")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(waiting > 0 ? Palette.warnText : working ? Palette.workingText : Palette.text2)
@@ -44,7 +46,7 @@ struct ProjectChatHeader: View {
                         .accessibilityIdentifier("project.header.status")
                 }
                 .padding(.horizontal, Space.sm)
-                .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
+                .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
                 .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.button))
             }
             .buttonStyle(.plain)

@@ -57,7 +57,6 @@ public struct ProjectsView: View {
     }
 
     public var body: some View {
-        @Bindable var model = model
         GeometryReader { geometry in
             let pose = DuoPose.read(geometry)
             let split = !typeSize.isAccessibilitySize && (pose == .landscape ||

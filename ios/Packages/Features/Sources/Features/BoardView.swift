@@ -29,6 +29,22 @@ enum BoardPresentation {
     }
 }
 
+struct BoardRequest: Identifiable {
+    let id: String
+    let title: String
+    let kind: String
+    let requester: String?
+
+    @MainActor static func pending(project: String, model: AppModel) -> [BoardRequest] {
+        let decisions = model.decisions.items.filter { $0.project == project }.map { item in
+            let summary = NowDecisionSummary(item: item)
+            return BoardRequest(id: item.id, title: summary.title, kind: summary.kind, requester: summary.requester)
+        }
+        let requests = (model.terminalRequests + model.questionRequests).filter { $0.project == project }
+        return decisions + requests.map { BoardRequest(id: $0.id, title: $0.title, kind: $0.kind, requester: nil) }
+    }
+}
+
 public struct BoardView: View {
     @Environment(AppModel.self) private var model
     let project: String
@@ -48,7 +64,8 @@ public struct BoardView: View {
         let board = model.board
         let cards = board.project == project ? board.cards : []
         let rows = BoardPresentation.rows(cards, query: query)
-        let decisions = BoardPresentation.unlinkedDecisions(model.decisions.items, project: project)
+        let requests = BoardRequest.pending(project: project, model: model)
+        let decisions = requests.count
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.sm) {
                 HStack { ConversationMark(name: project); Text(project).font(.subheadline) }
@@ -59,16 +76,16 @@ public struct BoardView: View {
                         .font(.subheadline.bold()).foregroundStyle(Palette.warnText)
                 }
                 if filtering {
-                BoardSummary(cards: cards, decisions: decisions)
-                BoardLanePicker(options: BoardPresentation.filters.map { ($0, $0.isEmpty ? "All" : BoardPresentation.title($0)) } + (board.cards.contains { !BoardPresentation.statuses.contains($0.status) } ? [("other", "Other")] : []), selection: $selectedLane)
-                HStack(spacing: Space.sm) {
-                    Image.trantor(.search).accessibilityHidden(true)
-                    TextField("Search cards", text: $query)
-                        .font(.tBody).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("board.search")
-                }
-                .padding(Space.sm).frame(minHeight: HitTarget.minimum)
-                .background(Palette.raised, in: Capsule())
+                    BoardSummary(cards: cards, decisions: decisions)
+                    BoardLanePicker(options: filters(cards), selection: $selectedLane)
+                    HStack(spacing: Space.sm) {
+                        Image.trantor(.search).accessibilityHidden(true)
+                        TextField("Search cards", text: $query)
+                            .font(.body).autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .accessibilityIdentifier("board.search")
+                    }
+                    .padding(Space.sm).frame(minHeight: HitTarget.minimum)
+                    .background(Palette.raised, in: Capsule())
                 }
                 if board.freshness.isStale { FreshnessBanner(freshness: board.freshness) }
                 if let error = board.writeError { Text(error).font(.tCallout).foregroundStyle(Palette.down) }
@@ -89,19 +106,24 @@ public struct BoardView: View {
                         && (selectedLane == status || (selectedLane.isEmpty && status != "failed")) {
                         Section {
                             if status == "needsYou" && decisions > 0 {
-                                ForEach(model.decisions.items.filter { $0.project == project }) { item in
-                                    let summary = NowDecisionSummary(item: item)
+                                ForEach(requests) { item in
                                     Button {
                                         model.openProjectSection = nil
                                         model.open(.decision(item.id))
                                     } label: {
                                         HStack {
-                                            SeatAstronaut(seat: summary.requester, status: .needsYou, decorative: true)
+                                            if let requester = item.requester {
+                                                SeatAstronaut(seat: requester, status: .needsYou, size: .s32, decorative: true)
+                                            } else {
+                                                Image(systemName: "questionmark.bubble").foregroundStyle(Palette.warnText)
+                                            }
                                             VStack(alignment: .leading) {
-                                                Text(summary.title).font(.headline)
-                                                Text(summary.kind).font(.footnote).foregroundStyle(Palette.muted)
+                                                Text(item.title).font(.headline)
+                                                Text(item.kind).font(.footnote).foregroundStyle(Palette.muted)
                                             }.frame(maxWidth: .infinity, alignment: .leading)
-                                        }.padding(Space.md).background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
+                                        }
+                                        .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
+                                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Radius.lg))
                                     }.buttonStyle(.plain).accessibilityIdentifier("board.decisions.\(item.id)")
                                 }
                             }
@@ -158,6 +180,14 @@ public struct BoardView: View {
         .task(id: project) { await board.load(project: project) }
         .accessibilityIdentifier("board.list")
     }
+
+    private func filters(_ cards: [Card]) -> [(String, String)] {
+        var options = BoardPresentation.filters.map { ($0, $0.isEmpty ? "All" : BoardPresentation.title($0)) }
+        if cards.contains(where: { !BoardPresentation.statuses.contains($0.status) }) {
+            options.append(("other", "Other"))
+        }
+        return options
+    }
 }
 
 struct BoardSummary: View {
@@ -186,7 +216,7 @@ struct BoardSummary: View {
                 ForEach(counts, id: \.0) { status, count in
                     HStack(spacing: Space.xs) {
                         Circle().fill(laneColor(status)).frame(width: 6, height: 6)
-                        Text(BoardPresentation.title(status)).lineLimit(1)
+                        Text(BoardPresentation.title(status)).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: Space.xs)
                         Text("\(count)").monospacedDigit()
                     }.font(.tCaption).accessibilityElement(children: .combine)
@@ -251,7 +281,8 @@ struct CardRow: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(card.title).font(.headline).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                layout {
                     Text(verbatim: "#\(card.id)").font(.footnote.monospacedDigit())
                     if card.updated > 0 { TimeAgo(millis: card.updated) }
                 }.foregroundStyle(Palette.muted)

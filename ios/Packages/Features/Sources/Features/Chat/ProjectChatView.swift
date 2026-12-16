@@ -321,6 +321,12 @@ struct ProjectChatView: View {
 
     private func scrollToQuestion(_ proxy: ScrollViewProxy) {
         guard let toolID = store.focusedToolID else { return }
+        if store.snapshot.prompt?.id == toolID {
+            followingBottom = false
+            proxy.scrollTo("prompt-\(toolID)", anchor: .top)
+            store.focusedToolID = nil
+            return
+        }
         if relayAsks.contains(where: { $0.id == toolID }) {
             followingBottom = false
             proxy.scrollTo(toolID, anchor: .top)
@@ -513,7 +519,7 @@ struct ChatTurnRow: View {
             VStack(alignment: mine ? .trailing : .leading, spacing: Space.sm) {
                 if !mine && !turn.blocks.allSatisfy(\.isQuestion) {
                     HStack(spacing: Space.xs) {
-                        SeatAstronaut(seat: store.snapshot.meta.model, status: .working, size: .s24, decorative: true)
+                        SeatAstronaut(seat: store.snapshot.meta.model, state: .ready, size: .s24, decorative: true, showsStateMark: false)
                         Text("Orchestrator").font(.subheadline.bold())
                     }
                 }

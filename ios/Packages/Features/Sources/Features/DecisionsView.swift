@@ -96,7 +96,8 @@ public struct DecisionsView: View {
     }
 
     public var body: some View {
-        Group {
+        let regular = sizeClass == .regular
+        return Group {
             if split {
                 DuoSplitView { queue.conversationPane(glow: Palette.warn) } detail: {
                     detail.conversationPane()
@@ -116,7 +117,7 @@ public struct DecisionsView: View {
         .stage()
         .onGeometryChange(for: Bool.self) { proxy in
             let pose = DuoPose.read(proxy)
-            return pose == .landscape || pose == .portrait || (pose == .single && sizeClass == .regular && proxy.size.width >= 700)
+            return pose == .landscape || pose == .portrait || (pose == .single && regular && proxy.size.width >= 700)
         } action: { pairedLayout = $0 }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -170,7 +171,7 @@ public struct DecisionsView: View {
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     if !split, let receipt { Label(receipt, systemImage: "checkmark").foregroundStyle(Palette.okText) }
                     if split { Label("Needs you · \(needsYouCount)", systemImage: "exclamationmark.triangle").font(.subheadline.bold()) }
-                    ForEach(model.terminalRequests) { request in chatRow(request) }
+                    ForEach(model.terminalRequests) { request in chatRow(request).id(request.id) }
                     StandardReadState(freshness: model.decisions.freshness, hasContent: !model.decisions.items.isEmpty,
                                       recover: recover) {
                         ForEach(model.decisions.items) { item in
@@ -186,7 +187,7 @@ public struct DecisionsView: View {
                     } empty: {
                         if !allClear && needsYouCount == 0 { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
-                    ForEach(model.questionRequests) { request in chatRow(request) }
+                    ForEach(model.questionRequests) { request in chatRow(request).id(request.id) }
                     if allClear {
                         StandardEmptyState(title: "All clear", explanation: confirmedDescription,
                                            actionTitle: "Open a project") { model.selection = .projects }
@@ -211,8 +212,8 @@ public struct DecisionsView: View {
             }
             .scrollPosition(id: $queueAnchor)
             .onChange(of: selectedID) { _, id in
-                if let id, model.decisions.items.contains(where: { $0.id == id }) {
-                    proxy.scrollTo(id == model.decisions.items.first?.id ? "needs-you" : id, anchor: .top)
+                if let id, orderedIDs.contains(id) {
+                    proxy.scrollTo(id == orderedIDs.first ? "needs-you" : id, anchor: .top)
                 }
             }
         }
@@ -339,18 +340,22 @@ public struct DecisionsView: View {
 }
 
 struct NowReviewRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: DecisionItem
     let action: () -> Void
 
     var body: some View {
         let summary = NowDecisionSummary(item: item)
         VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(spacing: Space.sm) {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: Space.sm))
+            layout {
                 Label(summary.kind, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Palette.warnText)
-                ConversationMark(name: item.project)
-                Text(item.project).foregroundStyle(Palette.muted)
-                SeatAstronaut(seat: summary.requester, status: .needsYou, size: .s24, decorative: true)
+                HStack(spacing: Space.sm) {
+                    ConversationMark(name: item.project)
+                    Text(item.project).foregroundStyle(Palette.muted)
+                    SeatAstronaut(seat: summary.requester, status: .needsYou, size: .s24, decorative: true)
+                }
             }.font(.subheadline)
             Text(summary.title).font(.headline).fixedSize(horizontal: false, vertical: true)
             StandardAction(title: item.kind.reviewLabel, action: action)
@@ -538,7 +543,7 @@ struct DecisionItemCard: View {
                     .accessibilityIdentifier("decision.decline")
                     .anchorPreference(key: DecisionActionBounds.self, value: .bounds) { ["decision.decline": $0] }
             }
-            StandardAction(title: spoken.affirm, kind: .prominent, state: actionState) { decide(affirm: true) }
+            StandardAction(title: typeSize.isAccessibilitySize ? actions.affirm : spoken.affirm, kind: .prominent, state: actionState) { decide(affirm: true) }
                 .accessibilityLabel(spoken.affirm)
                 .accessibilityIdentifier("decision.affirm")
                 .anchorPreference(key: DecisionActionBounds.self, value: .bounds) { ["decision.affirm": $0] }

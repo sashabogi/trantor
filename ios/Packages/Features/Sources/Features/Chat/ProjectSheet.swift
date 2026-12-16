@@ -33,14 +33,14 @@ struct ProjectSheet: View {
                 }
             }
         }
-        .presentationDetents(compact ? [.medium, .large] : [.large], selection: $detent)
+        .presentationDetents(compact ? [.medium, .large] : [.large], selection: compact ? $detent : .constant(.large))
         .presentationDragIndicator(.visible)
-        .onAppear { if !compact { detent = .large } }
     }
 
     private var actions: some View {
         let seats = model.crew(project: project).seats.count
-        let waiting = model.decisions.items.filter { $0.project == project }.count
+        let failed = model.board.project == project ? BoardPresentation.lane(model.board.cards, status: "needsYou").count : 0
+        let waiting = BoardRequest.pending(project: project, model: model).count + failed
         return List {
             // These routes require the hub's file and diff capabilities.
             Label("Changes", systemImage: "plusminus").foregroundStyle(.secondary).accessibilityValue("Unavailable")
@@ -141,7 +141,12 @@ struct ProjectOverview: View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Label("Needs you · \(count)", systemImage: "exclamationmark.triangle")
                     .font(.subheadline.bold()).foregroundStyle(Palette.warnText)
-                if let prompt { Text(prompt.title.isEmpty ? prompt.text : prompt.title) }
+                if let prompt {
+                    Button(prompt.title.isEmpty ? prompt.text : prompt.title) {
+                        chat.focusedToolID = prompt.id
+                        open?()
+                    }.frame(minHeight: HitTarget.minimum)
+                }
                 ForEach(questions, id: \.toolID) { block in
                     Text(block.ask.first?.question ?? block.text)
                     Button("Answer in chat") {

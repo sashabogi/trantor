@@ -62,6 +62,7 @@ struct SeatMenu: View {
     @State private var stopping = false
 
     private var name: String { CrewStore.spec(for: peer) }
+    private var targetMatches: Bool { peer.machine.isEmpty || peer.machine == store.selectedMachine }
 
     var body: some View {
         Menu {
@@ -72,11 +73,13 @@ struct SeatMenu: View {
             Image(systemName: "ellipsis").frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
         }
         .accessibilityLabel("More for \(name)")
-        .disabled(store.busy || store.disabledReason != nil || !CrewPresentation.canControl(peer))
+        .disabled(store.busy || store.disabledReason != nil || !targetMatches || !CrewPresentation.canControl(peer))
+        .accessibilityHint(targetMatches ? "" : "Select \(peer.machine) in Crew to control this seat.")
         .sheet(isPresented: $swapping) { CrewRosterSheet(store: store, replacing: name) }
         .alert("Stop seat?", isPresented: $stopping) {
             Button("Cancel", role: .cancel) {}
             Button("Stop seat", role: .destructive) {
+                guard targetMatches else { return }
                 Task { await store.command(.down, seats: [name]) }
             }
         } message: { Text("Stop \(name) in \(store.project) on \(store.selectedMachine).") }
