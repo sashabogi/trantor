@@ -13,19 +13,20 @@ import { captureStatus } from "../lib/capture/status.mjs";
 const args = process.argv.slice(2);
 const json = args.includes("--json");
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | --reply <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
+const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
 const projects = () => localProjectNames().map(id => ({ id, checkout: checkoutFor(id) })).filter(project => project.checkout);
 let output;
 try {
   const { values, positionals: positional } = parseArgs({ args, allowPositionals: true, options: {
     json: { type: "boolean" }, version: { type: "boolean" }, list: { type: "boolean" }, unassigned: { type: "boolean" },
-    status: { type: "boolean" }, reply: { type: "boolean" }, "text-file": { type: "string" }, by: { type: "string" }, key: { type: "string" },
+    status: { type: "boolean" }, reply: { type: "boolean" }, ask: { type: "boolean" }, "text-file": { type: "string" }, by: { type: "string" }, key: { type: "string" },
   } });
-  if (values.reply) {
-    if (values.status || values.unassigned || !values["text-file"] || !values.by || !values.key) throw new Error(USAGE);
+  const conversation = values.ask || values.reply;
+  if (conversation) {
+    if ((values.ask && values.reply) || values.status || values.unassigned || !values["text-file"] || !values.by || !values.key) throw new Error(USAGE);
   } else if (values["text-file"] !== undefined || values.by !== undefined || values.key !== undefined) throw new Error(USAGE);
-  if (values.status || values.reply) {
-    if (positional.length !== (values.reply ? 2 : 1) || values.version || values.list) throw new Error(USAGE);
+  if (values.status || conversation) {
+    if (positional.length !== (conversation ? 2 : 1) || values.version || values.list) throw new Error(USAGE);
     // The operator's own key first: it reads every project they handed off to, where a crew
     // seat's key is scoped to its own project and the hub answers 403 for the rest.
     const signers = [...humanCandidates().map(name => load(name)).filter(Boolean).map(identity => ({ identity, name: identity.name })),
@@ -52,18 +53,20 @@ try {
     };
     const bundle = realpathSync(positional[0]);
     const status = await captureStatus({ bundle, request });
-    if (values.reply) {
+    if (conversation) {
       const ticket = status.tickets.find(entry => entry.id === positional[1]);
       if (!ticket) throw new Error(`Unknown ticket ${positional[1]}`);
       const project = ticket.project ?? status.project;
-      if (!project || !ticket.card) throw new Error("No open question on this ticket");
+      if (!project || !ticket.card) throw new Error(values.ask ? "Ticket has no project card" : "No open question on this ticket");
       const hub = resolveHub(project).replace(/\/+$/, "");
       const client = await hubClient(hub, () => resolveProjectSigner(hub, project));
-      await client.request("/capture/reply", { project, card: ticket.card, re: ticket.open_question, from: client.sender,
-        text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key });
+      const message = { project, card: ticket.card, from: client.sender,
+        text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key };
+      if (values.reply) message.re = ticket.open_question;
+      await client.request(values.ask ? "/capture/ask" : "/capture/reply", message);
       const updated = await captureStatus({ bundle, request });
       output = updated.tickets.find(entry => entry.id === ticket.id);
-      if (!output) throw new Error("Reply sent but the ticket is missing from the refreshed receipt");
+      if (!output) throw new Error("Message sent but the ticket is missing from the refreshed receipt");
     } else output = status;
   }
   else if (values.version && !values.list && positional.length === 0) output = { version, bundle_schemas: [1], ticket_schemas: [1], unassigned: true };
