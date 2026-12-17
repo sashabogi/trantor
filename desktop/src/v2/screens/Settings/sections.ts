@@ -20,10 +20,11 @@ export type SectionDef = {
 
 export const GROUPS = ["You", "Crew", "Code and git", "System"] as const;
 
+export const HANG_WORDS = "hang watchdog freeze recovery restart relaunch unresponsive timeout seconds";
 export const LAYOUT_SETTINGS_WORDS = "workspace layout default column widths left right resize reset orchestrator mixed developer";
 
 export const SECTIONS: readonly SectionDef[] = [
-  { id: "general", group: "You", label: "General", desc: "app to open code in, updates", rows: [FLEET_SETTINGS_WORDS, CREW_SETTINGS_WORDS, LAYOUT_SETTINGS_WORDS, "add to chat selection file terminal diff screenshot numbered pins", "terminal select text with a plain drag mouse Option selection", "learning lessons browser rail show hide", "projects folder root directory checkout development TRANTOR_DEV_ROOT", "open code in", "editor", "check for CLI updates at session start desktop notice for CLI updates notifications updateCheck updateDesktopNotify", "check now", "trantor 2.0", "onboarding"] },
+  { id: "general", group: "You", label: "General", desc: "app to open code in, updates", rows: [HANG_WORDS, FLEET_SETTINGS_WORDS, CREW_SETTINGS_WORDS, LAYOUT_SETTINGS_WORDS, "add to chat selection file terminal diff screenshot numbered pins", "terminal select text with a plain drag mouse Option selection", "learning lessons browser rail show hide", "projects folder root directory checkout development TRANTOR_DEV_ROOT", "open code in", "editor", "check for CLI updates at session start desktop notice for CLI updates notifications updateCheck updateDesktopNotify", "check now", "trantor 2.0", "onboarding"] },
   { id: "notifications", group: "You", label: "Notifications", desc: "when Trantor interrupts you", rows: ["notify", "alerts", "background"] },
   { id: "keyboard", group: "You", label: "Keyboard", desc: "every shortcut, grouped", rows: ["shortcuts", "keys", "chord", "command palette", "go to file", "quick open"] },
   { id: "accounts", group: "You", label: "Accounts and providers", desc: "logins, keys, plan status", rows: ["api key", "login", "keychain", "provider", "plan", "low balance (USD) (EUR) (CNY) threshold prepaid currency lowBalance.USD lowBalance.EUR lowBalance.CNY low quota (%) percent percentage remaining lowQuotaPct publish usage and warnings snapshots hubs publishUsage"] },

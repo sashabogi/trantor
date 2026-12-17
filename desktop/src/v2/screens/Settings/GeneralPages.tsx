@@ -2,6 +2,7 @@ import { setPlainDragEnabled, usePlainDragEnabled } from "../../../features/work
 import { setChatContextEnabled, useChatContextEnabled } from "../../ui/chatContextSettings";
 // General, Notifications and About: the classic behaviour behind each control, in 2.0 chrome (#13994).
 import { useEffect, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { appUpdateCheck, appUpdateInstall, editorPref, isEditorPref, setEditorPref, type AppUpdate, type EditorPref } from "../../../shared/api/client";
 import { backgroundOnly, notificationsEnabled, setBackgroundOnly, setNotificationsEnabled } from "../../../shared/notify";
@@ -14,7 +15,7 @@ import { APPEARANCE_STORAGE_KEY, setAppearance, useAppearance, type AppearancePr
 import { Toggle } from "../../ui/Toggle";
 import { chooseFolder, projectsRoot, setProjectsRoot, type ProjectsRoot } from "../../projectsFolder";
 import { CliUpdateSettings } from "./OperatorSettings";
-import { keptRows, LAYOUT_SETTINGS_WORDS } from "./sections";
+import { HANG_WORDS, keptRows, LAYOUT_SETTINGS_WORDS } from "./sections";
 import { WorkspaceLayoutSettings } from "./WorkspaceLayoutSettings";
 import { CrewSettings, CREW_SETTINGS_WORDS } from "./CrewSettings";
 import { FleetSettings, FLEET_SETTINGS_WORDS } from "./FleetSettings";
@@ -40,6 +41,33 @@ function Row({ title, body, children }: { title: string; body: ReactNode; childr
       <div className="shrink-0">{children}</div>
     </div>
   );
+}
+
+function HangTimeoutRow() {
+  const [seconds, setSeconds] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void invoke<number>("hang_timeout").then(value => { if (active) setSeconds(value); },
+      () => { if (active) setError("Could not read the timeout."); });
+    return () => { active = false; };
+  }, []);
+  const save = async (value: number) => {
+    setBusy(true);
+    setError("");
+    try { setSeconds(await invoke<number>("hang_timeout", { seconds: value })); }
+    catch { setError("Could not save the timeout. Try again."); }
+    finally { setBusy(false); }
+  };
+  return <Row title="Hang recovery" body={<>Restart Trantor and restore your workspace if the app stops responding for this long.
+    {error && <span role="alert"> {error}</span>}</>}>
+    <Select aria-label="Hang recovery timeout" disabled={busy || !seconds} value={seconds ?? ""}
+      onChange={event => void save(Number(event.target.value))}>
+      {!seconds && <option value="">Unavailable</option>}
+      {[10, 20, 30, 60, 120].map(n => <option key={n} value={n}>{n} seconds{n === 20 ? " (default)" : ""}</option>)}
+    </Select>
+  </Row>;
 }
 
 function OpenCodeIn() {
@@ -139,6 +167,7 @@ function OnboardingRow() {
 
 const GENERAL_WORDS = {
   fleet: FLEET_SETTINGS_WORDS,
+  hang: HANG_WORDS,
   terminal: "terminal select text with a plain drag mouse Option selection",
   context: "add to chat selection file terminal diff screenshot numbered pins",
   learning: "learning lessons browser rail show hide",
@@ -166,6 +195,7 @@ export function GeneralPage({ query = "" }: { query?: string }) {
       {keep.has("projects") && <ProjectsFolderRow />}
       {keep.has("editor") && <OpenCodeIn />}
       {keep.has("omnibox") && <OmniboxSettings />}
+      {keep.has("hang") && <HangTimeoutRow />}
       {keep.has("update") && <><UpdateRow /><CliUpdateSettings query={query} /></>}
       {keep.has("onboarding") && <OnboardingRow />}
     </Section>

@@ -195,6 +195,7 @@ pub fn run() {
             crate::unattended::start(app.handle().clone());
             // #14513: geometry-event saves, so window state survives a kill and not only a clean exit.
             window_state_save::arm(app.handle());
+            hang_watchdog::arm(app.handle());
             // #6668 acceptance drill: TRANTOR_HANDOFF_DRILL=<project> opens that project's Chat
             // on a pane holding a bare shell and proves no chain starts (src/handoff_drill.rs).
             handoff_drill::arm(app.handle());
@@ -214,6 +215,9 @@ pub fn run() {
             // #5917 guard: tauri has no catch_unwind, so a panic in any command would unwind through
             // the AppKit extern "C" callback and abort. Catch: log it, drop the invoke, the app lives.
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            hang_watchdog::hang_timeout,
+            hang_watchdog::hang_checkpoint,
+            hang_watchdog::hang_restore,
             crate::project_window::project_window_open,
             crate::project_window::project_window_focus,
             identity_name,
@@ -473,6 +477,7 @@ pub fn run() {
             // every event, and a panic here would unwind out through the same extern "C" boundary
             // and abort — so catch and log it the way the invoke guard does.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                hang_watchdog::on_event(app_handle, &event);
                 // #9811: on quit nothing else kills the `herdr agent attach` children — the
                 // webview's term_detach never runs once the process is going down, and an
                 // orphaned client holds the pane until someone kills it by hand ("already has an

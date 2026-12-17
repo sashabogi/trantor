@@ -202,9 +202,11 @@ fn first_line(s: &str) -> &str {
 /// Re-query the providers NOW through their owner (SYSTEM-CONTRACT §4: balances belong to
 /// lib/balances.mjs; the app never calls a provider itself). The strip re-reads the snapshot after.
 #[tauri::command]
-pub(crate) fn balances_refresh() -> Result<(), String> {
+pub(crate) async fn balances_refresh() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    debug_assert!(objc2::MainThreadMarker::new().is_none());
     balances_refresh_trace("start");
-    let result = balances_refresh_run();
+    let result = balances_refresh_run().await;
     match &result {
         Ok(()) => balances_refresh_trace("ok"),
         Err(error) => balances_refresh_trace(&format!("error: {}", first_line(error))),
@@ -212,10 +214,10 @@ pub(crate) fn balances_refresh() -> Result<(), String> {
     result
 }
 
-fn balances_refresh_run() -> Result<(), String> {
-    let out = trantor_cli::command()
+async fn balances_refresh_run() -> Result<(), String> {
+    let out = trantor_cli::async_command()
         .args(["balances", "--json"])
-        .output()
+        .output().await
         .map_err(|e| format!("trantor balances: {e}"))?;
     if out.status.success() {
         Ok(())
@@ -227,6 +229,13 @@ fn balances_refresh_run() -> Result<(), String> {
 #[cfg(test)]
 mod balances_refresh_tests {
     use super::{balances_refresh_line, first_line};
+
+    #[test]
+    fn morning_polls_return_sendable_futures_without_starting_io() {
+        fn deferred<T>(_: impl std::future::Future<Output = Result<T, String>> + Send + 'static) {}
+        deferred::<()>(super::balances_refresh());
+        deferred::<String>(crate::local_sessions::herdr_seats());
+    }
 
     #[test]
     fn balances_refresh_lines_name_the_phase_and_stay_on_one_bounded_line() {
