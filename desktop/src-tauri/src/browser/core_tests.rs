@@ -621,12 +621,45 @@ fn open_command_is_idempotent_and_back_forward_reload_run_scripts() {
 }
 
 #[test]
+fn closing_the_slot_hides_even_a_failed_page_with_a_late_native_show() {
+    let r = rig_at("https://example.com/");
+    r.core.apply_event("p", BackendEvent::LoadFailed(NavigationFailure {
+        url: "https://example.com/".into(), reason: "Offline".into(),
+    }));
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
+    // A queued AppKit show can land after the failure callback hid the page.
+    r.fake.set_visible("p", "pg1", true).expect("delayed native show");
+    r.core.set_visible("p", false).expect("close");
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
+    r.core.set_visible("p", true).expect("reopen");
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
+    r.core.reload("p", None).expect("retry");
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
+}
+
+#[test]
+fn closing_the_slot_during_restore_keeps_the_page_hidden_until_reopen() {
+    let (_dir, r) = relaunched("close-during-restore");
+    r.fake.open_delay_ms.store(100, std::sync::atomic::Ordering::SeqCst);
+    let core = r.core.clone();
+    let opening = std::thread::spawn(move || core.open("p", None, R));
+    wait_for("restore to start", || opens(&r) > 0);
+    r.core.set_visible("p", false).expect("close");
+    opening.join().expect("join").expect("restore");
+    assert!(!r.fake.calls().iter().any(|call| call == "visible p pg1 true"));
+    r.core.open("p", None, R).expect("reopen");
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
+}
+
+#[test]
 fn pop_out_and_put_back_flip_the_flag_and_remember_the_frame() {
     let r = rig_at("http://localhost:3000/");
     let frame = Rect { x: 100.0, y: 50.0, w: 1200.0, h: 800.0 };
     *lock(&r.fake.frame) = Some(frame);
     r.core.pop_out("p").expect("pop out");
     assert!(r.core.state("p").popped_out);
+    r.core.set_visible("p", false).expect("close embedded slot");
+    assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
     assert_eq!(*lock(&r.fake.popout_frames), vec![None]);
     // #14569: only layout calls matter; page events may record unrelated work concurrently.
     let layout_calls = || r.fake.calls().into_iter().filter(|c| c.starts_with("rect ") || c.starts_with("zoom ")).collect::<Vec<_>>();
