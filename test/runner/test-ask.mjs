@@ -4,6 +4,9 @@
 // ledger row "asked"), and the answer (re = the ask's id) resumes the SAME session. Hermetic:
 // mock hub + fake codex driving the REAL runner; short TRANTOR_RETRY_MS catches a regressed hold.
 import http from "node:http";
+import { once } from "node:events";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync, openSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +35,7 @@ ok("#11230: ordinary bus chatter is not asking", askDuringTurn([{ ts: 101, text:
 const PROJ = "tt-ask", SESSION = `codex:${PROJ}`, CARD = 4401;
 
 // The mock hub keeps card and event records so the runner observes both delivery checks.
+const ORCH = `orch:${PROJ}`;
 const messages = [];
 const events = [];
 let eventSeq = 0;
@@ -79,7 +83,8 @@ const hub = http.createServer((req, res) => {
       }));
       return reply({ session, contracts, abandonedContracts: [], supersededContracts: [], ackContracts: [] });
     }
-    if (P === "/inbox") return reply({ messages: [], cursor: 0 });
+    if (P === "/peers") return reply({ peers: [{ session: ORCH, project: PROJ, kind: "orch" }] });
+    if (P === "/inbox") return reply({ messages: messages.filter(m => m.to === u.searchParams.get("session")), cursor: 0 });
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [] });
     if (P === "/poll") {
@@ -141,14 +146,14 @@ exit 0
 `);
 chmodSync(join(fakebin, "codex"), 0o755);
 const out = openSync(RUNLOG, "w");
-const runner = spawn("node", ["bin/crew-runner.mjs", "codex", work], {
+const startRunner = () => reapOnExit(spawn("node", ["bin/crew-runner.mjs", "codex", work], {
   cwd: process.cwd(), stdio: ["ignore", out, out],
   env: drillEnv({ HOME, PATH: `${fakebin}:${process.env.PATH}`,
     RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
     TRANTOR_RETRY_MS: "800",
     CREW_KICKOFF: "say hi and end your turn" }),
-});
-reapOnExit(runner);
+}));
+const runner = startRunner();
 let runnerExit = null;
 runner.on("exit", (c) => { runnerExit = c; });
 
@@ -231,14 +236,65 @@ ok("#11230: two card-bound ask-only turns read asked", askedRows.length === 2 &&
 ok("#11230: both verdicts label the first line of the question", askedRows.every(r => r.verdict.startsWith("asked: ")));
 ok("#11230: two asks never park or report no-delivery", !messages.some(m => /PARKED|no commit, card/.test(m.text)) && !ledger().some(r => r.outcome === "no-delivery"));
 ok("#11230: the plain question-mark bus ask holds without retry", wakeTurns().length === 2 && JSON.parse(read(PENDF)).ask === secondAsk?.id);
-await post({ from: "owner@laptop", to: SESSION, re: secondAsk?.id, text: "SECOND ANSWER: use us-east." });
+await post({ from: `other:${PROJ}`, to: SESSION, text: "I can help." });
+const queued = await until(() => read(RUNLOG).includes(`holding for the answer to ask #${secondAsk.id}`));
+ok("#17107: an unrelated seat cannot release a device hold", queued && wakeTurns().length === 2);
+await post({ from: ORCH, to: SESSION, re: askMsg.id, text: "SECOND ANSWER: use us-east." });
 await until(() => messages.some(m => String(m.text || "").startsWith("✅ done")));
-ok("#11230: the second answer resumes the seat normally", wakeTurns().length === 3);
+ok("#17107: the project orchestrator releases a device hold even on a different thread", wakeTurns().length === 3);
 ok("#7756: the queue is cleared once the resumed turn delivers", !existsSync(PENDF));
 ok("#7756: the assigner gets the done notice only after the REAL work turn",
   messages.some(m => String(m.text || "").startsWith("✅ done")));
 
-runner.kill("SIGKILL"); await sleep(150);
+async function stopRunner(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
+}
+await stopRunner(runner);
+
+// The poll cursor has already passed the answer. Restart must inspect the saved queue.
+card.status = "doing";
+const contract = { id: nextId++, ts: Date.now(), from: ORCH, to: SESSION, text: `Contract #${CARD} awaiting clarification` };
+const pending = { cursor: nextId, ask: nextId++, askTo: "owner@laptop", wake: [contract] };
+writeFileSync(PENDF, JSON.stringify(pending));
+const before = wakeTurns().length;
+const waiting = startRunner();
+const held = await until(() => read(RUNLOG).includes(`resuming a held ask (#${pending.ask})`));
+ok("#17107: the original orchestrator contract predates the ask and cannot release it", held && JSON.parse(read(PENDF)).ask === pending.ask);
+await stopRunner(waiting);
+const answer = { ...contract, id: nextId++, re: contract.id, text: `Contract #${CARD} SECOND ANSWER: use us-east.` };
+writeFileSync(PENDF, JSON.stringify({ ...pending, cursor: answer.id, wake: [contract, answer] }));
+const restarted = startRunner();
+await until(() => wakeTurns().length > before && !existsSync(PENDF));
+ok("#17107: a saved orchestrator reply releases the hold on restart", wakeTurns()[before]?.includes(answer.text) && !existsSync(PENDF));
+await stopRunner(restarted);
+
+// Exercise the MCP tool against the same hub with a Capture ticket filed by a device.
+const seat = `seat:${PROJ}`, sender = `lead:${PROJ}`;
+Object.assign(card, { source: "capture", by: "owner@laptop", assignee: seat });
+const client = new Client({ name: "crew-ask", version: "1" });
+try {
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["mcp.mjs"], stderr: "pipe",
+    env: drillEnv({ HOME, RELAY_URL: HUB, RELAY_SESSION: seat, RELAY_PROJECT: PROJ, TRANTOR_SEAT: "1" }) }));
+  const ask = async () => {
+    const result = await client.callTool({ name: "relay_ask", arguments: { card: CARD, question: "Which region?" } });
+    if (result.isError) throw new Error(result.content[0].text);
+    return messages.at(-1);
+  };
+  await post({ from: card.by, to: seat, text: `Contract #${CARD}` });
+  ok("#17107: Capture device cannot receive crew asks", (await ask()).to === ORCH);
+  delete card.source;
+  ok("#17107: even without Capture metadata the fallback is the orchestrator", (await ask()).to === ORCH);
+  card.source = "capture";
+  await post({ from: ORCH, to: seat, text: `Contract #${CARD} initial` });
+  const latest = await post({ from: sender, to: seat, re: 123, text: `Approved. Contract #${CARD} build` });
+  await post({ from: ORCH, to: seat, text: `Contract #${CARD}0 unrelated` });
+  await post({ from: card.by, to: seat, text: `Contract #${CARD} update` });
+  const routed = await ask();
+  ok("#17107: Capture ask threads to the latest direct contract for this card", routed.to === sender && routed.re === latest.id);
+} finally { await client.close(); }
 hub.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
