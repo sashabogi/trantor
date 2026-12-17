@@ -155,15 +155,26 @@ mod frames {
             }
         }
 
+        fn coord(entry: &Value, key: &str) -> Option<i64> {
+            i32::try_from(entry.get(key)?.as_i64()?).ok().map(i64::from)
+        }
+
         fn read(entry: &Value) -> Option<Self> {
-            let coord = |key: &str| i32::try_from(entry.get(key)?.as_i64()?).ok().map(i64::from);
             let frame = Self {
-                x: coord("x")?,
-                y: coord("y")?,
-                width: coord("width")?,
-                height: coord("height")?,
+                x: Self::coord(entry, "x")?,
+                y: Self::coord(entry, "y")?,
+                width: Self::coord(entry, "width")?,
+                height: Self::coord(entry, "height")?,
             };
             (frame.width > 0 && frame.height > 0).then_some(frame)
+        }
+
+        fn previous(self, entry: &Value) -> Option<Self> {
+            Some(Self {
+                x: Self::coord(entry, "prev_x")?,
+                y: Self::coord(entry, "prev_y")?,
+                ..self
+            })
         }
 
         fn overlap(self, other: Self) -> i64 {
@@ -219,6 +230,13 @@ mod frames {
             let Some(frame) = Frame::read(entry).and_then(|f| f.fit(displays)) else {
                 return false;
             };
+            // Both origins share the repaired size. Keep the previous pair only if it fits as-is.
+            let previous = frame
+                .previous(entry)
+                .filter(|prev| prev.fit(displays) == Some(*prev))
+                .unwrap_or(frame);
+            entry["prev_x"] = previous.x.into();
+            entry["prev_y"] = previous.y.into();
             entry["fullscreen"] = false.into();
             entry["maximized"] = false.into();
             entry["x"] = frame.x.into();
@@ -272,8 +290,43 @@ mod frames {
             let mut expected = entries.clone();
             expected["main"]["fullscreen"] = false.into();
             expected["main"]["maximized"] = false.into();
+            expected["main"]["prev_x"] = 5120.into();
+            expected["main"]["prev_y"] = 408.into();
             sanitize_entries(&mut entries, &displays());
             assert_eq!(entries, expected);
+        }
+
+        #[test]
+        fn sidecar_previous_position_must_fit_the_whole_frame() {
+            let mut entries: Map<String, Value> = serde_json::from_value(json!({"main": {
+                "x":5120, "y":408, "width":3588, "height":2628,
+                "prev_x":8126, "prev_y":410, "maximized":false, "fullscreen":false
+            }}))
+            .unwrap();
+            // Model a vertically offset Sidecar where the reported current frame fits.
+            let mut screens = displays();
+            screens[1].y = 408;
+            sanitize_entries(&mut entries, &screens);
+            let main = &entries["main"];
+            assert_eq!(main["prev_x"], 5120);
+            assert_eq!(main["prev_y"], 408);
+            assert_eq!(main["x"], 5120);
+            assert_eq!(main["y"], 408);
+
+            // A different display arrangement may also require clamping the current frame.
+            sanitize_entries(&mut entries, &displays());
+            assert_eq!(entries["main"]["prev_y"], 62);
+            assert_eq!(entries["main"]["prev_y"], entries["main"]["y"]);
+        }
+
+        #[test]
+        fn valid_previous_position_on_another_display_is_preserved() {
+            let mut entries = saved();
+            entries["main"]["prev_x"] = 26.into();
+            entries["main"]["prev_y"] = 938.into();
+            sanitize_entries(&mut entries, &displays());
+            assert_eq!(entries["main"]["prev_x"], 26);
+            assert_eq!(entries["main"]["prev_y"], 938);
         }
 
         #[test]
@@ -314,6 +367,10 @@ mod frames {
                 })
             );
             assert_eq!(Frame::read(&repaired["project-a"]), Some(displays()[0]));
+            for key in ["main", "project-a"] {
+                assert_eq!(repaired[key]["prev_x"], repaired[key]["x"]);
+                assert_eq!(repaired[key]["prev_y"], repaired[key]["y"]);
+            }
             assert!(!repaired.contains_key("bv-old"));
         }
 
