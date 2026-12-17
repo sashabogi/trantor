@@ -1,7 +1,7 @@
 // The Inbox's items and its ONE rule for "needs you" (#14060, #16266). A leaf on purpose: the Inbox,
 // the bottom bar, the Dashboard queue and the fleet seat ranking (shared/attention) all read it, so
 // none of them can grow a second copy of the rule.
-import type { Card, FileHold, Message, Peer, Proposal } from "../../shared/api/client";
+import type { Card, HubEvent, IntakeTicket, FileHold, Message, Peer, Proposal } from "../../shared/api/client";
 import { hasAnswered } from "../../shared/seen";
 import { stalenessOf, type Staleness } from "./staleness";
 
@@ -22,9 +22,46 @@ export type MessageItem = ItemBase & {
 };
 export type HoldItem = ItemBase & { kind: "collision"; hold: FileHold };
 export type ProposalItem = ItemBase & { kind: "proposal"; proposal: Proposal };
-export type InboxItem = MessageItem | HoldItem | ProposalItem;
+export type CaptureItem = ItemBase & { kind: "capture"; pending: IntakeTicket[]; waiting: Card[] };
+export type InboxItem = MessageItem | HoldItem | ProposalItem | CaptureItem;
+
+function captureItems(input: InboxModelInput): CaptureItem[] {
+  const items: CaptureItem[] = [];
+  const sessions = new Map<string, IntakeTicket[]>();
+  for (const ticket of input.intake ?? []) {
+    const group = sessions.get(ticket.session.id) ?? [];
+    group.push(ticket);
+    sessions.set(ticket.session.id, group);
+  }
+  for (const [session, pending] of sessions) {
+    items.push({ kind: "capture", key: `intake-${session}`, ts: pending[0].ts, from: "Trantor Tickets", project: "",
+      title: "New ticket from Trantor Tickets, not attached to any project", pending, waiting: [],
+      unblocks: pending.length, unblockLabel: pending[0].session.title || pending[0].title });
+  }
+  const remaining = new Map(input.cards.filter(card => card.needsApproval).map(card => [card.id, card]));
+  for (const event of input.filings ?? []) {
+    if (!event.started || !event.project) continue;
+    const waiting: Card[] = [];
+    for (const ticket of event.tickets ?? []) {
+      const card = remaining.get(ticket.card);
+      if (!card || card.project !== event.project) continue;
+      waiting.push(card);
+      remaining.delete(card.id);
+    }
+    if (waiting.length) items.push({ kind: "capture", key: `started-${event.id}`, ts: event.ts, from: "Trantor Tickets",
+      project: event.project, pending: [], waiting, unblocks: waiting.length, unblockLabel: waiting[0].title,
+      title: `${event.project} started: ${waiting.length} ${waiting.length === 1 ? "ticket" : "tickets"} waiting for your approval` });
+  }
+  for (const card of remaining.values()) {
+    items.push({ kind: "capture", key: `capture-${card.id}`, ts: card.ts ?? card.updated ?? 0, from: "Trantor Tickets",
+      project: card.project, title: card.title, pending: [], waiting: [card], unblocks: 1, unblockLabel: `Approve #${card.id}` });
+  }
+  return items;
+}
 
 export type InboxModelInput = {
+  intake?: IntakeTicket[];
+  filings?: HubEvent[];
   messages: readonly Message[];
   proposals: readonly Proposal[];
   holds: readonly FileHold[];
@@ -83,6 +120,7 @@ export function isDeliveryMessage(message: Pick<Message, "kind">): boolean {
 
 export function makeInboxItems(input: InboxModelInput): InboxItem[] {
   return [
+    ...captureItems(input),
     ...input.messages.filter(asksSomething).map(message => messageItem(message, input)),
     ...input.holds.map(holdItem),
     ...input.proposals.map(proposalItem),

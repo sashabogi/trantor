@@ -100,6 +100,48 @@ describe("InboxScreen", () => {
     vi.restoreAllMocks();
   });
 
+  it("groups a hand-off, scopes File to its IDs and leaves other sessions waiting", async () => {
+    const client = new HubClient("http://test");
+    mockIPC(command => command === "identity_name" ? "operator" : command === "known_projects" ? ["demo"] : null);
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [], cursor: 0 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "events").mockResolvedValue({ events: [] });
+    const tickets = [1, 2, 3].map(id => ({ intake_id: id, ts: 10 - id, title: `Ticket ${id}`,
+      session: { id: id === 3 ? "other" : "first", title: "Recording" } }));
+    vi.spyOn(client, "intake").mockResolvedValueOnce(tickets).mockResolvedValue(tickets.slice(2));
+    const file = vi.spyOn(client, "fileIntake").mockResolvedValue({ project: "demo", started: false, tickets: [], errors: [], approval: "ask" });
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find(b => b.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+    };
+    await click("Start new project");
+    expect(host.textContent).toContain("Project name");
+    await click("File into…");
+    const select = host.querySelector("select");
+    if (!select) throw new Error("Missing project picker");
+    await act(async () => { select.value = "demo"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click("File");
+    expect(file).toHaveBeenCalledWith(false, "demo", [1, 2]);
+    expect(host.textContent).toContain("Ticket 3");
+    await click("Leave");
+    expect(file).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("counts only still-gated cards in the started project", () => {
+    const waiting = { ...card(20, "todo"), needsApproval: true };
+    const items = makeInboxItems({ cards: [waiting, card(21, "todo")], peers: [], proposals: [], holds: [], messages: [],
+      filings: [{ id: 100, ts: 10, type: "intake.filed", started: true, project: "trantor",
+        tickets: [{ intake_id: 1, card: 20 }, { intake_id: 2, card: 21 }] }] });
+    expect(items).toMatchObject([{ title: "trantor started: 1 ticket waiting for your approval", waiting: [waiting] }]);
+  });
+
   it("opens the requested item after loading and retargets an already mounted Inbox", async () => {
     const client = new HubClient("http://test");
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [message(162664, "first"), message(162665, "second")], cursor: 0 });

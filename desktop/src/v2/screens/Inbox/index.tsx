@@ -8,6 +8,7 @@ import { hasSeen, markSeen, onSeenChange } from "../../../shared/seen";
 import { useInboxData } from "./useInboxData";
 import { itemMatches, makeInboxItems, rankInboxItems, searchInboxItems, splitStaleItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
 import { seatSeenAt } from "../../../shared/attention";
+import { CaptureDetail } from "./CaptureDetail";
 import { InboxFilters } from "./Filters";
 import { InboxList } from "./InboxList";
 import { EmptyInboxDetail, InboxDetail } from "./Detail";
@@ -39,8 +40,8 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
 
   useEffect(() => onSeenChange(() => setSeenVersion(version => version + 1)), []);
   const items = useMemo(() => makeInboxItems({
-    messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
-  }), [data.messages, data.proposals, data.holds, data.peers, cards]);
+    intake: data.intake, filings: data.filings, messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
+  }), [data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards]);
   const visible = useMemo(() => searchInboxItems(
     items.filter(item => itemMatches(item, filter, settled)), search, project,
   ), [items, filter, settled, search, project]);
@@ -85,7 +86,11 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
           onMessages={() => onNavigate("messages")} />
         <InboxList items={visible} filter={filter} selected={selectedKey} search={search} sort={sort} peers={data.peers} cards={cards}
           onSearch={setSearch} onSort={() => setSort(NEXT_SORT[sort])} onSelect={setSelectedKey} onClearStale={clearStale} filtered={!!project || filter !== "needs"} onClearFilters={() => { setProject(""); setFilter("needs"); setSearch(""); }} />
-        {selected ? (
+        {selected?.kind === "capture" ? (
+          <CaptureDetail key={selected.key} item={selected} client={client} cards={cards}
+            onLeave={() => settle(selected)} onOpen={() => onNavigate("workspace", selected.project)}
+            onFiled={data.reload} />
+        ) : selected ? (
           <InboxDetail key={selected.key} client={client} item={selected} cards={cards} peers={data.peers}
             onSettled={settle} onOpenConversation={session => { openMessagesWith(session); onNavigate("messages"); }}
             onOpenCard={() => onNavigate("board", selected.project || undefined)} />

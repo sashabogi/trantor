@@ -23,6 +23,7 @@ import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigat
 import { MODE_CONFIG, ShellModeContext, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
 import { checkpoint } from "./shell/hangRecovery";
+import { useCaptureEvents } from "./shell/capture";
 import { useShellData } from "./shell/useShellData";
 import { useFleetPreferences } from "./shell/fleetPreferences";
 import { TopBar } from "./shell/TopBar";
@@ -137,6 +138,7 @@ export function ShellV2({ startDeps, recovery }: {
 } = {}) {
   const [pinnedProject] = useState(windowProject);
   const data = useShellData(pinnedProject);
+  useCaptureEvents(data.client, data.addProject);
   const [windowError, setWindowError] = useState<string | null>(null);
   const decisionsFor = useDecisionsFor(data.client);
   const localHub = useLocalHub();

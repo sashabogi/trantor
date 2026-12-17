@@ -25,8 +25,8 @@ function useDecisionItems(client: HubClient): InboxItem[] {
   const [answers, bump] = useState(0);
   useEffect(() => onSeenChange(() => bump(n => n + 1)), []);
   return useMemo(() => makeInboxItems({
-    messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
-  }).filter(item => waitsOnYou(item)), [data.messages, data.proposals, data.holds, data.peers, cards, answers]);
+    intake: data.intake, filings: data.filings, messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
+  }).filter(item => waitsOnYou(item)), [data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards, answers]);
 }
 
 /** Decisions for many projects at once (the rail). Pass `projects` to get a zero for each name. */

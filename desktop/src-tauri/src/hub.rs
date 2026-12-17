@@ -1,6 +1,30 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Keep genesis, bundle copying and orchestrator delivery in the intake CLI.
+/// Always scope the decision to the displayed tickets on the same hub.
+#[tauri::command]
+pub(crate) async fn capture_intake(base: String, start: bool, project: String, ids: Vec<u64>) -> Result<serde_json::Value, String> {
+    if ids.is_empty() || ids.contains(&0) || !project.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !project.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err("Choose a valid project and at least one ticket".into());
+    }
+    let only = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    let mut cmd = trantor_cli::async_command();
+    cmd.env("RELAY_URL", base).args(["intake", if start { "start" } else { "file" }, &project, "--only", &only, "--json"]);
+    if start {
+        cmd.args(["--permissions", "ask"]);
+    }
+    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("trantor intake: {e} {}", String::from_utf8_lossy(&out.stderr)))?;
+    // Exit 2 means the cards were filed with a bundle or delivery warning.
+    if !out.status.success() && out.status.code() != Some(2) {
+        return Err(reply["errors"][0].as_str().unwrap_or("Could not file tickets").into());
+    }
+    Ok(reply)
+}
+
 /// The identity this app signs as. Configurable so a second machine or a test can use another key.
 pub(crate) fn owner_identity() -> String {
     identity::owner_name()

@@ -227,6 +227,7 @@ pub fn run() {
             start_stream,
             remote::relay_chat_get,
             remote::relay_chat_set,
+            capture_intake,
             doctor,
             crate::extensions::extensions_inventory,
             crate::extensions::extensions_action,
