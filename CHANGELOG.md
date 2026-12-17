@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.124 (2026-12-17)
+
+- Fixed: answering a question from Chat failed when the window was small, because the app looked only at the visible part of the terminal. It now finds the question in the recent terminal history.
+- If an answer from Chat still cannot reach the session, the app opens the Terminal at the question with a short hint, and keeps any text you typed.
+- Fixed: the window could reopen off-screen or as a thin slice after using the iPad as a display. Before the window is restored, the app now checks every saved position against your connected screens and drops full screen.
+
 ## Trantor 2.1.122 (2026-12-17)
 
 - Fixed: answering a question from Chat could fail with "The terminal prompt changed. Nothing was sent." The app now waits until the question is visibly on screen before it sends your answer.
