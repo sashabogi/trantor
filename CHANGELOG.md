@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.116 (2026-12-17)
+
+- Fixed: closing the browser from Wide or Side could leave the page drawn as a white block over the chat. Closing now hides the page, and reopening brings it back where it was.
+- If the app stops responding for 20 seconds, it restarts itself and reopens the same project and layout. You can change the wait or turn it off in Settings, General, Hang recovery.
+- Fixed two causes of short freezes: refreshing usage balances and reading seat status no longer block the window while they wait.
+
 ## Trantor 2.1.115 (2026-12-16)
 
 - Each session's header names its project and what it is working on, instead of the same "You have just taken over via handoff" line in every project. The session list does the same.
