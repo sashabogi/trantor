@@ -920,18 +920,11 @@ enum VisibilityProof {
     Screen(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum PickerSource {
-    Recent,
-    Visible,
-}
-
-fn picker_screen(pane: &str, source: PickerSource) -> String {
-    if source == PickerSource::Visible {
-        return crate::panes::visible_screen(pane);
-    }
+fn recent_picker_rows(pane: &str, lines: usize) -> String {
     crate::identity_env::command("herdr")
-        .args(["pane", "read", pane, "--source", "recent", "--lines", "120", "--format", "text"])
+        .args(["pane", "read", pane, "--source", "recent", "--lines"])
+        .arg(lines.to_string())
+        .args(["--format", "text"])
         .env("PATH", crate::terminal_path())
         .stdin(std::process::Stdio::null())
         .output()
@@ -964,13 +957,14 @@ fn picker_footer(rows: &[&str]) -> Option<std::ops::Range<usize>> {
     None
 }
 
-fn picker_body(recent: &str) -> Option<Vec<&str>> {
+fn picker_body(recent: &str) -> Result<Vec<&str>, &'static str> {
     let mut rows: Vec<_> = recent.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
     // Pane status and shell rows below the newest selection hint are outside the picker.
-    rows.truncate(picker_footer(&rows)?.start);
+    rows.truncate(picker_footer(&rows).ok_or("footer")?.start);
     let lower = picker_footer(&rows).map_or(0, |previous| previous.end);
     let body = &rows[lower..];
-    let first = body.iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;
+    let first = body.iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))
+        .ok_or("first-option")?;
     // Walk back from option one so a wrapped tab strip or an "Ask …" description
     // cannot cut the question short. Older plain pickers have no gutter.
     let title = &body[..first];
@@ -980,7 +974,7 @@ fn picker_body(recent: &str) -> Option<Vec<&str>> {
     } else {
         title.iter().rposition(|row| row.starts_with("Ask ")).map_or(0, |i| i + 1)
     };
-    Some(rows.split_off(lower + start))
+    Ok(rows.split_off(lower + start))
 }
 
 fn numbered_option(row: &str) -> Option<(usize, &str)> {
@@ -1030,7 +1024,8 @@ fn picker_tab(rows: &[&str], questions: &[AskQuestion]) -> Result<usize, &'stati
 fn check_visibility(
     ask: &OrchAsk,
     status: &str,
-    read: impl FnOnce(PickerSource) -> String,
+    recent: impl FnOnce(usize) -> String,
+    offset_from_bottom: impl FnOnce() -> Option<u64>,
     trace: &mut PromptTrace,
 ) -> Result<VisibilityProof, &'static str> {
     if status == "blocked" && ask.visible && ask.kind != "AskUserQuestion" {
@@ -1038,31 +1033,54 @@ fn check_visibility(
     }
     let nested = ask.tool_use_id.as_deref().is_some_and(repl_question);
     let confirmed = ask.visible && ask.kind == "AskUserQuestion";
-    let source = match status {
-        "blocked" => PickerSource::Recent,
-        "working" if nested || confirmed => PickerSource::Recent,
-        // #17046: after a turn ends, scrollback alone could match an old picker.
-        "done" if confirmed => PickerSource::Visible,
-        _ => return Err("visibility-status"),
+    let eligible = match status {
+        "blocked" => true,
+        "working" => nested || confirmed,
+        "done" => confirmed,
+        _ => false,
     };
+    if !eligible { return Err("visibility-status"); }
     if ask.dialog.is_some() {
         return Err("visibility-dialog");
     }
     if ask.questions.is_empty() { return Err("visibility-no-question"); }
-    let raw = read(source);
+    // #17046: even a confirmed picker can extend above a short viewport.
+    let raw = recent(120);
     let body = picker_body(&raw);
-    let result = body.as_deref().ok_or("screen-question")
+    let result = body.as_deref().map_err(|_| "screen-question")
         .and_then(|rows| picker_tab(rows, &ask.questions));
     let title_match = result.is_ok() || result == Err("screen-option");
     let option_match = result.is_ok();
     trace.screen = format!(
-        "screen={} source={} bytes={} lines={} picker_lines={} title_match={title_match} option_match={option_match} tab={:?}",
+        "screen={} source=recent bytes={} lines={} picker_lines={} title_match={title_match} option_match={option_match} tab={:?}",
         if option_match { "matched" } else { "mismatch" },
-        match source { PickerSource::Recent => "recent", PickerSource::Visible => "visible" },
         raw.len(), raw.lines().count(), body.as_ref().map_or(0, Vec::len), result.as_ref().ok(),
     );
     if raw.trim().is_empty() { return Err("screen-empty"); }
-    result.map(VisibilityProof::Screen)
+    if let Err(missing) = body {
+        trace.screen.push_str(&format!(" missing={missing}"));
+    }
+    let tab = result?;
+    // The history includes rows outside the viewport. Never send while the user is scrolled up.
+    match offset_from_bottom() {
+        Some(0) => Ok(VisibilityProof::Screen(tab)),
+        Some(_) => Err("screen-scrolled"),
+        None => Err("screen-scroll-unavailable"),
+    }
+}
+
+fn check_pane_visibility(
+    ask: &OrchAsk,
+    status: &str,
+    pane: &str,
+    trace: &mut PromptTrace,
+) -> Result<VisibilityProof, &'static str> {
+    check_visibility(
+        ask, status,
+        |lines| recent_picker_rows(pane, lines),
+        || crate::herdr::pane_scroll(pane, None).ok().map(|scroll| scroll.offset_from_bottom),
+        trace,
+    )
 }
 
 /// Read-only counterpart of the screen check for a scratch pane without a Chat binding.
@@ -1090,7 +1108,7 @@ pub fn probe_picker(pane: &str, path: &Path) -> Result<String, String> {
         Some(report)
     };
     let status = trace.status.clone();
-    let proof = check_visibility(&ask, &status, |source| picker_screen(pane, source), &mut trace)
+    let proof = check_pane_visibility(&ask, &status, pane, &mut trace)
         .map_err(|reason| trace.line(reason))?;
     if reported.is_some_and(|before| crate::herdr::agent_status_and_session(pane) != before) {
         return Err(trace.line("screen-binding-changed"));
@@ -1131,11 +1149,8 @@ pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), 
                     .map_err(|why| trace.stale(&format!("sidecar-invalid detail={why:?}")))
             };
             let ask = read(trace)?;
-            let proof = check_visibility(
-                &ask, &status,
-                |source| picker_screen(&live.pane, source),
-                trace,
-            ).map_err(|reason| trace.stale(reason))?;
+            let proof = check_pane_visibility(&ask, &status, &live.pane, trace)
+                .map_err(|reason| trace.stale(reason))?;
             // The screen read is a separate herdr round trip. Recheck both sources
             // before a delayed read can authorize a replacement.
             if matches!(proof, VisibilityProof::Screen(_)) {
@@ -1663,7 +1678,7 @@ mod tests {
     }
 
     fn prompt_visible(ask: &OrchAsk, status: &str, screen: impl FnOnce() -> String) -> bool {
-        check_visibility(ask, status, |_| screen(), &mut prompt_request(ask).trace()).is_ok()
+        check_visibility(ask, status, |_| screen(), || Some(0), &mut prompt_request(ask).trace()).is_ok()
     }
 
     #[test]
@@ -1684,7 +1699,7 @@ mod tests {
             ("private text\n1. Yes\nEnter to select", "screen-question", false, false),
             ("Ship it?\n1. private text\nEnter to select", "screen-option", true, false),
         ] {
-            let failure = check_visibility(&ask, "working", |_| text.into(), &mut trace).unwrap_err();
+            let failure = check_visibility(&ask, "working", |_| text.into(), || Some(0), &mut trace).unwrap_err();
             assert_eq!(failure, reason);
             let line = trace.line(failure);
             assert!(line.contains(&format!("reason={reason} stage=answer session=sid tool=toolu_crew")));
@@ -1693,7 +1708,7 @@ mod tests {
             assert!(line.contains(&format!("title_match={title} option_match={option}")));
             assert!(!line.contains("private") && !line.contains("Ship it?") && !line.contains("Yes"));
         }
-        let proof = check_visibility(&ask, "working", |_| "Ship it?\n1. Yes\nEnter to select".into(), &mut trace);
+        let proof = check_visibility(&ask, "working", |_| "Ship it?\n1. Yes\nEnter to select".into(), || Some(0), &mut trace);
         assert_eq!(proof, Ok(VisibilityProof::Screen(0)));
         trace.stage = "screen-recheck";
         let line = trace.line("screen-sidecar-changed");
@@ -1749,12 +1764,12 @@ mod tests {
         ].join("\n");
         let mut trace = prompt_request(&ask).trace();
         let proof = check_visibility(
-            &ask, "working", |_| screen.clone(), &mut trace,
+            &ask, "working", |_| screen.clone(), || Some(0), &mut trace,
         );
         assert_eq!(proof, Ok(VisibilityProof::Screen(0)), "{}", trace.screen);
         assert!(trace.screen.contains("title_match=true option_match=true"));
         let other = screen.replace("waiting for approval", "already approved");
-        let proof = check_visibility(&ask, "working", |_| other.clone(), &mut trace);
+        let proof = check_visibility(&ask, "working", |_| other.clone(), || Some(0), &mut trace);
         assert_eq!(proof, Err("screen-question"));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1812,7 +1827,7 @@ mod tests {
         })).unwrap();
         let ask = sidecar_offer(raw, |ask| Some(ask.project.clone())).unwrap();
         let mut trace = prompt_request(&ask).trace();
-        let proof = check_visibility(&ask, "working", |_| screen, &mut trace);
+        let proof = check_visibility(&ask, "working", |_| screen, || Some(0), &mut trace);
         assert_eq!(proof, Ok(VisibilityProof::Screen(0)), "{}", trace.screen);
         assert!(trace.screen.contains("lines=33 picker_lines=9 title_match=true option_match=true"));
     }
@@ -1865,7 +1880,7 @@ mod tests {
         ask.questions = vec![question("Ticket drafting needs a model. Which model should the worker use?",
             ["Claude (Recommended)", "Another model", "Decide later"])];
         let check = |ask: &OrchAsk, text: String| {
-            check_visibility(ask, "working", |_| text, &mut prompt_request(ask).trace())
+            check_visibility(ask, "working", |_| text, || Some(0), &mut prompt_request(ask).trace())
         };
         for suffix in ["", status] {
             assert_eq!(check(&ask, format!("{single}{suffix}")), Ok(VisibilityProof::Screen(0)));
@@ -1900,7 +1915,9 @@ mod tests {
         assert_eq!(tail.lines().count(), 23);
         let recent = format!("─── Ask  Ship ───\n  │ Ship it?\n  ❯ 1. Yes\n  2. No\n{tail}");
         ask.questions[0].options.push(AskOption { label: "No".into(), description: String::new() });
-        let check = |history: &str| check_visibility(&ask, "working", |_| history.into(), &mut prompt_request(&ask).trace());
+        let check = |history: &str| {
+            check_visibility(&ask, "working", |_| history.into(), || Some(0), &mut prompt_request(&ask).trace())
+        };
         assert_eq!(check(&recent), Ok(VisibilityProof::Screen(0)));
         for next in [
             recent.replace("Ship it?", "Something else?"),
@@ -1929,7 +1946,9 @@ mod tests {
         ask.questions.push(second);
         let tab = |question: &str, label: &str| format!(
             "────────\n  Ask  Workflow   Signing   Submit\n\n  │ {question}\n  ❯ 1. {label}\n       Description\n    2. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n──── Project ─");
-        let check = |text: String| check_visibility(&ask, "working", |_| text, &mut prompt_request(&ask).trace());
+        let check = |text: String| {
+            check_visibility(&ask, "working", |_| text, || Some(0), &mut prompt_request(&ask).trace())
+        };
         assert_eq!(check(tab("Ship it?", "Yes")), Ok(VisibilityProof::Screen(0)));
         assert_eq!(check(tab("Sign the build?", "Sign locally")), Ok(VisibilityProof::Screen(1)));
         assert_eq!(check(tab("Sign the build?", "Sign\n       locally")), Ok(VisibilityProof::Screen(1)));
@@ -1993,7 +2012,7 @@ mod tests {
             request,
             |trace| {
                 let current = read()?;
-                let proof = check_visibility(&current, "working", |_| recent.clone(), trace);
+                let proof = check_visibility(&current, "working", |_| recent.clone(), || Some(0), trace);
                 assert_eq!(proof, Ok(VisibilityProof::Screen(0)), "{}", trace.screen);
                 assert!(trace.screen.contains("source=recent"));
                 Ok((current, proof.unwrap()))
@@ -2006,12 +2025,90 @@ mod tests {
         // A previous complete picker in scrollback cannot answer a new one with identical choices.
         let mut trace = prompt_request(&ask).trace();
         let replaced = format!("{recent}\nWhich other project should continue?\n{visible}");
-        let proof = check_visibility(&ask, "working", |_| replaced, &mut trace);
+        let proof = check_visibility(&ask, "working", |_| replaced, || Some(0), &mut trace);
         assert_eq!(proof, Err("screen-question"));
-        let proof = check_visibility(&ask, "working", |_| format!("{recent}\nDone"), &mut trace);
+        let proof = check_visibility(&ask, "working", |_| format!("{recent}\nDone"), || Some(0), &mut trace);
         assert_eq!(proof, Ok(VisibilityProof::Screen(0)));
-        let proof = check_visibility(&ask, "working", |_| "Ready".into(), &mut trace);
+        let proof = check_visibility(&ask, "working", |_| "Ready".into(), || Some(0), &mut trace);
         assert_eq!(proof, Err("screen-question"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chat_checks_the_captured_picker_before_sending_an_answer() {
+        // #17046, Claude Code 2.1.341. The session title rule is below the selection hint.
+        let before = include_str!("fixtures/ask-picker/pane-200.txt");
+        let open = [
+            include_str!("fixtures/ask-picker/pane-201.txt"),
+            include_str!("fixtures/ask-picker/pane-203.txt"),
+        ];
+        let dir = temp_dir();
+        let path = dir.join("sid.json");
+        let sidecar = serde_json::json!({
+            "session_id": "sid", "project": "trantor", "cwd": "/tmp/trantor",
+            "tool_use_id": "repl_capture", "kind": "AskUserQuestion",
+            "event": "PermissionRequest", "visible_ts": 12, "ts": 11,
+            "questions": [{
+                "header": "Chat test", "multiSelect": false,
+                "question": "Chat answer capture test: please answer this in the Chat tab (if Chat fails, the app should now jump you to the Terminal; answer there and tell me it failed).",
+                "options": [
+                    {"label": "Chat worked", "description": "I picked this in Chat and it went through"},
+                    {"label": "Chat failed", "description": "Chat failed and I answered in the Terminal"}
+                ]
+            }]
+        });
+        fs::write(&path, sidecar.to_string()).unwrap();
+        let read = || read_sidecar(&path, |_| Some("trantor".into()));
+        let ask = read().unwrap();
+        let send = |history: &str, status: &str, pick: i64, offset: Option<u64>| {
+            let mut request = prompt_request(&ask);
+            request.answers.as_mut().unwrap()[0].picks = vec![pick];
+            let mut sent = None;
+            let result = send_prompt_answer(
+                &dir,
+                request,
+                |trace| {
+                    let current = read()?;
+                    let recent = |limit| {
+                        assert_eq!(limit, 120);
+                        let rows: Vec<_> = history.lines().collect();
+                        rows[rows.len().saturating_sub(limit)..].join("\n")
+                    };
+                    let proof = check_visibility(&current, status, recent, || offset, trace)?;
+                    Ok((current, proof))
+                },
+                |keys| { sent = Some(keys); Ok(()) },
+                |_| panic!("unexpected dialog"),
+            );
+            (result, sent)
+        };
+        assert_eq!(picker_body(before), Err("footer"));
+        for screen in open {
+            let rows = picker_body(screen).unwrap();
+            assert_eq!(rows.len(), 8);
+            assert_eq!(picker_tab(&rows, &ask.questions), Ok(0));
+            assert_eq!(send(screen, "done", 0, Some(0)), (Ok(()), Some("\r".into())));
+            assert_eq!(send(screen, "working", 1, Some(0)), (Ok(()), Some("\x1b[B\r".into())));
+            // At 23 rows the captured picker fits. Extra output can push it entirely above the viewport.
+            let lines: Vec<_> = screen.lines().collect();
+            let visible = lines[lines.len() - 23..].join("\n");
+            assert_eq!(send(&visible, "done", 1, Some(0)), (Ok(()), Some("\x1b[B\r".into())));
+            let overflow = format!("{screen}{}", "status row\n".repeat(23));
+            assert_eq!(send(&overflow, "done", 1, Some(0)), (Ok(()), Some("\x1b[B\r".into())));
+            assert_eq!(send(&overflow, "done", 1, Some(1)), (Err("screen-scrolled".into()), None));
+            assert_eq!(send(&overflow, "done", 1, None), (Err("screen-scroll-unavailable".into()), None));
+        }
+        let replaced = format!("{}{}", open[0], open[1].replace("Chat failed", "Skip"));
+        assert_eq!(send(&replaced, "done", 1, Some(0)), (Err("screen-option".into()), None));
+        let (_, clipped) = open[0].split_once("1. Chat worked").unwrap();
+        for (screen, missing) in [(before, "footer"), (clipped, "first-option")] {
+            assert_eq!(send(screen, "done", 0, Some(0)), (Err("screen-question".into()), None));
+            let mut trace = prompt_request(&ask).trace();
+            let proof = check_visibility(&ask, "done", |_| screen.into(), || panic!("no picker"), &mut trace);
+            assert_eq!(proof, Err("screen-question"));
+            assert!(trace.screen.contains("picker_lines=0"));
+            assert!(trace.screen.contains(&format!("missing={missing}")));
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2056,12 +2153,9 @@ mod tests {
             request,
             |trace| {
                 let current = read()?;
-                let proof = check_visibility(&current, "done", |source| {
-                    assert_eq!(source, PickerSource::Visible);
-                    screen.clone()
-                }, trace)?;
+                let proof = check_visibility(&current, "done", |_| screen.clone(), || Some(0), trace)?;
                 assert_eq!(proof, VisibilityProof::Screen(0));
-                assert!(trace.screen.contains("source=visible"));
+                assert!(trace.screen.contains("source=recent"));
                 Ok((current, proof))
             },
             |keys| { sent = keys; Ok(()) },
