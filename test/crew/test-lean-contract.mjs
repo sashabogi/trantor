@@ -30,7 +30,7 @@ console.log("\n## the default is the pinned full contract, byte for byte");
 {
   // The hash of the full RULES for this neutral sample seat. A RULES or fixture-path edit must
   // update it on purpose.
-  ok("the full RULES text matches the pinned neutral-seat contract", sha(RULES) === "16fd85af8b9cb2a06511389eb8d6812eff642d0072531d7a15ddc3a86e5cb0d9", sha(RULES));
+  ok("the full RULES text matches the pinned neutral-seat contract", sha(RULES) === "5736abdcec9aff39685e038c61f52d75cd17d87f28e7232a7f95ee9ce5897c83", sha(RULES));
   for (const value of [undefined, "", "0", "off", "false", "no", "full", "codex-2"]) {
     ok(`TRANTOR_LEAN_CONTRACT=${JSON.stringify(value)} is the full contract for claude-3`, contractVariant(value, { persona: "claude-3", agent: "claude" }) === "full");
   }
@@ -72,6 +72,7 @@ console.log("\n## the lean variant is the runtime description, not a rulebook");
   ok("lean: names the seat, its project and its worktree", text.includes(seat.session) && text.includes(seat.turnDir) && text.includes(`project ${seat.proj}`));
   ok("lean: hands the decisions to the model", text.includes("Nothing else is decided for you"));
   ok("lean: keeps the machine-checked note contract", text.includes("`verified at <sha>`") && text.includes("relay_task_move") && text.includes("testing"));
+  ok("both contracts require clarification on Capture tickets", [RULES, text].every(prompt => prompt.includes("On Capture tickets, use relay_ask for unclear or conflicting instructions. Never assume.")));
   ok("lean: keeps the ask primitive", text.includes("relay_ask(<card>, <question>)"));
   ok("lean: keeps the seat-branch boundary (a hand reset drops unharvested work)", text.includes("never reset, rebase or check it out yourself") && text.includes("`base: <sha>`"));
   ok("lean: keeps the cross-project boundary", text.includes(`Never act in a project other than ${seat.proj}`));

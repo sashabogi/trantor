@@ -1,7 +1,33 @@
+import { asString } from "../lib/decode.mjs";
+import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 
-export function sendMessage(ctx, auth, b) {
+// Check the key and expected question in the same synchronous hub turn as the send. A lost
+// response can be retried even after a second ask, without answering that ask by mistake.
+export function sendCaptureReply(ctx, auth, b) {
+  const project = ctx.canon(b.project);
+  const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && t.source === "capture");
+  if (!task) return { code: 404, payload: { error: "Capture card not found" } };
+  const key = asString(b.key)?.toLowerCase() ?? "";
+  const by = asString(b.by)?.trim();
+  const text = ctx.stripNulText(asString(b.text)).trim();
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key) || !by || /[\r\n\0]/.test(by) || !text) {
+    return { code: 400, payload: { error: "A UUID key, recorder name and non-empty answer are required" } };
+  }
+  const prior = task.captureReplyKeys?.[key];
+  if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
+  const thread = captureThread(task, ctx.state.messages);
+  const question = openQuestion(thread);
+  if (!question) return { code: 409, payload: { error: "No open question on this ticket" } };
+  if (question.id !== b.re) return { code: 409, payload: { error: "The open question changed. Refresh the ticket before replying." } };
+  const from = auth?.identity?.name || b.from;
+  if (from === question.by) return { code: 409, payload: { error: "The asking session cannot wake itself" } };
+  return sendMessage(ctx, auth, { project, from, to: question.by, kind: "delivery", re: question.id,
+    text: `Capture reply on #${task.id} from ${by}: ${text}` }, { card: task.id, key, by, text, thread });
+}
+
+export function sendMessage(ctx, auth, b, recorder) {
   const { state, stripNulText, crossProjectGuard, touch, pushToStreams,
     appendEvent, now, markDirty, assertNoSecrets } = ctx;
   const reply = (code, payload) => ({ code, payload });
@@ -37,18 +63,38 @@ export function sendMessage(ctx, auth, b) {
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
-  applyAsk(ctx, msg, refs, re, kind, text);
+  applyAsk(ctx, msg, refs, re, recorder);
   const result = { ok: true, id: msg.id };
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
 }
 
-function applyAsk(ctx, msg, refs, re, kind, text) {
+function applyAsk(ctx, msg, refs, re, recorder) {
+  const { kind, text } = msg;
   const { state, copyTask, now, appendTaskLog, appendCardEvent, markDirty } = ctx;
   const askCardMove = (cardId, to, noteText) => {
     const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
-    if (!found || found.status === to || (to === "doing" && found.status !== "blocked")) return;
+    if (!found) return;
+    const moving = found.status !== to && (to !== "doing" || found.status === "blocked");
+    if (!moving && found.source !== "capture") return;
     const t = copyTask(found);
+    if (t.source === "capture") {
+      if (recorder) {
+        // The send itself can trim an older question off the bus. Use the thread we validated.
+        t.captureThread = [...recorder.thread, { id: msg.id, from: "recorder", by: recorder.by, kind: "answer",
+          text: recorder.text, at: new Date(msg.ts).toISOString(), re }];
+        (t.captureReplyKeys ||= {})[recorder.key] = msg.id;
+      } else {
+        t.captureThread = captureThread(t, state.messages);
+        if (!t.captureThread.some(row => row.id === msg.id)) return;
+      }
+      if (!moving) {
+        appendTaskLog(t, msg.from, noteText);
+        t.updated = now();
+        markDirty();
+        return;
+      }
+    }
     const from = t.status;
     (t.history ||= []).push({ from, to, by: msg.from, ts: now() });
     if (t.history.length > 40) t.history.splice(0, 10);
@@ -58,6 +104,7 @@ function applyAsk(ctx, msg, refs, re, kind, text) {
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
   else if (re) {
     const opened = state.messages.find(m => m.id === re && m.kind === "ask");
-    if (opened) askCardMove(Number((String(opened.text).match(/#(\d{1,7})(?![0-9])/) || [])[1] || 0), "doing", `answered: ${text}`);
+    const card = recorder?.card ?? (opened && askCard(opened.text));
+    if (card) askCardMove(card, "doing", `answered: ${text}`);
   }
 }

@@ -1,4 +1,5 @@
 import { drillEnv } from "../drill-env.mjs";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
@@ -109,7 +110,7 @@ try {
   const waitingStatus = await cli(["capture-handoff", "--status", source]);
   check("--status of an intake-bound receipt answers intake with the hub's intake ids", () => {
     assert.equal(waitingStatus.code, 0, JSON.stringify(waitingStatus));
-    assert.deepEqual(waitingStatus.output, { project: null, tickets: first.output.tickets.map(ticket => ({ id: ticket.id, intake_id: ticket.intake_id, status: "intake" })) });
+    assert.deepEqual(waitingStatus.output, { project: null, tickets: first.output.tickets.map(ticket => ({ id: ticket.id, intake_id: ticket.intake_id, status: "intake", thread: [], open_question: null })) });
   });
   assert.equal((await api("/tasks?project=demo")).tasks.length, 0);
   check("intake receipt matches the pinned schema and keys tickets by ticket id", () => {
@@ -233,7 +234,7 @@ try {
   const filedStatus = await cli(["capture-handoff", "--status", legacy]);
   check("--status answers todo, with the project and card, before the receipt has learned it", () => {
     assert.equal(read(join(legacy, "handoff.json")).tickets["legacy/1"].card, null);
-    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), live: null, note: "" }] });
+    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), live: null, thread: [], open_question: null, note: "" }] });
     assert.equal(readFileSync(join(legacy, "handoff.json"), "utf8"), legacyReceipt);
   });
   const whereNow = await cli(["capture-handoff", "--unassigned", legacy]);
@@ -313,8 +314,24 @@ try {
   check("a filed receipt follows the approved card into doing", () => {
     assert.deepEqual(progress.output, { project: "demo", tickets: [{
       id: "legacy/1", intake_id: 3, project: "demo", card: legacyCard.id, status: "doing",
-      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), live: null, note: "Investigating.",
+      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), live: null, thread: [], open_question: null, note: "Investigating.",
     }] });
+  });
+  const ask = await api("/send", { from: "seat:demo", to: "orch:demo", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Blue or red?` });
+  const blocked = await cli(["capture-handoff", "--status", legacy]);
+  const replyFile = join(dir, "answer.txt");
+  writeFileSync(replyFile, "Blue.");
+  const replyArgs = ["capture-handoff", "--reply", legacy, "legacy/1", "--text-file", replyFile, "--by", "Sam", "--key", randomUUID()];
+  const reply = await cli(replyArgs);
+  check("intake locates the project for a recorder reply and returns the updated ticket", () => {
+    assert.equal(blocked.output.tickets[0].status, "blocked");
+    assert.equal(blocked.output.tickets[0].open_question, ask.id);
+    assert.equal(reply.code, 0, JSON.stringify(reply));
+    assert.equal(reply.output.status, "doing");
+    assert.equal(reply.output.project, "demo");
+    assert.equal(reply.output.intake_id, 3);
+    assert.equal(reply.output.thread[1].re, ask.id);
+    assert.equal(reply.output.open_question, null);
   });
   const twice = await cli(["capture", "approve", `#${legacyCard.id}`]);
   check("approving twice is harmless and says so", () => { assert.equal(twice.code, 0); assert.equal(twice.output.already, true); });
@@ -349,11 +366,29 @@ try {
   const askHandoff = await cli(["capture-handoff", "fresh", bundle("ask-direct", { project: "fresh" })]);
   check("a direct hand-off into an ASK project waits for approval", () => { assert.equal(askHandoff.code, 2); assert.equal(askHandoff.output.approval, "ask"); assert.match(askHandoff.output.errors[0], /No orchestrator registered/); });
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
+  const heldAsk = await api("/send", { from: "seat:demo", to: "orch:demo", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Which shade?` });
   const savedPolicy = hub.dir;
-  // The hub writes on a tick; wait until the card just filed is on disk before stopping it.
-  for (let i = 0; i < 100 && !readFileSync(join(savedPolicy, "bus.json"), "utf8").includes("capture:ask-direct/1"); i++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
+  // Wait for the outstanding ask in the hub snapshot before trimming bus history.
+  for (let i = 0; i < 100 && !readFileSync(join(savedPolicy, "bus.json"), "utf8").includes("Which shade?"); i++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
   await hub.stop();
+  const snapshot = read(join(savedPolicy, "bus.json"));
+  snapshot.messages = [];
+  writeFileSync(join(savedPolicy, "bus.json"), JSON.stringify(snapshot));
   hub = await startTestHub({ dir: savedPolicy });
+  const retry = await cli(replyArgs);
+  check("recorder attribution, thread and reply key survive restart after bus trimming", () => {
+    assert.equal(retry.code, 0);
+    assert.equal(retry.output.open_question, heldAsk.id);
+    assert.deepEqual(retry.output.thread.slice(0, 2), reply.output.thread);
+  });
+  writeFileSync(replyFile, "Navy.");
+  const afterTrim = await cli([...replyArgs.slice(0, -1), randomUUID()]);
+  check("a recorder can still release a held ask after the bus has trimmed it", () => {
+    assert.equal(afterTrim.code, 0);
+    assert.equal(afterTrim.output.status, "doing");
+    assert.equal(afterTrim.output.open_question, null);
+    assert.equal(afterTrim.output.thread.at(-1).re, heldAsk.id);
+  });
   check("policy and waiting tickets survive a hub restart", () => assert.ok(hub.base));
   assert.deepEqual((await api("/policy")).capture, { "*": "ask", demo: "auto" });
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
@@ -375,8 +410,9 @@ try {
       const seatApprove = await sign(seat, "/capture/approve", { id: filed.task.id });
       const seatAssign = await sign(seat, "/task/update", { id: filed.task.id, assignee: "seat:demo", reassign: true });
       const ownerApprove = await (await sign(owner, "/capture/approve", { id: filed.task.id })).json();
+      const ask = await (await sign(seat, "/send", { project: "demo", from: seat.name, to: owner.name, kind: "ask", text: "❓ ask on #" + filed.task.id + ": Which color?" })).json();
       const seatPolicy = await sign(seat, "/policy", { capture: { demo: "auto" } });
-      console.log(JSON.stringify({ seat: refused.status, recorder: filed.task.recorded_by, waits: filed.task.needsApproval, preassigned: filed.task.assignee, seatApprove: seatApprove.status, seatAssign: seatAssign.status, ownerApprove, seatPolicy: seatPolicy.status }));`;
+      console.log(JSON.stringify({ ask, seat: refused.status, recorder: filed.task.recorded_by, waits: filed.task.needsApproval, preassigned: filed.task.assignee, seatApprove: seatApprove.status, seatAssign: seatAssign.status, ownerApprove, seatPolicy: seatPolicy.status }));`;
     const enroll = spawn(process.execPath, ["--input-type=module", "-e", identityScript], { cwd: root, env: { ...env, CAPTURE_AUTH_HUB: authHub.base }, stdio: ["ignore", "pipe", "pipe"] });
     let enrollOut = "", enrollmentError = "";
     enroll.stdout.on("data", chunk => { enrollOut += chunk; }); enroll.stderr.on("data", chunk => { enrollmentError += chunk; });
@@ -386,6 +422,17 @@ try {
     check("a project-scoped seat cannot write the hub intake", () => assert.equal(signed.seat, 403));
     check("a seat can neither approve, pre-assign nor re-policy a waiting ticket", () => assert.deepEqual({ waits: signed.waits, preassigned: signed.preassigned, seatApprove: signed.seatApprove, seatAssign: signed.seatAssign, seatPolicy: signed.seatPolicy }, { waits: true, preassigned: "", seatApprove: 403, seatAssign: 409, seatPolicy: 403 }));
     check("the owner approves on an enforcing hub under their own name", () => assert.deepEqual({ ok: signed.ownerApprove.ok, approved: signed.ownerApprove.approved, by: signed.ownerApprove.by, project: signed.ownerApprove.project }, { ok: true, approved: true, by: "capture-owner", project: "demo" }));
+    const signedSource = join(dir, "signed");
+    mkdirSync(signedSource);
+    writeFileSync(join(signedSource, "handoff.json"), JSON.stringify({ project: "demo", tickets: { "s/9": { card: signed.ownerApprove.card } } }));
+    const signedReply = await cli(["capture-handoff", "--reply", signedSource, "s/9", "--text-file", replyFile, "--by", "Sam", "--key", randomUUID()],
+      authHub.base, { RELAY_SESSION: "", TRANTOR_IDENTITY: "capture-owner" });
+    check("a human signer can relay the recorder's answer on an enforcing hub", () => {
+      assert.equal(signedReply.code, 0, JSON.stringify(signedReply));
+      assert.equal(signedReply.output.thread[1].by, "Sam");
+      assert.equal(signedReply.output.thread[1].re, signed.ask.id);
+      assert.equal(signedReply.output.status, "doing");
+    });
     const authResult = await cli(["capture-handoff", "--unassigned", bundle("authenticated", { project: null })], authHub.base, { RELAY_SESSION: "", TRANTOR_IDENTITY: "capture-owner" });
     check("the Capture app signs an unassigned hand-off as the owner on an enforcing hub", () => { assert.equal(authResult.code, 0, JSON.stringify(authResult)); assert.equal(authResult.output.tickets[0].state, "intake"); });
     const unsigned = await call("/intake", undefined, authHub.base);
