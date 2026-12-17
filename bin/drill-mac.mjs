@@ -8,6 +8,7 @@ import { createBrowserClient } from "../lib/browser-client.mjs";
 import { shellQuote } from "./crew/core.mjs";
 import { checkSocketHome, startDrillHub, stopChild } from "./drill-seams.mjs";
 import { browser, chat, CHECKS, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
+import { reportPath, runReported } from "./drill-mac-report.mjs";
 
 const ROOT = dirname(import.meta.dirname);
 const PROJECT = "drill-desktop";
@@ -233,14 +234,14 @@ export async function exercise(binary, record) {
   const green = CHECKS.every(name => results[name]?.status === "pass");
   if (green) rmSync(home, { recursive: true, force: true });
   else console.error(`Drill evidence retained at ${home}`);
-  return green;
 }
 
 export async function runMacDrill() {
   if (process.platform !== "darwin") throw new Error("The desktop release drill requires macOS");
-  const app = resolve(process.env.TRANTOR_DRILL_APP || "/Applications/Trantor.app");
-  const binary = app.endsWith(".app") ? join(app, "Contents/MacOS/Trantor") : app;
-  if (!existsSync(binary)) throw new Error(`Candidate missing: ${binary}`);
-  const green = await exercise(binary, (name, result) => console.log(name, result));
-  process.exitCode = green ? 0 : 1;
+  const app = process.env.TRANTOR_DRILL_APP || "/Applications/Trantor.app";
+  const report = await runReported({ app, exercise });
+  for (const [name, row] of Object.entries(report.checks)) console.log(row.status, name, row.reason ?? "");
+  if (report.error) console.error(report.error);
+  console.log(`Report: ${reportPath(process.cwd())}`);
+  process.exitCode = report.completedAt && CHECKS.every(name => report.checks[name].status === "pass") ? 0 : 1;
 }

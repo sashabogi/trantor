@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answered, atBottom, browser, browserFrames, chat, restored, terminal, windowFixture } from "../../bin/drill-mac-checks.mjs";
+import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, windowFixture } from "../../bin/drill-mac-checks.mjs";
+import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
@@ -119,4 +120,57 @@ test("only a matching Claude tool result after a Chat click proves the answer", 
     },
   });
   assert.equal(evidence.pick, "Blue-abc");
+});
+
+const sha = "a".repeat(40);
+const identity = { version: "2.0.1", sha, binarySha256: "c".repeat(64) };
+const allPass = (_binary, record) => {
+  for (const name of CHECKS) record(name, { status: "pass", evidence: { observed: true } });
+};
+function reportFixture(t) {
+  const dir = scratch();
+  t.after(() => rmSync(dir, { recursive: true }));
+  return { output: join(dir, "report.json"), app: join(dir, "Trantor.app"), identify: () => identity, exercise: allPass };
+}
+
+test("candidate identity comes from the bundle and executable, never from the runner's HEAD", t => {
+  const { app } = reportFixture(t);
+  writeFileSync(app, "candidate");
+  const plist = { CFBundleShortVersionString: "2.0.1", CFBundleIdentifier: "com.trantor.desktop", CFBundleExecutable: "Trantor" };
+  const legacy = candidateInfo(app, plist);
+  assert.equal(legacy.sha, null);
+  assert.equal(candidateInfo(app, { ...plist, TrantorGitSHA: sha }).sha, sha);
+  assert.equal(candidateInfo(app, { ...plist, TrantorGitSHA: "abc" }).sha, null);
+  writeFileSync(app, "replaced");
+  assert.notEqual(legacy.binarySha256, candidateInfo(app, plist).binarySha256);
+});
+
+test("JSON records every verdict and invalidates green proof before the next attempt", async t => {
+  const opts = reportFixture(t);
+  const read = () => JSON.parse(readFileSync(opts.output, "utf8"));
+  assert.deepEqual(await runReported(opts), read());
+  assert.equal(read().sha, sha);
+  assert.equal(read().version, identity.version);
+  assert.ok(read().completedAt >= read().startedAt);
+  const failed = await runReported({ ...opts, exercise(binary, record) {
+    assert.equal(binary, join(opts.app, "Contents/MacOS/Trantor"));
+    assert.equal(read().completedAt, null);
+    record("terminal", { status: "fail", reason: "stale offset" });
+    throw new Error("interrupted");
+  } });
+  assert.deepEqual(failed, read());
+  assert.equal(failed.completedAt, null);
+  assert.equal(failed.checks.terminal.reason, "stale offset");
+  assert.ok(CHECKS.every(name => failed.checks[name].status === "fail"));
+});
+
+test("candidate replacement and an unstamped app cannot yield release proof", async t => {
+  const opts = reportFixture(t);
+  let calls = 0;
+  const report = await runReported({ ...opts, identify: () => ({ ...identity, binarySha256: String(++calls) }) });
+  assert.match(report.error, /changed/);
+  assert.equal(report.completedAt, null);
+  const unstamped = await runReported({ ...opts, identify: () => ({ ...identity, sha: null }) });
+  assert.match(unstamped.error, /candidate:mac/);
+  assert.equal(unstamped.completedAt, null);
 });
