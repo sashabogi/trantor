@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.122 (2026-12-17)
+
+- Fixed: answering a question from Chat could fail with "The terminal prompt changed. Nothing was sent." The app now waits until the question is visibly on screen before it sends your answer.
+
 ## Trantor 2.1.121 (2026-12-17)
 
 - Fixed: in 2.1.120 the window's contents could stay a fixed size inside a larger window and not follow resizing. The window placement change is taken back again. If the window opens off-screen, use Window, Move to Built-in Retina Display.
