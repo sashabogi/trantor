@@ -172,6 +172,9 @@ pub fn run() {
     if std::env::var("TRANTOR_PANIC_DRILL").is_ok() {
         run_panic_drill();
     }
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    window_state_save::sanitize(&context.config().identifier);
     tauri::Builder::default()
         .plugin(drag_trace::init())
         .manage(terminal::TerminalManager::default())
@@ -465,7 +468,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .unwrap_or_else(|err| {
             // There is no window yet to report into, so the log the panic hook writes is the only
             // place an operator can read why the app never came up.
@@ -484,6 +487,9 @@ pub fn run() {
                 // orphaned client holds the pane until someone kills it by hand ("already has an
                 // attached client" on the next launch). Every registered child dies here.
                 if matches!(event, tauri::RunEvent::Exit) {
+                    // Tauri delivers Exit to plugins before this callback.
+                    #[cfg(target_os = "macos")]
+                    window_state_save::sanitize(&app_handle.config().identifier);
                     browser::shutdown(app_handle);
                     use tauri::Manager;
                     let report = app_handle

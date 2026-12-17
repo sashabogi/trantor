@@ -1053,6 +1053,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
+ "core-graphics",
  "ed25519-dalek",
  "futures-util",
  "libc",
