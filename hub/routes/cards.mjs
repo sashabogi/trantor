@@ -604,7 +604,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const ids = String(q.cards || "").split(",").map(Number).filter(Number.isInteger).slice(0, 200);
       const messages = state.messages.filter(m => (m.kind === "ask" || m.re) && canon(m.project) === proj);
       const cards = state.tasks.filter(t => ids.includes(t.id) && canon(t.project) === proj).map(task => {
-        const thread = captureThread(task, messages);
+        const thread = captureThread(task, messages).map(({ to: _to, ...row }) => row);
         return { ...cardRow(task), thread, open_question: openQuestion(thread)?.id ?? null };
       });
       const messageId = Number(q.message);

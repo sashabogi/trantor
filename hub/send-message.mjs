@@ -55,6 +55,14 @@ export function sendMessage(ctx, auth, b, recorder) {
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
   const rawProject = String(b.project || fromProj || "").slice(0, 80);
   const project = key ? ctx.canon(rawProject) : rawProject;
+  if (kind === "ask" && b.to === "recorder") {
+    const peer = state.peers[b.from];
+    if (peer?.kind !== "orch" || peer.project !== project) return reply(403, { error: "Only the project orchestrator can ask the recorder" });
+    const card = askCard(text);
+    if (!state.tasks.some(t => t.id === card && t.project === project && t.source === "capture")) {
+      return reply(400, { error: "Recorder questions require a Capture card" });
+    }
+  }
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project };
@@ -73,7 +81,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
-  applyAsk(ctx, msg, refs, re, recorder);
+  applyAsk(ctx, msg, refs, msg.re, recorder);
   const result = { ok: true, id: msg.id };
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
@@ -121,7 +129,6 @@ function applyAsk(ctx, msg, refs, re, recorder) {
         (t.captureReplyKeys ||= {})[recorder.key] = msg.id;
       } else {
         t.captureThread = captureThread(t, state.messages);
-        if (!t.captureThread.some(row => row.id === msg.id)) return;
       }
       if (!moving) {
         appendTaskLog(t, msg.from, noteText);
@@ -139,7 +146,9 @@ function applyAsk(ctx, msg, refs, re, recorder) {
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
   else if (re) {
     const opened = state.messages.find(m => m.id === re && m.kind === "ask");
-    const card = recorder?.card ?? (opened && askCard(opened.text));
+    // A recorder question can outlive the rolling bus window.
+    const card = recorder?.card ?? (opened ? askCard(opened.text) : state.tasks.find(t =>
+      t.project === msg.project && t.captureThread?.some(row => row.id === re && row.to === "recorder"))?.id);
     if (card) askCardMove(card, "doing", `answered: ${text}`);
   }
 }

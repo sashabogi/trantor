@@ -17,6 +17,7 @@ import { signedPost, signedGet } from "./hooks/lib/api.mjs";
 import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
 import { assertNoSecrets } from "./lib/scrub.mjs";
+import { registeredOrchestrator } from "./lib/orchestrator-target.mjs";
 import { isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
 import { markDoing, hollowVerdict, blastRadius, blastLine } from "./hooks/lib/hollow-move.mjs";
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
@@ -739,18 +740,33 @@ server.registerTool("relay_send", {
       structuredContent: { id, to, delivery } };
   });
 
-server.tool("relay_ask", "Ask a blocking question on your card without forfeiting the contract. Use it when the contract omits a fact you cannot proceed without; never invent the value. Sends a kind:ask to the card's assigner, blocks the card with your question as its note, and the answer resumes this session with the original contract re-attached. End your turn right after calling it.",
+server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask their orchestrator privately by default. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending.",
   { card: z.number(),
-    question: z.string().describe("the one missing fact, stated precisely") },
-  async ({ card, question }) => {
+    question: z.string().describe("the one missing fact, stated precisely"),
+    to: z.enum(["crew", "recorder"]).optional().describe("Defaults to crew. Only an orchestrator may select recorder on a Capture card.") },
+  async ({ card, question, to = "crew" }) => {
     // Append-only log rule, same as relay_send: a secret is refused BEFORE anything reaches the hub.
     const scrub = assertNoSecrets(question);
     if (!scrub.ok) return { content: [{ type: "text", text: `REFUSED — not sent. Credential-shaped string(s) detected: ${scrub.kinds.join(", ")}. Remove them and resend.` }], isError: true };
     const { task } = await api("GET", `/card?project=${encodeURIComponent(PROJECT)}&id=${card}`);
     if (!task) return { content: [{ type: "text", text: `${PROJECT}: no card #${card}` }], isError: true };
-    // The assigner is who DISPATCHED the card (by); the assignee is usually this seat itself.
-    const assigner = task.by && task.by !== SESSION ? task.by
+    const payload = { from: SESSION, project: PROJECT, kind: "ask", text: `❓ ask on #${card}: ${question}` };
+    if (to === "recorder") {
+      if (task.source !== "capture" || KIND.kind !== "orch") return { content: [{ type: "text", text: "Only the orchestrator can ask the recorder on a Capture ticket. Seats should ask their orchestrator with to: crew." }], isError: true };
+      const sent = await api("POST", "/send", { ...payload, to });
+      return { content: [{ type: "text", text: `ask #${sent.id} sent to the recorder on Capture ticket #${card}. End your turn now.` }] };
+    }
+    let assigner = task.by && task.by !== SESSION ? task.by
       : task.assignee && task.assignee !== SESSION ? task.assignee : "";
+    // Capture's filing identity can be a recorder's machine. Crew questions go to the project orchestrator.
+    if (task.source === "capture") {
+      if (KIND.kind === "orch") {
+        assigner = task.assignee !== SESSION ? task.assignee : "";
+      } else {
+        const { peers } = await api("GET", `/peers?project=${encodeURIComponent(PROJECT)}`);
+        assigner = registeredOrchestrator(peers, { project: PROJECT, session: SESSION });
+      }
+    }
     if (!assigner) return { content: [{ type: "text", text: `card #${card} has nobody to ask (by=${task.by || "?"}, assignee=${task.assignee || "?"})` }], isError: true };
     // `re` threads the ask to the contract it questions: the assigner's latest direct message to
     // this session, preferring one that cites this card. Peek only — the hooks own delivery.
@@ -760,7 +776,7 @@ server.tool("relay_ask", "Ask a blocking question on your card without forfeitin
       const direct = (messages || []).filter(m => m.from === assigner && m.to === SESSION);
       re = (direct.filter(m => String(m.text || "").includes(`#${card}`)).pop() || direct.pop())?.id || 0;
     } catch {}
-    const payload = { from: SESSION, to: assigner, kind: "ask", text: `❓ ask on #${card}: ${question}` };
+    payload.to = assigner;
     if (re) payload.re = re;
     const sentAsk = await api("POST", "/send", payload);
     return { content: [{ type: "text", text: `ask #${sentAsk.id} sent to ${assigner} — card #${card} now reads blocked with your question. Your turn stays owed (no park, no failure); the answer resumes this session with the contract re-attached. End your turn now.` }] };

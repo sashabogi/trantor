@@ -55,7 +55,7 @@ function MessageDetail({ client, item, cards, onSettled, onOpenCard }: Omit<Deta
     if (!trimmed || busy || blocked) return;
     setBusy(true); setError("");
     try {
-      await client.send(item.message.from, trimmed, item.message.project);
+      await client.send(item.message.from, trimmed, item.message.project, item.message.id);
       setText("");
       markSeen(item.message.id);
       markAnswered(item.message.id);

@@ -317,7 +317,7 @@ try {
       assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), live: null, thread: [], open_question: null, note: "Investigating.",
     }] });
   });
-  const ask = await api("/send", { from: "seat:demo", to: "orch:demo", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Blue or red?` });
+  const ask = await api("/send", { from: "orch:demo", to: "recorder", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Blue or red?` });
   const blocked = await cli(["capture-handoff", "--status", legacy]);
   const replyFile = join(dir, "answer.txt");
   writeFileSync(replyFile, "Blue.");
@@ -366,7 +366,7 @@ try {
   const askHandoff = await cli(["capture-handoff", "fresh", bundle("ask-direct", { project: "fresh" })]);
   check("a direct hand-off into an ASK project waits for approval", () => { assert.equal(askHandoff.code, 2); assert.equal(askHandoff.output.approval, "ask"); assert.match(askHandoff.output.errors[0], /No orchestrator registered/); });
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
-  const heldAsk = await api("/send", { from: "seat:demo", to: "orch:demo", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Which shade?` });
+  const heldAsk = await api("/send", { from: "orch:demo", to: "recorder", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Which shade?` });
   const savedPolicy = hub.dir;
   // Wait for the outstanding ask in the hub snapshot before trimming bus history.
   for (let i = 0; i < 100 && !readFileSync(join(savedPolicy, "bus.json"), "utf8").includes("Which shade?"); i++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
@@ -410,7 +410,8 @@ try {
       const seatApprove = await sign(seat, "/capture/approve", { id: filed.task.id });
       const seatAssign = await sign(seat, "/task/update", { id: filed.task.id, assignee: "seat:demo", reassign: true });
       const ownerApprove = await (await sign(owner, "/capture/approve", { id: filed.task.id })).json();
-      const ask = await (await sign(seat, "/send", { project: "demo", from: seat.name, to: owner.name, kind: "ask", text: "❓ ask on #" + filed.task.id + ": Which color?" })).json();
+      await sign(seat, "/register", { session: seat.name, project: "demo", kind: "orch" });
+      const ask = await (await sign(seat, "/send", { project: "demo", from: seat.name, to: "recorder", kind: "ask", text: "❓ ask on #" + filed.task.id + ": Which color?" })).json();
       const seatPolicy = await sign(seat, "/policy", { capture: { demo: "auto" } });
       console.log(JSON.stringify({ ask, seat: refused.status, recorder: filed.task.recorded_by, waits: filed.task.needsApproval, preassigned: filed.task.assignee, seatApprove: seatApprove.status, seatAssign: seatAssign.status, ownerApprove, seatPolicy: seatPolicy.status }));`;
     const enroll = spawn(process.execPath, ["--input-type=module", "-e", identityScript], { cwd: root, env: { ...env, CAPTURE_AUTH_HUB: authHub.base }, stdio: ["ignore", "pipe", "pipe"] });
