@@ -112,7 +112,7 @@ describe("InboxScreen", () => {
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
     vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
     vi.spyOn(client, "events").mockResolvedValue({ events: [] });
-    const tickets = [1, 2, 3].map(id => ({ intake_id: id, ts: 10 - id, title: `Ticket ${id}`,
+    const tickets = [1, 2, 3].map(id => ({ intake_id: id, ts: 10 - id, title: `Ticket ${id}`, recorded_by: { name: "Sam" }, machine: "relay-mac",
       session: { id: id === 3 ? "other" : "first", title: "Recording" } }));
     vi.spyOn(client, "intake").mockResolvedValueOnce(tickets).mockResolvedValue(tickets.slice(2));
     const file = vi.spyOn(client, "fileIntake").mockResolvedValue({ project: "demo", started: false, tickets: [], errors: [], approval: "ask" });
@@ -122,6 +122,7 @@ describe("InboxScreen", () => {
       expect(button).toBeDefined();
       await act(async () => button?.click());
     };
+    expect(host.textContent).toContain("Sam recorded 2 tickets via relay-mac");
     await click("Start new project");
     expect(host.textContent).toContain("Project name");
     await click("File into…");
@@ -216,6 +217,18 @@ describe("InboxScreen", () => {
     await click("Approve");
     expect(approve.mock.calls).toEqual([[40], [41]]);
     expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("credits the recorder on waiting cards and falls back to the signer on legacy cards", () => {
+    const cards = [
+      { ...card(20, "todo"), needsApproval: true, by: "operator", recorded_by: { name: "Sam" }, machine: "relay-mac" },
+      { ...card(21, "todo"), needsApproval: true, by: "Alex" },
+    ];
+    const items = makeInboxItems({ cards, peers: [], proposals: [], holds: [], messages: [] });
+    expect(items.map(item => item.title)).toEqual(expect.arrayContaining([
+      expect.stringContaining("Sam recorded this ticket via relay-mac"),
+      expect.stringContaining("Alex recorded this ticket"),
+    ]));
   });
 
   it("counts only still-gated cards in the started project", () => {

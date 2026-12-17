@@ -2,6 +2,7 @@
 // the bottom bar, the Dashboard queue and the fleet seat ranking (shared/attention) all read it, so
 // none of them can grow a second copy of the rule.
 import type { Card, HubEvent, IntakeTicket, FileHold, Message, Peer, Proposal } from "../../shared/api/client";
+import { recordingLabel } from "../../shared/captureOrigin";
 import { hasAnswered } from "../../shared/seen";
 import { stalenessOf, type Staleness } from "./staleness";
 
@@ -25,6 +26,11 @@ export type ProposalItem = ItemBase & { kind: "proposal"; proposal: Proposal };
 export type CaptureItem = ItemBase & { kind: "capture"; pending: IntakeTicket[]; waiting: Card[] };
 export type InboxItem = MessageItem | HoldItem | ProposalItem | CaptureItem;
 
+function captureTitle(rows: (IntakeTicket | Card)[], title: string) {
+  const label = recordingLabel(rows);
+  return label ? `${label} · ${title}` : title;
+}
+
 function captureItems(input: InboxModelInput): CaptureItem[] {
   const items: CaptureItem[] = [];
   const sessions = new Map<string, IntakeTicket[]>();
@@ -35,7 +41,7 @@ function captureItems(input: InboxModelInput): CaptureItem[] {
   }
   for (const [session, pending] of sessions) {
     items.push({ kind: "capture", key: `intake-${session}`, ts: pending[0].ts, from: "Trantor Tickets", project: "",
-      title: "New ticket from Trantor Tickets, not attached to any project", pending, waiting: [],
+      title: captureTitle(pending, "No project attached"), pending, waiting: [],
       unblocks: pending.length, unblockLabel: pending[0].session.title || pending[0].title });
   }
   const remaining = new Map(input.cards.filter(card => card.needsApproval).map(card => [card.id, card]));
@@ -50,11 +56,11 @@ function captureItems(input: InboxModelInput): CaptureItem[] {
     }
     if (waiting.length) items.push({ kind: "capture", key: `started-${event.id}`, ts: event.ts, from: "Trantor Tickets",
       project: event.project, pending: [], waiting, unblocks: waiting.length, unblockLabel: waiting[0].title,
-      title: `${event.project} started: ${waiting.length} ${waiting.length === 1 ? "ticket" : "tickets"} waiting for your approval` });
+      title: captureTitle(waiting, `${event.project} started: ${waiting.length} ${waiting.length === 1 ? "ticket" : "tickets"} waiting for your approval`) });
   }
   for (const card of remaining.values()) {
     items.push({ kind: "capture", key: `capture-${card.id}`, ts: card.ts ?? card.updated ?? 0, from: "Trantor Tickets",
-      project: card.project, title: card.title, pending: [], waiting: [card], unblocks: 1, unblockLabel: `Approve #${card.id}` });
+      project: card.project, title: captureTitle([card], card.title), pending: [], waiting: [card], unblocks: 1, unblockLabel: `Approve #${card.id}` });
   }
   return items;
 }

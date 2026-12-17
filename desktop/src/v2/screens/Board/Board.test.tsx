@@ -32,9 +32,9 @@ class TestHub extends HubClient {
   streamEvents() { return () => {}; }
 }
 
-function fakeClient(over: { full?: Partial<Row>; createError?: string; tasksError?: string; empty?: boolean } = {}) {
+function fakeClient(over: { first?: Partial<Row>; full?: Partial<Row>; createError?: string; tasksError?: string; empty?: boolean } = {}) {
   const calls: Call[] = [];
-  const tasks = over.empty ? [] : [...CARDS];
+  const tasks = over.empty ? [] : CARDS.map(task => task.id === 1 ? { ...task, ...over.first } : task);
   const transport = async ({ method, path, body }: { method: string; path: string; body: string | null }) => {
     calls.push({ method, path, body: body ? JSON.parse(body) : null });
     const ok = (v: Reply) => ({ status: 200, body: JSON.stringify(v) });
@@ -83,10 +83,13 @@ const type = (el: HTMLInputElement | HTMLTextAreaElement, v: string) => act(asyn
 
 describe("BoardScreen lanes", () => {
   it("replaces Start with owner approval for a waiting Capture card", async () => {
-    const { client, posted } = fakeClient({ full: { needsApproval: true, source: "capture" } });
+    const capture = { needsApproval: true, source: "capture", recorded_by: { name: "Sam" }, machine: "relay-mac" };
+    const { client, posted } = fakeClient({ first: capture, full: capture });
     await mount(client);
+    expect(q('[data-card="1"]')?.textContent).toContain("Sam recorded this ticket via relay-mac");
     await openCard(1);
     const drawer = q('aside[aria-label="Card #1"]');
+    expect(drawer?.textContent).toContain("Sam recorded this ticket via relay-mac");
     const buttons = [...(drawer?.querySelectorAll("button") ?? [])];
     expect(buttons.some(button => button.textContent === "Start")).toBe(false);
     await click(buttons.find(button => button.textContent === "Approve"));

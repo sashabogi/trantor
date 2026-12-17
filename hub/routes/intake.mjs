@@ -5,13 +5,20 @@ import { fileCard } from "./cards.mjs";
 import { captureApproval } from "../capture-approval.mjs";
 import { asRecord, asString } from "../../lib/decode.mjs";
 import {
-  INTAKE_PROMPT, INTAKE_TEXT_MAX, addIntakeTicket, intakeView, markFiled, rememberAnnouncement, selectWaiting, waitingForSession,
+  INTAKE_PROMPT, INTAKE_TEXT_MAX, addIntakeTicket, intakeView, markFiled, recorder, rememberAnnouncement, selectWaiting, waitingForSession,
 } from "../../lib/capture/intake-state.mjs";
 
 function sessionOf(value) {
   const session = asRecord(value) ?? {};
   const id = asString(session.id) ?? "";
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id) ? { id, title: (asString(session.title) ?? "").slice(0, 200) } : null;
+}
+
+// Events can cover several sessions. Share display names only, never account email.
+function attribution(rows) {
+  const names = new Set(rows.map(row => row.recorded_by?.name || row.by).filter(Boolean));
+  const machines = new Set(rows.map(row => row.machine));
+  return { recorders: [...names], machine: machines.size === 1 ? rows[0].machine : undefined };
 }
 
 // A project the hub has never heard of is a typo, not a destination: starting one is genesis's job.
@@ -39,13 +46,13 @@ function fileIntake(ctx, b, by) {
     const prior = findCapture(state, project, "card", key, now());
     const card = prior
       ? state.tasks.find(task => task.id === prior.id) ?? { id: prior.id }
-      : fileCard(ctx, { project, by, title: row.title, source: "capture", drill, note: `capture:${row.ticket}\n${row.text}\n\nBundle: ${where}\nDrill: ${drill}` },
-        { project, status: "todo", ts: now(), capture: key });
+      : fileCard(ctx, { project, by, title: row.title, source: "capture", recorded_by: row.recorded_by, machine: row.machine, drill, note: `capture:${row.ticket}\n${row.text}\n\nBundle: ${where}\nDrill: ${drill}` },
+        { project, status: "todo", ts: now(), capture: key, signer: row.by });
     filed.set(row.id, card.id);
     return { intake_id: row.id, id: row.ticket, card: card.id, state: "filed", needs_approval: card.needsApproval === true };
   });
   state.captureIntake = markFiled(state.captureIntake, filed, project, now());
-  appendEvent("intake.filed", project, by, { started: b.started === true, tickets: tickets.map(ticket => ({ intake_id: ticket.intake_id, card: ticket.card })) });
+  appendEvent("intake.filed", project, by, { ...attribution(rows), started: b.started === true, tickets: tickets.map(ticket => ({ intake_id: ticket.intake_id, card: ticket.card })) });
   markDirty();
   return { code: 200, ok: true, project, started: b.started === true, approval: captureApproval(state, project), tickets };
 }
@@ -63,7 +70,7 @@ function approveCapture(ctx, id, by) {
   card.approvedBy = by; card.approvedAt = now(); card.updated = now();
   appendTaskLog(card, by, "Capture ticket approved; it can be assigned now", now());
   appendCardEvent("updated", card, by, null, null, { approved: true });
-  appendEvent("capture.approved", card.project, by, { taskId: card.id, title: card.title });
+  appendEvent("capture.approved", card.project, by, { ...attribution([card]), taskId: card.id, title: card.title });
   markDirty();
   return { ...answer, by };
 }
@@ -98,7 +105,7 @@ export async function routeIntake({ req, res, q, P, auth, ctx }) {
     if (!title || !text) return json(res, 400, { error: "title and text required" });
     if (text.length > INTAKE_TEXT_MAX) return json(res, 400, { error: `ticket text over the ${INTAKE_TEXT_MAX} character intake limit` });
     const added = addIntakeTicket(state.captureIntake, {
-      ticket, title, text, session, by,
+      ticket, title, text, session, by, recorded_by: recorder(b.recorded_by, by),
       revision: String(b.revision || "").slice(0, 128),
       machine: String(b.machine || "").slice(0, 64),
       bundle: String(b.bundle || "").slice(0, 1024),
@@ -115,7 +122,7 @@ export async function routeIntake({ req, res, q, P, auth, ctx }) {
   const waiting = waitingForSession(state.captureIntake, session.id);
   if (!waiting.length) return json(res, 409, { error: `no waiting intake tickets for session ${session.id}` });
   const event = appendEvent("intake.pending", "", by, {
-    session, count: waiting.length, prompt: INTAKE_PROMPT,
+    ...attribution(waiting), session, count: waiting.length, prompt: INTAKE_PROMPT,
     tickets: waiting.map(row => ({ intake_id: row.id, id: row.ticket, title: row.title })),
   });
   state.captureIntake = rememberAnnouncement(state.captureIntake, key, event.id, now());

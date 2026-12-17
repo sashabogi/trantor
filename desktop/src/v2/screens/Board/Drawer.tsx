@@ -1,3 +1,4 @@
+import { recordingLabel } from "../../../shared/captureOrigin";
 import { CaptureApproval } from "../CaptureApproval";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The card drawer: header, moves, and Overview / Code / Story / Timeline tabs (#13989).
@@ -81,7 +82,7 @@ function Moves({ task, busy, error, onMove, confirming, onConfirming }: {
 
 function Header({ task, id, error, onClose }: { task: BoardCard | null; id: number; error: string | null; onClose: () => void }) {
   const seat = task?.workedBy || task?.assignee;
-  const meta = [task?.model, task?.source && `filed via ${task.source}`, task?.costUsd != null && `$${task.costUsd.toFixed(2)}`].filter(Boolean).join(" · ");
+  const meta = [task?.source === "capture" && recordingLabel([task]), task?.model, task?.source && `filed via ${task.source}`, task?.costUsd != null && `$${task.costUsd.toFixed(2)}`].filter(Boolean).join(" · ");
   return (
     <>
       <div className="flex items-center gap-2">

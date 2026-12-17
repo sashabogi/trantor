@@ -93,7 +93,7 @@ async function decide(request, sender, target, started) {
 
 function printList(tickets) {
   if (!tickets.length) return console.log("The intake is empty.");
-  for (const row of tickets) console.log(`#${row.intake_id}  ${row.state === "filed" ? `filed → ${row.project} #${row.card}` : "waiting"}  ${row.title}  (${row.session.title || row.session.id}, ${row.machine})`);
+  for (const row of tickets) console.log(`#${row.intake_id}  ${row.state === "filed" ? `filed → ${row.project} #${row.card}` : "waiting"}  ${row.recorded_by?.name || row.by} recorded ${row.title}  (${row.session.title || row.session.id} via ${row.machine})`);
   console.log("\nStart a project from them: trantor intake start <name> · or file them: trantor intake file <project>");
 }
 

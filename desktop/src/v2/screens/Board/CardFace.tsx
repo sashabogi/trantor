@@ -1,3 +1,4 @@
+import { recordingLabel } from "../../../shared/captureOrigin";
 import { Icon as UIIcon } from "../../ui/Icon";
 // One card on the board: the artboard's face, with sub-agents rolled up underneath (#13989).
 import { useState } from "react";
@@ -108,6 +109,7 @@ export function CardFace({ card, presence, selected, approval, next, subagents, 
         <span title={card.summary || cleanTitle(card.title)} className="min-w-0 flex-1 truncate text-v2-base">{card.summary || cleanTitle(card.title)}</span>
         <span className="v2-mono shrink-0 text-v2-small text-[var(--v2-faint)]">#{card.id}</span>
       </button>
+      {card.source === "capture" && <span className="truncate text-v2-small text-[var(--v2-muted)]">{recordingLabel([card])}</span>}
       <div data-card-meta className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {seat && <Avatar name={seat} size={18} presence={toPresence(presence)} surface="var(--v2-card)" />}
         {card.model && <span className="v2-mono whitespace-nowrap text-v2-small text-[var(--v2-muted)]">{card.model}</span>}

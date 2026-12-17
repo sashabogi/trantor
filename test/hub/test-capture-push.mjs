@@ -68,3 +68,18 @@ test("pending prompt has useful copy with project previews and expires with its 
   state.events = [];
   assert.equal((await resolve(payload.ref)).status, 404);
 });
+
+for (const event of [pending, filed, approved]) {
+  test(`${event.type} shows the recorder and relay only in non-private previews`, async () => {
+    const attributed = { ...event, recorders: ["Sam"], machine: "relay-mac" };
+    const { notifier, requests } = fixture();
+    await notifier.notify(attributed);
+    assert.doesNotMatch(requests[0].body, /Sam|relay-mac/);
+    const preview = fixture();
+    preview.state.devices[0].preview_mode = "project";
+    await preview.notifier.notify(attributed);
+    const body = JSON.parse(preview.requests[0].body).aps.alert.body;
+    assert.match(body, /Sam recorded (2 tickets|a ticket) via relay-mac/);
+    assert.ok(body.includes(event.project || "Start a new project?"));
+  });
+}
