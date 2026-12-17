@@ -1,11 +1,12 @@
 import { drillEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { readBundle, validateCapture } from "../../lib/capture/bundle.mjs";
@@ -32,26 +33,48 @@ let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 function bundle(name, extra = false) {
   const path = join(dir, name);
-  cpSync(original, path, { recursive: true });
-  const session = read(join(path, "session.json")); session.id = name;
+  // Validate the full hour once below. Repeated handoffs need just the cited click
+  // and screenshot plus the second pair for deletion and retry coverage.
+  mkdirSync(join(path, "tickets"), { recursive: true });
+  mkdirSync(join(path, "shots"));
+  for (const file of ["shots/e2.jpg", "shots/e4.jpg", "transcript.jsonl"]) {
+    copyFileSync(join(original, file), join(path, file));
+  }
+  const timeline = readFileSync(join(original, "timeline.jsonl"), "utf8").split("\n", 4);
+  writeFileSync(join(path, "timeline.jsonl"), timeline.join("\n") + "\n");
+  const session = read(join(original, "session.json")); session.id = name;
   writeFileSync(join(path, "session.json"), JSON.stringify(session));
-  const ticket = readFileSync(join(path, "tickets/1.md"), "utf8").replace("one-hour/1", `${name}/1`);
+  const ticket = readFileSync(join(original, "tickets/1.md"), "utf8").replace("one-hour/1", `${name}/1`);
   writeFileSync(join(path, "tickets/1.md"), ticket);
   if (extra) writeFileSync(join(path, "tickets/2.md"), ticket.replace(`${name}/1`, `${name}/2`));
   return path;
 }
 async function api(path, payload) {
-  const response = await fetch(`${hub.base}${path}`, payload === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  // Synchronous bundle copies can outlast the hub's idle timeout while the
+  // event loop cannot process socket closure. Never reuse that socket for a POST.
+  const response = await fetch(`${hub.base}${path}`, {
+    method: payload === undefined ? "GET" : "POST",
+    headers: { connection: "close", "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   return body;
+}
+// These hubs use directories owned by this test. A signal exit leaves exitCode
+// null, so the shared stop helper would poll for five seconds per hub.
+async function stopHub({ proc }) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  const closed = once(proc, "close", { signal: AbortSignal.timeout(10000) });
+  proc.kill("SIGTERM");
+  await closed;
 }
 async function cli(args, url = hub.base, overrides = {}) {
   const proc = spawn(process.execPath, [join(root, "bin/cli.mjs"), "capture-handoff", ...args, "--json"], { cwd: root, env: { ...env, RELAY_URL: url, ...overrides }, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   proc.stdout.on("data", chunk => { stdout += chunk; });
   proc.stderr.on("data", chunk => { stderr += chunk; });
-  const [code] = await once(proc, "exit");
+  const [code] = await once(proc, "close");
   assert.ok(stdout.trim(), stderr);
   return { code, output: JSON.parse(stdout) };
 }
@@ -219,9 +242,21 @@ try {
 
   const keyMessage = { project: "demo", from: "capture-test:demo", to: "orch:demo", key: "capture:message-crash", text: "retry after trimming" };
   const savedDir = hub.dir;
-  await new Promise(resolveWait => setTimeout(resolveWait, 100));
-  await hub.stop();
   const statePath = join(savedDir, "bus.json");
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      const state = read(statePath);
+      if (findCapture(state, "demo", "message", keyMessage.key, Date.now())?.id === messageCrash.output.message.id &&
+          findCapture(state, "demo", "card", "capture:message-crash/1", Date.now())?.id === messageCrash.output.cards[0].card) break;
+    } catch (error) {
+      // The JSON store writes in place, so a poll can see a partial snapshot.
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+    assert.ok(Date.now() < deadline, "hub did not persist both message-crash keys");
+    await delay(25);
+  }
+  await stopHub(hub);
   const stored = read(statePath); stored.messages = []; stored.tasks = [];
   writeFileSync(statePath, JSON.stringify(stored));
   hub = await startTestHub({ dir: savedDir });
@@ -302,11 +337,11 @@ try {
     const strangerStatus = await cli(["--status", authSource], authHub.base, { RELAY_SESSION: "stranger:elsewhere", TRANTOR_IDENTITY: "nobody-enrolled" });
     check("a refused read is reported, not guessed", () => { assert.equal(strangerStatus.code, 1); assert.match(strangerStatus.output.errors[0], /^Hub refused the read \(stranger:elsewhere: 40[13]/); });
     check("app invocation signs with existing human identity on enforcing hub", () => { assert.equal(authResult.code, 2); assert.equal(authResult.output.cards[0].state, "done"); assert.match(authResult.output.errors[0], /No orchestrator registered/); });
-  } finally { await authHub.stop(); }
+  } finally { await stopHub(authHub); }
 
   console.log(`capture-handoff: ${checks} checks passed`);
 } finally {
   if (proxy) { proxy.closeAllConnections(); proxy.close(); }
-  if (hub) await hub.stop();
+  if (hub) await stopHub(hub);
   rmSync(dir, { recursive: true, force: true });
 }
