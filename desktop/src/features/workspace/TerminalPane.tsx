@@ -207,6 +207,12 @@ function mountTerminal(host: HTMLDivElement, project: string, surface: string, a
   };
 }
 
+const answerPromptEvent = "trantor:answer-in-terminal";
+
+export function revealTerminalPrompt(project: string, surface: string) {
+  window.dispatchEvent(new CustomEvent(answerPromptEvent, { detail: { project, surface } }));
+}
+
 // A reparented or formerly hidden xterm can report line zero without any
 // reader input. Remember only deliberate scrolling, with the cached renderer.
 const readingOffsets = new WeakMap<PaneSession, number>();
@@ -328,6 +334,32 @@ function SeatTerminal({
   const selectionEnabled = useChatContextEnabled("selection");
   const [selectedText, setSelectedText] = useState("");
   const [surface, setSurface] = useState<string | null | undefined>(undefined);
+  const [prompt, setPrompt] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail.project === project && event.detail.surface === surface) {
+        setPrompt(true);
+      }
+    };
+    window.addEventListener(answerPromptEvent, reveal);
+    return () => window.removeEventListener(answerPromptEvent, reveal);
+  }, [project, surface]);
+  useLayoutEffect(() => {
+    if (!interactive) {
+      setShowHint(false);
+      return;
+    }
+    if (!prompt) return;
+    viewportRef.current?.seek(0);
+    setPrompt(false);
+    setShowHint(true);
+  }, [prompt, interactive]);
+  useEffect(() => {
+    if (!showHint) return;
+    const timer = window.setTimeout(() => setShowHint(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [showHint]);
   const [surfaceMachine, setSurfaceMachine] = useState<string | null>(null);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteMissing, setRemoteMissing] = useState(false);
@@ -653,6 +685,9 @@ function SeatTerminal({
       data-read-only={readOnly || undefined}
       data-echo-ms={latencyMs ?? undefined}
     >
+      {showHint && <div role="status" className="pointer-events-none absolute right-2 top-2 z-10 rounded bg-tr-panel px-2 py-1 text-xs text-tr-fg">
+        Answer this one in the terminal
+      </div>}
       {selectionEnabled && selectedText && <div className="absolute right-2 top-2 z-10">
         <Button onPointerDown={event => event.preventDefault()} onClick={() => addSelectionToChat(project, selectionContext(`Terminal ${agent} · pane ${surface}${surfaceMachine ? ` · ${surfaceMachine}` : ""}`, selectedText))}>Add to chat</Button>
       </div>}
