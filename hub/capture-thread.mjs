@@ -5,7 +5,7 @@ export function askCard(text) {
 
 export function openQuestion(thread) {
   const answered = new Set(thread.filter(row => row.kind === "answer").map(row => row.re));
-  return thread.findLast(row => row.kind === "question" && !answered.has(row.id)) ?? null;
+  return thread.findLast(row => row.from === "agent" && row.kind === "question" && !answered.has(row.id)) ?? null;
 }
 
 // Keep the conversation on the card beyond the rolling bus window. Merge live messages for
@@ -20,7 +20,7 @@ export function captureThread(task, messages) {
       rows.set(msg.id, { id: msg.id, from: "agent", by: msg.from, kind: "question", text, at: new Date(msg.ts).toISOString() });
     } else if (msg.re && !rows.has(msg.id)) {
       const question = rows.get(Number(msg.re));
-      if (question?.kind !== "question" || msg.to !== question.by || msg.kind === "status" || msg.kind === "receipt") continue;
+      if (question?.from !== "agent" || question.kind !== "question" || msg.to !== question.by || msg.kind === "status" || msg.kind === "receipt") continue;
       rows.set(msg.id, { id: msg.id, from: "operator", by: msg.from, kind: "answer", text: msg.text,
         at: new Date(msg.ts).toISOString(), re: question.id });
     }
