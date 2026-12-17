@@ -785,7 +785,15 @@ struct HerdrSeatState {
 }
 
 #[tauri::command]
-pub(crate) fn herdr_seats() -> Result<String, String> {
+pub(crate) async fn herdr_seats() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(read_herdr_seats)
+        .await
+        .map_err(|error| format!("herdr seats worker: {error}"))?
+}
+
+fn read_herdr_seats() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    debug_assert!(objc2::MainThreadMarker::new().is_none());
     // One state file, one recorder: crew.sh records herdr seats into the SAME crew-windows.txt as
     // every other mux (kind column = "herdr"); a separate file was drift waiting to happen.
     let path = desktop_bus_dir().join("crew-windows.txt");
