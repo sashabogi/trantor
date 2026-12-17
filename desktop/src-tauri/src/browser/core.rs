@@ -121,7 +121,8 @@ pub struct SavedPage {
 #[derive(Clone)]
 struct PageRec {
     st: PageState,
-    /// Saved from a past run: listed in the state but no webview yet.
+    hidden_since: Option<Instant>,
+    /// Listed without a webview, either from disk or after a hidden page was released.
     restored: bool,
     can_back: bool,
     can_forward: bool,
@@ -210,6 +211,12 @@ impl Proj {
         self.pages.iter().find(|p| p.st.id == id)
     }
 
+    fn after_close(&self, id: &str) -> Option<String> {
+        let at = self.pages.iter().position(|r| r.st.id == id)?;
+        let opener = self.pages[at].opener.as_deref().and_then(|o| self.page(o));
+        opener.or_else(|| self.pages.get(if at == 0 { 1 } else { at - 1 })).map(|r| r.st.id.clone())
+    }
+
     fn page_mut(&mut self, id: &str) -> Option<&mut PageRec> {
         self.pages.iter_mut().find(|p| p.st.id == id)
     }
@@ -247,6 +254,7 @@ impl PageRec {
     fn blank(id: &str) -> Self {
         PageRec {
             st: PageState { id: id.to_string(), ..Default::default() },
+            hidden_since: None,
             restored: false,
             can_back: false,
             can_forward: false,
@@ -276,6 +284,9 @@ pub struct BrowserCore {
     history: Mutex<Store<Vec<HistoryEntry>>>,
     favorites: Mutex<Store<Vec<Favorite>>>,
     projects: Mutex<HashMap<String, Proj>>,
+    // Serialize native close and recreation of the same label without holding the
+    // state lock across AppKit calls. Event callbacks never wait on this lock.
+    lifecycle: Mutex<()>,
     changed: Condvar,
     bus_dir: PathBuf,
     linger: Duration,
@@ -411,6 +422,7 @@ impl BrowserCore {
             history: Mutex::new(history),
             favorites: Mutex::new(favorites),
             projects: Mutex::new(HashMap::new()),
+            lifecycle: Mutex::new(()),
             changed: Condvar::new(),
             bus_dir: cfg.bus_dir,
             linger: cfg.linger,
@@ -495,8 +507,9 @@ impl BrowserCore {
 
     /// The page an op or command means: the one named, else the active one.
     fn resolve_page(&self, project: &str, page: Option<&str>) -> BrowserResult<String> {
-        self.ensure_live(project, true)?;
-        self.find_page(project, page)
+        let id = self.find_page(project, page)?;
+        self.load_page(project, &id, true)?;
+        Ok(id)
     }
 
     fn find_page(&self, project: &str, page: Option<&str>) -> BrowserResult<String> {
@@ -545,7 +558,7 @@ impl BrowserCore {
             }));
             return;
         }
-        if self.peek(project, |p| p.page(page).is_none()).unwrap_or(true) {
+        if self.peek(project, |p| p.page(page).is_none_or(|r| r.restored)).unwrap_or(true) {
             return;
         }
         let (project_s, page_s) = (project.to_string(), page.to_string());
@@ -636,6 +649,7 @@ impl BrowserCore {
                         }
                     }
                 }
+                self.release_if_hidden(project, page, now);
             }
             // off the sink's thread like the other commands (it can be the main thread)
             BackendEvent::ZoomKey(step) => spawn(Box::new(move |core| {
@@ -718,70 +732,98 @@ impl BrowserCore {
 
     // ---- pages -------------------------------------------------------------------------------
 
-    /// Creates the webviews of pages restored from the last run (the active one first, the rest
-    /// hidden) and loads their saved urls. A no-op once none are left. `reveal` brings the tab
-    /// forward when an agent, not the tab, caused it.
-    fn ensure_live(&self, project: &str, reveal: bool) -> BrowserResult<()> {
-        let (plan, needs_reveal): (Vec<(String, String, PageSpec)>, bool) = {
-            let mut g = lock(&self.projects);
-            let Some(p) = g.get_mut(project) else {
-                // an untouched project: hydrate it only if the disk holds pages for it
-                if lock(&self.saved).get(project).pages.is_empty() {
-                    return Ok(());
-                }
-                drop(g);
-                self.update_quiet(project, |_| {});
-                return self.ensure_live(project, reveal);
-            };
-            if !p.pages.iter().any(|r| r.restored) {
-                return Ok(());
+    // Observations come from the background WKWebView poller. Brief hides during
+    // menu changes and React remounts should leave the current document intact.
+    fn release_if_hidden(&self, project: &str, page: &str, now: Instant) {
+        let Ok(_guard) = self.lifecycle.try_lock() else { return };
+        {
+            let mut projects = lock(&self.projects);
+            let Some(p) = projects.get_mut(project) else { return };
+            let active = p.active == page && (p.state.popped_out || p.page(page).is_some_and(|r| p.wants_shown(r)));
+            // A sign-in popup and its opener share live window.opener state.
+            let linked = p.pages.iter().any(|r| r.opener.as_deref() == Some(page));
+            let Some(r) = p.page_mut(page) else { return };
+            if r.restored { return; }
+            if active || linked || r.popup || r.st.driver.is_some() {
+                r.hidden_since = None;
+                return;
             }
+            let since = *r.hidden_since.get_or_insert(now);
+            if now.saturating_duration_since(since) < Duration::from_secs(2) { return; }
+            r.restored = true;
+        }
+        if let Err(error) = self.backend.close_page(project, page) {
+            self.update_quiet(project, |p| {
+                if let Some(r) = p.page_mut(page) { r.restored = false; }
+            });
+            let _ = crate::changes::app_log(format!("browser release {project} {page}: {error}"));
+            return;
+        }
+        self.update(project, |p| {
+            if let Some(r) = p.page_mut(page) {
+                r.st.restored = true;
+                r.st.loading = false;
+                r.shown = false;
+                r.awaiting = None;
+                r.settled_url = None;
+                r.applied_rect = None;
+                r.can_back = false;
+                r.can_forward = false;
+            }
+        });
+    }
+
+    fn ensure_live(&self, project: &str, reveal: bool) -> BrowserResult<()> {
+        if let Some(id) = self.peek(project, |p| p.active.clone()).filter(|id| !id.is_empty()) {
+            self.load_page(project, &id, reveal)?;
+        }
+        Ok(())
+    }
+
+    /// Load only the requested page. A restored sibling consumes no WKWebView.
+    fn load_page(&self, project: &str, page: &str, reveal: bool) -> BrowserResult<()> {
+        let _guard = lock(&self.lifecycle);
+        let (url, spec, needs_reveal) = {
+            let mut g = lock(&self.projects);
+            let Some(p) = g.get_mut(project) else { return Ok(()) };
             let (rect, zoom) = p.geometry();
             let ua = p.effective_ua();
-            let mut order: Vec<usize> = (0..p.pages.len()).collect();
-            order.sort_by_key(|i| p.pages[*i].st.id != p.active);
-            let mut plan = Vec::new();
-            let todo: Vec<usize> = order.into_iter().filter(|i| p.pages[*i].restored).collect();
-            for i in todo {
-                let shown = {
-                    let r = &p.pages[i];
-                    r.st.id == p.active && (p.visible || p.state.popped_out)
-                };
-                let r = &mut p.pages[i];
-                r.restored = false;
-                r.st.restored = false;
-                r.st.loading = true;
-                r.awaiting = Some(Instant::now());
-                r.applied_zoom = zoom;
-                r.applied_ua = ua.to_string();
-                if !p.state.popped_out {
-                    r.applied_rect = Some(rect);
-                }
-                r.shown = shown;
-                plan.push((r.st.id.clone(), r.st.url.clone(), PageSpec { rect, visible: shown, ua: device::ua_string(ua).to_string(), popup: false, zoom }));
+            let popped = p.state.popped_out;
+            let visible = p.visible || popped;
+            let active = p.active == page;
+            let Some(r) = p.page_mut(page) else { return Ok(()) };
+            if !r.restored {
+                r.hidden_since = None;
+                return Ok(());
             }
-            p.sync();
-            (plan, reveal && !p.visible && !p.state.popped_out)
+            r.restored = false;
+            r.st.restored = false;
+            r.st.loading = !r.st.url.is_empty();
+            r.awaiting = r.st.loading.then(Instant::now);
+            r.applied_zoom = zoom;
+            r.applied_ua = ua.to_string();
+            r.applied_rect = (!popped).then_some(rect);
+            r.shown = active && visible && r.st.error.is_none() && !r.st.url.is_empty();
+            let spec = PageSpec { rect, visible: r.shown, ua: device::ua_string(ua).to_string(), popup: false, zoom };
+            let url = if r.st.url.is_empty() { "about:blank".to_string() } else { r.st.url.clone() };
+            (url, spec, reveal && !visible)
         };
         self.update(project, |_| {});
-        for (id, url, spec) in plan {
-            if let Err(e) = self.backend.open_page(project, &id, &url, spec) {
-                let _ = crate::changes::app_log(format!("browser vis {project}: loading restored {id} failed: {}", e.message));
-                // keep the page listed and unloaded so a later try can load it
-                self.update(project, |p| {
-                    if let Some(r) = p.page_mut(&id) {
-                        r.restored = true;
-                        r.st.restored = true;
-                        r.st.loading = false;
-                        r.shown = false;
-                    }
-                });
-                return Err(e);
-            }
+        if let Err(e) = self.backend.open_page(project, page, &url, spec) {
+            self.update(project, |p| {
+                if let Some(r) = p.page_mut(page) {
+                    r.restored = true;
+                    r.st.restored = true;
+                    r.st.loading = false;
+                    r.shown = false;
+                }
+            });
+            return Err(e);
         }
-        if needs_reveal {
-            self.emitter.reveal(project);
-        }
+        self.update_quiet(project, |p| {
+            if let Some(r) = p.page_mut(page) { r.hidden_since = None; }
+        });
+        if needs_reveal { self.emitter.reveal(project); }
         self.apply_visibility(project);
         self.changed.notify_all();
         Ok(())
@@ -800,7 +842,7 @@ impl BrowserCore {
 
     fn make_page(&self, project: &str, url: Option<&str>, popup: bool, user: bool, opener: Option<String>) -> BrowserResult<String> {
         let url = url.map(|u| if popup && u == "about:blank" { Ok(u.to_string()) } else { normalize_url(u) }).transpose()?;
-        self.ensure_live(project, false)?;
+        let _guard = lock(&self.lifecycle);
         let (id, spec, needs_reveal) = {
             let mut g = lock(&self.projects);
             let p = self.entry(&mut g, project);
@@ -850,6 +892,14 @@ impl BrowserCore {
 
     pub fn close_page(&self, project: &str, page: &str) -> BrowserResult<()> {
         self.find_page(project, Some(page))?;
+        // Keep the pop-out alive when closing its only loaded tab. The backend
+        // tears down the window as soon as the last native child goes away.
+        if let Some(next) = self.peek(project, |p| {
+            (p.active == page && (p.visible || p.state.popped_out)).then(|| p.after_close(page)).flatten()
+        }).flatten() {
+            self.load_page(project, &next, false)?;
+        }
+        let _guard = lock(&self.lifecycle);
         let unloaded = self.peek(project, |p| p.page(page).is_some_and(|r| r.restored)).unwrap_or(false);
         let frame = if unloaded { None } else { self.backend.close_page(project, page)? };
         if let Some(frame) = frame {
@@ -857,13 +907,10 @@ impl BrowserCore {
         }
         let mut last = false;
         self.update(project, |p| {
-            let at = p.pages.iter().position(|r| r.st.id == page).unwrap_or(0);
-            let opener = p.pages.get(at).and_then(|r| r.opener.clone());
-            p.pages.retain(|r| r.st.id != page);
             if p.active == page {
-                let back = opener.filter(|o| p.pages.iter().any(|r| r.st.id == *o));
-                p.active = back.unwrap_or_else(|| p.pages.get(at.saturating_sub(1)).map(|r| r.st.id.clone()).unwrap_or_default());
+                p.active = p.after_close(page).unwrap_or_default();
             }
+            p.pages.retain(|r| r.st.id != page);
             if p.pages.is_empty() {
                 last = true;
                 p.visible = false;
@@ -1054,6 +1101,16 @@ impl BrowserCore {
     }
 
     pub fn set_visible(&self, project: &str, visible: bool) -> BrowserResult<()> {
+        self.set_slot_visibility(project, visible)?;
+        // A first show before browser_open has no slot bounds yet. Only
+        // resume pages that were loaded here and subsequently hidden.
+        if visible && self.peek(project, |p| p.page(&p.active).is_some_and(|r| r.hidden_since.is_some())).unwrap_or(false) {
+            self.ensure_live(project, false)?;
+        }
+        Ok(())
+    }
+
+    fn set_slot_visibility(&self, project: &str, visible: bool) -> BrowserResult<()> {
         if self.peek(project, |p| p.visible != visible).unwrap_or(true) {
             let _ = crate::changes::app_log(format!("browser vis {project}: tab asks visible={visible}"));
         }
