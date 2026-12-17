@@ -1234,40 +1234,116 @@ fn a_relaunch_lists_the_saved_pages_without_creating_webviews() {
 }
 
 #[test]
-fn opening_the_tab_creates_the_saved_pages_active_first_rest_hidden() {
+fn opening_the_tab_only_creates_the_active_saved_page() {
     let (_dir, b) = relaunched("open");
     let st = b.core.open("p", None, R).expect("open");
-    let calls: Vec<String> = b.fake.calls().into_iter().filter(|c| c.starts_with("open ")).collect();
-    assert_eq!(calls.len(), 2);
-    assert!(calls[0].contains(" pg1 http://localhost:3000/a "), "{calls:?}");
-    // created hidden, then the tab's visibility shows the active one only
+    assert_eq!(opens(&b), 1);
+    assert!(b.fake.calls().iter().any(|c| c.contains(" pg1 http://localhost:3000/a ")));
     assert_eq!(b.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
-    assert!(b.fake.last("visible p pg2").is_none());
-    assert!(calls[1].contains(" pg2 http://localhost:3000/b ") && calls[1].contains("visible=false"), "{calls:?}");
-    assert!(st.pages.iter().all(|p| !p.restored));
+    assert!(!st.pages[0].restored && st.pages[1].restored);
     assert_eq!(st.active_page, "pg1");
-    // a second open creates nothing more
     b.core.open("p", None, R).expect("again");
+    assert_eq!(opens(&b), 1);
+    b.core.select_page("p", "pg2").expect("second");
     assert_eq!(opens(&b), 2);
 }
 
 #[test]
-fn the_first_agent_op_creates_the_saved_pages_and_reveals_the_tab() {
+fn the_first_agent_op_creates_only_the_target_page_and_reveals_the_tab() {
     let (_dir, b) = relaunched("agent");
     set_eval(&b, |_| r#"{"ok":true}"#.to_string());
-    let v = b.core.handle_request(&req("scroll", json!({ "dy": 10 })));
+    let v = b.core.handle_request(&req("scroll", json!({ "dy": 10, "page": "pg2" })));
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(opens(&b), 2);
-    assert!(b.fake.calls().iter().any(|c| c.starts_with("open p pg1 ")), "the active page is first");
+    assert_eq!(opens(&b), 1);
+    assert!(b.fake.calls().iter().any(|c| c.starts_with("open p pg2 ")));
     assert_eq!(*lock(&b.rec.reveals), vec!["p".to_string()]);
 }
 
 #[test]
-fn a_new_page_after_a_relaunch_brings_the_saved_ones_too() {
+fn a_new_page_after_a_relaunch_leaves_the_saved_ones_unloaded() {
     let (dir, b) = relaunched("newpage");
     b.core.create_page("p", Some("http://localhost:3000/c"), false, true).expect("c");
-    assert_eq!(opens(&b), 3);
+    assert_eq!(opens(&b), 1);
     assert_eq!(saved(&dir, "p").pages.len(), 3);
+}
+
+fn expire_hidden(r: &Rig, page: &str) {
+    let now = Instant::now();
+    r.core.release_if_hidden("p", page, now - Duration::from_secs(3));
+    r.core.apply_page_event("p", page, BackendEvent::Observed {
+        url: None, title: None, loading: false, can_back: None, can_forward: None,
+    });
+}
+
+#[test]
+fn a_hidden_browser_releases_the_view_and_show_reloads_its_url_at_the_new_bounds() {
+    let r = rig_at("https://example.com/preview");
+    r.core.set_visible("p", false).unwrap();
+    expire_hidden(&r, "pg1");
+    assert!(!r.fake.exists("p"));
+    assert!(r.core.state("p").pages[0].restored);
+    r.core.apply_event("p", BackendEvent::LoadFinished("https://stale/".into()));
+    r.core.set_rect("p", Rect { w: 640.0, ..R }).unwrap();
+    r.core.set_visible("p", true).unwrap();
+    assert!(r.fake.last("open ").unwrap().starts_with("open p pg1 https://example.com/preview 640 visible=true"));
+    assert_eq!(r.core.state("p").pages.len(), 1);
+    assert!(!r.core.state("p").pages[0].restored);
+}
+
+#[test]
+fn transient_hides_and_popout_visibility_preserve_the_live_document() {
+    let r = rig_at("https://example.com/");
+    r.core.set_visible("p", false).unwrap();
+    r.core.release_if_hidden("p", "pg1", Instant::now());
+    r.core.set_visible("p", true).unwrap();
+    expire_hidden(&r, "pg1");
+    r.core.pop_out("p").unwrap();
+    r.core.set_visible("p", false).unwrap();
+    expire_hidden(&r, "pg1");
+    assert_eq!(opens(&r), 1);
+    assert!(r.fake.exists("p"));
+}
+
+#[test]
+fn closing_an_active_tab_recreates_its_unloaded_neighbor_before_native_close() {
+    let r = rig_at("https://example.com/one");
+    r.core.create_page("p", Some("https://example.com/two"), false, true).unwrap();
+    r.core.pop_out("p").unwrap();
+    expire_hidden(&r, "pg1");
+    assert_eq!(lock(&r.fake.pages).len(), 1);
+    r.core.close_page("p", "pg2").unwrap();
+    let calls = r.fake.calls();
+    let reopened = calls.iter().rposition(|c| c.starts_with("open p pg1 ")).unwrap();
+    let closed = calls.iter().position(|c| c == "close_page p pg2").unwrap();
+    assert!(reopened < closed);
+    assert_eq!(r.core.state("p").active_page, "pg1");
+    assert!(r.core.state("p").popped_out);
+}
+
+#[test]
+fn a_hidden_page_stays_live_while_an_agent_uses_it() {
+    let r = rig_at("https://example.com/");
+    r.core.set_visible("p", false).unwrap();
+    r.core.with_driver("p", "pg1", ("session", "agent"), "reading".into(), |_| {
+        expire_hidden(&r, "pg1");
+        assert!(r.fake.exists("p"));
+        Ok(())
+    }).unwrap();
+    wait_for("driver finished", || r.core.state("p").driver.is_none());
+    expire_hidden(&r, "pg1");
+    assert!(!r.fake.exists("p"));
+}
+
+#[test]
+fn an_active_sign_in_popup_keeps_its_opener_until_the_popup_closes() {
+    let r = rig_at("https://example.com/");
+    r.core.create_popup("p", "https://login.example.com/", "pg1").unwrap();
+    expire_hidden(&r, "pg1");
+    assert_eq!(lock(&r.fake.pages).len(), 2);
+    r.core.close_page("p", "pg2").unwrap();
+    r.core.set_visible("p", false).unwrap();
+    expire_hidden(&r, "pg1");
+    assert!(!r.fake.exists("p"));
 }
 
 #[test]
@@ -1591,7 +1667,7 @@ fn design_start_waits_for_the_restored_page_slot_and_targets_the_selected_tab() 
     assert!(b.core.design_mode("p", "pg1", "start").is_err());
     assert_eq!(opens(&b), 0);
     b.core.open("p", None, R).expect("restore inside the browser slot");
-    assert_eq!(opens(&b), 2);
+    assert_eq!(opens(&b), 1);
     assert_eq!(b.core.peek("p", |p| p.page("pg1").and_then(|page| page.applied_rect)), Some(Some(R)));
     assert!(b.core.peek("p", |p| p.page("pg1").is_some_and(|page| page.shown)).unwrap());
     b.core.design_mode("p", "pg1", "start").expect("start after opening the slot");

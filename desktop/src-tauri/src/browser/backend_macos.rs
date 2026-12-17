@@ -21,7 +21,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry};
@@ -38,6 +38,7 @@ const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.h
 
 #[derive(Clone)]
 struct PageWv {
+    route: Route,
     visibility: Arc<Mutex<PageVisibility>>,
     id: String,
     webview: Webview<Wry>,
@@ -47,6 +48,22 @@ struct PageWv {
 }
 
 impl PageWv {
+    fn close(&self) -> BrowserResult<()> {
+        // A late callback from the old document must not update its replacement.
+        lock(&self.route.slot).closed = true;
+        let _ = self.webview.with_webview(|pw| {
+            // SAFETY: Tauri supplies the live WKWebView on its main thread.
+            let web: &WKWebView = unsafe { &*pw.inner().cast() };
+            super::backend_failure_macos::remove(web);
+            unsafe { web.stopLoading() };
+        });
+        if let Err(error) = self.webview.close() {
+            lock(&self.route.slot).closed = false;
+            return Err(tauri_err(error));
+        }
+        Ok(())
+    }
+
     fn set_visible(&self, visible: bool) -> BrowserResult<()> {
         let visibility = self.visibility.clone();
         self.webview.with_webview(move |pw| {
@@ -61,6 +78,7 @@ impl PageWv {
 /// given it a page id, so its events wait in `backlog` until the id arrives (window.close() can
 /// fire before that).
 struct Slot {
+    closed: bool,
     id: Option<String>,
     backlog: Vec<BackendEvent>,
 }
@@ -74,12 +92,13 @@ pub(super) struct Route {
 
 impl Route {
     fn new(project: &str, id: Option<&str>, sink: Arc<Mutex<Option<Sink>>>) -> Self {
-        Route { project: project.to_string(), slot: Arc::new(Mutex::new(Slot { id: id.map(str::to_string), backlog: Vec::new() })), sink }
+        Route { project: project.to_string(), slot: Arc::new(Mutex::new(Slot { closed: false, id: id.map(str::to_string), backlog: Vec::new() })), sink }
     }
 
     pub(super) fn send(&self, ev: BackendEvent) {
         let id = {
             let mut s = lock(&self.slot);
+            if s.closed { return; }
             match &s.id {
                 Some(id) => id.clone(),
                 None => {
@@ -114,9 +133,21 @@ impl Route {
 
 /// A popup the site opened, built hidden in WebKit's callback and waiting for the core's page.
 struct PendingPopup {
+    created: Instant,
     url: String,
     window: WebviewWindow<Wry>,
     route: Route,
+}
+
+impl PendingPopup {
+    fn discard(self) {
+        lock(&self.route.slot).closed = true;
+        let _ = self.window.with_webview(|pw| {
+            // SAFETY: AppKit owns this still-live popup on the main thread.
+            super::backend_failure_macos::remove(unsafe { &*pw.inner().cast() });
+        });
+        let _ = self.window.destroy();
+    }
 }
 
 #[derive(Clone)]
@@ -164,6 +195,7 @@ macro_rules! wire {
 /// makes WebKit link it to its opener: `window.opener`, `postMessage` and `window.close()` work.
 /// The webview starts in a hidden window; `open_page` moves it into the page strip.
 fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWindowFeatures) -> NewWindowResponse<Wry> {
+    if lock(&opener.slot).closed { return NewWindowResponse::Deny; }
     if url.host_str() == Some(ZOOM_HOST) && url.path() == "/address" {
         let label = crate::project_window::owner(&shared.app, &opener.project)
             .map(|w| w.label().to_string()).unwrap_or_else(|| "main".into());
@@ -200,18 +232,10 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
     });
     let mut q = lock(&shared.pending);
     let queue = q.entry(project).or_default();
-    // a popup nobody adopted (the core refused it) must not pile up
-    while queue.len() >= 4 {
-        if let Some(old) = queue.pop_front() {
-            let _ = old.window.with_webview(|pw| {
-                // SAFETY: Tauri supplies the live WKWebView on its main thread.
-                super::backend_failure_macos::remove(unsafe { &*pw.inner().cast() });
-            });
-            let _ = old.window.destroy();
-        }
-    }
-    queue.push_back(PendingPopup { url: url.to_string(), window: window.clone(), route });
+    let oldest = if queue.len() >= 4 { queue.pop_front() } else { None };
+    queue.push_back(PendingPopup { created: Instant::now(), url: url.to_string(), window: window.clone(), route });
     drop(q);
+    if let Some(old) = oldest { old.discard(); }
     opener.send(BackendEvent::NewWindow(url.to_string()));
     NewWindowResponse::Create { window }
 }
@@ -274,6 +298,7 @@ impl MacBackend {
             return;
         }
         let (projects, sink) = (self.projects.clone(), self.sink.clone());
+        let pending = self.pending.clone();
         std::thread::spawn(move || {
             #[derive(Default, PartialEq, Clone)]
             struct Last {
@@ -286,6 +311,16 @@ impl MacBackend {
             let mut popout_sizes: HashMap<String, (f64, f64)> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_millis(300));
+                // A refused popup may never be adopted. Destroy its hidden
+                // window off the queue lock, even if no more popups arrive.
+                let mut expired = Vec::new();
+                lock(&pending).retain(|_, queue| {
+                    while queue.front().is_some_and(|p| p.created.elapsed() >= Duration::from_secs(10)) {
+                        if let Some(popup) = queue.pop_front() { expired.push(popup); }
+                    }
+                    !queue.is_empty()
+                });
+                for popup in expired { popup.discard(); }
                 // #14561: the pop-out window's size, read from the window itself each tick
                 let popouts: Vec<(String, Window<Wry>)> =
                     lock(&projects).iter().filter_map(|(proj, pp)| pp.popout.clone().map(|w| (proj.clone(), w))).collect();
@@ -303,15 +338,11 @@ impl MacBackend {
                         }
                     }
                 }
-                let list: Vec<(String, String, Webview<Wry>)> = lock(&projects)
-                    .iter()
-                    .flat_map(|(proj, pp)| pp.pages.iter().map(|p| (proj.clone(), p.id.clone(), p.webview.clone())))
-                    .collect();
-                last.retain(|k, _| list.iter().any(|(p, i, _)| *p == k.0 && *i == k.1));
-                let Some(sink) = lock(&sink).clone() else { continue };
-                for (proj, id, wv) in list {
-                    let Some((url, title, loading, back, fwd)) = sample(&wv) else { continue };
-                    let prev = last.entry((proj.clone(), id.clone())).or_default();
+                let list: Vec<PageWv> = lock(&projects).values().flat_map(|pp| pp.pages.iter().cloned()).collect();
+                last.retain(|k, _| list.iter().any(|p| p.route.project == k.0 && p.id == k.1));
+                for page in list {
+                    let Some((url, title, loading, back, fwd)) = sample(&page.webview) else { continue };
+                    let prev = last.entry((page.route.project.clone(), page.id.clone())).or_default();
                     let now = Last { url: url.clone(), title: title.clone(), back, fwd };
                     let ev = BackendEvent::Observed {
                         url: (prev.url != now.url).then_some(url).flatten(),
@@ -321,7 +352,7 @@ impl MacBackend {
                         can_forward: (prev.fwd != fwd).then_some(fwd),
                     };
                     *prev = now;
-                    sink(&proj, &id, ev);
+                    page.route.send(ev);
                 }
             }
         });
@@ -578,7 +609,7 @@ impl Backend for MacBackend {
         } else {
             None
         };
-        let (webview, adopted) = if let Some(p) = adopt {
+        let (webview, adopted, route) = if let Some(p) = adopt {
             let webview = p.window.as_ref().clone();
             webview.reparent(&window).map_err(tauri_err)?;
             let _ = p.window.destroy();
@@ -590,7 +621,7 @@ impl Backend for MacBackend {
             });
             place(&webview, true, r);
             p.route.assign(page);
-            (webview, true)
+            (webview, true, p.route)
         } else {
             let parsed = tauri::Url::parse(url).map_err(|e| BrowserError::new("bad_request", e.to_string()))?;
             let route = Route::new(project, Some(page), self.sink.clone());
@@ -603,14 +634,18 @@ impl Backend for MacBackend {
             }
             let builder = wire!(builder, shared, route);
             let webview = window.add_child(builder, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h)).map_err(tauri_err)?;
+            let failure_route = route.clone();
             let _ = webview.with_webview(move |pw| {
                 // SAFETY: Tauri supplies the live WKWebView on its main thread.
-                super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, route);
+                super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, failure_route);
             });
-            (webview, false)
+            (webview, false, route)
         };
-        let child = PageWv { id: page.to_string(), webview, adopted, visibility: Default::default() };
-        child.set_visible(spec.visible)?;
+        let child = PageWv { route, id: page.to_string(), webview, adopted, visibility: Default::default() };
+        if let Err(error) = child.set_visible(spec.visible) {
+            let _ = child.close();
+            return Err(error);
+        }
         let webview = &child.webview;
         if (spec.zoom - 1.0).abs() > 1e-9 {
             let _ = webview.set_zoom(spec.zoom);
@@ -884,33 +919,18 @@ impl Backend for MacBackend {
     }
 
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
-        let (webview, last_window) = {
+        let Ok(child) = self.page(project, page) else { return Ok(None) };
+        child.close()?;
+        let last = {
             let mut g = lock(&self.projects);
             let Some(pp) = g.get_mut(project) else { return Ok(None) };
-            let Some(at) = pp.pages.iter().position(|p| p.id == page) else { return Ok(None) };
-            let wv = pp.pages.remove(at).webview;
-            let empty = pp.pages.is_empty();
-            let win = if empty {
-                g.remove(project).and_then(|pp| {
-                    if let Some(bar) = pp.bar {
-                        let _ = bar.close();
-                    }
-                    pp.popout
-                })
-            } else {
-                None
-            };
-            (wv, win)
+            pp.pages.retain(|p| !Arc::ptr_eq(&p.route.slot, &child.route.slot));
+            if pp.pages.is_empty() { g.remove(project) } else { None }
         };
-        let frame = last_window.as_ref().and_then(frame_of);
-        let _ = webview.with_webview(|pw| {
-            // SAFETY: Tauri supplies the live WKWebView on its main thread.
-            super::backend_failure_macos::remove(unsafe { &*pw.inner().cast() });
-        });
-        let _ = webview.close();
-        if let Some(win) = last_window {
-            let _ = win.destroy();
-        }
+        let Some(last) = last else { return Ok(None) };
+        if let Some(bar) = last.bar { let _ = bar.close(); }
+        let frame = last.popout.as_ref().and_then(frame_of);
+        if let Some(win) = last.popout { let _ = win.destroy(); }
         Ok(frame)
     }
 
