@@ -1,6 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
+import { restoreWorkspace } from "./v2/shell/hangRecovery";
+import { windowProject } from "./v2/shell/projectWindow";
 import "./styles.css";
 
 const browserProject = new URLSearchParams(window.location.search).get("browser-bar");
@@ -27,7 +29,10 @@ if (browserProject === null) {
 
   try { localStorage.removeItem("trantor.ui"); } catch {}
 }
-const ShellV2 = React.lazy(() => import("./v2/ShellV2").then(m => ({ default: m.ShellV2 })));
+const ShellV2 = React.lazy(async () => {
+  const [shell, recovery] = await Promise.all([import("./v2/ShellV2"), restoreWorkspace(windowProject())]);
+  return { default: () => <shell.ShellV2 recovery={recovery} /> };
+});
 const BrowserBar = React.lazy(() => import("./v2/screens/Workspace/BrowserBar").then(m => ({ default: m.BrowserBar })));
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode><React.Suspense fallback={null}>{browserProject !== null ? <BrowserBar project={browserProject} /> : <ShellV2 />}</React.Suspense></React.StrictMode>

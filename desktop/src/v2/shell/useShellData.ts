@@ -7,10 +7,10 @@ import { useDecisionTotal } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { keepSame } from "../../shared/keepSame";
 import { hubPacingSource } from "../dispatcher/alerts";
+import { PROJECT_KEY } from "./hangRecovery";
 import { useAppUpdate } from "./useAppUpdate";
 
 export const LOCAL_HUB = "http://127.0.0.1:4477";
-const PROJECT_KEY = "trantor.v2.project";
 
 function savedProject(): string {
   try { return localStorage.getItem(PROJECT_KEY) ?? ""; } catch { return ""; }

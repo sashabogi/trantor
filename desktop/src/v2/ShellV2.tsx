@@ -22,6 +22,7 @@ import { openWorkspaceSeat } from "./shell/seatIntent";
 import { isLensScreen, screenOf, type FleetScreen, type LensScreen, type Navigate, type Screen, type ScreenProps } from "./routes";
 import { MODE_CONFIG, ShellModeContext, saveMode, useShellMode, type Mode } from "./shell/shellMode";
 import { fleetScreenOf, initialScreen, projectLensGet, rememberScreen, SCREEN_KEY } from "./shell/screenState";
+import { checkpoint } from "./shell/hangRecovery";
 import { useShellData } from "./shell/useShellData";
 import { useFleetPreferences } from "./shell/fleetPreferences";
 import { TopBar } from "./shell/TopBar";
@@ -131,7 +132,9 @@ function useOnboardingGate() {
   return { state, show: shouldShowOnboarding(state), forced, open, close };
 }
 
-export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
+export function ShellV2({ startDeps, recovery }: {
+  startDeps?: StartProjectDeps; recovery?: { project: string; screen: Screen } | null;
+} = {}) {
   const [pinnedProject] = useState(windowProject);
   const data = useShellData(pinnedProject);
   const [windowError, setWindowError] = useState<string | null>(null);
@@ -139,7 +142,7 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
   const localHub = useLocalHub();
   const onboarding = useOnboardingGate();
   const { setActive } = data;
-  const [screen, setScreen] = useState<Screen>(pinnedProject ? "workspace" : "dashboard");
+  const [screen, setScreen] = useState<Screen>(pinnedProject ? recovery?.screen ?? "workspace" : "dashboard");
   const navigation = useRef(0);
   const openWindow = useCallback((project: string) => {
     const request = ++navigation.current;
@@ -167,13 +170,16 @@ export function ShellV2({ startDeps }: { startDeps?: StartProjectDeps } = {}) {
       setRestored(true);
       let fleet: FleetScreen | null = null;
       try { fleet = fleetScreenOf(localStorage.getItem(SCREEN_KEY)); } catch { /* storage blocked */ }
-      const next = initialScreen(fleet, lens, data.active);
+      const next = recovery?.project === data.active ? recovery.screen : initialScreen(fleet, lens, data.active);
       setScreen(cur => (cur === "dashboard" ? next : cur));
     };
     if (!data.active) { apply(null); return; }
     void projectLensGet(data.active).then(apply);
     return () => { alive = false; };
-  }, [restored, data.projects.length, data.active, pinnedProject]);
+  }, [restored, data.projects.length, data.active, pinnedProject, recovery]);
+  useEffect(() => {
+    if (restored || pinnedProject) checkpoint(data.active, screen);
+  }, [restored, pinnedProject, data.active, screen]);
   const { adaptTopBar, projectsInNewWindows } = useFleetPreferences();
   const projectControls = isLensScreen(screen) || !adaptTopBar;
   const localMode = useShellMode();

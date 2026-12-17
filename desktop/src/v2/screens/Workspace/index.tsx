@@ -57,8 +57,7 @@ import type { WorkTab } from "./WorkArea";
 import { MixedReview } from "./MixedReview";
 import { useMixedReviews } from "./reviewState";
 import { useWorkbench } from "./workbench";
-
-const LAYOUT_KEY = "trantor.v2.workspace.layout";
+import { checkpoint, LAYOUT_KEY } from "../../shell/hangRecovery";
 
 function readLayout(): Layout {
   try {
@@ -169,8 +168,9 @@ function useWorkspaceSeats({ client, project, onNavigate, wake, orchestratorLive
   const reviewSeat = seats.find(seat => seat.key === reviewKey) ?? selected;
   const pickLayout = useCallback((l: Layout) => {
     setLayout(l);
+    checkpoint(project, "workspace", l);
     try { localStorage.setItem(LAYOUT_KEY, l); } catch { /* storage blocked: the layout lasts the session */ }
-  }, []);
+  }, [project]);
 
   return { client, project, onNavigate, wake, orchestratorLive, dev, mixed, settling, data, setSelKey, seenAt, layout, tab, setTab,
     pickTab, browserPresentation, browserMax, setBrowserMax, messageRef, workspaceRef, face, setFace, orchestrator, mayDo,
