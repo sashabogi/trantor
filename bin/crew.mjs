@@ -216,7 +216,7 @@ async function swap(args) {
   // #14850: the replacement goes where the old seat runs. Not here: swap it on its own machine.
   const here = readRows(ctx).some(row => row.project === ctx.project && row.persona === options.from)
     || seatProcesses(ctx, ctx.project, options.from).length > 0;
-  if (ctx.env[SWAP_HERE_ENV] === "1") {
+  if (options.local || ctx.env[SWAP_HERE_ENV] === "1") {
     const dir = seatDirHere(ctx, options.from);
     if (!here && !dir) throw new Error(`${options.from} is not running on this machine; old seat unchanged`);
     if (dir) ctx.dir = dir;
@@ -242,7 +242,7 @@ try {
     if (options.dry) ctx.dry = true;
     if (options.awaitContract) ctx.awaitContract = true;
     if (!guardCrossProjectUp(ctx)) code = 1;
-    else if (placement.machine && placement.machine !== machineSelf().machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
+    else if (placement.machine) { result = await upElsewhere(ctx, placement.machine, placement.args); code = result.ok ? 0 : 1; }
     else code = await runUp(options);
   }
   else { usage(); code = 1; }

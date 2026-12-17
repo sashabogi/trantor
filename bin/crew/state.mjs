@@ -5,6 +5,7 @@ import { seatProcesses, signalProcesses } from "./processes.mjs";
 import { call, listPids, run } from "./core.mjs";
 import { hostId } from "../../lib/project.mjs";
 import { seatWorktreeDir } from "../../lib/seat-worktree.mjs";
+import { takeMachine } from "./remote-up.mjs";
 import { DOWN_HERE_ENV, notRunningHere, stopElsewhere } from "./remote-down.mjs";
 import { signedPost } from "../../hooks/lib/api.mjs";
 import { statePathFor as dockerStatePathFor, sweep as dockerSweep } from "../../lib/docker-janitor.mjs";
@@ -85,7 +86,7 @@ function killTerminal(ctx, handle) {
 }
 
 function usage(project) {
-  console.log(`usage: trantor down [<agent>...] [--all] [--yes]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down EVERY project's crew on this machine (--yes required)\n  Worktrees and all local files are kept when seats stop.`);
+  console.log(`usage: trantor down [<agent>...] [--machine <local-id>] [--all] [--yes]\n  trantor down              tear down THIS project's crew (${project})\n  trantor down codex glm    tear down only those seats in this project\n  trantor down --all --yes  tear down EVERY project's crew on this machine (--yes required)\n  Worktrees and all local files are kept when seats stop.`);
 }
 
 function parseDownArgs(ctx, args) {
@@ -153,7 +154,9 @@ function localProcess(ctx, processes, persona) {
 }
 
 export async function down(ctx, args, adapters, { unregister = unregisterSeat, processes = seatProcesses, elsewhere = stopElsewhere } = {}) {
-  const options = parseDownArgs(ctx, args);
+  const placement = takeMachine(args);
+  if (placement.machine) throw new Error("down --machine requires the local machine ID. Omit --machine to find a seat on the bus.");
+  const options = parseDownArgs(ctx, placement.args);
   if (options.help) return 0;
   if (options.error) return 1;
   const rows = readRows(ctx);
@@ -181,7 +184,7 @@ export async function down(ctx, args, adapters, { unregister = unregisterSeat, p
   const staleSeats = [];
   for (const persona of options.agents.filter(persona => !scoped.some(row => row.persona === persona))) {
     if (!ctx.dry && !localProcess(ctx, processes, persona)) {
-      if (ctx.env?.[DOWN_HERE_ENV] === "1") { failures.push(notRunningHere(persona)); continue; }
+      if (placement.local || ctx.env?.[DOWN_HERE_ENV] === "1") { failures.push(notRunningHere(persona)); continue; }
       const remote = await elsewhere(ctx, persona);
       if (remote?.error) { failures.push(remote.error); continue; }
       if (remote?.stopped) { remoteStopped.push(`${persona} (on ${remote.machine})`); continue; }

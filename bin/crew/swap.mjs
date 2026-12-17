@@ -14,15 +14,19 @@ import { resolveKeys } from "../../lib/provider-keys.mjs";
 import { resolveSecrets } from "../../lib/secrets.mjs";
 import { signedGet, signedPost } from "../../hooks/lib/api.mjs";
 import { resolveProjectSigner } from "../../lib/identity.mjs";
+import { takeMachine } from "./remote-up.mjs";
 import { SWAP_HERE_ENV } from "./remote-swap.mjs";
 
 const NATIVE = new Set(["codex", "kimi", "claude", "gemini", "dsh"]);
 
-export function swapOptions(args) {
+export function swapOptions(input) {
+  const { args, machine, local } = takeMachine(input);
   const positional = [];
   const options = { task: "code", difficulty: "medium", provider: "", model: "" };
+  if (machine) options.machine = machine;
+  if (local) options.local = true;
   for (let i = 0; i < args.length; i++) {
-    const key = { "--task": "task", "--difficulty": "difficulty", "--diff": "difficulty", "--provider": "provider", "--model": "model", "--machine": "machine", "--to-seat": "toSeat" }[args[i]];
+    const key = { "--task": "task", "--difficulty": "difficulty", "--diff": "difficulty", "--provider": "provider", "--model": "model", "--to-seat": "toSeat" }[args[i]];
     if (key) {
       if (!args[i + 1] || args[i + 1].startsWith("--")) throw new Error(`missing value for ${args[i]}`);
       options[key] = args[++i];
@@ -31,10 +35,10 @@ export function swapOptions(args) {
     else positional.push(args[i]);
   }
   const [from, replacement = options.provider ? from : ""] = positional;
-  if (!from || !replacement || positional.length > 2) throw new Error("usage: trantor swap <old> [new[:provider/model]] [--provider P] [--model M] [--keep-parked [--machine M | --to-seat S]] [--json]");
+  if (!from || !replacement || positional.length > 2) throw new Error("usage: trantor swap <old> [new[:provider/model]] [--provider P] [--model M] [--machine <local-id> | --keep-parked [--machine M | --to-seat S]] [--json]");
   const agent = replacement.split(":")[0];
   if (![from, agent].every(value => /^[A-Za-z0-9_-]+$/.test(value))) throw new Error("invalid seat name");
-  if ((options.machine || options.toSeat) && !options.keepParked) throw new Error("--machine/--to-seat requires --keep-parked");
+  if ((options.machine || options.toSeat) && !options.keepParked) throw new Error("remote --machine or --to-seat requires --keep-parked");
   return { ...options, from, replacement, agent };
 }
 

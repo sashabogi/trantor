@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { busConfig } from "./remote-down.mjs";
 import { syncLeakDeny } from "./leak-deny-sync.mjs";
 import { placementMachines } from "../../lib/machine-placement.mjs";
-import { remoteUpCommand, sshCommand } from "../../lib/machines.mjs";
+import { isLocalMachine, remoteUpCommand, sshCommand } from "../../lib/machines.mjs";
 import { signedGet } from "../../hooks/lib/api.mjs";
 
 export function takeMachine(args) {
@@ -12,7 +12,9 @@ export function takeMachine(args) {
   if (at < 0) return { args, machine: "" };
   const machine = args[at + 1];
   if (!machine || machine.startsWith("--") || args.lastIndexOf("--machine") !== at) throw new Error("--machine requires one known machine ID");
-  return { machine, args: [...args.slice(0, at), ...args.slice(at + 2)] };
+  const rest = [...args.slice(0, at), ...args.slice(at + 2)];
+  if (isLocalMachine(machine)) return { machine: "", local: true, args: rest };
+  return { machine, args: rest };
 }
 function runRemote(command, args, env) {
   const options = { encoding: "utf8", timeout: 180_000, maxBuffer: 2 * 1024 * 1024 };
