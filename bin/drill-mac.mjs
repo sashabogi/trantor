@@ -1,0 +1,246 @@
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createBrowserClient } from "../lib/browser-client.mjs";
+import { shellQuote } from "./crew/core.mjs";
+import { checkSocketHome, startDrillHub, stopChild } from "./drill-seams.mjs";
+import { browser, chat, CHECKS, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
+
+const ROOT = dirname(import.meta.dirname);
+const PROJECT = "drill-desktop";
+const read = path => readFileSync(path, "utf8");
+const json = (path, data) => writeFileSync(path, JSON.stringify(data), { mode: 0o600 });
+const run = (cmd, args, options) => execFileSync(cmd, args, {
+  encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "pipe"], ...options,
+});
+
+export function scratch() {
+  // A macOS Unix socket path has only 103 usable bytes, including the server's suffix.
+  const dir = resolve(".agent-bus-out");
+  mkdirSync(dir, { recursive: true });
+  const home = join(realpathSync(dir), randomBytes(3).toString("base64url").slice(0, 3));
+  checkSocketHome(home);
+  mkdirSync(home, { mode: 0o700 });
+  return home;
+}
+
+export function privateEnv(home, hubEnv) {
+  const env = {
+    ...hubEnv, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, "tmp"),
+    HERDR_SOCKET_PATH: checkSocketHome(home), XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local/share"), XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_STATE_HOME: join(home, ".local/state"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    ZDOTDIR: home, TRANTOR_DEV_ROOT: join(home, "projects"), TRANTOR_ROOT: ROOT,
+  };
+  for (const key of Object.keys(env)) {
+    if (/^(GIT_|CLAUDE_SESSION|CLAUDE_PROJECT|CLAUDE_PID|XDG_RUNTIME_DIR|BASH_ENV|ENV$)/.test(key)) delete env[key];
+  }
+  return env;
+}
+
+function childProcess(cmd, args, options) {
+  const child = spawn(cmd, args, { ...options, stdio: "ignore" });
+  let failed;
+  child.on("error", error => { failed = error; });
+  return {
+    pid() {
+      if (failed) throw failed;
+      if (!child.pid || child.exitCode !== null || child.signalCode) throw new Error(`${cmd} exited before proof`);
+      return child.pid;
+    },
+    stop: () => child.pid ? stopChild(child) : undefined,
+  };
+}
+
+function scrollPane(path, pane_id, offset_from_bottom) {
+  const method = offset_from_bottom === undefined ? "pane.get" : "pane.scroll";
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(path);
+    let data = "";
+    socket.setTimeout(3000, () => socket.destroy(new Error(`${method} timeout`)));
+    socket.on("error", reject);
+    socket.on("connect", () => socket.write(JSON.stringify({
+      id: "drill", method, params: { pane_id, offset_from_bottom },
+    }) + "\n"));
+    socket.on("close", () => reject(new Error(`${method} closed without scroll data`)));
+    socket.on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\n")) return;
+      socket.destroy();
+      try {
+        const scroll = JSON.parse(data.split("\n")[0]).result?.pane?.scroll;
+        if (!scroll) throw new Error(`${method} returned no scroll data`);
+        resolve(scroll);
+      } catch (error) { reject(error); }
+    });
+  });
+}
+
+function claudeSettings(home, project) {
+  const command = [process.execPath, join(ROOT, "hooks/ask-sidecar.mjs")].map(shellQuote).join(" ");
+  const hooks = {};
+  for (const event of ["PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"]) {
+    hooks[event] = [{ matcher: "AskUserQuestion", hooks: [{ type: "command", command }] }];
+  }
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  json(join(home, ".claude/settings.json"), { hooks });
+  json(join(home, ".claude.json"), {
+    hasCompletedOnboarding: true, projects: { [project]: { hasTrustDialogAccepted: true } },
+  });
+}
+
+async function privatePane(env, bus, project, children) {
+  const socket = env.HERDR_SOCKET_PATH;
+  if (existsSync(socket)) throw new Error("Refusing to reuse a herdr socket");
+  const serverEnv = { ...env };
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) serverEnv.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const server = childProcess("herdr", ["server"], { cwd: project, env: serverEnv });
+  children.push(server);
+  const ready = () => {
+    server.pid();
+    return existsSync(socket) && statSync(socket).isSocket();
+  };
+  await until("private herdr socket", ready);
+  const herdr = (...args) => {
+    if (!ready()) throw new Error("Private herdr unavailable");
+    return run("herdr", args, { cwd: project, env });
+  };
+  const created = JSON.parse(herdr("workspace", "create", "--cwd", project, "--label", PROJECT, "--no-focus")).result;
+  const id = created.root_pane.pane_id;
+  const ws = created.workspace.workspace_id;
+  if (!ws || !id?.startsWith(`${ws}:`)) throw new Error("No private root pane");
+  writeFileSync(join(bus, "crew-windows.txt"), `${PROJECT}\therdrws\t__ws__\t${ws}\n${PROJECT}\torch\t__orch__\t${id}\n`);
+  const pane = (op, ...args) => herdr("pane", op, id, ...args);
+  const readPane = () => pane("read", "--source", "recent", "--lines", "100", "--format", "text");
+  return {
+    pane, readPane, scroll: offset => scrollPane(socket, id, offset),
+    startClaude: async () => {
+      claudeSettings(env.HOME, project);
+      herdr("integration", "install", "claude");
+      const sid = randomUUID();
+      pane("run", `env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude --session-id ${sid} --model haiku --setting-sources user --tools AskUserQuestion`);
+      await until("Claude ready with a private session", () => {
+        const agent = JSON.parse(herdr("agent", "get", id)).result?.agent;
+        return agent?.agent_session?.value === sid && agent.agent_status === "idle";
+      }, 60000);
+      writeFileSync(join(bus, "orch-sessions.txt"), `${PROJECT}\t${sid}\n`);
+      return sid;
+    },
+    prompt: text => herdr("agent", "prompt", id, text),
+    transcript: sid => read(join(env.HOME, ".claude/projects", project.replace(/[/.]/g, "-"), `${sid}.jsonl`)),
+  };
+}
+
+async function setup(home, children) {
+  const bus = join(home, "b");
+  const hub = await startDrillHub(home, bus, "off");
+  children.push({ stop: () => stopChild(hub.child) });
+  const env = privateEnv(home, hub.env);
+  const project = join(env.TRANTOR_DEV_ROOT, PROJECT);
+  for (const dir of [project, env.TMPDIR, dirname(env.HERDR_SOCKET_PATH)]) mkdirSync(dir, { recursive: true });
+  run("git", ["init", "-q", project], { env });
+  const response = await fetch(`${hub.url}/project`, {
+    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(5000),
+    body: JSON.stringify({ project: PROJECT, brief: "Throwaway desktop drill" }),
+  });
+  if (!response.ok) throw new Error(`Private project creation failed (${response.status})`);
+  // The app's local_hub_ensure starts a second hub on the default port for literal localhost pins.
+  const url = hub.url.replace("127.0.0.1", "127.1");
+  json(join(bus, "config.json"), {
+    url, hubs: { [PROJECT]: url }, onboarding: { flowVersion: 2, closedAt: Date.now(), lastCompletedStep: null },
+  });
+  const probe = join(home, "frames");
+  run("/usr/bin/swiftc", ["-module-cache-path", join(home, "modules"), join(import.meta.dirname, "drill-mac-frames.swift"), "-o", probe], { env, timeout: 90000 });
+  const frames = (...args) => JSON.parse(run(probe, args, { env, timeout: 5000 }));
+  const app = createBrowserClient({ project: PROJECT, busDir: bus, session: randomUUID(), label: PROJECT, timeoutMs: 8000, waitMs: 0 });
+  return { app, env, bus, project, frames, url: `${hub.url}/health`, marker: randomBytes(4).toString("hex") };
+}
+
+export async function exercise(binary, record) {
+  const home = scratch();
+  const children = [];
+  const results = {};
+  const check = async (name, fn) => {
+    try { results[name] = { status: "pass", evidence: await fn() }; }
+    catch (error) { results[name] = { status: "fail", reason: error.message }; }
+    record(name, results[name]);
+  };
+  const interrupt = () => {
+    for (const child of children.toReversed()) void child.stop();
+    process.exit(1);
+  };
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", interrupt);
+  try {
+    const ctx = await setup(home, children);
+    const { app, env, bus, project, frames } = ctx;
+    let paneFailure;
+    try { Object.assign(ctx, await privatePane(env, bus, project, children)); }
+    catch (error) { paneFailure = error; }
+    const state = join(home, "Library/Application Support/com.trantor.desktop/.window-state.json");
+    mkdirSync(dirname(state), { recursive: true });
+    let candidate;
+    for (const name of ["window-prev", "window-fullscreen"]) {
+      if (candidate) await candidate.stop();
+      await check(name, async () => {
+        const fixture = windowFixture(frames().displays[0], name === "window-fullscreen");
+        json(state, fixture);
+        candidate = childProcess(binary, [], { cwd: home, env });
+        children.push(candidate);
+        await until("candidate app socket", async () => {
+          candidate.pid();
+          return (await app("app_read")).screen;
+        }, 30000);
+        await sleep(750);
+        return restored(frames(String(candidate.pid())), fixture, JSON.parse(read(state)));
+      });
+    }
+    ctx.frames = () => frames(String(candidate.pid()));
+    await check("terminal", async () => {
+      if (paneFailure) throw paneFailure;
+      return terminal(ctx);
+    });
+    for (const mode of ["Wide", "Side"]) {
+      await check(`browser-${mode.toLowerCase()}`, async () => {
+        await workspace(app);
+        return browser(ctx, mode);
+      });
+    }
+    await check("chat-answer", async () => {
+      try {
+        if (paneFailure) throw paneFailure;
+        await app("app_navigate", { screen: "dashboard" });
+        return await chat(ctx);
+      } catch (error) {
+        if (!ctx.readPane) throw error;
+        const file = join(home, "failed-pane.txt");
+        writeFileSync(file, ctx.readPane(), { mode: 0o600 });
+        throw new Error(`${error.message} (pane captured at ${file})`);
+      }
+    });
+  } catch (error) {
+    for (const name of CHECKS) {
+      if (!results[name]) await check(name, () => { throw error; });
+    }
+  } finally {
+    for (const child of children.reverse()) await child.stop();
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+  }
+  const green = CHECKS.every(name => results[name]?.status === "pass");
+  if (green) rmSync(home, { recursive: true, force: true });
+  else console.error(`Drill evidence retained at ${home}`);
+  return green;
+}
+
+export async function runMacDrill() {
+  if (process.platform !== "darwin") throw new Error("The desktop release drill requires macOS");
+  const app = resolve(process.env.TRANTOR_DRILL_APP || "/Applications/Trantor.app");
+  const binary = app.endsWith(".app") ? join(app, "Contents/MacOS/Trantor") : app;
+  if (!existsSync(binary)) throw new Error(`Candidate missing: ${binary}`);
+  const green = await exercise(binary, (name, result) => console.log(name, result));
+  process.exitCode = green ? 0 : 1;
+}

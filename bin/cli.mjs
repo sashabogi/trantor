@@ -54,7 +54,7 @@ const WRITERS = {
   intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
-  drill: "trantor drill [--keep]",
+  drill: "trantor drill [--keep | --mac]",
   summarize: "trantor summarize [--project P] [--limit N] [--all] [--dry] [--quiet]",
   policy: "trantor policy show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason <why> | unlink <a> <b> | check <a> <b>",
   proposals: "trantor proposals [--all] | approve|deny|revoke <id> [--note <text>] [--hub <url>]",
