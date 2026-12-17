@@ -266,7 +266,7 @@ fn terminal_id_from_pane_get(raw: &str) -> Option<String> {
 // knows the length and position of the history behind it (#16619).
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(crate) struct PaneScroll {
-    offset_from_bottom: u64,
+    pub(crate) offset_from_bottom: u64,
     max_offset_from_bottom: u64,
     viewport_rows: u16,
 }
