@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
+import { recorder } from "../../lib/capture/intake-state.mjs";
 import { cardRow } from "../../lib/capture/status.mjs";
 import { approvalRefusal, captureApproval, startsWork } from "../capture-approval.mjs";
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
@@ -68,7 +69,7 @@ function missingChecklistEvidence(checklist) {
 
 /** The plain card: every /task that is not a rolling sub-agent or background-agent card, and
  *  every Capture ticket the owner files out of the hub intake. */
-export function fileCard(ctx, b, { project, status, ts, capture }) {
+export function fileCard(ctx, b, { project, status, ts, capture, signer = b.by }) {
   const { state, cleanChecklist, cleanDrill, appendTaskNote, appendCardEvent, subFp, now } = ctx;
   const t = { id: ++state.taskSeq, project, revision: 0, title: String(b.title||"").slice(0,200),
     assignee: b.assignee || "", status,
@@ -92,14 +93,19 @@ export function fileCard(ctx, b, { project, status, ts, capture }) {
   { const cl = cleanChecklist(b.checklist); if (cl?.length) t.checklist = cl; }   // #5624 — rides `extra`, survives restarts
   { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; }                        // #6452 — the card's drill line, rides `extra`
   if (b.source === "cc-subagent") { t._fp = subFp(b.title); if (b.agentType) t._atype = String(b.agentType).slice(0, 40); if (b.agentId) t._aid = String(b.agentId).slice(0, 80); if (b.parent) t.parent = String(b.parent).slice(0, 120); t.count = 1; if (t.status === "doing") { t._everStarted = true; t._inflight = 1; } }
+  const isCapture = !!capture && t.source === "capture";
+  if (isCapture) {
+    t.recorded_by = recorder(b.recorded_by, signer);
+    t.machine = String(b.machine || "").slice(0, 64);
+  }
   // A Capture ticket in an ASK project waits for the owner; whoever filed it cannot pre-assign it.
-  const waits = !!capture && t.source === "capture" && captureApproval(state, project) === "ask";
+  const waits = isCapture && captureApproval(state, project) === "ask";
   if (waits) { t.needsApproval = true; t.assignee = ""; }
   appendTaskNote(t, b, ts);
   rememberCapture(state, project, "card", capture, t.id, now());
   state.tasks.push(t); trimTasks(state);
   if (waits) appendCardEvent("created", t, b.by, null, status, { needsApproval: true });
-  else if (capture && t.source === "capture") appendCardEvent("created", t, b.by, null, status, { needsApproval: false });
+  else if (isCapture) appendCardEvent("created", t, b.by, null, status, { needsApproval: false });
   else appendCardEvent("created", t, b.by, null, status);
   return t;
 }
@@ -245,7 +251,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         appendCardEvent("created", bt, b.by, null, target);
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
-      const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture });
+      const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
       // A COMMIT closes the focus. A focus card says "this session is working on X right now"; the
       // commit is X arriving, so the card that was rolling forever now completes with the commit
       // attached to it — the board finally shows a finished unit of work instead of an open card

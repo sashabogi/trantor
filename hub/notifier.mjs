@@ -61,21 +61,30 @@ function clearFor(event) {
   return { kind, id, project: text(event.project, 80), silent: true };
 }
 
+function captureBody(event, detail) {
+  const names = event.recorders;
+  if (!names?.length) return detail;
+  const who = names.length === 1 ? text(names[0], 120) : `${text(names[0], 120)} and ${names.length - 1} more`;
+  const via = event.machine ? ` via ${text(event.machine, 64)}` : "";
+  const what = event.tickets?.length > 1 ? `${event.tickets.length} tickets` : "a ticket";
+  return `${who} recorded ${what}${via}. ${detail}`;
+}
+
 function alertFor(event, state) {
   const base = { project: text(event.project, 80), silent: false, direct: false, category: "" };
   // Use event IDs for hand-offs (one event can file several cards). Resolve the
   // opaque device reference after authentication instead of pushing ticket text.
   if (event.type === "intake.pending" && Number(event.id)) {
     return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_PENDING",
-      title: "New ticket from Trantor Tickets", body: "No project attached. Start a new project?" };
+      title: "New ticket from Trantor Tickets", body: captureBody(event, "No project attached. Start a new project?") };
   }
   if (event.type === "intake.filed" && Number(event.id)) {
     return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_FILED",
-      title: event.started ? "Project started" : "Tickets filed" };
+      body: captureBody(event, base.project), title: event.started ? "Project started" : "Tickets filed" };
   }
   if (event.type === "capture.approved" && Number(event.taskId)) {
     return { ...base, kind: event.type, id: Number(event.taskId), category: "CAPTURE_APPROVED",
-      title: "Ticket approved" };
+      body: captureBody(event, base.project), title: "Ticket approved" };
   }
   if (event.type === "hold.opened" && Number(event.holdId)) {
     return { ...base, kind: "hold", id: Number(event.holdId), category: "HOLD",

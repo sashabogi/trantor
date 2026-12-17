@@ -27,10 +27,11 @@ let hub;
 let checks = 0;
 function check(name, fn) { fn(); checks++; console.log(`ok ${checks} - ${name}`); }
 // `project` undefined leaves session.json as an older Capture wrote it.
-function bundle(name, { extra = false, project } = {}) {
+function bundle(name, { extra = false, project, recorded_by } = {}) {
   const path = join(dir, name);
   cpSync(original, path, { recursive: true });
   const session = read(join(path, "session.json")); session.id = name;
+  if (recorded_by) session.recorded_by = recorded_by;
   if (project !== undefined) session.project = project;
   writeFileSync(join(path, "session.json"), JSON.stringify(session));
   const ticket = readFileSync(join(path, "tickets/1.md"), "utf8").replace("one-hour/1", `${name}/1`);
@@ -89,7 +90,14 @@ try {
   const version = await cli(["capture-handoff", "--version"]);
   check("CLI version advertises unassigned hand-off", () => assert.equal(version.output.unassigned, true));
 
-  const source = bundle("loose", { extra: true, project: null });
+  const sam = { name: "Sam", email: "sam@example.org" };
+  check("recorder needs a name, permits name alone, and rejects unknown fields", () => {
+    assert.doesNotThrow(() => validateCapture({ ...session, recorded_by: { name: "Sam" } }, "session"));
+    for (const recorded_by of [{}, { name: "" }, { ...sam, extra: true }, { ...sam, email: 4 }]) {
+      assert.throws(() => validateCapture({ ...session, recorded_by }, "session"));
+    }
+  });
+  const source = bundle("loose", { extra: true, project: null, recorded_by: sam });
   const first = await cli(["capture-handoff", "--unassigned", source]);
   check("unassigned hand-off names where each ticket went", () => {
     assert.equal(first.code, 0, JSON.stringify(first));
@@ -115,12 +123,15 @@ try {
     assert.equal(listed.tickets.length, 2);
     const { ts, ...row } = listed.tickets[0];
     assert.ok(ts > 0);
-    assert.deepEqual(row, { intake_id: 1, id: "loose/1", title: listed.tickets[0].title, session: { id: "loose", title: session.title }, by: "capture-test:demo", machine: "capture-test", bundle: source, state: "intake" });
+    assert.deepEqual(row, { intake_id: 1, id: "loose/1", recorded_by: sam, title: listed.tickets[0].title, session: { id: "loose", title: session.title }, by: "capture-test:demo", machine: "capture-test", bundle: source, state: "intake" });
     assert.ok(row.title.length > 0);
   });
   const events = await pendingEvents();
   check("one hub event carries the start-a-project prompt", () => {
     assert.equal(events.length, 1);
+    assert.deepEqual(events[0].recorders, ["Sam"]);
+    assert.equal(events[0].machine, "capture-test");
+    assert.ok(!JSON.stringify(events[0]).includes(sam.email));
     assert.equal(events[0].id, first.output.message.id);
     assert.deepEqual({ project: events[0].project, count: events[0].count, prompt: events[0].prompt, session: events[0].session.id }, { project: "", count: 2, prompt: INTAKE_PROMPT, session: "loose" });
     assert.deepEqual(events[0].tickets.map(ticket => [ticket.intake_id, ticket.id]), [[1, "loose/1"], [2, "loose/2"]]);
@@ -140,6 +151,8 @@ try {
   const legacy = bundle("legacy");
   const legacyIntake = await cli(["capture-handoff", "--unassigned", legacy]);
   check("a bundle without the project field can still go to the intake", () => { assert.equal(legacyIntake.code, 0, JSON.stringify(legacyIntake)); assert.equal(legacyIntake.output.tickets[0].intake_id, 3); });
+  const legacyRow = (await api("/intake")).tickets.find(ticket => ticket.intake_id === 3);
+  check("legacy intake uses the original signer", () => assert.deepEqual(legacyRow.recorded_by, { name: "capture-test:demo" }));
   const bound = await cli(["capture-handoff", "demo", legacy]);
   check("an intake-bound bundle refuses a later project hand-off", () => { assert.notEqual(bound.code, 0); assert.match(bound.output.errors[0], /bound to the hub intake; file it with: trantor intake file demo/); });
   const projectBound = bundle("project-bound");
@@ -195,6 +208,7 @@ try {
     assert.equal(filedOne.output.message.state, "done");
   });
   const legacyCard = (await api(`/card?id=${filedOne.output.tickets[0].card}`)).task;
+  assert.deepEqual(legacyCard.recorded_by, { name: "capture-test:demo" });
   const legacyCopy = join(checkout, ".capture/legacy");
   check("the filed card is a full Capture card and the bundle moved into the checkout", () => {
     assert.equal(legacyCard.project, "demo"); assert.equal(legacyCard.source, "capture");
@@ -253,6 +267,18 @@ try {
     assert.deepEqual(freshTasks.map(task => task.id).sort(), [started.output.genesis_card, ...started.output.tickets.map(ticket => ticket.card)].sort());
     assert.equal(freshTasks.filter(task => task.source === "capture").length, 2);
   });
+  check("filed cards retain the recorder and relay machine after restart", () => {
+    for (const task of freshTasks.filter(task => task.source === "capture")) {
+      assert.deepEqual(task.recorded_by, sam);
+      assert.equal(task.machine, "capture-test");
+    }
+  });
+  const freshEvent = (await api("/events?type=intake.filed")).events.find(event => event.project === "fresh");
+  check("filing preserves the recorder for the push without leaking email", () => {
+    assert.deepEqual(freshEvent.recorders, ["Sam"]);
+    assert.equal(freshEvent.machine, "capture-test");
+    assert.ok(!JSON.stringify(freshEvent).includes(sam.email));
+  });
   const rest = await cli(["intake", "file", "demo"]);
   check("filing without --only takes everything still waiting", () => { assert.equal(rest.code, 0, JSON.stringify(rest)); assert.deepEqual(rest.output.tickets.map(ticket => ticket.intake_id), [4, 5]); });
   check("the intake is empty once every ticket has a project", () => assert.equal(rest.output.errors.length, 0));
@@ -299,8 +325,13 @@ try {
   await once(policySet, "exit");
   check("trantor policy capture sets a project to auto", () => assert.equal(policyOut.trim(), `✓ demo → capture auto on ${hub.base}`));
   assert.deepEqual((await api("/policy")).capture, { "*": "ask", demo: "auto" });
-  const autoHandoff = await cli(["capture-handoff", "demo", bundle("auto-direct", { project: "demo" })]);
+  const autoHandoff = await cli(["capture-handoff", "demo", bundle("auto-direct", { project: "demo", recorded_by: sam })]);
   const autoCard = (await api(`/card?id=${autoHandoff.output.cards[0].card}`)).task;
+  check("direct handoff keeps the signer separate from the recorder", () => {
+    assert.deepEqual(autoCard.recorded_by, sam);
+    assert.equal(autoCard.by, "capture-test:demo");
+    assert.equal(autoCard.machine, "capture-test");
+  });
   check("an AUTO project files a plain card and says so", () => { assert.equal(autoHandoff.code, 0, JSON.stringify(autoHandoff)); assert.equal(autoHandoff.output.approval, "auto"); assert.equal(autoCard.needsApproval, undefined); });
   assert.equal((await call("/task/update", { id: autoCard.id, status: "doing", by: "seat:demo" })).status, 200);
   assert.equal((await cli(["capture-handoff", "--unassigned", bundle("late", { project: null })])).code, 0);
@@ -336,12 +367,13 @@ try {
       const seatAssign = await sign(seat, "/task/update", { id: filed.task.id, assignee: "seat:demo", reassign: true });
       const ownerApprove = await (await sign(owner, "/capture/approve", { id: filed.task.id })).json();
       const seatPolicy = await sign(seat, "/policy", { capture: { demo: "auto" } });
-      console.log(JSON.stringify({ seat: refused.status, waits: filed.task.needsApproval, preassigned: filed.task.assignee, seatApprove: seatApprove.status, seatAssign: seatAssign.status, ownerApprove, seatPolicy: seatPolicy.status }));`;
+      console.log(JSON.stringify({ seat: refused.status, recorder: filed.task.recorded_by, waits: filed.task.needsApproval, preassigned: filed.task.assignee, seatApprove: seatApprove.status, seatAssign: seatAssign.status, ownerApprove, seatPolicy: seatPolicy.status }));`;
     const enroll = spawn(process.execPath, ["--input-type=module", "-e", identityScript], { cwd: root, env: { ...env, CAPTURE_AUTH_HUB: authHub.base }, stdio: ["ignore", "pipe", "pipe"] });
     let enrollOut = "", enrollmentError = "";
     enroll.stdout.on("data", chunk => { enrollOut += chunk; }); enroll.stderr.on("data", chunk => { enrollmentError += chunk; });
     assert.equal((await once(enroll, "exit"))[0], 0, enrollmentError);
     const signed = JSON.parse(enrollOut);
+    check("a signed card without a recorder falls back to its signer", () => assert.deepEqual(signed.recorder, { name: "seat:demo" }));
     check("a project-scoped seat cannot write the hub intake", () => assert.equal(signed.seat, 403));
     check("a seat can neither approve, pre-assign nor re-policy a waiting ticket", () => assert.deepEqual({ waits: signed.waits, preassigned: signed.preassigned, seatApprove: signed.seatApprove, seatAssign: signed.seatAssign, seatPolicy: signed.seatPolicy }, { waits: true, preassigned: "", seatApprove: 403, seatAssign: 409, seatPolicy: 403 }));
     check("the owner approves on an enforcing hub under their own name", () => assert.deepEqual({ ok: signed.ownerApprove.ok, approved: signed.ownerApprove.approved, by: signed.ownerApprove.by, project: signed.ownerApprove.project }, { ok: true, approved: true, by: "capture-owner", project: "demo" }));

@@ -8,13 +8,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 type HubRequest = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 
-export type IntakeTicket = { intake_id: number; session: { id: string; title: string }; title: string; ts: number };
+export type CaptureOrigin = {
+  recorded_by?: { name: string; email?: string };
+  machine?: string;
+  /** The signer who posted the row or card. On sub-agent cards this joins the spawning session. */
+  by?: string;
+};
+export type IntakeTicket = CaptureOrigin & { intake_id: number; session: { id: string; title: string }; title: string; ts: number };
 export type IntakeResult = {
   project: string; started: boolean; approval: "ask" | "auto"; errors: string[];
   tickets: { intake_id: number; card: number; needs_approval: boolean }[];
 };
 
-export type Card = {
+export type Card = CaptureOrigin & {
   needsApproval?: boolean;
   id: number; project: string; title: string; status: string;
   assignee?: string; source?: string; difficulty?: string; model?: string;
@@ -41,9 +47,6 @@ export type Card = {
   /** Compact acceptance progress retained by fields=slim for board tiles. */
   checklistCount?: number;
   checklistDone?: number;
-  /** Who POSTED the card — `${hostId()}:${project}`, the same shape a focus card's assignee has.
-   * This, not `parent`, is what actually joins a sub-agent to the session that spawned it. */
-  by?: string;
   /** The spawning session as Claude Code names it: a session UUID, NOT a bus session id. This is
    * the join key for nesting: it matches the `cc` of the focus card for that same Claude session. */
   parent?: string;

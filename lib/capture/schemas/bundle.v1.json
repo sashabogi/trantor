@@ -60,6 +60,22 @@
         "title": {
           "type": "string"
         },
+        "recorded_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "email": {
+              "type": "string"
+            }
+          }
+        },
         "paused": {
           "type": "array",
           "items": {

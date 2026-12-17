@@ -64,7 +64,7 @@ try {
     readBundle(realpathSync(source));
     const hub = resolveHub(project).replace(/\/+$/, "");
     const { request, sender } = await hubClient(hub, () => resolveProjectSigner(hub, project));
-    output = await handoff({ project, source, checkout, request, sender,
+    output = await handoff({ project, source, checkout, request, sender, machine: hostId(),
       recipient: async () => registeredOrchestrator((await request(`/peers?project=${encodeURIComponent(project)}`)).peers, { project }),
     });
     process.exitCode = output.code;
