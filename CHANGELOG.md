@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.115 (2026-12-16)
+
+- Each session's header names its project and what it is working on, instead of the same "You have just taken over via handoff" line in every project. The session list does the same.
+- New cards made from your messages get clean titles, without image markers or pasted text tags.
+- Fixed: the bottom bar could say "hub unreachable" and "usage unavailable" for a local hub after a short hiccup on the real one. Usage and machine health now only ask the hub your projects use, and try again after 15 seconds.
+
 ## Trantor 2.1.114 (2026-12-16)
 
 - The browser has three clear states: closed, beside the session, or wide. Its header always has Side, Wide and Close, and closing it leaves nothing behind. The Browser button, Cmd-L and the top bar icon reopen it the way you left it.
