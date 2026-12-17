@@ -56,6 +56,7 @@ regex = "1"
 # #6317: the vendored tao's Objective-C exception reporter (src/key_drill.rs routes it into
 # app-panics.log) and the AppKit types the key-injection drill needs to post a real NSEvent.
 tao = "0.35"
+core-graphics = "0.25"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSWindow", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSThread", "NSData", "NSDictionary", "NSURL", "NSUUID", "NSDate", "NSSet", "NSArray"] }
 # #14504: the in-app browser reads WKWebView history flags and takes snapshots.
