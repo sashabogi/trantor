@@ -39,6 +39,7 @@ struct State {
     decorated: bool,
     visible: bool,
     // Only the two legacy pixel formats need conversion. Once marked, scale is metadata.
+    display: Option<String>,
     logical: bool,
     scale: Option<f64>,
 }
@@ -47,7 +48,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             frame: Frame::default(), prev_x: 0, prev_y: 0, maximized: false,
-            fullscreen: false, decorated: true, visible: true, logical: false, scale: None,
+            fullscreen: false, decorated: true, visible: true, display: None, logical: false, scale: None,
         }
     }
 }
@@ -55,6 +56,7 @@ impl Default for State {
 type States = BTreeMap<String, State>;
 
 struct Display {
+    name: Option<String>,
     area: Frame,
     scale: f64,
 }
@@ -88,18 +90,16 @@ fn displays(app: &AppHandle) -> Vec<Display> {
     monitors.iter().filter_map(|m| {
         let work = m.work_area();
         let area = Frame::from_pixels(work.position, work.size, m.scale_factor());
-        (area.width > 0 && area.height > 0).then_some(Display { area, scale: m.scale_factor() })
+        (area.width > 0 && area.height > 0).then_some(Display { name: m.name().cloned(), area, scale: m.scale_factor() })
     }).collect()
 }
 
 impl State {
     fn place(&mut self, displays: &[Display], saving: bool) -> bool {
         let Some(primary) = displays.first() else { return false };
-        let mut frame = self.frame;
-        if !self.logical && self.maximized && self.scale.is_none() {
-            frame.x = self.prev_x;
-            frame.y = self.prev_y;
-        }
+        // Legacy prev_x/prev_y can describe a different display. Keep the
+        // saved rectangle together when choosing a display.
+        let frame = self.frame;
         let mut best = 0;
         let mut target = primary;
         let mut fitted = frame;
@@ -124,6 +124,12 @@ impl State {
         if saving && (best == 0 || fitted.width > area.width || fitted.height > area.height) {
             return false;
         }
+        // Legacy files lack a monitor name. Require full containment before
+        // clamping so a remaining sliver cannot maximize on a different screen.
+        let contained = best > 0 && best == u64::from(fitted.width) * u64::from(fitted.height);
+        let same_display = self.display.is_none() || self.display == target.name;
+        self.maximized &= !self.fullscreen && contained && same_display;
+        self.display = target.name.clone();
         if best == 0 {
             fitted = Frame { width: 1280, height: 820, ..Frame::default() };
         }
@@ -135,6 +141,7 @@ impl State {
         };
         fitted.x = fit(fitted.x, area.x, area.width - fitted.width);
         fitted.y = fit(fitted.y, area.y, area.height - fitted.height);
+        self.fullscreen = false;
         self.logical = true;
         self.frame = fitted;
         self.prev_x = fitted.x;
@@ -174,20 +181,31 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut States, &[Display])) -> std:
 }
 
 fn capture(window: &Window, states: &mut States, screens: &[Display]) -> tauri::Result<()> {
+    // Preserve the last normal geometry while AppKit owns the frame.
     if window.is_minimized()? { return Ok(()) }
-    let mut state = states.get(window.label()).cloned().unwrap_or_default();
-    state.maximized = window.is_maximized()?;
-    state.fullscreen = window.is_fullscreen()?;
-    state.decorated = window.is_decorated()?;
-    state.visible = window.is_visible()?;
-    if !state.maximized && !state.fullscreen {
-        let pos = window.outer_position()?;
-        let size = window.inner_size()?;
-        state.frame = Frame::from_pixels(pos, size, window.scale_factor()?);
-        state.logical = true;
-        if !state.place(screens, true) { return Ok(()) }
-    } else {
-        state.place(screens, false);
+    if window.is_fullscreen()? {
+        if let Some(state) = states.get_mut(window.label()) {
+            state.maximized = false;
+        }
+        return Ok(());
+    }
+    let mut state = State {
+        maximized: window.is_maximized()?,
+        decorated: window.is_decorated()?,
+        visible: window.is_visible()?,
+        frame: Frame::from_pixels(window.outer_position()?, window.inner_size()?, window.scale_factor()?),
+        logical: true,
+        ..State::default()
+    };
+    if !state.place(screens, true) { return Ok(()) }
+    if state.maximized {
+        if let Some(previous) = states.get(window.label()) {
+            if previous.display == state.display && previous.frame.overlap(state.frame) > 0 {
+                state.frame = previous.frame;
+                state.prev_x = previous.frame.x;
+                state.prev_y = previous.frame.y;
+            }
+        }
     }
     states.insert(window.label().into(), state);
     Ok(())
@@ -213,7 +231,6 @@ fn restore(window: Window) {
     let _ = window.set_size(f.size());
     let _ = window.set_position(LogicalPosition::new(f.x, f.y));
     if state.maximized { let _ = window.maximize(); }
-    if state.fullscreen { let _ = window.set_fullscreen(true); }
     if state.visible { let _ = window.show(); }
 }
 
@@ -348,11 +365,11 @@ mod tests {
     }
 
     fn laptop() -> Display {
-        Display { area: Frame { x: 0, y: 30, width: 1728, height: 1055 }, scale: 2.0 }
+        Display { name: Some("internal".into()), area: Frame { x: 0, y: 30, width: 1728, height: 1055 }, scale: 2.0 }
     }
 
     fn sidecar() -> Display {
-        Display { area: Frame { x: 1728, y: 50, width: 1794, height: 1314 }, scale: 2.0 }
+        Display { name: Some("tablet".into()), area: Frame { x: 1728, y: 50, width: 1794, height: 1314 }, scale: 2.0 }
     }
 
     #[test]
@@ -402,13 +419,62 @@ mod tests {
         assert_eq!(bounds.size, tauri::Size::Logical(LogicalSize::new(w as f64, h as f64)));
     }
 
+    fn extended_sidecar() -> Display {
+        Display { name: Some("tablet".into()), area: Frame { x: 2560, y: 204, width: 1794, height: 1314 }, scale: 2.0 }
+    }
+
+    #[test]
+    fn legacy_fullscreen_never_returns_and_maximize_requires_sidecar() {
+        let legacy: State = serde_json::from_str(
+            r#"{"width":3430,"height":1296,"x":5120,"y":408,"prev_x":6974,"prev_y":820,
+                "maximized":true,"fullscreen":true}"#
+        ).unwrap();
+        for (maximized, fullscreen) in [(true, true), (false, true), (true, false)] {
+            let mut state = State { maximized, fullscreen, ..legacy.clone() };
+            let mut unplugged = state.clone();
+            assert!(state.place(&[laptop(), extended_sidecar()], false));
+            assert_eq!(state.frame, Frame { x:2560, y:204, width:1715, height:648 });
+            assert_workspace(state.frame, PhysicalSize::new(3430,1296), 2.0, 1715, 648);
+            assert!(!state.fullscreen);
+            assert_eq!(state.maximized, maximized && !fullscreen);
+
+            assert!(unplugged.place(&[laptop()], false));
+            assert_eq!(unplugged.frame, Frame { x:224, y:147, width:1280, height:820 });
+            assert_workspace(unplugged.frame, PhysicalSize::new(2560,1640), 2.0, 1280, 820);
+            assert!(!unplugged.maximized && !unplugged.fullscreen);
+            assert!(state.place(&[laptop()], false));
+            assert_eq!(state, unplugged);
+        }
+    }
+
+    #[test]
+    fn replacement_display_or_partial_overlap_cannot_inherit_maximize() {
+        let mut state = State {
+            frame: Frame { x: 2600, y: 300, width: 1200, height: 800 },
+            logical: true, maximized: true, ..State::default()
+        };
+        assert!(state.place(&[laptop(), extended_sidecar()], true));
+        assert!(state.maximized);
+        let replacement = Display { name: Some("external".into()), ..extended_sidecar() };
+        assert!(state.place(&[laptop(), replacement], false));
+        assert!(!state.maximized);
+        assert_eq!(state.frame.x, 2600);
+
+        state.display = None;
+        state.maximized = true;
+        state.frame.x = 1600;
+        assert!(state.place(&[laptop()], false));
+        assert!(!state.maximized);
+        assert_eq!(state.frame.x, 528);
+    }
+
     #[test]
     fn sidecar_restore_converts_pixels_once_then_follows_live_resizes() {
         let mut state: State = serde_json::from_str(
             r#"{"x":5120,"y":410,"width":1774,"height":1294,"scale":2}"#
         ).unwrap();
         for scale in [2.0, 1.0, 2.0] {
-            let screens = [laptop(), Display { scale, ..sidecar() }];
+            let screens = [laptop(), Display { scale, ..extended_sidecar() }];
             assert!(state.place(&screens, false));
             assert_eq!((state.frame.x, state.frame.y), (2560, 205));
             let inner = if scale == 2.0 { PhysicalSize::new(1774,1294) } else { PhysicalSize::new(887,647) };
