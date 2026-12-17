@@ -18,7 +18,8 @@ import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
 import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
-import { routeLease, withLease } from "./hub/orchestrator-leases.mjs";
+import { orchestrationPolicies } from "./lib/orchestration.mjs";
+import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
 import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
@@ -85,6 +86,14 @@ if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
 
 const diagnostics = createHubDiagnostics();
 const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics });
+const policies = orchestrationPolicies();
+let leases;
+if (policies.size) {
+  if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
+  if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
+  const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  leases = createLeases({ policies, store: records });
+}
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
@@ -149,7 +158,7 @@ function recordOpOutcome(res, op) {
 }
 
 const context = {
-  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases,
+  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL, relayMeter,
 };

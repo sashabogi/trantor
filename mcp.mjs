@@ -7,6 +7,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir, hostname } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
+import { leaseClient, localMachine, orchestrationPolicies, ORCHESTRATOR_RENEW_MS, primaryHost } from "./lib/orchestration.mjs";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
 import { adviseCards, buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
@@ -102,6 +103,8 @@ function adoptInboxCursor(res, messages = []) {
 // Instance id: no harness session_id exists here, so mint a
 // random id at boot — its lifetime ≈ the session's; the endorsed subkey it keys signs all traffic.
 const INSTANCE_ID = `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+let leadership;
+const fenced = (path, body) => leadership ? leadership.decorate(path, body) : body;
 async function api(method, path, payload, { timeoutMs } = {}) {
   // PROJECT explicitly, never the client's cwd fallback: this server's project is fixed at boot,
   // and letting the hub be re-derived per call is how a session ends up writing to two hubs.
@@ -109,7 +112,7 @@ async function api(method, path, payload, { timeoutMs } = {}) {
   // so a timed-out write comes back committed, rejected, or ambiguous in those words.
   const r = method.toUpperCase() === "GET"
     ? await signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs })
-    : await signedPost(path, { ...payload, _op: randomUUID() }, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs });
+    : await signedPost(path, { ...fenced(path, payload), _op: randomUUID() }, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs });
   if (!r.ok) {
     // A timeout is not an outage: `hub 0 on /tasks` once read as a DEAD HUB while the hub was 200 OK
     // and merely slow, and a reader who cannot tell them apart retries past a real outage. #7893:
@@ -377,7 +380,7 @@ server.tool("relay_project_brief", "Set a one-paragraph project brief shown on t
 // #14678: cards/drafts go to the hub planner (POST /advise); the old {task, packages} shape keeps the
 // legacy advisor and rides along to the hub as drafts, so both answers arrive in one call.
 const dispatcherCards = z.array(z.record(z.string(), z.any()));
-const hubPost = (path, body) => signedPost(path, body, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
+const hubPost = (path, body) => signedPost(path, fenced(path, body), { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 10000 });
 const hubGet = (path) => signedGet(path, { session: SESSION, instance: INSTANCE_ID, project: PROJECT, timeoutMs: 5000 });
 server.tool("relay_advise", "Ask how to execute work before spending tokens. With cards (card numbers) it fetches each card's current WorkCard from the hub and returns the hub planner's decision, the same one `trantor advise --json` gives; with the old task+packages shape it returns the legacy recommendation plus the hub's draft decision. Present the summary to the user before starting.",
   { task: z.string().optional(),
@@ -926,6 +929,19 @@ const KIND = process.env.TRANTOR_ORCH && process.env.TRANTOR_ORCH === PROJECT ? 
 if (!isHomeDirSession) {
   await api("POST", "/register", { session: SESSION, project: PROJECT, status: `active in ${PROJECT}`, hookVersion: MCP_VERSION, ...KIND })
     .catch((err) => { process.stderr.write(`[trantor-mcp] initial register failed: ${err?.message || err}\n`); });
+
+  if (KIND.kind === "orch" && process.env.TRANTOR_ORCHESTRATION_FILE) {
+    const primary = primaryHost({ policies: orchestrationPolicies(), project: PROJECT, session: SESSION,
+      directory: projectDir, machine: localMachine(), hub: URL_BASE });
+    if (primary) {
+      leadership = leaseClient(primary, hubPost);
+      const renew = () => leadership.beat().catch(error => process.stderr.write(`[trantor-mcp] ${error.message}\n`));
+      await renew();
+      const timer = setInterval(renew, ORCHESTRATOR_RENEW_MS);
+      timer.unref();
+      process.stdin.once("end", () => clearInterval(timer));
+    }
+  }
 
   // Heartbeat — presence decays after the hub's 5-min online window, so without this idle agents
   // (and every agent after laptop sleep) fall off the board while their process is alive. This is

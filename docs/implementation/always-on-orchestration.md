@@ -209,3 +209,49 @@ provides no evidence that the phone displayed an alert.
    project or AUTO. To roll back, pause the project at the hub, revoke the generation,
    block pending launches, reconcile active attempts and transfer to the MacBook in
    manual mode. Retain approvals, conversations and receipts.
+
+## Pilot configuration
+
+Leave `TRANTOR_ORCHESTRATION_FILE` unset to keep the feature off. For the pilot, supply
+the same private JSON file by absolute path to the hub, primary Claude session and
+standby service. Only a project with explicit `enabled: true` participates. Restart
+the processes after changing policy. This disabled example uses placeholders.
+
+```json
+{
+  "projects": {
+    "demo": {
+      "enabled": false,
+      "hub": "https://hub.example.org",
+      "mode": "ask",
+      "concurrency": 1,
+      "hosts": [
+        {
+          "machine": "laptop",
+          "session": "laptop:demo",
+          "pubkey": "<primary public key, 64 hex digits>",
+          "checkout": "/work/demo",
+          "agent": "claude"
+        },
+        {
+          "machine": "studio-mac",
+          "session": "standby:demo",
+          "pubkey": "<standby public key, 64 hex digits>",
+          "checkout": "/srv/projects/demo",
+          "agent": "claude"
+        }
+      ]
+    }
+  }
+}
+```
+
+Use the configured machine label or host ID and the exact pre-enrolled project
+session names. Order hosts by priority with the interactive primary first. Keep the
+hub's Capture policy on ASK. The first lease requires an active primary. Its MCP
+process checks the checkout, hub, session and machine and signs a lease request
+every minute with its instance key. Use the session's relay tools for protected
+writes, including `relay_dispatch`. A separate shell process lacks that instance key.
+Read `GET /orchestrator/lease?project=demo` with an authorized identity for the current
+holder. Keep the JSON hub's adjacent `.leases` file with its state and run one writer.
+PostgreSQL hubs share the organization's lease rows.
