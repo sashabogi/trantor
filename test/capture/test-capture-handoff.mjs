@@ -1,3 +1,5 @@
+import { owesReadContract } from "../../lib/turn-policy.mjs";
+import { orchestratorBrief } from "../../lib/dispatcher/preflight.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -390,6 +392,56 @@ try {
     }
     assert.equal(deliveries[1].id, resumed.output.thread.at(-1).id);
     assert.match(deliveries[1].text, /Sam Rivera.*The first row\./);
+    assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
+  });
+
+  const pending = await ask("Which account?");
+  const bumpText = "Any update on my ticket?";
+  writeFileSync(replyFile, bumpText);
+  const bumpArgs = ["--ask", statusSource, "status/1", "--text-file", replyFile, "--by", "Sam Rivera", "--key", randomUUID()];
+  const bump = await cli(bumpArgs);
+  const retry = await cli(bumpArgs);
+  const bumped = (await cli(["--status", statusSource])).output.tickets[0];
+  const bumpMessages = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.filter(m => m.text.includes(bumpText));
+  const bumpLogs = (await api(`/card?id=${firstCard}`)).task.log.filter(row => row.text.includes(bumpText));
+  const recorderContracts = async () => (await api("/contracts?session=capture-test%3Ademo")).contracts;
+  const waiting = await recorderContracts();
+  check("a bump wakes the project orchestrator once and leaves the agent question open", () => {
+    assert.equal(bump.code, 0, JSON.stringify(bump));
+    assert.deepEqual(retry, bump);
+    assert.deepEqual(bump.output, bumped);
+    assert.equal(bumped.status, "blocked");
+    assert.equal(bumped.open_question, pending.id);
+    assert.equal(bumpLogs.length, 1);
+    assert.equal(bumpMessages.length, 1);
+    const [message] = bumpMessages;
+    assert.equal(message.from, "capture-test:demo");
+    assert.equal(message.to, "orch:demo");
+    assert.equal(message.kind, "contract");
+    assert.ok(owesReadContract(message, "orch:demo"));
+    assert.equal(waiting.find(c => c.id === message.id).disposition, "waiting");
+    const row = bumped.thread.at(-1);
+    assert.deepEqual(row, { id: message.id, from: "recorder", by: "Sam Rivera", kind: "question",
+      text: bumpText, at: new Date(message.ts).toISOString() });
+    assert.match(orchestratorBrief(), /Capture bump.*relay_send.*plain words/);
+  });
+  const response = { from: "orch:demo", to: "capture-test:demo", project: "demo", re: bumpMessages[0].id,
+    text: "We need the account name before we can continue." };
+  await api("/send", { ...response, from: "other:demo", text: "Different sender" });
+  await api("/send", { ...response, to: "seat:demo", text: "Different recipient" });
+  const update = await api("/send", response);
+  const settled = await recorderContracts();
+  const afterBump = (await cli(["--status", statusSource])).output.tickets[0];
+  const replay = await cli(bumpArgs);
+  check("only the orchestrator's direct answer appears and a retry returns the current ticket", () => {
+    assert.equal(settled.find(c => c.id === response.re).answer.id, update.id);
+    assert.deepEqual(afterBump.thread.slice(0, -1), bumped.thread);
+    const row = afterBump.thread.at(-1);
+    assert.deepEqual(row, { id: update.id, from: "agent", by: response.from, kind: "answer",
+      text: response.text, re: response.re, at: new Date(row.at).toISOString() });
+    assert.equal(afterBump.status, "blocked");
+    assert.equal(afterBump.open_question, pending.id);
+    assert.deepEqual(replay.output, afterBump);
     assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
   });
 
