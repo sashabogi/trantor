@@ -477,11 +477,10 @@ const RETRY_MS = (() => {
   return custom.length ? custom : [30e3, 60e3, 120e3, 300e3, 900e3];
 })();
 // #7756: while an ask awaits its answer the contract's wake stays owed but is NOT redelivered —
-// the answer (re = the ask's id, or any direct word from the assigner) is what releases it.
+// a direct reply, the original recipient or the project orchestrator can release it.
 let awaitingAsk = null;
 // #7756: set the moment an answer releases a held ask, consumed by the next deliverWake — the
-// released turn RESUMES the held contract's session, so it is never "fresh" however the batch
-// cites cards (the session already belongs to the contract the ask was holding).
+// answer resumes the held session unless it carries a replacement contract.
 let askReleased = false;
 // The bus is the record of a turn that ended by ASKING: an open kind:ask contract from this
 // session. deliverWake judges each clean wake turn against /contracts — an open ask renames the
@@ -496,6 +495,17 @@ async function askJudge(startedAt) {
     turnAsk = ask && !ask.answered ? { id: ask.id, to: String(ask.to || "") } : null;
     return ask ? redactKeys(askedVerdict(ask)) : null;
   } catch { return null; }
+}
+
+// A device may own a legacy ask. Only newer direct wakes can answer it, never the
+// original contract saved alongside the question when the runner stopped.
+async function askAnswer(ask, messages, orchestrator) {
+  const direct = messages.filter(m => m.to === SESSION && Number(m.id) > ask.id);
+  if (!direct.length) return null;
+  const answer = direct.findLast(m => Number(m.re) === ask.id || m.from === ask.to);
+  if (answer) return answer;
+  const target = orchestrator ?? await orchestratorTarget();
+  return target && direct.findLast(m => m.from === target);
 }
 
 function savePending(wake, bcast) {
@@ -1920,12 +1930,13 @@ async function resolveWakeCard(messages, { session }) {
   // #15362: a restart is where finished contracts used to come back — prune before announcing.
   const restoredPrune = await pruneOwed(restored.wake.filter(shouldWake), "on runner restart");
   const owedWake = restoredPrune.kept;
-  if (!owedWake.length && restoredPrune.dropped.length) restored.ask = 0;
   // kind "agent" on every beat (#6075): the peer row's kind is the hub's OWN record of what a
   // session is — the overseer's declared-crew exemption reads it, and on the remote hub there is
   // no crew-windows.txt to fall back to. /register preserves absent fields, so a seat running an
   // older runner never loses a kind an updated one stamped.
   await api("/register", { session: SESSION, project: PROJ, status: "crew member booting", persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", adapterVersion: CREW_ADAPTER_VERSION }).catch(() => {});
+  const savedAnswer = restored.ask && await askAnswer({ id: restored.ask, to: restored.askTo }, owedWake);
+  if (savedAnswer || (!owedWake.length && restoredPrune.dropped.length)) restored.ask = 0;
   // Announce runner-side, signed as THIS seat: the runner process is per-seat by construction, so
   // its signature cannot be borrowed the way a shared opencode MCP daemon once borrowed identities.
   try {
@@ -1966,7 +1977,7 @@ async function resolveWakeCard(messages, { session }) {
   let refreshSwapInbox = !!process.env.CREW_SWAP_STAGE && pendingWake.length > 0;
   stampWakeDelivery(pendingWake);
   let pendingBcast = restored.bcast.filter(m => !isExpiredHubAlert(m) && !isReceipt(m) && !isStatusBroadcast(m));
-  if (restoredPrune.dropped.length) savePending(pendingWake, pendingBcast);
+  if (savedAnswer || restoredPrune.dropped.length) savePending(pendingWake, pendingBcast);
   if (shed) {
     log(`\x1b[33mdropped ${shed} expired hub staleness alert(s) older than ${Math.round(HUB_ALERT_TTL_MS / 60000)}m — they describe conditions that have long since changed\x1b[0m`);
     // Persist the shed queue NOW: `trantor duty status` reads the FILE, and disk and memory
@@ -1976,7 +1987,7 @@ async function resolveWakeCard(messages, { session }) {
   let retryAt = parkState?.until || restartRetryAt(releaseState?.retryAt);            // 0 = deliver at the next opportunity
   let deliveryFails = releaseState?.deliveryFails || 0;      // consecutive failed attempts at the SAME pending batch
   let noDeliveryRetry = releaseState?.noDeliveryRetry || false;
-  askReleased = releaseState?.askReleased || false;
+  askReleased = releaseState?.askReleased || Boolean(savedAnswer && sessionCard && !owesReadContract(savedAnswer, SESSION));
   if (pendingWake.length) log(`\x1b[33m${pendingWake.length} message(s) survived from a previous run — redelivering\x1b[0m`);
 
   const worktreeStatus = createWorktreeStatusReporter({
@@ -2299,13 +2310,12 @@ async function resolveWakeCard(messages, { session }) {
         kind: "status", text: `⚠️ ${SESSION} dropped ${dropped.length} undelivered message(s) — queue hit its ${PENDING_MAX} cap during a failure streak` }).catch(() => {});
     }
     savePending(pendingWake, pendingBcast);
-    // #7756: the assigner's answer releases a held ask — by `re` on the ask's id, or any direct
-    // word from the assigner (an older peer answers untagged). The owed contract is still queued
-    // ahead of it, so the resumed turn reads the contract re-attached above the answer.
-    if (awaitingAsk && wake.some(m => m.to === SESSION && (Number(m.re) === awaitingAsk.id || m.from === awaitingAsk.to))) {
+    const answer = awaitingAsk && await askAnswer(awaitingAsk, wake, hasCancelCandidate ? cancelOrch : undefined);
+    if (answer) {
       log(`answer to ask #${awaitingAsk.id} landed — resuming with the contract re-attached`);
       awaitingAsk = null;
-      askReleased = true;
+      // A replacement contract binds its own card. A cold runner has no session to resume.
+      askReleased = Boolean(sessionCard && !owesReadContract(answer, SESSION));
       savePending(pendingWake, pendingBcast);
     }
     if (awaitingAsk) { log(`holding for the answer to ask #${awaitingAsk.id} — ${wake.length} new message(s) queued behind it`); continue; }

@@ -17,8 +17,8 @@ import { signedPost, signedGet } from "./hooks/lib/api.mjs";
 import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
 import { assertNoSecrets } from "./lib/scrub.mjs";
-import { registeredOrchestrator } from "./lib/orchestrator-target.mjs";
-import { isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
+import { isAddressablePeer, registeredOrchestrator } from "./lib/orchestrator-target.mjs";
+import { cardRefs, senderProjectOf, owesReadContract, isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
 import { markDoing, hollowVerdict, blastRadius, blastLine } from "./hooks/lib/hollow-move.mjs";
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
 import { appClick, appControlTool, appNavigate, appRead, appScreenshotTool, appWindow } from "./lib/app-screenshot.mjs";
@@ -740,7 +740,33 @@ server.registerTool("relay_send", {
       structuredContent: { id, to, delivery } };
   });
 
-server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask their orchestrator privately by default. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending.",
+// A ticket's creator can be a recording device, including on cards without Capture metadata.
+async function crewQuestionTarget(task, card) {
+  const crew = name => isAddressablePeer(name, SESSION) && !name.includes("@") && senderProjectOf(name) === PROJECT;
+  let direct = [];
+  try {
+    const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
+    direct = messages.filter(m => m.to === SESSION && m.kind !== "status" && crew(m.from)
+      && (!m.project || m.project === PROJECT));
+  } catch { /* The roster can still identify the orchestrator without inbox history. */ }
+
+  const citesCard = m => Number(m.card) === card || cardRefs(m.text).includes(card);
+  let to;
+  if (KIND.kind === "orch") {
+    to = task.source !== "capture" && crew(task.by) ? task.by : task.assignee;
+  } else {
+    const contracts = direct.filter(m => owesReadContract(m, SESSION));
+    const contract = contracts.findLast(citesCard) || contracts.findLast(m => !m.card && !cardRefs(m.text).length);
+    if (contract) return { to: contract.from, re: contract.id };
+    const { peers } = await api("GET", `/peers?project=${encodeURIComponent(PROJECT)}`);
+    to = registeredOrchestrator(peers, { project: PROJECT, session: SESSION });
+  }
+  if (!crew(to)) return {};
+  const re = direct.findLast(m => m.from === to && citesCard(m))?.id;
+  return { to, re };
+}
+
+server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask the contract sender privately, falling back to the project orchestrator. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending.",
   { card: z.number(),
     question: z.string().describe("the one missing fact, stated precisely"),
     to: z.enum(["crew", "recorder"]).optional().describe("Defaults to crew. Only an orchestrator may select recorder on a Capture card.") },
@@ -756,26 +782,8 @@ server.tool("relay_ask", "Ask a blocking question without forfeiting the contrac
       const sent = await api("POST", "/send", { ...payload, to });
       return { content: [{ type: "text", text: `ask #${sent.id} sent to the recorder on Capture ticket #${card}. End your turn now.` }] };
     }
-    let assigner = task.by && task.by !== SESSION ? task.by
-      : task.assignee && task.assignee !== SESSION ? task.assignee : "";
-    // Capture's filing identity can be a recorder's machine. Crew questions go to the project orchestrator.
-    if (task.source === "capture") {
-      if (KIND.kind === "orch") {
-        assigner = task.assignee !== SESSION ? task.assignee : "";
-      } else {
-        const { peers } = await api("GET", `/peers?project=${encodeURIComponent(PROJECT)}`);
-        assigner = registeredOrchestrator(peers, { project: PROJECT, session: SESSION });
-      }
-    }
+    const { to: assigner, re } = await crewQuestionTarget(task, card);
     if (!assigner) return { content: [{ type: "text", text: `card #${card} has nobody to ask (by=${task.by || "?"}, assignee=${task.assignee || "?"})` }], isError: true };
-    // `re` threads the ask to the contract it questions: the assigner's latest direct message to
-    // this session, preferring one that cites this card. Peek only — the hooks own delivery.
-    let re = 0;
-    try {
-      const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`);
-      const direct = (messages || []).filter(m => m.from === assigner && m.to === SESSION);
-      re = (direct.filter(m => String(m.text || "").includes(`#${card}`)).pop() || direct.pop())?.id || 0;
-    } catch {}
     payload.to = assigner;
     if (re) payload.re = re;
     const sentAsk = await api("POST", "/send", payload);
