@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "release:mac": "APPLE_SIGNING_IDENTITY=\"${APPLE_SIGNING_IDENTITY:?set APPLE_SIGNING_IDENTITY}\" tauri build",
+    "release:mac": "node ../bin/release-mac.mjs release",
+    "candidate:mac": "node ../bin/release-mac.mjs candidate",
     "test": "node ../bin/heavy-gate.mjs -- npx --yes --package=node@26.13.0 -- node ./node_modules/vitest/vitest.mjs run"
   },
   "dependencies": {

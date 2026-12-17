@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
+import { blockers, buildMac } from "../../bin/release-mac.mjs";
 import { privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
@@ -173,4 +174,92 @@ test("candidate replacement and an unstamped app cannot yield release proof", as
   const unstamped = await runReported({ ...opts, identify: () => ({ ...identity, sha: null }) });
   assert.match(unstamped.error, /candidate:mac/);
   assert.equal(unstamped.completedAt, null);
+});
+
+const now = 20_000_000;
+const green = () => ({
+  schema: 1, ...identity, startedAt: now - 10000, completedAt: now - 1000,
+  checks: Object.fromEntries(CHECKS.map(name => [name, { status: "pass", evidence: {} }])),
+});
+
+test("only a fresh complete report for exactly this source and version passes", () => {
+  const inspect = changes => blockers({ ...green(), ...changes }, identity, now);
+  assert.deepEqual(inspect({}), []);
+  for (const bad of [
+    { version: "2.0.2" }, { sha: "b".repeat(40) }, { sha: sha.slice(0, 7) }, { sha: null },
+    { schema: 0 }, { startedAt: null }, { completedAt: now + 1 }, { completedAt: String(now) },
+    { completedAt: null }, { startedAt: now }, { error: "interrupted" },
+    { startedAt: 1, completedAt: now - 7200000 }, { checks: {} }, { checks: [] }, { checks: null },
+  ]) assert.ok(inspect(bad).length, JSON.stringify(bad));
+  assert.deepEqual(inspect({ startedAt: 1, completedAt: now - 7199999 }), []);
+  for (const name of CHECKS) {
+    const { checks } = green();
+    delete checks[name];
+    assert.match(inspect({ checks }).join(), new RegExp(name));
+    checks[name] = { status: "skip" };
+    assert.match(inspect({ checks }).join(), new RegExp(name));
+  }
+  assert.match(inspect({ checks: { ...green().checks, extra: { status: "fail" } } }).join(), /extra/);
+});
+
+function releaseFixture(t) {
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true }));
+  const calls = [];
+  const messages = [];
+  const env = { APPLE_SIGNING_IDENTITY: "test-signing-identity" };
+  const options = {
+    root, env, now, candidate: identity, log: msg => messages.push(msg),
+    build(cmd, args, opts) { calls.push({ cmd, args, opts }); return { status: 0 }; },
+  };
+  const out = join(root, ".agent-bus-out");
+  const save = report => writeFileSync(join(out, "drill-mac.json"), JSON.stringify(report));
+  const run = (mode = "release") => buildMac(mode, [], options);
+  return { calls, env, messages, out, save, run };
+}
+
+test("a failed real-app check reaches release:mac by name before Tauri can start", t => {
+  const { run, calls, out, save, env } = releaseFixture(t);
+  assert.throws(() => run(), /missing macOS drill report/);
+  writeFileSync(join(out, "drill-mac.json"), "{");
+  assert.throws(() => run(), /unreadable/);
+  for (const name of CHECKS) {
+    const report = green();
+    report.checks[name] = { status: "fail", reason: "regression" };
+    save(report);
+    assert.throws(() => run(), new RegExp(`${name} — regression`));
+  }
+  env.TRANTOR_MAC_DRILL_OVERRIDE = "yes";
+  assert.throws(() => run(), /refused/);
+  save(green());
+  delete env.APPLE_SIGNING_IDENTITY;
+  assert.throws(() => run(), /APPLE_SIGNING_IDENTITY/);
+  assert.equal(calls.length, 0);
+});
+
+test("the candidate and signed release stamp the same SHA before bundling", t => {
+  const { run, calls, save } = releaseFixture(t);
+  assert.equal(run("candidate"), 0);
+  save(green());
+  assert.equal(run(), 0);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].args.slice(0, 3), ["build", "--bundles", "app"]);
+  assert.deepEqual(calls[1].args.slice(0, 2), ["build", "--config"]);
+  for (const { cmd, args, opts } of calls) {
+    assert.equal(cmd, "tauri");
+    const { infoPlist } = JSON.parse(args.at(-1)).bundle.macOS;
+    assert.ok(readFileSync(infoPlist, "utf8").includes(`<key>TrantorGitSHA</key><string>${sha}</string>`));
+    assert.equal(opts.env.APPLE_SIGNING_IDENTITY, "test-signing-identity");
+  }
+});
+
+test("emergency override records the bypassed failures in stderr and the audit file", t => {
+  const { run, env, calls, messages, out } = releaseFixture(t);
+  env.TRANTOR_MAC_DRILL_OVERRIDE = "1";
+  assert.equal(run(), 0);
+  assert.equal(calls.length, 1);
+  assert.match(messages[0], /TRANTOR_MAC_DRILL_OVERRIDE=1/);
+  const event = JSON.parse(readFileSync(join(out, "mac-drill-overrides.jsonl"), "utf8"));
+  assert.equal(event.sha, sha);
+  assert.match(event.bypassed[0], /missing macOS drill report/);
 });
