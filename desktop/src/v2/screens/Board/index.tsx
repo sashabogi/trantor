@@ -1,4 +1,5 @@
 // Board lens: lanes of cards for the active project, plus the card drawer on the right (#13989).
+import { CaptureApproval } from "../CaptureApproval";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Card, HubClient } from "../../../shared/api/client";
 import { presenceMap, usePeers } from "../../../shared/presence";
@@ -90,6 +91,7 @@ export function BoardScreen({ client, project, onNavigate }: ScreenProps) {
     const kids = model.nesting.childrenOf.get(c.id);
     const shownKids = filtering && kids ? kids.filter(k => buildBoard([k], filters, presence).shown > 0) : kids;
     return <CardFace key={c.id} card={c} presence={c.assignee ? presence.get(c.assignee) : undefined} selected={open === c.id}
+      approval={c.needsApproval ? <CaptureApproval client={client} cards={[c]} onApproved={reload} /> : undefined}
       next={nextStep(c)} subagents={shownKids} forceOpenSubagents={filtering && !!shownKids?.length} onOpen={setOpen} />;
   };
   const flat = [model.todo, model.doing, model.testing, model.done, model.failed, model.blocked, model.stale].flatMap(l => [...l.cards, ...l.subagents]);

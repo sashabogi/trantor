@@ -8,6 +8,7 @@ import { hasSeen, markSeen, onSeenChange } from "../../../shared/seen";
 import { useInboxData } from "./useInboxData";
 import { itemMatches, makeInboxItems, rankInboxItems, searchInboxItems, splitStaleItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
 import { seatSeenAt } from "../../../shared/attention";
+import { CaptureDetail } from "./CaptureDetail";
 import { InboxFilters } from "./Filters";
 import { InboxList } from "./InboxList";
 import { EmptyInboxDetail, InboxDetail } from "./Detail";
@@ -18,6 +19,7 @@ const NEXT_SORT = { ranked: "newest", newest: "project", project: "ranked" } sat
 
 export function InboxScreen({ client, onNavigate }: ScreenProps) {
   const data = useInboxData(client);
+  const [filingWarning, setFilingWarning] = useState("");
   const cards = useTasks(client);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [filter, setFilter] = useState<InboxFilter>("needs");
@@ -39,8 +41,8 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
 
   useEffect(() => onSeenChange(() => setSeenVersion(version => version + 1)), []);
   const items = useMemo(() => makeInboxItems({
-    messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
-  }), [data.messages, data.proposals, data.holds, data.peers, cards]);
+    intake: data.intake, filings: data.filings, messages: data.messages, proposals: data.proposals, holds: data.holds, peers: data.peers, cards,
+  }), [data.intake, data.filings, data.messages, data.proposals, data.holds, data.peers, cards]);
   const visible = useMemo(() => searchInboxItems(
     items.filter(item => itemMatches(item, filter, settled)), search, project,
   ), [items, filter, settled, search, project]);
@@ -78,6 +80,7 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
 
   return (
     <div className="flex h-full min-h-[620px] flex-col">
+      {filingWarning && <p role="alert" className="px-4 text-v2-body text-[var(--v2-warn)]">{filingWarning}</p>}
       {data.error && <ErrorState title="Inbox unavailable" detail={data.error} stale={data.loaded} onRetry={() => void data.reload()} />}
       {data.loaded && (!data.error || items.length > 0) && <div className="flex min-h-0 flex-1">
         <InboxFilters items={items} settled={settled} filter={filter} project={project}
@@ -85,7 +88,11 @@ export function InboxScreen({ client, onNavigate }: ScreenProps) {
           onMessages={() => onNavigate("messages")} />
         <InboxList items={visible} filter={filter} selected={selectedKey} search={search} sort={sort} peers={data.peers} cards={cards}
           onSearch={setSearch} onSort={() => setSort(NEXT_SORT[sort])} onSelect={setSelectedKey} onClearStale={clearStale} filtered={!!project || filter !== "needs"} onClearFilters={() => { setProject(""); setFilter("needs"); setSearch(""); }} />
-        {selected ? (
+        {selected?.kind === "capture" ? (
+          <CaptureDetail key={selected.key} item={selected} client={client} cards={cards}
+            onLeave={() => settle(selected)} onOpen={() => onNavigate("workspace", selected.project)}
+            onFiled={errors => { setFilingWarning(errors.join(" ")); return data.reload(); }} />
+        ) : selected ? (
           <InboxDetail key={selected.key} client={client} item={selected} cards={cards} peers={data.peers}
             onSettled={settle} onOpenConversation={session => { openMessagesWith(session); onNavigate("messages"); }}
             onOpenCard={() => onNavigate("board", selected.project || undefined)} />

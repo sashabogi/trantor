@@ -47,7 +47,7 @@ export function inboxItemAttention(
   if (item.kind === "collision") {
     return attentionOf({ pendingHold: true, ts: item.ts, now });
   }
-  if (item.kind === "proposal") {
+  if (item.kind === "proposal" || item.kind === "capture") {
     return attentionOf({ pendingProposal: true, ts: item.ts, now });
   }
   const peer = peers.reduce<Peer | undefined>((best, p) => {

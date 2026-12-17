@@ -11,6 +11,7 @@ import { ago } from "../../../shared/time";
 import { rankInboxItems, splitStaleItems, type InboxFilter, type InboxItem, type InboxSort, type MessageItem } from "./model";
 
 const KIND = {
+  capture: { label: "Ticket", color: "var(--v2-warn)", icon: Shield },
   question: { label: "Question", color: "var(--v2-accent)", icon: CircleHelp },
   collision: { label: "Collision", color: "var(--v2-bad)", icon: TriangleAlert },
   proposal: { label: "Proposal", color: "var(--v2-proposal)", icon: Shield },

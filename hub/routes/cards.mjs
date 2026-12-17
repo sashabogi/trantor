@@ -99,6 +99,7 @@ export function fileCard(ctx, b, { project, status, ts, capture }) {
   rememberCapture(state, project, "card", capture, t.id, now());
   state.tasks.push(t); trimTasks(state);
   if (waits) appendCardEvent("created", t, b.by, null, status, { needsApproval: true });
+  else if (capture && t.source === "capture") appendCardEvent("created", t, b.by, null, status, { needsApproval: false });
   else appendCardEvent("created", t, b.by, null, status);
   return t;
 }

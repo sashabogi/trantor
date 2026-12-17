@@ -63,6 +63,20 @@ function clearFor(event) {
 
 function alertFor(event, state) {
   const base = { project: text(event.project, 80), silent: false, direct: false, category: "" };
+  // Use event IDs for hand-offs (one event can file several cards). Resolve the
+  // opaque device reference after authentication instead of pushing ticket text.
+  if (event.type === "intake.pending" && Number(event.id)) {
+    return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_PENDING",
+      title: "New ticket from Trantor Tickets", body: "No project attached. Start a new project?" };
+  }
+  if (event.type === "intake.filed" && Number(event.id)) {
+    return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_FILED",
+      title: event.started ? "Project started" : "Tickets filed" };
+  }
+  if (event.type === "capture.approved" && Number(event.taskId)) {
+    return { ...base, kind: event.type, id: Number(event.taskId), category: "CAPTURE_APPROVED",
+      title: "Ticket approved" };
+  }
   if (event.type === "hold.opened" && Number(event.holdId)) {
     return { ...base, kind: "hold", id: Number(event.holdId), category: "HOLD",
       title: "File hold" };
@@ -137,7 +151,7 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
     const ref = notificationReference(state, device.pubkey, delivery, markDirty);
     const aps = delivery.silent
       ? { "content-available": 1 }
-      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.project }, sound: "default" };
+      : { alert: { title: delivery.title, body: privatePreview ? "Open Trantor" : delivery.body || delivery.project }, sound: "default" };
     if (delivery.category) aps.category = delivery.category;
     const body = { v: 2, ref, aps, kind: delivery.kind, id: delivery.id };
     if (!privatePreview) {

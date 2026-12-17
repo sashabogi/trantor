@@ -119,6 +119,7 @@ type NeedsYouReason = { reason: string; detail?: string };
 
 /** The reason from the open Inbox item that ranks the seat needs-you. */
 function needsYouReason(item: InboxItem, now: number): NeedsYouReason {
+  if (item.kind === "capture") return { reason: item.title };
   if (item.kind === "collision") {
     const file = item.hold.file.split("/").pop() || item.hold.file;
     return { reason: `needs you: approve edit ${file}`, detail: item.hold.file };

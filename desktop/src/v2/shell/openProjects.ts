@@ -1,6 +1,7 @@
 // #14589: the rail's "Open projects" — the projects the operator opened, in the order they opened
 // them. State never reorders the list; closing only takes a project out of this window's set and
 // never stops its orchestrator. One mark per row, by a fixed precedence (artboard 29 §B).
+import { watchProjectStarts } from "./capture";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export const OPEN_KEY = "trantor.v2.rail.open";
@@ -70,6 +71,7 @@ export function useOpenProjects(active: string, viewing: boolean, live: string[]
       return out;
     });
   }, []);
+  useEffect(() => watchProjectStarts(name => update(cur => appendOpen(cur, [name]))), [update]);
   const liveKey = live.join("\n");
   useEffect(() => {
     if (!seeding.current) return;

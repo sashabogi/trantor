@@ -8,7 +8,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 type HubRequest = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 
+export type IntakeTicket = { intake_id: number; session: { id: string; title: string }; title: string; ts: number };
+export type IntakeResult = {
+  project: string; started: boolean; approval: "ask" | "auto"; errors: string[];
+  tickets: { intake_id: number; card: number; needs_approval: boolean }[];
+};
+
 export type Card = {
+  needsApproval?: boolean;
   id: number; project: string; title: string; status: string;
   assignee?: string; source?: string; difficulty?: string; model?: string;
   /** The SIGNED identity that actually moved the card into doing/testing/done — evidence, where
@@ -69,6 +76,8 @@ export type WorktreeStatus = {
 export type HubEvent = {
   id?: number; ts: number; type: string; project?: string;
   by?: string; taskId?: number;
+  source?: string; needsApproval?: boolean;
+  started?: boolean; tickets?: { intake_id: number; card: number }[];
   /** message events */
   msgId?: number; text?: string; toSession?: string;
   /** card events: created / moved / updated */
@@ -274,6 +283,15 @@ export class HubClient {
     return JSON.parse(res.body);
   }
 
+  intake() {
+    return this.request<{ tickets: IntakeTicket[] }>("GET", "/intake").then(r => r.tickets);
+  }
+  fileIntake(start: boolean, project: string, ids: number[]) {
+    return invoke<IntakeResult>("capture_intake", { base: this.baseUrl, start, project, ids });
+  }
+  approveCapture(id: number) {
+    return this.request<{ project: string; card: number; already?: boolean }, { id: number }>("POST", "/capture/approve", { id });
+  }
   tasks(project?: string) {
     const q = new URLSearchParams();
     if (project) q.set("project", project);

@@ -32,6 +32,7 @@ export type CardFaceProps = {
   card: BoardCard;
   presence?: PresenceState;
   selected: boolean;
+  approval?: React.ReactNode;
   next?: NextStep;
   subagents?: Card[];
   forceOpenSubagents?: boolean;
@@ -93,7 +94,7 @@ export function SubagentRollup({ items, forceOpen, onOpen }: { items: Card[]; fo
   return <Subagents items={items} forceOpen={forceOpen} onOpen={onOpen} />;
 }
 
-export function CardFace({ card, presence, selected, next, subagents, forceOpenSubagents, onOpen }: CardFaceProps) {
+export function CardFace({ card, presence, selected, approval, next, subagents, forceOpenSubagents, onOpen }: CardFaceProps) {
   const seat = card.workedBy || card.assignee;
   const age = card.status === "todo" ? ageDays(card) : 0;
   const aged = age > 7;
@@ -115,11 +116,11 @@ export function CardFace({ card, presence, selected, next, subagents, forceOpenS
         <DrillBadge card={card} />
         {aged && <Chip tone={age >= 14 ? "warn" : "neutral"} title="untouched for over a week; the reaper stales it at 14d">{age}d in todo</Chip>}
         <span title="last touched" className="min-w-0 flex-1 text-v2-small text-[var(--v2-faint)]">{card.status === "todo" ? `idle ${agoShort(card)}` : agoShort(card)}</span>
-        {next && (
+        {approval ?? (next && (
           <Button size="sm" variant="secondary" title={next.title} onClick={next.run} className="whitespace-nowrap">
             {next.label}
           </Button>
-        )}
+        ))}
       </div>
       {subagents && subagents.length > 0 && <Subagents items={subagents} forceOpen={!!forceOpenSubagents} onOpen={onOpen} />}
     </article>

@@ -380,7 +380,7 @@ export function rankFleetSeats(input: FleetAttentionInput): RankedSeat[] {
   for (const item of inboxNeedsYou) {
     if (item.kind === "collision") newest(heldEdits, item.hold.session, item);
     else if (item.kind === "proposal") newest(pendingProposals, item.proposal.session, item);
-    else if (!isDeliveryMessage(item.message)) newest(questions, item.from, item);
+    else if (item.kind === "question" && !isDeliveryMessage(item.message)) newest(questions, item.from, item);
   }
 
   const deliveryTs = new Map<string, { ts: number; unseen: boolean }>();

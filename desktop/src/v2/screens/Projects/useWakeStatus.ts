@@ -58,6 +58,11 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
     inflight.current.add(p);
     try {
       const out = await run;
+      if (out.startsWith("Orchestrator already live in ")) {
+        drop(deadlines.current, p);
+        setWakes(prev => { const next = new Map(prev); next.delete(p); return next; });
+        return out;
+      }
       const outcome = classifyWakeOutcome(out, null);
       if (outcome.kind === "woken") {
         setWakes(prev => prev.get(p)?.phase === "running" ? new Map(prev).set(p, { phase: "kickoff", step: "pending" }) : prev);
@@ -95,9 +100,11 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
   }, []);
 
   /** The classic row's Wake: the same command with the same plain kickoff the CLI then overrides. */
-  const retry = useCallback((p: string) => guardedWake(inflight.current, p, async () => {
+  const retry = useCallback((p: string, captureCard?: number) => guardedWake(inflight.current, p, async () => {
     begin(p);
-    await track(p, invokeFn<string>("project_wake", { project: p, kickoff: PLAIN_WAKE_KICKOFF })).catch(() => {});
+    const plain = { project: p, kickoff: PLAIN_WAKE_KICKOFF };
+    const args = captureCard ? { ...plain, captureCard } : plain;
+    await track(p, invokeFn<string>("project_wake", args)).catch(() => {});
   }), [invokeFn, begin, track]);
 
   useEffect(() => {

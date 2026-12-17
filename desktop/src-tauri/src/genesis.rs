@@ -357,10 +357,11 @@ pub(crate) async fn project_wake(
     app: tauri::AppHandle,
     project: String,
     kickoff: String,
+    capture_card: Option<u64>,
 ) -> Result<String, String> {
     let shown = project.trim().to_string();
     wake_trace(&shown, "start");
-    let result = project_wake_run(app, project, kickoff).await;
+    let result = project_wake_run(app, project, kickoff, capture_card).await;
     match &result {
         Ok(line) => wake_trace(&shown, &format!("ok: {line}")),
         Err(error) => wake_trace(&shown, &format!("error: {error}")),
@@ -372,6 +373,7 @@ async fn project_wake_run(
     app: tauri::AppHandle,
     project: String,
     kickoff: String,
+    capture_card: Option<u64>,
 ) -> Result<String, String> {
     let project = project.trim().to_string();
     if !valid_project_name(&project) {
@@ -426,6 +428,9 @@ async fn project_wake_run(
             PaneAgentState::Working => "working",
             PaneAgentState::NoAgent => "none",
         }));
+        if capture_card.is_some() && !matches!(state, PaneAgentState::NoAgent) {
+            return Ok(format!("Orchestrator already live in {pane}"));
+        }
         match state {
             // A LIVE idle orchestrator: deliver the kickoff straight into it — no reopen, no
             // stacking, no "already has a live orchestrator" refusal the operator cannot see
@@ -480,7 +485,10 @@ async fn project_wake_run(
         // signed board, so a brief wakes into the crew's PRD review and a blank project wakes
         // plainly. The app's own `kickoff` is the fallback for a CLI that cannot answer. The
         // selector blocks on a signed hub read, so it runs off the async runtime's threads.
-        let kickoff = cli_decided_kickoff(&project, &dir, kickoff).await;
+        let kickoff = match capture_card {
+            Some(id) => capture_kickoff(id),
+            None => cli_decided_kickoff(&project, &dir, kickoff).await,
+        };
         // The reopened session is BOOTING (#6139): a prompt fired straight after `trantor open`
         // never reaches it. Ride the handoff chain's ladder; the progress callback feeds the row.
         let KickoffReport { outcome, attempts, elapsed_secs } =
@@ -491,6 +499,12 @@ async fn project_wake_run(
         });
     });
     Ok(reopened_label(&pane))
+}
+
+// Ordinary genesis can recap and wait. A released ticket is a request to start work.
+// Only the numeric card reference crosses into the prompt, never the ticket text.
+fn capture_kickoff(id: u64) -> String {
+    format!("Read Capture card #{id} with relay_board. Verify it belongs to this project and is released for work, then start it. Check the board for other released tickets from the same hand-off. Leave tickets awaiting approval untouched.")
 }
 
 /// The CLI decides the kickoff (#6112): it alone holds the checkout's docs/PRD.md AND the signed
@@ -509,6 +523,13 @@ async fn cli_decided_kickoff(project: &str, dir: &Path, fallback: String) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_wake_directs_the_orchestrator_to_the_released_card() {
+        let prompt = capture_kickoff(123);
+        assert!(prompt.contains("#123") && prompt.contains("start it"));
+        assert!(prompt.contains("awaiting approval untouched"));
+    }
 
     fn args() -> ProjectNewArgs {
         ProjectNewArgs {

@@ -8,6 +8,8 @@ import { HubClient, type Card, type HubEvent, type Message, type Peer, type Prop
 import { hasSeen } from "../../../shared/seen";
 import { openInboxItem, takeInboxItem } from "../../shell/inboxIntent";
 import { takeMessagesFocus } from "../../shell/messagesFocus";
+import { captureWake, useCaptureEvents } from "../../shell/capture";
+import { useOpenProjects } from "../../shell/openProjects";
 import { InboxScreen } from "./index";
 import { asksSomething, makeInboxItems, questionWaits, rankInboxItems, splitStaleItems } from "./model";
 
@@ -98,6 +100,130 @@ describe("InboxScreen", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("groups a hand-off, scopes File to its IDs and leaves other sessions waiting", async () => {
+    const client = new HubClient("http://test");
+    mockIPC(command => command === "identity_name" ? "operator" : command === "known_projects" ? ["demo"] : null);
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [], cursor: 0 });
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "events").mockResolvedValue({ events: [] });
+    const tickets = [1, 2, 3].map(id => ({ intake_id: id, ts: 10 - id, title: `Ticket ${id}`,
+      session: { id: id === 3 ? "other" : "first", title: "Recording" } }));
+    vi.spyOn(client, "intake").mockResolvedValueOnce(tickets).mockResolvedValue(tickets.slice(2));
+    const file = vi.spyOn(client, "fileIntake").mockResolvedValue({ project: "demo", started: false, tickets: [], errors: [], approval: "ask" });
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find(b => b.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+    };
+    await click("Start new project");
+    expect(host.textContent).toContain("Project name");
+    await click("File into…");
+    const select = host.querySelector("select");
+    if (!select) throw new Error("Missing project picker");
+    await act(async () => { select.value = "demo"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click("File");
+    expect(file).toHaveBeenCalledWith(false, "demo", [1, 2]);
+    expect(host.textContent).toContain("Ticket 3");
+    await click("Leave");
+    expect(file).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("opens a started project in the rail and wakes only on release or explicit AUTO", async () => {
+    const client = new HubClient("http://test");
+    const wake = vi.fn().mockResolvedValue(true);
+    const add = vi.fn();
+    const report = vi.fn();
+    const events = vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "tasks").mockResolvedValue([]);
+    mockIPC(command => command === "orchestrator_states" ? {} : null);
+    function Shell() {
+      useCaptureEvents(client, add, wake, report);
+      const rail = useOpenProjects("", false, []);
+      return <div>{rail.open.join(",")}</div>;
+    }
+    await act(async () => root.render(<Shell />));
+    const push = events.mock.calls[0][0];
+    const ticket = { ts: 10, project: "demo", taskId: 123, type: "created", source: "capture" };
+    await act(async () => {
+      push({ ...ticket, needsApproval: true });
+      push({ ts: 11, project: "demo", type: "intake.filed", started: true });
+    });
+    expect(add).toHaveBeenCalledWith("demo");
+    expect(host.textContent).toBe("demo");
+    expect(wake).not.toHaveBeenCalled();
+    await act(async () => push({ ...ticket, type: "capture.approved" }));
+    await act(async () => push({ ...ticket, type: "capture.approved" }));
+    expect(wake.mock.calls).toEqual([["demo", 123]]);
+    await act(async () => push({ ...ticket, taskId: 124, needsApproval: false }));
+    expect(wake).toHaveBeenCalledWith("demo", 124);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("never interrupts a live orchestrator and coalesces simultaneous releases", async () => {
+    mockIPC(command => command === "orchestrator_states" ? { live: "idle" } : "http://pinned");
+    const wake = vi.fn().mockResolvedValue(true);
+    const release = captureWake(wake, vi.fn());
+    await release("live", 81);
+    await release("cold", 82, "http://other");
+    expect(wake).not.toHaveBeenCalled();
+    await Promise.all([release("cold", 82), release("cold", 83)]);
+    expect(wake.mock.calls).toEqual([["cold", 82]]);
+  });
+
+  it("starts only the selected hand-off, then opens and approves the resulting cards", async () => {
+    const client = new HubClient("http://test");
+    const navigate = vi.fn();
+    vi.spyOn(client, "inbox").mockResolvedValue({ messages: [], cursor: 0 });
+    vi.spyOn(client, "peers").mockResolvedValue([]);
+    vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
+    vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
+    vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
+    const tickets = [40, 41].map(card => ({ card, intake_id: card - 30, needs_approval: true }));
+    vi.spyOn(client, "intake").mockResolvedValueOnce(tickets.map(row => ({ ...row, ts: 10, title: "Ticket",
+      session: { id: "a", title: "Session" } }))).mockResolvedValue([]);
+    vi.spyOn(client, "events").mockResolvedValueOnce({ events: [] }).mockResolvedValue({
+      events: [{ type: "intake.filed", started: true, project: "demo", tickets, ts: 12, id: 1 }] });
+    const file = vi.spyOn(client, "fileIntake").mockResolvedValue({ project: "demo", started: true, approval: "ask", tickets, errors: [] });
+    const approve = vi.spyOn(client, "approveCapture").mockImplementation(async card => ({ project: "demo", card }));
+    vi.spyOn(client, "tasks").mockResolvedValueOnce([]).mockResolvedValueOnce(tickets.map(row => ({
+      ...card(row.card, "todo"), project: "demo", needsApproval: true }))).mockResolvedValue([]);
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={navigate} />));
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find(b => b.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+    };
+    await click("Start new project");
+    const field = host.querySelector('form input');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "demo");
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Start");
+    expect(file).toHaveBeenCalledWith(true, "demo", [10, 11]);
+    expect(host.textContent).toContain("demo started: 2 tickets waiting for your approval");
+    await click("Open");
+    expect(navigate).toHaveBeenCalledWith("workspace", "demo");
+    expect(approve).not.toHaveBeenCalled();
+    await click("Approve");
+    expect(approve.mock.calls).toEqual([[40], [41]]);
+    expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("counts only still-gated cards in the started project", () => {
+    const waiting = { ...card(20, "todo"), needsApproval: true };
+    const items = makeInboxItems({ cards: [waiting, card(21, "todo")], peers: [], proposals: [], holds: [], messages: [],
+      filings: [{ id: 100, ts: 10, type: "intake.filed", started: true, project: "trantor",
+        tickets: [{ intake_id: 1, card: 20 }, { intake_id: 2, card: 21 }] }] });
+    expect(items).toMatchObject([{ title: "trantor started: 1 ticket waiting for your approval", waiting: [waiting] }]);
   });
 
   it("opens the requested item after loading and retargets an already mounted Inbox", async () => {
