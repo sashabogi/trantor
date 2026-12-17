@@ -9,10 +9,8 @@ import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 
-// The three fields that make a card heavy (#6983): its note log, its status history, and its
-// checklist. All three are per-card detail nobody reads off a board — a board shows how many notes
-// a card carries, never their text. Dropping them is what turns a 1.55MB read into 0.26MB.
-const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread"]);
+// Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
+const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys"]);
 // #7968: the shape hollow-move.mjs posts — { base, changed[], unindexed[], dependents } or
 // { unavailable: true }; anything else is dropped so a stray payload cannot bloat the log.
 const BLAST_PATHS_MAX = 40;

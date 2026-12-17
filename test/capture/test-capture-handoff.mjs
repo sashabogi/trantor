@@ -1,4 +1,5 @@
 import { drillEnv } from "../drill-env.mjs";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
@@ -334,6 +335,62 @@ try {
       text: "Today.", at: new Date(answered.thread[2].at).toISOString(), re: followup.id });
     assert.equal(answered.open_question, question.id);
     assert.equal(answered.status, "doing");
+  });
+
+  const replyFile = join(dir, "answer.txt");
+  const answerText = "Billing.\nUse the current invoice.";
+  writeFileSync(replyFile, answerText);
+  const reply = key => cli(["--reply", statusSource, "status/1", "--text-file", replyFile, "--by", "Sam Rivera", "--key", key]);
+  const key = randomUUID();
+  const sent = await reply(key);
+  const repeatedReply = await reply(key);
+  const current = (await cli(["--status", statusSource])).output.tickets[0];
+  check("a recorder reply prints the ticket, and a retry after the ask closes is harmless", () => {
+    assert.equal(sent.code, 0, JSON.stringify(sent));
+    assert.deepEqual(sent.output, current);
+    assert.deepEqual(repeatedReply, sent);
+    assert.equal(current.open_question, null);
+    assert.equal(current.thread.length, 4);
+    const answer = current.thread.at(-1);
+    assert.deepEqual(answer, { id: answer.id, from: "recorder", by: "Sam Rivera", kind: "answer",
+      text: answerText, at: new Date(answer.at).toISOString(), re: question.id });
+  });
+  const refusedReply = await reply(randomUUID());
+  check("a new key without an open question exits 1", () => {
+    assert.equal(refusedReply.code, 1);
+    assert.match(refusedReply.output.errors[0], /no open question/i);
+  });
+  const next = await ask("Which row?");
+  const late = await reply(key);
+  check("replaying a key never consumes the next question", () => {
+    assert.equal(late.code, 0);
+    assert.equal(late.output.open_question, next.id);
+    assert.equal(late.output.status, "blocked");
+    assert.equal(late.output.thread.length, 5);
+  });
+  const stale = await fetch(hub.base + "/capture/reply", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ project: "demo", card: firstCard, re: question.id, from: "capture-test:demo", by: "Sam", key: randomUUID(), text: "Late" }) });
+  check("a competing answer to an earlier ask cannot land on a new ask", () => assert.equal(stale.status, 409));
+  writeFileSync(replyFile, "The first row.");
+  const resumed = await reply(randomUUID());
+  const inbox = (await api("/inbox?session=seat%3Ademo&since=0&peek=1")).messages;
+  const contracts = (await api("/contracts?session=seat%3Ademo")).contracts;
+  const logs = (await api(`/card?id=${firstCard}`)).task.log;
+  check("the direct wake settles the exact ask, moves blocked to doing, and notes each reply once", () => {
+    assert.equal(resumed.code, 0);
+    assert.equal(resumed.output.status, "doing");
+    assert.equal(resumed.output.open_question, null);
+    const deliveries = inbox.filter(m => m.from === "capture-test:demo" && m.to === "seat:demo");
+    assert.deepEqual(deliveries.map(m => m.re), [question.id, next.id]);
+    for (const m of deliveries) {
+      assert.notEqual(m.wake, false);
+      assert.equal(m.kind, "delivery");
+      assert.equal(contracts.find(c => c.id === m.re).answer.id, m.id);
+      assert.equal(logs.filter(row => row.text.includes(m.text)).length, 1);
+    }
+    assert.equal(deliveries[1].id, resumed.output.thread.at(-1).id);
+    assert.match(deliveries[1].text, /Sam Rivera.*The first row\./);
+    assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
   });
 
   const intakeSource = bundle("intake", true);
