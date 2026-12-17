@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.120 (2026-12-17)
+
+- Fixed: the window could reopen off-screen or far too wide, especially after full screen on an iPad display. It now reopens as a normal window that fits a screen that is actually connected, never in full screen, and its contents always fill the window.
+
 ## Trantor 2.1.119 (2026-12-17)
 
 - Fixed: since 2.1.117 the app could draw its contents in only the top-left part of the window on a Retina screen or an iPad display. The window size change from 2.1.117 is taken back while it is redone.
