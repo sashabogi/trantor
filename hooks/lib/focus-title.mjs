@@ -14,13 +14,8 @@ const HARNESS_MARKERS = [
 ];
 export const isHarnessInjection = (t) => HARNESS_MARKERS.some(m => String(t || "").startsWith(m));
 
-// Prompts trantor itself types into a session. They arrive as ordinary prompts, so each one used to
-// become the session's focus card and its header: after a baton pass every project read "You have
-// just taken over via handoff…" (#16829). A closed list of prefixes, each named by its sender:
-//   handoff kickoff   desktop succession KICKOFF_PROMPT, bin/baton-pane.mjs, hooks/lib/handoff.mjs RECAP_CMD
-//   crew boot prompt  bin/crew-runner.mjs
-//   runner wake       bin/crew-runner.mjs bus delivery
-//   duty nudge        lib/duty-nudges.mjs dutyNudgeDirective
+// Prompts trantor itself types (handoff kickoff, crew boot, runner wake, duty nudge) arrive as
+// ordinary prompts and used to become every session's focus card and header (#16829).
 // desktop/src/v2/screens/Workspace/sessionTitle.ts carries the same list for the Chat header.
 const BOILERPLATE_PREFIXES = [
   "You have just taken over via handoff",
