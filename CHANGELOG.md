@@ -4,6 +4,14 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.117 (2026-12-17)
+
+- Tickets from Trantor Tickets that are not attached to a project show up in your Inbox, with Start new project, File into a project, or Leave.
+- When a project is started from a ticket, it appears in Open Projects right away, and the Inbox asks you to approve its tickets. Approving starts the project's orchestrator, which picks up the work. Projects set to work automatically skip the approval.
+- Approve also appears on Capture tickets on the board.
+- Fixed: the window could reopen far too wide and partly off-screen, especially with an iPad as a second display. The app now checks the saved size and position against your screens, and never saves a size larger than the screen.
+- Browser tabs and previews you cannot see are released after a short while and reload when you come back, so fewer pages stay alive in the background.
+
 ## Trantor 2.1.116 (2026-12-17)
 
 - Fixed: closing the browser from Wide or Side could leave the page drawn as a white block over the chat. Closing now hides the page, and reopening brings it back where it was.
