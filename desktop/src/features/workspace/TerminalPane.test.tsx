@@ -15,7 +15,7 @@ import { plainDragEnabled } from "./terminalSettings";
 import { TerminalSelectionRow } from "../../v2/screens/Settings/GeneralPages";
 import { watchSelectionDraft } from "../../v2/screens/Workspace/selectionDraft";
 import { takeOpenIntent } from "../../v2/shell/openIntent";
-import { recoverFromContextLoss, TerminalPane } from "./TerminalPane";
+import { recoverFromContextLoss, revealTerminalPrompt, TerminalPane } from "./TerminalPane";
 import { quotePaths } from "./quotePaths";
 import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "./terminalDouble";
 
@@ -132,6 +132,11 @@ describe("TerminalPane", () => {
       terminal.scrollToBottom();
       await show(true);
       expect(terminal.buffer.active.viewportY).toBe(0);
+      await show(false);
+      act(() => revealTerminalPrompt("long", "pane-1"));
+      await show(true);
+      latest();
+      expect(host.querySelector('[role="status"]')?.textContent).toContain("Answer this one in the terminal");
       viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, bubbles: true }));
       terminal.scrollToBottom();
       await frame();

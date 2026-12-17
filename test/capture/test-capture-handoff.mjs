@@ -1,3 +1,5 @@
+import { owesReadContract } from "../../lib/turn-policy.mjs";
+import { orchestratorBrief } from "../../lib/dispatcher/preflight.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -10,6 +12,9 @@ import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { captureThread, openQuestion } from "../../hub/capture-thread.mjs";
 import { readBundle, validateCapture } from "../../lib/capture/bundle.mjs";
 import { handoff } from "../../lib/capture/handoff.mjs";
 import { lockBundle } from "../../lib/capture/receipt.mjs";
@@ -81,7 +86,41 @@ async function cli(args, url = hub.base, overrides = {}) {
 }
 const options = source => ({ project: "demo", source, checkout, sender: "capture-test:demo", request: api, recipient: async () => "orch:demo" });
 
+async function relayAsk(card, session, run) {
+  const client = new Client({ name: "capture-ask", version: "1" });
+  const role = session === "orch:demo" ? { TRANTOR_ORCH: "demo" } : { TRANTOR_SEAT: "1" };
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, "mcp.mjs")], cwd: root,
+      env: { ...env, ...role, RELAY_URL: hub.base, RELAY_SESSION: session, RELAY_PROJECT: "demo" }, stderr: "pipe" }));
+    return await run((question, to) => client.callTool({ name: "relay_ask", arguments: { card, question, to } }));
+  } finally { await client.close(); }
+}
+
 try {
+  const project = "demo";
+  const crewAsk = (card, id, seat) => ({ project, id, ts: id, kind: "ask", from: `${seat}:${project}`, to: `orch:${project}`, text: `❓ ask on #${card}: Clarify?` });
+  const cached = msg => ({ id: msg.id, kind: "question", from: "agent", by: msg.from, text: "Clarify?", at: new Date(msg.ts).toISOString() });
+  check("#17040 crew asks 48134 and 48185 stay private even in pre-upgrade card snapshots", () => {
+    const messages = [crewAsk(17040, 48134, "codex-12"), crewAsk(17040, 48185, "codex-13")];
+    const task = { id: 17040, project, captureThread: messages.map(cached) };
+    assert.deepEqual(captureThread(task, messages), []);
+    assert.equal(openQuestion(captureThread(task, [])), null);
+  });
+  check("#17060 crew exchange stays private and reply 48233 settles 48232 if addressed to the recorder", () => {
+    const ask = crewAsk(17060, 48232, "codex-2");
+    const answer = { project, id: 48233, ts: 48233, from: "operator", to: ask.to, re: ask.id, text: "Approved" };
+    const task = { id: 17060, project, status: "testing", captureThread: [cached(ask), { id: answer.id, from: "operator", kind: "answer", re: ask.id }] };
+    assert.deepEqual(captureThread(task, [ask, answer]), []);
+    const thread = captureThread(task, [{ ...ask, to: "recorder" }, answer]);
+    assert.equal(thread.length, 2);
+    assert.equal(thread[1].kind, "answer");
+    assert.equal(thread[1].re, 48232);
+    assert.equal(thread[1].id, 48233);
+    assert.equal(openQuestion(thread), null);
+    const saved = captureThread({ ...task, captureThread: thread }, []);
+    assert.deepEqual(saved, thread);
+    assert.equal(openQuestion(saved), null);
+  });
   const manifest = read(join(fixtures, "schemas/fixtures/manifest.json"));
   for (const entry of manifest.cases.filter(item => item.schema !== "bridge.v1.json")) {
     const raw = readFileSync(join(fixtures, "schemas/fixtures", entry.file), "utf8");
@@ -310,28 +349,52 @@ try {
   const otherProject = await hubRead(`/capture/status?project=other&cards=${firstCard}&message=${filed.message.id}`);
   check("hub status read never answers for another project's cards or message", () => assert.deepEqual(otherProject.body, { project: "other", cards: [], message: { id: filed.message.id, read: false } }));
   check("status never writes or locks the bundle", () => { assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes); assert.equal(existsSync(join(statusSource, "handoff.lock")), false); });
-  const ask = text => api("/send", { from: "seat:demo", to: "orch:demo", kind: "ask", project: "demo", text: `❓ ask on #${firstCard}: ${text}` });
-  const question = await ask(`Which tab? See #${secondCard}.`);
+  await relayAsk(firstCard, "seat:demo", async ask => {
+    const denied = await ask("Private", "recorder");
+    assert.equal(denied.isError, true);
+    for (const to of [undefined, "crew"]) {
+      const sent = await ask("Internal question", to);
+      assert.ok(!sent.isError, sent.content[0].text);
+      const question = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.at(-1);
+      const ticket = (await api(`/capture/status?project=demo&cards=${firstCard}`)).cards[0];
+      check(`relay_ask ${to ?? "default"} blocks privately and reaches the orchestrator`, () => {
+        assert.equal(question.kind, "ask");
+        assert.equal(question.from, "seat:demo");
+        assert.equal(ticket.status, "blocked");
+        assert.equal(ticket.note, "");
+        assert.equal(ticket.open_question, null);
+        assert.deepEqual(ticket.thread, []);
+      });
+      await api("/send", { from: "orch:demo", to: "seat:demo", project: "demo", text: "Crew answer", re: question.id });
+      const resumed = (await api(`/capture/status?project=demo&cards=${firstCard}`)).cards[0];
+      assert.equal(resumed.status, "doing");
+      assert.equal(resumed.note, "");
+      assert.deepEqual(resumed.thread, []);
+    }
+  });
+  const ask = text => api("/send", { from: "orch:demo", to: "recorder", kind: "ask", project: "demo", text: `❓ ask on #${firstCard}: ${text}` });
+  const sentQuestion = await relayAsk(firstCard, "orch:demo", send => send(`Which tab? See #${secondCard}.`, "recorder"));
+  assert.ok(!sentQuestion.isError, sentQuestion.content[0].text);
+  const question = (await api(`/card?id=${firstCard}`)).messages.at(-1);
   const followup = await ask("Which date?");
   await api("/send", { from: "other:elsewhere", to: "seat:demo", project: "elsewhere", text: "Wrong project", re: followup.id });
-  await api("/send", { from: "orch:demo", to: "other:demo", project: "demo", text: "Wrong recipient", re: followup.id });
   const blocked = await cli(["--status", statusSource]);
   check("relay_ask blocks only its first referenced card and exposes the newest unanswered question", () => {
     const [ticket, sibling] = blocked.output.tickets;
     assert.equal(ticket.status, "blocked");
     assert.equal(ticket.open_question, followup.id);
     assert.deepEqual(ticket.thread, [question, followup].map(({ id }, i) => ({
-      id, from: "agent", by: "seat:demo", kind: "question", text: i ? "Which date?" : `Which tab? See #${secondCard}.`,
+      id, from: "agent", by: "orch:demo", kind: "question", text: i ? "Which date?" : `Which tab? See #${secondCard}.`,
       at: new Date(ticket.thread[i].at).toISOString(),
     })));
     assert.deepEqual(sibling.thread, []);
     assert.equal(sibling.open_question, null);
   });
-  const operator = await api("/send", { from: "orch:demo", to: "seat:demo", project: "demo", text: "Today.", re: followup.id });
+  const operator = await api("/send", { from: "operator:demo", to: "seat:demo", project: "demo", text: "Today.", re: followup.id });
   const answered = (await cli(["--status", statusSource])).output.tickets[0];
-  check("an operator answer needs no card reference and leaves the earlier ask open", () => {
+  check("a reply to another session closes the referenced ask and leaves the earlier ask open", () => {
     assert.deepEqual(answered.thread.slice(0, 2), blocked.output.tickets[0].thread);
-    assert.deepEqual(answered.thread[2], { id: operator.id, from: "operator", by: "orch:demo", kind: "answer",
+    assert.deepEqual(answered.thread[2], { id: operator.id, from: "operator", by: "operator:demo", kind: "answer",
       text: "Today.", at: new Date(answered.thread[2].at).toISOString(), re: followup.id });
     assert.equal(answered.open_question, question.id);
     assert.equal(answered.status, "doing");
@@ -373,14 +436,15 @@ try {
   check("a competing answer to an earlier ask cannot land on a new ask", () => assert.equal(stale.status, 409));
   writeFileSync(replyFile, "The first row.");
   const resumed = await reply(randomUUID());
-  const inbox = (await api("/inbox?session=seat%3Ademo&since=0&peek=1")).messages;
-  const contracts = (await api("/contracts?session=seat%3Ademo")).contracts;
+  const inbox = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages;
+  const contracts = (await api("/contracts?session=orch%3Ademo")).contracts;
   const logs = (await api(`/card?id=${firstCard}`)).task.log;
   check("the direct wake settles the exact ask, moves blocked to doing, and notes each reply once", () => {
     assert.equal(resumed.code, 0);
     assert.equal(resumed.output.status, "doing");
     assert.equal(resumed.output.open_question, null);
-    const deliveries = inbox.filter(m => m.from === "capture-test:demo" && m.to === "seat:demo");
+    const deliveries = inbox.filter(m => m.from === "capture-test:demo" && m.to === "orch:demo" && m.re);
+    assert.match(orchestratorBrief(), /relay_ask with to: "recorder"/);
     assert.deepEqual(deliveries.map(m => m.re), [question.id, next.id]);
     for (const m of deliveries) {
       assert.notEqual(m.wake, false);
@@ -390,6 +454,56 @@ try {
     }
     assert.equal(deliveries[1].id, resumed.output.thread.at(-1).id);
     assert.match(deliveries[1].text, /Sam Rivera.*The first row\./);
+    assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
+  });
+
+  const pending = await ask("Which account?");
+  const bumpText = "Any update on my ticket?";
+  writeFileSync(replyFile, bumpText);
+  const bumpArgs = ["--ask", statusSource, "status/1", "--text-file", replyFile, "--by", "Sam Rivera", "--key", randomUUID()];
+  const bump = await cli(bumpArgs);
+  const retry = await cli(bumpArgs);
+  const bumped = (await cli(["--status", statusSource])).output.tickets[0];
+  const bumpMessages = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.filter(m => m.text.includes(bumpText));
+  const bumpLogs = (await api(`/card?id=${firstCard}`)).task.log.filter(row => row.text.includes(bumpText));
+  const recorderContracts = async () => (await api("/contracts?session=capture-test%3Ademo")).contracts;
+  const waiting = await recorderContracts();
+  check("a bump wakes the project orchestrator once and leaves the agent question open", () => {
+    assert.equal(bump.code, 0, JSON.stringify(bump));
+    assert.deepEqual(retry, bump);
+    assert.deepEqual(bump.output, bumped);
+    assert.equal(bumped.status, "blocked");
+    assert.equal(bumped.open_question, pending.id);
+    assert.equal(bumpLogs.length, 1);
+    assert.equal(bumpMessages.length, 1);
+    const [message] = bumpMessages;
+    assert.equal(message.from, "capture-test:demo");
+    assert.equal(message.to, "orch:demo");
+    assert.equal(message.kind, "contract");
+    assert.ok(owesReadContract(message, "orch:demo"));
+    assert.equal(waiting.find(c => c.id === message.id).disposition, "waiting");
+    const row = bumped.thread.at(-1);
+    assert.deepEqual(row, { id: message.id, from: "recorder", by: "Sam Rivera", kind: "question",
+      text: bumpText, at: new Date(message.ts).toISOString() });
+    assert.match(orchestratorBrief(), /Capture bump.*relay_send.*plain words/);
+  });
+  const response = { from: "orch:demo", to: "capture-test:demo", project: "demo", re: bumpMessages[0].id,
+    text: "We need the account name before we can continue." };
+  await api("/send", { ...response, from: "other:demo", text: "Different sender" });
+  await api("/send", { ...response, to: "seat:demo", text: "Different recipient" });
+  const update = await api("/send", response);
+  const settled = await recorderContracts();
+  const afterBump = (await cli(["--status", statusSource])).output.tickets[0];
+  const replay = await cli(bumpArgs);
+  check("only the orchestrator's direct answer appears and a retry returns the current ticket", () => {
+    assert.equal(settled.find(c => c.id === response.re).answer.id, update.id);
+    assert.deepEqual(afterBump.thread.slice(0, -1), bumped.thread);
+    const row = afterBump.thread.at(-1);
+    assert.deepEqual(row, { id: update.id, from: "agent", by: response.from, kind: "answer",
+      text: response.text, re: response.re, at: new Date(row.at).toISOString() });
+    assert.equal(afterBump.status, "blocked");
+    assert.equal(afterBump.open_question, pending.id);
+    assert.deepEqual(replay.output, afterBump);
     assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
   });
 

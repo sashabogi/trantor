@@ -10,7 +10,7 @@ import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
-const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys"]);
+const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureBumps"]);
 // #7968: the shape hollow-move.mjs posts — { base, changed[], unindexed[], dependents } or
 // { unavailable: true }; anything else is dropped so a stray payload cannot bloat the log.
 const BLAST_PATHS_MAX = 40;
@@ -604,7 +604,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const ids = String(q.cards || "").split(",").map(Number).filter(Number.isInteger).slice(0, 200);
       const messages = state.messages.filter(m => (m.kind === "ask" || m.re) && canon(m.project) === proj);
       const cards = state.tasks.filter(t => ids.includes(t.id) && canon(t.project) === proj).map(task => {
-        const thread = captureThread(task, messages);
+        const thread = captureThread(task, messages).map(({ to: _to, ...row }) => row);
         return { ...cardRow(task), thread, open_question: openQuestion(thread)?.id ?? null };
       });
       const messageId = Number(q.message);

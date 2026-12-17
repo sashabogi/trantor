@@ -1899,7 +1899,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     vi.unstubAllGlobals();
   });
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
-  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]")) => {
+  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]"), openTerminal?: () => void) => {
     const { deps, handlers } = makeDeps();
     const logs: string[] = [];
     const original = deps.invoke;
@@ -1923,10 +1923,29 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     const fire = async (event: string, payload: AskEventPayload | Status) => {
       await act(async () => { for (const cb of handlers.get(event) ?? []) cb({ payload }); });
     };
-    await act(async () => { root.render(<Chat project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
+    await act(async () => { root.render(<Chat onOpenTerminal={openTerminal} project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     const status = (value: string) => fire("orch-status", { project: "p", generation: 1, pane: "surf1", status: value });
     return { fire, status, answer, logs };
   };
+
+  it("opens Terminal once and copies Other when delivery finds a changed prompt", async () => {
+    const openTerminal = vi.fn();
+    const { fire, status, answer } = await mount(undefined, openTerminal);
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    await status("blocked");
+    await fire("orch-ask", question);
+    answer.mockRejectedValueOnce("The terminal prompt changed. Nothing was sent.");
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="Other"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Wait until Friday");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { button("Send")!.click(); });
+    expect(writeText).toHaveBeenCalledWith("Wait until Friday");
+    expect(openTerminal).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("Nothing was sent");
+  });
 
   it("keeps only the replacement, ignores late closes and unlocks Send on unblock", async () => {
     const { fire, status, answer } = await mount();

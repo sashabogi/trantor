@@ -11,7 +11,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ChevronDown, ChevronRight, PanelBottom, PanelBottomClose, PanelRight, PanelRightClose, Wrench } from "lucide-react";
 import { orchestratorOf, surfaceFor, type HerdrSeat } from "../workspace/herdr";
-import { DEFAULT_TERMINAL_DEPS, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
+import { DEFAULT_TERMINAL_DEPS, revealTerminalPrompt, TerminalPane, type TerminalDeps } from "../workspace/TerminalPane";
 import { bannerCountdown, type HandoffCountdown } from "./banner";
 import { clearQueuedEchoes, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
@@ -69,6 +69,7 @@ type TerminalDialog = {
   text: string;
   options: { id: string; label: string }[];
 };
+const STALE_PROMPT = "The terminal prompt changed. Nothing was sent.";
 type PromptPick = { answers: AskAnswerOut[] } | { choice: string };
 type PromptAnswer = PromptPick & {
   generation: number;
@@ -1208,7 +1209,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               ` offer_changed=${current !== ask} status=${arbiterRef.current.value} visible=${ask.visible}` +
               ` kind=${ask.kind ?? "legacy"} screen=unread sidecar=unread`,
           }).catch(() => {});
-          throw new Error("The terminal prompt changed. Nothing was sent.");
+          throw new Error(STALE_PROMPT);
         }
         return deps.answerAtSession({
           generation: active.generation, sessionId: ask.session_id, project, toolId: ask.tool_use_id,
@@ -1226,9 +1227,16 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         line: `ask answer rejected session=${ask.session_id} tool=${ask.tool_use_id ?? "null"} ts=${Date.now()} error=${message}`,
       }).catch(() => {});
       if (answering.current === ask) answering.current = null;
+      if (message === STALE_PROMPT && watchRef.current === active && onOpenTerminal) {
+        const other = "answers" in pick ? pick.answers.map(a => a.other).filter(Boolean).join("\n") : "";
+        if (other) void navigator.clipboard?.writeText(other).catch(() => {});
+        revealTerminalPrompt(project, ask.target);
+        onOpenTerminal();
+        return;
+      }
       throw error;
     }
-  }, [deps, invokeFn, project, sync, active, binding, target, input]);
+  }, [deps, invokeFn, project, sync, active, binding, target, input, onOpenTerminal]);
   const side = dock === "right";
   const hosted = dock === "pane";
 

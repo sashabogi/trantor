@@ -41,3 +41,14 @@ hubs answer 404 there, and the command then uses `/tasks?fields=slim&card=`, `/p
 The hand-off message now lists each card number and asks the receiving orchestrator to
 assign and move the cards as work goes, because a card worked without being moved reads
 `todo` here.
+
+## Asking for an update
+
+`trantor capture-handoff --ask <bundle> <ticket-id> --text-file <path> --by <name> --key <uuid> --json`
+returns the updated ticket entry. Reuse the UUID when retrying the same question.
+The hub notes the question on the card and sends a contract to the project's registered
+orchestrator. The orchestrator checks the card and answers the sender with `relay_send`,
+setting `re` to the bump message id.
+
+The thread pairs a recorder question with an agent answer by that id. Neither message
+changes the card status or the agent question awaiting a recorder reply in `open_question`.

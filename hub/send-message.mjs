@@ -1,3 +1,4 @@
+import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
 import { asString } from "../lib/decode.mjs";
 import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
@@ -5,7 +6,7 @@ import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
-export function sendCaptureReply(ctx, auth, b) {
+export function sendCaptureMessage(ctx, auth, b, ask) {
   const project = ctx.canon(b.project);
   const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && t.source === "capture");
   if (!task) return { code: 404, payload: { error: "Capture card not found" } };
@@ -13,18 +14,27 @@ export function sendCaptureReply(ctx, auth, b) {
   const by = asString(b.by)?.trim();
   const text = ctx.stripNulText(asString(b.text)).trim();
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key) || !by || /[\r\n\0]/.test(by) || !text) {
-    return { code: 400, payload: { error: "A UUID key, recorder name and non-empty answer are required" } };
+    return { code: 400, payload: { error: "A UUID key, recorder name and non-empty text are required" } };
   }
-  const prior = task.captureReplyKeys?.[key];
+  const operationKey = ask ? `ask:${key}` : key;
+  const prior = task.captureReplyKeys?.[operationKey];
   if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
   const thread = captureThread(task, ctx.state.messages);
+  const from = auth?.identity?.name || b.from;
+  const recorder = { card: task.id, key: operationKey, by, text, thread, ask };
+  if (ask) {
+    const to = registeredOrchestrator(ctx.state.peers, { project, session: from });
+    if (!to) return { code: 409, payload: { error: "No orchestrator registered for this project" } };
+    return sendMessage(ctx, auth, { project, from, to, kind: "contract",
+      text: `Capture bump on #${task.id}. Check the card and reply this turn with relay_send to the sender, re set to this message id. Explain the current state and what it waits on in plain words.
+${by} asks: ${text}` }, recorder);
+  }
   const question = openQuestion(thread);
   if (!question) return { code: 409, payload: { error: "No open question on this ticket" } };
   if (question.id !== b.re) return { code: 409, payload: { error: "The open question changed. Refresh the ticket before replying." } };
-  const from = auth?.identity?.name || b.from;
   if (from === question.by) return { code: 409, payload: { error: "The asking session cannot wake itself" } };
   return sendMessage(ctx, auth, { project, from, to: question.by, kind: "delivery", re: question.id,
-    text: `Capture reply on #${task.id} from ${by}: ${text}` }, { card: task.id, key, by, text, thread });
+    text: `Capture reply on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
 export function sendMessage(ctx, auth, b, recorder) {
@@ -45,6 +55,14 @@ export function sendMessage(ctx, auth, b, recorder) {
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
   const rawProject = String(b.project || fromProj || "").slice(0, 80);
   const project = key ? ctx.canon(rawProject) : rawProject;
+  if (kind === "ask" && b.to === "recorder") {
+    const peer = state.peers[b.from];
+    if (peer?.kind !== "orch" || peer.project !== project) return reply(403, { error: "Only the project orchestrator can ask the recorder" });
+    const card = askCard(text);
+    if (!state.tasks.some(t => t.id === card && t.project === project && t.source === "capture")) {
+      return reply(400, { error: "Recorder questions require a Capture card" });
+    }
+  }
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project };
@@ -63,7 +81,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
-  applyAsk(ctx, msg, refs, re, recorder);
+  applyAsk(ctx, msg, refs, msg.re, recorder);
   const result = { ok: true, id: msg.id };
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
@@ -72,6 +90,31 @@ export function sendMessage(ctx, auth, b, recorder) {
 function applyAsk(ctx, msg, refs, re, recorder) {
   const { kind, text } = msg;
   const { state, copyTask, now, appendTaskLog, appendCardEvent, markDirty } = ctx;
+  // A bump is a status inquiry. Neither side of it moves the card or resolves a seat's ask.
+  if (recorder?.ask) {
+    const task = copyTask(state.tasks.find(t => t.id === recorder.card));
+    task.captureThread = [...recorder.thread, { id: msg.id, from: "recorder", by: recorder.by,
+      kind: "question", text: recorder.text, at: new Date(msg.ts).toISOString() }];
+    (task.captureReplyKeys ||= {})[recorder.key] = msg.id;
+    (task.captureBumps ||= {})[msg.id] = { from: msg.from, to: msg.to };
+    appendTaskLog(task, msg.from, `Capture bump from ${recorder.by}: ${recorder.text}`);
+    task.updated = now();
+    markDirty();
+    return;
+  }
+  if (re && kind !== "ask" && kind !== "receipt" && kind !== "status") {
+    const card = state.tasks.find(t => t.project === msg.project && t.captureBumps?.[re]);
+    if (card) {
+      const bump = card.captureBumps[re];
+      if (msg.from !== bump.to || msg.to !== bump.from) return;
+      const task = copyTask(card);
+      task.captureThread.push({ id: msg.id, from: "agent", by: msg.from, kind: "answer",
+        text, at: new Date(msg.ts).toISOString(), re });
+      task.updated = now();
+      markDirty();
+      return;
+    }
+  }
   const askCardMove = (cardId, to, noteText) => {
     const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
     if (!found) return;
@@ -86,7 +129,6 @@ function applyAsk(ctx, msg, refs, re, recorder) {
         (t.captureReplyKeys ||= {})[recorder.key] = msg.id;
       } else {
         t.captureThread = captureThread(t, state.messages);
-        if (!t.captureThread.some(row => row.id === msg.id)) return;
       }
       if (!moving) {
         appendTaskLog(t, msg.from, noteText);
@@ -104,7 +146,9 @@ function applyAsk(ctx, msg, refs, re, recorder) {
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
   else if (re) {
     const opened = state.messages.find(m => m.id === re && m.kind === "ask");
-    const card = recorder?.card ?? (opened && askCard(opened.text));
+    // A recorder question can outlive the rolling bus window.
+    const card = recorder?.card ?? (opened ? askCard(opened.text) : state.tasks.find(t =>
+      t.project === msg.project && t.captureThread?.some(row => row.id === re && row.to === "recorder"))?.id);
     if (card) askCardMove(card, "doing", `answered: ${text}`);
   }
 }

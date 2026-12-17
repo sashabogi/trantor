@@ -257,9 +257,9 @@ describe("InboxScreen", () => {
     expect(takeInboxItem()).toBeNull();
   });
 
-  it("sends a quick answer, acknowledges the message, and removes it from Needs you", async () => {
+  it("threads the operator's quick answer to the ask, acknowledges it and removes it from Needs you", async () => {
     const client = new HubClient("http://test");
-    const mail = { ...message(7001, "codex-8:trantor", [42], Date.now()), text: "Ship the fix?" };
+    const mail = { ...message(7001, "codex-8:trantor", [42], Date.now()), kind: "ask", text: "Ship the fix?" };
     const inbox = vi.spyOn(client, "inbox").mockResolvedValue({ messages: [mail], cursor: 7001 });
     vi.spyOn(client, "tasks").mockResolvedValue([card(42, "doing")]);
     vi.spyOn(client, "peers").mockResolvedValue([]);
@@ -277,7 +277,7 @@ describe("InboxScreen", () => {
     expect(answer).toBeDefined();
     await act(async () => { answer?.click(); });
 
-    expect(send).toHaveBeenCalledWith("codex-8:trantor", "Go ahead", "trantor");
+    expect(send).toHaveBeenCalledWith("codex-8:trantor", "Go ahead", "trantor", mail.id);
     expect(delivered).toHaveBeenCalledWith(7001);
     expect(hasSeen(7001)).toBe(true);
     expect(host.querySelector('[data-inbox-key="message-7001"]')).toBeNull();
