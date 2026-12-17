@@ -8,6 +8,7 @@ import { seatState, STATE_WORD } from "../../ui/identity";
 import { SeatAstronaut } from "../../ui/SeatAstronaut";
 import { useBranch, useChangeCount, type Branch, type ChangeCount } from "./seatFacts";
 import type { SeatView } from "./seatModel";
+import { cardLine } from "./sessionTitle";
 import type { MayDo } from "./useWorkspaceData";
 
 export type HoverRow = { key: string; value: ReactNode; mono?: boolean };
@@ -15,7 +16,7 @@ export type HoverRow = { key: string; value: ReactNode; mono?: boolean };
 /** The rows a seat has something to say for, in order; a row with nothing to say is left out. */
 function hoverRows(card: Card | undefined, branch: Branch, changes: ChangeCount, mayDo: MayDo): HoverRow[] {
   const rows: (HoverRow | null)[] = [
-    card ? { key: "Doing", value: <span className="text-[var(--v2-accent)]">#{card.id} {card.title}</span> } : null,
+    card ? { key: "Doing", value: <span className="text-[var(--v2-accent)]">#{card.id} {cardLine(card) ?? "untitled"}</span> } : null,
     branch ? { key: "Branch", mono: true, value: `${branch.name}${branch.ahead ? ` ↑${branch.ahead}` : ""}` } : null,
     changes && changes.files > 0 ? { key: "Changes", value: <><span className="text-[var(--v2-ok)]">+{changes.plus}</span> <span className="text-[var(--v2-bad)]">-{changes.minus}</span> · {changes.files} {changes.files === 1 ? "file" : "files"}</> } : null,
     mayDo ? { key: "May do", value: mayDo.label.replace(/^New sessions: /, "") } : null,

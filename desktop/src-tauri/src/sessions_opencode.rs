@@ -26,7 +26,7 @@ pub(super) fn open_code_row(value: &Value) -> Option<SessionRecord> {
     for message in messages.iter() {
         let role = message.get("role").and_then(Value::as_str).unwrap_or_default();
         if let Some(text) = display_text(message) {
-            if role == "user" && first_user.is_empty() {
+            if role == "user" && first_user.is_empty() && !names_no_work(&text) {
                 first_user = text;
             } else if role == "assistant" && first_assistant.is_empty() {
                 first_assistant = text;
@@ -60,14 +60,15 @@ pub(super) fn open_code_row(value: &Value) -> Option<SessionRecord> {
     let stored_first_user = value
         .get("first_user")
         .and_then(Value::as_str)
-        .and_then(|text| real_message_text(&Value::Null, "user", &Value::String(text.into())));
+        .and_then(|text| real_message_text(&Value::Null, "user", &Value::String(text.into())))
+        .filter(|text| !names_no_work(text));
     let title = if !first_user.is_empty() {
         first_user
     } else if let Some(text) = stored_first_user {
         text
     } else if !first_assistant.is_empty() {
         first_assistant
-    } else if !last_message.is_empty() {
+    } else if !last_message.is_empty() && !names_no_work(&last_message) {
         last_message.clone()
     } else {
         "untitled".to_string()

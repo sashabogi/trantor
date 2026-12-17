@@ -127,6 +127,18 @@ fn lines(path: &Path) -> Result<impl Iterator<Item = String>, String> {
     Ok(BufReader::new(file).lines().map_while(Result::ok))
 }
 
+/// Prompts trantor itself types (#16829): real turns, but none says what the session is doing,
+/// so none may title a row. Same closed list as hooks/lib/focus-title.mjs; the boot prompt and
+/// the runner wake are already dropped by `is_harness_injection`.
+pub(super) fn names_no_work(text: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "You have just taken over via handoff",
+        "MECHANICAL DUTY NUDGE REQUIREMENT",
+    ];
+    let t = normalize_candidate(text);
+    PREFIXES.iter().any(|p| t.starts_with(p))
+}
+
 /// The title's fallback ladder (#5842): first real user text, else first real assistant text,
 /// else the last real message, else "untitled". The session id is NEVER a title — a uuid row
 /// reads as a broken pane, and the operator said so.
@@ -135,7 +147,7 @@ fn row_title(first_user: String, first_assistant: &str, last_message: &str) -> S
         first_user
     } else if !first_assistant.is_empty() {
         first_assistant.to_string()
-    } else if !last_message.is_empty() {
+    } else if !last_message.is_empty() && !names_no_work(last_message) {
         last_message.to_string()
     } else {
         "untitled".to_string()
@@ -177,7 +189,7 @@ fn decode_claude(path: &Path) -> Result<SessionRecord, String> {
             .and_then(|message| message.get("content"))
             .unwrap_or(&Value::Null);
         if let Some(text) = real_message_text(&value, role, content) {
-            if role == "user" && first_user.is_empty() {
+            if role == "user" && first_user.is_empty() && !names_no_work(&text) {
                 first_user = text.clone();
             }
             if role == "assistant" && first_assistant.is_empty() {
@@ -272,7 +284,7 @@ fn decode_codex(path: &Path) -> Result<SessionRecord, String> {
                 message_count += 1;
                 let content = payload.get("content").unwrap_or(&Value::Null);
                 if let Some(text) = real_message_text(payload, role, content) {
-                    if role == "user" && first_user.is_empty() {
+                    if role == "user" && first_user.is_empty() && !names_no_work(&text) {
                         first_user = text.clone();
                     }
                     if role == "assistant" && first_assistant.is_empty() {
@@ -337,7 +349,7 @@ fn decode_kimi(path: &Path, cwd: String) -> Result<SessionRecord, String> {
         message_count += 1;
         let content = value.get("content").unwrap_or(&Value::Null);
         if let Some(text) = real_message_text(&value, role, content) {
-            if role == "user" && first_user.is_empty() {
+            if role == "user" && first_user.is_empty() && !names_no_work(&text) {
                 first_user = text.clone();
             }
             if role == "assistant" && first_assistant.is_empty() {
@@ -944,6 +956,28 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("test-fixtures/sessions")
             .join(name)
+    }
+
+    #[test]
+    fn a_handoff_kickoff_never_titles_a_session_row() {
+        // #16829: after a baton pass the kickoff is the successor's first user message.
+        let root = tmp_root("16829");
+        let line = |role: &str, text: &str| {
+            serde_json::json!({"type": role, "cwd": "/tmp/app", "message": {"role": role, "content": text}}).to_string()
+        };
+        let kickoff = "You have just taken over via handoff. Recap now per your instructions.";
+        let path = root.join("worked.jsonl");
+        fs::write(&path, [line("user", kickoff), line("assistant", "Recap: the gate is green."), line("user", "Fix the usage read")].join("\n")).unwrap();
+        assert_eq!(decode_claude(&path).unwrap().row.title, "Fix the usage read");
+        let path = root.join("recap-only.jsonl");
+        fs::write(&path, [line("user", kickoff), line("assistant", "Recap: the gate is green.")].join("\n")).unwrap();
+        assert_eq!(decode_claude(&path).unwrap().row.title, "Recap: the gate is green.");
+        let path = root.join("kickoff-only.jsonl");
+        fs::write(&path, line("user", kickoff)).unwrap();
+        assert_eq!(decode_claude(&path).unwrap().row.title, "untitled");
+        assert!(names_no_work("\"MECHANICAL DUTY NUDGE REQUIREMENT: answer the card\""));
+        assert!(!names_no_work("Hand off the login work to codex"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

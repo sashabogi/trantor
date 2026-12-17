@@ -139,15 +139,36 @@ describe("Chat in the 2.0 shell", () => {
     expect(status?.textContent).not.toContain("fable");
   });
 
-  it("wires the first prompt and session branch into the single header", async () => {
+  it("wires the project, the first prompt and the session branch into the single header", async () => {
     const { deps } = makeDeps([{ role: "user", blocks: [say("  Fix   the login\nform  ")] }], [], { model: "claude-opus-5-5", branch: "chat-checkout" });
     await mount(deps);
     const header = host.querySelector("header");
-    expect(header?.querySelector('[title="Fix the login form"]')).not.toBeNull();
+    expect(header?.querySelector('[title="p · Fix the login form"]')).not.toBeNull();
     expect(header?.textContent).toContain("on chat-checkout");
     expect(header?.querySelector('[title="This chat\'s session works on branch chat-checkout"]')).not.toBeNull();
     expect(header?.textContent).not.toContain("Opus 5.5");
     expect(host.querySelector('[data-testid="chat-status"]')).toBeNull();
+  });
+
+  it("never titles the header with the handoff kickoff: the next real prompt names the work (#16829)", async () => {
+    const kickoff = "You have just taken over via handoff. Recap now per your instructions.";
+    const { deps } = makeDeps([
+      { role: "user", blocks: [say(kickoff)] },
+      { role: "assistant", blocks: [say("Recap: the gate is green.")] },
+      { role: "user", blocks: [say("Fix the usage read")] },
+    ], []);
+    await mount(deps);
+    const header = host.querySelector("header");
+    expect(header?.querySelector('[title="p · Fix the usage read"]')).not.toBeNull();
+    expect(header?.querySelector('[title*="taken over via handoff"]')).toBeNull();
+  });
+
+  it("a session whose only prompt is the handoff kickoff is titled by its project alone (#16829)", async () => {
+    const { deps } = makeDeps([{ role: "user", blocks: [say("You have just taken over via handoff. Recap now per your instructions.")] }], []);
+    await mount(deps);
+    const header = host.querySelector("header");
+    expect(header?.querySelector('[title="p"]')).not.toBeNull();
+    expect(header?.querySelector('[title*="taken over via handoff"]')).toBeNull();
   });
 
   it("shows what the session is doing in the header", async () => {

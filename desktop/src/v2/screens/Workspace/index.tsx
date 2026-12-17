@@ -661,6 +661,7 @@ export function WorkspaceScreen(props: ScreenProps) {
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
       face: s.face, onFace: s.setFace,
       chat: <SessionChat chatVisible={!!orchestratorShown && s.face === "chat" && sessionVisible} reviewDraft={reviewDraft} project={project} seat={orchestrator} orchestrator={orchestrator}
+        card={orchestrator ? cardOf(s.data.cards, orchestrator) : undefined}
         onPickBranch={pickBranch} onNavigate={onNavigate} wake={wake} onClose={() => s.setFace("terminal")} />,
     }}>
     <div ref={workspaceRef} data-browser-mode={s.browserPresentation.state} data-workspace data-layout={dev ? "developer" : "orchestrator"}

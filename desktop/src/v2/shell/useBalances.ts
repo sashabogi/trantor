@@ -1,13 +1,15 @@
-// The plans-and-balances read, the same contract as classic BalanceStrip: machine-keyed, local
-// hub as fallback, five-minute cadence, a real CLI re-fetch once the snapshot is stale (#v2-F).
+// The plans-and-balances read: machine-keyed, from the hub the shell is pinned to and no other,
+// five-minute cadence, a real CLI re-fetch once the snapshot is stale (#v2-F).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { HubClient, type BalancesReport } from "../../shared/api/client";
+import type { HubClient, BalancesReport } from "../../shared/api/client";
 import { chipFrom, isStale, isZombie, sortRows, type BalanceRow } from "../../features/fleet/balanceChips";
-import { LOCAL_HUB } from "./useShellData";
 
 const REFRESH_MS = 5 * 60 * 1000;
 const REFETCH_AFTER_MS = 10 * 60 * 1000;
+/** A failed read is retried on this cadence, so a hub restart clears from the bar in seconds
+ * instead of sitting there as "hub unreachable" until the next five-minute read (#16827). */
+export const RETRY_AFTER_FAILURE_MS = 15 * 1000;
 
 let machineIdCache: string | undefined;
 async function machineId(): Promise<string | undefined> {
@@ -16,12 +18,10 @@ async function machineId(): Promise<string | undefined> {
   return machineIdCache;
 }
 
-/** The one balances read: keyed by this machine, local hub as fallback. Every surface that lists
- * providers goes through it, so Extensions and the bottom bar can never show different sets (#14826). */
+/** The one balances read, keyed by this machine, so every provider list agrees (#14826). It asks
+ * the client's own hub only: a 127.0.0.1 fallback put that hub's error in the bar (#16827). */
 export async function readBalances(client: HubClient): Promise<BalancesReport> {
-  const machine = await machineId();
-  const isLocal = client.baseUrl.includes("127.0.0.1") || client.baseUrl.includes("localhost");
-  return isLocal ? client.balances(machine) : client.balances(machine).catch(() => new HubClient(LOCAL_HUB).balances(machine));
+  return client.balances(await machineId());
 }
 
 export type PlansReport = Omit<BalancesReport, "entries"> & { entries: readonly BalanceRow[] };
@@ -82,16 +82,20 @@ export function useBalances(client: HubClient): BalancesState {
 
   useEffect(() => {
     let alive = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       if (!alive) return;
+      clearTimeout(retry);
       const r = await pull();
-      if (alive && r && r.ts && Date.now() - r.ts > REFETCH_AFTER_MS) void refetch();
+      if (!alive) return;
+      if (!r) retry = setTimeout(() => void tick(), RETRY_AFTER_FAILURE_MS);
+      else if (r.ts && Date.now() - r.ts > REFETCH_AFTER_MS) void refetch();
     };
     void tick();
     const t = setInterval(() => void tick(), REFRESH_MS);
     const onFocus = () => void tick();
     window.addEventListener("focus", onFocus);
-    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", onFocus); };
+    return () => { alive = false; clearInterval(t); clearTimeout(retry); window.removeEventListener("focus", onFocus); };
   }, [pull, refetch]);
 
   return { report, failure, refreshError, spinning, refetch: () => void refetch() };

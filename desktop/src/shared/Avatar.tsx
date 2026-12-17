@@ -75,7 +75,10 @@ export function cleanTitle(raw: string): string {
   const s = String(raw ?? "");
   if (/^\s*<task-notification>/i.test(s)) return "background task update";
   if (/^\s*<teammate-message/i.test(s)) return "teammate message";
-  let t = s.replace(/<[^>]{1,120}>/g, " ");            // XML-ish frames
+  // #16829: a paste wrapper is transport, and a stored title is cut mid-tag ("<pasted_content id=\"f"),
+  // so the tag goes whether or not it closes.
+  let t = s.replace(/<\/?pasted_content\b[^>]*(?:>|$)/g, " ");
+  t = t.replace(/<[^>]{1,120}>/g, " ");                // XML-ish frames
   t = t.replace(/\[Image #\d+\]/g, " ");
   t = t.replace(/^\s*(subagent|general-purpose|Explore|explore|Task|Plan):\s*/i, "");
   t = t.replace(/^\s*(you are|you're)\s+/i, "");

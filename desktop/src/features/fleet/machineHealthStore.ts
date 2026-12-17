@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { HubClient, type MachinesHealthReport } from "../../shared/api/client";
+import type { HubClient, MachinesHealthReport } from "../../shared/api/client";
 
 const REFRESH_KEY = "trantor.machineHealthRefreshMs";
 const refreshListeners = new Set<() => void>();
@@ -28,12 +28,10 @@ function createStore(client: HubClient) {
   const reload = () => {
     if (pending) return pending;
     const current = generation;
-    const isLocal = /127\.0\.0\.1|localhost/.test(client.baseUrl);
     publish({ ...reading, loading: true });
-    const request = client.machinesHealth().catch(error => {
-      if (isLocal) throw error;
-      return new HubClient("http://127.0.0.1:4477").machinesHealth();
-    }).then(value => {
+    // The pinned hub only: a failed read keeps the last heartbeat and its error, it never
+    // shows the machines of a hub on 127.0.0.1 in a project pinned elsewhere (#16827).
+    const request = client.machinesHealth().then(value => {
       if (current === generation) publish({ value, loaded: true, loading: false, error: "" });
     }, error => {
       if (current === generation) publish({ ...reading, loading: false, error: String(error) });
