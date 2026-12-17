@@ -1,3 +1,4 @@
+import { CaptureApproval } from "../CaptureApproval";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The card drawer: header, moves, and Overview / Code / Story / Timeline tabs (#13989).
 import { useEffect, useState } from "react";
@@ -139,7 +140,8 @@ export function Drawer({ client, id, onClose, onMoved, onOpen, escapeCloses = tr
     <aside aria-label={`Card #${id}`} className="flex min-h-0 w-[430px] shrink-0 flex-col border-l border-[var(--v2-edge)] bg-[var(--v2-side)]">
       <div className="flex flex-col gap-[9px] border-b border-[var(--v2-edge)] px-4 py-3">
         <Header task={task} id={id} error={error} onClose={onClose} />
-        {task && <Moves task={task} busy={busy} error={moveError} onMove={move} confirming={confirming} onConfirming={setConfirming} />}
+        {task?.needsApproval && <CaptureApproval key={task.id} client={client} cards={[task]} onApproved={() => { void load(); onMoved(); }} />}
+        {task && !task.needsApproval && <Moves task={task} busy={busy} error={moveError} onMove={move} confirming={confirming} onConfirming={setConfirming} />}
       </div>
       <Tabs label="Card sections" tabs={tabs} activeId={tab} onSelect={setTab} pane="var(--v2-side)" barClassName="px-3" />
       <div role="tabpanel" id={`card-${id}-${tab}-panel`} aria-labelledby={`card-${id}-${tab}-tab`} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">

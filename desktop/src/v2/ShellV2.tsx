@@ -138,7 +138,6 @@ export function ShellV2({ startDeps, recovery }: {
 } = {}) {
   const [pinnedProject] = useState(windowProject);
   const data = useShellData(pinnedProject);
-  useCaptureEvents(data.client, data.addProject);
   const [windowError, setWindowError] = useState<string | null>(null);
   const decisionsFor = useDecisionsFor(data.client);
   const localHub = useLocalHub();
@@ -243,6 +242,7 @@ export function ShellV2({ startDeps, recovery }: {
   useAppNavigate(onNavigate, pinnedProject);
   const start = useStartProject({ addProject: data.addProject, onNavigate, deps: startDeps });
   // #14271: one wake path for the Start buttons and the chat panel; it also makes the project active and opens its Workspace.
+  useCaptureEvents(data.client, data.addProject, pinnedProject ? undefined : start.retry, setWindowError);
   const wakeProject = useCallback((project: string) => { void start.retry(project); onNavigate("workspace", project); }, [start, onNavigate]);
   const wake = { wakes: start.wakes, start: wakeProject };
   const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake, orchestratorLive: data.live.includes(data.active) };

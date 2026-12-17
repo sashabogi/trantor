@@ -149,6 +149,20 @@ pub(crate) async fn start_stream(app: tauri::AppHandle, base: String) {
         };
         identity::stream(&owner, &base, move |data| {
             remote::stream_event(&event_base, &data);
+            // Streams outlive project switches and share one webview channel.
+            // A release from another hub must never wake a same-named local project.
+            if data.contains("capture") {
+                if let Ok(event) = serde_json::from_str::<serde_json::Value>(&data) {
+                    let released = event["type"] == "capture.approved"
+                        || (event["source"] == "capture" && event["needsApproval"] == false);
+                    if released {
+                        let project = event["project"].as_str().unwrap_or_default();
+                        if identity::hub_for_project(project).trim_end_matches('/') != event_base {
+                            return;
+                        }
+                    }
+                }
+            }
             let _ = app.emit("hub-event", data);
         }, move || remote::stream_connected(&connect_base))
         .await;

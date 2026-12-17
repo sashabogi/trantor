@@ -76,6 +76,7 @@ export type WorktreeStatus = {
 export type HubEvent = {
   id?: number; ts: number; type: string; project?: string;
   by?: string; taskId?: number;
+  source?: string; needsApproval?: boolean;
   started?: boolean; tickets?: { intake_id: number; card: number }[];
   /** message events */
   msgId?: number; text?: string; toSession?: string;

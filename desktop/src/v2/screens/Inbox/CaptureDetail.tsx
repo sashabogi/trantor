@@ -1,3 +1,4 @@
+import { CaptureApproval } from "../CaptureApproval";
 import { useState } from "react";
 import { knownProjects, type Card, type HubClient } from "../../../shared/api/client";
 import { intakeFiled } from "../../shell/capture";
@@ -8,7 +9,7 @@ import type { CaptureItem } from "./model";
 
 type Props = {
   item: CaptureItem; client: HubClient; cards: Card[];
-  onLeave: () => void; onOpen: () => void; onFiled: () => Promise<void>;
+  onLeave: () => void; onOpen: () => void; onFiled: (errors: string[]) => Promise<void>;
 };
 
 export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled }: Props) {
@@ -33,7 +34,7 @@ export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled }:
     try {
       const result = await client.fileIntake(mode === "start", project.trim(), item.pending.map(row => row.intake_id));
       intakeFiled(client, result);
-      await onFiled();
+      await onFiled(result.errors);
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
@@ -60,6 +61,7 @@ export function CaptureDetail({ item, client, cards, onLeave, onOpen, onFiled }:
         <Button type="submit" variant="primary" busy={busy} disabled={!project.trim()}>{mode === "start" ? "Start" : "File"}</Button>
       </form>}
     </> : <div className="flex gap-2">
+      <CaptureApproval client={client} cards={item.waiting} />
       <Button onClick={onOpen}>Open</Button>
     </div>}
     {error && <p role="alert">{error}</p>}

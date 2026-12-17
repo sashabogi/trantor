@@ -82,6 +82,18 @@ const type = (el: HTMLInputElement | HTMLTextAreaElement, v: string) => act(asyn
 });
 
 describe("BoardScreen lanes", () => {
+  it("replaces Start with owner approval for a waiting Capture card", async () => {
+    const { client, posted } = fakeClient({ full: { needsApproval: true, source: "capture" } });
+    await mount(client);
+    await openCard(1);
+    const drawer = q('aside[aria-label="Card #1"]');
+    const buttons = [...(drawer?.querySelectorAll("button") ?? [])];
+    expect(buttons.some(button => button.textContent === "Start")).toBe(false);
+    await click(buttons.find(button => button.textContent === "Approve"));
+    expect(posted("/capture/approve")).toEqual([{ id: 1 }]);
+    expect(posted("/task/update")).toEqual([]);
+  });
+
   it("renders the four lanes, splits testing in three groups and collapses failed to a strip", async () => {
     await mount(fakeClient().client);
     for (const l of ["To do", "Doing", "Testing", "Done"]) expect(q(`section[aria-label="${l}"]`)).not.toBeNull();
