@@ -147,6 +147,7 @@ struct Proj {
     prefs: Prefs,
     rect: Rect,
     visible: bool,
+    visibility_revision: u64,
     steps: Vec<Step>,
     next_page: u32,
     /// The pop-out window's content size while popped out (#14561).
@@ -162,6 +163,7 @@ impl Proj {
             prefs,
             rect: Rect::DEFAULT,
             visible: false,
+            visibility_revision: 0,
             steps: Vec::new(),
             next_page: 0,
             popout_size: None,
@@ -884,14 +886,21 @@ impl BrowserCore {
 
     /// Shows the active page (once it has a url) and hides the rest, calling the backend only for changes.
     fn apply_visibility(&self, project: &str) {
+        self.sync_visibility(project, false);
+    }
+
+    fn sync_visibility(&self, project: &str, force_hide: bool) {
         let plan: Vec<(String, bool)> = {
             let mut g = lock(&self.projects);
             let Some(p) = g.get_mut(project) else { return };
+            // An AppKit show queued before a load failure can land after its hide.
+            // On explicit close, hide every live embedded view even if the cache says hidden.
+            let hide_all = force_hide && !p.visible && !p.state.popped_out;
             let wants: Vec<bool> = p.pages.iter().map(|r| p.wants_shown(r)).collect();
             p.pages
                 .iter_mut()
                 .zip(wants)
-                .filter(|(r, w)| r.shown != *w)
+                .filter(|(r, w)| r.shown != *w || (hide_all && !r.restored))
                 .map(|(r, w)| {
                     r.shown = w;
                     (r.st.id.clone(), w)
@@ -987,13 +996,20 @@ impl BrowserCore {
     pub fn open(&self, project: &str, url: Option<String>, rect: Rect) -> BrowserResult<BrowserState> {
         let rect = rect.sane();
         let url = url.as_deref().map(normalize_url).transpose()?;
-        self.update_quiet(project, |p| p.rect = rect);
+        let mut revision = 0;
+        self.update_quiet(project, |p| {
+            p.rect = rect;
+            revision = p.visibility_revision;
+        });
         self.ensure_live(project, false)?;
         let has_pages = self.peek(project, |p| !p.pages.is_empty()).unwrap_or(false);
         if has_pages {
             // a blank page stays hidden so the tab's "Nothing open" shows through
             let show = url.is_some() || !self.state(project).url.is_empty();
-            self.update(project, |p| p.visible = show);
+            // Restoring WKWebViews may outlive the slot that requested them.
+            self.update(project, |p| {
+                if p.visibility_revision == revision { p.visible = show; }
+            });
             self.apply_layout(project)?;
             if let Some(url) = url {
                 self.navigate(project, &url, None)?;
@@ -1041,8 +1057,11 @@ impl BrowserCore {
         if self.peek(project, |p| p.visible != visible).unwrap_or(true) {
             let _ = crate::changes::app_log(format!("browser vis {project}: tab asks visible={visible}"));
         }
-        self.update_quiet(project, |p| p.visible = visible);
-        self.apply_visibility(project);
+        self.update_quiet(project, |p| {
+            p.visibility_revision += 1;
+            p.visible = visible;
+        });
+        self.sync_visibility(project, !visible);
         Ok(())
     }
 

@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 // and the placeholder the native webview covers (#14489 contract, #14505). Wave 2 (#14516) adds the
 // page strip (D), the Inspector and Devices buttons, the More menu, the find bar, the device bar and
 // the history/favorites/permissions panel (F); every action is one Tauri command.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { addressToUrl, drivingLine, rectOf, type BrowserPreview } from "./browserModel";
 import { BrowserFailurePage } from "./BrowserFailurePage";
@@ -119,10 +119,11 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
 
   // Native pages paint above HTML; hide this tab's page while its popovers need the space.
   const show = slotReady && state.url !== null && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown;
+  // Release the native page before React removes its region and chat fills the space.
+  useLayoutEffect(() => () => commands.setVisible(false), [commands]);
   useEffect(() => {
     traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen}`);
     commands.setVisible(show);
-    return () => commands.setVisible(false);
   }, [commands, show, state.url, state.popped_out, overlayOpen]);
 
   const toolbar = (designToggle?: ReactNode) => <BrowserToolbar onClose={onClose} designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}

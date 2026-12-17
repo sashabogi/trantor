@@ -200,18 +200,29 @@ it("waits for the browser slot to open before starting persisted Design Mode or 
   expect(design).toHaveBeenCalledWith({ project, page: "one", action: "start" });
   expect(visible).toHaveBeenCalledWith({ project, visible: true });
 });
-it("closes without a rail and reopens in the last browser state", async () => {
-  await mount(); await click('[aria-label="Browser"]');
-  await click('[aria-label="Side browser"]');
+it.each(["wide", "side"])("hides the native page on Close and restores it in %s", async placement => {
+  await mount();
+  current = page(first);
+  await click('[aria-label="Browser"]');
+  if (placement === "side") await click('[aria-label="Side browser"]');
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
+  visible.mockClear();
+  const region = host.querySelector('[data-testid="browser-region"]');
+  let attachedAtHide = false;
+  visible.mockImplementationOnce(() => { attachedAtHide = !!region?.isConnected; });
   await click('[aria-label="Close browser"]');
+  expect(visible).toHaveBeenCalledExactlyOnceWith({ project, visible: false });
+  expect(attachedAtHide).toBe(true);
+  expect(host.querySelector('[data-browser-mode="closed"]')).toBeTruthy();
   expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
   expect(host.querySelector('[data-testid="browser-region"]')).toBeNull();
-  await click('[aria-label="Browser"]');
-  expect(host.querySelector('[aria-label="Preview column"]')).toBeTruthy();
-  await click('[aria-label="Wide browser"]');
-  await click('[aria-label="Close browser"]');
-  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })));
-  expect(host.querySelector('[data-browser-mode="wide"]')).toBeTruthy();
+  visible.mockClear();
+  if (placement === "side") await click('[aria-label="Browser"]');
+  else await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "l", metaKey: true })));
+  expect(host.querySelector(`[data-browser-mode="${placement}"]`)).toBeTruthy();
+  expect(host.querySelectorAll('[data-testid="browser-region"]')).toHaveLength(1);
+  expect(visible).toHaveBeenLastCalledWith({ project, visible: true });
+  expect(navigate).not.toHaveBeenCalled();
 });
 
 it("uses the top-bar toggle to close and restore the last placement", async () => {
