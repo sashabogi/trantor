@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.118 (2026-12-17)
+
+- Tickets from Trantor Tickets show who recorded them, on the Inbox item, the board card and the notification, even when another Mac sent them on.
+
 ## Trantor 2.1.117 (2026-12-17)
 
 - Tickets from Trantor Tickets that are not attached to a project show up in your Inbox, with Start new project, File into a project, or Leave.
