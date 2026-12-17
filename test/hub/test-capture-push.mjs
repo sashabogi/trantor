@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import test from "node:test";
+import { createAuthRuntime } from "../../hub/auth.mjs";
+import { createNotifier } from "../../hub/notifier.mjs";
+import { routeNotifications } from "../../hub/routes/notifications.mjs";
+
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const env = { APNS_KEY_ID: "test", APNS_TEAM_ID: "test", APNS_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }) };
+const pending = { id: 7, type: "intake.pending", project: "", session: { id: "recording", title: "private-title" },
+  tickets: [{ intake_id: 4, title: "private-title" }, { intake_id: 5, title: "private-title" }] };
+const filed = { id: 8, type: "intake.filed", project: "demo", started: true, tickets: [{ intake_id: 4, card: 18 }, { intake_id: 5, card: 19 }] };
+const approved = { id: 9, type: "capture.approved", project: "demo", taskId: 18, title: "private-title" };
+
+function fixture() {
+  const identity = project => ({ scopes: [{ project, role: "owner" }] });
+  const identities = { owner: identity("*"), local: identity("demo"), elsewhere: identity("elsewhere"), muted: identity("demo") };
+  const devices = Object.keys(identities).map(pubkey => ({ pubkey, apns_token: pubkey,
+    muted_projects: pubkey === "muted" ? ["demo"] : [], preview_mode: pubkey === "owner" ? "private" : "project" }));
+  const state = { identities, aliases: {}, devices, events: [pending, filed, approved],
+    tasks: [{ id: 18, project: "demo", approvedBy: "operator" }] };
+  const markDirty = () => {};
+  const { canRead } = createAuthRuntime({ state, markDirty, AUTH_MODE: "enforce", LOOPBACK_BIND: true });
+  const requests = [];
+  const notifier = createNotifier({ state, markDirty, canRead, env,
+    transport: async request => { requests.push(request); return { status: 200 }; } });
+  const resolve = (ref, pubkey = "owner") => routeNotifications({ req: { method: "GET" }, P: "/notification/resolve", q: { ref },
+    auth: { identity: identities[pubkey], pubkey }, ctx: { state, markDirty, canRead, json: (_res, status, body) => ({ status, body }) } });
+  return { requests, resolve, notifier, state };
+}
+
+for (const [event, category, target] of [
+  [pending, "INTAKE_PENDING", { id: 7, session: "recording", intakeIds: [4, 5] }],
+  [filed, "INTAKE_FILED", { id: 8, started: true, cards: [18, 19] }],
+  [approved, "CAPTURE_APPROVED", { id: 18 }],
+]) {
+  test(`${event.type} respects scope, mute, private preview and authenticated routing`, async () => {
+    const { requests, resolve, notifier, state } = fixture();
+    await notifier.notify(event);
+    const recipients = requests.map(request => request.path.split("/").pop());
+    assert.deepEqual(recipients, event.project ? ["owner", "local"] : ["owner"]);
+    for (const request of requests) {
+      assert.doesNotMatch(request.body, /private-title|recording/);
+      assert.equal(request.headers["apns-push-type"], "alert");
+      const payload = JSON.parse(request.body);
+      assert.equal(payload.aps.category, category);
+      assert.equal(payload.kind, event.type);
+      assert.equal(payload.id, target.id);
+    }
+    if (event.project) assert.equal(JSON.parse(requests[1].body).aps.alert.body, "demo");
+    const payload = JSON.parse(requests[0].body);
+    assert.equal(payload.aps.alert.body, "Open Trantor");
+    assert.equal(payload.project, undefined);
+    assert.equal(requests[0].headers["apns-collapse-id"], payload.ref);
+    assert.deepEqual(await resolve(payload.ref), { status: 200, body: { kind: event.type, project: event.project, ...target } });
+    assert.equal((await resolve(payload.ref, "local")).status, 404);
+    state.identities.owner.revoked = true;
+    assert.equal((await resolve(payload.ref)).status, 401);
+  });
+}
+
+test("pending prompt has useful copy with project previews and expires with its event", async () => {
+  const { requests, resolve, notifier, state } = fixture();
+  state.devices[0].preview_mode = "project";
+  await notifier.notify(pending);
+  const payload = JSON.parse(requests[0].body);
+  assert.match(payload.aps.alert.body, /Start a new project/);
+  state.events = [];
+  assert.equal((await resolve(payload.ref)).status, 404);
+});
