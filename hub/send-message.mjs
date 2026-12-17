@@ -1,3 +1,4 @@
+import { askCard, captureThread } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 
@@ -47,8 +48,20 @@ function applyAsk(ctx, msg, refs, re, kind, text) {
   const { state, copyTask, now, appendTaskLog, appendCardEvent, markDirty } = ctx;
   const askCardMove = (cardId, to, noteText) => {
     const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
-    if (!found || found.status === to || (to === "doing" && found.status !== "blocked")) return;
+    if (!found) return;
+    const moving = found.status !== to && (to !== "doing" || found.status === "blocked");
+    if (!moving && found.source !== "capture") return;
     const t = copyTask(found);
+    if (t.source === "capture") {
+      t.captureThread = captureThread(t, state.messages);
+      if (!t.captureThread.some(row => row.id === msg.id)) return;
+      if (!moving) {
+        appendTaskLog(t, msg.from, noteText);
+        t.updated = now();
+        markDirty();
+        return;
+      }
+    }
     const from = t.status;
     (t.history ||= []).push({ from, to, by: msg.from, ts: now() });
     if (t.history.length > 40) t.history.splice(0, 10);
@@ -58,6 +71,6 @@ function applyAsk(ctx, msg, refs, re, kind, text) {
   if (kind === "ask") askCardMove(refs[0] || 0, "blocked", msg.text);
   else if (re) {
     const opened = state.messages.find(m => m.id === re && m.kind === "ask");
-    if (opened) askCardMove(Number((String(opened.text).match(/#(\d{1,7})(?![0-9])/) || [])[1] || 0), "doing", `answered: ${text}`);
+    if (opened) askCardMove(askCard(opened.text), "doing", `answered: ${text}`);
   }
 }

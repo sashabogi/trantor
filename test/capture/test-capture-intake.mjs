@@ -109,7 +109,7 @@ try {
   const waitingStatus = await cli(["capture-handoff", "--status", source]);
   check("--status of an intake-bound receipt answers intake with the hub's intake ids", () => {
     assert.equal(waitingStatus.code, 0, JSON.stringify(waitingStatus));
-    assert.deepEqual(waitingStatus.output, { project: null, tickets: first.output.tickets.map(ticket => ({ id: ticket.id, intake_id: ticket.intake_id, status: "intake" })) });
+    assert.deepEqual(waitingStatus.output, { project: null, tickets: first.output.tickets.map(ticket => ({ id: ticket.id, intake_id: ticket.intake_id, status: "intake", thread: [], open_question: null })) });
   });
   assert.equal((await api("/tasks?project=demo")).tasks.length, 0);
   check("intake receipt matches the pinned schema and keys tickets by ticket id", () => {
@@ -233,7 +233,7 @@ try {
   const filedStatus = await cli(["capture-handoff", "--status", legacy]);
   check("--status answers todo, with the project and card, before the receipt has learned it", () => {
     assert.equal(read(join(legacy, "handoff.json")).tickets["legacy/1"].card, null);
-    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), live: null, note: "" }] });
+    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), live: null, thread: [], open_question: null, note: "" }] });
     assert.equal(readFileSync(join(legacy, "handoff.json"), "utf8"), legacyReceipt);
   });
   const whereNow = await cli(["capture-handoff", "--unassigned", legacy]);
@@ -313,7 +313,7 @@ try {
   check("a filed receipt follows the approved card into doing", () => {
     assert.deepEqual(progress.output, { project: "demo", tickets: [{
       id: "legacy/1", intake_id: 3, project: "demo", card: legacyCard.id, status: "doing",
-      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), live: null, note: "Investigating.",
+      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), live: null, thread: [], open_question: null, note: "Investigating.",
     }] });
   });
   const twice = await cli(["capture", "approve", `#${legacyCard.id}`]);

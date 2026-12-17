@@ -281,8 +281,8 @@ try {
   check("status of a fresh hand-off: todo, unassigned, unseen, message unread", () => {
     assert.equal(fresh.code, 0);
     assert.deepEqual(fresh.output, { project: "demo", tickets: [
-      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, live: null, note: "" },
-      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, live: null, note: "" },
+      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, live: null, thread: [], open_question: null, note: "" },
+      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, live: null, thread: [], open_question: null, note: "" },
     ], message: { id: filed.message.id, read: false } });
     assert.match(fresh.output.tickets[0].updated_at, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
   });
@@ -291,7 +291,7 @@ try {
   await api("/task/update", { id: firstCard, by: "seat:demo", status: "doing", assignee: "seat:demo", reassign: true, note: "Reproduced on the billing tab.\nSecond line stays out." });
   const worked = await captureStatus({ bundle: statusSource, request: hubRead });
   check("status follows the card: seat, doing, last note on one line, one hub read", () => {
-    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", live: null, note: "Reproduced on the billing tab." });
+    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", live: null, thread: [], open_question: null, note: "Reproduced on the billing tab." });
     assert.equal(worked.tickets[1].seen, false);
     assert.equal(reads.length, 1, reads.join(" "));
   });
@@ -309,12 +309,39 @@ try {
   const otherProject = await hubRead(`/capture/status?project=other&cards=${firstCard}&message=${filed.message.id}`);
   check("hub status read never answers for another project's cards or message", () => assert.deepEqual(otherProject.body, { project: "other", cards: [], message: { id: filed.message.id, read: false } }));
   check("status never writes or locks the bundle", () => { assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes); assert.equal(existsSync(join(statusSource, "handoff.lock")), false); });
+  const ask = text => api("/send", { from: "seat:demo", to: "orch:demo", kind: "ask", project: "demo", text: `❓ ask on #${firstCard}: ${text}` });
+  const question = await ask(`Which tab? See #${secondCard}.`);
+  const followup = await ask("Which date?");
+  await api("/send", { from: "other:elsewhere", to: "seat:demo", project: "elsewhere", text: "Wrong project", re: followup.id });
+  await api("/send", { from: "orch:demo", to: "other:demo", project: "demo", text: "Wrong recipient", re: followup.id });
+  const blocked = await cli(["--status", statusSource]);
+  check("relay_ask blocks only its first referenced card and exposes the newest unanswered question", () => {
+    const [ticket, sibling] = blocked.output.tickets;
+    assert.equal(ticket.status, "blocked");
+    assert.equal(ticket.open_question, followup.id);
+    assert.deepEqual(ticket.thread, [question, followup].map(({ id }, i) => ({
+      id, from: "agent", by: "seat:demo", kind: "question", text: i ? "Which date?" : `Which tab? See #${secondCard}.`,
+      at: new Date(ticket.thread[i].at).toISOString(),
+    })));
+    assert.deepEqual(sibling.thread, []);
+    assert.equal(sibling.open_question, null);
+  });
+  const operator = await api("/send", { from: "orch:demo", to: "seat:demo", project: "demo", text: "Today.", re: followup.id });
+  const answered = (await cli(["--status", statusSource])).output.tickets[0];
+  check("an operator answer needs no card reference and leaves the earlier ask open", () => {
+    assert.deepEqual(answered.thread.slice(0, 2), blocked.output.tickets[0].thread);
+    assert.deepEqual(answered.thread[2], { id: operator.id, from: "operator", by: "orch:demo", kind: "answer",
+      text: "Today.", at: new Date(answered.thread[2].at).toISOString(), re: followup.id });
+    assert.equal(answered.open_question, question.id);
+    assert.equal(answered.status, "doing");
+  });
+
   const intakeSource = bundle("intake", true);
   writeFileSync(join(intakeSource, "handoff.json"), JSON.stringify({ schema: 1, project: null, tickets: { "intake/1": {}, "intake/2": {} } }));
   const intake = await cli(["--status", intakeSource], "http://127.0.0.1:9");
   check("project-less receipt answers intake without a hub, and says the hub was not read", () => {
     assert.equal(intake.code, 0);
-    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake" }, { id: "intake/2", intake_id: null, status: "intake" }]);
+    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake", thread: [], open_question: null }, { id: "intake/2", intake_id: null, status: "intake", thread: [], open_question: null }]);
     assert.match(intake.output.tickets[0].note, /^hub intake not read: /);
   });
   const unsent = await cli(["--status", bundle("unsent")]);
