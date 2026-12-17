@@ -65,6 +65,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   }
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
+  auth?.checkOrchestrator?.();
   const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project };
   if (re) msg.re = re;
   if (kind) msg.kind = kind;

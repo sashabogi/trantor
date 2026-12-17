@@ -70,7 +70,7 @@ export async function routeDispatcher({ req, res, q: _q, P, auth, ctx }) {
         const cross = ctx.crossProjectGuard(auth, '/dispatch', input);
         if (!cross.ok) reject('permission_denied', 403);
       }
-      const result = await service.admission.dispatch(orgId, input, actor);
+      const result = await service.admission.dispatch(orgId, input, { ...actor, checkOrchestrator: auth.checkOrchestrator });
       return ctx.json(res, result.replayed ? 200 : 202, result);
     }
     const attemptId = decodeURIComponent(match[1]);

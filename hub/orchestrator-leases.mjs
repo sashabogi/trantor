@@ -1,0 +1,149 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
+import { captureApproval } from "./capture-approval.mjs";
+
+const lifetime = 300_000;
+const paths = new Set(["/task/update", "/task/checklist-toggle", "/send", "/dispatch"]);
+const stale = { code: "stale_orchestrator", error: "current orchestrator lease required" };
+
+// JSON hubs have one writer. Publish the new generation before acknowledging it, independently
+// of the periodic board snapshot. An unreadable store must never reset the generation.
+export function fileLeases(path) {
+  const rows = new Map(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : []);
+  const pending = new Map();
+  return {
+    read: project => rows.get(project),
+    async locked(project, run) {
+      const before = pending.get(project);
+      let release;
+      const next = new Promise(resolve => { release = resolve; });
+      pending.set(project, next);
+      await before;
+      try {
+        return await run(rows.get(project), row => {
+          const updated = new Map(rows).set(project, row);
+          writeFileSync(path + ".tmp", JSON.stringify([...updated]), { mode: 0o600, flush: true });
+          renameSync(path + ".tmp", path);
+          rows.set(project, row);
+        });
+      } finally {
+        release();
+        if (pending.get(project) === next) pending.delete(project);
+      }
+    },
+  };
+}
+
+// A separate row lock also serializes a second hub sharing this organization.
+export async function postgresLeases(pool, org) {
+  await pool.query(`CREATE TABLE IF NOT EXISTS orchestrator_leases (
+    org_id text NOT NULL, project text NOT NULL, holder jsonb, PRIMARY KEY(org_id,project))`);
+  const select = "SELECT holder FROM orchestrator_leases WHERE org_id=$1 AND project=$2";
+  return {
+    async read(project) { return (await pool.query(select, [org, project])).rows[0]?.holder; },
+    async locked(project, run) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("INSERT INTO orchestrator_leases(org_id,project) VALUES($1,$2) ON CONFLICT DO NOTHING", [org, project]);
+        const row = (await client.query(select + " FOR UPDATE", [org, project])).rows[0].holder;
+        const result = await run(row, holder => client.query(
+          "UPDATE orchestrator_leases SET holder=$3 WHERE org_id=$1 AND project=$2", [org, project, holder]));
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally { client.release(); }
+    },
+  };
+}
+
+function active(row, now) {
+  return row && row.expiresAt > now;
+}
+
+export function leaseView(row, now) {
+  if (!active(row, now)) return { state: "absent", generation: row?.generation || 0 };
+  const { machine, session, generation, renewedAt, expiresAt } = row;
+  return { state: "held", machine, session, generation, renewedAt, expiresAt };
+}
+
+function matches(host, auth) {
+  return auth?.trusted && !auth.superseded && auth.instancePubkey && host.pubkey === auth.pubkey
+    && host.session === auth.identity?.name;
+}
+
+function owns(row, auth, now) {
+  return active(row, now) && matches(row, auth) && row.instance === auth.instancePubkey;
+}
+
+export function createLeases({ policies, store, now = Date.now }) {
+  const view = async project => leaseView(await store.read(project), now());
+  async function acquire(project, auth, input) {
+    const hosts = policies.get(project);
+    const rank = hosts.findIndex(host => matches(host, auth) && host.machine === input.machine);
+    if (rank < 0) return { status: 403, body: { error: "unrecognized orchestrator instance" } };
+    return store.locked(project, async (row, save) => {
+      const at = now();
+      const same = owns(row, auth, at);
+      const renewing = input.generation !== undefined;
+      if (renewing && (!same || row.generation !== input.generation)) return { status: 409, body: stale };
+      const currentRank = hosts.findIndex(h => h.pubkey === row?.pubkey);
+      if (!same && ((rank > 0 && !row) || (active(row, at) && rank >= currentRank))) {
+        return { status: 409, body: { ...stale, holder: leaseView(row, at) } };
+      }
+      const { machine, session, pubkey } = hosts[rank];
+      const holder = { machine, session, pubkey, instance: auth.instancePubkey,
+        generation: same ? row.generation : (row?.generation || 0) + 1, renewedAt: at, expiresAt: at + lifetime };
+      await save(holder);
+      return { status: 200, body: leaseView(holder, at) };
+    });
+  }
+  return { policies, store, now, view, acquire };
+}
+
+export async function routeLease({ req, res, q, P, auth, ctx }) {
+  if (P !== "/orchestrator/lease") return false;
+  const input = req.method === "POST" ? await ctx.body(req) : q;
+  const project = ctx.canon(input.project);
+  const leases = ctx.leases;
+  if (!leases?.policies.has(project)) return ctx.json(res, 404, { error: "orchestration disabled" });
+  if (req.method === "GET") return ctx.json(res, 200, await leases.view(project));
+  if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
+  if (captureApproval(ctx.state, project) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
+  const result = await leases.acquire(project, auth, input);
+  return ctx.json(res, result.status, result.body);
+}
+
+function workerWrite({ state, auth, path, input, project }) {
+  const session = auth.identity?.name;
+  const peer = state.peers[session];
+  if (!auth.trusted || auth.superseded || peer?.kind !== "agent" || peer.project !== project || peer.pubkey !== auth.pubkey) return false;
+  if (path === "/send") {
+    if (input.to === "recorder" || input.kind === "contract" || hasContractText(input.text)) return false;
+    return input.kind !== "ask" || state.tasks.some(t => t.id === cardRefs(input.text)[0] && t.project === project && t.assignee === session);
+  }
+  const task = state.tasks.find(t => t.id === Number(input.id) && t.project === project);
+  return task?.assignee === session && (path === "/task/checklist-toggle" ||
+    (path === "/task/update" && !input.delete && input.assignee === undefined && input.status !== "done"));
+}
+
+export async function withLease({ ctx, auth, path, input, project, res }, run) {
+  const leases = ctx.leases;
+  const hosts = leases?.policies.get(project);
+  if (!hosts || !paths.has(path)) return run();
+  const configured = hosts.some(host => host.pubkey === auth.pubkey || host.session === auth.identity?.name);
+  if (!configured && workerWrite({ state: ctx.state, auth, path, input, project })) return run();
+  const generation = input.orchestratorGeneration;
+  delete input.orchestratorGeneration;
+  return leases.store.locked(project, row => {
+    const valid = () => hosts.some(host => matches(host, auth)) && owns(row, auth, leases.now())
+      && row.generation === generation && captureApproval(ctx.state, project) === "ask";
+    if (!valid()) return ctx.json(res, 409, stale);
+    auth.checkOrchestrator = () => {
+      if (!valid()) throw Object.assign(new Error(stale.error), { status: 409, code: stale.code });
+    };
+    return run();
+  });
+}

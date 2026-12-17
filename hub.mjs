@@ -18,6 +18,7 @@ import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
 import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
+import { routeLease, withLease } from "./hub/orchestrator-leases.mjs";
 import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
@@ -178,7 +179,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
-const routes = [routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -245,9 +246,15 @@ function requestHandler(runtime, ctx, gate = null) {
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
-      for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
-      runtime.json(res, 404, { error: "not found" });
+      const run = async () => {
+        for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
+        runtime.json(res, 404, { error: "not found" });
+      };
+      if (!ctx.leases || req.method !== "POST") return await run();
+      const project = runtime.projectFromRequest(P, q, b0, req.method);
+      return await withLease({ ctx, auth, path: P, input: b0, project, res }, run);
     } catch (error) {
+      if (error.code === "stale_orchestrator") return runtime.json(res, 409, { code: error.code, error: error.message });
       runtime.json(res, 500, { error: String(error?.message || error) });
     }
   };

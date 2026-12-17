@@ -290,6 +290,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           return json(res, status, { code: error.code || 'schema_invalid' });
         }
       }
+      auth?.checkOrchestrator?.();
       const found = state.tasks.find(x => x.id === Number(b.id));
       const t = found && copyTask(found);
       if (!t) return json(res, 404, { error: "no such task" });
