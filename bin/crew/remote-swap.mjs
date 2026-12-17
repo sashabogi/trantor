@@ -3,8 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { machineLabel } from "../../lib/machine-label.mjs";
-import { hostId } from "../../lib/project.mjs";
+import { isLocalMachine } from "../../lib/machines.mjs";
 import { asString } from "../../lib/decode.mjs";
 import { call, parseJsonOutput } from "./core.mjs";
 import { runnerRecord } from "./processes.mjs";
@@ -47,11 +46,10 @@ export async function swapElsewhere(ctx, options, deps = {}) {
   const args = remoteSwapArgs(options);
   if (![ctx.project, ...args].every(v => SAFE_ARG.test(String(v)))) return fail(`${options.from}: a swap argument is not safe to send to another machine; old seat unchanged`);
   const config = deps.config ?? busConfig(ctx);
-  const here = machineLabel(config) || hostId();
   let row;
   try { row = await peer(ctx, options.from); }
   catch (error) { return fail(`${options.from}: could not read the bus to find where it runs (${error.message}); old seat unchanged`); }
-  if (!row?.online || !row.machine || row.machine === here) return null;
+  if (!row?.online || !row.machine || isLocalMachine(row.machine, config)) return null;
   const routes = sshRoutes(config);
   if (!routes.has(row.machine)) {
     return fail(`${options.from} runs on ${row.machine} and this machine has no ssh route to it: set machines.${row.machine}.ssh in ~/.agent-bus/config.json; old seat unchanged`);

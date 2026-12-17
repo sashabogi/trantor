@@ -6,8 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { signedGet } from "../../hooks/lib/api.mjs";
-import { machineLabel } from "../../lib/machine-label.mjs";
-import { hostId } from "../../lib/project.mjs";
+import { isLocalMachine } from "../../lib/machines.mjs";
 import { asString } from "../../lib/decode.mjs";
 import { parseJsonOutput } from "./core.mjs";
 
@@ -59,12 +58,11 @@ export async function stopElsewhere(ctx, persona, deps = {}) {
   const { peer, ssh, pause, now, leaveTimeoutMs } = { ...defaults, ...deps };
   if (![persona, ctx.project].every(v => /^[A-Za-z0-9._-]+$/.test(String(v)))) return { error: `${persona}: not a seat name this machine can stop remotely` };
   const config = deps.config ?? busConfig(ctx);
-  const here = machineLabel(config) || hostId();
   let row;
   try { row = await peer(ctx, persona); }
   catch (error) { return { error: `${persona}: could not read the bus to find where it runs (${error.message}); nothing was stopped` }; }
   if (!row?.online) return null;
-  if (row.machine === here) return null;
+  if (isLocalMachine(row.machine, config)) return null;
   const routes = sshRoutes(config);
   if (row.machine && !routes.has(row.machine)) {
     return { error: `${persona} runs on ${row.machine} and this machine has no ssh route to it: set machines.${row.machine}.ssh in ~/.agent-bus/config.json` };
