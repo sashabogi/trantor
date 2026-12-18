@@ -45,8 +45,8 @@ const SESSION_AGENT = process.env.RELAY_AGENT || process.env.RELAY_AGENT_FALLBAC
 const SESSION = process.env.RELAY_SESSION
   || (SESSION_AGENT ? `${SESSION_AGENT}:${PROJECT}` : `${hostId()}:${PROJECT}`);
 const sessionLedger = ledgerPaths(SESSION, "");
-const INBOX_TIMEOUT_MS = Number(process.env.RELAY_INBOX_TIMEOUT_MS || 0) || undefined;
-const INBOX_SEED_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS || process.env.RELAY_INBOX_TIMEOUT_MS || 4000);
+const INBOX_TIMEOUT_MS = Number(process.env.RELAY_INBOX_TIMEOUT_MS) || 15000;
+const INBOX_SEED_TIMEOUT_MS = Number(process.env.RELAY_INBOX_FIRST_TIMEOUT_MS || process.env.RELAY_INBOX_TIMEOUT_MS || 0);
 let cursor = 0;
 // First-call guard: a new MCP process must NOT replay the historical backlog the instant
 // relay_inbox/relay_wait is called (one project got 2,379 msgs / 520KB back). The seed anchors to
@@ -59,9 +59,20 @@ const BOOT_TS = Date.now();
 // runner over us (a solo session, or an old runner) — the fence fails open.
 const SEAT_BOOT_TS = Number(process.env.TRANTOR_SEAT_BOOT_TS) || 0;
 let cursorSeeded = false;
+// Only peeks can safely retry. A consuming read may have advanced deliveredUpTo before timing out.
+// Keep explicit operator deadlines hard and give default peeks one longer attempt on a slow hub.
+async function peekInbox(since, deadline) {
+  const path = `/inbox?session=${encodeURIComponent(SESSION)}&since=${since}&peek=1`;
+  try {
+    return await api("GET", path, undefined, { timeoutMs: deadline || 4000 });
+  } catch (error) {
+    if (deadline || !error.timedOut) throw error;
+    return api("GET", path, undefined, { timeoutMs: INBOX_TIMEOUT_MS });
+  }
+}
 async function seedCursor() {
   if (cursorSeeded) return;
-  const r = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`, undefined, { timeoutMs: INBOX_SEED_TIMEOUT_MS });
+  const r = await peekInbox(readCursor(sessionLedger), INBOX_SEED_TIMEOUT_MS);
   const anchored = anchorCursor(r?.messages, BOOT_TS);
   const delivered = Number(r?.deliveredUpTo) || 0;
   const saved = readCursor(sessionLedger);
@@ -119,6 +130,7 @@ async function api(method, path, payload, { timeoutMs } = {}) {
     const { url: hubUrl, via } = resolveHubInfo(PROJECT);
     const error = new Error(`${what} on ${path} — hub ${hubUrl} (via ${via})${r.json?.error ? `: ${r.json.error}` : ""}`);
     error.status = r.status;
+    error.timedOut = r.timedOut;
     error.hubError = r.json?.error || "";
     throw error;
   }
@@ -863,7 +875,7 @@ server.registerTool("relay_inbox", {
 }, async ({ before }) => {
   if (before) {
     // History paging peeks from 0 and filters: it must not advance the delivery ledger.
-    const { messages } = await api("GET", `/inbox?session=${encodeURIComponent(SESSION)}&since=0&peek=1`, undefined, { timeoutMs: INBOX_TIMEOUT_MS });
+    const { messages } = await peekInbox(0, Number(process.env.RELAY_INBOX_TIMEOUT_MS));
     const page = formatInboxPage((messages || []).filter(m => Number(m.id) < before));
     return { content: [{ type: "text", text: page.text || `(nothing older than #${before})` }],
       structuredContent: { messages: page.messages.map(inboxMessage), shown: page.shown, hidden: page.hidden, before: page.before, cursor } };
