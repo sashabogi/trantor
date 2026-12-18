@@ -508,6 +508,9 @@ try {
     assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes);
   });
 
+  check("the orchestrator checks the deployed product before marking live", () => {
+    assert.match(orchestratorBrief(), /only after you check the deployed product.*relay_task_move.*live \{where, sha\}/);
+  });
   const closed = await api("/task/update", { id: firstCard, status: "done", note: "Live in production", by: "orch:demo" });
   const doneAt = new Date(closed.task.history.at(-1).ts).toISOString();
   await api("/task/update", { id: firstCard, note: "deployed", by: "orch:demo" });
