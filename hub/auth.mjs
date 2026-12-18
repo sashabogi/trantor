@@ -221,7 +221,8 @@ function callerProject(auth) {
 }
 function crossProjectTarget(P, b) {
   if (P === "/send") {
-    if (!b?.to || b.to === "all" || String(b.to).startsWith("person:")) return "";   // broadcast: existing hub-wide behavior, untouched
+    if (!b?.to || b.to === "all") return "";
+    if (String(b.to).startsWith("person:")) return canon(String(b.project || ""));
     const to = String(b.to);
     return canon(state.peers[to]?.project || (to.includes(":") ? to.slice(to.lastIndexOf(":") + 1) : ""));
   }
