@@ -31,7 +31,12 @@ export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
   const thread = captureThread(task, ctx.state.messages);
   const from = auth?.identity?.name || b.from;
-  const recorder = { card: task.id, key: operationKey, by, text, thread, ask, request };
+  let author = "recorder";
+  if (request) {
+    const recipient = task.to;
+    author = recipient?.id === by || recipient?.name?.toLowerCase() === by.toLowerCase() ? "person" : "operator";
+  }
+  const recorder = { card: task.id, key: operationKey, by, text, thread, ask, author };
   if (ask) {
     const to = auth?.captureHolder || registeredOrchestrator(ctx.state.peers, { project, session: from });
     if (!to) return { code: 409, payload: { error: "No orchestrator registered for this project" } };
@@ -156,7 +161,7 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
       if (holder && t.crewQuestion?.id === re && t.crewQuestion.to === msg.to) delete t.crewQuestion;
       if (recorder && recorder.card === t.id) {
         // The send itself can trim an older question off the bus. Use the thread we validated.
-        t.captureThread = [...recorder.thread, { id: msg.id, from: recorder.request ? "operator" : "recorder", by: recorder.by, kind: "answer",
+        t.captureThread = [...recorder.thread, { id: msg.id, from: recorder.author, by: recorder.by, kind: "answer",
           text: recorder.text, at: new Date(msg.ts).toISOString(), re }];
         (t.captureReplyKeys ||= {})[recorder.key] = msg.id;
       } else {
