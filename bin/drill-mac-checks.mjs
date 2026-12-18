@@ -1,0 +1,151 @@
+// #17047. The app socket drives production controls. Independent observers supply the verdicts.
+import { setTimeout as sleep } from "node:timers/promises";
+import { asString } from "../lib/decode.mjs";
+
+export const CHECKS = ["window-prev", "window-fullscreen", "terminal", "browser-wide", "browser-side", "chat-answer"];
+
+export async function until(label, read, timeout = 12000) {
+  const end = Date.now() + timeout;
+  let last;
+  do {
+    try {
+      const value = await read();
+      if (value) return value;
+    } catch (error) {
+      last = error.message;
+    }
+    await sleep(300);
+  } while (Date.now() < end);
+  throw new Error(`Timed out waiting for ${label}${last ? ` (${last})` : ""}`);
+}
+
+function contains(outer, inner) {
+  return inner.width > 0 && inner.height > 0 &&
+    inner.x >= outer.x - 1 && inner.y >= outer.y - 1 &&
+    inner.x + inner.width <= outer.x + outer.width + 1 &&
+    inner.y + inner.height <= outer.y + outer.height + 1;
+}
+
+export function windowFixture(screen, missing) {
+  const scale = screen.scale;
+  const x = Math.round((screen.x + 32) * scale);
+  const y = Math.round((screen.y + 56) * scale);
+  return { main: {
+    x: missing ? 1000000 : x, y, prev_x: 1000000, prev_y: y,
+    width: Math.round(Math.min(1024, screen.width - 64) * scale),
+    height: Math.round(Math.min(680, screen.height - 96) * scale),
+    visible: true, decorated: true, maximized: false, fullscreen: missing,
+  } };
+}
+
+export function restored({ window, displays, fullscreen }, saved, repaired) {
+  const screen = displays.find(d => contains(d, window));
+  if (!screen || fullscreen !== false) throw new Error(`Window off display or fullscreen: ${JSON.stringify(window)}`);
+  // The plugin can ignore a corrupt snapshot and open at defaults. Prove the fixture was processed.
+  if (!saved.main.fullscreen && Math.abs(window.width * screen.scale - saved.main.width) > 2) {
+    throw new Error("The saved window size was not restored");
+  }
+  if (repaired.main?.prev_x === saved.main.prev_x || repaired.main?.fullscreen) {
+    throw new Error("The temporary window state still contains the invalid restore target");
+  }
+  return { window, screen };
+}
+
+export function browserFrames({ window, webviews }, open) {
+  const visible = webviews.filter(v => v.width > 0 && v.height > 0 &&
+    v.x < window.x + window.width && v.y < window.y + window.height &&
+    v.x + v.width > window.x && v.y + v.height > window.y);
+  const [shell, page] = visible.sort((a, b) => b.width * b.height - a.width * a.height);
+  if (visible.length !== (open ? 2 : 1) || shell.width < window.width - 4 ||
+      shell.height < window.height * 0.8 || (open && (!contains(shell, page) || page.width >= shell.width))) {
+    throw new Error(`Expected shell${open ? " and a native page inside it" : " alone after close"}, saw ${JSON.stringify(visible)}`);
+  }
+  return visible;
+}
+
+export async function browser({ app, frames, url }, mode) {
+  await app("app_key", { chord: "Mod+l" });
+  await app("app_click", { name: `${mode} browser` });
+  await until(`${mode} placement`, () => app("app_read", {
+    selector: `[aria-label="${mode} browser"][aria-pressed="true"]`,
+  }));
+  const loaded = await app("open", { url });
+  if (loaded.url !== url || loaded.loading) throw new Error(`Local page did not load at ${url}`);
+  const before = await until("native browser frame", () => browserFrames(frames(), true));
+  await app("app_click", { name: "Close browser" });
+  await until("closed browser button", () => app("app_read", { selector: '[aria-label="Browser"][aria-pressed="false"]' }));
+  await until("native page removal", () => browserFrames(frames(), false));
+  await sleep(500);
+  return { before, after: browserFrames(frames(), false) };
+}
+
+export function atBottom(scroll) {
+  return scroll?.offset_from_bottom === 0 && scroll.max_offset_from_bottom > 0;
+}
+
+export async function terminal({ app, pane, scroll, readPane, marker }) {
+  pane("run", `seq 1 600; printf 'NEWEST-%s\\n' ${marker}`);
+  await until("terminal history", () => readPane().includes(`NEWEST-${marker}`));
+  const old = await scroll(100);
+  if (!(old.offset_from_bottom > 0)) throw new Error("Could not seed inherited scrollback");
+  await workspace(app);
+  await app("app_click", { name: "Terminal" });
+  const current = async () => {
+    const s = await scroll();
+    if (!atBottom(s)) return false;
+    // Check the visible app scrollbar too. A detached renderer can disagree with the server.
+    const max = s.max_offset_from_bottom;
+    await app("app_read", {
+      selector: `[data-agent-slot] [data-interactive="true"] [aria-label="Terminal scrollback"][aria-valuemax="${max}"][aria-valuenow="${max}"]`,
+    });
+    return s;
+  };
+  await until("terminal showing the newest line", current);
+  await sleep(500);
+  const latest = await current();
+  if (!latest || !readPane().includes(`NEWEST-${marker}`)) throw new Error("Terminal lost its newest line after opening");
+  return { old, latest };
+}
+
+export async function workspace(app) {
+  await app("app_navigate", { screen: "workspace" });
+  await until("workspace session", () => app("app_read", { selector: '[aria-label="Session view"]' }));
+}
+
+export function answered(transcript, marker, pick) {
+  let id;
+  for (const line of transcript.split("\n")) {
+    if (!line) continue;
+    const row = JSON.parse(line);
+    const blocks = row.message?.content;
+    if (!Array.isArray(blocks)) continue;
+    for (const block of blocks) {
+      if (row.type === "assistant" && block.type === "tool_use" && block.name === "AskUserQuestion" &&
+          block.input?.questions?.some(q => q.question.includes(marker) && q.options?.some(o => o.label === pick))) {
+        id = asString(block.id);
+      }
+      if (id && row.type === "user" && block.type === "tool_result" && !block.is_error &&
+          block.tool_use_id === id && JSON.stringify(block.content)?.includes(pick)) return true;
+    }
+  }
+  return false;
+}
+
+export async function chat({ app, marker, startClaude, prompt, readPane, transcript }) {
+  const session = await startClaude();
+  await workspace(app);
+  await app("app_click", { name: "Chat" });
+  const pick = `Blue-${marker}`;
+  prompt(`Use AskUserQuestion once now. Ask "Choose a color ${marker}?" with header "Color", single-select choices "Red" and "${pick}" in this order. After the answer print only the selected label.`);
+  await until("Claude picker in the pane", () => {
+    const screen = readPane();
+    return screen.includes(pick) && /(?:enter|space)\s+to\s+select/i.test(screen);
+  }, 90000);
+  await until("enabled Chat option", async () => {
+    const { text } = await app("app_read", { selector: '[data-testid="ask-card"] button:nth-of-type(2):enabled' });
+    return text.includes(pick);
+  });
+  await app("app_click", { name: pick });
+  await until("matching AskUserQuestion tool result in Claude's session", () => answered(transcript(session), marker, pick), 60000);
+  return { session, pick };
+}

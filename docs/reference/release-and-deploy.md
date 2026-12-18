@@ -13,11 +13,31 @@ Shared setup currently selects Node 22, pnpm 11.18.0 and npm 11.19.0, installs r
 
 ## Desktop build, signing and distribution
 
-The app version is recorded in `desktop/package.json` and `desktop/src-tauri/tauri.conf.json`; at this revision both say `2.1.61`. Tauri builds the frontend through `npm run build` and embeds `desktop/dist`. The frontend build runs TypeScript followed by Vite. Sources: [desktop/package.json:4](../../desktop/package.json#L4), [desktop/src-tauri/tauri.conf.json:5](../../desktop/src-tauri/tauri.conf.json#L5).
+Keep the app version identical in [desktop/package.json](../../desktop/package.json) and [tauri.conf.json](../../desktop/src-tauri/tauri.conf.json). Tauri runs `npm run build` and embeds `desktop/dist`.
 
 The desktop build captures the root `package.json` CLI version as its required minimum (`desktop/src-tauri/build.rs`); bumping the CLI release therefore also bumps the next app build’s compatibility floor. Publish that CLI version before distributing the app. The app’s **Update CLI** action installs that exact version, then refreshes the Trantor Claude marketplace and plugin, and re-probes compatibility. A `TRANTOR_ROOT` development override must be updated as a checkout instead.
 
-Set `APPLE_SIGNING_IDENTITY` to the full Developer ID identity before running `npm --prefix desktop run release:mac`; the script passes that environment value to `tauri build` and stops with a setup error when it is absent. The identity must be usable on the build machine. For iOS project generation, set `DEVELOPMENT_TEAM` to the Apple team ID; `ios/project.yml` reads it from the environment. The separately named `desktop-build-gate` checks Rust/JS Tauri major.minor version parity and runs release-mode Cargo checking; it does not produce the signed DMG. Sources: [desktop/package.json:11](../../desktop/package.json#L11), [ios/project.yml](../../ios/project.yml), [bin/desktop-build-gate.mjs:7](../../bin/desktop-build-gate.mjs#L7).
+### Exercise the candidate before signing
+
+Run these commands from the repository root in a logged-in macOS desktop session. Commit the version bump and desktop changes first. The runner needs Swift, Accessibility access for its launching terminal, herdr with pane scroll support, and Claude Code with credentials available in a temporary home (for example `CLAUDE_CODE_OAUTH_TOKEN`). The Chat check makes a live model request. Only the release operator runs this drill.
+
+```sh
+npm --prefix desktop run candidate:mac
+TRANTOR_DRILL_APP="$PWD/desktop/src-tauri/target/release/bundle/macos/Trantor.app" node bin/cli.mjs drill --mac
+npm --prefix desktop run release:mac
+```
+
+Set `TRANTOR_DRILL_APP` to the actual app path for a custom Cargo target directory. Omit it for `/Applications/Trantor.app`. Both build commands stamp the Git commit into `Info.plist` before signing. Older unstamped apps can run the checks but cannot authorize a release. Set `APPLE_SIGNING_IDENTITY` to the full Developer ID identity for the release build.
+
+The [runner](../../bin/drill-mac.mjs) starts a private hub, a private herdr server and the app in a temporary home under `.agent-bus-out/`. It checks both window restore cases, Terminal with inherited scrollback, Wide and Side native browser frames before and after close, and the selected Chat answer in Claude's tool result. A failed run prints its evidence directory. The Chat pane capture is private and may contain session text. Remove the printed directory after investigation.
+
+The [release gate](../../bin/release-mac.mjs) reads `.agent-bus-out/drill-mac.json`. Every required check must pass on the same app version and full Git SHA less than two hours before release. Starting another run invalidates the previous result. For an emergency only, `TRANTOR_MAC_DRILL_OVERRIDE=1 npm --prefix desktop run release:mac` logs the bypass and reasons to stderr and `.agent-bus-out/mac-drill-overrides.jsonl`. Signing still requires the configured identity.
+
+**When a desktop bug recurs, add a real-app check with the fix.** Register its name in `CHECKS` in [drill-mac-checks.mjs](../../bin/drill-mac-checks.mjs), exercise it in the runner, and cover its failure in [test-drill-mac.mjs](../../test/desktop/test-drill-mac.mjs). Confirm the broken candidate blocks release by name, then rebuild and rerun on the fix.
+
+### Distribution
+
+For iOS project generation, set `DEVELOPMENT_TEAM` to the Apple team ID in the environment read by [ios/project.yml](../../ios/project.yml). The separate [desktop-build-gate](../../bin/desktop-build-gate.mjs) checks Rust/JS Tauri major.minor version parity and runs release-mode Cargo checking.
 
 The maintainer publication convention is an `app-v<version>` GitHub Release carrying the Tauri DMG from `desktop/src-tauri/target/release/bundle/dmg/`. The CLI's source gives `gh release create app-v<ver> …/Trantor_<ver>_aarch64.dmg` as the release-side step. Neither checked-in GitHub workflow automates this DMG publication: the release job publishes npm, and CI builds/checks desktop code. Sources: [bin/app.mjs:6](../../bin/app.mjs#L6), [.github/workflows/release.yml:122](../../.github/workflows/release.yml#L122), [.github/workflows/ci.yml:35](../../.github/workflows/ci.yml#L35).
 

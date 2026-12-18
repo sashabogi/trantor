@@ -46,6 +46,10 @@ export function findHandoff(dir, project) {
 }
 
 export async function main() {
+if (process.argv.includes("--mac")) {
+  const { runMacDrill } = await import("./drill-mac.mjs");
+  return runMacDrill();
+}
 const KEEP = process.argv.includes("--keep");
 const G = "\x1b[32m", Rd = "\x1b[31m", Y = "\x1b[33m", D = "\x1b[2m", R = "\x1b[0m";
 let pass = 0, fail = 0, skip = 0;
