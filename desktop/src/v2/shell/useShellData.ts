@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient, hubForProject, knownProjects } from "../../shared/api/client";
-import { useDecisionTotal } from "./decisions";
+import { useShellDecisions } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { keepSame } from "../../shared/keepSame";
 import { hubPacingSource } from "../dispatcher/alerts";
@@ -90,22 +90,31 @@ export function useLiveProjects() {
 }
 
 export function useShellData(pinnedProject: string | null = null) {
-  const { projects, active, setActive, addProject } = useProjects(pinnedProject);
-  const [hub, setHub] = useState("");
+  const { projects, active, setActive: select, addProject } = useProjects(pinnedProject);
+  const [route, setRoute] = useState<{ project: string; hub: string } | null>(null);
+  const setActive = useCallback((project: string, hub: string) => {
+    setRoute({ project, hub });
+    select(project);
+  }, [select]);
+  // Startup and changes from the project list poll have no navigation request.
+  const resolved = route?.project === active;
+  const hub = resolved ? route.hub : "";
   useEffect(() => {
+    if (!active || resolved) return;
     let alive = true;
-    setHub("");
-    if (active) void hubForProject(active).then(value => { if (alive) setHub(value); }).catch(() => { if (alive) setHub(""); });
+    void hubForProject(active).catch(() => "").then(value => {
+      if (alive) setRoute({ project: active, hub: value });
+    });
     return () => { alive = false; };
-  }, [active]);
+  }, [active, resolved]);
   const me = useIdentity(hub);
   // With no pinned hub yet the local hub still answers, so screens always get a client.
   const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
-  const needsYou = useDecisionTotal(client);
+  const { needsYou, decisionsFor } = useShellDecisions(client);
   const { live, states: orchestratorStateMap } = useLiveProjects();
   const update = useAppUpdate();
   // #14680: pacing is read for the active project; none chosen yet means nothing polls.
   const pacing = useMemo(() => (active ? hubPacingSource(client, active) : undefined), [client, active]);
   useNotifications(client, me, pacing);
-  return { projects, active, setActive, addProject, hub, me, client, needsYou, live, states: orchestratorStateMap, update };
+  return { projects, active, setActive, addProject, hub, me, client, needsYou, decisionsFor, live, states: orchestratorStateMap, update };
 }

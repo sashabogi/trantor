@@ -33,7 +33,7 @@ import { AgentCliBanner } from "./shell/AgentCliBanner";
 import { AppUpdateBanner, updatePending } from "./shell/AppUpdateBanner";
 import { WhatsNewOnUpdate } from "./shell/WhatsNew";
 import { Rail } from "./shell/Rail";
-import { useDecisionsFor } from "./shell/decisionsAdapter";
+import { hubForProject } from "../shared/api/client";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
 import { JumpPalette } from "./shell/JumpPalette";
@@ -139,10 +139,9 @@ export function ShellV2({ startDeps, recovery }: {
   const [pinnedProject] = useState(windowProject);
   const data = useShellData(pinnedProject);
   const [windowError, setWindowError] = useState<string | null>(null);
-  const decisionsFor = useDecisionsFor(data.client);
   const localHub = useLocalHub();
   const onboarding = useOnboardingGate();
-  const { setActive } = data;
+  const { setActive, decisionsFor } = data;
   const [screen, setScreen] = useState<Screen>(pinnedProject ? recovery?.screen ?? "workspace" : "dashboard");
   const navigation = useRef(0);
   const openWindow = useCallback((project: string) => {
@@ -195,14 +194,16 @@ export function ShellV2({ startDeps, recovery }: {
   const onNavigate: Navigate = useCallback((next, project) => {
     const request = ++navigation.current;
     if (project && opensProjectWindow(pinnedProject, project, projectsInNewWindows)) { openWindow(project); return; }
-    const apply = () => {
+    const apply = (hub = "") => {
       if (request !== navigation.current) return;
-      if (project) setActive(project);
+      if (project && !pinnedProject) setActive(project, hub);
       if (!pinnedProject) rememberScreen(next, project ?? data.active);
       setScreen(next);
     };
     if (!pinnedProject && project) {
-      void focusProjectWindow(project).then(focused => { if (!focused) apply(); })
+      // Commit the project and its route together. A transient local client resets every inbox.
+      void Promise.all([focusProjectWindow(project), hubForProject(project).catch(() => "")])
+        .then(([focused, hub]) => { if (!focused) apply(hub); })
         .catch(error => setWindowError(`Could not open ${project}: ${String(error)}`));
     } else apply();
   }, [setActive, data.active, pinnedProject, projectsInNewWindows, openWindow]);

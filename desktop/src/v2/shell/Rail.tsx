@@ -3,7 +3,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 // the title row (#14588). #14581: collapsing is the #14512 panel-toggle at the rail's top right (#14589).
 // Dashboard and Inbox stay above one "Open projects" list in the operator's own order; the less
 // frequent fleet screens move below it.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownToLine, BookOpen, Blocks, Bot, FolderOpen, Gauge, Inbox, LayoutDashboard, MessagesSquare, Play, Plus, X } from "lucide-react";
 import { openCode, type AppUpdate } from "../../shared/api/client";
 import { shellProjectStyle } from "./ProjectFrame";
@@ -45,7 +45,7 @@ function RailButton({ label, title, active, onClick, badge, expanded, className 
 }
 
 /** The one trailing mark: a count badge for decisions, otherwise a dot or ring (artboard 29 §B). */
-function Mark({ mark, corner }: { mark: RailMark; corner: boolean }) {
+function MarkView({ corner, ...mark }: RailMark & { corner: boolean }) {
   const label = markLabel(mark);
   if (mark.kind === "decisions") {
     const count = mark.count ?? 0;
@@ -64,6 +64,8 @@ function Mark({ mark, corner }: { mark: RailMark; corner: boolean }) {
     <StatusGlyph status={status} size={14} />
   </span>;
 }
+
+export const Mark = memo<typeof MarkView>(MarkView);
 
 type Menu = { project: string; x: number; y: number };
 
@@ -197,10 +199,10 @@ export function Rail({ pinnedProject, onOpenWindow, screen, project, projects = 
                     current ? "v2-project-selected" : ""}`}>
                   <span className={`relative flex shrink-0 ${!current && !expanded && (mark.kind === "idle" || mark.kind === "stopped") ? "opacity-60" : ""}`}>
                     <ProjectTile name={p} size={expanded ? 22 : 26} />
-                    {!expanded && <Mark mark={mark} corner />}
+                    {!expanded && <Mark {...mark} corner />}
                   </span>
                   {expanded && <span title={p} className="min-w-0 flex-1 truncate text-left text-v2-base">{p}</span>}
-                  {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center "><Mark mark={mark} corner={false} /></span>}
+                  {expanded && <span className="flex w-[18px] shrink-0 items-center justify-center "><Mark {...mark} corner={false} /></span>}
                 </NavRow></Tooltip>
                 {expanded && (
                   <span data-row-actions className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">

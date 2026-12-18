@@ -48,7 +48,11 @@ export function useProjectDecisions(client: HubClient, project: string): { count
   }, [all, project]);
 }
 
-/** Every decision across the hub, for the bell. */
-export function useDecisionTotal(client: HubClient): number {
-  return useDecisionItems(client).length;
+/** Share one inbox subscription. Unassigned decisions still contribute to the bell. */
+export function useShellDecisions(client: HubClient) {
+  const items = useDecisionItems(client);
+  return useMemo(() => {
+    const counts = decisionsByProject(items);
+    return { needsYou: items.length, decisionsFor: (project: string) => counts[project] ?? 0 };
+  }, [items]);
 }

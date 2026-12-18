@@ -2,7 +2,7 @@ import { Icon as UIIcon } from "../ui/Icon";
 // The window's one title row: traffic lights, project,
 // mode, search, a drag gap, panels, bell, settings, account. Empty gaps carry data-tauri-drag-region;
 // controls never do. Narrow windows fold the mode segment into a menu, then search into an icon.
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bell, ChevronDown, Code2, Network, Plus, Search, Settings, SplitSquareHorizontal } from "lucide-react";
 import { Seg, type SegOption } from "../ui/Seg";
@@ -189,7 +189,21 @@ function EffectivePolicyLine({ mode, policy, onNavigate, compact }: { mode: Mode
   );
 }
 
+function NotificationBellView({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <IconButton label={count ? `Notifications, ${count} need you` : "Notifications"} title="Notifications: decisions waiting on you"
+      size={28} badge={count} onClick={onClick}>
+      <UIIcon icon={Bell} size={16} aria-hidden />
+    </IconButton>
+  );
+}
+
+export const NotificationBell = memo<typeof NotificationBellView>(NotificationBellView);
+
 export function TopBar(p: TopBarProps) {
+  const navigate = useRef(p.onNavigate);
+  useLayoutEffect(() => { navigate.current = p.onNavigate; }, [p.onNavigate]);
+  const openInbox = useCallback(() => navigate.current("inbox"), []);
   const width = useWindowWidth();
   const fullscreen = useFullscreen();
   const searchTitle = "Search and commands (⌘K or ⌘⇧P). In a terminal, ⌘K clears; ⌘⇧P opens search.";
@@ -223,10 +237,7 @@ export function TopBar(p: TopBarProps) {
         {/* #14512: one cluster [left][bottom][right] drives the screen's panels, before the bell. */}
         <PanelToggles />
         <span data-tauri-drag-region aria-hidden className="mx-0.5 h-[18px] w-px bg-[var(--v2-edge-2)]" />
-        <IconButton label={p.needsYou ? `Notifications, ${p.needsYou} need you` : "Notifications"} title="Notifications: decisions waiting on you"
-          size={28} badge={p.needsYou} onClick={() => p.onNavigate("inbox")}>
-          <UIIcon icon={Bell} size={16} aria-hidden />
-        </IconButton>
+        <NotificationBell count={p.needsYou} onClick={openInbox} />
         <IconButton label={p.updateVersion ? `Settings, Trantor v${p.updateVersion} is available` : "Settings"}
           title={p.updateVersion ? `Settings: Trantor v${p.updateVersion} is available` : "Settings"} size={28}
           onClick={() => { if (p.updateVersion) openSettingsAt("general"); p.onNavigate("settings"); }}>

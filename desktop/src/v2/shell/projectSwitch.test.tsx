@@ -1,34 +1,28 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { jsxDEV } from "react/jsx-dev-runtime";
+import { Mark } from "./Rail";
+import { NotificationBell } from "./TopBar";
 import { createRoot } from "react-dom/client";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
 import { ShellV2 } from "../ShellV2";
 import { POLICY_DEFAULTS } from "../gitPolicy";
 
-vi.mock("react/jsx-dev-runtime", { spy: true });
-
 const projects = ["alpha", "beta", "gamma"];
 const host = document.createElement("div");
 afterEach(() => {
+  vi.restoreAllMocks();
   clearMocks();
   vi.unstubAllGlobals();
   host.remove();
 });
 
-// Count element creation inside the leaves. DOM identity alone misses React renders.
-function renders() {
-  return vi.mocked(jsxDEV).mock.calls.flatMap(([, props]) => {
-    if (!props || typeof props !== "object" || !("title" in props)) return [];
-    if ("data-mark" in props && props["data-mark"] === "decisions") return [props.title];
-    if ("label" in props && props.title === "Notifications: decisions waiting on you") return [props.label];
-    return [];
-  });
-}
-
 it("keeps project badges and the bell stable across a same-hub sidebar switch", async () => {
+  const marks = vi.spyOn(Mark, "type");
+  const bell = vi.spyOn(NotificationBell, "type");
   const requests: string[] = [];
+  const counts = [1, 2, 3];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem("trantor.v2.project", "alpha");
   localStorage.setItem("trantor.v2.rail.open", JSON.stringify(projects));
@@ -37,7 +31,7 @@ it("keeps project badges and the bell stable across a same-hub sidebar switch", 
     const args = Object.fromEntries(Object.entries(raw ?? {}));
     if (command === "project_lens_get") return JSON.stringify("workspace");
     if (command === "known_projects") return projects;
-    if (command === "hub_for_project") return "https://fleet.example";
+    if (command === "hub_for_project") return args.project === "gamma" ? "https://other.example" : "https://fleet.example";
     if (command === "identity_name") return "operator";
     if (command === "orchestrator_states") return {};
     if (command === "handoff_states" || command === "local_sessions") return [];
@@ -45,7 +39,7 @@ it("keeps project badges and the bell stable across a same-hub sidebar switch", 
     if (command === "hub_request") {
       const path = String(args.path);
       requests.push(path);
-      const proposals = projects.flatMap((project, i) => Array.from({ length: i + 1 }, (_, id) =>
+      const proposals = projects.flatMap((project, i) => Array.from({ length: counts[i] }, (_, id) =>
         ({ project, id, session: "crew", scope: "review", ts: 1 })));
       const response = path.endsWith("/git-policy")
         ? { mode: "orchestrator", effective: POLICY_DEFAULTS.orchestrator, overrides: {}, revision: 1 }
@@ -58,17 +52,30 @@ it("keeps project badges and the bell stable across a same-hub sidebar switch", 
   const root = createRoot(host);
   try {
     await act(async () => root.render(<ShellV2 />));
-    expect(renders()).toEqual(expect.arrayContaining(["1 decision", "2 decisions", "3 decisions", "Notifications, 6 need you"]));
+    expect(marks.mock.calls.map(([props]) => props.count)).toEqual(expect.arrayContaining([1, 2, 3]));
+    expect(bell.mock.calls[bell.mock.calls.length - 1][0].count).toBe(6);
     const badges = Array.from(host.querySelectorAll("[data-mark=decisions]"));
     expect(badges).toHaveLength(3);
-    vi.mocked(jsxDEV).mockClear();
+    marks.mockClear();
+    bell.mockClear();
     requests.length = 0;
     await act(async () => host.querySelector<HTMLButtonElement>('nav button[aria-label="beta"]')!.click());
     expect(host.querySelector('[data-open-project="beta"] [aria-current="page"]')).toBeTruthy();
-    expect(renders()).toEqual([]);
+    expect(marks).not.toHaveBeenCalled();
+    expect(bell).not.toHaveBeenCalled();
     expect(requests).not.toContain("/proposals?status=pending");
     expect(requests).not.toContain("/intake");
     badges.forEach(badge => expect(badge.isConnected).toBe(true));
+
+    counts[0] = 4;
+    await act(async () => emit("hub-event", JSON.stringify({ type: "proposal.created", project: "alpha", ts: 2 })));
+    expect(marks.mock.calls.map(([props]) => props.count)).toEqual([4]);
+    expect(bell.mock.calls.map(([props]) => props.count)).toEqual([9]);
+
+    requests.length = 0;
+    await act(async () => host.querySelector<HTMLButtonElement>('nav button[aria-label="gamma"]')!.click());
+    expect(host.querySelector('[data-open-project="gamma"] [aria-current="page"]')).toBeTruthy();
+    expect(requests).toContain("/intake");
   } finally {
     await act(async () => root.unmount());
   }
