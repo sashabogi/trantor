@@ -52,6 +52,14 @@ ${section("    fn outgoing(", "#[derive(Debug)]\nenum RelayEvent")}
 #[path = ${JSON.stringify(join(root, "desktop/src-tauri/src/remote_delta_tests.rs"))}]
 mod delta_tests;
 `);
+// The local crate cache may lack these crates (a fresh CI runner): fetch them once, and skip
+// only when neither the cache nor the network can resolve them.
+const manifest = ["--manifest-path", join(dir, "Cargo.toml")];
+if (spawnSync("cargo", ["generate-lockfile", "--offline", ...manifest], { env, encoding: "utf8" }).status !== 0 &&
+    spawnSync("cargo", ["fetch", ...manifest], { env, encoding: "utf8" }).status !== 0) {
+  console.log("test-chat-delta skipped: serde_json/url/tokio not in the crate cache and not fetchable");
+  process.exit(0);
+}
 const child = spawn("cargo", ["test", "--offline", "--manifest-path", join(dir, "Cargo.toml"), "--", "--test-threads=1"], {
   stdio: "inherit", env: { ...env,
     CARGO_TARGET_DIR: join(root, ".agent-bus-out/chat-delta-target") },
