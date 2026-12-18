@@ -1,4 +1,5 @@
 import { sendCaptureMessage, sendMessage } from "../send-message.mjs";
+import { redirectRequest } from "../request-redirect.mjs";
 import { routeContractTransfer } from "./contract-transfer.mjs";
 import { setTimeout, setInterval, clearInterval } from "node:timers";
 
@@ -8,6 +9,10 @@ const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
   const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
+    if (req.method === "POST" && P === "/requests/redirect") {
+      const result = redirectRequest(ctx, auth, await body(req));
+      return json(res, result.code, result.payload);
+    }
     if (req.method === "POST" && (P === "/send" || P === "/capture/reply" || P === "/capture/ask" || P === "/requests/answer")) {
       const b = await body(req);
       if (P !== "/send" && P !== "/requests/answer" && ctx.leases?.policies.has(ctx.canon(b.project))) {

@@ -13,27 +13,37 @@ import { captureStatus } from "../lib/capture/status.mjs";
 const args = process.argv.slice(2);
 const json = args.includes("--json");
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --roster <file> --json | --requests --json | --answer-request <card> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
+const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --roster <file> --json | --requests --json | --answer-request <card> --text-file <path> --by <name> --key <uuid> --json | --redirect-request <card> --to <person-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
 const projects = () => localProjectNames().map(id => ({ id, checkout: checkoutFor(id) })).filter(project => project.checkout);
 let output;
 try {
   const { values, positionals: positional } = parseArgs({ args, allowPositionals: true, options: {
     json: { type: "boolean" }, version: { type: "boolean" }, list: { type: "boolean" }, unassigned: { type: "boolean" },
     status: { type: "boolean" }, reply: { type: "boolean" }, ask: { type: "boolean" }, "text-file": { type: "string" }, by: { type: "string" }, key: { type: "string" },
-    roster: { type: "string" }, requests: { type: "boolean" }, "answer-request": { type: "string" },
+    roster: { type: "string" }, requests: { type: "boolean" }, "answer-request": { type: "string" }, "redirect-request": { type: "string" }, to: { type: "string" },
   } });
-  const personMode = values.roster !== undefined || values.requests || values["answer-request"] !== undefined;
-  const conversation = values.ask || values.reply || values["answer-request"] !== undefined;
+  const redirect = values["redirect-request"] !== undefined;
+  if (redirect ? !values.to : values.to !== undefined) throw new Error(USAGE);
+  const personMode = values.roster !== undefined || values.requests || values["answer-request"] !== undefined || redirect;
+  const conversation = values.ask || values.reply || values["answer-request"] !== undefined || redirect;
   if (conversation) {
     if ((values.ask && values.reply) || values.status || values.unassigned || !values["text-file"] || !values.by || !values.key) throw new Error(USAGE);
   } else if (values["text-file"] !== undefined || values.by !== undefined || values.key !== undefined) throw new Error(USAGE);
   if (personMode) {
-    if ([values.roster !== undefined, !!values.requests, values["answer-request"] !== undefined].filter(Boolean).length !== 1 ||
+    if ([values.roster !== undefined, !!values.requests, values["answer-request"] !== undefined, redirect].filter(Boolean).length !== 1 ||
         positional.length || values.ask || values.reply || values.status || values.list || values.version || values.unassigned) throw new Error(USAGE);
     const hub = intakeHub();
     const client = await hubClient(hub, () => resolveOwnerIdentity(hub));
     if (values.roster !== undefined) output = await client.request("/people", JSON.parse(readFileSync(values.roster, "utf8")));
     else if (values.requests) output = await client.request("/requests");
+    else if (redirect) {
+      const card = Number(values["redirect-request"]);
+      const { task } = await client.request(`/card?id=${card}`);
+      if (!task || (task.kind !== "request" && task.source !== "capture")) throw new Error(`Unknown request or Capture card ${card}`);
+      const result = await client.request("/requests/redirect", { card, project: task.project, from: client.sender,
+        to: values.to, text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key });
+      output = result.request;
+    }
     else {
       const card = Number(values["answer-request"]);
       const path = `/requests?card=${card}`;

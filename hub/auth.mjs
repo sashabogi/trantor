@@ -101,7 +101,7 @@ const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox"
 // Fleet inventory is deliberately shared; capacity filters its per-seat telemetry separately.
 const SHARED_READ_ENDPOINTS = new Set(["/crew/roster", "/machines/health"]);
 // A project supplied in the payload must not turn a fleet operation into a project operation.
-const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/update", "/keys/usage", "/intake", "/intake/announce", "/intake/file", "/people", "/requests/answer"]);
+const HUB_OWNER_ENDPOINTS = new Set(["/overseer/duty", "/policy", "/lesson/update", "/keys/usage", "/intake", "/intake/announce", "/intake/file", "/people", "/requests/answer", "/requests/redirect"]);
 const HUB_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics", "/crew/roster"]);
 // every enrolled session publishes and reads these fleet figures; a wildcard-only rule froze usage (#15114)
 const FLEET_SHARED_ENDPOINTS = new Set(["/overseer/status", "/balances", "/usage/claude", "/subagent-recost", "/economics"]);

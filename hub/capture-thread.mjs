@@ -4,7 +4,7 @@ export function askCard(text) {
 }
 
 export function openQuestion(thread) {
-  const answered = new Set(thread.filter(row => row.kind === "answer").map(row => row.re));
+  const answered = new Set(thread.filter(row => row.kind === "answer" || (row.kind === "redirect" && row.request)).map(row => row.re));
   return thread.findLast(row => row.from === "agent" && row.kind === "question" && !answered.has(row.id)) ?? null;
 }
 
@@ -13,7 +13,8 @@ export function openQuestion(thread) {
 export function captureThread(task, messages) {
   const rows = new Map();
   for (const row of task.captureThread ?? []) {
-    if (row.kind === "question" ? task.kind === "request" || row.from === "recorder" || row.to === "recorder" : rows.has(row.re)) {
+    if (row.kind === "question" ? task.kind === "request" || row.from === "recorder" || row.to === "recorder" :
+        rows.has(row.re) || (task.kind === "request" && row.kind === "redirect")) {
       rows.set(row.id, row);
     }
   }

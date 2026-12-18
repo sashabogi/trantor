@@ -205,7 +205,7 @@ function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, ov
   const onCut = t - ONLINE_MS;
   const mine = state.messages.filter(m =>
     m.from === session && m.ts >= cutoff && contractRecipientIsAnswerable(m) && (!project || m.project === project));
-  const replies = state.messages.filter(m => m.to === session && m.from !== session && m.ts >= cutoff);
+  const replies = state.messages.filter(m => m.to === session && m.from !== session && m.ts >= cutoff && m.kind !== "status");
   // #7756: an ask (kind:"ask") rides `re` to name the contract it QUESTIONS — it is not the answer.
   // Counted as one, the contract would read answered while the seat sits blocked waiting.
   const byRe = new Map();

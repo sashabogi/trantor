@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { orchestratorBrief } from "../../lib/dispatcher/preflight.mjs";
+import { generate, signRequest } from "../../lib/identity.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -85,6 +86,16 @@ try {
     const refused = await cli(args.map((value, index) => index === 3 ? to : index === 9 ? randomUUID() : value), 1);
     check(`refuses redirect to ${to}`, () => assert.match(refused.errors[0], reason));
   }
+  const payload = { project: "demo", card: asked.request, from: "owner:demo", to: "lee", text: "Please check", by: "Owner", key: randomUUID() };
+  for (const [change, code, reason] of [
+    [{ key: "invalid" }, 400, /UUID key/], [{ by: "" }, 400, /recorder name/], [{ text: " " }, 400, /non-empty/],
+    [{ re: asked.id + 100 }, 409, /question changed/], [{ card: task.id }, 404, /Request or Capture/],
+    [{ card: 999999 }, 404, /not found/], [{ project: "other" }, 404, /not found/],
+  ]) {
+    const refused = await api("/requests/redirect", { ...payload, ...change }, code);
+    check(`refuses invalid redirect ${JSON.stringify(change)}`, () => assert.match(refused.error, reason));
+  }
+  assert.deepEqual((await api(`/requests?card=${asked.request}`)).requests[0], redirected);
   await persisted(state => state.tasks.find(row => row.id === asked.request)?.captureRedirectKeys?.[key]);
   await stop();
   const snapshot = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"));
@@ -97,6 +108,8 @@ try {
   assert.equal(answer.status, "done");
   assert.equal(answer.open_question, null);
   assert.equal(answer.thread.length, 3);
+  const closed = await api("/requests/redirect", { ...payload, key: randomUUID() }, 409);
+  check("refuses redirect after the request closes", () => assert.match(closed.error, /No open question/));
   const delivered = (await api("/inbox?session=seat%3Ademo&peek=1")).messages;
   check("only the eventual answer resumes the original ask", () => assert.equal(delivered[0].re, asked.id));
   const capture = (await api("/task", { project: "demo", title: "Capture ticket", source: "capture", by: "orch:demo" })).task;
@@ -123,6 +136,11 @@ try {
   await cli(forwardArgs);
   const afterRetry = (await api(`/capture/status?project=demo&cards=${capture.id}`)).cards[0];
   check("forward retry cannot close a new recorder question", () => assert.equal(afterRetry.open_question, newQuestion.id));
+  const actorCard = (await api("/task", { project: "demo", title: "Person redirects", by: "orch:demo" })).task;
+  const actorAsk = await api("/send", { project: "demo", from: "seat:demo", to: "person:sam", kind: "ask", text: `❓ ask on #${actorCard.id}: Who knows?` });
+  await api("/requests/redirect", { ...payload, card: actorAsk.request, from: "person:sam", key: randomUUID() });
+  const actorContract = (await api("/contracts?session=seat%3Ademo")).contracts.find(row => row.id === actorAsk.id);
+  check("a status note from the original recipient is not an answer either", () => assert.equal(actorContract.answered, false));
   const brief = orchestratorBrief();
   check("brief routes one person by about then role and reserves owner decisions", () => {
     assert.match(brief, /ticket question.*recorder/i);
@@ -130,6 +148,34 @@ try {
     assert.match(brief, /product, domain-expert, design, testing, engineering, operations/);
     assert.match(brief, /priorities.*money.*irreversible.*no fit.*tie.*owner/i);
     assert.match(brief, /never.*everyone with a role/i);
+  });
+  await stop();
+  hub = await startTestHub({ dir: join(dir, "auth"), env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "invite", RELAY_BOOTSTRAP_TOKEN: "redirect-test-bootstrap" } });
+  const signed = async (identity, path, data, expected = 200) => {
+    const body = JSON.stringify(data), method = data === undefined ? "GET" : "POST";
+    const response = await fetch(hub.base + path, { method, body,
+      headers: { "content-type": "application/json", ...signRequest(identity, { method, path, body }) } });
+    const result = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(result));
+    return result;
+  };
+  const owner = generate(), seat = generate();
+  await signed(owner, "/enroll", { name: "owner", kind: "human", token: "redirect-test-bootstrap" });
+  const invite = await signed(owner, "/invite", { scopes: [{ project: "demo", role: "write" }] });
+  await signed(seat, "/enroll", { name: "seat:demo", kind: "agent", token: invite.token });
+  await signed(owner, "/people", { people });
+  const signedCard = (await signed(seat, "/task", { project: "demo", title: "Signed redirect", by: "seat:demo" })).task;
+  const signedAsk = await signed(seat, "/send", { project: "demo", from: "seat:demo", kind: "ask", to: "person:sam", text: `❓ ask on #${signedCard.id}: Color?` });
+  const signedRedirect = { ...payload, card: signedAsk.request, from: "owner", key: randomUUID() };
+  await signed(seat, "/requests/redirect", { ...signedRedirect, from: "seat:demo" }, 403);
+  await api("/requests/redirect", signedRedirect, 401);
+  const result = await signed(owner, "/requests/redirect", signedRedirect);
+  const retry = await signed(owner, "/requests/redirect", signedRedirect);
+  check("owner redirect succeeds once; unsigned and project-seat writes are refused", () => {
+    assert.equal(retry.deduped, true);
+    assert.deepEqual(retry.entry, result.entry);
+    assert.equal(result.request.open_question, signedAsk.id);
+    assert.equal(result.request.to.id, "lee");
   });
   console.log(`request redirects: ${checks} checks passed`);
 } finally {
