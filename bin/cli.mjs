@@ -50,6 +50,7 @@ const WRITERS = {
   new: "trantor new <name> [--from <git-url>] [--brief <file>] [--dir <parent>] [--adopt] [--permissions ask|bypass] [--json]",
   recost: "trantor recost [--dry-run] [--json]",
   "capture-handoff": "trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json",
+  card: "trantor card live <id> --where <place> --sha <7-64 hex> [--note <text>]",
   capture: "trantor capture approve <card> [--project <name>] [--json]",
   intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
@@ -244,6 +245,7 @@ switch (cmd) {
   case "recost": run("bin/recost.mjs"); break;
   case "capture-handoff": run("bin/capture-handoff.mjs"); break;
   case "intake": run("bin/intake.mjs"); break;
+  case "card": run("bin/card.mjs"); break;
   case "capture": run("bin/capture.mjs"); break;
   case "handoff": run("bin/baton.mjs"); break;
   case "takeover": run("bin/takeover.mjs"); break;
@@ -427,6 +429,7 @@ switch (cmd) {
   trantor recost      recompute sub-agent notional cost from on-disk transcripts + reseed the board (repair after upgrade) — [--dry-run]
   trantor capture-handoff  send a reviewed Capture bundle to a project, with crash-safe retries
   trantor intake     Capture tickets with no project: list | start <name> | file <project>
+  ${WRITERS.card} — verify deployment of a done card (project orchestrator only)
   trantor capture    approve <card>: release a Capture ticket waiting for approval (policy: trantor policy capture)
   trantor handoff     finish this session NOW: write a handoff, open a fresh session that takes over, and close this one (manual baton)
   trantor advise      ask the Advisor directly (JSON on stdin; --demo to see it); --card <n> (repeatable) or {"cards":[<n>]} asks the hub planner — [--json] [--snapshot <id>] [--policy <v>]

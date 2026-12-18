@@ -281,6 +281,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         };
       };
       const waiting = state.tasks.find(x => x.id === Number(b.id));
+      if (waiting?.status === "done" && b.live === undefined && typeof b.note === "string" && /^\s*Live:/i.test(b.note)) {
+        return json(res, 400, { error: "Your client is too old for live marks. Update your plugin and use the live field or run trantor card live <id> --where <place> --sha <sha>." });
+      }
       if (b.live !== undefined) {
         const signer = auth?.identity?.name;
         const peer = state.peers[signer];

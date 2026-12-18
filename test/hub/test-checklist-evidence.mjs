@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -294,6 +295,14 @@ try {
   for (const invalid of [{ ...live, where: "  " }, { ...live, sha: "unknown" }, null]) {
     assert.equal((await update(orch, { ...mark, live: invalid })).status, 400);
   }
+  for (const move of [{}, { status: "done" }]) {
+    const refused = await update(orch, { id: liveId, by: orchName, ...move, note: "Live: stale plugin" });
+    assert.equal(refused.status, 400);
+    assert.match(refused.json.error, /too old.*live field.*trantor card live/i);
+  }
+  const unchanged = (await get(hub.base, orch, `/card?id=${liveId}`)).json.task;
+  assert.deepEqual(unchanged, closed.json.task);
+  ok("legacy Live: notes and moves leave done cards untouched", true);
   const verifier = await spawnMcp(hub.base, orchName, { TRANTOR_ORCH: project });
   try {
     const marked = await verifier.call("relay_task_move", { id: liveId, status: "done", live });
@@ -310,6 +319,22 @@ try {
   assert.equal(progress.done_at, new Date(verified.history.at(-1).ts).toISOString());
   assert.equal(progress.drill, "Check billing");
   ok("Capture reports the signed project orchestrator's deployment check via MCP", true);
+
+  const cli = (session, ...args) => promisify(execFile)(process.execPath, [join(ROOT, "bin/cli.mjs"), ...args], {
+    cwd: dir, env: { ...drillEnv(), HOME: dir, AGENT_BUS_DIR: busDir, RELAY_URL: hub.base, RELAY_SESSION: session, RELAY_PROJECT: project },
+  });
+  assert.match((await cli(orchName, "--help")).stdout, /trantor card live/);
+  const command = ["card", "live", String(liveId), "--where", "production site", "--sha"];
+  await assert.rejects(cli(orchName, ...command, "abcdef"), /--sha/);
+  await assert.rejects(cli(seatName, ...command, "1234567"), /signed project orchestrator/);
+  const result = await cli(orchName, ...command, "1234567", "--note", "Live: verified at 1234567");
+  assert.match(result.stdout, /production site.*1234567/);
+  const deployed = (await get(hub.base, orch, `/card?id=${liveId}`)).json.task;
+  assert.equal(deployed.live.where, "production site");
+  assert.equal(deployed.live.sha, "1234567");
+  assert.equal(deployed.checked, "Live: verified at 1234567");
+  assert.deepEqual(deployed.history, verified.history);
+  ok("card live signs as the session and records a structured deployment with its note", true);
 
   const humanCard = await post(hub.base, owner, "/task", {
     project,
@@ -363,7 +388,7 @@ try {
     env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" },
   });
   const persisted = (await get(hub.base, orch, `/card?id=${liveId}`)).json.task;
-  assert.deepEqual(persisted.live, verified.live);
+  assert.deepEqual(persisted.live, deployed.live);
   const reopened = await update(orch, { id: liveId, status: "doing", by: orchName });
   assert.equal(reopened.status, 200);
   assert.equal(reopened.json.task.live, undefined);
