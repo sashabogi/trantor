@@ -433,7 +433,9 @@ public final class HubAPI: HubServing, @unchecked Sendable {
         guard let url = URL(string: baseURL.absoluteString.trimmingSuffix("/") + wire) else { throw HubError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 20
+        let bulkRead = method == "GET" && (path == "/tasks" || path == "/session/chat")
+        let chatPublish = method == "POST" && path == "/session/chat"
+        req.timeoutInterval = bulkRead || chatPublish ? 60 : 20
         if let body {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "content-type")

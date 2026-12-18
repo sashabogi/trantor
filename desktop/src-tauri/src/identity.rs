@@ -8,6 +8,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
+#[path = "hub_timeout.rs"]
+mod hub_timeout;
+
 pub const SCHEME: &str = "trantor-v1";
 
 #[derive(Deserialize)]
@@ -628,7 +631,8 @@ pub async fn request(identity: &str, base: &str, method: &str, path: &str, body:
 {
     let headers = sign(identity, method, path, body.as_deref())?;
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(hub_timeout::request_timeout(method, path))
         // Signed requests, especially local enrollment, must never follow a redirect to another hub.
         .redirect(reqwest::redirect::Policy::none())
         .build().map_err(|e| e.to_string())?;
