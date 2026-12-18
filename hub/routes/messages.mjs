@@ -76,7 +76,9 @@ function routeDelivery({ req, res, q, P, auth, ctx }) {
       if (q.peek !== "1" && !auth?.superseded) markDelivered(q.session, cursor);
       // superseded (instance-keys contract): a baton twin that lost the claim learns it HERE, via
       // its own read — its hooks turn this into a stand-down note for the model. Never a block.
-      return json(res, 200, inboxResponse(auth, msgs, cursor, rewound, prevDelivered));
+      const result = inboxResponse(auth, msgs, cursor, rewound, prevDelivered);
+      if (q.retirement === "1" && q.peek === "1") result.openContract = ctx.seatHasOpenContract(q.session);
+      return json(res, 200, result);
     }
     if (req.method === "GET" && P === "/poll") {
       if (!canUseInboxSession(auth, q.session)) return json(res, 403, { error: "forbidden" });

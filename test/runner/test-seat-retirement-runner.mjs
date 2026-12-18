@@ -13,6 +13,8 @@ mkdirSync(bus);
 const calls = [];
 const session = "codex-retirement:fixture";
 let cardReads = 0;
+let peeks = 0;
+const turnFile = join(bus, "turnstate-codex-retirement-fixture.json");
 const hub = http.createServer((req, res) => {
   let body = "";
   req.on("data", chunk => { body += chunk; });
@@ -22,13 +24,22 @@ const hub = http.createServer((req, res) => {
     calls.push({ path, body: body ? JSON.parse(body) : {} });
     const reply = payload => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(payload)); };
     if (path === "/lessons") return reply({ lessons: [] });
-    if (path === "/inbox") return reply({ messages: [], cursor: 0 });
+    if (path === "/inbox") {
+      if (!url.searchParams.has("retirement")) return reply({ messages: [], cursor: 0 });
+      peeks++;
+      if (peeks === 1) writeFileSync(turnFile, JSON.stringify({ phase: "working", lastBytesAt: 1 }));
+      if (peeks === 2) return reply({ messages: [], cursor: 0 });
+      return reply({ messages: [], cursor: 0, openContract: peeks === 3 });
+    }
     if (path === "/tasks") return reply({ tasks: [] });
     if (path === "/card") {
       const status = ++cardReads <= 2 ? "doing" : "testing";
       return reply({ task: { id: 15514, status, assignee: session, updated: Date.now() } });
     }
-    if (path === "/poll") return setTimeout(() => reply({ messages: [], cursor: 0 }), 50);
+    if (path === "/poll") {
+      if (peeks === 1) writeFileSync(turnFile, JSON.stringify({ phase: "idle" }));
+      return setTimeout(() => reply({ messages: [], cursor: 0 }), 50);
+    }
     return reply({ ok: true });
   });
 });
@@ -56,7 +67,8 @@ try {
   assert.equal(result.code, 0, logs);
   assert.ok(calls.some(call => call.path === "/send" && /runner restarted onto/.test(call.body.text)), logs);
   checks++;
-  assert.equal(cardReads, 3, "doing holds twice, testing releases the idle seat");
+  assert.equal(cardReads, 6, "doing holds twice, then working, unknown ledger, open contract, idle");
+  assert.equal(calls.find(call => call.path === "/unregister").body.retiring, true);
   const notes = calls.filter(call => call.path === "/task/update");
   assert.equal(notes.length, 1);
   assert.equal(notes[0].body.id, 15514);
@@ -77,4 +89,4 @@ try {
   await new Promise(resolve => hub.close(resolve));
   rmSync(root, { recursive: true, force: true });
 }
-console.log(`${checks} passed, 0 failed — real runner, isolated hub, doing grace then retirement in testing`);
+console.log(`${checks} passed, 0 failed — real runner, working and open contracts hold retirement`);

@@ -11,6 +11,9 @@ const state = { persona: "fake-16", now: 8000000, lastTurnAt: 800000, park: null
 const reason = patch => seatRetirementReason({ ...state, ...patch });
 check("default two-hour boundary", () => { assert.equal(policy.idleMs, 7200000); assert.ok(reason({})); assert.equal(reason({ now: state.now - 1 }), ""); });
 check("owed work and active turn hold", () => { assert.equal(reason({ owed: 1 }), ""); assert.equal(reason({ turning: true }), ""); });
+check("open contracts outlive the doing grace and stale output", () => {
+  assert.equal(reason({ openContract: true, now: state.now + 86400000, lastBytesAt: 1, cards: [{ status: "doing" }] }), "");
+});
 for (const status of ["todo", "testing", "blocked", "failed"]) {
   check(`${status} card permits idle retirement`, () => assert.ok(reason({ cards: [{ status }] })));
 }

@@ -10,6 +10,7 @@ import { execSync, spawnSync } from "node:child_process";
 import { leaseClient, localMachine, orchestrationPolicies, ORCHESTRATOR_RENEW_MS, primaryHost } from "./lib/orchestration.mjs";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
+import { missingLocalRunners } from "./bin/crew/processes.mjs";
 import { adviseCards, buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
 import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
@@ -720,6 +721,10 @@ server.registerTool("relay_peers", {
   },
 }, async () => {
   const { peers } = await api("GET", "/peers");
+  const missing = missingLocalRunners(peers.filter(p => p.adapterVersion && p.kind === "agent"), localMachine(), busDir());
+  for (const peer of peers) {
+    if (missing.has(peer.session)) Object.assign(peer, { online: false, health: "down", status: "seat is down, no local runner" });
+  }
   const lines = peers.map(p => {
     // health surfaces a failing-but-alive agent (runner-reported) — not a green lie
     const icon = !p.online ? "⚪" : p.health === "down" ? "🛑" : p.health === "errored" ? "🔴" : "🟢";
@@ -757,7 +762,9 @@ server.registerTool("relay_send", {
       throw error;
     }
     const { id } = sent;
-    const delivery = sent.delivery ? " (contract outcome — wakes the assigner)" : wake === false ? " (batched — no turn)"
+    const localDown = sent.runnerMachine && missingLocalRunners([{ session: to, machine: sent.runnerMachine }], localMachine(), busDir()).has(to);
+    const delivery = sent.seatDown || localDown ? " (seat is down — recorded on the bus, delivery unconfirmed. Start the seat and verify receipt.)"
+      : sent.delivery ? " (contract outcome — wakes the assigner)" : wake === false ? " (batched — no turn)"
       : Number(re) > 0 && to !== "all"
         ? hasContractText(text) ? " (contract reply — will wake the seat)" : " (reply — wakes the seat unless it only acknowledges the seat's own report)"
         : "";

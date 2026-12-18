@@ -86,6 +86,27 @@ test("a failed park keeps the runner registered and leaves outputs untouched", a
   assert.ok(existsSync(join(worktree, "target")) && existsSync(join(worktree, "new")));
 });
 
+test("a dirty shared checkout is never stashed or retired", async t => {
+  const { params, calls, worktree, git } = fixture(t);
+  const before = git("status", "--porcelain");
+  await assert.rejects(retireIdleSeat({ ...params, worktree: "", sharedWorktree: worktree }), /clean worktree/);
+  assert.equal(git("status", "--porcelain"), before);
+  assert.deepEqual(calls, []);
+});
+
+test("new edits after parking keep the seat registered and the original park recoverable", async t => {
+  const { params, calls, worktree, git } = fixture(t);
+  const late = join(worktree, "late");
+  await assert.rejects(retireIdleSeat({ ...params, clean: async () => {
+    writeFileSync(late, "new work");
+    return [];
+  } }), /clean worktree/);
+  assert.equal(calls.some(([path]) => path === "/unregister"), false);
+  assert.equal(readFileSync(late, "utf8"), "new work");
+  const record = JSON.parse(readFileSync(join(params.bus, "retired-worker-demo.json"), "utf8"));
+  assert.equal(git("show", record.snapshot.branch + "^3:new"), "untracked");
+});
+
 test("a new wake prevents unregister and card updates", async t => {
   const { params, calls } = fixture(t);
   await assert.rejects(retireIdleSeat({ ...params, quiet: async () => false }), /new work/);

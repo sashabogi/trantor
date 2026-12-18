@@ -30,7 +30,9 @@ export async function remoteOccupied(ctx, get = signedGet, signer = resolveProje
   const session = ctx.env?.RELAY_SESSION || (await signer(ctx.hub, ctx.project)).name;
   const response = await get(`${ctx.hub}/peers?project=${encodeURIComponent(ctx.project)}`, { project: ctx.project, session, timeoutMs: 8000 });
   if (!response.ok) throw new Error("Cannot read occupied seat names from the hub; no remote seat started.");
-  return (response.json?.peers ?? []).filter(peer => peer.session.endsWith(`:${ctx.project}`)).map(peer => peer.session.slice(0, -ctx.project.length - 1));
+  return (response.json?.peers ?? []).filter(peer => peer.session.endsWith(`:${ctx.project}`))
+    .filter(peer => !(ctx.requested && peer.session === `${ctx.requested}:${ctx.project}` && peer.machine && peer.machine === ctx.env.TRANTOR_EXPECT_MACHINE))
+    .map(peer => peer.session.slice(0, -ctx.project.length - 1));
 }
 
 export async function upElsewhere(ctx, machine, args, {

@@ -24,7 +24,7 @@ import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
-import { writeTurnState } from "../lib/turnstate.mjs";
+import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
 import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
@@ -225,7 +225,8 @@ const telemetry = (rec) => {
   if (isTurnRow(rec)) void shipTurnRows({ persona: PERSONA, project: PROJ, hub: HUB, log, machine: MACHINE_LABEL });
 };
 // The boot line records the HUB this runner bound to, so a split-brain is diagnosable from disk.
-telemetry({ ts: Date.now(), persona: PERSONA, agent: AGENT, project: PROJ, boot: true, hub: HUB, pid: process.pid, version: bootVersion });
+telemetry({ ts: Date.now(), persona: PERSONA, agent: AGENT, project: PROJ, boot: true, hub: HUB, pid: process.pid,
+  runnerId: process.env?.CREW_RUNNER_ID, version: bootVersion });
 // #14067: ship at boot too, so rows written while the hub was down go out without waiting for a turn.
 void shipTurnRows({ persona: PERSONA, project: PROJ, hub: HUB, log, machine: MACHINE_LABEL });
 // A seat can open a terminal window on a machine whose owner never asked for one and does not know
@@ -244,7 +245,10 @@ async function api(path, body) {
   let payload;
   if (body) {
     payload = { ...body };
-    if (path === "/register") payload.machine = MACHINE_LABEL;
+    if (path === "/register") {
+      payload.machine = MACHINE_LABEL;
+      payload.runnerId = process.env.CREW_RUNNER_ID || "";
+    }
   }
   const opts = body
     ? { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: JSON.stringify(payload) }
@@ -842,6 +846,7 @@ async function registerStatus(status, extra = {}) {
   const url = HUB + "/register";
   const payload = { session: SESSION, project: PROJ, status, persona: PERSONA, agent: AGENT, llm: AGENT, model: MODEL, ...extra };
   payload.machine = MACHINE_LABEL;
+  payload.runnerId = process.env.CREW_RUNNER_ID || "";
   payload.accountIdentity = cachedAccountIdentity;
   payload.adapterVersion = CREW_ADAPTER_VERSION;
   const body = JSON.stringify(payload);
@@ -1132,7 +1137,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
   await registerStatus(`working · ${trigger}`, { phase: "working", phaseSince: t0 });
   // #7749: the same boundary on disk — the watchdog refreshes lastBytesAt/lastTranscriptAt while
   // the turn runs, so a live reader sees the turn advance without waiting for its end.
-  writeTurnState(PERSONA, PROJ, { turn: TURN, phase: "working", since: t0, card: sessionCard || 0, lastBytesAt: t0, lastTranscriptAt: 0, fault: "", turnless: null, alertDelivery: "" });
+  writeTurnState(PERSONA, PROJ, { turn: TURN, phase: "working", runnerDir: DIR, since: t0, card: sessionCard || 0, lastBytesAt: t0, lastTranscriptAt: 0, fault: "", turnless: null, alertDelivery: "" });
   const pf = join(homedir(), ".agent-bus", `turn-${PERSONA}-${PROJ}.txt`);
   appendFileSync(pf, "", { flag: "w" }); // truncate
   appendFileSync(pf, prompt);
@@ -1256,6 +1261,7 @@ async function runTurn(prompt, isFirst, trigger = "kickoff", opts = {}) {
     const presencePayload = { session: SESSION, project: PROJ, status: `working · ${trigger}`, persona: PERSONA,
       agent: AGENT, llm: AGENT, model: MODEL, kind: "agent", phase: "working", phaseSince: t0, card: sessionCard || 0 };
     presencePayload.machine = MACHINE_LABEL;
+    presencePayload.runnerId = process.env.CREW_RUNNER_ID || "";
     presencePayload.accountIdentity = cachedAccountIdentity;
     presencePayload.adapterVersion = CREW_ADAPTER_VERSION;
     writeFileSync(STAMPF, JSON.stringify({ turn: TURN, startedAt: Date.now(), runner: RUNNER_ID, box: boxPlan, activity,
@@ -1953,7 +1959,7 @@ async function resolveWakeCard(messages, { session }) {
   if (releaseState || RUNNER_ARGV.includes("--await-contract")) {
     const since = Date.now();
     const phase = parkState ? "parked" : "idle";
-    writeTurnState(PERSONA, PROJ, { phase, since });
+    writeTurnState(PERSONA, PROJ, { phase, since, runnerDir: DIR });
     await registerStatus(parkState ? `parked (${parkState.reason}) · ${parkState.continuation?.summary || ""}` : "idle", { phase, phaseSince: since });
   }
 
@@ -2024,7 +2030,7 @@ async function resolveWakeCard(messages, { session }) {
     const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
     const policy = seatRetirementPolicy(machineConfig, PROJ);
     const state = { persona: PERSONA, now: Date.now(), lastTurnAt, park: parkState,
-      owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: false, policy };
+      owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: readTurnState(PERSONA, PROJ)?.phase === "working", policy };
     if (!seatRetirementReason({ ...state, cards: [] })) return;
     try {
       const result = await api(`/tasks?project=${encodeURIComponent(PROJ)}&fields=slim`);
@@ -2037,14 +2043,18 @@ async function resolveWakeCard(messages, { session }) {
       const reason = seatRetirementReason({ ...state, cards });
       if (!reason) return;
       const quiet = async () => {
-        const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`);
+        const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1&retirement=1`);
+        if (!seatRetirementReason({ ...state, cards, turning: readTurnState(PERSONA, PROJ)?.phase === "working",
+          openContract: inbox.openContract !== false })) return false;
         return !inbox.superseded && !inbox.rewound && Array.isArray(inbox.messages) && !inbox.messages.some(shouldWake) && !pendingWake.length && !awaitingAsk && !budgetStop;
       };
       if (!await quiet()) return;
       savePending(pendingWake, pendingBcast);
       const retired = await retireIdleSeat({ bus, project: PROJ, persona: PERSONA, session: SESSION,
         reason, sid, now: Date.now(), attemptId: BOOT_TS, post: api, cards, quiet, log,
-        worktree: IN_SEAT_WORKTREE ? TURN_DIR : "", stopContainers: () => janitorStop("seat retired") });
+        worktree: IN_SEAT_WORKTREE ? TURN_DIR : "",
+        sharedWorktree: IN_SEAT_WORKTREE ? "" : gitOut(["rev-parse", "--show-toplevel"], TURN_DIR),
+        stopContainers: () => janitorStop("seat retired") });
       writeTurnState(PERSONA, PROJ, { phase: "retired", since: Date.now(), reason });
       closeRetiredPane(retired.rows);
       process.exit(0);
@@ -2054,8 +2064,8 @@ async function resolveWakeCard(messages, { session }) {
   function sweepDeadRows() {
     if (Date.now() - lastRowSweep < 300000) return;
     lastRowSweep = Date.now();
-    const snapshot = spawnSync("ps", ["-axo", "command="], { encoding: "utf8", timeout: 5000 });
-    if (snapshot.status !== 0) return;
+    const snapshot = spawnSync("ps", ["-axww", "-o", "command="], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 ** 2 });
+    if (snapshot.status !== 0 || !snapshot.stdout.trim()) return;
     try {
       const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
       pruneDeadSeatRows({ path: join(bus, "crew-windows.txt"), project: PROJ, commands: snapshot.stdout.split("\n") });
