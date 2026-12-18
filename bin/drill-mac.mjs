@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,7 +23,7 @@ export function scratch() {
   // A macOS Unix socket path has only 103 usable bytes, including the server's suffix.
   const dir = resolve(".agent-bus-out");
   mkdirSync(dir, { recursive: true });
-  const home = join(realpathSync(dir), randomBytes(3).toString("base64url").slice(0, 3));
+  const home = join(realpathSync(dir), randomBytes(3).toString("base64url").replaceAll("_", "-").slice(0, 3));
   checkSocketHome(home);
   mkdirSync(home, { mode: 0o700 });
   return home;
@@ -32,7 +32,7 @@ export function scratch() {
 export function privateEnv(home, hubEnv) {
   const env = {
     ...hubEnv, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, "tmp"),
-    HERDR_SOCKET_PATH: checkSocketHome(home), XDG_CONFIG_HOME: join(home, ".config"),
+    HERDR_SOCKET_PATH: join(home, "h"), XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local/share"), XDG_CACHE_HOME: join(home, ".cache"),
     XDG_STATE_HOME: join(home, ".local/state"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
     ZDOTDIR: home, TRANTOR_DEV_ROOT: join(home, "projects"), TRANTOR_ROOT: ROOT,
@@ -119,6 +119,8 @@ async function privatePane(env, bus, project, children) {
     return existsSync(socket) && statSync(socket).isSocket();
   };
   await until("private herdr socket", ready);
+  // herdr adds -client.sock for attaches. Rust reads the API socket at its default path.
+  symlinkSync(socket, checkSocketHome(env.HOME));
   const herdr = (...args) => {
     if (!ready()) throw new Error("Private herdr unavailable");
     return run("herdr", args, { cwd: project, env });
@@ -156,7 +158,7 @@ async function setup(home, children) {
   children.push({ stop: () => stopChild(hub.child) });
   const env = privateEnv(home, hub.env);
   const project = join(env.TRANTOR_DEV_ROOT, PROJECT);
-  for (const dir of [project, env.TMPDIR, dirname(env.HERDR_SOCKET_PATH)]) mkdirSync(dir, { recursive: true });
+  for (const dir of [project, env.TMPDIR, dirname(checkSocketHome(home))]) mkdirSync(dir, { recursive: true });
   run("git", ["init", "-q", project], { env });
   const response = await fetch(`${hub.url}/project`, {
     method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(5000),
@@ -166,7 +168,7 @@ async function setup(home, children) {
   // The app's local_hub_ensure starts a second hub on the default port for literal localhost pins.
   const url = hub.url.replace("127.0.0.1", "127.1");
   json(join(bus, "config.json"), {
-    url, hubs: { [PROJECT]: url }, onboarding: { flowVersion: 2, closedAt: Date.now(), lastCompletedStep: null },
+    url, machineLabel: "drill-mac", hubs: { [PROJECT]: url }, onboarding: { flowVersion: 2, closedAt: Date.now(), lastCompletedStep: null },
   });
   const probe = join(home, "frames");
   run("/usr/bin/swiftc", ["-module-cache-path", join(home, "modules"), join(import.meta.dirname, "drill-mac-frames.swift"), "-o", probe], { env, timeout: 90000 });

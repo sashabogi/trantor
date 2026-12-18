@@ -113,6 +113,14 @@ export async function terminal({ app, pane, scroll, readPane, marker }) {
 export async function workspace(app) {
   await app("app_navigate", { screen: "workspace" });
   await until("workspace session", () => app("app_read", { selector: '[aria-label="Session view"]' }));
+  // A fresh install opens release notes over an inert workspace. app_click can reach through it.
+  const notes = await app("app_read", { selector: "[data-whats-new]" }).catch(() => null);
+  if (notes) {
+    await app("app_key", { chord: "Escape" });
+    await until("active workspace", () => app("app_read", {
+      selector: '[aria-label="Session view"]:not([inert] *)',
+    }));
+  }
 }
 
 export function answered(transcript, marker, pick) {

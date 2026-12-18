@@ -19,8 +19,8 @@ test("private home owns app support, CLI config and the private herdr socket", (
     assert.equal(env.HOME, home);
     assert.equal(env.CFFIXED_USER_HOME, home);
     assert.equal(env.CLAUDE_CONFIG_DIR, join(home, ".claude"));
-    assert.equal(env.HERDR_SOCKET_PATH, join(home, ".config/herdr/herdr.sock"));
-    assert.ok(Buffer.byteLength(env.HERDR_SOCKET_PATH) < 104);
+    assert.equal(env.HERDR_SOCKET_PATH, join(home, "h"));
+    assert.ok(Buffer.byteLength(env.HERDR_SOCKET_PATH + "-client.sock") < 104);
   } finally { rmSync(home, { recursive: true }); }
 });
 
@@ -75,6 +75,8 @@ test("terminal inherits a nonzero offset before attachment and checks the render
   assert.equal(atBottom({ offset_from_bottom: 0, max_offset_from_bottom: 0 }), false);
   let opened = false;
   let verified = false;
+  let dismissed = false;
+  let active = false;
   const result = await terminal({
     marker: "abc", readPane: () => "NEWEST-abc", pane(op) { assert.equal(op, "run"); },
     scroll(offset) {
@@ -83,7 +85,9 @@ test("terminal inherits a nonzero offset before attachment and checks the render
     },
     async app(op, args) {
       // "Terminal" by name also matches a tab; the drill must click the Session view face.
-      if (op === "app_click") opened = args.selector === TERMINAL_FACE && !args.name;
+      if (op === "app_key" && args.chord === "Escape") dismissed = true;
+      if (args.selector?.includes(":not([inert] *)")) active = dismissed;
+      if (op === "app_click") opened = active && args.selector === TERMINAL_FACE && !args.name;
       if (args.selector?.includes("Terminal scrollback")) verified = args.selector.includes('[aria-valuenow="500"]');
       return {};
     },
@@ -147,6 +151,7 @@ test("only a matching Claude tool result after a Chat click proves the answer", 
     marker: "abc", startClaude: () => "fresh", readPane: () => "2. Blue-abc\nenter to select",
     prompt(text) { assert.match(text, /AskUserQuestion/); },
     async app(op, args) {
+      if (args.selector === "[data-whats-new]") throw new Error("no release notes");
       if (op === "app_click") actions.push(args.name);
       return { text: "Blue-abc" };
     },
