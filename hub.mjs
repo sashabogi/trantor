@@ -36,6 +36,7 @@ import { createSessionRuntime } from "./hub/routes/session.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
+import { routePeople } from "./hub/people.mjs";
 import { routeIntake } from "./hub/routes/intake.mjs";
 import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: registered ahead of sessionChat so the /machines/health mirror runs first
 import { createNotifier } from "./hub/notifier.mjs";
@@ -192,7 +193,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
-const routes = [routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

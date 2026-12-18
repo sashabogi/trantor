@@ -8,13 +8,13 @@ const POLL_TOUCH_MS = Math.max(1000, Number(process.env.RELAY_POLL_TOUCH_MS) || 
 export async function routeMessages({ req, res, q, P, auth, ctx }) {
   if (await routeContractTransfer({ req, res, q, P, auth, ctx })) return true;
   const { state, body, json, touch, markDelivered, contractsFor, CONTRACT_WINDOW_MS } = ctx;
-    if (req.method === "POST" && (P === "/send" || P === "/capture/reply" || P === "/capture/ask")) {
+    if (req.method === "POST" && (P === "/send" || P === "/capture/reply" || P === "/capture/ask" || P === "/requests/answer")) {
       const b = await body(req);
-      if (P !== "/send" && ctx.leases?.policies.has(ctx.canon(b.project))) {
+      if (P !== "/send" && P !== "/requests/answer" && ctx.leases?.policies.has(ctx.canon(b.project))) {
         const project = ctx.canon(b.project);
         auth.captureHolder = (await ctx.leases.view(project)).session || ctx.leases.policies.get(project)[0].session;
       }
-      const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask");
+      const result = P === "/send" ? sendMessage(ctx, auth, b) : sendCaptureMessage(ctx, auth, b, P === "/capture/ask", P === "/requests/answer");
       return json(res, result.code, result.payload);
     }
     // ---- /contracts: what this session dispatched and has not been answered on ----------------
