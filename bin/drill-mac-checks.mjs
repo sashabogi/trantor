@@ -95,7 +95,7 @@ export async function terminal({ app, pane, scroll, readPane, marker }) {
   await app("app_click", { selector: TERMINAL_FACE });
   const current = async () => {
     const s = await scroll();
-    if (!atBottom(s)) return false;
+    if (!atBottom(s)) throw new Error(`pane offset ${s.offset_from_bottom} of ${s.max_offset_from_bottom}`);
     // Check the visible app scrollbar too. A detached renderer can disagree with the server.
     const max = s.max_offset_from_bottom;
     await app("app_read", {

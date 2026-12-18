@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { blockers, buildMac } from "../../bin/release-mac.mjs";
-import { claudeSettings, privateEnv, scratch } from "../../bin/drill-mac.mjs";
+import { claudeSettings, paneEnv, privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
 const window = { x: 32, y: 56, width: 1024, height: 680 };
@@ -95,6 +95,22 @@ test("terminal inherits a nonzero offset before attachment and checks the render
 test("terminal face selector targets the second Session view button", () => {
   assert.match(TERMINAL_FACE, /\[aria-label="Session view"\]/);
   assert.match(TERMINAL_FACE, /button:nth-of-type\(2\)$/);
+});
+
+test("only the private pane inherits Claude access, preferring explicit OAuth over Keychain", () => {
+  const env = Object.freeze({ HOME: "/private" });
+  let calls = 0;
+  const lookup = () => {
+    calls++;
+    return JSON.stringify({ claudeAiOauth: { accessToken: "access", refreshToken: "refresh" } });
+  };
+  assert.deepEqual(paneEnv(env, { CLAUDE_CODE_OAUTH_TOKEN: "explicit" }, lookup), { ...env, CLAUDE_CODE_OAUTH_TOKEN: "explicit" });
+  assert.equal(paneEnv(env, { TRANTOR_NO_KEYCHAIN: "1" }, lookup), env);
+  assert.equal(calls, 0);
+  assert.deepEqual(paneEnv(env, {}, lookup), { ...env, CLAUDE_CODE_OAUTH_TOKEN: "access" });
+  assert.equal(calls, 1);
+  assert.equal(paneEnv(env, {}, () => "malformed"), env);
+  assert.equal(paneEnv(env, {}, () => { throw new Error("private bytes"); }), env);
 });
 
 test("Claude onboarding is marked done where CLAUDE_CONFIG_DIR points, so no theme picker blocks the chat drill", () => {

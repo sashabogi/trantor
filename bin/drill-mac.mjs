@@ -5,6 +5,7 @@ import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createBrowserClient } from "../lib/browser-client.mjs";
+import { asString } from "../lib/decode.mjs";
 import { shellQuote } from "./crew/core.mjs";
 import { checkSocketHome, startDrillHub, stopChild } from "./drill-seams.mjs";
 import { browser, chat, CHECKS, restored, terminal, until, windowFixture, workspace } from "./drill-mac-checks.mjs";
@@ -93,11 +94,24 @@ export function claudeSettings(home, project) {
   for (const dir of [home, join(home, ".claude")]) json(join(dir, ".claude.json"), state);
 }
 
+export function paneEnv(env, source = process.env, execute = run) {
+  let token = source.CLAUDE_CODE_OAUTH_TOKEN;
+  if (!token && source.TRANTOR_NO_KEYCHAIN !== "1") {
+    try {
+      const raw = execute("/usr/bin/security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeout: 4000 });
+      token = JSON.parse(raw)?.claudeAiOauth?.accessToken;
+    } catch {
+      // Both JSON errors and subprocess errors can include credential bytes.
+      return env;
+    }
+  }
+  return asString(token) ? { ...env, CLAUDE_CODE_OAUTH_TOKEN: token } : env;
+}
+
 async function privatePane(env, bus, project, children) {
   const socket = env.HERDR_SOCKET_PATH;
   if (existsSync(socket)) throw new Error("Refusing to reuse a herdr socket");
-  const serverEnv = { ...env };
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) serverEnv.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const serverEnv = paneEnv(env);
   const server = childProcess("herdr", ["server"], { cwd: project, env: serverEnv });
   children.push(server);
   const ready = () => {
@@ -119,6 +133,7 @@ async function privatePane(env, bus, project, children) {
   return {
     pane, readPane, scroll: offset => scrollPane(socket, id, offset),
     startClaude: async () => {
+      if (!serverEnv.CLAUDE_CODE_OAUTH_TOKEN) throw new Error("No Claude OAuth login available to the private pane");
       claudeSettings(env.HOME, project);
       herdr("integration", "install", "claude");
       const sid = randomUUID();
