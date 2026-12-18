@@ -57,7 +57,7 @@ export function requestView(task, messages) {
     open_question: openQuestion(thread)?.id ?? null, done_at: task.doneAt ? new Date(task.doneAt).toISOString() : null };
 }
 
-export async function routePeople({ req, res, P, auth, ctx }) {
+export async function routePeople({ req, res, P, q, auth, ctx }) {
   if (P !== "/people" && P !== "/requests") return false;
   const { state, json, body, markDirty, canRead, now } = ctx;
   if (P === "/people" && req.method === "POST") {
@@ -70,8 +70,10 @@ export async function routePeople({ req, res, P, auth, ctx }) {
   }
   if (P === "/people" && req.method === "GET") return json(res, 200, { people: state.capturePeople || [] });
   if (P === "/requests" && req.method === "GET") {
+    const card = q.card === undefined ? null : Number(q.card);
+    if (card !== null && (!Number.isInteger(card) || card < 1)) return json(res, 400, { error: "Invalid request card" });
     const requests = state.tasks.filter(task => task.kind === "request" && canRead(auth, task.project) &&
-      (task.status !== "done" || task.doneAt >= now() - 7 * 86400000));
+      (card === null ? task.status !== "done" || task.doneAt >= now() - 7 * 86400000 : task.id === card));
     return json(res, 200, { requests: requests.map(task => requestView(task, state.messages)) });
   }
   return false;

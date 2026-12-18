@@ -112,9 +112,9 @@ try {
   const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8"));
   snapshot.messages = [];
   const savedRequest = snapshot.tasks.find(row => row.id === request.id);
-  snapshot.tasks.push({ ...savedRequest, id: ++snapshot.taskSeq, status: "done", doneAt: Date.now() - 8 * 86400000 });
+  snapshot.tasks.push({ ...savedRequest, id: ++snapshot.taskSeq, status: "done", captureThread: answered.thread, open_question: null, doneAt: Date.now() - 8 * 86400000 });
   const expired = snapshot.taskSeq;
-  snapshot.tasks.push({ ...savedRequest, id: ++snapshot.taskSeq, status: "done", doneAt: Date.now() - 6 * 86400000 });
+  snapshot.tasks.push({ ...savedRequest, id: ++snapshot.taskSeq, status: "done", captureThread: answered.thread, open_question: null, doneAt: Date.now() - 6 * 86400000 });
   const recent = snapshot.taskSeq;
   writeFileSync(snapshotPath, JSON.stringify(snapshot));
   hub = await startTestHub({ dir });
@@ -125,6 +125,12 @@ try {
     assert.ok(listed.some(row => row.id === request.id));
     assert.ok(listed.some(row => row.id === recent));
     assert.ok(!listed.some(row => row.id === expired));
+  });
+  const oldRetry = await cli(args.map((value, index) => index === 1 ? String(expired) : value));
+  check("old answer retries retain the public request shape outside the listing window", () => {
+    assert.equal(oldRetry.id, expired);
+    assert.deepEqual(oldRetry.thread, answered.thread);
+    assert.equal(oldRetry.open_question, null);
   });
   args[args.length - 1] = randomUUID();
   const afterRestart = await cli(args);

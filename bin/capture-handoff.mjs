@@ -36,15 +36,15 @@ try {
     else if (values.requests) output = await client.request("/requests");
     else {
       const card = Number(values["answer-request"]);
-      const rows = await client.request("/requests");
-      let task = rows.requests.find(row => row.id === card);
-      // A key retry remains valid after the seven-day listing window.
-      if (!task) task = (await client.request(`/card?id=${card}`)).task;
+      const path = `/requests?card=${card}`;
+      const rows = await client.request(path);
+      const task = rows.requests.find(row => row.id === card);
       if (!task || task.kind !== "request") throw new Error(`Unknown request ${card}`);
       await client.request("/requests/answer", { card, project: task.project, from: client.sender,
         text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key, re: task.open_question });
-      const updated = await client.request("/requests");
-      output = updated.requests.find(row => row.id === card) ?? (await client.request(`/card?id=${card}`)).task;
+      const updated = await client.request(path);
+      output = updated.requests.find(row => row.id === card);
+      if (!output) throw new Error("Answer sent but the request is missing from the refreshed list");
     }
   }
   else if (values.status || conversation) {
