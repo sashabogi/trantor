@@ -322,9 +322,19 @@ server.tool("relay_task_check", "Tick (or untick) one checklist item on a card, 
 
 server.registerTool("relay_task_move", {
   description: "Move a card: todo -> doing -> testing -> done. Never go straight to done: move to 'testing' when finished, run the tests/typecheck, then 'done' only if green, else 'failed' (relay_send what broke). blocked = waiting on something external. A move to testing or done MUST carry a `note`: what changed plus the evidence (command, pass counts).",
-  inputSchema: { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]), note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one") },
+  inputSchema: { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]),
+    live: z.object({ where: z.string().trim().min(1).max(500), sha: z.string().regex(/^[a-f0-9]{7,64}$/i) }).optional()
+      .describe("Orchestrator only. After checking the deployed product, use status done on an already done card with its deployment location and commit SHA."),
+    note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one") },
   outputSchema: { id: z.number(), status: z.string(), moved: z.boolean(), note: z.string().optional() },
-}, async ({ id, status, note, drill }) => {
+}, async ({ id, status, note, drill, live }) => {
+    if (live) {
+      if (status !== "done" || drill !== undefined) throw new Error("Mark an already done card live with status done and no drill edit.");
+      const { task } = await api("POST", "/task/update", { id, project: PROJECT, live, note, by: SESSION });
+      if (!task?.live?.at) throw new Error("Hub did not record deployment verification.");
+      return { content: [{ type: "text", text: `card #${id} live at ${task.live.where} (${task.live.sha})` }],
+        structuredContent: { id, status, moved: true, note } };
+    }
     // #7750: seat-side hollow-move check. The hub cannot see this worktree, so the evidence is
     // gathered HERE at report time; a hollow move still lands (never blocks a no-code card), the
     // note is prefixed HOLLOW: and the card's assigner gets one bus line. Never throws into the move.
