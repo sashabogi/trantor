@@ -892,6 +892,16 @@ fn send_prompt_answer(
             let id = id.ok_or_else(|| trace.stale("dialog-id-missing"))?;
             let ask = session_sidecar(dir, session).ok_or_else(|| trace.stale("dialog-sidecar-read"))?;
             trace.observe(&ask);
+            if ask.kind == "permission" {
+                let (live, proof) = current(&mut trace)?;
+                let VisibilityProof::Screen(cursor) = proof else { return Err(trace.stale("permission-proof")); };
+                if let Some(reason) = request.mismatch(&live) { return Err(trace.stale(reason)); }
+                let index = live.dialog.as_ref().and_then(|dialog| dialog["options"].as_array())
+                    .and_then(|rows| rows.iter().position(|row| row["id"] == choice))
+                    .ok_or("That choice is unavailable.")?;
+                let arrow = if index < cursor { "\x1b[A" } else { "\x1b[B" };
+                return send(arrow.repeat(index.abs_diff(cursor)) + "\r");
+            }
             let mut reason = Some("dialog-sidecar");
             let blocked = || {
                 match current(&mut trace) {
@@ -984,6 +994,59 @@ fn numbered_option(row: &str) -> Option<(usize, &str)> {
     let (number, label) = row.trim_start_matches(picker_layout).split_once('.')?;
     let index = number.parse().ok()?;
     Some((index, label.trim_start_matches(picker_layout).trim_start_matches(['☐', '☑', '◯', '○'])))
+}
+
+// PermissionRequest supplies identity and command, but Claude chooses the rows at render time.
+// Read only the final, numbered dialog. Never interpret transcript lines as permission choices.
+fn permission_rows(screen: &str) -> Option<(serde_json::Value, usize)> {
+    let rows: Vec<_> = screen.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
+    let footer = rows.iter().rposition(|row| row.to_ascii_lowercase().contains("esc to cancel"))?;
+    if footer + 1 != rows.len() { return None; }
+    let first = rows[..footer].iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;
+    if first == 0 || !rows[first - 1].ends_with('?') { return None; }
+    let mut labels = Vec::<String>::new();
+    let mut selected = None;
+    for row in &rows[first..footer] {
+        if let Some((number, label)) = numbered_option(row) {
+            if number != labels.len() + 1 || label.is_empty() { return None; }
+            if row.starts_with('❯') && selected.replace(labels.len()).is_some() { return None; }
+            labels.push(label.to_owned());
+        } else {
+            let label = labels.last_mut()?;
+            label.push(' ');
+            label.push_str(row);
+        }
+    }
+    if labels.len() < 2 || !labels[0].starts_with("Yes") { return None; }
+    let options: Vec<_> = labels.iter().enumerate().map(|(index, label)| {
+        serde_json::json!({"id": format!("permission:{index}"), "label": crate::panes::bound_text(label)})
+    }).collect();
+    Some((options.into(), selected?))
+}
+
+fn permission_screen(pane: &str, trace: &mut PromptTrace) -> Result<(serde_json::Value, usize), String> {
+    let raw = crate::panes::visible_screen(pane);
+    trace.screen = format!("source=visible permission bytes={}", raw.len());
+    let parsed = permission_rows(&raw).ok_or_else(|| trace.stale("permission-screen"))?;
+    if !matches!(crate::herdr::pane_scroll(pane, None), Ok(scroll) if scroll.offset_from_bottom == 0) {
+        return Err(trace.stale("permission-scroll"));
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub(crate) async fn chat_permission_options(generation: u64, session_id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut trace = PromptTrace::new(generation, &session_id, None);
+        trace.stage = "permission-preview";
+        let (binding, status) = prompt_pane(generation, &session_id, &mut trace)?;
+        if status != "blocked" { return Err(trace.stale("permission-status")); }
+        let (options, _) = permission_screen(&binding.pane, &mut trace)?;
+        if prompt_pane(generation, &session_id, &mut trace)? != (binding, status) {
+            return Err(trace.stale("permission-changed"));
+        }
+        Ok(options)
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn picker_labels_match(rows: &[&str], options: &[AskOption]) -> bool {
@@ -1186,9 +1249,19 @@ pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), 
                 sidecar_offer(raw, |ask| resolve_project_with(ask, &rows, &bus, &root.to_string_lossy()))
                     .map_err(|why| trace.stale(&format!("sidecar-invalid detail={why:?}")))
             };
-            let ask = read(trace)?;
-            let proof = check_pane_visibility(&ask, &status, &live.pane, trace)
-                .map_err(|reason| trace.stale(reason))?;
+            let mut ask = read(trace)?;
+            let mut options = None;
+            let proof = if ask.kind == "permission" {
+                if status != "blocked" || !ask.permission_request || !ask.visible {
+                    return Err(trace.stale("permission-status"));
+                }
+                let (rows, cursor) = permission_screen(&live.pane, trace)?;
+                options = Some(rows);
+                VisibilityProof::Screen(cursor)
+            } else {
+                check_pane_visibility(&ask, &status, &live.pane, trace)
+                    .map_err(|reason| trace.stale(reason))?
+            };
             // The screen read is a separate herdr round trip. Recheck both sources
             // before a delayed read can authorize a replacement.
             if matches!(proof, VisibilityProof::Screen(_)) {
@@ -1205,6 +1278,9 @@ pub(crate) async fn chat_prompt_answer(request: ChatPromptAnswer) -> Result<(), 
                 }
             }
             crate::live_chat_binding(generation)?;
+            if let (Some(rows), Some(dialog)) = (options, ask.dialog.as_mut()) {
+                dialog["options"] = rows;
+            }
             Ok((ask, proof))
         };
         send_prompt_answer(
@@ -2371,6 +2447,33 @@ mod tests {
         let log = fs::read_to_string(dir.join("app-trace.log")).unwrap();
         assert!(log.contains("ask stale reason=offer-questions"));
         assert!(log.contains("ask stale reason=dialog-recheck"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn permission_rows_follow_the_screen_and_recheck_every_label_before_sending() {
+        let dir = temp_dir();
+        write_dialog(&dir, "sid", "permission", &["Allow once", "Deny"], serde_json::json!({}));
+        let screen = "Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and switch to auto mode · auto mode\n      handles these prompts for you\n   3. No\n tab to amend · esc to cancel";
+        let (rows, cursor) = permission_rows(screen).unwrap();
+        assert_eq!(rows[1]["label"], "Yes, and switch to auto mode · auto mode handles these prompts for you");
+        let mut ask = read_sidecar(&dir.join("sid.json"), |_| Some("trantor".into())).unwrap();
+        ask.dialog.as_mut().unwrap()["options"] = rows;
+        let mut request = prompt_request(&ask);
+        request.choice = Some("permission:1".into());
+        send_prompt_answer(&dir, request, |_| Ok((ask.clone(), VisibilityProof::Screen(cursor))),
+            |keys| { assert_eq!(keys, "\x1b[B\r"); Ok(()) }, |_| panic!("unexpected key")).unwrap();
+        let mut stale = prompt_request(&ask);
+        stale.choice = Some("permission:1".into());
+        ask.dialog.as_mut().unwrap()["options"][1]["label"] = "Always allow".into();
+        assert!(send_prompt_answer(&dir, stale, |_| Ok((ask, VisibilityProof::Screen(cursor))),
+            |_| panic!("changed"), |_| panic!("changed")).is_err());
+        let four = screen.replace("2. Yes", "2. Always allow this directory\n   3. Yes").replace("3. No", "4. No");
+        assert_eq!(permission_rows(&four).unwrap().0[3]["label"], "No");
+        assert!(permission_rows(&screen.replace("2.", "5.")).is_none());
+        assert!(permission_rows(&format!("{screen}\nReady")).is_none());
+        assert!(permission_rows(&screen.replace("❯", "")).is_none());
+        assert!(permission_rows(include_str!("fixtures/pane-mode/permission-prompt.txt")).is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 

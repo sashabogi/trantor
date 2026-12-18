@@ -1877,6 +1877,8 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     project: "p", session_id: "s1", tool_use_id: "first", open: true, visible: true,
     kind: "AskUserQuestion", questions: askBlock.ask, ts: 11,
   };
+  const autoLabel = "Yes, and switch to auto mode · auto mode handles these prompts for you";
+  const options = ["Yes", autoLabel, "No"].map((label, i) => ({ id: `permission:${i}`, label }));
   const permission = {
     ...question, kind: "permission", tool_use_id: "second", questions: [],
     dialog: { id: "second", kind: "permission", title: "Allow Bash?", text: "pwd",
@@ -1912,6 +1914,10 @@ describe("terminal prompts before transcript flush (#16346)", () => {
       if (cmd === "ask_target") {
         // SAFETY: this command returns the resolved pane id as a string.
         return "surf1" as T;
+      }
+      if (cmd === "chat_permission_options") {
+        // SAFETY: native preview returns the numbered rows from this session.
+        return options as T;
       }
       if (cmd === "chat_prompt_screen") {
         // SAFETY: the screen command returns a string for the bound, blocked session.
@@ -1960,9 +1966,9 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     await fire("orch-ask", { ...question, open: false });
     expect(host.textContent).toContain("Allow Bash?");
     expect(host.textContent).toContain("pwd");
-    await act(async () => { button("Deny")?.click(); });
+    await act(async () => { button("No")?.click(); });
     expect(answer).toHaveBeenCalledWith(expect.objectContaining({
-      generation: 1, sessionId: "s1", toolId: "second", choice: "deny", dialog: permission.dialog,
+      generation: 1, sessionId: "s1", toolId: "second", choice: "permission:2", dialog: { ...permission.dialog, options },
     }));
     await status("idle");
     expect(host.textContent).not.toContain("Allow Bash?");
@@ -1973,12 +1979,12 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     const { fire, status, answer } = await mount();
     const latest = { ...permission, ts: 22 };
     await fire("orch-ask", latest);
-    expect(button("Allow once")).toBeUndefined();
+    expect(button("Yes")).toBeUndefined();
     await status("blocked");
     await fire("orch-ask", question);
-    expect(button("Allow once")?.disabled).toBe(false);
+    expect(button("Yes")?.disabled).toBe(false);
     await fire("orch-ask", { ...latest, open: false });
-    expect(button("Allow once")).toBeUndefined();
+    expect(button("Yes")).toBeUndefined();
     expect(button("Open Terminal")).toBeDefined();
     expect(answer).not.toHaveBeenCalled();
   });
@@ -2033,7 +2039,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     await fire("orch-ask", permission);
     let finish!: () => void;
     answer.mockImplementationOnce(() => new Promise<void>(done => { finish = done; }));
-    await act(async () => { button("Deny")?.click(); });
+    await act(async () => { button("No")?.click(); });
     expect(answer).toHaveBeenCalledOnce();
     await fire("orch-ask", question);
     const no = host.querySelectorAll<HTMLButtonElement>('[data-testid="ask-card"] button')[1];
@@ -2062,14 +2068,26 @@ describe("terminal prompts before transcript flush (#16346)", () => {
       await status("blocked");
       expect(host.textContent).not.toContain("Trust folder?");
       await fire("orch-ask", permission);
-      expect(button("Deny")).toBeUndefined();
+      expect(button("No")).toBeUndefined();
       expect(button("Send message")?.disabled).toBe(true);
       expect(button("Open Terminal")).toBeDefined();
       await act(async () => { toggle?.click(); });
-      expect(button("Deny")).toBeDefined();
+      expect(button("No")).toBeDefined();
     } finally {
       act(() => settings.unmount());
     }
+  });
+
+  it("shows the live rows in order and sends option two with the complete offer", async () => {
+    const { fire, status, answer } = await mount();
+    await status("blocked");
+    await fire("orch-ask", permission);
+    expect([...host.querySelectorAll('[aria-label="Terminal prompt"] button')].map(b => b.textContent))
+      .toEqual(["Yes", autoLabel, "No", "Open Terminal"]);
+    await act(async () => { button(autoLabel)?.click(); });
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({
+      choice: "permission:1", dialog: { ...permission.dialog, options },
+    }));
   });
 
   it("discards screen reads overtaken by a known picker", async () => {
