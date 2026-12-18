@@ -79,6 +79,7 @@ enum NotificationRouter {
                 return .ask(project: project, toolId: toolId)
             }
             if let kind = userInfo["kind"] as? String, let id {
+                guard !kind.hasPrefix("capture.") else { return nil }
                 return .target(NotificationTarget(kind: kind, id: String(id), project: userInfo["project"] as? String ?? ""))
             }
             return .open
@@ -236,6 +237,10 @@ final class NotificationCoordinator: NSObject, UNUserNotificationCenterDelegate,
             if let message = model.inbox.received.first(where: { String($0.id) == target.id }) {
                 model.open(.thread(message.from))
             } else { model.open(.section(.inbox)) }
+        case "capture.new", "capture.approved", "capture.picked_up", "capture.stuck", "capture.done":
+            guard let card = Int(target.id), !target.project.isEmpty else { return }
+            model.board.notificationCard = (target.project, card)
+            model.open(.project(target.project, section: "board"))
         case "presence": model.open(.project(target.project, section: "crew"))
         default: model.fallBackToNow()
         }

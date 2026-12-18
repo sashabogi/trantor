@@ -83,6 +83,15 @@ public struct ProjectAgent: Codable, Equatable, Sendable, Hashable {
     }
 }
 
+public struct OrchestratorLease: Codable, Equatable, Sendable, Hashable {
+    public let state: String
+    public let session: String?
+    public let machine: String?
+    public let generation: Int
+    public let renewedAt: Double?
+    public let expiresAt: Double?
+}
+
 public struct Project: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var project: String
     public var brief: String
@@ -92,6 +101,7 @@ public struct Project: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var counts: [String: Int]
     public var doingTitles: [String]
     public var agents: [ProjectAgent]
+    public var orchestratorLease: OrchestratorLease?
     public var id: String { project }
 
     public init(project: String, brief: String = "", phase: String = "", idle: Bool = false, lastActivity: Double = 0,
@@ -100,7 +110,7 @@ public struct Project: Codable, Equatable, Sendable, Identifiable, Hashable {
         self.lastActivity = lastActivity; self.counts = counts; self.doingTitles = doingTitles; self.agents = agents
     }
 
-    enum CodingKeys: String, CodingKey { case project, brief, phase, idle, lastActivity, tasks, doingTitles, agents }
+    enum CodingKeys: String, CodingKey { case project, brief, phase, idle, lastActivity, tasks, doingTitles, agents, orchestratorLease }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         project = c.lenientString(.project); brief = c.lenientString(.brief); phase = c.lenientString(.phase)
@@ -108,11 +118,13 @@ public struct Project: Codable, Equatable, Sendable, Identifiable, Hashable {
         counts = c.lenient([String: Int].self, .tasks) ?? [:]
         doingTitles = c.lenient([String].self, .doingTitles) ?? []
         agents = c.lenientArray(ProjectAgent.self, .agents)
+        orchestratorLease = c.lenient(OrchestratorLease.self, .orchestratorLease)
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(project, forKey: .project); try c.encode(brief, forKey: .brief); try c.encode(phase, forKey: .phase)
         try c.encode(idle, forKey: .idle); try c.encode(lastActivity, forKey: .lastActivity)
+        try c.encodeIfPresent(orchestratorLease, forKey: .orchestratorLease)
         try c.encode(counts, forKey: .tasks); try c.encode(doingTitles, forKey: .doingTitles); try c.encode(agents, forKey: .agents)
     }
 

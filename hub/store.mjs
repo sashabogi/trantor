@@ -511,7 +511,7 @@ setInterval(persist, persistTickMs).unref?.();
       const managed = (await durableStore.pool.query("SELECT card FROM dispatcher_cards WHERE org_id=$1 AND card=$2 AND row->>'depsBasis' IS DISTINCT FROM 'board'", [ORG_ID, input.id])).rows[0];
       if (!managed) return null;
       if (!auth?.pubkey || !auth.identity || auth.warning) throw Object.assign(new Error('permission_denied'), { status: 403, code: 'permission_denied' });
-      const task = await dispatcher.mutateCard(ORG_ID, input, { pubkey: auth.pubkey });
+      const task = await dispatcher.mutateCard(ORG_ID, input, { pubkey: auth.pubkey, checkOrchestrator: auth.checkOrchestrator });
       const at = state.tasks.findIndex(t => t.id === task.id);
       if (at !== -1) state.tasks[at] = task;
       const previous = lastPersisted.tasks.findIndex(t => t.id === task.id);

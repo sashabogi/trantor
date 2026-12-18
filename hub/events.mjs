@@ -1,7 +1,8 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
+import { captureProgress } from "./capture-progress.mjs";
 import { publicView } from "../lib/identity.mjs";
 
-export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, notifier = null }) {
+export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, notifier = null, leases }) {
 const streams = [];
 // live file claims: "project file session" -> { project, file, session, ts }. Ephemeral like
 // presence — see the /claim handler for the design.
@@ -138,7 +139,12 @@ function appendEvent(type, project, by, extra = {}) {
   return ev;
 }
 
-function appendCardEvent(type, task, by, from = null, to = null, extra = {}) {
+function appendCardEvent(type, task, by, from = null, to = null, extra = {}, auth) {
+  if (leases && type === "moved") {
+    captureProgress({ state, leases, appendEvent }, task, from, to, auth);
+  } else if (leases && type === "updated" && extra.status === "doing") {
+    captureProgress({ state, leases, appendEvent }, task, task.status, extra.status, auth);
+  }
   return appendEvent(type, task.project, by, {
     ...extra,
     taskId: task.id,

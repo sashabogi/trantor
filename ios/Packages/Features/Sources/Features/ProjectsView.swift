@@ -270,6 +270,16 @@ struct ProjectRow: View {
                 Text("\(Image(systemName: state.1)) \(state.0)  \(Text(excerpt).foregroundStyle(Palette.muted).fontWeight(.regular))")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(state.2)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                if let lease = project.orchestratorLease {
+                    TimelineView(.periodic(from: .now, by: 30)) { tick in
+                        if lease.state == "held", let machine = lease.machine, let session = lease.session,
+                           let expiry = lease.expiresAt, expiry > tick.date.timeIntervalSince1970 * 1000 {
+                            Text("In charge · \(session) on \(machine)")
+                        } else {
+                            Text("No confirmed orchestrator")
+                        }
+                    }.font(.footnote).foregroundStyle(Palette.muted)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

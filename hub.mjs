@@ -12,12 +12,15 @@ import { DEFAULT_ORG } from "./lib/store-contract.mjs";
 import { createStoreRuntime } from "./hub/store.mjs";
 import { createAuthRuntime } from "./hub/auth.mjs";
 import { createPublicGate } from "./hub/public.mjs";
+import { checkCaptureDeadlines } from "./hub/capture-progress.mjs";
 import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
 import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
 import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
+import { orchestrationPolicies } from "./lib/orchestration.mjs";
+import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
 import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
@@ -84,13 +87,21 @@ if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
 
 const diagnostics = createHubDiagnostics();
 const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics });
+const policies = orchestrationPolicies();
+let leases;
+if (policies.size) {
+  if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
+  if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
+  const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  leases = createLeases({ policies, store: records });
+}
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS,
   LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
-const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier });
+const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
 if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
@@ -148,10 +159,13 @@ function recordOpOutcome(res, op) {
 }
 
 const context = {
-  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases,
+  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases, leaseOrg: ORG_ID,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
-  REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL, relayMeter,
+  REAP_GRACE_MS, CONTRACT_WINDOW_MS, CONTRACT_ABANDON_MS, PUBLIC_URL, relayMeter,
 };
+if (leases) setInterval(() => checkCaptureDeadlines(context).catch(() => {
+  console.error("[trantor] Capture progress check failed, retrying next minute");
+}), 60_000).unref();
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
   setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
@@ -178,7 +192,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
-const routes = [routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,
@@ -245,9 +259,15 @@ function requestHandler(runtime, ctx, gate = null) {
       const seen = op ? opOutcomes.get(op) : null;
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
-      for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
-      runtime.json(res, 404, { error: "not found" });
+      const run = async () => {
+        for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
+        runtime.json(res, 404, { error: "not found" });
+      };
+      if (!ctx.leases || req.method !== "POST") return await run();
+      const project = runtime.projectFromRequest(P, q, b0, req.method);
+      return await withLease({ ctx, auth, path: P, input: b0, project, res }, run);
     } catch (error) {
+      if (error.code === "stale_orchestrator") return runtime.json(res, 409, { code: error.code, error: error.message });
       runtime.json(res, 500, { error: String(error?.message || error) });
     }
   };

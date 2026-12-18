@@ -40,6 +40,7 @@ public final class BoardStore {
 
     public private(set) var project: String = ""
     public private(set) var cards: [Card] = []
+    public var notificationCard: (project: String, id: Int)?
     public private(set) var detail: CardDetail?
     public private(set) var freshness = Freshness()
     public private(set) var busy = false

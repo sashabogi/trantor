@@ -63,6 +63,9 @@ public struct BoardView: View {
     public var body: some View {
         let board = model.board
         let cards = board.project == project ? board.cards : []
+        let notification = board.notificationCard.flatMap { request in
+            request.project == project ? cards.first { $0.id == request.id } : nil
+        }
         let rows = BoardPresentation.rows(cards, query: query)
         let requests = BoardRequest.pending(project: project, model: model)
         let decisions = requests.count
@@ -178,6 +181,16 @@ public struct BoardView: View {
         }
         .refreshable { await board.load(project: project) }
         .task(id: project) { await board.load(project: project) }
+        .onChange(of: board.notificationCard?.id) { _, id in
+            if id != nil, board.notificationCard?.project == project {
+                Task { await board.load(project: project) }
+            }
+        }
+        .onChange(of: notification, initial: true) { _, card in
+            guard let card else { return }
+            board.notificationCard = nil
+            if let open { open(card) } else { selectedCard = card }
+        }
         .accessibilityIdentifier("board.list")
     }
 
