@@ -2052,7 +2052,9 @@ async function resolveWakeCard(messages, { session }) {
       savePending(pendingWake, pendingBcast);
       const retired = await retireIdleSeat({ bus, project: PROJ, persona: PERSONA, session: SESSION,
         reason, sid, now: Date.now(), attemptId: BOOT_TS, post: api, cards, quiet, log,
-        worktree: IN_SEAT_WORKTREE ? TURN_DIR : "", stopContainers: () => janitorStop("seat retired") });
+        worktree: IN_SEAT_WORKTREE ? TURN_DIR : "",
+        sharedWorktree: IN_SEAT_WORKTREE ? "" : gitOut(["rev-parse", "--show-toplevel"], TURN_DIR),
+        stopContainers: () => janitorStop("seat retired") });
       writeTurnState(PERSONA, PROJ, { phase: "retired", since: Date.now(), reason });
       closeRetiredPane(retired.rows);
       process.exit(0);
@@ -2062,8 +2064,8 @@ async function resolveWakeCard(messages, { session }) {
   function sweepDeadRows() {
     if (Date.now() - lastRowSweep < 300000) return;
     lastRowSweep = Date.now();
-    const snapshot = spawnSync("ps", ["-axo", "command="], { encoding: "utf8", timeout: 5000 });
-    if (snapshot.status !== 0) return;
+    const snapshot = spawnSync("ps", ["-axww", "-o", "command="], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 ** 2 });
+    if (snapshot.status !== 0 || !snapshot.stdout.trim()) return;
     try {
       const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
       pruneDeadSeatRows({ path: join(bus, "crew-windows.txt"), project: PROJ, commands: snapshot.stdout.split("\n") });
