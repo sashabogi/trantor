@@ -8,6 +8,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 
 - Faster on slow or unsteady internet: the board is only downloaded again when it changed, and a session's chat sends only what is new instead of the whole conversation after every reconnect. Large transfers get more time before they give up.
 - The iPhone shows which machine is in charge of a project and who picked up a Capture ticket. Always-on orchestration is not switched on for any project yet.
+- Fixed: answering a question from Chat could be refused when the terminal showed the question but reported the session as idle. Chat now answers when the question is on screen right now, at the bottom of the terminal, and still refuses when it only appears in older history.
 
 ## Trantor 2.1.124 (2026-12-17)
 
