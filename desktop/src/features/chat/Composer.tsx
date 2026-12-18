@@ -1,3 +1,5 @@
+import { fullAutoMode, useAgentMode } from "../../v2/screens/Workspace/useAgentMode";
+import { featureRange, useAgentCliCompatibility } from "../../v2/shell/agentCli";
 import { BrandMark } from "../fleet/BrandMark";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
 // The composer: attach, model, effort, send/stop.
@@ -541,9 +543,15 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
     onLongRunChange(longRun.known && longRun.on);
   }, [longRun.known, longRun.on, onLongRunChange]);
 
-  const toggleLongRun = () => {
-    const next = !longRun.on;
+  const mode = useAgentMode(target, working, featureRange(useAgentCliCompatibility(), "Mode menu"));
+  const fullAuto = longRun.known && longRun.on && (!mode.supported || mode.mode === "auto" || mode.mode === "bypassPermissions");
+  const toggleLongRun = async () => {
+    const next = !fullAuto;
     setLongRun(s => ({ ...s, busy: true, error: null, label: next ? "switching to full auto" : "switching back to ask" }));
+    if (mode.supported && !await mode.set(next ? fullAutoMode(mode) : "default")) {
+      setLongRun(s => ({ ...s, busy: false, label: "Mode not changed" }));
+      return;
+    }
     // Both dials, harness then baton — full auto is one idea, set atomically enough that a
     // failure between the two still lands on an honest "partly on" read from the second fetch.
     invoke<string>("autonomy_set", { project, dial: "harness", value: next ? "bypass" : "prompt" })
@@ -823,19 +831,19 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
         <button
           type="button"
           role="switch"
-          aria-checked={longRun.known && longRun.on}
+          aria-checked={fullAuto}
           onClick={toggleLongRun}
           disabled={longRun.busy}
-          title={longRun.error ?? `Full auto — ${longRun.label}`}
+          title={mode.error ?? longRun.error ?? `Full auto — ${mode.supported ? mode.mode ?? "unknown" : longRun.label}`}
           className="flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11px] text-tr-muted hover:text-tr-text disabled:opacity-40"
         >
           {/* ON wears warn amber on purpose: this is the switch that makes the machine stop
               asking. The dial-speak caption is gone from the bar — it mangled the row and read
               as noise (operator, round 2); the full explanation lives in the tooltip. */}
-          <span className={`h-3 w-5 rounded-full border ${longRun.known && longRun.on ? "border-tr-warn bg-tr-warn/20" : "border-tr-edge bg-black/20"}`}>
-            <span className={`block h-2.5 w-2.5 rounded-full ${longRun.known && longRun.on ? "translate-x-2 bg-tr-warn" : "bg-tr-muted"}`} />
+          <span className={`h-3 w-5 rounded-full border ${fullAuto ? "border-tr-warn bg-tr-warn/20" : "border-tr-edge bg-black/20"}`}>
+            <span className={`block h-2.5 w-2.5 rounded-full ${fullAuto ? "translate-x-2 bg-tr-warn" : "bg-tr-muted"}`} />
           </span>
-          <span className={longRun.known && longRun.on ? "text-tr-warn" : ""}>full auto</span>
+          <span className={fullAuto ? "text-tr-warn" : ""}>full auto</span>
         </button>
         {/* The gauge sits beside the dials that fill the window (#5521) — the number is mono
             because it is a number being compared, and it is hidden until truth exists. It is

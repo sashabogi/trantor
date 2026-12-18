@@ -15,7 +15,7 @@ import { normalizeAttachments, composerSlot, type PromptVerdict } from "../../..
 import { parseAutonomy } from "./useWorkspaceData";
 import { useAttachments } from "../../ui/useAttachments";
 import { Composer2, type Choice } from "../../ui/Composer2";
-import { useAgentMode } from "./useAgentMode";
+import { fullAutoMode, useAgentMode } from "./useAgentMode";
 import { featureRange, useAgentCliCompatibility } from "../../shell/agentCli";
 
 import { searchFiles } from "../../../features/code/fileApi";
@@ -37,9 +37,9 @@ const EFFORT_CHOICES: readonly Choice[] = [
 const PERMISSION_CHOICES: readonly Choice[] = [
   { value: "prompt", label: "Ask before acting", short: "Ask first", icon: "lock", description: "The agents ask before they run a command, edit a file or install anything. Takes effect when the session next starts." },
   { value: "bypass", label: "Act without asking", short: "Bypass", icon: "zap", tone: "warn", description: "The agents run commands, edit files and use the network on their own, as you. Takes effect when the session next starts." },
-  { value: "auto", label: "Full auto", short: "Full auto", icon: "zap", tone: "warn", description: "The next session starts skipping permission prompts, and hands off on its own." },
+  { value: "auto", label: "Full auto", short: "Full auto", icon: "zap", tone: "warn", description: "Switch Claude to Auto now, bypass permissions on the next launch and hand off automatically." },
 ];
-const PERMISSION_HEADING = "Agent permissions · next session";
+const PERMISSION_HEADING = "Project permissions";
 
 /** A readable model name for whichever vendor is orchestrating (#14018); Claude keeps the classic label. */
 export function shownModel(model: string | undefined): string {
@@ -137,6 +137,13 @@ function SessionComposer(p: ClassicProps & {
   // #14030: the Mode menu consults the table — below the feature's verified range it shows its
   // honest unavailable row; above it the closed-loop read stays the guard.
   const mode = useAgentMode(p.target, p.working, featureRange(useAgentCliCompatibility(), "Mode menu"));
+  const liveAuto = mode.mode === "auto" || mode.mode === "bypassPermissions";
+  const pickPermission = (value: string) => {
+    if (value !== "auto" || !mode.supported) { harness.set(value); return; }
+    void control(async () => {
+      if (await mode.set(fullAutoMode(mode))) harness.set(value);
+    });
+  };
   const attachments = useAttachments();
   const savedPrompts = useSavedPrompts();
   const fileSearch = useCallback((query: string) => searchFiles(p.project, query), [p.project]);
@@ -260,7 +267,8 @@ function SessionComposer(p: ClassicProps & {
           agent="orchestrator" model={{ id: p.model || "unknown", label: shownModel(p.model) }}
           modelChoices={claude ? MODEL_CHOICES : undefined} modelValue={modelChoiceOf(p.model || "")} onModelChange={pickModel}
           effort={claude ? effort : undefined} effortChoices={EFFORT_CHOICES} onEffortChange={pickEffort}
-          permission={harness.permission} permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.set}
+          permission={harness.auto && mode.supported && !liveAuto ? undefined : harness.permission}
+          permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.permission ? pickPermission : undefined}
           contextPct={frac == null ? null : Math.round(frac * 100)} attachments={attachments} disabledReason={disabledReason}
           savedPrompts={savedPrompts} onRunSavedPrompt={prompt => send(prompt.text)}
           onStop={stoppable ? stop : undefined} />

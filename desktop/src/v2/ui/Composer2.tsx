@@ -113,7 +113,7 @@ function AgentChip(p: Composer2Props & { compact: boolean }) {
   // Held here, not in the menu, so closing and reopening mid-switch cannot start a second one.
   const [busy, setBusy] = useState<string | null>(null);
   const current = p.permissionChoices?.find(c => c.value === p.permission);
-  const canPick = !!current && !!p.onPermissionChange;
+  const canPick = (!!current || p.mode !== undefined) && !!p.permissionChoices?.length && !!p.onPermissionChange;
   const hasMode = p.mode !== undefined && !!p.modeChoices?.length && !!p.onModeChange;
   const modeNow = p.modeChoices?.find(c => c.value === p.mode);
   const modeName = modeNow ? modeNow.short ?? modeNow.label : p.modeReading ? "Reading mode…" : "Mode unknown";
@@ -124,8 +124,8 @@ function AgentChip(p: Composer2Props & { compact: boolean }) {
       menuLabel={hasMode ? "Mode and permission" : "Permission level"} className="py-0 pr-[6px] pl-[3px]" onOpen={p.onModeMenuOpen}
       chip={<>
         <Avatar name={p.agent} llm={brandOfModel(p.model.id)} size={20} />
-        {!p.compact && hasMode && !current?.short && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
-        {current && <>
+        {!p.compact && hasMode && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
+        {current && !hasMode && <>
           <span aria-hidden className="px-[3px] text-[var(--v2-muted)]">·</span>
           <span className={`inline-flex items-center ${current.tone === "warn" ? "text-[var(--v2-warn)]" : "text-[var(--v2-text-2)]"}`}><ChoiceIcon choice={current} />{!p.compact && current.short && <span className="ml-1 whitespace-nowrap">{current.short}</span>}</span>
         </>}

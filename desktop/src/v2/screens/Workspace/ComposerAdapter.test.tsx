@@ -247,7 +247,7 @@ describe("ComposerAdapter mode menu", () => {
     expect(calls.filter(c => c.cmd === "pane_mode_get").length).toBe(readsBeforeOpen + 1);
     expect(rows().map(r => r.querySelector("span span")?.textContent)).toEqual(
       ["Agent", "Agent, accept edits", "Plan", "Ask before acting", "Act without asking", "Full auto"]);
-    expect(headings()).toContain("Agent permissions · next session");
+    expect(headings()).toContain("Project permissions");
     expect(calls.filter(c => c.cmd === "pane_mode_get")[0]?.args).toEqual({ target: "w4:p1" });
   });
 
@@ -609,6 +609,32 @@ describe("worktree review draft", () => {
 });
 
 describe("project permission chip (#14563)", () => {
+  it("reapplies saved Full auto to a manual session and shows the confirmed mode", async () => {
+    ipc(cmd => {
+      if (cmd === "autonomy_get" || cmd === "autonomy_set") return JSON.stringify({ resolved: { harness: "bypass", baton: "auto" } });
+      return claudeAt("default", () => ({ mode: "auto", seen: ["default", "auto"] }))(cmd);
+    });
+    await mount();
+    expect(chip()?.textContent).toContain("Ask first");
+    await open();
+    await pick("Full auto");
+    expect(calls.filter(c => c.cmd === "pane_mode_set").map(c => c.args)).toEqual([{ target: "w4:p1", mode: "auto" }]);
+    expect(chip()?.textContent).toContain("Auto");
+    expect(calls.filter(c => c.cmd === "autonomy_set")).toHaveLength(2);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(chip()?.textContent).toContain("Ask first");
+  });
+
+  it("keeps the read mode and project settings when Full auto is unavailable", async () => {
+    ipc(claudeAt("plan", () => Promise.reject("A prompt is waiting")));
+    await mount();
+    await open();
+    await pick("Full auto");
+    expect(host.textContent).toContain("Mode not changed");
+    expect(chip()?.textContent).toContain("Plan");
+    expect(calls.some(c => c.cmd === "autonomy_set")).toBe(false);
+  });
+
   it("shows bypass with manual handoffs and saves both dials when selecting Ask before acting", async () => {
     ipc(cmd => {
       if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: "bypass", baton: "ask" } });
@@ -616,7 +642,8 @@ describe("project permission chip (#14563)", () => {
       return claudeAt("default")(cmd);
     });
     await mount();
-    expect(chip()?.textContent).toContain("Bypass");
+    expect(chip()?.textContent).toContain("Ask first");
+    expect(chip()?.getAttribute("aria-label")).toContain("permission: Act without asking");
     await open();
     await pick("Ask before acting");
     expect(calls.filter(c => c.cmd === "autonomy_set").map(c => c.args)).toEqual([
@@ -638,7 +665,8 @@ describe("project permission chip (#14563)", () => {
     let harness = "bypass";
     ipc(cmd => cmd === "autonomy_get" ? JSON.stringify({ resolved: { harness, baton: "ask" } }) : claudeAt("default")(cmd));
     await mount();
-    expect(chip()?.textContent).toContain("Bypass");
+    expect(chip()?.textContent).toContain("Ask first");
+    expect(chip()?.getAttribute("aria-label")).toContain("permission: Act without asking");
     harness = "prompt";
     await act(async () => { window.dispatchEvent(new Event("project-permissions-changed")); });
     expect(chip()?.textContent).toContain("Ask first");
