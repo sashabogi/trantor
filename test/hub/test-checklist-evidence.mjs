@@ -305,7 +305,11 @@ try {
   assert.ok(verified.live.at >= closed.json.task.updated);
   assert.deepEqual(verified.live, { ...live, at: verified.live.at });
   assert.deepEqual(verified.history, closed.json.task.history);
-  ok("only a signed project orchestrator can mark a closed card live via MCP", true);
+  const progress = (await get(hub.base, orch, `/capture/status?project=${project}&cards=${liveId}`)).json.cards[0];
+  assert.equal(progress.live, new Date(verified.live.at).toISOString());
+  assert.equal(progress.done_at, new Date(verified.history.at(-1).ts).toISOString());
+  assert.equal(progress.drill, "Check billing");
+  ok("Capture reports the signed project orchestrator's deployment check via MCP", true);
 
   const humanCard = await post(hub.base, owner, "/task", {
     project,
