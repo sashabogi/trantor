@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.127 (2026-12-18)
+
+- Switching projects in the sidebar is faster: it no longer waits on a command-line call before the window can redraw, and the project badges and the notification bell stay put instead of redrawing on every switch.
+
 ## Trantor 2.1.126 (2026-12-18)
 
 - Chat now offers every choice Claude Code gives on a permission prompt, in the same order, including "Yes, and switch to auto mode". Before, Chat showed only allow, deny and open the terminal, so you could not switch to auto mode without going to the Terminal tab.
