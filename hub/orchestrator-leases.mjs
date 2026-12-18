@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
 import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mjs";
+import { captureKey } from "./capture-keys.mjs";
 import { captureApproval } from "./capture-approval.mjs";
 
 const lifetime = 300_000;
@@ -143,6 +144,12 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
   const hosts = leases?.policies.get(project);
   if (!hosts || !paths.has(path)) return run();
   const configured = hosts.some(host => host.pubkey === auth.pubkey || host.session === auth.identity?.name);
+  if (!configured && path === "/send" && auth.trusted && !auth.superseded && auth.identity?.kind === "human" &&
+      input.kind === "delivery" && !input.re && captureKey(input.key) && !hasContractText(input.text) &&
+      hosts.some(host => host.session === input.to)) {
+    const tickets = ctx.state.projectMeta[project]?.captureKeys || [];
+    if (tickets.some(row => row.kind === "card" && row.key.startsWith(input.key + "/"))) return run();
+  }
   if (!configured && workerWrite({ state: ctx.state, auth, path, input, project })) return run();
   const generation = input.orchestratorGeneration;
   delete input.orchestratorGeneration;

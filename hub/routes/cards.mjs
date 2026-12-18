@@ -289,7 +289,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           if (clErr) return json(res, 409, clErr);
           const task = await ctx.mutateDispatcherCard(b, auth);
           if (task) {
-            captureProgress(ctx, task, waiting?.status, task.status, auth, b.executionAttemptId);
+            if (b.status) captureProgress(ctx, task, waiting?.status, task.status, auth, b.executionAttemptId);
             return json(res, 200, { ok: true, task });
           }
         } catch (error) {

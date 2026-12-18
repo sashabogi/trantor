@@ -142,6 +142,8 @@ function appendEvent(type, project, by, extra = {}) {
 function appendCardEvent(type, task, by, from = null, to = null, extra = {}, auth) {
   if (leases && type === "moved") {
     captureProgress({ state, leases, appendEvent }, task, from, to, auth);
+  } else if (leases && type === "updated" && extra.status === "doing") {
+    captureProgress({ state, leases, appendEvent }, task, task.status, extra.status, auth);
   }
   return appendEvent(type, task.project, by, {
     ...extra,

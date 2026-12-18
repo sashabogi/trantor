@@ -163,7 +163,9 @@ const context = {
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, CONTRACT_ABANDON_MS, PUBLIC_URL, relayMeter,
 };
-if (leases) setInterval(() => checkCaptureDeadlines(context), 60_000).unref();
+if (leases) setInterval(() => checkCaptureDeadlines(context).catch(() => {
+  console.error("[trantor] Capture progress check failed, retrying next minute");
+}), 60_000).unref();
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
   setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
