@@ -398,6 +398,8 @@ pub struct OrchAsk {
     tool_use_id: Option<String>,
     open: bool,
     visible: bool,
+    #[serde(skip_serializing)]
+    permission_request: bool,
     kind: String,
     ask: Option<AskDeclared>,
     questions: Vec<AskQuestion>,
@@ -482,6 +484,7 @@ fn sidecar_offer(
         tool_use_id: ask.tool_use_id,
         open: true,
         visible: ask.visible_ts.is_some() || ask.event == "PermissionRequest",
+        permission_request: ask.event == "PermissionRequest",
         kind: ask.kind,
         // Only the bounded, redacted dialog goes to the webview.
         ask: if dialog.is_none() { ask.ask } else { None },
@@ -1069,12 +1072,47 @@ fn check_visibility(
     }
 }
 
+// An idle pane can retain an old picker in history. Only the current viewport
+// can confirm a pending PermissionRequest, with the selection hint still last.
+fn check_idle_picker(
+    ask: &OrchAsk,
+    visible: impl FnOnce() -> String,
+    offset: impl FnOnce() -> Option<u64>,
+    trace: &mut PromptTrace,
+) -> Result<VisibilityProof, &'static str> {
+    if !ask.permission_request || !ask.visible || ask.kind != "AskUserQuestion"
+        || ask.dialog.is_some() || ask.tool_use_id.as_deref().is_none_or(|id| id.trim().is_empty())
+    {
+        return Err("visibility-status");
+    }
+    let screen = visible();
+    let rows: Vec<_> = screen.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
+    trace.screen = format!("source=visible lines={}", rows.len());
+    if picker_footer(&rows).is_none_or(|footer| footer.end != rows.len()) {
+        return Err("screen-footer");
+    }
+    let body = picker_body(&screen).map_err(|_| "screen-question")?;
+    let tab = picker_tab(&body, &ask.questions)?;
+    match offset() {
+        Some(0) => Ok(VisibilityProof::Screen(tab)),
+        Some(_) => Err("screen-scrolled"),
+        None => Err("screen-scroll-unavailable"),
+    }
+}
+
 fn check_pane_visibility(
     ask: &OrchAsk,
     status: &str,
     pane: &str,
     trace: &mut PromptTrace,
 ) -> Result<VisibilityProof, &'static str> {
+    if status == "idle" {
+        return check_idle_picker(
+            ask, || crate::panes::visible_screen(pane),
+            || crate::herdr::pane_scroll(pane, None).ok().map(|scroll| scroll.offset_from_bottom),
+            trace,
+        );
+    }
     check_visibility(
         ask, status,
         |lines| recent_picker_rows(pane, lines),
@@ -2109,6 +2147,56 @@ mod tests {
             assert!(trace.screen.contains("picker_lines=0"));
             assert!(trace.screen.contains(&format!("missing={missing}")));
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn idle_answer_requires_the_live_picker_at_the_bottom() {
+        let dir = temp_dir();
+        let path = write_ask(&dir, "sid", Some("toolu_ship"), "/tmp/trantor");
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        raw["kind"] = "AskUserQuestion".into();
+        raw["event"] = "PermissionRequest".into();
+        raw["visible_ts"] = 2.into();
+        fs::write(&path, raw.to_string()).unwrap();
+        let ask = read_sidecar(&path, |_| Some("trantor".into())).unwrap();
+        let screen = "Ask · Ship\nShip it?\n❯ 1. Yes\n  Proceed\nenter to select · esc to cancel";
+        assert!(!prompt_visible(&ask, "idle", || screen.into()));
+        let answer = |text: &str, offset, current: &OrchAsk| {
+            let mut sent = String::new();
+            let result = send_prompt_answer(
+                &dir, prompt_request(&ask),
+                |trace| {
+                    let proof = check_idle_picker(current, || text.into(), || offset, trace)?;
+                    Ok((current.clone(), proof))
+                },
+                |keys| { sent = keys; Ok(()) },
+                |_| panic!("unexpected dialog"),
+            );
+            (result, sent)
+        };
+        for stale in [
+            "Ready".into(), format!("{screen}\nDone"), screen.replace("Ship it?", "Other?"),
+            screen.replace("Yes", "No"), screen.replace("enter to select", "Continue"),
+        ] {
+            let (result, sent) = answer(&stale, Some(0), &ask);
+            assert!(result.is_err() && sent.is_empty());
+        }
+        for offset in [None, Some(1)] {
+            let (result, sent) = answer(screen, offset, &ask);
+            assert!(result.is_err() && sent.is_empty());
+        }
+        for changed in [
+            OrchAsk { permission_request: false, ..ask.clone() },
+            OrchAsk { session_id: "another".into(), ..ask.clone() },
+            OrchAsk { tool_use_id: Some("toolu_other".into()), ..ask.clone() },
+        ] {
+            let (result, sent) = answer(screen, Some(0), &changed);
+            assert!(result.is_err() && sent.is_empty());
+        }
+        let (result, sent) = answer(screen, Some(0), &ask);
+        result.unwrap();
+        assert_eq!(sent, "\r");
         fs::remove_dir_all(dir).unwrap();
     }
 
