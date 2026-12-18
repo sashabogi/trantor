@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 mod crew;
 
 const WINDOW: usize = 400;
+const PUBLISH_BYTES: usize = 64 * 1024;
 const CLAIM_RENEW_INTERVAL: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(1500);
 const UNKNOWN_PROMPT_TITLE: &str = "The session is waiting on a prompt in its terminal";
@@ -316,6 +317,7 @@ struct Mirror {
     /// When the current blocked spell with no sidecar began: its id and `since` hold while it lasts.
     unknown_since: Option<u64>,
     have: usize,
+    verify_have: bool,
     published: Vec<Value>,
     dirty: bool,
     connection: u64,
@@ -341,7 +343,7 @@ impl Mirror {
     fn reconnected(&mut self, connection: u64) {
         if self.connection != connection {
             self.connection = connection;
-            self.have = 0;
+            self.verify_have = self.have > 0;
             self.dirty = true;
         }
     }
@@ -471,23 +473,18 @@ impl Mirror {
 
     fn payload(&self, project: &str, whole: bool) -> Value {
         let outgoing = self.outgoing();
-        let changed = outgoing
-            .iter()
-            .find_map(|turn| {
-                let idx = turn["idx"].as_u64()? as usize;
-                let old = self.published.iter().find(|old| old["idx"] == turn["idx"]);
-                (old != Some(turn)).then_some(idx)
-            })
-            .unwrap_or(self.total);
-        let after = if whole { 0 } else { self.have.min(changed) };
-        let turns: Vec<&Value> = outgoing
-            .iter()
-            .filter(|turn| {
-                turn["idx"]
-                    .as_u64()
-                    .is_some_and(|idx| idx as usize >= after)
-            })
-            .collect();
+        let mut turns = Vec::new();
+        let mut bytes = 0;
+        for turn in &outgoing {
+            let old = self.published.iter().find(|old| old["idx"] == turn["idx"]);
+            let missing = turn["idx"].as_u64().is_some_and(|idx| idx as usize >= self.have);
+            if !whole && !missing && old == Some(turn) { continue; }
+            let size = turn.to_string().len();
+            // A turn is atomic; a single oversized turn still has to make progress.
+            if !turns.is_empty() && bytes + size > PUBLISH_BYTES { break; }
+            bytes += size;
+            turns.push(turn);
+        }
         json!({"project": project, "session": self.session, "total": self.total, "turns": turns,
             "prompt": self.prompt,
             "meta": {"working": self.working, "blocked": self.blocked,
@@ -503,11 +500,24 @@ impl Mirror {
         if !self.dirty || !on.load(Ordering::SeqCst) {
             return Ok(());
         }
+        if self.verify_have {
+            let mut url = reqwest::Url::parse("http://hub/session/chat").map_err(|e| e.to_string())?;
+            url.query_pairs_mut().append_pair("project", project).append_pair("cursor", "1");
+            let path = format!("{}?{}", url.path(), url.query().unwrap_or(""));
+            let (status, body) = hub.request("GET", &path, None).await?;
+            require_ok(status, &body)?;
+            self.have = if body["session"].as_str() == Some(&self.session) {
+                self.have.min(body["have"].as_u64().unwrap_or(0) as usize)
+            } else { 0 };
+            if self.have == 0 { self.published.clear(); }
+            self.verify_have = false;
+        }
         for attempt in 0..2 {
             if !on.load(Ordering::SeqCst) {
                 return Ok(());
             }
             let payload = self.payload(project, self.have == 0);
+            let sent = payload["turns"].as_array().cloned().unwrap_or_default();
             let (status, body) = hub.request("POST", "/session/chat", Some(payload)).await?;
             require_ok(status, &body)?;
             self.have = body
@@ -515,13 +525,19 @@ impl Mirror {
                 .and_then(Value::as_u64)
                 .ok_or("chat response missing have")? as usize;
             if self.have == 0 && self.total > 0 {
+                self.published.clear();
                 if attempt == 1 {
                     return Err("hub requested another whole chat window".into());
                 }
                 continue;
             }
-            self.published = self.outgoing();
-            self.dirty = false;
+            for turn in sent {
+                if !turn["idx"].as_u64().is_some_and(|idx| (idx as usize) < self.have) { continue; }
+                self.published.retain(|old| old["idx"] != turn["idx"]);
+                self.published.push(turn);
+            }
+            self.published.retain(|old| self.turns.iter().any(|turn| turn["idx"] == old["idx"]));
+            self.dirty = self.payload(project, false)["turns"].as_array().is_some_and(|turns| !turns.is_empty());
             return Ok(());
         }
         Ok(())
@@ -1203,3 +1219,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
 #[cfg(test)]
 #[path = "remote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "remote_delta_tests.rs"]
+mod delta_tests;
