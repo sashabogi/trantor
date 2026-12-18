@@ -259,7 +259,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       markDirty(); return json(res, 200, { ok: true, task: t });
     }
     if (req.method === "POST" && P === "/task/update") {    // move/edit a card
-      const b = await body(req);
+      let b = await body(req);
       const testingChecklistError = (card) => {
         if (!card || b.status !== "testing" || card.status === "testing" || card.source === "bridge") return null;
         if (!Array.isArray(card.checklist) || !card.checklist.length) return null;
@@ -276,6 +276,26 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         };
       };
       const waiting = state.tasks.find(x => x.id === Number(b.id));
+      if (b.live !== undefined) {
+        const signer = auth?.identity?.name;
+        const peer = state.peers[signer];
+        const project = waiting?.project;
+        if (!auth?.pubkey || auth.warning || peer?.kind !== "orch" || !project || peer.project !== project
+            || callerProject(auth) !== project || b.project !== project || !scopeAllows(auth.identity, project, "write")) {
+          return json(res, 403, { error: "signed project orchestrator required for deployment verification" });
+        }
+        if (waiting.status !== "done" || (b.status !== undefined && b.status !== "done")) {
+          return json(res, 409, { error: "close the card before verifying deployment" });
+        }
+        const where = typeof b.live?.where === "string" ? b.live.where.trim() : "";
+        const sha = b.live?.sha;
+        if (!where || where.length > 500 || typeof sha !== "string" || !/^[a-f0-9]{7,64}$/i.test(sha)) {
+          return json(res, 400, { error: "deployment location and commit SHA required" });
+        }
+        // Verification is a separate edit. Preserve the closing move, its author and its drill.
+        b = { id: waiting.id, by: signer, live: { at: now(), where, sha }, note: b.note,
+          expectedRevision: waiting.dispatcherRevision };
+      }
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
         try {
@@ -333,6 +353,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         eventType = "moved"; eventFrom = t.status; eventTo = b.status;
         (t.history ||= []).push({ from: t.status, to: b.status, by: b.by || "", ts: now(), cardRevision: t.revision });
         if (t.history.length > 40) t.history.splice(0, 10);
+        delete t.live;
         t.status = b.status;
         // WHO is actually working this card — the SIGNED mover, not the assignee. A card filed by
         // the orchestrator and built by a seat wore the orchestrator's face on every board
@@ -342,6 +363,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           t.workedBy = String(auth.identity.name).slice(0, 120);
         }
       }
+      if (b.live) t.live = b.live;
       if (b.difficulty && ["easy","medium","hard"].includes(b.difficulty)) t.difficulty = b.difficulty;
       if (b.model !== undefined) t.model = String(b.model).slice(0, 60);
       if (Array.isArray(b.deps)) t.deps = [...new Set(b.deps.map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== t.id))].slice(0, 20);

@@ -280,6 +280,37 @@ try {
   });
   ok("orchestrator move to testing is unaffected", orchMove.status === 200 && orchMove.json.task.status === "testing", JSON.stringify(orchMove.json));
 
+  const liveId = orchCard.json.task.id;
+  const live = { where: "https://demo.example", sha: "a1b2c3d" };
+  const mark = { id: liveId, project, live, by: orchName };
+  const update = (identity, payload) => post(hub.base, identity, "/task/update", payload);
+  assert.equal((await update(orch, mark)).status, 409);
+  const closed = await update(orch, { id: liveId, status: "done", drill: "Check billing", note: "already live", by: orchName });
+  assert.equal(closed.status, 200);
+  assert.equal(closed.json.task.live, undefined);
+  assert.equal((await update(null, mark)).status, 401);
+  assert.equal((await update(seat, mark)).status, 403);
+  assert.equal((await update(orch, { ...mark, project: "elsewhere" })).status, 403);
+  for (const invalid of [{ ...live, where: "  " }, { ...live, sha: "unknown" }, null]) {
+    assert.equal((await update(orch, { ...mark, live: invalid })).status, 400);
+  }
+  const verifier = await spawnMcp(hub.base, orchName, { TRANTOR_ORCH: project });
+  try {
+    const marked = await verifier.call("relay_task_move", { id: liveId, status: "done", live });
+    assert.equal(marked.result.structuredContent?.moved, true, JSON.stringify(marked));
+  } finally {
+    verifier.proc.kill();
+  }
+  const verified = (await get(hub.base, orch, `/card?id=${liveId}`)).json.task;
+  assert.ok(verified.live.at >= closed.json.task.updated);
+  assert.deepEqual(verified.live, { ...live, at: verified.live.at });
+  assert.deepEqual(verified.history, closed.json.task.history);
+  const progress = (await get(hub.base, orch, `/capture/status?project=${project}&cards=${liveId}`)).json.cards[0];
+  assert.equal(progress.live, new Date(verified.live.at).toISOString());
+  assert.equal(progress.done_at, new Date(verified.history.at(-1).ts).toISOString());
+  assert.equal(progress.drill, "Check billing");
+  ok("Capture reports the signed project orchestrator's deployment check via MCP", true);
+
   const humanCard = await post(hub.base, owner, "/task", {
     project,
     title: "operator checklisted card",
@@ -331,6 +362,12 @@ try {
     dir,
     env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" },
   });
+  const persisted = (await get(hub.base, orch, `/card?id=${liveId}`)).json.task;
+  assert.deepEqual(persisted.live, verified.live);
+  const reopened = await update(orch, { id: liveId, status: "doing", by: orchName });
+  assert.equal(reopened.status, 200);
+  assert.equal(reopened.json.task.live, undefined);
+  ok("live survives restart and clears on reopen", true);
   const reloaded = (await get(hub.base, orch, `/card?id=${cardId}`)).json.task;
   ok(
     "evidence and dropped survive hub restart",
