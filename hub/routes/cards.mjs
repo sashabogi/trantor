@@ -1,4 +1,5 @@
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
+import { captureProgress } from "../capture-progress.mjs";
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
 import { recorder } from "../../lib/capture/intake-state.mjs";
 import { captureThread, openQuestion } from "../capture-thread.mjs";
@@ -10,7 +11,7 @@ import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
-const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureBumps"]);
+const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureBumps", "crewQuestion"]);
 // #7968: the shape hollow-move.mjs posts — { base, changed[], unindexed[], dependents } or
 // { unavailable: true }; anything else is dropped so a stray payload cannot bloat the log.
 const BLAST_PATHS_MAX = 40;
@@ -251,6 +252,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
+      if (ctx.leases?.policies.has(proj0) && capture && t.source === "capture") {
+        appendEvent("capture.new", proj0, t.by, { taskId: t.id });
+      }
       // A COMMIT closes the focus. A focus card says "this session is working on X right now"; the
       // commit is X arriving, so the card that was rolling forever now completes with the commit
       // attached to it — the board finally shows a finished unit of work instead of an open card
@@ -284,7 +288,10 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
           const clErr = testingChecklistError(state.tasks.find(x => x.id === Number(b.id)));
           if (clErr) return json(res, 409, clErr);
           const task = await ctx.mutateDispatcherCard(b, auth);
-          if (task) return json(res, 200, { ok: true, task });
+          if (task) {
+            captureProgress(ctx, task, waiting?.status, task.status, auth, b.executionAttemptId);
+            return json(res, 200, { ok: true, task });
+          }
         } catch (error) {
           const status = error.name === 'ZodError' ? 422 : error.status || 503;
           return json(res, status, { code: error.code || 'schema_invalid' });
@@ -371,7 +378,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // #15653: a move to the status the card already has changes nothing here, but it is still the
       // move a budget-held seat was told releases it; the event says so, a note or summary does not.
       const reMove = eventType === "updated" && b.status && b.status === t.status ? { status: b.status } : {};
-      appendCardEvent(eventType, t, b.by, eventFrom, eventTo, blast ? { blast, ...reMove } : reMove);
+      appendCardEvent(eventType, t, b.by, eventFrom, eventTo, blast ? { blast, ...reMove } : reMove, auth);
       t.updated = now(); markDirty(); return json(res, 200, { ok: true, task: t });
     }
     // #5624: toggle ONE acceptance item. Index-addressed against the card's current checklist —
@@ -726,7 +733,14 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       for (const e of Object.values(byProj)) {
         const mu = state.projectMeta[e.project]?.updated || 0; if (mu > e.lastActivity) e.lastActivity = mu;
         e.orchestrator = orchestratorPresence(state.peers, e.project, { now: now(), onlineMs: ONLINE_MS });
-        e.idle = !e.agents.some(a => a.online);
+        if (ctx.leases?.policies.has(e.project)) {
+          const holder = await ctx.leases.view(e.project);
+          e.orchestratorLease = holder;
+          const working = state.peers[holder.session]?.phase === "working";
+          e.orchestrator = { session: holder.session || "", machine: holder.machine || "", lastSeen: holder.renewedAt || 0,
+            state: holder.state === "held" ? (working ? "running" : "idle") : "absent" };
+        }
+        e.idle = !e.agents.some(a => a.online) && e.orchestratorLease?.state !== "held";
         const { todo, doing, testing=0, failed=0, done, blocked } = e.tasks; const total = todo+doing+testing+failed+done+blocked;
         e.phase = total === 0 ? "no cards yet"
           : failed > 0 ? `${failed} FAILED — fixing`

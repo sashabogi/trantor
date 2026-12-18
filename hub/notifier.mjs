@@ -82,6 +82,17 @@ function alertFor(event, state) {
     return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_FILED",
       body: captureBody(event, base.project), title: event.started ? "Project started" : "Tickets filed" };
   }
+  if (Number(event.taskId) && ["capture.new", "capture.picked_up", "capture.done", "capture.stuck"].includes(event.type)) {
+    const id = Number(event.taskId);
+    const ticket = base.project + " #" + id;
+    const alert = { ...base, kind: event.type, id };
+    if (event.type === "capture.new") return { ...alert, title: "New ticket", body: ticket };
+    if (event.type === "capture.picked_up") return { ...alert, title: "Ticket picked up",
+      body: ticket + " · " + text(event.seat, 120) + " on " + text(event.machine, 64) };
+    if (event.type === "capture.done") return { ...alert, title: "Ticket done", body: ticket };
+    const reason = event.reason === "failed" ? "Failed" : event.reason === "blocked" ? "Blocked" : "No progress";
+    return { ...alert, title: "Ticket stuck", body: ticket + " · " + reason + ". Open the card for details." };
+  }
   if (event.type === "capture.approved" && Number(event.taskId)) {
     return { ...base, kind: event.type, id: Number(event.taskId), category: "CAPTURE_APPROVED",
       body: captureBody(event, base.project), title: "Ticket approved" };

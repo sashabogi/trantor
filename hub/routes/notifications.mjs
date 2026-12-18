@@ -18,6 +18,10 @@ export function notificationTarget(row, ctx) {
   const { state } = ctx;
   let target;
   switch (row.kind) {
+    case "capture.new":
+    case "capture.picked_up":
+    case "capture.stuck":
+    case "capture.done": target = state.tasks.find(card => card.id === row.id && card.source === "capture"); break;
     case "capture.approved": target = state.tasks.find(card => card.id === row.id && card.approvedBy); break;
     case "intake.pending":
     case "intake.filed": target = state.events.find(event => event.id === row.id && event.type === row.kind); break;

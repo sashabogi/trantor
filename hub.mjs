@@ -12,6 +12,7 @@ import { DEFAULT_ORG } from "./lib/store-contract.mjs";
 import { createStoreRuntime } from "./hub/store.mjs";
 import { createAuthRuntime } from "./hub/auth.mjs";
 import { createPublicGate } from "./hub/public.mjs";
+import { checkCaptureDeadlines } from "./hub/capture-progress.mjs";
 import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
 import { createDuty } from "./hub/duty.mjs";
@@ -100,7 +101,7 @@ const authRuntime = createAuthRuntime({
   LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
-const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier });
+const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
 if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
@@ -160,8 +161,9 @@ function recordOpOutcome(res, op) {
 const context = {
   ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases, leaseOrg: ORG_ID,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
-  REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL, relayMeter,
+  REAP_GRACE_MS, CONTRACT_WINDOW_MS, CONTRACT_ABANDON_MS, PUBLIC_URL, relayMeter,
 };
+if (leases) setInterval(() => checkCaptureDeadlines(context), 60_000).unref();
 if (store.dispatcher && AUTH_MODE !== 'off') {
   setInterval(createDispatcherTick({ dispatcher: store.dispatcher }), 1000).unref();
   setInterval(() => store.dispatcher.tickShadow(), 1000).unref();
