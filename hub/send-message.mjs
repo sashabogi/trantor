@@ -89,7 +89,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   const result = { ok: true, id: msg.id };
   if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {
     const target = state.peers[msg.to];
-    if (!target?.lastSeen || target.lastSeen <= msg.ts - ctx.ONLINE_MS || ctx.healthOf(target.status) === "down") {
+    if (!target?.lastSeen || target.lastSeen <= msg.ts - ctx.ONLINE_MS || ctx.healthOf?.(target.status) === "down") {
       result.seatDown = true;
     } else if (target.machine && target.adapterVersion && target.kind === "agent") result.runnerMachine = target.machine;
   }
