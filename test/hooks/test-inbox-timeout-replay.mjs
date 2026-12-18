@@ -106,6 +106,7 @@ function createMockHub() {
   const delivered = new Map();
   const requests = [];
   let stallNextInbox = 0;
+  let consumeDelay = 0;
   const pendingStalls = new Set();
 
   const deliverable = (m, s) => (m.to === s || m.to === "all") && m.from !== s;
@@ -139,8 +140,14 @@ function createMockHub() {
         if (!peek && cursor > prevDelivered) delivered.set(session, cursor);
         const payload = { messages: msgs, cursor };
         if (prevDelivered > 0) payload.deliveredUpTo = prevDelivered;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(payload));
+        const respond = () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(payload));
+        };
+        if (!peek && consumeDelay) {
+          setTimeout(respond, consumeDelay);
+          consumeDelay = 0;
+        } else respond();
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
@@ -162,6 +169,7 @@ function createMockHub() {
     },
     setDelivered(session, id) { delivered.set(session, id); },
     getDelivered(session) { return delivered.get(session) || 0; },
+    delayConsume(ms) { consumeDelay = ms; },
     stallInbox(count = 1) { stallNextInbox = count; },
     close() {
       for (const t of pendingStalls) clearTimeout(t);
@@ -306,6 +314,34 @@ try {
       (third?.result?.content?.[0]?.text || "") === "(no new messages)",
       third?.result?.content?.[0]?.text);
 
+    mcp.proc.kill();
+  }
+
+  console.log("\nSlow link and saved cursor (#17045):");
+  {
+    const home = join(work, "slow");
+    const session = "slow:trantor";
+    const paths = ledgerPaths(session, "", join(home, ".agent-bus"));
+    const old = mock.post("peer:trantor", session, "saved", Date.now() - 10000);
+    writeCursor(paths, old.id);
+    const backlog = mock.post("peer:trantor", session, "before boot", Date.now() - 5000);
+    const mcp = await bootMcp({ home, url: hubUrl, session, project: "trantor",
+      extraEnv: { RELAY_INBOX_TIMEOUT_MS: "", RELAY_INBOX_FIRST_TIMEOUT_MS: "" } });
+    procs.push(mcp.proc);
+    const dm = mock.post("orch:other-project", session, "direct", Date.now() + 100);
+    mock.stallInbox();
+    mock.delayConsume(1800);
+    const result = await mcp.rpc("tools/call", { name: "relay_inbox", arguments: {} });
+    const reads = mock.requests.filter(r => r.session === session);
+    ok("both seed attempts start at the saved cursor",
+      reads.length === 3 && reads.slice(0, 2).every(r => r.peek && r.since === old.id));
+    ok("one slow consuming read after the boot anchor returns the direct message",
+      reads[2]?.since === backlog.id && !reads[2].peek && result.result?.structuredContent?.messages.length === 1
+      && result.result.structuredContent.messages[0].id === dm.id && readCursorStrict(paths).value === dm.id);
+    const history = await mcp.rpc("tools/call", { name: "relay_inbox", arguments: { before: backlog.id } });
+    ok("history still reaches behind the saved cursor without advancing delivery",
+      history.result?.structuredContent?.messages[0]?.id === old.id && mock.requests.at(-1).peek
+      && mock.getDelivered(session) === dm.id);
     mcp.proc.kill();
   }
 
