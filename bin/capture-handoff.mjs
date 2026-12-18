@@ -40,8 +40,10 @@ try {
       const card = Number(values["redirect-request"]);
       const { task } = await client.request(`/card?id=${card}`);
       if (!task || (task.kind !== "request" && task.source !== "capture")) throw new Error(`Unknown request or Capture card ${card}`);
+      const status = await client.request(`/capture/status?project=${encodeURIComponent(task.project)}&cards=${card}`);
+      const question = status.cards.find(row => row.id === card)?.open_question ?? null;
       const result = await client.request("/requests/redirect", { card, project: task.project, from: client.sender,
-        to: values.to, text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key });
+        to: values.to, text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key, re: question });
       output = result.request;
     }
     else {

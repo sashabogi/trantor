@@ -130,6 +130,20 @@ try {
   });
   assert.deepEqual(await cli(forwardArgs), forwarded);
   assert.equal((await api("/contracts?session=orch%3Ademo")).contracts.find(row => row.id === question.id).answered, false);
+  await persisted(state => state.tasks.find(row => row.id === capture.id)?.captureRedirectKeys?.[forwardArgs.at(-1)]);
+  await stop();
+  const forwardedSnapshot = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"));
+  forwardedSnapshot.messages = [];
+  writeFileSync(join(dir, "bus.json"), JSON.stringify(forwardedSnapshot));
+  hub = await startTestHub({ dir });
+  assert.deepEqual(await cli(forwardArgs), forwarded);
+  const savedTicket = (await api(`/capture/status?project=demo&cards=${capture.id}`)).cards[0];
+  check("forwarded links and closed ticket question survive restart and bus trimming", () => {
+    assert.equal(savedTicket.open_question, null);
+    assert.equal(savedTicket.thread.at(-1).request, forwarded.id);
+  });
+  const lateRecorderReply = await api("/capture/reply", { project: "demo", card: capture.id, from: "owner:demo", text: "Too late", by: "Sam", key: randomUUID(), re: question.id }, 409);
+  check("forwarded ticket no longer accepts recorder replies", () => assert.match(lateRecorderReply.error, /No open question/));
   await cli(["--answer-request", String(forwarded.id), "--text-file", file, "--by", "Lee", "--key", randomUUID()]);
   assert.equal((await api(`/card?id=${capture.id}`)).task.status, "doing");
   const newQuestion = await api("/send", { project: "demo", from: "orch:demo", to: "recorder", kind: "ask", text: `❓ ask on #${capture.id}: Next screen?` });
@@ -141,6 +155,9 @@ try {
   await api("/requests/redirect", { ...payload, card: actorAsk.request, from: "person:sam", key: randomUUID() });
   const actorContract = (await api("/contracts?session=seat%3Ademo")).contracts.find(row => row.id === actorAsk.id);
   check("a status note from the original recipient is not an answer either", () => assert.equal(actorContract.answered, false));
+  await api("/people", { people: people.filter(person => person.id !== "lee") });
+  const afterRemoval = await cli(forwardArgs);
+  check("a prior redirect key remains valid after its recipient leaves the roster", () => assert.equal(afterRemoval.id, forwarded.id));
   const brief = orchestratorBrief();
   check("brief routes one person by about then role and reserves owner decisions", () => {
     assert.match(brief, /ticket question.*recorder/i);
