@@ -80,7 +80,7 @@ function scrollPane(path, pane_id, offset_from_bottom) {
   });
 }
 
-function claudeSettings(home, project) {
+export function claudeSettings(home, project) {
   const command = [process.execPath, join(ROOT, "hooks/ask-sidecar.mjs")].map(shellQuote).join(" ");
   const hooks = {};
   for (const event of ["PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"]) {
@@ -88,9 +88,9 @@ function claudeSettings(home, project) {
   }
   mkdirSync(join(home, ".claude"), { recursive: true });
   json(join(home, ".claude/settings.json"), { hooks });
-  json(join(home, ".claude.json"), {
-    hasCompletedOnboarding: true, projects: { [project]: { hasTrustDialogAccepted: true } },
-  });
+  // Claude Code reads .claude.json from CLAUDE_CONFIG_DIR when it is set (privateEnv sets it).
+  const state = { hasCompletedOnboarding: true, theme: "dark", projects: { [project]: { hasTrustDialogAccepted: true } } };
+  for (const dir of [home, join(home, ".claude")]) json(join(dir, ".claude.json"), state);
 }
 
 async function privatePane(env, bus, project, children) {

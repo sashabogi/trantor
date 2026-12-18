@@ -79,6 +79,8 @@ export async function browser({ app, frames, url }, mode) {
   return { before, after: browserFrames(frames(), false) };
 }
 
+export const TERMINAL_FACE = '[role="group"][aria-label="Session view"] button:nth-of-type(2)';
+
 export function atBottom(scroll) {
   return scroll?.offset_from_bottom === 0 && scroll.max_offset_from_bottom > 0;
 }
@@ -89,7 +91,8 @@ export async function terminal({ app, pane, scroll, readPane, marker }) {
   const old = await scroll(100);
   if (!(old.offset_from_bottom > 0)) throw new Error("Could not seed inherited scrollback");
   await workspace(app);
-  await app("app_click", { name: "Terminal" });
+  // A tab and the Session view face are both named "Terminal"; click the face.
+  await app("app_click", { selector: TERMINAL_FACE });
   const current = async () => {
     const s = await scroll();
     if (!atBottom(s)) return false;

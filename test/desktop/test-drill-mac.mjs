@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, windowFixture } from "../../bin/drill-mac-checks.mjs";
+import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { blockers, buildMac } from "../../bin/release-mac.mjs";
-import { privateEnv, scratch } from "../../bin/drill-mac.mjs";
+import { claudeSettings, privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
 const window = { x: 32, y: 56, width: 1024, height: 680 };
@@ -82,13 +82,33 @@ test("terminal inherits a nonzero offset before attachment and checks the render
       return { offset_from_bottom: offset ?? 0, max_offset_from_bottom: 500 };
     },
     async app(op, args) {
-      if (op === "app_click") opened = args.name === "Terminal";
+      // "Terminal" by name also matches a tab; the drill must click the Session view face.
+      if (op === "app_click") opened = args.selector === TERMINAL_FACE && !args.name;
       if (args.selector?.includes("Terminal scrollback")) verified = args.selector.includes('[aria-valuenow="500"]');
       return {};
     },
   });
   assert.equal(result.old.offset_from_bottom, 100);
   assert.ok(verified);
+});
+
+test("terminal face selector targets the second Session view button", () => {
+  assert.match(TERMINAL_FACE, /\[aria-label="Session view"\]/);
+  assert.match(TERMINAL_FACE, /button:nth-of-type\(2\)$/);
+});
+
+test("Claude onboarding is marked done where CLAUDE_CONFIG_DIR points, so no theme picker blocks the chat drill", () => {
+  const home = scratch();
+  try {
+    const env = privateEnv(home, { HOME: "/live" });
+    claudeSettings(env.HOME, "/p/drill-desktop");
+    for (const path of [join(home, ".claude.json"), join(env.CLAUDE_CONFIG_DIR, ".claude.json")]) {
+      const state = JSON.parse(readFileSync(path, "utf8"));
+      assert.equal(state.hasCompletedOnboarding, true, path);
+      assert.ok(state.theme, path);
+      assert.equal(state.projects["/p/drill-desktop"].hasTrustDialogAccepted, true, path);
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 const ask = { type: "tool_use", name: "AskUserQuestion", id: "ask1",
