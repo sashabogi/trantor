@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.125 (2026-12-18)
+
+- Faster on slow or unsteady internet: the board is only downloaded again when it changed, and a session's chat sends only what is new instead of the whole conversation after every reconnect. Large transfers get more time before they give up.
+- The iPhone shows which machine is in charge of a project and who picked up a Capture ticket. Always-on orchestration is not switched on for any project yet.
+
 ## Trantor 2.1.124 (2026-12-17)
 
 - Fixed: answering a question from Chat failed when the window was small, because the app looked only at the visible part of the terminal. It now finds the question in the recent terminal history.
