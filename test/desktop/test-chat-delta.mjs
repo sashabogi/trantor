@@ -2,11 +2,18 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const rustupHome = process.env.RUSTUP_HOME || join(homedir(), ".rustup");
 const cargoHome = process.env.CARGO_HOME || join(homedir(), ".cargo");
 await import("../isolate-bus.mjs");
+const env = { ...process.env, RUSTUP_HOME: rustupHome, CARGO_HOME: cargoHome };
+const cargo = spawnSync("cargo", ["--version"], { env, encoding: "utf8" });
+if (cargo.error && cargo.error.code !== "ENOENT") throw cargo.error;
+if (cargo.status !== 0) {
+  console.log("test-chat-delta skipped: cargo not installed or Rust toolchain unavailable");
+  process.exit(0);
+}
 // Compile the production publisher with inert transcript types; this drill cannot call herdr.
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const source = readFileSync(join(root, "desktop/src-tauri/src/remote.rs"), "utf8");
@@ -46,7 +53,7 @@ ${section("    fn outgoing(", "#[derive(Debug)]\nenum RelayEvent")}
 mod delta_tests;
 `);
 const child = spawn("cargo", ["test", "--offline", "--manifest-path", join(dir, "Cargo.toml"), "--", "--test-threads=1"], {
-  stdio: "inherit", env: { ...process.env, RUSTUP_HOME: rustupHome, CARGO_HOME: cargoHome,
+  stdio: "inherit", env: { ...env,
     CARGO_TARGET_DIR: join(root, ".agent-bus-out/chat-delta-target") },
 });
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
