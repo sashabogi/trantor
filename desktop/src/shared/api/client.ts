@@ -252,6 +252,8 @@ export type GitPolicyOverrides = Partial<Record<"orchestrator" | "mixed" | "deve
 }>>;
 
 export class HubClient {
+  private taskSnapshots = new Map<string, { rev?: string; tasks: Card[] }>();
+  private taskReads = new Map<string, Promise<Card[]>>();
   constructor(readonly baseUrl: string, private readonly transport: HubRequest = args => invoke("hub_request", args)) {}
 
   /** path MUST include the query string: it is part of what gets signed. */
@@ -296,10 +298,27 @@ export class HubClient {
     return this.request<{ project: string; card: number; already?: boolean }, { id: number }>("POST", "/capture/approve", { id });
   }
   tasks(project?: string) {
+    const key = project ?? "";
+    const pending = this.taskReads.get(key);
+    if (pending) return pending;
+    const cached = this.taskSnapshots.get(key);
     const q = new URLSearchParams();
     if (project) q.set("project", project);
     q.set("fields", "slim");
-    return this.request<{ tasks: Card[] }>("GET", `/tasks?${q.toString()}`).then(r => r.tasks ?? []);
+    if (cached?.rev) q.set("since", cached.rev);
+    const read = this.request<{ tasks?: Card[]; rev?: string; unchanged?: boolean }>("GET", `/tasks?${q.toString()}`)
+      .then(reply => {
+        if (reply.unchanged) {
+          if (cached && reply.rev === cached.rev) return cached.tasks;
+          this.taskSnapshots.delete(key);
+          throw new Error("Board revision has no matching snapshot");
+        }
+        const tasks = reply.tasks ?? [];
+        this.taskSnapshots.set(key, { rev: reply.rev, tasks });
+        return tasks;
+      }).finally(() => { this.taskReads.delete(key); });
+    this.taskReads.set(key, read);
+    return read;
   }
   peers()   { return this.request<{ peers: Peer[] }>("GET", "/peers").then(r => r.peers ?? []); }
   phases(project: string) {
