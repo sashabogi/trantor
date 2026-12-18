@@ -102,7 +102,14 @@ pub(crate) fn project_model_pick(project: String, model: String) -> Result<(), S
 /// The autonomy dials, read and written through the CLI: the dependency rules between dials live
 /// in lib/autonomy.mjs, and a Rust copy would drift on the side that decides whether we push.
 #[tauri::command]
-pub(crate) fn autonomy_get(project: Option<String>) -> Result<String, String> {
+pub(crate) async fn autonomy_get(project: Option<String>) -> Result<String, String> {
+    // Workspace reads the dials on each switch. CLI startup must leave the window free to paint.
+    tauri::async_runtime::spawn_blocking(move || read_autonomy(project))
+        .await
+        .map_err(|error| format!("autonomy reader: {error}"))?
+}
+
+pub(crate) fn read_autonomy(project: Option<String>) -> Result<String, String> {
     let mut cmd = trantor_cli::command();
     cmd.arg("autonomy").arg("json");
     match project.as_deref() {
@@ -143,7 +150,7 @@ pub(crate) fn autonomy_set(project: Option<String>, dial: String, value: String)
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     // Hand back the resolved state, because the dependencies may have refused what was just asked.
-    autonomy_get(project)
+    read_autonomy(project)
 }
 
 pub(crate) fn policy_project_arg(project: &str) -> Result<String, String> {

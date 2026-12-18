@@ -12,7 +12,7 @@ fn candidates() -> Vec<(String, String, f64)> {
     let mut found = Vec::new();
     let Ok(states) = crate::panes::read_orchestrator_states() else { return found };
     for project in states.keys() {
-        let Ok(raw) = crate::settings::autonomy_get(Some(project.clone())) else { continue };
+        let Ok(raw) = crate::settings::read_autonomy(Some(project.clone())) else { continue };
         let Ok(dials) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
         if !policy::full_auto(dials["resolved"]["harness"].as_str(), dials["resolved"]["baton"].as_str()) {
             continue;
