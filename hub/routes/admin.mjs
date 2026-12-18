@@ -48,6 +48,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (AUTH_MODE !== "off" && !self && !owner) {
         return json(res, 403, { error: "only the session itself or a project owner removing an agent can unregister its peer" });
       }
+      if (b.runnerId && peer?.runnerId !== b.runnerId) return json(res, 200, { ok: true, removed: false });
       // A dispatch can arrive between the runner's last peek and this request.
       if (b.retiring === true && (peer?.phase === "working" || ctx.seatHasOpenContract(b.session))) {
         return json(res, 409, { error: "seat has work", ok: false });
@@ -77,6 +78,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (pr) { if (b.model) pr.model = String(b.model).slice(0, 80); if (b.llm) pr.llm = String(b.llm).slice(0, 40); if (b.kind) pr.kind = String(b.kind).slice(0, 40); }
       // Hooks and MCP beats share the runner's session name; only the runner may rotate or clear its account binding.
       const fromRunner = typeof b.persona === "string" && b.persona.length > 0 && typeof b.agent === "string" && b.agent.length > 0;
+      if (pr && fromRunner && typeof b.runnerId === "string") pr.runnerId = b.runnerId.slice(0, 80);
       if (pr && fromRunner && typeof b.adapterVersion === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(b.adapterVersion)) {
         pr.adapterVersion = b.adapterVersion;
         markDirty();

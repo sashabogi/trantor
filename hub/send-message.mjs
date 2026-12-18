@@ -3,6 +3,7 @@ import { asString } from "../lib/decode.mjs";
 import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
+import { hasContractText } from "../lib/turn-policy.mjs";
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
@@ -86,6 +87,12 @@ export function sendMessage(ctx, auth, b, recorder) {
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
   applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);
   const result = { ok: true, id: msg.id };
+  if (msg.to !== "all" && msg.wake !== false && (msg.kind === "contract" || hasContractText(msg.text))) {
+    const target = state.peers[msg.to];
+    if (!target?.lastSeen || target.lastSeen <= msg.ts - ctx.ONLINE_MS || ctx.healthOf(target.status) === "down") {
+      result.seatDown = true;
+    } else if (target.machine && target.adapterVersion && target.kind === "agent") result.runnerMachine = target.machine;
+  }
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
 }

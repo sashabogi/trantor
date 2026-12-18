@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { STATE_FLAGS } from "../../lib/state/flags.mjs";
@@ -165,7 +166,12 @@ export function runnerCommand(ctx, agent, model = "", effort = null, persona = a
   const swapEnv = ctx.swap ? ` CREW_SWAP_STAGE=${shellQuote(ctx.swap.path)} CREW_SWAP_LABEL=${shellQuote(ctx.swap.label)} CREW_SWAP_AGENT=${shellQuote(ctx.swap.agent)} CREW_SWAP_DRIVER=${shellQuote(ctx.swap.driver || "")}` : "";
   const personaEnv = ` CREW_AGENT=${shellQuote(agent)} CREW_PERSONA=${shellQuote(ctx.swap?.persona || persona)}`;
   const effortEnv = effort ? ` CREW_EFFORT=${shellQuote(JSON.stringify(effort))}` : "";
-  return `cd ${shellQuote(ctx.dir)} && ${forwarded}CREW_MODEL=${shellQuote(model)}${effortEnv}${swapEnv}${personaEnv} RELAY_PROJECT=${shellQuote(ctx.project)} RELAY_URL=${shellQuote(ctx.hub)} node ${shellQuote(join(ROOT, "bin/crew-runner.mjs"))} ${shellQuote(persona)} ${shellQuote(ctx.dir)}${ctx.awaitContract ? " --await-contract" : ""}`;
+  const runnerId = randomUUID();
+  const launch = `cd ${shellQuote(ctx.dir)} && ${forwarded}CREW_RUNNER_ID=${runnerId} CREW_MODEL=${shellQuote(model)}${effortEnv}${swapEnv}${personaEnv} RELAY_PROJECT=${shellQuote(ctx.project)} RELAY_URL=${shellQuote(ctx.hub)} node ${shellQuote(join(ROOT, "bin/crew-runner.mjs"))} ${shellQuote(persona)} ${shellQuote(ctx.dir)}${ctx.awaitContract ? " --await-contract" : ""}`;
+  if (ctx.dry) return launch;
+  // The pane shell observes even SIGKILL. A late exit must never unregister a replacement.
+  const cleanup = [join(ROOT, "bin/crew/runner-exit.mjs"), ctx.project, ctx.swap?.persona || persona, ctx.hub, runnerId];
+  return `${launch} || node ${cleanup.map(shellQuote).join(" ")} "$?"`;
 }
 
 export function listPids(pattern) {

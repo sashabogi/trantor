@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { checkAgentCliLaunch } from "../lib/agent-cli-compatibility.mjs";
 import { normalizeUpSeat, parkedSeat } from "../lib/seat-revival.mjs";
+import { releaseDeadSeat } from "../lib/seat-retirement.mjs";
 import { seatProcesses, signalProcesses } from "./crew/processes.mjs";
 import { allocatePersona } from "../lib/persona.mjs";
 import { join } from "node:path";
@@ -153,17 +154,19 @@ async function runUp(options, verify = true) {
     }
   }
   prune(ctx, adapters);
+  if (options.persona && !ctx.dry) releaseDeadSeat(ctx, options.persona);
   connect();
   console.log(`[crew] hub for ${ctx.project}: ${ctx.hub} (baked into every seat; CREW_HUB=<url> overrides)`);
   console.log(`— bringing up crew for ${ctx.project} (${ctx.mux === "terminal" ? "Terminal windows" : ctx.mux}) —`);
   // #7760: build once in the first seat's worktree before any seat gets a contract.
   const skipped = [];
   const occupied = readRows(ctx).filter(row => row.project === ctx.project).map(row => row.persona);
-  if (ctx.env.TRANTOR_UP_HERE === "1") occupied.push(...await remoteOccupied(ctx));
+  if (ctx.env.TRANTOR_UP_HERE === "1") occupied.push(...await remoteOccupied({ ...ctx, requested: options.persona }));
   options.specs = options.specs.map(spec => {
     const resolved = resolveSpec(ctx, spec, options.task, options.difficulty, skipped);
     if (!resolved) return null;
-    if (seatProcesses(ctx, ctx.project, resolved.agent).length && !occupied.includes(resolved.agent)) occupied.push(resolved.agent);
+    const target = options.persona || resolved.agent;
+    if (!occupied.includes(target) && seatProcesses(ctx, ctx.project, target).length) occupied.push(target);
     const revive = parkedSeat(join(ctx.home, ".agent-bus"), ctx.project, options.persona);
     const available = revive ? occupied.filter(name => name !== options.persona) : occupied;
     const seat = allocatePersona({ dir: join(ctx.home, ".agent-bus"), project: ctx.project, ...resolved, name: options.persona, occupied: available, dry: ctx.dry });
