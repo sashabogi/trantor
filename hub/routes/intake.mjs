@@ -1,3 +1,4 @@
+import { wakeApprovedCapture } from "../capture-handoff.mjs";
 // Hub intake routes (#16685). Every one is hub-owner only (hub/auth.mjs HUB_OWNER_ENDPOINTS):
 // an unassigned Capture ticket belongs to no project, so no project scope can admit it.
 import { captureKey, findCapture } from "../capture-keys.mjs";
@@ -58,7 +59,7 @@ function fileIntake(ctx, b, by) {
 }
 
 // Approval releases the ticket: from here it is an ordinary card anyone may assign.
-function approveCapture(ctx, id, by) {
+export function approveCapture(ctx, id, by, { wake = true } = {}) {
   const { state, copyTask, appendTaskLog, appendCardEvent, appendEvent, markDirty, now } = ctx;
   const found = state.tasks.find(task => task.id === id);
   if (!found) return { code: 404, error: `no such card #${id}` };
@@ -72,6 +73,7 @@ function approveCapture(ctx, id, by) {
   appendCardEvent("updated", card, by, null, null, { approved: true });
   appendEvent("capture.approved", card.project, by, { ...attribution([card]), taskId: card.id, title: card.title });
   markDirty();
+  if (wake) wakeApprovedCapture(ctx, card.project, [card.id]);
   return { ...answer, by };
 }
 

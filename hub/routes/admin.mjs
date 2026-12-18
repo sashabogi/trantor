@@ -1,3 +1,5 @@
+import { wakeApprovedCapture } from "../capture-handoff.mjs";
+import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";
 import { CAPTURE_MODES, capturePolicy } from "../capture-approval.mjs";
 import { refreshUsageWindowAges } from "../../lib/balances.mjs";
@@ -180,11 +182,20 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         p.capture = { ...(p.capture || {}) };
         for (const [proj, mode] of Object.entries(b.capture)) {
           const k = canon(String(proj).slice(0, 80));
-          if (!k || k === "*" || !CAPTURE_MODES.includes(mode)) return json(res, 400, { error: "capture policy takes a project name and ask or auto" });
+          if (!k || k === "*" || !CAPTURE_MODES.includes(mode)) return json(res, 400, { error: "capture policy takes a project name and ask, auto or roster" });
           p.capture[k] = mode;
         }
       }
-      state.orgPolicy = p; markDirty();
+      state.orgPolicy = p;
+      for (const [project, mode] of Object.entries(b.capture || {})) {
+        if (mode !== "auto") continue;
+        const key = canon(String(project).slice(0, 80));
+        const by = `policy:auto by ${auth?.identity?.name || String(b.by || "operator")}`;
+        const waiting = state.tasks.filter(t => t.project === key && t.needsApproval === true);
+        for (const card of waiting) approveCapture(ctx, card.id, by, { wake: false });
+        wakeApprovedCapture(ctx, key, waiting.map(card => card.id));
+      }
+      markDirty();
       return json(res, 200, { ok: true, ...overseerPolicy(), capture: capturePolicy(state) });
     }
     if (req.method === "POST" && P === "/duty/failure") {

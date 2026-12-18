@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // trantor policy — the autonomy ladder's admin surface (PRD §6):
-//   show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
+//   show | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
 // `check` exits 0 ("yes") when two projects are linked or identical, else 1 ("no"): bin/crew.mjs's
 // cross-project guard (#6228) shells out to it before it refuses `trantor up`.
 import { readFileSync } from "node:fs";
@@ -30,7 +30,7 @@ const post = async (hub, payload) => {
 
 const legend = { 1: "1 observe", 2: "2 warn", 3: "3 gate", 4: "4 auto" };
 function usage() {
-  console.log('usage: trantor policy show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
+  console.log('usage: trantor policy show | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
   process.exit(1);
 }
 
@@ -64,7 +64,7 @@ if (cmd === "set") {
 
 // Capture tickets: ask = wait for `trantor capture approve`, auto = an ordinary card at once.
 if (cmd === "capture") {
-  if (!arg1 || !["ask", "auto"].includes(arg2)) usage();
+  if (!arg1 || !["ask", "auto", "roster"].includes(arg2)) usage();
   for (const hub of hubs) {
     try { await post(hub, { capture: { [arg1]: arg2 } }); console.log(`✓ ${arg1} → capture ${arg2} on ${hub}`); }
     catch (err) { console.warn(`⚠ ${hub}: ${err.message}`); }

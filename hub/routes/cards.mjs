@@ -4,7 +4,7 @@ import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
 import { recorder } from "../../lib/capture/intake-state.mjs";
 import { captureThread, openQuestion } from "../capture-thread.mjs";
 import { cardRow } from "../../lib/capture/status.mjs";
-import { approvalRefusal, captureApproval, startsWork } from "../capture-approval.mjs";
+import { approvalRefusal, captureNeedsApproval, startsWork } from "../capture-approval.mjs";
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
@@ -100,7 +100,7 @@ export function fileCard(ctx, b, { project, status, ts, capture, signer = b.by }
     t.machine = String(b.machine || "").slice(0, 64);
   }
   // A Capture ticket in an ASK project waits for the owner; whoever filed it cannot pre-assign it.
-  const waits = isCapture && captureApproval(state, project) === "ask";
+  const waits = isCapture && captureNeedsApproval(state, project, t.recorded_by);
   if (waits) { t.needsApproval = true; t.assignee = ""; }
   appendTaskNote(t, b, ts);
   rememberCapture(state, project, "card", capture, t.id, now());
