@@ -90,7 +90,7 @@ function fakeHub() {
     const attempt = /^\/dispatch\/([^/]+)$/.exec(url.pathname);
     if (req.method === "GET" && attempt) {
       const found = [...attempts.values()].find((a) => a.attemptId === attempt[1]);
-      return found ? send(200, { schemaVersion: 1, attemptId: found.attemptId, project: PROJ, card: 1, leaseId: found.leaseId, state: "reserved", generation: 1, artifact: null, acceptance: null, failure: null, endedAtMs: null })
+      return found ? send(200, { schemaVersion: 1, attemptId: found.attemptId, project: PROJ, card: 1, leaseId: found.leaseId, state: "reserved", generation: 1, artifact: mode === "large" ? "x".repeat(1024 * 1024) : null, acceptance: null, failure: null, endedAtMs: null })
         : send(404, { schemaVersion: 1, code: "attempt_missing", reasons: [], retryable: false });
     }
     if (req.method === "GET" && url.pathname === "/capacity" && url.searchParams.get("version") === "1") {
@@ -114,12 +114,13 @@ const env = (hub) => ({ ...drillEnv(), HOME: W, AGENT_BUS_DIR: join(W, ".agent-b
   RELAY_PROJECT: PROJ, CLAUDE_PROJECT_DIR: W, RELAY_HEARTBEAT_MS: "600000", TRANTOR_NO_UPDATE_CHECK: "1" });
 
 function cli(file, args, hub, stdin = "") {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [join(ROOT, "bin", file), ...args], { cwd: W, env: env(hub), stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
-    child.on("exit", (code) => resolve({ code, out, err }));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, out, err }));
     child.stdin.end(stdin);
   });
 }
@@ -207,6 +208,11 @@ try {
     "MCP dispatch of the same decision replays the same attempts, no second launch");
   const status = await cli("dispatch.mjs", ["status", outcome.results[0].receipt.attemptId, "--json"], hub.base);
   ok(status.code === 0 && JSON.parse(status.out).state === "reserved", "dispatch status reads the attempt");
+  hub.setMode("large");
+  const largeStatus = await cli("dispatch.mjs", ["status", outcome.results[0].receipt.attemptId, "--json"], hub.base);
+  ok(largeStatus.code === 0 && JSON.parse(largeStatus.out).artifact.length === 1024 * 1024,
+    "dispatch drains JSON larger than the stdout pipe before exiting");
+  hub.setMode("pg");
   const unknown = await cli("dispatch.mjs", ["--decision", "d-not-planned", "--json"], hub.base);
   ok(unknown.code === 1 && JSON.parse(unknown.out).code === "decision_unknown", "a decision the hub never gave this client is refused locally");
 
@@ -288,7 +294,7 @@ try {
     const child = spawn(process.execPath, [join(ROOT, "bin", "connect.mjs")], { cwd: W, env: connectEnv, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
-    child.on("exit", (code) => resolve({ code, out }));
+    child.on("close", (code) => resolve({ code, out }));
   });
   const c1 = await connect();
   const agentsMd = readFileSync(join(W, ".codex", "AGENTS.md"), "utf8");

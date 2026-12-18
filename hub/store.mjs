@@ -396,7 +396,10 @@ const persist = () => {
   try {
     const serialized = JSON.stringify(snapshotState());
     diagnostics?.recordStep("json.persist.serialize", Buffer.byteLength(serialized));
-    writeFileSync(DATA, serialized);
+    // Readers and a stopped hub must retain the last complete snapshot.
+    const temporary = `${DATA}.${process.pid}.tmp`;
+    writeFileSync(temporary, serialized);
+    renameSync(temporary, DATA);
     dirty = false;
     persistHealth.succeeded();
   } catch (e) {

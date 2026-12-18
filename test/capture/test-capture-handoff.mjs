@@ -86,6 +86,13 @@ async function cli(args, url = hub.base, overrides = {}) {
 }
 const options = source => ({ project: "demo", source, checkout, sender: "capture-test:demo", request: api, recipient: async () => "orch:demo" });
 
+function askMessageId(result) {
+  assert.ok(!result.isError, result.content[0].text);
+  const match = /^ask #(\d+)\b/.exec(result.content[0].text);
+  assert.ok(match, result.content[0].text);
+  return Number(match[1]);
+}
+
 async function relayAsk(card, session, run) {
   const client = new Client({ name: "capture-ask", version: "1" });
   const role = session === "orch:demo" ? { TRANTOR_ORCH: "demo" } : { TRANTOR_SEAT: "1" };
@@ -290,8 +297,8 @@ try {
       if (findCapture(state, "demo", "message", keyMessage.key, Date.now())?.id === messageCrash.output.message.id &&
           findCapture(state, "demo", "card", "capture:message-crash/1", Date.now())?.id === messageCrash.output.cards[0].card) break;
     } catch (error) {
-      // The JSON store writes in place, so a poll can see a partial snapshot.
-      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+      // The snapshot may not exist before the first persist.
+      if (error.code !== "ENOENT") throw error;
     }
     assert.ok(Date.now() < deadline, "hub did not persist both message-crash keys");
     await delay(25);
@@ -355,8 +362,10 @@ try {
     assert.equal(denied.isError, true);
     for (const to of [undefined, "crew"]) {
       const sent = await ask("Internal question", to);
-      assert.ok(!sent.isError, sent.content[0].text);
-      const question = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.at(-1);
+      const sentId = askMessageId(sent);
+      await api("/send", { from: "observer:demo", to: "orch:demo", project: "demo", text: "Unrelated inbox traffic" });
+      const question = (await api("/inbox?session=orch%3Ademo&since=0&peek=1")).messages.find(message => message.id === sentId);
+      assert.ok(question, `ask #${sentId} is in the orchestrator inbox`);
       const ticket = (await api(`/capture/status?project=demo&cards=${firstCard}`)).cards[0];
       check(`relay_ask ${to ?? "default"} blocks privately and reaches the orchestrator`, () => {
         assert.equal(question.kind, "ask");
@@ -375,8 +384,9 @@ try {
   });
   const ask = text => api("/send", { from: "orch:demo", to: "recorder", kind: "ask", project: "demo", text: `❓ ask on #${firstCard}: ${text}` });
   const sentQuestion = await relayAsk(firstCard, "orch:demo", send => send(`Which tab? See #${secondCard}.`, "recorder"));
-  assert.ok(!sentQuestion.isError, sentQuestion.content[0].text);
-  const question = (await api(`/card?id=${firstCard}`)).messages.at(-1);
+  const sentQuestionId = askMessageId(sentQuestion);
+  const question = (await api(`/card?id=${firstCard}`)).messages.find(message => message.id === sentQuestionId);
+  assert.ok(question, `ask #${sentQuestionId} is on the card`);
   const followup = await ask("Which date?");
   await api("/send", { from: "other:elsewhere", to: "seat:demo", project: "elsewhere", text: "Wrong project", re: followup.id });
   const blocked = await cli(["--status", statusSource]);

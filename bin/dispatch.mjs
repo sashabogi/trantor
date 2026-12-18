@@ -79,4 +79,5 @@ async function admit() {
 
 const sub = args[0];
 const code = sub === "status" ? await status(args[1]) : sub === "preflight" ? await runPreflight() : await admit();
-process.exit(code);
+// Let pending stdout writes finish before the CLI exits.
+process.exitCode = code;
