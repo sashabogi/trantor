@@ -148,13 +148,20 @@ export async function chat({ app, marker, startClaude, prompt, readPane, transcr
   await app("app_click", { name: "Chat" });
   const pick = `Blue-${marker}`;
   prompt(`Use AskUserQuestion once now. Ask "Choose a color ${marker}?" with header "Color", single-select choices "Red" and "${pick}" in this order. After the answer print only the selected label.`);
-  await until("Claude picker in the pane", () => {
+  const picker = () => {
     const screen = readPane();
     return screen.includes(pick) && /(?:enter|space)\s+to\s+select/i.test(screen);
-  }, 90000);
+  };
+  await until("Claude picker in the pane", picker, 90000);
+  // PermissionRequest can enable the button just before herdr switches to idle.
+  // Require the same enabled choice and live picker across two polls.
+  let ready = false;
   await until("enabled Chat option", async () => {
+    const previous = ready;
+    ready = false;
     const { text } = await app("app_read", { selector: '[data-testid="ask-card"] button:nth-of-type(2):enabled' });
-    return text.includes(pick);
+    ready = text.includes(pick) && picker();
+    return previous && ready;
   });
   await app("app_click", { name: pick });
   await until("matching AskUserQuestion tool result in Claude's session", () => answered(transcript(session), marker, pick), 60000);

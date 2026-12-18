@@ -147,11 +147,16 @@ test("prompt echoes, errors and unrelated tool results cannot establish delivery
 
 test("only a matching Claude tool result after a Chat click proves the answer", async () => {
   const actions = [];
+  let observations = 0;
   const evidence = await chat({
     marker: "abc", startClaude: () => "fresh", readPane: () => "2. Blue-abc\nenter to select",
     prompt(text) { assert.match(text, /AskUserQuestion/); },
     async app(op, args) {
       if (args.selector === "[data-whats-new]") throw new Error("no release notes");
+      if (args.selector?.includes("ask-card")) {
+        observations++;
+        if (observations === 2) throw new Error("picker remounted");
+      }
       if (op === "app_click") actions.push(args.name);
       return { text: "Blue-abc" };
     },
@@ -162,6 +167,7 @@ test("only a matching Claude tool result after a Chat click proves the answer", 
     },
   });
   assert.equal(evidence.pick, "Blue-abc");
+  assert.equal(observations, 4);
 });
 
 const sha = "a".repeat(40);
