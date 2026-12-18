@@ -237,6 +237,7 @@ function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, ov
     let disposition;
     if (answer) disposition = "answered";
     else if (ack) disposition = "ack";                          // nothing owed: never waits, never stalls
+    else if (c.kind === "ask" && (c.to === "recorder" || c.to.startsWith("person:"))) disposition = "waiting";
     else if (seen < abandonCut) disposition = "abandoned";     // covers never-seen (seen === 0)
     else if (!online || (overdueMs != null && ageMs >= overdueMs)) disposition = "stalled";
     else disposition = "waiting";

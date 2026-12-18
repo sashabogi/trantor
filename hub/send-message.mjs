@@ -1,3 +1,4 @@
+import { recordPersonQuestion, resolvePerson } from "./people.mjs";
 import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
 import { asString } from "../lib/decode.mjs";
 import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
@@ -7,10 +8,10 @@ import { hasContractText } from "../lib/turn-policy.mjs";
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
-export function sendCaptureMessage(ctx, auth, b, ask) {
+export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   const project = ctx.canon(b.project);
-  const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && t.source === "capture");
-  if (!task) return { code: 404, payload: { error: "Capture card not found" } };
+  const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && (request ? t.kind === "request" : t.source === "capture"));
+  if (!task) return { code: 404, payload: { error: request ? "Request card not found" : "Capture card not found" } };
   const key = asString(b.key)?.toLowerCase() ?? "";
   const by = asString(b.by)?.trim();
   const text = ctx.stripNulText(asString(b.text)).trim();
@@ -22,7 +23,7 @@ export function sendCaptureMessage(ctx, auth, b, ask) {
   if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
   const thread = captureThread(task, ctx.state.messages);
   const from = auth?.identity?.name || b.from;
-  const recorder = { card: task.id, key: operationKey, by, text, thread, ask };
+  const recorder = { card: task.id, key: operationKey, by, text, thread, ask, request };
   if (ask) {
     const to = auth?.captureHolder || registeredOrchestrator(ctx.state.peers, { project, session: from });
     if (!to) return { code: 409, payload: { error: "No orchestrator registered for this project" } };
@@ -32,10 +33,10 @@ ${by} asks: ${text}` }, recorder);
   }
   const question = openQuestion(thread);
   if (!question) return { code: 409, payload: { error: "No open question on this ticket" } };
-  if (question.id !== b.re) return { code: 409, payload: { error: "The open question changed. Refresh the ticket before replying." } };
+  if (question.id !== b.re && !(request && b.re === undefined)) return { code: 409, payload: { error: "The open question changed. Refresh the ticket before replying." } };
   if (from === question.by) return { code: 409, payload: { error: "The asking session cannot wake itself" } };
-  return sendMessage(ctx, auth, { project, from, to: auth?.captureHolder || question.by, kind: "delivery", re: question.id,
-    text: `Capture reply on #${task.id} from ${by}: ${text}` }, recorder);
+  return sendMessage(ctx, auth, { project, from, to: request ? question.by : auth?.captureHolder || question.by, kind: "delivery", re: question.id,
+    text: `${request ? "Request answer" : "Capture reply"} on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
 export function sendMessage(ctx, auth, b, recorder) {
@@ -56,6 +57,14 @@ export function sendMessage(ctx, auth, b, recorder) {
   const key = captureKey(b.key || text.split(/\r?\n/, 1)[0]);
   const rawProject = String(b.project || fromProj || "").slice(0, 80);
   const project = key ? ctx.canon(rawProject) : rawProject;
+  let person;
+  if (kind === "ask" && String(b.to).startsWith("person:")) {
+    try { person = resolvePerson(ctx, b.to, project); }
+    catch (error) { return reply(400, { error: error.message }); }
+    if (!state.tasks.some(task => task.id === askCard(text) && task.project === project)) {
+      return reply(400, { error: "Person questions require a card in this project" });
+    }
+  }
   if (kind === "ask" && b.to === "recorder") {
     const peer = state.peers[b.from];
     if (peer?.kind !== "orch" || peer.project !== project) return reply(403, { error: "Only the project orchestrator can ask the recorder" });
@@ -69,7 +78,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   auth?.checkOrchestrator?.();
-  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: b.to || "all", text, project };
+  const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : b.to || "all", text, project };
   if (re) msg.re = re;
   if (kind) msg.kind = kind;
   if (b.wake === false) msg.wake = false;
@@ -93,6 +102,7 @@ export function sendMessage(ctx, auth, b, recorder) {
       result.seatDown = true;
     } else if (target.machine && target.adapterVersion && target.kind === "agent") result.runnerMachine = target.machine;
   }
+  if (person) result.request = recordPersonQuestion(ctx, msg, person);
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
 }
@@ -129,22 +139,27 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
     const found = cardId && state.tasks.find(x => x.id === cardId && x.project === msg.project);
     if (!found) return;
     const moving = found.status !== to && (to !== "doing" || found.status === "blocked");
-    if (!moving && found.source !== "capture") return;
+    if (!moving && found.source !== "capture" && found.kind !== "request") return;
     const t = copyTask(found);
-    if (t.source === "capture") {
+    if (t.source === "capture" || t.kind === "request") {
       if (ctx.leases?.policies.has(t.project) && kind === "ask" && msg.from === t.assignee && msg.to !== "recorder") {
         t.crewQuestion = { id: msg.id, text, to: msg.from };
       }
       if (holder && t.crewQuestion?.id === re && t.crewQuestion.to === msg.to) delete t.crewQuestion;
-      if (recorder) {
+      if (recorder && recorder.card === t.id) {
         // The send itself can trim an older question off the bus. Use the thread we validated.
-        t.captureThread = [...recorder.thread, { id: msg.id, from: "recorder", by: recorder.by, kind: "answer",
+        t.captureThread = [...recorder.thread, { id: msg.id, from: recorder.request ? "operator" : "recorder", by: recorder.by, kind: "answer",
           text: recorder.text, at: new Date(msg.ts).toISOString(), re }];
         (t.captureReplyKeys ||= {})[recorder.key] = msg.id;
       } else {
         t.captureThread = captureThread(t, state.messages);
       }
-      if (!moving) {
+      if (t.kind === "request") {
+        t.open_question = openQuestion(t.captureThread)?.id ?? null;
+        to = t.open_question ? "todo" : "done";
+        if (to === "done") t.doneAt = now();
+      }
+      if (!moving && t.kind !== "request") {
         appendTaskLog(t, msg.from, noteText);
         t.updated = now();
         markDirty();
@@ -163,6 +178,10 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
     // A recorder question can outlive the rolling bus window.
     const card = recorder?.card ?? (opened ? askCard(opened.text) : state.tasks.find(t =>
       t.project === msg.project && t.captureThread?.some(row => row.id === re && row.to === "recorder"))?.id);
-    if (card) askCardMove(card, "doing", `answered: ${text}`);
+    if (card) {
+      askCardMove(card, "doing", `answered: ${text}`);
+      const request = state.tasks.find(task => task.id === card && task.kind === "request");
+      if (request?.requestCard) askCardMove(request.requestCard, "doing", `answered: ${text}`);
+    }
   }
 }

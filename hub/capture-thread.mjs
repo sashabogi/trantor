@@ -13,7 +13,7 @@ export function openQuestion(thread) {
 export function captureThread(task, messages) {
   const rows = new Map();
   for (const row of task.captureThread ?? []) {
-    if (row.kind === "question" ? row.from === "recorder" || row.to === "recorder" : rows.has(row.re)) {
+    if (row.kind === "question" ? task.kind === "request" || row.from === "recorder" || row.to === "recorder" : rows.has(row.re)) {
       rows.set(row.id, row);
     }
   }

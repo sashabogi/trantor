@@ -373,6 +373,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         }
       }
       if (b.live) t.live = b.live;
+      if ((b.status === "done" || b.live) && typeof b.note === "string") t.checked = b.note;
+      if (eventType === "moved" && b.status !== "done") delete t.checked;
       if (b.difficulty && ["easy","medium","hard"].includes(b.difficulty)) t.difficulty = b.difficulty;
       if (b.model !== undefined) t.model = String(b.model).slice(0, 60);
       if (Array.isArray(b.deps)) t.deps = [...new Set(b.deps.map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== t.id))].slice(0, 20);

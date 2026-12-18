@@ -19,7 +19,9 @@ The command only reads: it takes no lock and writes nothing.
 - `seen` is true when the hand-off message was delivered or the card left `todo`.
 - `note` is the first line of the card's newest note, empty while the only note is the
   filed draft.
-- `live` is always null: the hub has no deploy tracking yet.
+- `live` is the verification timestamp for a deployed card, or null.
+- `checked` is the orchestrator's full close/live note, or null when no such note is
+  recorded. Reopening the card clears it.
 - A ticket the receipt has not filed, or whose card the hub no longer holds, has
   `status: null` and says which in `note`.
 - A receipt with `project: null` is bound to the hub intake (#16685). The command reads

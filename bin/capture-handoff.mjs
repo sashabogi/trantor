@@ -13,19 +13,41 @@ import { captureStatus } from "../lib/capture/status.mjs";
 const args = process.argv.slice(2);
 const json = args.includes("--json");
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
+const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --roster <file> --json | --requests --json | --answer-request <card> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
 const projects = () => localProjectNames().map(id => ({ id, checkout: checkoutFor(id) })).filter(project => project.checkout);
 let output;
 try {
   const { values, positionals: positional } = parseArgs({ args, allowPositionals: true, options: {
     json: { type: "boolean" }, version: { type: "boolean" }, list: { type: "boolean" }, unassigned: { type: "boolean" },
     status: { type: "boolean" }, reply: { type: "boolean" }, ask: { type: "boolean" }, "text-file": { type: "string" }, by: { type: "string" }, key: { type: "string" },
+    roster: { type: "string" }, requests: { type: "boolean" }, "answer-request": { type: "string" },
   } });
-  const conversation = values.ask || values.reply;
+  const personMode = values.roster !== undefined || values.requests || values["answer-request"] !== undefined;
+  const conversation = values.ask || values.reply || values["answer-request"] !== undefined;
   if (conversation) {
     if ((values.ask && values.reply) || values.status || values.unassigned || !values["text-file"] || !values.by || !values.key) throw new Error(USAGE);
   } else if (values["text-file"] !== undefined || values.by !== undefined || values.key !== undefined) throw new Error(USAGE);
-  if (values.status || conversation) {
+  if (personMode) {
+    if ([values.roster !== undefined, !!values.requests, values["answer-request"] !== undefined].filter(Boolean).length !== 1 ||
+        positional.length || values.ask || values.reply || values.status || values.list || values.version || values.unassigned) throw new Error(USAGE);
+    const hub = intakeHub();
+    const client = await hubClient(hub, () => resolveOwnerIdentity(hub));
+    if (values.roster !== undefined) output = await client.request("/people", JSON.parse(readFileSync(values.roster, "utf8")));
+    else if (values.requests) output = await client.request("/requests");
+    else {
+      const card = Number(values["answer-request"]);
+      const path = `/requests?card=${card}`;
+      const rows = await client.request(path);
+      const task = rows.requests.find(row => row.id === card);
+      if (!task || task.kind !== "request") throw new Error(`Unknown request ${card}`);
+      await client.request("/requests/answer", { card, project: task.project, from: client.sender,
+        text: readFileSync(values["text-file"], "utf8"), by: values.by, key: values.key, re: task.open_question });
+      const updated = await client.request(path);
+      output = updated.requests.find(row => row.id === card);
+      if (!output) throw new Error("Answer sent but the request is missing from the refreshed list");
+    }
+  }
+  else if (values.status || conversation) {
     if (positional.length !== (conversation ? 2 : 1) || values.version || values.list) throw new Error(USAGE);
     // The operator's own key first: it reads every project they handed off to, where a crew
     // seat's key is scoped to its own project and the hub answers 403 for the rest.

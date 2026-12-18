@@ -329,8 +329,8 @@ try {
   check("status of a fresh hand-off: todo, unassigned, unseen, message unread", () => {
     assert.equal(fresh.code, 0);
     assert.deepEqual(fresh.output, { project: "demo", tickets: [
-      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
-      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
+      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
+      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
     ], message: { id: filed.message.id, read: false } });
     assert.match(fresh.output.tickets[0].updated_at, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
   });
@@ -339,7 +339,7 @@ try {
   await api("/task/update", { id: firstCard, by: "seat:demo", status: "doing", assignee: "seat:demo", reassign: true, note: "Reproduced on the billing tab.\nSecond line stays out." });
   const worked = await captureStatus({ bundle: statusSource, request: hubRead });
   check("status follows the card: seat, doing, last note on one line, one hub read", () => {
-    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", live: null, drill, done_at: null, thread: [], open_question: null, note: "Reproduced on the billing tab." });
+    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "Reproduced on the billing tab." });
     assert.equal(worked.tickets[1].seen, false);
     assert.equal(reads.length, 1, reads.join(" "));
   });
@@ -548,7 +548,7 @@ try {
   const intake = await cli(["--status", intakeSource], "http://127.0.0.1:9");
   check("project-less receipt answers intake without a hub, and says the hub was not read", () => {
     assert.equal(intake.code, 0);
-    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake", live: null, drill: null, done_at: null, thread: [], open_question: null }, { id: "intake/2", intake_id: null, status: "intake", live: null, drill: null, done_at: null, thread: [], open_question: null }]);
+    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake", checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }, { id: "intake/2", intake_id: null, status: "intake", checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }]);
     assert.match(intake.output.tickets[0].note, /^hub intake not read: /);
   });
   const unsent = await cli(["--status", bundle("unsent")]);
