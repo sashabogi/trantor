@@ -16,6 +16,10 @@ The command only reads: it takes no lock and writes nothing.
 
 - `assignee` is the seat that signed the card's last work move (`workedBy`), else the
   card's assignee, else null.
+- `needs_approval` says whether the ticket still waits for Capture approval.
+- `approved_by` names the approver and `approved_at` is the approval timestamp in ISO
+  format; both are null until an approval is recorded. A release caused by
+  `trantor policy capture <project> auto` names `policy:auto by <actor>`.
 - `seen` is true when the hand-off message was delivered or the card left `todo`.
 - `note` is the first line of the card's newest note, empty while the only note is the
   filed draft.
@@ -43,6 +47,18 @@ hubs answer 404 there, and the command then uses `/tasks?fields=slim&card=`, `/p
 The hand-off message now lists each card number and asks the receiving orchestrator to
 assign and move the cards as work goes, because a card worked without being moved reads
 `todo` here.
+
+## Project approval policy
+
+`trantor policy capture <project> ask|auto|roster` selects the filing policy.
+`ask` holds new tickets until approval. `auto` also releases existing waiting tickets
+in that project. Repeating the change preserves the original approval attribution.
+`roster` releases tickets whose recorder name matches exactly one roster person with
+access to the project; matching ignores case, and an empty project list means all
+projects. Unknown or ambiguous recorder names continue to wait for approval.
+
+Approving a ticket wakes the project's live orchestrator with its card number.
+Switching to `auto` sends one hand-off listing all tickets released by that change.
 
 ## Asking for an update
 
