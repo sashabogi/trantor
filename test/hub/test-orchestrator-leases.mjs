@@ -75,8 +75,10 @@ test("hand-back serializes with a pending dispatch and checks expiry at mutation
   await beat(0);
   advance(300_000);
   await beat(1);
+  ctx.state.tasks.push({ source: "capture", approvedBy: "user", project: "demo", id: 1, status: "todo" });
+  assert.equal((await write(1, 2, "/dispatch", undefined, "demo", { card: 2 })).status, 403);
   const order = [];
-  const dispatch = write(1, 2, "/dispatch", async () => { await Promise.resolve(); order.push("write"); });
+  const dispatch = write(1, 2, "/dispatch", async () => { await Promise.resolve(); order.push("write"); }, "demo", { card: 1 });
   await Promise.all([dispatch, beat(0).then(() => order.push("return"))]);
   assert.deepEqual(order, ["write", "return"]);
   const actor = auth(hosts[0]);

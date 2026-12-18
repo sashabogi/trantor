@@ -158,7 +158,7 @@ function recordOpOutcome(res, op) {
 }
 
 const context = {
-  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases,
+  ...store, ...authRuntime, ...events, ...reaper, duty, overseer, derivePhases, leases, leaseOrg: ORG_ID,
   hubSend: duty.hubSend, assertNoSecrets, AUTH_MODE, ONLINE_MS, PEER_TTL_MS,
   REAP_GRACE_MS, CONTRACT_WINDOW_MS, PUBLIC_URL, relayMeter,
 };

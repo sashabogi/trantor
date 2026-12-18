@@ -255,3 +255,25 @@ writes, including `relay_dispatch`. A separate shell process lacks that instance
 Read `GET /orchestrator/lease?project=demo` with an authorized identity for the current
 holder. Keep the JSON hub's adjacent `.leases` file with its state and run one writer.
 PostgreSQL hubs share the organization's lease rows.
+
+### Standby service
+
+The launchd template is [com.trantor.orchestrator-standby.plist](../../deploy/com.trantor.orchestrator-standby.plist).
+Its placeholders identify the project, Node executable, Trantor installation root,
+checkout, private policy file, CLI search path and log. Run it as a dedicated user
+with a pre-enrolled project write key and a separate Claude Code login. The listener
+checks the checkout and provider each minute. A missing login reports
+`no provider login` locally and leaves the lease available. The service has no
+installation or enrollment step of its own.
+
+The listener signs as its own instance. It polls for an approved Capture ticket on
+lease renewal and gives Claude one bounded, tool-free planning turn when needed.
+A fixed set of operations handles questions, work admission and independent gate
+receipts. This service does not run the unrestricted crew shell. An existing attempt
+takes precedence over dispatch. Unconfirmed admission is retried once with the same
+key. A second timeout requires reconciliation.
+
+The dispatch path requires a managed workspace card, current capacity and advice,
+a qualified launch adapter with evidence and an independent verifier. A projected
+board card alone cannot pass admission. Without these prerequisites the listener
+reports a blocker. Keep the pilot off until they pass an isolated dispatch drill.

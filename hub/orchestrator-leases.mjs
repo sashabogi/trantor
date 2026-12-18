@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hasContractText, cardRefs } from "../lib/turn-policy.mjs";
+import { activeCapture, captureWork, standbyWrite } from "./orchestrator-work.mjs";
 import { captureApproval } from "./capture-approval.mjs";
 
 const lifetime = 300_000;
-const paths = new Set(["/task/update", "/task/checklist-toggle", "/send", "/dispatch"]);
+const paths = new Set(["/task/update", "/task/checklist-toggle", "/send", "/dispatch", "/verify"]);
 const stale = { code: "stale_orchestrator", error: "current orchestrator lease required" };
 
 // JSON hubs have one writer. Publish the new generation before acknowledging it, independently
@@ -97,7 +98,7 @@ export function createLeases({ policies, store, now = Date.now }) {
       const holder = { machine, session, pubkey, instance: auth.instancePubkey,
         generation: same ? row.generation : (row?.generation || 0) + 1, renewedAt: at, expiresAt: at + lifetime };
       await save(holder);
-      return { status: 200, body: leaseView(holder, at) };
+      return { status: 200, changed: !same, rank, body: leaseView(holder, at) };
     });
   }
   return { policies, store, now, view, acquire };
@@ -113,6 +114,14 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
   if (captureApproval(ctx.state, project) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
+  if (result.status === 200 && result.rank > 0) result.body.work = await captureWork(ctx, project);
+  if (result.changed) {
+    const { machine, session, generation } = result.body;
+    ctx.appendEvent?.("orchestrator.changed", project, session, { machine, generation });
+    const task = activeCapture(ctx.state, project);
+    if (!result.rank && task) ctx.hubSend?.(session,
+      `Orchestration returned. Reconcile Capture #${task.id} (${task.status}) and pending questions before dispatch.`, project);
+  }
   return ctx.json(res, result.status, result.body);
 }
 
@@ -129,7 +138,7 @@ function workerWrite({ state, auth, path, input, project }) {
     (path === "/task/update" && !input.delete && input.assignee === undefined && input.status !== "done"));
 }
 
-export async function withLease({ ctx, auth, path, input, project, res }, run) {
+export async function withLease({ ctx, auth, path, input, project, res, attempt }, run) {
   const leases = ctx.leases;
   const hosts = leases?.policies.get(project);
   if (!hosts || !paths.has(path)) return run();
@@ -141,8 +150,13 @@ export async function withLease({ ctx, auth, path, input, project, res }, run) {
     const valid = () => hosts.some(host => matches(host, auth)) && owns(row, auth, leases.now())
       && row.generation === generation && captureApproval(ctx.state, project) === "ask";
     if (!valid()) return ctx.json(res, 409, stale);
+    const standby = hosts[0].pubkey !== auth.pubkey;
+    if (standby) auth.standby = true;
+    const permitted = () => !standby || (attempt ? activeCapture(ctx.state, project)?.id === attempt.card
+      : standbyWrite(activeCapture(ctx.state, project), path, input));
+    if (!permitted()) return ctx.json(res, 403, { error: "outside approved standby work" });
     auth.checkOrchestrator = () => {
-      if (!valid()) throw Object.assign(new Error(stale.error), { status: 409, code: stale.code });
+      if (!valid() || !permitted()) throw Object.assign(new Error(stale.error), { status: 409, code: stale.code });
     };
     return run();
   });

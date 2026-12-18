@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.trantor.standby.__PROJECT__</string>
+<key>ProgramArguments</key><array>
+<string>__NODE__</string><string>__TRANTOR_ROOT__/bin/orchestrator-standby.mjs</string><string>__PROJECT__</string>
+</array>
+<key>WorkingDirectory</key><string>__CHECKOUT__</string>
+<key>EnvironmentVariables</key><dict>
+<key>TRANTOR_ORCHESTRATION_FILE</key><string>__POLICY__</string>
+<key>PATH</key><string>__CLI_PATH__:/usr/bin:/bin</string>
+</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>60</integer>
+<key>StandardOutPath</key><string>__LOG__</string>
+<key>StandardErrorPath</key><string>__LOG__</string>
+</dict></plist>

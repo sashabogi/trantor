@@ -1,3 +1,4 @@
+import { withLease } from "../orchestrator-leases.mjs";
 import { z } from 'zod';
 import { reject } from '../../lib/dispatcher/admission.mjs';
 import { requireRole } from '../../lib/dispatcher/operations.mjs';
@@ -43,10 +44,15 @@ export async function routeDispatcherOperations({ req, res, P, q, auth, ctx }) {
       const id = decodeURIComponent(verify[1]);
       const attempt = await service.store.attempt(orgId, id);
       if (!attempt || !ctx.canRead(auth, attempt.project)) reject('attempt_missing', 404);
-      const result = verify[2] === 'verify'
-        ? await service.verifier.enqueue(orgId, id, await ctx.body(req), actor)
-        : await service.verifier.accept(orgId, id, await ctx.body(req), actor);
-      return ctx.json(res, verify[2] === 'verify' && !result.replayed ? 202 : 200, result);
+      const input = await ctx.body(req);
+      const run = async () => {
+        const result = verify[2] === 'verify'
+          ? await service.verifier.enqueue(orgId, id, input, { ...actor, checkOrchestrator: auth.checkOrchestrator })
+          : await service.verifier.accept(orgId, id, input, actor);
+        return ctx.json(res, verify[2] === 'verify' && !result.replayed ? 202 : 200, result);
+      };
+      if (verify[2] !== 'verify') return await run();
+      return await withLease({ ctx, auth, path: "/verify", input, project: attempt.project, res, attempt }, run);
     }
     const read = async (project, operation) => service.store.locked(orgId, async client => {
       await requireRole(client, orgId, actor, project, ['read', 'write', 'approver', 'owner']);

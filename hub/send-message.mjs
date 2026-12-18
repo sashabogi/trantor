@@ -23,7 +23,7 @@ export function sendCaptureMessage(ctx, auth, b, ask) {
   const from = auth?.identity?.name || b.from;
   const recorder = { card: task.id, key: operationKey, by, text, thread, ask };
   if (ask) {
-    const to = registeredOrchestrator(ctx.state.peers, { project, session: from });
+    const to = auth?.captureHolder || registeredOrchestrator(ctx.state.peers, { project, session: from });
     if (!to) return { code: 409, payload: { error: "No orchestrator registered for this project" } };
     return sendMessage(ctx, auth, { project, from, to, kind: "contract",
       text: `Capture bump on #${task.id}. Check the card and reply this turn with relay_send to the sender, re set to this message id. Explain the current state and what it waits on in plain words.
@@ -33,7 +33,7 @@ ${by} asks: ${text}` }, recorder);
   if (!question) return { code: 409, payload: { error: "No open question on this ticket" } };
   if (question.id !== b.re) return { code: 409, payload: { error: "The open question changed. Refresh the ticket before replying." } };
   if (from === question.by) return { code: 409, payload: { error: "The asking session cannot wake itself" } };
-  return sendMessage(ctx, auth, { project, from, to: question.by, kind: "delivery", re: question.id,
+  return sendMessage(ctx, auth, { project, from, to: auth?.captureHolder || question.by, kind: "delivery", re: question.id,
     text: `Capture reply on #${task.id} from ${by}: ${text}` }, recorder);
 }
 
@@ -63,6 +63,8 @@ export function sendMessage(ctx, auth, b, recorder) {
       return reply(400, { error: "Recorder questions require a Capture card" });
     }
   }
+  if (auth?.checkOrchestrator && re && state.tasks.some(t => t.project === project && t.captureBumps?.[re] &&
+      t.captureThread?.some(answer => answer.re === re))) return reply(409, { error: "bump already answered" });
   const priorCapture = findCapture(state, project, "message", key, now());
   if (priorCapture) return reply(200, { ok: true, id: priorCapture.id, deduped: true });
   auth?.checkOrchestrator?.();
@@ -82,13 +84,13 @@ export function sendMessage(ctx, auth, b, recorder) {
   markDirty(); pushToStreams(msg);
   const refs = [...new Set((msg.text.match(/#(\d{1,7})(?![0-9])/g) || []).map(s => Number(s.slice(1))))].slice(0, 8);
   appendEvent("message", msg.project, msg.from, { msgId: msg.id, toSession: msg.to, text: msg.text.slice(0, 2000), refs });
-  applyAsk(ctx, msg, refs, msg.re, recorder);
+  applyAsk(ctx, msg, refs, msg.re, recorder, !!auth?.checkOrchestrator);
   const result = { ok: true, id: msg.id };
   if (msg.kind === "delivery") result.delivery = true;
   return reply(200, result);
 }
 
-function applyAsk(ctx, msg, refs, re, recorder) {
+function applyAsk(ctx, msg, refs, re, recorder, holder) {
   const { kind, text } = msg;
   const { state, copyTask, now, appendTaskLog, appendCardEvent, markDirty } = ctx;
   // A bump is a status inquiry. Neither side of it moves the card or resolves a seat's ask.
@@ -107,7 +109,7 @@ function applyAsk(ctx, msg, refs, re, recorder) {
     const card = state.tasks.find(t => t.project === msg.project && t.captureBumps?.[re]);
     if (card) {
       const bump = card.captureBumps[re];
-      if (msg.from !== bump.to || msg.to !== bump.from) return;
+      if ((!holder && msg.from !== bump.to) || msg.to !== bump.from) return;
       const task = copyTask(card);
       task.captureThread.push({ id: msg.id, from: "agent", by: msg.from, kind: "answer",
         text, at: new Date(msg.ts).toISOString(), re });
@@ -123,6 +125,10 @@ function applyAsk(ctx, msg, refs, re, recorder) {
     if (!moving && found.source !== "capture") return;
     const t = copyTask(found);
     if (t.source === "capture") {
+      if (ctx.leases?.policies.has(t.project) && kind === "ask" && msg.from === t.assignee && msg.to !== "recorder") {
+        t.crewQuestion = { id: msg.id, text, to: msg.from };
+      }
+      if (holder && t.crewQuestion?.id === re && t.crewQuestion.to === msg.to) delete t.crewQuestion;
       if (recorder) {
         // The send itself can trim an older question off the bus. Use the thread we validated.
         t.captureThread = [...recorder.thread, { id: msg.id, from: "recorder", by: recorder.by, kind: "answer",
