@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { blockers, buildMac } from "../../bin/release-mac.mjs";
-import { claudeSettings, privateEnv, scratch } from "../../bin/drill-mac.mjs";
+import { claudeSettings, paneEnv, privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
 const window = { x: 32, y: 56, width: 1024, height: 680 };
@@ -19,8 +19,8 @@ test("private home owns app support, CLI config and the private herdr socket", (
     assert.equal(env.HOME, home);
     assert.equal(env.CFFIXED_USER_HOME, home);
     assert.equal(env.CLAUDE_CONFIG_DIR, join(home, ".claude"));
-    assert.equal(env.HERDR_SOCKET_PATH, join(home, ".config/herdr/herdr.sock"));
-    assert.ok(Buffer.byteLength(env.HERDR_SOCKET_PATH) < 104);
+    assert.equal(env.HERDR_SOCKET_PATH, join(home, "h"));
+    assert.ok(Buffer.byteLength(env.HERDR_SOCKET_PATH + "-client.sock") < 104);
   } finally { rmSync(home, { recursive: true }); }
 });
 
@@ -75,6 +75,8 @@ test("terminal inherits a nonzero offset before attachment and checks the render
   assert.equal(atBottom({ offset_from_bottom: 0, max_offset_from_bottom: 0 }), false);
   let opened = false;
   let verified = false;
+  let dismissed = false;
+  let active = false;
   const result = await terminal({
     marker: "abc", readPane: () => "NEWEST-abc", pane(op) { assert.equal(op, "run"); },
     scroll(offset) {
@@ -83,7 +85,9 @@ test("terminal inherits a nonzero offset before attachment and checks the render
     },
     async app(op, args) {
       // "Terminal" by name also matches a tab; the drill must click the Session view face.
-      if (op === "app_click") opened = args.selector === TERMINAL_FACE && !args.name;
+      if (op === "app_key" && args.chord === "Escape") dismissed = true;
+      if (args.selector?.includes(":not([inert] *)")) active = dismissed;
+      if (op === "app_click") opened = active && args.selector === TERMINAL_FACE && !args.name;
       if (args.selector?.includes("Terminal scrollback")) verified = args.selector.includes('[aria-valuenow="500"]');
       return {};
     },
@@ -95,6 +99,22 @@ test("terminal inherits a nonzero offset before attachment and checks the render
 test("terminal face selector targets the second Session view button", () => {
   assert.match(TERMINAL_FACE, /\[aria-label="Session view"\]/);
   assert.match(TERMINAL_FACE, /button:nth-of-type\(2\)$/);
+});
+
+test("only the private pane inherits Claude access, preferring explicit OAuth over Keychain", () => {
+  const env = Object.freeze({ HOME: "/private" });
+  let calls = 0;
+  const lookup = () => {
+    calls++;
+    return JSON.stringify({ claudeAiOauth: { accessToken: "access", refreshToken: "refresh" } });
+  };
+  assert.deepEqual(paneEnv(env, { CLAUDE_CODE_OAUTH_TOKEN: "explicit" }, lookup), { ...env, CLAUDE_CODE_OAUTH_TOKEN: "explicit" });
+  assert.equal(paneEnv(env, { TRANTOR_NO_KEYCHAIN: "1" }, lookup), env);
+  assert.equal(calls, 0);
+  assert.deepEqual(paneEnv(env, {}, lookup), { ...env, CLAUDE_CODE_OAUTH_TOKEN: "access" });
+  assert.equal(calls, 1);
+  assert.equal(paneEnv(env, {}, () => "malformed"), env);
+  assert.equal(paneEnv(env, {}, () => { throw new Error("private bytes"); }), env);
 });
 
 test("Claude onboarding is marked done where CLAUDE_CONFIG_DIR points, so no theme picker blocks the chat drill", () => {
@@ -127,10 +147,16 @@ test("prompt echoes, errors and unrelated tool results cannot establish delivery
 
 test("only a matching Claude tool result after a Chat click proves the answer", async () => {
   const actions = [];
+  let observations = 0;
   const evidence = await chat({
     marker: "abc", startClaude: () => "fresh", readPane: () => "2. Blue-abc\nenter to select",
     prompt(text) { assert.match(text, /AskUserQuestion/); },
     async app(op, args) {
+      if (args.selector === "[data-whats-new]") throw new Error("no release notes");
+      if (args.selector?.includes("ask-card")) {
+        observations++;
+        if (observations === 2) throw new Error("picker remounted");
+      }
       if (op === "app_click") actions.push(args.name);
       return { text: "Blue-abc" };
     },
@@ -141,6 +167,7 @@ test("only a matching Claude tool result after a Chat click proves the answer", 
     },
   });
   assert.equal(evidence.pick, "Blue-abc");
+  assert.equal(observations, 4);
 });
 
 const sha = "a".repeat(40);
