@@ -1056,11 +1056,33 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const locked = blocked || !!(pendingAsk && !busAsk && !pendingAsk.dialog);
   const live = useLiveAsk(showPrompts || busAsk ? pendingAsk : null, binding?.pane, invokeFn);
   const activeLiveAsk = live?.dialog ? null : live;
-  const dialog = blocked ? live?.dialog : undefined;
+  const permission = blocked && live?.dialog?.kind === "permission" ? live : null;
+  const [snapshot, setSnapshot] = useState<{ source: LiveAsk; offer: LiveAsk } | null>(null);
+  useEffect(() => {
+    if (!permission?.target || !active) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = (remaining: number) => {
+      invokeFn<TerminalDialog["options"]>("chat_permission_options", {
+        generation: active.generation, sessionId: permission.session_id,
+      }).then(options => {
+        if (alive && permission.dialog && options?.length) {
+          setSnapshot({ source: permission, offer: { ...permission, dialog: { ...permission.dialog, options } } });
+        }
+      }).catch(() => {
+        // The hook may beat the first paint. Leave only Open Terminal on an unreadable screen.
+        if (alive && remaining) timer = setTimeout(() => read(remaining - 1), 300);
+      });
+    };
+    read(4);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [permission, active, invokeFn]);
+  const offered = permission ? (snapshot?.source === permission ? snapshot.offer : null) : live;
+  const dialog = blocked ? offered?.dialog : undefined;
   const showTerminal = !!target && !history && locked && (!activeLiveAsk || busAsk);
-  const unknown = showTerminal && blocked && showPrompts && !dialog;
+  const unknown = showTerminal && blocked && showPrompts && !dialog && !permission;
   const currentOffer = useRef<LiveAsk | null>(null);
-  currentOffer.current = !busAsk && (!live?.dialog || blocked) ? live : null;
+  currentOffer.current = !busAsk && (!live?.dialog || blocked) ? offered : null;
   const [preview, setPreview] = useState("");
   useEffect(() => {
     setPreview("");
@@ -1565,7 +1587,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         )}
         {showTerminal && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
-          choose={dialog && live?.visible && live.target === binding?.pane ? choice => answerAsk(live, { choice }) : undefined} />}
+          choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}
         <div ref={foot} />
       </div>
       {!pinned && v2 && (

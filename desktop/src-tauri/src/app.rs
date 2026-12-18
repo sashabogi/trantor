@@ -332,6 +332,7 @@ pub fn run() {
             ask_answer,
             asks::ask_watch,
             asks::chat_prompt_screen,
+            asks::chat_permission_options,
             asks::chat_prompt_answer,
             asks::ask_target,
             asks::ask_answer_session,

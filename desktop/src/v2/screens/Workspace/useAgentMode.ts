@@ -36,7 +36,7 @@ export type AgentMode = {
   /** What was READ; null when the parser could not tell. */
   mode: string | null;
   choices: Choice[];
-  set: (value: string) => Promise<void>;
+  set: (value: string) => Promise<boolean>;
   error: string | null;
   clearError: () => void;
   read: () => void;
@@ -66,21 +66,23 @@ export function useAgentMode(target: string | null, working: boolean, range?: Fe
   const [error, setError] = useState<string | null>(null);
   const [exhaustedTarget, setExhaustedTarget] = useState<string | null>(null);
   const gated = range?.verdict === "below";
+  const revision = useRef(0);
   const live = useRef(target);
   live.current = target;
   const note = (modes: readonly string[]) => setSeen(s => modes.every(m => s.has(m)) ? s : new Set([...s, ...modes]));
   const read = useCallback(() => {
     if (gated) return; // #14030: below the verified range the section's answer is the row itself.
     if (!target) { setSupported(false); setMode(null); return; }
+    const version = revision.current;
     invoke<ModeRead | null>("pane_mode_get", { target }).then(r => {
-      if (live.current !== target) return;
+      if (live.current !== target || version !== revision.current) return;
       // A reply without a mode is a desktop that does not speak this command: no section, never a guess.
       if (!r?.mode) { setSupported(false); setMode(null); return; }
       setSupported(true);
       setMode(r.mode === "unknown" ? null : r.mode);
       if (r.mode !== "unknown") note([r.mode]);
     }, e => {
-      if (live.current !== target) return;
+      if (live.current !== target || version !== revision.current) return;
       if (NOT_HERE.test(String(e))) setSupported(false);
       setMode(null);
     });
@@ -105,18 +107,27 @@ export function useAgentMode(target: string | null, working: boolean, range?: Fe
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
   }, [read]);
-  const set = (value: string) => {
-    if (gated) return Promise.resolve(); // #14030: never press a key below the verified range.
-    if (!target) return Promise.resolve();
+  const set = async (value: string) => {
+    if (gated || !target) return false;
+    const version = ++revision.current;
     setError(null);
-    return invoke<ModeSwitch | null>("pane_mode_set", { target, mode: value }).then(r => {
-      if (!r?.mode) { read(); return; }
-      setMode(r.mode);
-      note(r.seen ?? []);
-    }, e => {
-      setError(`Mode not changed: ${String(e)}`);
-      read();
-    });
+    try {
+      const result = await invoke<ModeSwitch>("pane_mode_set", { target, mode: value });
+      if (live.current !== target || revision.current !== version) return false;
+      if (!result?.mode || result.mode !== value) throw new Error("The pane did not confirm the requested mode.");
+      setMode(result.mode);
+      note([result.mode, ...result.seen]);
+      return true;
+    } catch (e) {
+      if (live.current === target && revision.current === version) {
+        setError(`Mode not changed: ${String(e)}`);
+        revision.current++;
+        read();
+      }
+      return false;
+    } finally {
+      if (revision.current === version) revision.current++;
+    }
   };
   // #14030: above the verified range the read stays the guard — an unknown mode is explained
   // only after boot has had the full retry window. In range and unknown data: no change.
@@ -131,4 +142,10 @@ export function useAgentMode(target: string | null, working: boolean, range?: Fe
     choices: gated ? [gatedChoice(range)] : modeChoicesFor(CLAUDE_MODES, CLAUDE_ALWAYS, seen),
     unverifiedNote,
   };
+}
+
+// A prompt-mode launch offers Auto in the cycle. A bypass launch can offer Bypass instead.
+export function fullAutoMode(mode: AgentMode) {
+  return mode.mode === "bypassPermissions" || mode.choices.some(c => c.value === "bypassPermissions")
+    ? "bypassPermissions" : "auto";
 }

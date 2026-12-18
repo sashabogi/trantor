@@ -58,6 +58,7 @@ function reply(command: string, args?: InvokeArgs) {
   if (command === "orchestrator_status") return "idle";
   if (command === "chat_watch") return { current: 0, generation: 1, binding: { project, machine: "mac", seat: "orchestrator", sessionId: "s1", pane: "w9:p1", worktree: "/projects/p" } };
   if (command === "wake_in_progress" || command === "handoff_states") return [];
+  if (command === "pane_mode_set") return { mode: "auto", seen: ["auto"] };
   if (command === "pane_mode_get") return { mode: "default", prompt_showing: false };
   return null;
 }
@@ -95,7 +96,8 @@ it("selecting Full auto persists the watcher settings without a chat-owned hando
   root = createRoot(host);
   calls = [];
   await mount();
-  expect(permission()).toContain("permission: Full auto");
+  expect(permission()).toContain("mode: Ask first");
+  expect(permission()).not.toContain("Full auto");
   expect(handoffs()).toEqual([]);
 });
 
