@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.126 (2026-12-18)
+
+- Chat now offers every choice Claude Code gives on a permission prompt, in the same order, including "Yes, and switch to auto mode". Before, Chat showed only allow, deny and open the terminal, so you could not switch to auto mode without going to the Terminal tab.
+- Fixed: choosing Full auto in the message box now switches the running session for real, and the box shows the mode the session is actually in. Before, it changed the label but the session kept asking for permission.
+
 ## Trantor 2.1.125 (2026-12-18)
 
 - Faster on slow or unsteady internet: the board is only downloaded again when it changed, and a session's chat sends only what is new instead of the whole conversation after every reconnect. Large transfers get more time before they give up.
