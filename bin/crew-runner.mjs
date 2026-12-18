@@ -226,7 +226,7 @@ const telemetry = (rec) => {
 };
 // The boot line records the HUB this runner bound to, so a split-brain is diagnosable from disk.
 telemetry({ ts: Date.now(), persona: PERSONA, agent: AGENT, project: PROJ, boot: true, hub: HUB, pid: process.pid,
-  runnerId: process.env.CREW_RUNNER_ID, version: bootVersion });
+  runnerId: process.env?.CREW_RUNNER_ID, version: bootVersion });
 // #14067: ship at boot too, so rows written while the hub was down go out without waiting for a turn.
 void shipTurnRows({ persona: PERSONA, project: PROJ, hub: HUB, log, machine: MACHINE_LABEL });
 // A seat can open a terminal window on a machine whose owner never asked for one and does not know
