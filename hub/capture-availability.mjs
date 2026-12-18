@@ -61,7 +61,7 @@ export function reconcileCaptureAvailability(ctx) {
   }
   for (const project of projects) {
     const cards = ctx.state.tasks.filter(task => task.project === project && task.source === "capture" &&
-      !task.needsApproval && OPEN.has(task.status));
+      (task.recorded_by || task.approvedBy) && !task.needsApproval && OPEN.has(task.status));
     const meta = ctx.state.projectMeta[project] ||= {};
     const episode = meta.captureSession;
     const live = orchestratorPresence(ctx.state.peers, project, { now: ctx.now(), onlineMs: ctx.ONLINE_MS }).state !== "absent";

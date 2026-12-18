@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { captureWaiting, rememberCaptureWaiting } from "../../hub/capture-waiting.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
@@ -61,6 +62,8 @@ for (const owners of [0, 1, 2]) {
         { id: "elsewhere", name: "Other owner", roles: ["owner"], projects: ["other"], about: "" },
         { id: "member", name: "Member", roles: ["engineering"], projects: ["demo"], about: "" },
       ]) });
+      await api("/task", { project: "demo", title: "Source label alone", source: "capture" });
+      assert.equal((await notices()).length, 0, "a source label alone is not a verified Capture ticket");
       const first = (await api("/task", { project: "demo", title: "Waiting", source: "capture", note: "capture:waiting/1" })).task;
       assert.equal((await notices()).length, 0);
       assert.equal((await cardStatus(first.id)).waiting_on, "approval");
@@ -99,6 +102,13 @@ for (const owners of [0, 1, 2]) {
       hub = await startTestHub({ dir });
       await api("/policy", { capture: { demo: "auto" } });
       assert.equal((await notices()).length, 1);
+      if (owners === 1) {
+        const request = (await api(`/requests?card=${event.request}`)).requests[0];
+        await api("/requests/answer", { card: request.id, project: "demo", from: "operator", by: "Owner 0",
+          re: request.open_question, text: "I will start the project shortly.", key: randomUUID() });
+        assert.equal((await cardStatus(first.id)).waiting_request, null);
+        assert.equal((await notices()).length, 1, "answering never repeats the absence notice");
+      }
       await api("/register", { session: "orch:demo", project: "demo", kind: "orch" });
       assert.equal((await cardStatus(first.id)).waiting_on, "orchestrator");
       if (owners === 1) assert.equal((await api(`/requests?card=${event.request}`)).requests[0].status, "done");
