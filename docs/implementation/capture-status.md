@@ -20,6 +20,13 @@ The command only reads: it takes no lock and writes nothing.
 - `approved_by` names the approver and `approved_at` is the approval timestamp in ISO
   format; both are null until an approval is recorded. A release caused by
   `trantor policy capture <project> auto` names `policy:auto by <actor>`.
+- `waiting_on` is `approval` for an approval hold, `operator` for an open recorder or
+  person request, `seat` for assigned execution, `orchestrator` for coordination or
+  review with a live orchestrator, and `nobody` when no session owns the next step.
+  Completed tickets return null. Unassigned intake tickets wait on `operator`.
+- `waiting_since` is the ISO timestamp of that waiting-state transition. Notes and
+  repeated reads do not reset it. Older hubs without this metadata return null.
+- `waiting_request` is the open person-request card ID when available, otherwise null.
 - `seen` is true when the hand-off message was delivered or the card left `todo`.
 - `note` is the first line of the card's newest note, empty while the only note is the
   filed draft.
@@ -59,6 +66,16 @@ projects. Unknown or ambiguous recorder names continue to wait for approval.
 
 Approving a ticket wakes the project's live orchestrator with its card number.
 Switching to `auto` sends one hand-off listing all tickets released by that change.
+
+An approved or automatic ticket without a live project orchestrator opens one absence
+episode. The hub asks the unique roster person with the `owner` role and access to the
+project. With zero or multiple owners it creates an Inbox decision instead, explaining
+`no owner on the roster for <project>` or `<n> owners on the roster for <project>`.
+The episode sends one owner-device push, respects preview privacy and survives restart.
+Additional tickets join the episode without another notice. A live orchestrator, or no
+remaining open Capture tickets, ends it. State mutations check episodes; reads and
+periodic monitors never send these notices. The desktop starts a missing session only
+at autonomy level 4; lower levels leave the decision with the operator.
 
 ## Asking for an update
 

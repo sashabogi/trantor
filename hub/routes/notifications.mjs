@@ -23,6 +23,7 @@ export function notificationTarget(row, ctx) {
     case "capture.stuck":
     case "capture.done": target = state.tasks.find(card => card.id === row.id && card.source === "capture"); break;
     case "capture.approved": target = state.tasks.find(card => card.id === row.id && card.approvedBy); break;
+    case "capture.session_needed":
     case "intake.pending":
     case "intake.filed": target = state.events.find(event => event.id === row.id && event.type === row.kind); break;
     case "hold": target = ctx.overseer.listHolds().find(item => item.id === row.id); break;
@@ -38,7 +39,9 @@ export function notificationTarget(row, ctx) {
   if (!target || target.project !== row.project) return null;
   const result = { kind: row.kind, id: row.id, project: row.project };
   if (row.toolId) result.toolId = row.toolId;
-  if (row.kind === "intake.pending") {
+  if (row.kind === "capture.session_needed") {
+    result.cards = target.cards; result.request = target.request; result.proposal = target.proposal;
+  } else if (row.kind === "intake.pending") {
     result.session = target.session.id;
     result.intakeIds = target.tickets.map(ticket => ticket.intake_id);
   } else if (row.kind === "intake.filed") {

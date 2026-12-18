@@ -329,8 +329,8 @@ try {
   check("status of a fresh hand-off: todo, unassigned, unseen, message unread", () => {
     assert.equal(fresh.code, 0);
     assert.deepEqual(fresh.output, { project: "demo", tickets: [
-      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
-      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
+      { id: "status/1", card: firstCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[0].updated_at, waiting_on: "approval", waiting_request: null, waiting_since: fresh.output.tickets[0].waiting_since, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
+      { id: "status/2", card: secondCard, status: "todo", assignee: null, seen: false, updated_at: fresh.output.tickets[1].updated_at, waiting_on: "approval", waiting_request: null, waiting_since: fresh.output.tickets[1].waiting_since, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "" },
     ], message: { id: filed.message.id, read: false } });
     assert.match(fresh.output.tickets[0].updated_at, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
   });
@@ -339,7 +339,7 @@ try {
   await api("/task/update", { id: firstCard, by: "seat:demo", status: "doing", assignee: "seat:demo", reassign: true, note: "Reproduced on the billing tab.\nSecond line stays out." });
   const worked = await captureStatus({ bundle: statusSource, request: hubRead });
   check("status follows the card: seat, doing, last note on one line, one hub read", () => {
-    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", needs_approval: false, approved_by: "capture-test:demo", approved_at: worked.tickets[0].approved_at, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "Reproduced on the billing tab." });
+    assert.deepEqual({ ...worked.tickets[0], updated_at: "" }, { id: "status/1", card: firstCard, status: "doing", assignee: "seat:demo", seen: true, updated_at: "", waiting_on: "seat", waiting_request: null, waiting_since: worked.tickets[0].waiting_since, needs_approval: false, approved_by: "capture-test:demo", approved_at: worked.tickets[0].approved_at, checked: null, live: null, drill, done_at: null, thread: [], open_question: null, note: "Reproduced on the billing tab." });
     assert.equal(worked.tickets[1].seen, false);
     assert.equal(reads.length, 1, reads.join(" "));
   });
@@ -353,7 +353,11 @@ try {
   const delivered = await cli(["--status", statusSource]);
   check("a delivered message marks every ticket seen", () => { assert.equal(delivered.output.message.read, true); assert.deepEqual(delivered.output.tickets.map(ticket => ticket.seen), [true, true]); assert.equal(delivered.output.tickets[1].status, "todo"); });
   const olderHub = await captureStatus({ bundle: statusSource, request: async path => path.startsWith("/capture/status") ? { status: 404, body: { error: "not found" } } : hubRead(path) });
-  check("a hub without /capture/status gives the same answer from existing reads", () => assert.deepEqual(olderHub, delivered.output));
+  check("an older hub preserves status but cannot report the waiting transition timestamp", () => {
+    const withoutWaitingTime = result => ({ ...result, tickets: result.tickets.map(({ waiting_since, ...ticket }) => ticket) });
+    assert.deepEqual(withoutWaitingTime(olderHub), withoutWaitingTime(delivered.output));
+    assert.ok(olderHub.tickets.every(ticket => ticket.waiting_since === null));
+  });
   const otherProject = await hubRead(`/capture/status?project=other&cards=${firstCard}&message=${filed.message.id}`);
   check("hub status read never answers for another project's cards or message", () => assert.deepEqual(otherProject.body, { project: "other", cards: [], message: { id: filed.message.id, read: false } }));
   check("status never writes or locks the bundle", () => { assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes); assert.equal(existsSync(join(statusSource, "handoff.lock")), false); });
@@ -548,7 +552,7 @@ try {
   const intake = await cli(["--status", intakeSource], "http://127.0.0.1:9");
   check("project-less receipt answers intake without a hub, and says the hub was not read", () => {
     assert.equal(intake.code, 0);
-    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake", needs_approval: false, approved_by: null, approved_at: null, checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }, { id: "intake/2", intake_id: null, status: "intake", needs_approval: false, approved_by: null, approved_at: null, checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }]);
+    assert.deepEqual(intake.output.tickets.map(({ note: _note, ...row }) => row), [{ id: "intake/1", intake_id: null, status: "intake", waiting_on: "operator", waiting_request: null, waiting_since: null, needs_approval: false, approved_by: null, approved_at: null, checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }, { id: "intake/2", intake_id: null, status: "intake", waiting_on: "operator", waiting_request: null, waiting_since: null, needs_approval: false, approved_by: null, approved_at: null, checked: null, live: null, drill: null, done_at: null, thread: [], open_question: null }]);
     assert.match(intake.output.tickets[0].note, /^hub intake not read: /);
   });
   const unsent = await cli(["--status", bundle("unsent")]);

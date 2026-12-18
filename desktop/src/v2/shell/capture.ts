@@ -33,7 +33,7 @@ type Wake = (project: string, card: number) => Promise<boolean>;
 
 // One main window owns wakes. The signed response and the hub stream can arrive
 // in either order, and several tickets in a single hand-off need just one pane.
-export function captureWake(wake: Wake, report: (message: string) => void) {
+export function captureWake(wake: Wake, report: (message: string) => void, policy: HubClient["policy"]) {
   const seen = new Set<string>();
   const checking = new Set<string>();
   return async (project: string, card: number, base?: string) => {
@@ -54,7 +54,10 @@ export function captureWake(wake: Wake, report: (message: string) => void) {
     checking.add(project);
     try {
       const live = await invoke<Record<string, string>>("orchestrator_states");
-      if (!Object.prototype.hasOwnProperty.call(live, project)) await wake(project, card);
+      if (!Object.prototype.hasOwnProperty.call(live, project)) {
+        const { autonomy } = await policy();
+        if ((autonomy[project] ?? autonomy["*"]) === 4) await wake(project, card);
+      }
     } catch (reason) {
       seen.delete(key);
       report(`Could not start ${project}: ${String(reason)}`);
@@ -66,7 +69,7 @@ export function useCaptureEvents(client: HubClient, addProject: (project: string
   wake: Wake | undefined, report: (message: string) => void) {
   useEffect(() => watchProjectStarts(addProject), [addProject]);
   useEffect(() => {
-    const release = wake && captureWake(wake, report);
+    const release = wake && captureWake(wake, report, () => client.policy());
     if (release) releases.add(release);
     const off = client.streamEvents(event => {
       if (event.type === "intake.filed" && event.started && event.project) started(event.project);

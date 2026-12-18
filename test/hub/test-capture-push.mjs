@@ -83,3 +83,22 @@ for (const event of [pending, filed, approved]) {
     assert.ok(body.includes(event.project || "Start a new project?"));
   });
 }
+
+test("missing-session notice reaches only owner devices and resolves to the episode decision", async () => {
+  const { requests, resolve, notifier, state } = fixture();
+  state.identities.reader = { scopes: [{ project: "demo", role: "read" }] };
+  state.devices.push({ pubkey: "reader", apns_token: "reader", preview_mode: "project", muted_projects: [] });
+  const event = { id: 101, type: "capture.session_needed", project: "demo", cards: [18], request: null, proposal: 3,
+    text: "Project demo needs a session. no owner on the roster for demo." };
+  state.events.push(event);
+  await notifier.notify(event);
+  assert.deepEqual(requests.map(request => request.path.split("/").pop()), ["owner", "local"]);
+  const local = JSON.parse(requests[1].body);
+  assert.match(local.aps.alert.body, /no owner on the roster for demo/);
+  const owner = JSON.parse(requests[0].body);
+  assert.equal(owner.aps.alert.body, "Open Trantor");
+  assert.deepEqual((await resolve(owner.ref)).body, { kind: "capture.session_needed", id: 101, project: "demo",
+    cards: [18], request: null, proposal: 3 });
+  await notifier.notify({ type: "proposal.filed", project: "demo", proposalId: 3, captureNotice: true });
+  assert.equal(requests.length, 2, "the Inbox decision does not send a second push");
+});

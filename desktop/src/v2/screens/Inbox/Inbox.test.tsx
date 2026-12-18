@@ -107,6 +107,7 @@ describe("InboxScreen", () => {
     mockIPC(command => command === "identity_name" ? "operator" : command === "known_projects" ? ["demo"] : null);
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [], cursor: 0 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     vi.spyOn(client, "peers").mockResolvedValue([]);
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
@@ -144,6 +145,7 @@ describe("InboxScreen", () => {
     const report = vi.fn();
     const events = vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     mockIPC(command => command === "orchestrator_states" ? {} : null);
     function Shell() {
       useCaptureEvents(client, add, wake, report);
@@ -171,12 +173,22 @@ describe("InboxScreen", () => {
   it("never interrupts a live orchestrator and coalesces simultaneous releases", async () => {
     mockIPC(command => command === "orchestrator_states" ? { live: "idle" } : "http://pinned");
     const wake = vi.fn().mockResolvedValue(true);
-    const release = captureWake(wake, vi.fn());
+    const release = captureWake(wake, vi.fn(), async () => ({ autonomy: { "*": 4 }, links: [] }));
     await release("live", 81);
     await release("cold", 82, "http://other");
     expect(wake).not.toHaveBeenCalled();
     await Promise.all([release("cold", 82), release("cold", 83)]);
     expect(wake.mock.calls).toEqual([["cold", 82]]);
+  });
+
+  it("starts a missing Capture session only when project autonomy permits it", async () => {
+    mockIPC(command => command === "orchestrator_states" ? {} : null);
+    for (const level of [1, 2, 3, 4]) {
+      const wake = vi.fn().mockResolvedValue(true);
+      const release = captureWake(wake, vi.fn(), async () => ({ autonomy: { "*": 4, demo: level }, links: [] }));
+      await release("demo", 90);
+      expect(wake).toHaveBeenCalledTimes(level === 4 ? 1 : 0);
+    }
   });
 
   it("starts only the selected hand-off, then opens and approves the resulting cards", async () => {
@@ -243,6 +255,7 @@ describe("InboxScreen", () => {
     const client = new HubClient("http://test");
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [message(162664, "first"), message(162665, "second")], cursor: 0 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     vi.spyOn(client, "peers").mockResolvedValue([]);
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
@@ -290,6 +303,7 @@ describe("InboxScreen", () => {
       text: "DRY RUN: nothing was stopped. No action needed; the guardian is observing." };
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [alert], cursor: 7101 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     vi.spyOn(client, "peers").mockResolvedValue([]);
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: [], pendingCount: 0 });
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
@@ -303,6 +317,7 @@ describe("InboxScreen", () => {
     const stub = (client: HubClient, over: { messages?: Message[]; proposals?: Proposal[] }) => {
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: over.messages ?? [], cursor: 1 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     vi.spyOn(client, "peers").mockResolvedValue([]);
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: over.proposals ?? [], pendingCount: 0 });
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
@@ -494,6 +509,7 @@ describe("InboxScreen", () => {
     const waitMsg: Message = { ...message(8003, "codex-8:trantor", [], now - 3_000), kind: "ask", text: "Approve deploy?" };
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [idleMsg, doneMsg, waitMsg], cursor: 8003 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
+    vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
     vi.spyOn(client, "peers").mockResolvedValue([
       { session: "kimi-9:trantor", project: "trantor", online: true, status: "idle", lastSeen: now - 1_000 },
       { session: "glm-5:trantor", project: "trantor", online: true, status: "done", lastSeen: now - 2_000 },

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { CAPTURE_STATE_WRITES, reconcileCaptureAvailability } from "./hub/capture-availability.mjs";
 import "./hub/startup-config.mjs";
 import http from "node:http";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -261,7 +262,10 @@ function requestHandler(runtime, ctx, gate = null) {
       if (seen) return runtime.json(res, seen.code, seen.body);
       if (op) recordOpOutcome(res, op);
       const run = async () => {
-        for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) return;
+        for (const route of routes) if (await route({ req, res, q, P, auth, ctx })) {
+          if (req.method === "POST" && res.statusCode < 400 && CAPTURE_STATE_WRITES.has(P)) reconcileCaptureAvailability(ctx);
+          return;
+        }
         runtime.json(res, 404, { error: "not found" });
       };
       if (!ctx.leases || req.method !== "POST") return await run();

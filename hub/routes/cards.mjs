@@ -1,3 +1,4 @@
+import { captureWaiting } from "../capture-waiting.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureProgress } from "../capture-progress.mjs";
 import { captureKey, findCapture, rememberCapture } from "../capture-keys.mjs";
@@ -641,7 +642,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const messages = state.messages.filter(m => (m.kind === "ask" || m.re) && canon(m.project) === proj);
       const cards = state.tasks.filter(t => ids.includes(t.id) && canon(t.project) === proj).map(task => {
         const thread = captureThread(task, messages).map(({ to, ...row }) => row.kind === "redirect" ? { ...row, to } : row);
-        return { ...cardRow(task), thread, open_question: openQuestion(thread)?.id ?? null };
+        const { key, ...waiting } = captureWaiting(ctx, task);
+        return { ...cardRow(task), ...waiting, thread, open_question: openQuestion(thread)?.id ?? null };
       });
       const messageId = Number(q.message);
       if (!Number.isInteger(messageId)) return json(res, 200, { project: proj, cards, message: null });

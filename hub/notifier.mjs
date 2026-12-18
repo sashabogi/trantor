@@ -71,9 +71,14 @@ function captureBody(event, detail) {
 }
 
 function alertFor(event, state) {
+  if (event.captureNotice) return null;
   const base = { project: text(event.project, 80), silent: false, direct: false, category: "" };
   // Use event IDs for hand-offs (one event can file several cards). Resolve the
   // opaque device reference after authentication instead of pushing ticket text.
+  if (event.type === "capture.session_needed") {
+    return { ...base, kind: event.type, id: event.id, ownerOnly: true,
+      title: "Project needs a session", body: event.text };
+  }
   if (event.type === "intake.pending" && Number(event.id)) {
     return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_PENDING",
       title: "New ticket from Trantor Tickets", body: captureBody(event, "No project attached. Start a new project?") };
@@ -228,6 +233,8 @@ export function createNotifier({ state, markDirty, canRead, transport = apnsTran
     for (const device of [...(state.devices || [])]) {
       const identity = state.identities?.[device.pubkey];
       if (!identity || identity.revoked || !canRead({ identity }, delivery.project)) continue;
+      if (delivery.ownerOnly && !identity.scopes?.some(scope => scope.role === "owner" &&
+        (scope.project === "*" || scope.project === delivery.project))) continue;
       if ((device.muted_projects || []).includes(delivery.project)) continue;
       if (delivery.direct && String(identity.name || "") !== String(event.toSession || "")) continue;
       deliveries.push(send(device, delivery));
