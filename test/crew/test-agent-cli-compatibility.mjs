@@ -14,8 +14,10 @@ function fixture() {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   mkdirSync(join(dir, ".agent-bus"));
-  const env = { HOME: dir, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, RELAY_PROJECT: "trantor", CREW_HUB: "http://127.0.0.1:1", RELAY_URL: "http://127.0.0.1:1", AGENT_BUS_DIR: join(dir, ".agent-bus"), TRANTOR_NO_KEYCHAIN: "1", CREW_NO_PROC_KILL: "1" };
+  const env = { GIT_CEILING_DIRECTORIES: dirname(dir), HOME: dir, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, RELAY_PROJECT: "trantor", CREW_HUB: "http://127.0.0.1:1", RELAY_URL: "http://127.0.0.1:1", AGENT_BUS_DIR: join(dir, ".agent-bus"), TRANTOR_NO_KEYCHAIN: "1", CREW_NO_PROC_KILL: "1" };
   const cli = (name, version) => writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
+  // open backgrounds graft; a real indexer can still write while the fixture is removed.
+  cli("graft", "");
   const run = (script, args = []) => spawnSync(process.execPath, [join(root, script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 30000 });
   return { dir, bin, env, cli, run, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
