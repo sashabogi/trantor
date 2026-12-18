@@ -8,6 +8,7 @@ import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "..
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
+import { tasksResponse } from "../tasks-response.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
 const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureBumps"]);
@@ -562,14 +563,14 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
     // re-attaches full rows for the cards actually opened — opt-in, additive, old clients safe.
     if (req.method === "GET" && P === "/tasks") {
       const proj = q.project ? canon(q.project) : ""; const ts = filterReadable(auth, proj ? state.tasks.filter(t => canon(t.project) === proj) : state.tasks, t => t.project || "");
-      if (String(q.fields || "") !== "slim") return json(res, 200, { tasks: ts });
+      if (String(q.fields || "") !== "slim") return json(res, 200, tasksResponse({ tasks: ts }, q.since));
       // #7763: comma-separated ids too — relay_board's mine view re-attaches EVERY card the seat
       // owns in one request instead of one per card. Single-id and no-param behavior unchanged.
       const keep = q.card ? String(q.card).split(",").map(Number).filter(Number.isInteger) : [];
       const tasks = ts.map(t => (keep.includes(t.id) ? t : slimCard(t)));
       // Echo the projection back. Without it a client cannot tell "hub honored slim" from "old hub
       // ignored the param and sent everything", and would have to guess from a missing field.
-      return json(res, 200, { tasks, fields: "slim" });
+      return json(res, 200, tasksResponse({ tasks, fields: "slim" }, q.since));
     }
     if (req.method === "GET" && P === "/history") {
       const requestedLimit = Number(q.limit || 200);

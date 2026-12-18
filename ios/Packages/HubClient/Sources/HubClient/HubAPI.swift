@@ -114,10 +114,24 @@ private struct CreateCardResponse: Decodable {
     let task: Card
 }
 
+private struct ConditionalTasks: Decodable {
+    let tasks: [Card]?
+    let rev: String?
+    let unchanged: Bool?
+}
+
+private actor TaskSnapshots {
+    struct Snapshot: Sendable { let rev: String?; let tasks: [Card] }
+    private var rows: [String: Snapshot] = [:]
+    func get(_ project: String) -> Snapshot? { rows[project] }
+    func set(_ project: String, _ snapshot: Snapshot?) { rows[project] = snapshot }
+}
+
 public final class HubAPI: HubServing, @unchecked Sendable {
     public let baseURL: URL
     public let signer: Signer
     private let session: URLSession
+    private let taskSnapshots = TaskSnapshots()
 
     public init(baseURL: URL, signer: Signer, session: URLSession = .shared) {
         self.baseURL = baseURL; self.signer = signer; self.session = session
@@ -224,7 +238,20 @@ public final class HubAPI: HubServing, @unchecked Sendable {
     public func projects() async throws -> [Project] { try await get(ProjectsResponse.self, "/projects").projects }
     public func catchup(project: String) async throws -> Catchup { try await get(Catchup.self, "/catchup", ["project": project]) }
     public func tasks(project: String) async throws -> [Card] {
-        try await get(TasksResponse.self, "/tasks", ["project": project, "fields": "slim"]).tasks
+        let cached = await taskSnapshots.get(project)
+        var query = ["project": project, "fields": "slim"]
+        if let rev = cached?.rev { query["since"] = rev }
+        let reply = try await get(ConditionalTasks.self, "/tasks", query)
+        if reply.unchanged == true {
+            guard let cached, reply.rev == cached.rev else {
+                await taskSnapshots.set(project, nil)
+                throw HubError.decoding("Board revision has no matching snapshot")
+            }
+            return cached.tasks
+        }
+        let tasks = reply.tasks ?? []
+        await taskSnapshots.set(project, .init(rev: reply.rev, tasks: tasks))
+        return tasks
     }
     public func card(id: Int) async throws -> CardDetail { try await get(CardDetail.self, "/card", ["id": String(id)]) }
 
@@ -406,7 +433,9 @@ public final class HubAPI: HubServing, @unchecked Sendable {
         guard let url = URL(string: baseURL.absoluteString.trimmingSuffix("/") + wire) else { throw HubError.invalidURL }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 20
+        let bulkRead = method == "GET" && (path == "/tasks" || path == "/session/chat")
+        let chatPublish = method == "POST" && path == "/session/chat"
+        req.timeoutInterval = bulkRead || chatPublish ? 60 : 20
         if let body {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "content-type")

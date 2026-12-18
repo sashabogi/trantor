@@ -564,6 +564,7 @@ function pruneMachinesHealth() {
     if (req.method === "GET" && isChat) {
       const project = canon(String(q.project || "").slice(0, 80));
       const m = mirrors.get(project);
+      if (q.cursor === "1") return json(res, 200, { session: m?.session || "", have: m?.have || 0 });
       if (!m) return json(res, 200, { session: "", total: 0, turns: [], meta: {}, prompt: null, updatedAt: 0, host: "" });
       const afterRaw = Number(q.after);
       const after = Number.isFinite(afterRaw) ? afterRaw : -1;

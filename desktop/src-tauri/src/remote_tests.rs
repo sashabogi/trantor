@@ -322,8 +322,8 @@ fn preference_defaults_on_persists_and_preserves_hub_config() {
 }
 
 #[tokio::test]
-async fn reconnect_resends_unchanged_transcript_without_waiting_for_more_output() {
-    let hub = FakeHub::new(vec![(200, json!({"have":2})), (200, json!({"have":2}))]);
+async fn reconnect_probes_cursor_without_resending_unchanged_transcript() {
+    let hub = FakeHub::new(vec![(200, json!({"have":2})), (200, json!({"session":"sid", "have":2})), (200, json!({"have":2}))]);
     let on = AtomicBool::new(true);
     let mut mirror = mirror();
     mirror.reconnected(1);
@@ -338,10 +338,11 @@ async fn reconnect_resends_unchanged_transcript_without_waiting_for_more_output(
     mirror.reconnected(2);
     mirror.publish("trantor", &hub, &on).await.unwrap();
     let requests = hub.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].1.contains("cursor=1"));
     assert_eq!(
-        requests[1].2.as_ref().unwrap()["turns"],
-        json!(mirror.turns)
+        requests[2].2.as_ref().unwrap()["turns"],
+        json!([])
     );
 }
 

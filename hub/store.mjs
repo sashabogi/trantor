@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: State normalization is the persisted-data boundary; these checks preserve the legacy decoder byte-for-byte during a structural-only split. */
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { createPersistHealth } from "../lib/persist-health.mjs";
@@ -11,6 +12,12 @@ import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
 import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
+
+export function snapshotInstances(instances, previous = {}) {
+  return Object.fromEntries(Object.entries(instances).map(([key, row]) =>
+    [key, Object.hasOwn(previous, key) && isDeepStrictEqual(previous[key], row)
+      ? previous[key] : structuredClone(row)]));
+}
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
@@ -348,18 +355,23 @@ const persistHealth = createPersistHealth({
 // Events are append-only: share rows between PG snapshots so unchanged rows skip JSON stringifying.
 // Copy the array so later appends/trims cannot change prior membership. JSON writes stringify now,
 // so sharing immutable event rows is safe there too.
+let priorInstances = {};
 const snapshotState = () => {
   const events = state.events.slice();
   const cardEvents = events.filter(e => ["created", "moved", "updated"].includes(e?.type));
   const messages = state.messages.slice();
   const tasks = state.tasks.slice();
-  const serialized = JSON.stringify({ ...state, events: [], cardEvents: [], messages: [], tasks: [] });
+  // Retain immutable copies of unchanged instance rows instead of round-tripping the whole registry.
+  const instances = snapshotInstances(state.instances, priorInstances);
+  priorInstances = instances;
+  const serialized = JSON.stringify({ ...state, events: [], cardEvents: [], messages: [], tasks: [], instances: {} });
   diagnostics?.recordStep("snapshot.serialize", Buffer.byteLength(serialized));
   const snapshot = JSON.parse(serialized);
   snapshot.events = events;
   snapshot.cardEvents = cardEvents;
   snapshot.messages = messages;
   snapshot.tasks = tasks;
+  snapshot.instances = instances;
   return snapshot;
 };
 // This hub's writer id: saveDelta stamps it into every NOTIFY so we can tell our own change
