@@ -8,16 +8,24 @@ import { hasContractText } from "../lib/turn-policy.mjs";
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
-export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
-  const project = ctx.canon(b.project);
-  const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && (request ? t.kind === "request" : t.source === "capture"));
-  if (!task) return { code: 404, payload: { error: request ? "Request card not found" : "Capture card not found" } };
+export function captureMessageInput(ctx, b) {
   const key = asString(b.key)?.toLowerCase() ?? "";
   const by = asString(b.by)?.trim();
   const text = ctx.stripNulText(asString(b.text)).trim();
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key) || !by || /[\r\n\0]/.test(by) || !text) {
-    return { code: 400, payload: { error: "A UUID key, recorder name and non-empty text are required" } };
+    throw new Error("A UUID key, recorder name and non-empty text are required");
   }
+  return { key, by, text };
+}
+
+export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
+  const project = ctx.canon(b.project);
+  const task = ctx.state.tasks.find(t => t.id === b.card && t.project === project && (request ? t.kind === "request" : t.source === "capture"));
+  if (!task) return { code: 404, payload: { error: request ? "Request card not found" : "Capture card not found" } };
+  let input;
+  try { input = captureMessageInput(ctx, b); }
+  catch (error) { return { code: 400, payload: { error: error.message } }; }
+  const { key, by, text } = input;
   const operationKey = ask ? `ask:${key}` : key;
   const prior = task.captureReplyKeys?.[operationKey];
   if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };

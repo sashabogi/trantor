@@ -17,11 +17,11 @@ export function validateRoster(input) {
   return people;
 }
 
-export function resolvePerson(ctx, target, project) {
+export function resolvePerson(ctx, target, project, { idOnly = false } = {}) {
   const value = target.slice("person:".length).trim();
   const people = ctx.state.capturePeople || [];
   const exact = people.find(person => person.id === value);
-  const matches = exact ? [exact] : people.filter(person => person.name.toLowerCase() === value.toLowerCase());
+  const matches = exact ? [exact] : idOnly ? [] : people.filter(person => person.name.toLowerCase() === value.toLowerCase());
   if (!matches.length) throw new Error(`Unknown person: ${value}`);
   if (matches.length !== 1) throw new Error(`Ambiguous person: ${value}; use a person id`);
   const person = matches[0];

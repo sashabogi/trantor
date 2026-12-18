@@ -35,6 +35,30 @@ The request closes when no question remains. Asking on that request again reopen
 the same card. Repeating an answer key does not send another message or answer a
 newer question; keys, threads and the roster survive hub restarts.
 
-Hub routes are `GET/POST /people`, `GET /requests` and `POST /requests/answer`.
-Roster access and answers require hub owner scope. Request listing filters by the
-signer's project access. Redirecting requests is a separate slice.
+```
+trantor capture-handoff --redirect-request 123 --to lee --text-file reason.txt --by "Sam" --key <uuid> --json
+```
+
+Redirect requires a roster person ID, not a name. It changes the assignee and `to`,
+appends `{id,from,by,kind:"redirect",to:{id,name},text,at}`, and returns the public
+request row. The question stays open. The asker gets a non-waking status note,
+without a reply reference; redirecting never answers their held ask.
+
+On a Capture ticket with an open recorder question, the command creates a request
+that names and links the ticket through `card`. The ticket's redirect entry says
+`passed to <name>`, with `re` naming the closed recorder question and `request`
+naming the new card. The new request retains that question ID, so its eventual
+answer resumes the original asker. The ticket stays blocked until the answer.
+Redirect keys survive restart and bus trimming; retrying cannot redirect a newer
+question or create a second request. Closed questions, off-roster IDs and people
+outside the project are refused.
+
+Hub routes are `GET/POST /people`, `GET /requests`, `POST /requests/answer` and
+`POST /requests/redirect`. Roster access, answers and redirects require hub owner
+scope. Request listing filters by the signer's project access. Redirect responses
+include the recorded `entry` and current public `request` row.
+
+The orchestrator sends ticket questions to the recorder. Other questions go to
+one roster person selected by their about line, then role. Priorities, money,
+irreversible decisions, no fit and ties go to the owner; roles are never broadcast
+recipients.
