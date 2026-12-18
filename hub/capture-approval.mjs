@@ -19,7 +19,8 @@ export function captureNeedsApproval(state, project, recordedBy) {
   const name = recordedBy?.name?.trim().toLowerCase();
   if (!name) return true;
   const matches = (state.capturePeople || []).filter(person => person.name.trim().toLowerCase() === name);
-  return matches.length !== 1 || !matches[0].projects.some(p => p.toLowerCase() === project.toLowerCase());
+  return matches.length !== 1 || (matches[0].projects.length > 0 &&
+    !matches[0].projects.some(p => p.toLowerCase() === project.toLowerCase()));
 }
 
 export function approvalRefusal(card) {

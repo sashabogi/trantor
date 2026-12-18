@@ -4,14 +4,15 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { wakeApprovedCapture } from "../../hub/capture-handoff.mjs";
 import { captureNeedsApproval } from "../../hub/capture-approval.mjs";
 
-test("roster approval requires one matching recorder explicitly on the project", () => {
+test("roster approval requires one matching recorder in the project roster", () => {
   const state = { orgPolicy: { capture: { demo: "roster" } }, capturePeople: [
     { id: "sam", name: "Sam", projects: ["demo"] },
     { id: "pat", name: "Pat", projects: ["other"] },
     { id: "lee", name: "Lee", projects: [] },
   ] };
   assert.equal(captureNeedsApproval(state, "demo", { name: "SAM" }), false);
-  for (const name of ["Pat", "Lee", "Unknown", ""]) assert.equal(captureNeedsApproval(state, "demo", { name }), true);
+  assert.equal(captureNeedsApproval(state, "demo", { name: "Lee" }), false);
+  for (const name of ["Pat", "Unknown", ""]) assert.equal(captureNeedsApproval(state, "demo", { name }), true);
   state.capturePeople.push({ id: "sam2", name: "Sam", projects: ["demo"] });
   assert.equal(captureNeedsApproval(state, "demo", { name: "Sam" }), true);
 });
