@@ -124,6 +124,7 @@ function AgentChip(p: Composer2Props & { compact: boolean }) {
       menuLabel={hasMode ? "Mode and permission" : "Permission level"} className="py-0 pr-[6px] pl-[3px]" onOpen={p.onModeMenuOpen}
       chip={<>
         <Avatar name={p.agent} llm={brandOfModel(p.model.id)} size={20} />
+        {p.compact && modeNow && <ChoiceIcon choice={modeNow} />}
         {!p.compact && hasMode && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
         {current && !hasMode && <>
           <span aria-hidden className="px-[3px] text-[var(--v2-muted)]">·</span>

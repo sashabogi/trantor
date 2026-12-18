@@ -999,23 +999,30 @@ fn numbered_option(row: &str) -> Option<(usize, &str)> {
 // PermissionRequest supplies identity and command, but Claude chooses the rows at render time.
 // Read only the final, numbered dialog. Never interpret transcript lines as permission choices.
 fn permission_rows(screen: &str) -> Option<(serde_json::Value, usize)> {
-    let rows: Vec<_> = screen.lines().map(str::trim).filter(|row| !row.is_empty()).collect();
+    let rows: Vec<_> = screen.lines().map(str::trim_end).filter(|row| !row.is_empty()).collect();
     let footer = rows.iter().rposition(|row| row.to_ascii_lowercase().contains("esc to cancel"))?;
     if footer + 1 != rows.len() { return None; }
     let first = rows[..footer].iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;
     if first == 0 || !rows[first - 1].ends_with('?') { return None; }
+    // Claude folds long paths right up to the pane margin, even in the middle of a word.
+    let width = rows[..first].iter().rev().find(|line| line.starts_with("────"))
+        .map(|line| line.chars().count());
+    let mut hard_wrap = false;
     let mut labels = Vec::<String>::new();
     let mut selected = None;
-    for row in &rows[first..footer] {
+    for line in &rows[first..footer] {
+        let row = line.trim_start();
         if let Some((number, label)) = numbered_option(row) {
             if number != labels.len() + 1 || label.is_empty() { return None; }
             if row.starts_with('❯') && selected.replace(labels.len()).is_some() { return None; }
             labels.push(label.to_owned());
         } else {
             let label = labels.last_mut()?;
-            label.push(' ');
+            if !hard_wrap { label.push(' '); }
             label.push_str(row);
         }
+        hard_wrap = width == Some(line.chars().count() + 1)
+            && row.split_whitespace().last().is_some_and(|word| word.contains('/'));
     }
     if labels.len() < 2 || !labels[0].starts_with("Yes") { return None; }
     let options: Vec<_> = labels.iter().enumerate().map(|(index, label)| {
@@ -2470,6 +2477,11 @@ mod tests {
             |_| panic!("changed"), |_| panic!("changed")).is_err());
         let four = screen.replace("2. Yes", "2. Always allow this directory\n   3. Yes").replace("3. No", "4. No");
         assert_eq!(permission_rows(&four).unwrap().0[3]["label"], "No");
+        let path = "   2. Yes, and always allow access to /project/worktree";
+        let wrapped = format!("{}\n{}", "─".repeat(path.len() + 1),
+            four.replace("2. Always allow this directory", &format!("{path}\n      s/app from this project")));
+        assert_eq!(permission_rows(&wrapped).unwrap().0[1]["label"],
+            "Yes, and always allow access to /project/worktrees/app from this project");
         assert!(permission_rows(&screen.replace("2.", "5.")).is_none());
         assert!(permission_rows(&format!("{screen}\nReady")).is_none());
         assert!(permission_rows(&screen.replace("❯", "")).is_none());
