@@ -818,6 +818,7 @@ export function runnerGlobals(
     EFFORT: null,
     EFFORT_FLAG: { flag: "", text: "" },
     effortForTurn: () => ({ flag: "", text: "", changed: false }),
+    DIR: work,
     TURN_DIR: work,
     ERRF: join(work, "err.txt"),
     TRANSCRIPT_DIR: work,
