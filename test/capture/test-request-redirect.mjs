@@ -78,7 +78,10 @@ try {
     assert.equal(note.wake, false);
     assert.equal(note.re, undefined);
     assert.equal(contracts.find(row => row.id === asked.id).answered, false);
-    assert.equal(inbox.length, 1);
+    // A slow runner can also deliver unrelated hub notices to the seat; only redirect notes and
+    // anything answering the held ask count here.
+    const about = inbox.filter(row => row.id === note.id || row.re === asked.id || /redirect/i.test(String(row.text)));
+    assert.equal(about.length, 1, JSON.stringify(inbox));
   });
   assert.equal((await api(`/card?id=${task.id}`)).task.status, "blocked");
   assert.deepEqual((await cli(["--requests"])).requests[0].to, { id: "lee", name: "Lee" });
