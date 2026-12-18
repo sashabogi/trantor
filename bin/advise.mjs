@@ -260,13 +260,13 @@ async function hubAdvice(input, argv) {
 
 // ---- CLI ---- is-main guard via an ENCODED file URL: a hand-built `file://${argv[1]}` no-ops when the
 // install path holds a URL-reserved char (a SPACE in ".../Application Support/..."). See profile.mjs.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+async function main() {
   let input;
   const argv = process.argv.slice(2);
   if (!argv.includes("--demo")) {
     const stdin = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
     input = stdin ? JSON.parse(stdin) : { packages: [] };
-    if (input.cards || input.drafts || ["--card", "--snapshot", "--policy"].some((f) => argv.includes(f))) process.exit(await hubAdvice(input, argv));
+    if (input.cards || input.drafts || ["--card", "--snapshot", "--policy"].some((f) => argv.includes(f))) return hubAdvice(input, argv);
   }
   if (argv.includes("--demo")) {
     input = { task: "neon arcade game", packages: [
@@ -280,4 +280,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { world.record = await loadSeatRecord({ project: resolveProject(process.cwd()) }); } catch {}
   const out = advise(input, world);
   console.log(JSON.stringify(out, null, 2));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = (await main()) ?? 0;
 }
