@@ -2479,7 +2479,7 @@ mod tests {
         assert_eq!(permission_rows(&four).unwrap().0[3]["label"], "No");
         let path = "   2. Yes, and always allow access to /project/worktree";
         let wrapped = format!("{}\n{}", "─".repeat(path.len() + 1),
-            four.replace("2. Always allow this directory", &format!("{path}\n      s/app from this project")));
+            four.replace("   2. Always allow this directory", &format!("{path}\n      s/app from this project")));
         assert_eq!(permission_rows(&wrapped).unwrap().0[1]["label"],
             "Yes, and always allow access to /project/worktrees/app from this project");
         assert!(permission_rows(&screen.replace("2.", "5.")).is_none());
