@@ -1,15 +1,9 @@
 #!/usr/bin/env node
-// trantor stale-card reaper + manual sweep tests (2026-07-20).
-//
-// The board only advanced via active carding channels (crew turn reports, TodoWrite, git commit,
-// SubagentStart/Stop, focus hook); a broken channel — a crew seat torn down mid-flight, a fork that
-// crashed, a session that died — orphaned its card in whatever lane it was in FOREVER. prunePeers only
-// ever closed the ONE focus card, and only after a 6h peer TTL. hub.mjs now runs reapStaleCards():
-//   (a) a focus card closes to "done" once its session is OFFLINE past FOCUS_OFFLINE_MS (not 6h);
-//   (b) a doing work card whose OWNER is OFFLINE past REAP_GRACE_MS moves to "stale" with a card-log
-//       explanation — never a testing card (that is waiting for the operator) or an online owner's card;
-//   plus POST /sweep: the explicit "live seat forgot its card" path (preview-first, owner-liveness-agnostic).
-// These spin up the REAL hub.mjs with tiny time windows and assert the durable contract.
+// Exercise owner recovery and manual triage against real hubs with short reaper windows.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { captureStatus } from "../../lib/capture/status.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
 let pass = 0, fail = 0;
@@ -59,28 +53,51 @@ try {
   ok("testing card has no reaper stale log", !(testing?.log || []).some(l => l.by === "reaper"));
   f = after.filter(t => t.source === "session");
   ok("focus card auto-closed to done by the reaper (no /peers read)", f[0]?.status === "done", `(got "${f[0]?.status}")`);
+  const bundle = mkdtempSync(join(tmpdir(), "capture-reap-"));
+  try {
+    writeFileSync(join(bundle, "handoff.json"), JSON.stringify({ project: PROJ, tickets: { ticket: { card: wid } } }));
+    const request = async path => ({ status: 200, body: await A.get(path) });
+    const poll = async () => (await captureStatus({ bundle, request })).tickets[0];
+    const stalled = await poll();
+    ok("Capture preserves doing and signals stalled", stalled.status === "doing" && stalled.stalled === true);
+    const legacy = await captureStatus({ bundle, request: async path => path.startsWith("/capture/status")
+      ? { status: 200, body: { cards: [{ id: wid, status: "stale", thread: [1] }] } }
+      : request(path) });
+    ok("older hub status gets history without losing thread", legacy.tickets[0].stalled && legacy.tickets[0].status === "doing" && legacy.tickets[0].thread[0] === 1);
+    await A.post("/register", { session: "codex:reapA", project: PROJ });
+    await sleep(190);
+    const returned = (await tasksFor()).find(task => task.id === wid);
+    ok("returning owner restores doing and clears reaped marker", returned.status === "doing" && !returned._reaped);
+    ok("recovery recorded in history", returned.history.at(-1).from === "stale" && returned.history.at(-1).to === "doing");
+    const active = await poll();
+    ok("Capture clears stalled on recovery", active.status === "doing" && !active.stalled);
+  } finally { rmSync(bundle, { recursive: true, force: true }); }
 } catch (e) { fail++; console.log("  ✗ hubA threw:", e?.message || e, hubA.stderr ? `\n  stderr: ${hubA.stderr.slice(-300)}` : ""); }
 finally { await hubA.stop(); }
 
 // ── Hub B: the reaper must NOT touch a card whose owner is still ONLINE ──────────────────────────────
 const hubB = await startTestHub({
-  env: { RELAY_ONLINE_MS: "8000", RELAY_REAP_GRACE_MS: "200", RELAY_REAP_INTERVAL_MS: "120" },
+  env: { RELAY_ONLINE_MS: "8000", RELAY_TODO_STALE_MS: "100", RELAY_REAP_GRACE_MS: "200", RELAY_REAP_INTERVAL_MS: "120" },
 });
 try {
   const B = mk(hubB.base); const PROJ = "reapB";
   const c = await B.post("/task", { project: PROJ, title: "a live long-running task", status: "doing", assignee: "codex:reapB", by: "codex:reapB" });
   const wid = c?.task?.id;
+  const queued = await B.post("/task", { project: PROJ, title: "old todo", status: "todo", assignee: "codex:reapB", by: "codex:reapB" });
   // owner stays online (ONLINE_MS 8s ≫ test); grace is 200ms so the reaper WILL consider it, and must skip it
   await sleep(700);
-  const work = (await B.get(`/tasks?project=${PROJ}`)).tasks.find(t => t.id === wid);
+  const tasks = (await B.get(`/tasks?project=${PROJ}`)).tasks;
+  const expired = tasks.find(t => t.id === queued.task.id);
+  ok("an online owner does not reverse age expiry", expired.status === "stale" && expired.history.filter(move => move.to === "stale").length === 1);
+  const work = tasks.find(t => t.id === wid);
   ok("online-owner doing card is NOT reaped (live long task safe)", work?.status === "doing", `(got "${work?.status}")`);
 } catch (e) { fail++; console.log("  ✗ hubB threw:", e?.message || e, hubB.stderr ? `\n  stderr: ${hubB.stderr.slice(-300)}` : ""); }
 finally { await hubB.stop(); }
 
 // ── Hub C: manual /sweep — preview (dryRun), real move, project scoping, and triage OUT of stale ─────
-// Auto-reaper disabled by huge windows so ONLY /sweep acts.
+// Keep owners online through multiple reaper ticks after the manual sweep.
 const hubC = await startTestHub({
-  env: { RELAY_ONLINE_MS: "999999", RELAY_REAP_GRACE_MS: "999999", RELAY_REAP_INTERVAL_MS: "999999" },
+  env: { RELAY_ONLINE_MS: "999999", RELAY_REAP_GRACE_MS: "999999", RELAY_REAP_INTERVAL_MS: "100" },
 });
 try {
   const C = mk(hubC.base);
@@ -102,6 +119,7 @@ try {
   // real sweep of swA
   const real = await C.post("/sweep", { project: "swA", olderMs: 0, by: "host:swA" });
   ok("real sweep stales 3 cards", real?.swept === 3, `(got ${real?.swept})`);
+  await sleep(250);
   swA = (await C.get("/tasks?project=swA")).tasks;
   ok("both doing cards are now stale", swA.filter(t => t.status === "stale").length === 3);
   ok("the done card is untouched", swA.find(t => t.title === "already done")?.status === "done");

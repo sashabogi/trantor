@@ -99,9 +99,27 @@ function appendReaperStaleLog(t, reason, ts) {
   const lastSeen = seen ? `${humanMs(ts - seen)} ago` : "never";
   appendTaskLog(t, "reaper", `${reason}; owner last seen ${lastSeen}`, ts);
 }
+// Only reverse owner-offline moves. Manual sweeps and aged todos also set _reaped.
+function restoreOnlineCard(task, onCut) {
+  const move = task.history?.at(-1);
+  if (move?.to !== "stale" || move.by !== "reaper" || !cardOwnerOnline(task, onCut)) return false;
+  // Older hubs could also reap offline todos. Their log distinguishes them from age expiry.
+  if (move.from !== "doing" && !(move.from === "todo" && task.log?.some(entry =>
+    entry.by === "reaper" && entry.ts === move.ts && entry.text?.startsWith("owner offline")))) return false;
+  const t = copyTask(task);
+  const ts = now();
+  t.history.push({ from: "stale", to: move.from, by: "reaper", ts });
+  if (t.history.length > 60) t.history.splice(0, 20);
+  appendTaskLog(t, "reaper", `owner online → ${move.from}`, ts);
+  appendCardEvent("moved", t, "reaper", "stale", move.from);
+  t.status = move.from;
+  t.updated = ts;
+  delete t._reaped;
+  return true;
+}
 // The general stale-card reaper prunePeers never was. Every 60s: (a) close a focus card whose
 // session is OFFLINE past FOCUS_OFFLINE_MS; (b) stale an offline-owner doing card past REAP_GRACE_MS.
-// Testing (the operator's verdict) and online owners are NEVER touched — the owner-alive-but-idle
+// Testing (the operator's verdict) and online doing cards are NEVER reaped — the owner-alive-but-idle
 // case belongs to the explicit /sweep path (preview + confirm).
 function reapStaleCards() {
   const onCut = now() - ONLINE_MS;
@@ -111,7 +129,11 @@ function reapStaleCards() {
   let changed = false;
   for (const original of state.tasks) {
     let t = original;
-    if (t.status === "done" || t.status === "stale") continue;
+    if (t.status === "stale") {
+      if (restoreOnlineCard(t, onCut)) changed = true;
+      continue;
+    }
+    if (t.status === "done") continue;
     if (t.status === "testing") continue;
     if (t.status === "todo" && (t.updated || t.ts || 0) < now() - TODO_STALE_MS) {
       t = copyTask(t);
