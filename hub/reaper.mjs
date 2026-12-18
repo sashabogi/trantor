@@ -1,3 +1,5 @@
+import { hasContractText } from "../lib/turn-policy.mjs";
+
 export function createReaper({
   state, now, canon, appendCardEvent, appendEvent, appendTaskLog, copyTask, markDirty, sweepPresence,
   ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS, FOCUS_OFFLINE_MS, FOCUS_IDLE_MS,
@@ -275,6 +277,7 @@ function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, ov
   // ANY later direct reply + past the abandon window = moved on; age gates out-of-order completion.
   const latestDirectReply = new Map();
   for (const r of replies) {
+    if (r.kind === "ask") continue;
     if (r.ts > (latestDirectReply.get(r.from) || 0)) latestDirectReply.set(r.from, r.ts);
   }
   for (const c of out) {
@@ -284,6 +287,26 @@ function contractsFor(session, { project = "", windowMs = CONTRACT_WINDOW_MS, ov
     if (latest != null && c.ts < latest) c.disposition = "superseded";
   }
   return out;
+}
+
+// An inbox cursor proves receipt only. Check the sender's ledger, including transfers
+// and contracts older than the normal reporting window, before giving up a seat.
+function seatHasOpenContract(session) {
+  const senders = new Set();
+  const sent = new Set();
+  for (const m of state.messages) {
+    if (m.to === session && contractRecipientIsAnswerable(m) && !contractIsAck(m)) senders.add(m.from);
+    if (m.from === session && (m.kind === "contract" || hasContractText(m.text))) {
+      senders.add(session);
+      sent.add(m.id);
+    }
+  }
+  for (const sender of senders) {
+    const rows = contractsFor(sender, { windowMs: Number.MAX_SAFE_INTEGER });
+    if (rows.some(c => (c.to === session || sent.has(c.id)) &&
+      (c.disposition === "waiting" || c.disposition === "stalled"))) return true;
+  }
+  return false;
 }
 
 // Every session that has dispatched inside the ledger window. The reaper needs all of them; the
@@ -329,7 +352,7 @@ setInterval(reapAbandonedContracts, REAP_INTERVAL_MS).unref?.();
 
   return {
     closeFocusCard, closeFocus, linkCommitToFocus, prunePeers, cardOwnerOnline,
-    cardOwnerLastSeen, reapStaleCards, contractsFor, contractDispatchers,
+    cardOwnerLastSeen, reapStaleCards, contractsFor, contractDispatchers, seatHasOpenContract,
     reapAbandonedContracts,
   };
 }

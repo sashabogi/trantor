@@ -24,7 +24,7 @@ import { loadOrCreate } from "../lib/identity.mjs";
 import { signedHeaders } from "../lib/signed-fetch.mjs";
 import { ensureEnrolled } from "../lib/enroll.mjs";
 import { redactKeys } from "../lib/redact.mjs";
-import { writeTurnState } from "../lib/turnstate.mjs";
+import { readTurnState, writeTurnState } from "../lib/turnstate.mjs";
 import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../lib/seat-liveness.mjs";
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
 import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
@@ -2024,7 +2024,7 @@ async function resolveWakeCard(messages, { session }) {
     const bus = process.env.AGENT_BUS_DIR || process.env.RELAY_DATA_DIR || join(homedir(), ".agent-bus");
     const policy = seatRetirementPolicy(machineConfig, PROJ);
     const state = { persona: PERSONA, now: Date.now(), lastTurnAt, park: parkState,
-      owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: false, policy };
+      owed: pendingWake.length || awaitingAsk || budgetStop || PULSE_MS, turning: readTurnState(PERSONA, PROJ)?.phase === "working", policy };
     if (!seatRetirementReason({ ...state, cards: [] })) return;
     try {
       const result = await api(`/tasks?project=${encodeURIComponent(PROJ)}&fields=slim`);
@@ -2037,7 +2037,9 @@ async function resolveWakeCard(messages, { session }) {
       const reason = seatRetirementReason({ ...state, cards });
       if (!reason) return;
       const quiet = async () => {
-        const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1`);
+        const inbox = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=${cursor}&peek=1&retirement=1`);
+        if (!seatRetirementReason({ ...state, cards, turning: readTurnState(PERSONA, PROJ)?.phase === "working",
+          openContract: inbox.openContract !== false })) return false;
         return !inbox.superseded && !inbox.rewound && Array.isArray(inbox.messages) && !inbox.messages.some(shouldWake) && !pendingWake.length && !awaitingAsk && !budgetStop;
       };
       if (!await quiet()) return;

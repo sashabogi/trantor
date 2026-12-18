@@ -48,6 +48,10 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       if (AUTH_MODE !== "off" && !self && !owner) {
         return json(res, 403, { error: "only the session itself or a project owner removing an agent can unregister its peer" });
       }
+      // A dispatch can arrive between the runner's last peek and this request.
+      if (b.retiring === true && (peer?.phase === "working" || ctx.seatHasOpenContract(b.session))) {
+        return json(res, 409, { error: "seat has work", ok: false });
+      }
       delete state.peers[b.session];
       markDirty();
       await ctx.liveActivities?.peerChanged(b.session);
