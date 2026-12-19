@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.129 (2026-12-19)
+
+- The Inbox only asks you questions that were actually sent to you. Notices between agents, hub flags and replies meant for an orchestrator stay with that orchestrator.
+- A question's quick answers now come from whoever asked it. When it brings no choices you get a text box, not "Go ahead / No / Hold off for now".
+- A question clears by itself once it's answered or the card it's about moves on.
+
 ## Trantor 2.1.128 (2026-12-19)
 
 - Fixed: the Terminal tab drew sessions at the wrong width, so lines wrapped at mixed widths and started halfway across the pane. The terminal now starts at the pane's real size and keeps both ends in step when you resize the window, split the pane or switch between Chat and Terminal.
