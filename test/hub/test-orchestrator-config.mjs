@@ -51,5 +51,5 @@ test("MCP renews every minute, fails closed and reacquires after sleep", async (
   assert.equal(client.decorate("/dispatch", {}).orchestratorGeneration, 3);
   assert.deepEqual(client.decorate("/register", {}), {});
   await assert.rejects(client.beat(), /offline/);
-  assert.throws(() => client.decorate("/task/update", {}), /unavailable/);
+  assert.throws(() => client.decorate("/task/update", {}), /orchestrator lease lost: offline/);
 });

@@ -8,6 +8,7 @@ import { homedir, hostname } from "node:os";
 import { execSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveProject, hostId, resolveHubInfo, knownProjects, nonSeatReason, nestedProjects, readConfig as readBusConfig, handoffDir, readOrchSession, writeOrchSession, busDirFor } from "../lib/project.mjs";
+import { sameSessionInstances } from "../lib/session-instances.mjs";
 import { formatSubagentManifest } from "../lib/subagent-manifest.mjs";
 import { updateAvailable, maybeNotifyDesktop, readConfig } from "./lib/update-check.mjs";
 import { renderStateBlock, capSummary } from "./lib/handoff.mjs";
@@ -540,7 +541,8 @@ try {
     // contract). The dying twin's next /inbox or /poll answer tells its model to stand down —
     // the hub-enforced end of the twin message race. Best-effort; compact shows don't claim.
     if (claimed && stdinObj.session_id) {
-      await jpost(`${url}/instance/supersede`, { name: session, exceptInstanceId: String(stdinObj.session_id) }, session).catch(() => {});
+      await jpost(`${url}/instance/supersede`, { name: session, exceptInstanceId: String(stdinObj.session_id),
+        exceptInstanceIds: sameSessionInstances(session) }, session).catch(() => {});
     }
     let handoffCtx = "";
     handoffCtx += `<trantor-handoff id="${sanitize(handoff.id)}" from="${sanitize(handoff.machine)}" trigger="${sanitize(handoff.trigger)}" mode="${sanitize(handoff.mode === "unattended" ? "unattended" : "attended")}">\n`;

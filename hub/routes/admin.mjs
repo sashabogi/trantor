@@ -291,6 +291,11 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const name = String(b.name || "").slice(0, 200);
       const except = String(b.exceptInstanceId || "").slice(0, 200);
       if (!name) return json(res, 400, { error: "name required" });
+      if (b.exceptInstanceIds !== undefined && (!Array.isArray(b.exceptInstanceIds) ||
+          b.exceptInstanceIds.length > 100 || b.exceptInstanceIds.some(id => typeof id !== "string" || !id || id.length > 200))) {
+        return json(res, 400, { error: "exceptInstanceIds must be at most 100 instance ids" });
+      }
+      const spared = new Set([except, ...(b.exceptInstanceIds || [])]);
       if (AUTH_MODE !== "off") {
         const sameIdentity = auth?.identity && String(auth.identity.name || "") === name;
         const isOwner = scopeAllows(auth?.identity, "", "owner");
@@ -299,7 +304,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       let flipped = 0;
       for (const rec of Object.values(state.instances || {})) {
         if (rec.name !== name || rec.superseded) continue;
-        if (except && rec.instanceId === except) continue;
+        if (spared.has(rec.instanceId)) continue;
         rec.superseded = now(); rec.supersededBy = except || ""; flipped++;
       }
       if (flipped) markDirty();
