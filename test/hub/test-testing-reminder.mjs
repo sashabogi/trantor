@@ -11,7 +11,7 @@ const session = "studio:sample";
 
 function fixture() {
   let time = 10 * hour;
-  const card = { id: 17, project, source: "capture", status: "testing", assignee: "seat:sample",
+  const card = { id: 17, title: "Awaiting review", project, source: "capture", status: "testing", assignee: "seat:sample",
     ts: hour, updated: time, history: [{ from: "doing", to: "testing", ts: 6 * hour }] };
   const peer = { project, kind: "orch", lastSeen: time };
   const state = { seq: 0, messages: [], projectMeta: {}, tasks: [card], peers: { [session]: peer } };
@@ -38,7 +38,7 @@ test("one direct reminder per testing stay, even across reaper restarts and pres
   assert.equal(state.messages.length, 1);
   assert.equal(state.messages[0].to, session);
   assert.equal(state.messages[0].project, project);
-  assert.equal(state.messages[0].text, "#17 verified and waiting for you to close it, 4h");
+  assert.equal(state.messages[0].text, "Stale testing cards awaiting your review:\n#17 Awaiting review, 0.2 days in testing");
   peer.lastSeen = 0;
   tick();
   advance(10 * hour);
@@ -97,10 +97,86 @@ test("the running hub delivers once and drops moved cards from catch-up", async 
     const { task } = await post("/task", { project, title: "Awaiting review", status: "testing", ts: Date.now() - 5 * hour });
     await new Promise(resolve => setTimeout(resolve, 450));
     const inbox = await get(`/inbox?session=${session}&since=0`);
-    assert.deepEqual(inbox.messages.map(row => row.text), [`#${task.id} verified and waiting for you to close it, 5h`]);
+    assert.deepEqual(inbox.messages.map(row => row.text), [`Stale testing cards awaiting your review:\n#${task.id} Awaiting review, 0.2 days in testing`]);
     await post("/task/update", { id: task.id, status: "doing", by: session });
     assert.deepEqual((await get(`/catchup?project=${project}`)).staleTesting, []);
   } finally {
     await hub.stop();
   }
+});
+
+test("100 stale cards form one digest; unchanged sets stay silent and only additions are listed", () => {
+  const { state, card, tick, advance } = fixture();
+  state.tasks = Array.from({ length: 100 }, (_, index) => ({
+    ...card, id: index + 1, title: `Review item ${index + 1}`,
+  }));
+  advance(hour);
+  tick();
+  assert.equal(state.messages.length, 1);
+  const first = state.messages[0].text;
+  assert.equal(first.split("\n").filter(line => /^#/.test(line)).length, 30);
+  assert.match(first, /#1 Review item 1, 0.2 days in testing/);
+  assert.match(first, /and 70 more/);
+  advance(24 * hour);
+  tick();
+  assert.equal(state.messages.length, 1);
+  state.tasks.push(...[101, 102].map(id => ({ ...card, id, title: `New review ${id}` })));
+  advance(5 * hour);
+  tick();
+  assert.equal(state.messages.length, 2);
+  const next = state.messages[1].text;
+  assert.match(next, /#101 New review 101/);
+  assert.match(next, /#102 New review 102/);
+  assert.doesNotMatch(next, /#1 Review/);
+  assert.match(next, /100 other stale testing cards/);
+  state.tasks.splice(0, 50);
+  tick();
+  assert.equal(state.messages.length, 2);
+});
+
+test("additions wait for the four-hour window and cards that leave are not announced", () => {
+  const { state, card, tick, advance } = fixture();
+  advance(hour);
+  tick();
+  state.tasks.push({ ...card, id: 18, title: "Pending addition" });
+  advance(hour);
+  tick();
+  assert.equal(state.messages.length, 1);
+  state.tasks.push({ ...card, id: 19, title: "Leaves before digest" });
+  tick();
+  state.tasks.pop();
+  advance(3 * hour);
+  tick();
+  assert.equal(state.messages.length, 2);
+  assert.match(state.messages[1].text, /#18 Pending addition/);
+  assert.doesNotMatch(state.messages[1].text, /#19/);
+});
+
+test("digest memory survives serialization and recipients remain independent", () => {
+  const { state, card, tick, advance } = fixture();
+  const other = "studio:other";
+  state.peers[other] = { project: "other", kind: "orch", lastSeen: 11 * hour };
+  state.tasks.push({ ...card, id: 18, project: "other" });
+  advance(hour);
+  tick();
+  assert.deepEqual(state.messages.map(message => message.to).sort(), [other, session].sort());
+  state.projectMeta = JSON.parse(JSON.stringify(state.projectMeta));
+  advance(24 * hour);
+  state.peers[other].lastSeen = 35 * hour;
+  tick();
+  assert.equal(state.messages.length, 2);
+});
+
+test("long titles leave room for the overflow count within the bus message limit", () => {
+  const { state, card, tick, advance } = fixture();
+  state.tasks = Array.from({ length: 100 }, (_, id) => ({
+    ...card, id, title: "Long title ".repeat(50),
+  }));
+  advance(hour);
+  tick();
+  const text = state.messages[0].text;
+  const listed = text.split("\n").filter(line => /^#/.test(line)).length;
+  assert.ok(listed > 0 && listed <= 30);
+  assert.ok(text.length < 2000);
+  assert.ok(text.endsWith(`and ${100 - listed} more`));
 });
