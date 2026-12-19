@@ -3,7 +3,7 @@
 // the session's own inbox to its own model through the harness (never by driving a terminal: /send's
 // self-asserted `from` made that an injection path). A Stop hook printing {"decision":"block"} makes
 // the model continue. Rules: DIRECT messages only; stop_hook_active → allow; peek before claiming; any error → allow.
-import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, mkdirSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { resolveProject, hostId, busDir } from "../lib/project.mjs";
 import { signedGet } from "./lib/api.mjs";   // signed: enforce hubs 401 unsigned reads — unsigned, T2 delivery is silently dead
 import { ledgerPaths, ensureStart, anchorCursor, readCursor, readCursorStrict, writeCursor } from "./lib/inbox-ledger.mjs";
 import { readArm, clearArm, markHandedOff, subagentsActive } from "./lib/handoff.mjs";
+import { unfiledQuestionTurn } from "./lib/await-operator.mjs";
 
 import { completeHandoffRecap, markHandoffReadReminder } from "./lib/handoff-claims.mjs";
 
@@ -41,20 +42,19 @@ const OVERDUE_MS = (() => {
   return Number.isFinite(n) && n >= 0 ? n : 10 * 60 * 1000;
 })();
 
-function stalledSeenPath(session) {
+function seenPath(kind, session) {
   const safe = String(session).replace(/[^A-Za-z0-9_.-]/g, "_");
-  return join(busDir(), `stop-stalled-seen-${safe}.json`);
+  return join(busDir(), `stop-${kind}-seen-${safe}.json`);
 }
 
-function readStalledSeen(session) {
+function readSeen(path) {
   try {
-    const ids = JSON.parse(readFileSync(stalledSeenPath(session), "utf8"));
+    const ids = JSON.parse(readFileSync(path, "utf8"));
     return new Set(Array.isArray(ids) ? ids.map(String) : []);
   } catch { return new Set(); }
 }
 
-function writeStalledSeen(session, seen) {
-  const path = stalledSeenPath(session);
+function writeSeen(path, seen) {
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -65,6 +65,18 @@ function writeStalledSeen(session, seen) {
     try { unlinkSync(tmp); } catch {}
     return false;
   }
+}
+
+function remindUnfiledQuestion(input, project, instanceId) {
+  if (!project || process.env.TRANTOR_ORCH !== project || process.env.TRANTOR_SEAT ||
+      process.env.RELAY_AGENT || input.agent_id || !instanceId) return false;
+  const turn = unfiledQuestionTurn(input.transcript_path, input.last_assistant_message);
+  if (!turn) return false;
+  const path = seenPath("question", instanceId);
+  if (readSeen(path).has(turn) || !writeSeen(path, [turn])) return false;
+  const reason = "File the open question now with relay_ask to person:<id> for the owner or named manager, or to recorder for a Capture ticket question.";
+  process.stdout.write(JSON.stringify({ decision: "block", reason }));
+  return true;
 }
 
 async function stalledContractCheck({ session, project, instanceId }) {
@@ -85,7 +97,8 @@ async function stalledContractCheck({ session, project, instanceId }) {
   const abandoned = contracts.filter(c => c.disposition === "abandoned");
   if (!stalled.length) return allow();
 
-  const seen = readStalledSeen(session);
+  const path = seenPath("stalled", session);
+  const seen = readSeen(path);
   const fresh = stalled.filter(c => !seen.has(String(c.id)));
   if (!fresh.length) {
     process.stderr.write(`[trantor] ${stalled.length} stalled contract(s) already surfaced for ${sanitize(session)}; allowing stop\n`);
@@ -94,7 +107,7 @@ async function stalledContractCheck({ session, project, instanceId }) {
   for (const contract of stalled) seen.add(String(contract.id));
   // Persist before blocking: if the harness stops this process immediately after reading stdout,
   // the next Stop must still know this exact stalled episode was already surfaced.
-  if (!writeStalledSeen(session, seen)) return allow();
+  if (!writeSeen(path, seen)) return allow();
 
   const mins = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)}m` : `${Math.round(ms / 1000)}s`);
   // #15653: a budget-held seat stays online and used to read as running. Its status names the hold
@@ -215,7 +228,10 @@ async function main() {
   } catch { return allow(); }        // hub down — never trap the session
 
   const direct = messages.filter(m => m.to === session);
-  if (!direct.length) return stalledContractCheck({ session, project, instanceId });
+  if (!direct.length) {
+    if (remindUnfiledQuestion(input, project, instanceId)) return process.exit(0);
+    return stalledContractCheck({ session, project, instanceId });
+  }
 
   // Committed now: claim delivery for real so neither inbox-deliver nor the deferred waker repeats it.
   let next = Math.max(floor, ...direct.map(m => Number(m?.id) || 0));
