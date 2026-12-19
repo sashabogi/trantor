@@ -22,6 +22,7 @@ export type IntakeResult = {
 
 export type Card = CaptureOrigin & {
   needsApproval?: boolean;
+  history?: { from: string; to: string; ts: number; by?: string }[];
   id: number; project: string; title: string; status: string;
   assignee?: string; source?: string; difficulty?: string; model?: string;
   /** The SIGNED identity that actually moved the card into doing/testing/done — evidence, where
@@ -110,6 +111,9 @@ export type Message = {
   project?: string; text: string; refs?: number[];
   /** The sender's message kind (ask, alert, status, delivery…); absent on plain sends. */
   kind?: string;
+  re?: number;
+  options?: string[];
+  inboxQuestion?: { state: "open" | "resolved" | "stale" | "excluded"; reason?: string };
 };
 
 export type Peer = {

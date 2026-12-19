@@ -50,7 +50,7 @@ export function useInboxData(client: HubClient) {
     void load();
     const timer = setInterval(() => void load(), 30_000);
     const off = client.streamEvents(event => {
-      if (event.type.startsWith("intake.") || event.type === "message" || event.type.startsWith("proposal.") || event.type.startsWith("hold.")) void load();
+      if (["created", "moved", "updated"].includes(event.type) || event.type.startsWith("intake.") || event.type === "message" || event.type.startsWith("proposal.") || event.type.startsWith("hold.")) void load();
     });
     return () => { alive = false; clearInterval(timer); off(); };
   }, [client]);

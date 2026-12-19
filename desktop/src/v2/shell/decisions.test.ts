@@ -5,7 +5,7 @@ import { decisionsByProject } from "./decisions";
 
 const proposal = (id: number, project: string): Proposal => ({ id, project, session: "codex:p", scope: "edit", condition: "t", exclusions: "none", status: "pending", ts: id });
 const hold = (id: number, project: string): FileHold => ({ id, project, session: "a:p", other: "b:p", file: "a.ts", status: "pending", ts: id });
-const question = (id: number, from: string, project?: string, refs?: number[]): Message => ({ id, ts: id, from, to: "me", text: "ok?", project, refs });
+const question = (id: number, from: string, project?: string, refs?: number[]): Message => ({ id, ts: Date.now(), from, to: "owner", kind: "ask", text: "ok?", project, refs });
 
 it("counts questions, proposals and held edits per project, one source for rail, bell and button", () => {
   const items = makeInboxItems({

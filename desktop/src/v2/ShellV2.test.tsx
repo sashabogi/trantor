@@ -43,7 +43,7 @@ beforeEach(() => {
     if (overrides.has(command)) return overrides.get(command);
     if (command === "known_projects") return ["example-project-c", "trantor"];
     if (command === "hub_for_project") return "http://127.0.0.1:4477";
-    if (command === "identity_name") return "operator";
+    if (command === "identity_name") return "owner";
     // #13987 drill: the chat column now always mounts Chat, which polls handoff state.
     if (command === "handoff_states") return [];
     if (command === "local_sessions") return [{ project: "trantor", status: "working" }];
@@ -192,7 +192,7 @@ describe("ShellV2", () => {
 
   it("offers Settings without a classic switch in the account menu", async () => {
     await mount();
-    await click('button[aria-label="Account: operator"]');
+    await click('button[aria-label="Account: owner"]');
     const item = [...host.querySelectorAll('[role="menu"] [role="menuitem"]')].find(b => b.textContent === "Back to classic");
     expect(item).toBeUndefined();
     expect(host.querySelector('[role="menu"]')?.textContent).toContain("Settings");
@@ -423,7 +423,7 @@ describe("ShellV2", () => {
       calls.push(command);
       if (command === "known_projects") return ["trantor"];
       if (command === "hub_for_project") return "http://127.0.0.1:4477";
-      if (command === "identity_name") return "operator";
+      if (command === "identity_name") return "owner";
       if (command === "handoff_states") return [];
       if (command === "local_sessions") return [{ project: "trantor", status: "working" }];
       if (command === "plugin:event|listen") return 1;
@@ -502,7 +502,7 @@ describe("ShellV2 reopen state", () => {
   });
 
   it("clicking an inbox-only waiting item opens that item in Inbox (#16266)", async () => {
-    const messages = [{ id: 162667, from: "trantor-duty", to: "operator", project: "trantor-duty", text: "Choose the next step", ts: Date.now() - 13 * 3600_000 }];
+    const messages = [{ id: 162667, from: "trantor-duty", to: "owner", kind: "ask", project: "trantor-duty", text: "Choose the next step", ts: Date.now() - 13 * 3600_000 }];
     overrides.set("hub_request", { status: 200, body: JSON.stringify({ ...JSON.parse(EMPTY), messages }) });
     await mount();
     expect(host.querySelector("[data-bar-waiting]")?.textContent).toBe("1 waiting");
@@ -523,7 +523,7 @@ describe("ShellV2 reopen state", () => {
       if (command === "orchestrator_states") return {};
       if (command === "known_projects") return ["example-project-c", "trantor"];
       if (command === "hub_for_project") return "http://127.0.0.1:4477";
-      if (command === "identity_name") return "operator";
+      if (command === "identity_name") return "owner";
       if (command === "machine_id") return "workstation";
       if (command === "handoff_states") return [];
       if (command === "herdr_seats") return "[]";
@@ -536,7 +536,7 @@ describe("ShellV2 reopen state", () => {
         // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
         const path = String((args as { path?: string })?.path ?? "");
         if (path.startsWith("/peers")) return { status: 200, body: JSON.stringify({ peers }) };
-        if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162666, from: "codex-8:trantor", to: "operator", project: "trantor", text: "Approval required", ts: now }], cursor: 0 }) };
+        if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162666, from: "codex-8:trantor", to: "owner", kind: "ask", project: "trantor", text: "Approval required", ts: now }], cursor: 0 }) };
         return { status: 200, body: EMPTY };
       }
       return null;
@@ -570,7 +570,7 @@ describe("ShellV2 reopen state", () => {
       if (command === "orchestrator_states") return {};
       if (command === "known_projects") return ["example-project-c", "trantor"];
       if (command === "hub_for_project") return "http://127.0.0.1:4477";
-      if (command === "identity_name") return "operator";
+      if (command === "identity_name") return "owner";
       if (command === "machine_id") return "host-a";
       if (command === "machine_list") return JSON.stringify({ machines: [] });
       if (command === "handoff_states") return [];

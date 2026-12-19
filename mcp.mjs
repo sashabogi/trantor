@@ -825,17 +825,18 @@ async function crewQuestionTarget(task, card) {
 server.tool("relay_ask", "Ask a blocking question without forfeiting the contract. Seats ask the contract sender privately, falling back to the project orchestrator. Only the orchestrator can ask the recorder of a Capture ticket. The answer resumes this session. End your turn after sending.",
   { card: z.number(),
     question: z.string().describe("the one missing fact, stated precisely"),
-    to: z.union([z.enum(["crew", "recorder"]), z.string().regex(/^person:.+/)]).optional().describe("Defaults to crew. Use person:<name> or person:<id> for a roster person. Only an orchestrator may select recorder on a Capture card.") },
-  async ({ card, question, to = "crew" }) => {
+    options: z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional().describe("Two to four answer choices written for this question. Omit for free text only."),
+    to: z.union([z.enum(["crew", "recorder", "owner"]), z.string().regex(/^person:.+/)]).optional().describe("Defaults to crew. Use owner for the operator mailbox, or person:<name> or person:<id> for a roster person. Only an orchestrator may select recorder on a Capture card.") },
+  async ({ card, question, options, to = "crew" }) => {
     // Append-only log rule, same as relay_send: a secret is refused BEFORE anything reaches the hub.
-    const scrub = assertNoSecrets(question);
+    const scrub = assertNoSecrets([question, ...(options ?? [])].join("\n"));
     if (!scrub.ok) return { content: [{ type: "text", text: `REFUSED — not sent. Credential-shaped string(s) detected: ${scrub.kinds.join(", ")}. Remove them and resend.` }], isError: true };
     const { task } = await api("GET", `/card?project=${encodeURIComponent(PROJECT)}&id=${card}`);
     if (!task) return { content: [{ type: "text", text: `${PROJECT}: no card #${card}` }], isError: true };
-    const payload = { from: SESSION, project: PROJECT, kind: "ask", text: `❓ ask on #${card}: ${question}` };
-    if (to.startsWith("person:")) {
+    const payload = { from: SESSION, project: PROJECT, kind: "ask", text: `❓ ask on #${card}: ${question}`, ...(options ? { options } : {}) };
+    if (to === "owner" || to.startsWith("person:")) {
       const sent = await api("POST", "/send", { ...payload, to });
-      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to} on request #${sent.request}. Your turn stays owed; the answer resumes this session. End your turn now.` }] };
+      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to}${sent.request ? ` on request #${sent.request}` : ""}. Your turn stays owed; the answer resumes this session. End your turn now.` }] };
     }
     if (to === "recorder") {
       if (task.source !== "capture" || KIND.kind !== "orch") return { content: [{ type: "text", text: "Only the orchestrator can ask the recorder on a Capture ticket. Seats should ask their orchestrator with to: crew." }], isError: true };

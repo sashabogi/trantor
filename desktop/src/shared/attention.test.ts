@@ -116,10 +116,10 @@ describe("latestCardForSeat and isPendingAskMessage", () => {
   });
 
   it("distinguishes blocking asks from deliveries, status notices and stale or answered messages", () => {
-    const ask: Message = { id: 9001, ts: 100, from: "codex-8:trantor", to: "operator", project: "trantor", kind: "ask", text: "Need staging token" };
-    const question: Message = { id: 9002, ts: 200, from: "glm-5:trantor", to: "operator", project: "trantor", text: "Ship behind a flag?" };
-    const delivery: Message = { id: 9003, ts: 300, from: "kimi-9:trantor", to: "operator", project: "trantor", kind: "delivery", text: "Finished #42?" };
-    const dryRun: Message = { id: 9004, ts: 400, from: "duty:trantor", to: "operator", project: "trantor", kind: "alert", text: "No action needed?" };
+    const ask: Message = { id: 9001, ts: Date.now(), from: "codex-8:trantor", to: "owner", project: "trantor", kind: "ask", text: "Need staging token" };
+    const question: Message = { id: 9002, ts: Date.now(), from: "glm-5:trantor", to: "owner", project: "trantor", kind: "ask", text: "Ship behind a flag?" };
+    const delivery: Message = { id: 9003, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "delivery", text: "Finished #42?" };
+    const dryRun: Message = { id: 9004, ts: Date.now(), from: "duty:trantor", to: "owner", project: "trantor", kind: "alert", text: "No action needed?" };
     const all = [ask, question, delivery, dryRun];
     expect(isPendingAskMessage(ask, all, [])).toBe(true);
     expect(isPendingAskMessage(question, all, [])).toBe(true);
@@ -131,13 +131,13 @@ describe("latestCardForSeat and isPendingAskMessage", () => {
   });
 
   it("treats a question as pending by the Inbox's own rule, question mark or not (#16267)", () => {
-    const plain: Message = { id: 9005, ts: 500, from: "trantor-duty:trantor", to: "operator", project: "trantor", text: "Please choose the next step" };
-    const statusQuestion: Message = { id: 9006, ts: 600, from: "codex-8:trantor", to: "operator", project: "trantor", kind: "status", text: "Rebased onto main. Ship it?" };
-    const superseded: Message = { id: 9007, ts: 700, from: "kimi-9:trantor", to: "operator", project: "trantor", text: "Use the old token" };
-    const again: Message = { id: 9008, ts: 800, from: "kimi-9:trantor", to: "operator", project: "trantor", text: "Never mind, use the new token" };
+    const plain: Message = { id: 9005, ts: Date.now(), from: "trantor-duty:trantor", to: "owner", project: "trantor", kind: "ask", text: "Please choose the next step" };
+    const statusQuestion: Message = { id: 9006, ts: Date.now(), from: "codex-8:trantor", to: "owner", project: "trantor", kind: "status", text: "Rebased onto main. Ship it?" };
+    const superseded: Message = { id: 9007, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "ask", text: "Use the old token" };
+    const again: Message = { id: 9008, ts: Date.now(), from: "kimi-9:trantor", to: "owner", project: "trantor", kind: "ask", text: "Never mind, use the new token" };
     const all = [plain, statusQuestion, superseded, again];
     expect(isPendingAskMessage(plain, all, [])).toBe(true);
-    expect(isPendingAskMessage(statusQuestion, all, [])).toBe(true);
+    expect(isPendingAskMessage(statusQuestion, all, [])).toBe(false);
     expect(isPendingAskMessage(superseded, all, [])).toBe(false);
     expect(isPendingAskMessage(again, all, [])).toBe(true);
     // The Inbox's Needs you selection names exactly the same messages.
@@ -184,7 +184,7 @@ describe("rankFleetSeats and waitingSeats", () => {
   });
 
   it("respects seen deliveries and seen seats", () => {
-    const msg: Message = { id: 9100, ts: NOW - 2_000, from: "glm-5:proj-a", to: "operator", project: "proj-a", kind: "delivery", text: "Card done" };
+    const msg: Message = { id: 9100, ts: NOW - 2_000, from: "glm-5:proj-a", to: "owner", project: "proj-a", kind: "delivery", text: "Card done" };
     const peers: Peer[] = [{ session: "glm-5:proj-a", project: "proj-a", online: true, lastSeen: NOW - 2_000, status: "idle", kind: "agent" }];
     expect(rankFleetSeats({ peers, messages: [msg], now: NOW })[0]?.attention.rank).toBe("done");
     markSeen(9100);
@@ -197,7 +197,7 @@ describe("rankFleetSeats and waitingSeats", () => {
       { session: "glm-7:proj-a", project: "proj-a", online: true, lastSeen: NOW - 2 * 60_000, status: "working · card 16259", kind: "agent" },
       { session: "trantor-duty:proj-b", project: "proj-b", online: true, lastSeen: NOW - 60_000, status: "idle", kind: "agent" },
     ];
-    const question: Message = { id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "operator", project: "proj-b", text: "Please choose the next step" };
+    const question: Message = { id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "owner", project: "proj-b", kind: "ask", text: "Please choose the next step" };
     const plainOrder = ["glm-7", "trantor-duty", "kimi-3"];
 
     const ranked = rankFleetSeats({ peers, messages: [question], now: NOW });

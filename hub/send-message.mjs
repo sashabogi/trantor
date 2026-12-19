@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { recordPersonQuestion, resolvePerson } from "./people.mjs";
 import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
 import { asString } from "../lib/decode.mjs";
@@ -5,6 +6,8 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { captureKey, findCapture, rememberCapture } from "./capture-keys.mjs";
 import { stampContractDelivery } from "../lib/contract-delivery.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
+
+const askOptions = z.array(z.string().trim().min(1).max(500)).min(2).max(4).optional();
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
@@ -58,7 +61,11 @@ export function sendMessage(ctx, auth, b, recorder) {
   const reply = (code, payload) => ({ code, payload });
   const text = stripNulText(b.text);
   if (!b.from || !text.trim()) return reply(400, { error: "from and non-empty text required" });
-  const secretCheck = assertNoSecrets(text);
+  const choices = askOptions.safeParse(b.options);
+  if (!choices.success || (b.options !== undefined && b.kind !== "ask")) {
+    return reply(400, { error: "Ask options must contain two to four non-empty choices" });
+  }
+  const secretCheck = assertNoSecrets([text, ...(choices.data ?? [])].join("\n"));
   if (!secretCheck.ok) return reply(400, { error: "secret detected", kinds: secretCheck.kinds || [] });
   if (auth?.identity && String(b.from) !== String(auth.identity.name || "")) return reply(403, { error: "from must match signer" });
   const cpg = crossProjectGuard(auth, "/send", b);
@@ -94,6 +101,7 @@ export function sendMessage(ctx, auth, b, recorder) {
   const msg = { id: ++state.seq, ts: now(), from: b.from || "anon", to: person ? `person:${person.id}` : b.to || "all", text, project };
   if (re) msg.re = re;
   if (kind) msg.kind = kind;
+  if (choices.data) msg.options = choices.data;
   if (b.wake === false) msg.wake = false;
   stampContractDelivery(msg, state.messages);
   const peer = state.peers[msg.from];
@@ -180,7 +188,7 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
       }
     }
     const from = t.status;
-    (t.history ||= []).push({ from, to, by: msg.from, ts: now() });
+    (t.history ||= []).push({ from, to, by: msg.from, ts: kind === "ask" ? msg.ts : now() });
     if (t.history.length > 40) t.history.splice(0, 10);
     t.status = to; t.updated = now();
     appendTaskLog(t, msg.from, noteText); appendCardEvent("moved", t, msg.from, from, to); markDirty();

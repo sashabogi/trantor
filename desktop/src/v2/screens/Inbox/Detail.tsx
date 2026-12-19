@@ -11,8 +11,6 @@ import { ago } from "../../../shared/time";
 import type { Card, HubClient, Peer } from "../../../shared/api/client";
 import type { HoldItem, InboxItem, MessageItem, ProposalItem } from "./model";
 
-const QUICK_ANSWERS = ["Go ahead", "No", "Hold off for now"] as const;
-
 type DetailProps = {
   client: HubClient;
   item: InboxItem;
@@ -77,10 +75,10 @@ function MessageDetail({ client, item, cards, onSettled, onOpenCard }: Omit<Deta
       <CardRefs item={item} cards={cards} onOpenCard={onOpenCard} />
       {!blocked && (
         <>
-          <div role="group" aria-label="Quick answers" className="flex flex-wrap items-center gap-1.5">
+          {!!item.message.options?.length && <div role="group" aria-label="Quick answers" className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-v2-small text-[var(--v2-muted)]">Quick answer</span>
-            {QUICK_ANSWERS.map(answer => <Button key={answer} disabledReason={busy ? "Sending…" : null} onClick={() => void reply(answer)}>{answer}</Button>)}
-          </div>
+            {item.message.options.map(answer => <Button key={answer} disabledReason={busy ? "Sending…" : null} onClick={() => void reply(answer)}>{answer}</Button>)}
+          </div>}
           <Composer2 value={text} onChange={setText} onSend={value => void reply(value)}
             sendHint="⏎ send" label={`Answer ${seatLabel(item.from)}`} placeholder={`Answer ${seatLabel(item.from)} in your own words (it reads this as the answer)`}
             agent={item.from} model={{ id: "not-reported", label: "model not reported" }} contextPct={null}

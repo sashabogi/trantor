@@ -205,6 +205,10 @@ struct RelayQuestionCard: View {
                 } else if case .alreadyDecided(let message) = state {
                     Text(message)
                 } else {
+                    ForEach(ask.options ?? [], id: \.self) { option in
+                        Button(option) { Task { await store.reply(to: ask, text: option) } }
+                            .disabled(state?.isBusy == true)
+                    }
                     TextField("Reply", text: draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).disabled(state?.isBusy == true)
                         .accessibilityIdentifier("relay.reply.\(ask.id)")

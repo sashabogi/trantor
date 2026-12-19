@@ -382,19 +382,33 @@ public struct BusMessage: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var project: String
     public var re: Int
     public var kind: String
+    public var options: [String]?
+    public var inboxQuestion: InboxQuestionState?
     public init(id: Int, ts: Double = 0, from: String = "", to: String = "all", text: String = "",
-                project: String = "", re: Int = 0, kind: String = "") {
+                project: String = "", re: Int = 0, kind: String = "", options: [String]? = nil,
+                inboxQuestion: InboxQuestionState? = nil) {
         self.id = id; self.ts = ts; self.from = from; self.to = to; self.text = text
         self.project = project; self.re = re; self.kind = kind
+        self.options = options; self.inboxQuestion = inboxQuestion
     }
-    enum CodingKeys: String, CodingKey { case id, ts, from, to, text, project, re, kind }
+    enum CodingKeys: String, CodingKey { case id, ts, from, to, text, project, re, kind, options, inboxQuestion }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenientInt(.id); ts = c.lenientDouble(.ts); from = c.lenientString(.from)
         to = c.lenientString(.to); text = c.lenientString(.text); project = c.lenientString(.project)
         re = c.lenientInt(.re); kind = c.lenientString(.kind)
+        options = try c.decodeIfPresent([String].self, forKey: .options)
+        inboxQuestion = try c.decodeIfPresent(InboxQuestionState.self, forKey: .inboxQuestion)
     }
     public var isAsk: Bool { kind == "ask" }
+    public var isOperatorQuestion: Bool { isAsk && (to == "owner" || (to.hasPrefix("person:") && to.count > 7)) }
+    public var waitsOnOperator: Bool { isOperatorQuestion && (inboxQuestion == nil || inboxQuestion?.state == "open") }
+}
+
+public struct InboxQuestionState: Codable, Equatable, Sendable, Hashable {
+    public var state: String
+    public var reason: String?
+    public init(state: String, reason: String? = nil) { self.state = state; self.reason = reason }
 }
 
 // MARK: - Response envelopes

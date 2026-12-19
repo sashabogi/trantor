@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { HubClient, type Card, type HubEvent, type Message, type Peer, type Proposal } from "../../../shared/api/client";
+import { HubClient, type Card, type HubEvent, type Message, type Proposal } from "../../../shared/api/client";
 import { hasSeen } from "../../../shared/seen";
 import { openInboxItem, takeInboxItem } from "../../shell/inboxIntent";
 import { takeMessagesFocus } from "../../shell/messagesFocus";
@@ -16,36 +16,17 @@ import { asksSomething, makeInboxItems, questionWaits, rankInboxItems, splitStal
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const message = (id: number, from: string, refs: number[] = [], ts = id * 1000): Message => ({
-  id, from, to: "operator", project: "trantor", text: `Question ${id}`, refs, ts,
+const message = (id: number, from: string, refs: number[] = [], ts = Date.now() - 10_000 + id): Message => ({
+  id, from, to: "owner", kind: "ask", project: "trantor", text: `Question ${id}`, refs, ts,
 });
 const card = (id: number, status: string): Card => ({ id, status, project: "trantor", title: `Card ${id}` });
 
 describe("Inbox model", () => {
-  it("ranks using the shared attention order (needs-you > done > working > idle), most recent first inside each rank (#16258)", () => {
-    const now = Date.now();
-    const online: Peer = { session: "codex-8", project: "trantor", lastSeen: now };
-    const finished: Peer = { session: "deepseek-2", project: "trantor", status: "done", online: true, lastSeen: now - 2_000 };
-    const offline: Peer = { session: "glm-5", project: "trantor", lastSeen: now - 600_000 };
-    const items = makeInboxItems({
-      messages: [
-        message(1, "codex-8", [11], 100),
-        message(2, "glm-5", [11, 12], 50),
-        message(5, "deepseek-2", [], 75),
-      ],
-      proposals: [{ id: 3, session: "kimi-9", project: "trantor", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: 300 }],
-      holds: [{ id: 4, project: "trantor", file: "src/a.ts", session: "codex-8", other: "glm-5", status: "pending", ts: 200 }],
-      peers: [], cards: [card(11, "doing"), card(12, "todo"), card(13, "done")],
-    });
-    // Without peers: holds and proposals are needs-you (most recent first), then plain messages (most recent first).
-    expect(rankInboxItems(items).map(item => item.key)).toEqual([
-      "proposal-trantor-3", "hold-trantor-4", "message-1", "message-5", "message-2",
-    ]);
-    // With peers: needs-you (proposal, hold), then done (deepseek-2), then working (codex-8), then idle (glm-5).
-    expect(rankInboxItems(items, "ranked", [offline, online, finished]).map(item => item.key)).toEqual([
-      "proposal-trantor-3", "hold-trantor-4", "message-5", "message-1", "message-2",
-    ]);
-    expect(rankInboxItems(items, "newest")[0]?.key).toBe("proposal-trantor-3");
+  it("ranks live questions with operator approvals even when the sender is offline", () => {
+    const items = makeInboxItems({ messages: [message(1, "codex-8", [11]), message(2, "glm-5", [11])],
+      proposals: [], holds: [], peers: [], cards: [card(11, "blocked")] });
+    expect(rankInboxItems(items, "ranked", [{ session: "glm-5", online: false }]).map(item => item.key))
+      .toEqual(["message-2", "message-1"]);
   });
 
   it("groups superseded and fully closed questions as stale with their reasons", () => {
@@ -66,13 +47,13 @@ describe("Inbox model", () => {
       text: "DRY RUN: nothing was stopped. No action needed; the guardian is observing. resource guardian: observed 6465 ibkr-app" };
     const statusNote: Message = { ...message(31, "codex-8"), kind: "status", text: "Rebased onto main, tests green." };
     const askingAlert: Message = { ...message(32, "codex-8"), kind: "alert", text: "ibkr-app holds 9 GiB. Stop it?" };
-    const plain: Message = { ...message(33, "glm-5"), text: "Ship the fix behind the flag or wait for review" };
-    const noReply: Message = { ...message(34, "glm-5"), text: "FYI the hub restarted; no reply needed." };
-    expect([dryRun, statusNote, askingAlert, plain, noReply].map(asksSomething)).toEqual([false, false, true, true, false]);
+    const plain: Message = { ...message(33, "glm-5"), kind: undefined, text: "Ship the fix behind the flag or wait for review" };
+    const noReply: Message = { ...message(34, "glm-5"), kind: "status", text: "FYI the hub restarted; no reply needed." };
+    expect([dryRun, statusNote, askingAlert, plain, noReply].map(asksSomething)).toEqual([false, false, false, false, false]);
     const items = makeInboxItems({ messages: [dryRun, statusNote, askingAlert, plain, noReply], proposals: [], holds: [], peers: [], cards: [] });
-    expect(items.map(item => item.key)).toEqual(["message-32", "message-33"]);
+    expect(items).toEqual([]);
     expect(questionWaits(dryRun, [dryRun], [])).toBe(false);
-    expect(questionWaits(askingAlert, [askingAlert], [])).toBe(true);
+    expect(questionWaits(askingAlert, [askingAlert], [])).toBe(false);
   });
 });
 
@@ -87,7 +68,7 @@ describe("InboxScreen", () => {
       setItem: (key: string, value: string) => { storage.set(key, value); },
       removeItem: (key: string) => { storage.delete(key); }, clear: () => storage.clear(), key: () => null, length: 0,
     });
-    mockIPC(command => command === "identity_name" ? "operator" : command === "plugin:event|listen" ? 1 : null);
+    mockIPC(command => command === "identity_name" ? "owner" : command === "plugin:event|listen" ? 1 : null);
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -104,7 +85,7 @@ describe("InboxScreen", () => {
 
   it("groups a hand-off, scopes File to its IDs and leaves other sessions waiting", async () => {
     const client = new HubClient("http://test");
-    mockIPC(command => command === "identity_name" ? "operator" : command === "known_projects" ? ["demo"] : null);
+    mockIPC(command => command === "identity_name" ? "owner" : command === "known_projects" ? ["demo"] : null);
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [], cursor: 0 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
     vi.spyOn(client, "policy").mockResolvedValue({ autonomy: { "*": 4 }, links: [] });
@@ -233,7 +214,7 @@ describe("InboxScreen", () => {
 
   it("credits the recorder on waiting cards and falls back to the signer on legacy cards", () => {
     const cards = [
-      { ...card(20, "todo"), needsApproval: true, by: "operator", recorded_by: { name: "Sam" }, machine: "relay-mac" },
+      { ...card(20, "todo"), needsApproval: true, by: "owner", recorded_by: { name: "Sam" }, machine: "relay-mac" },
       { ...card(21, "todo"), needsApproval: true, by: "Alex" },
     ];
     const items = makeInboxItems({ cards, peers: [], proposals: [], holds: [], messages: [] });
@@ -272,7 +253,7 @@ describe("InboxScreen", () => {
 
   it("threads the operator's quick answer to the ask, acknowledges it and removes it from Needs you", async () => {
     const client = new HubClient("http://test");
-    const mail = { ...message(7001, "codex-8:trantor", [42], Date.now()), kind: "ask", text: "Ship the fix?" };
+    const mail = { ...message(7001, "codex-8:trantor", [42], Date.now()), kind: "ask", text: "Ship the fix?", options: ["Ship to staging", "Wait for review"] };
     const inbox = vi.spyOn(client, "inbox").mockResolvedValue({ messages: [mail], cursor: 7001 });
     vi.spyOn(client, "tasks").mockResolvedValue([card(42, "doing")]);
     vi.spyOn(client, "peers").mockResolvedValue([]);
@@ -283,18 +264,34 @@ describe("InboxScreen", () => {
     const delivered = vi.spyOn(client, "delivered").mockResolvedValue();
 
     await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
-    expect(inbox).toHaveBeenCalledWith("operator");
+    expect(inbox).toHaveBeenCalledWith("owner");
     expect(host.querySelector("[data-page-header] h1")?.textContent).toBe("Inbox");
     expect(host.querySelector("[data-page-header] p")?.textContent).toBe("1 needs you");
-    const answer = [...host.querySelectorAll("button")].find(button => button.textContent === "Go ahead");
+    const answer = [...host.querySelectorAll("button")].find(button => button.textContent === "Ship to staging");
     expect(answer).toBeDefined();
+    expect([...host.querySelectorAll('[aria-label="Quick answers"] button')].map(button => button.textContent))
+      .toEqual(mail.options);
     await act(async () => { answer?.click(); });
 
-    expect(send).toHaveBeenCalledWith("codex-8:trantor", "Go ahead", "trantor", mail.id);
+    expect(send).toHaveBeenCalledWith("codex-8:trantor", "Ship to staging", "trantor", mail.id);
     expect(delivered).toHaveBeenCalledWith(7001);
     expect(hasSeen(7001)).toBe(true);
     expect(host.querySelector('[data-inbox-key="message-7001"]')).toBeNull();
     expect(host.textContent).toContain("Nothing waiting on you.");
+  });
+
+  it("refreshes question resolution when its card moves", async () => {
+    const client = new HubClient("http://test");
+    const mail = message(7050, "seat:trantor");
+    stub(client, { messages: [mail] });
+    await act(async () => root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />));
+    expect(host.querySelector('[data-inbox-key="message-7050"]')).not.toBeNull();
+    vi.mocked(client.inbox).mockResolvedValue({ messages: [{ ...mail,
+      inboxQuestion: { state: "resolved", reason: "#42 moved since this question" } }], cursor: mail.id });
+    const onEvent = vi.mocked(client.streamEvents).mock.calls[0][0];
+    await act(async () => onEvent({ id: 8, type: "moved", ts: Date.now(), project: "trantor", by: "orch:trantor", taskId: 42 }));
+    expect(host.querySelector('[data-inbox-key="message-7050"]')).toBeNull();
+    expect(host.querySelector("[data-page-header] p")?.textContent).toBe("0 need you");
   });
 
   it("shows no quick answers for a guardian dry-run alert that says no action is needed (#15751)", async () => {
@@ -413,7 +410,7 @@ describe("InboxScreen", () => {
   });
 
   it("retries identity lookup through the same hook", async () => {
-    const identity = vi.fn().mockRejectedValueOnce(new Error("Identity offline")).mockResolvedValue("operator");
+    const identity = vi.fn().mockRejectedValueOnce(new Error("Identity offline")).mockResolvedValue("owner");
     mockIPC(command => command === "identity_name" ? identity() : command === "plugin:event|listen" ? 1 : null);
     const client = new HubClient("http://test");
     stub(client, {});
@@ -422,7 +419,7 @@ describe("InboxScreen", () => {
     expect(client.inbox).not.toHaveBeenCalled();
     await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Retry")?.click(); });
     expect(identity).toHaveBeenCalledTimes(2);
-    expect(client.inbox).toHaveBeenCalledWith("operator");
+    expect(client.inbox).toHaveBeenCalledWith("owner");
     expect(host.textContent).toContain("Nothing waiting on you.");
   });
 
@@ -501,11 +498,11 @@ describe("InboxScreen", () => {
     takeMessagesFocus();
   });
 
-  it("renders waiting seat first, then finished seat, then idle seat regardless of arrival order (#16258)", async () => {
+  it("shows the question but excludes idle notices and completion reports", async () => {
     const client = new HubClient("http://test");
     const now = Date.now();
-    const idleMsg: Message = { ...message(8001, "kimi-9:trantor", [], now - 1_000), text: "Idle seat note" };
-    const doneMsg: Message = { ...message(8002, "glm-5:trantor", [], now - 2_000), text: "Finished card report" };
+    const idleMsg: Message = { ...message(8001, "kimi-9:trantor", [], now - 1_000), kind: "status", text: "Idle seat note" };
+    const doneMsg: Message = { ...message(8002, "glm-5:trantor", [], now - 2_000), kind: "delivery", text: "Finished card report" };
     const waitMsg: Message = { ...message(8003, "codex-8:trantor", [], now - 3_000), kind: "ask", text: "Approve deploy?" };
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: [idleMsg, doneMsg, waitMsg], cursor: 8003 });
     vi.spyOn(client, "tasks").mockResolvedValue([]);
@@ -522,6 +519,8 @@ describe("InboxScreen", () => {
 
     await act(async () => { root.render(<InboxScreen client={client} project="" onNavigate={vi.fn()} />); });
     const keys = [...host.querySelectorAll<HTMLElement>("[data-inbox-key]")].map(el => el.getAttribute("data-inbox-key"));
-    expect(keys).toEqual(["message-8003", "message-8002", "message-8001"]);
+    expect(keys).toEqual(["message-8003"]);
+    expect(host.querySelector('[aria-label="Quick answers"]')).toBeNull();
+    expect(host.querySelector("textarea")).not.toBeNull();
   });
 });

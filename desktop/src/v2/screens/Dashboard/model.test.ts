@@ -11,7 +11,7 @@ const DAY = 864e5;
 const card = (id: number, status: string, ageDays: number, project = "p"): Card =>
   ({ id, project, title: `card ${id}`, status, updated: NOW - ageDays * DAY });
 const msg = (id: number, from: string, extra: Partial<Message> = {}): Message =>
-  ({ id, ts: NOW - 1000, from, to: "operator", project: "p", text: "hi", ...extra });
+  ({ id, ts: NOW - 1000, from, to: "owner", kind: "ask", project: "p", text: "hi", ...extra });
 const base = { holds: [], proposals: [], decided: new Set<string>(), now: NOW };
 
 describe("buildQueue", () => {

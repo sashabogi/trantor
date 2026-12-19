@@ -24,6 +24,12 @@ it("keeps project badges and the bell stable across a same-hub sidebar switch", 
   const requests: string[] = [];
   const counts = [1, 2, 3];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); }, clear: () => storage.clear(), key: () => null, length: 0,
+  });
   localStorage.setItem("trantor.v2.project", "alpha");
   localStorage.setItem("trantor.v2.rail.open", JSON.stringify(projects));
   mockWindows("main");
@@ -40,7 +46,7 @@ it("keeps project badges and the bell stable across a same-hub sidebar switch", 
       const path = String(args.path);
       requests.push(path);
       const proposals = projects.flatMap((project, i) => Array.from({ length: counts[i] }, (_, id) =>
-        ({ project, id, session: "crew", scope: "review", ts: 1 })));
+        ({ project, id, session: "crew", scope: "review", status: "pending", ts: 1 })));
       const response = path.endsWith("/git-policy")
         ? { mode: "orchestrator", effective: POLICY_DEFAULTS.orchestrator, overrides: {}, revision: 1 }
         : { messages: [], tasks: [], peers: [], proposals, holds: [], entries: [], machines: [], events: [] };

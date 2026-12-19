@@ -50,6 +50,7 @@ public enum DecisionActionState: Equatable, Sendable {
 @MainActor @Observable
 public final class DecisionsStore {
     public private(set) var items: [DecisionItem] = []
+    public private(set) var staleQuestions: [BusMessage] = []
     public var drafts: [String: String] = [:]
     public private(set) var actions: [String: DecisionActionState] = [:]
     public private(set) var freshness = Freshness()
@@ -100,7 +101,7 @@ public final class DecisionsStore {
         out += holds.filter(\.isPending).map { DecisionItem(kind: .hold($0)) }
         out += gates.filter { $0.status == "open" }.map { DecisionItem(kind: .gate($0)) }
         out += proposals.filter { $0.status == "pending" }.map { DecisionItem(kind: .proposal($0)) }
-        out += asks.filter { $0.isAsk && !answeredAsks.contains($0.id) }.map { DecisionItem(kind: .ask($0)) }
+        out += asks.filter { $0.waitsOnOperator && !answeredAsks.contains($0.id) }.map { DecisionItem(kind: .ask($0)) }
         return out.sorted { a, b in
             if a.kind.priority != b.kind.priority { return a.kind.priority < b.kind.priority }
             if a.ts != b.ts { return a.ts < b.ts }
@@ -141,7 +142,8 @@ public final class DecisionsStore {
             var inboxFailure: StoreFailure?
             do {
                 let inbox = try await api.inbox(session: identity, since: 0).messages
-                asks = inbox.filter(\.isAsk)
+                asks = inbox.filter { $0.isOperatorQuestion && $0.to == identity }
+                staleQuestions = asks.filter { $0.inboxQuestion?.state == "stale" }
                 answered = Set(inbox.filter { $0.re > 0 && $0.from == identity }.map(\.re))
             } catch {
                 inboxFailure = StoreFailure(error)

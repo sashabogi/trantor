@@ -111,7 +111,7 @@ describe("long-name overflow fixtures", () => {
 
   it("truncates Inbox seat and project names with full-name tooltips", () => {
     const items = makeInboxItems({
-      messages: [{ id: 1, from: session, to: "operator", project: LONG.project, text: "Can this long row ship?", kind: "ask", ts: Date.now(), refs: [card.id] }],
+      messages: [{ id: 1, from: session, to: "owner", project: LONG.project, text: "Can this long row ship?", kind: "ask", ts: Date.now(), refs: [card.id] }],
       proposals: [], holds: [], peers: [], cards: [card],
     });
     render(<InboxList items={items} filter="needs" selected={null} search="" sort="ranked" peers={[]} cards={[card]}
