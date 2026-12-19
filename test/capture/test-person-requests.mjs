@@ -133,7 +133,12 @@ try {
     assert.equal(oldRetry.open_question, null);
   });
   args[args.length - 1] = randomUUID();
+  args[args.indexOf("Owner")] = "Sam";
   const afterRestart = await cli(args);
+  check("the requested person answers the follow-up", () => {
+    assert.equal(afterRestart.thread.at(-1).from, "person");
+    assert.equal(afterRestart.thread.at(-1).by, "Sam");
+  });
   check("roster, thread and keys survive restart and bus trimming", () => {
     assert.equal(afterRestart.open_question, null);
     assert.equal(afterRestart.thread.length, 4);

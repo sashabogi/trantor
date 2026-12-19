@@ -111,6 +111,7 @@ try {
   assert.equal(answer.status, "done");
   assert.equal(answer.open_question, null);
   assert.equal(answer.thread.length, 3);
+  check("the redirected recipient answers as a person", () => assert.equal(answer.thread.at(-1).from, "person"));
   const closed = await api("/requests/redirect", { ...payload, key: randomUUID() }, 409);
   check("refuses redirect after the request closes", () => assert.match(closed.error, /No open question/));
   const delivered = (await api("/inbox?session=seat%3Ademo&peek=1")).messages;
