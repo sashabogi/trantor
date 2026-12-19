@@ -1,3 +1,4 @@
+import { isActivityEvent, activityEvent } from "../../../../lib/activity-feed.mjs";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
 // FEED: the second lens on the same append-only log the BOARD projects, shown live as cards,
 // messages, presence, handoffs and gates in one stream (the 0.17.54 event-log work: one record,
@@ -39,6 +40,7 @@ const CHIPS = [
 type ChipKey = (typeof CHIPS)[number]["key"];
 
 function label(e: HubEvent): string {
+  if (e.activityText) return e.activityText;
   const t = e.type;
   if (t === "message") return e.text ?? "";
   if (CARD_TYPES.has(t)) {
@@ -85,7 +87,7 @@ export function Feed({ client, project, lens, onLens }: {
   useEffect(() => {
     let alive = true;
     setEvents([]); setOpen(null); setChip("all"); setError(""); setLoading(true);
-    client.events({ project, limit: 200 })
+    client.events({ project, limit: 500, audience: "person" })
       .then(r => { if (alive) { setEvents((r.events ?? []).slice().reverse()); setLoading(false); } })
       .catch(e => { if (alive) { setError(e instanceof Error ? e.message : String(e)); setLoading(false); } });
     return () => { alive = false; };
@@ -98,7 +100,8 @@ export function Feed({ client, project, lens, onLens }: {
     // on "connecting…" forever while the stream was perfectly healthy.
     const off = client.streamEvents(ev => {
       if (ev.project && ev.project !== project) return;
-      setEvents(prev => [ev, ...prev].slice(0, 500));
+      if (!isActivityEvent(ev)) return;
+      setEvents(prev => [activityEvent(ev), ...prev].slice(0, 500));
     }, () => setLive(true));
     return off;
   }, [client, project]);

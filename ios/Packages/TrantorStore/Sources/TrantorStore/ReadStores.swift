@@ -139,7 +139,8 @@ public final class FeedStore {
 
     public init(api: HubServing? = nil, cache: StoreCache = StoreCache(directory: nil)) {
         self.api = api; self.cache = cache
-        if let c = cache.load([HubEvent].self, name: "feed") { events = c.value; freshness.fromCache(savedAt: c.savedAt) }
+        // A fresh namespace drops cached telemetry from the old unfiltered feed.
+        if let c = cache.load([HubEvent].self, name: "activity-feed") { events = c.value; freshness.fromCache(savedAt: c.savedAt) }
     }
 
     public var lastEventID: Int { events.last?.id ?? 0 }
@@ -166,9 +167,9 @@ public final class FeedStore {
         guard let api else { freshness.failed(HubError.offline(op: nil)); return }
         freshness.begin(step: "Waiting for hub")
         do {
-            let r = try await api.events(project: nil, since: lastEventID, limit: 300)
+            let r = try await api.events(project: nil, since: lastEventID, limit: Self.maxEvents)
             ingest(r.events)
-            freshness.fresh(); cache.save(events, name: "feed")
+            freshness.fresh(); cache.save(events, name: "activity-feed")
         } catch { freshness.failed(error) }
     }
 
@@ -197,7 +198,7 @@ public final class FeedStore {
 
     public func stop() {
         task?.cancel(); task = nil; connection = .idle
-        cache.save(events, name: "feed")
+        cache.save(events, name: "activity-feed")
     }
 }
 

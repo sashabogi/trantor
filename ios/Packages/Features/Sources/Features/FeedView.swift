@@ -91,6 +91,7 @@ enum EventList {
     /// The row's one line: the card number and where it moved, who said what, or the kind and its
     /// subject. Built only from what the event carries.
     static func line(_ event: HubEvent) -> String {
+        if let sentence = event.payload["activityText"]?.stringValue, !sentence.isEmpty { return sentence }
         let who = String(event.by.split(separator: ":").first ?? "")
         let subject = event.summary == event.type ? "" : event.summary
         let kind = EventKind.word(event)

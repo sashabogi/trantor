@@ -79,7 +79,7 @@ export type WorktreeStatus = {
 // the next time a new event kind needs one.
 export type HubEvent = {
   id?: number; ts: number; type: string; project?: string;
-  by?: string; taskId?: number;
+  by?: string; taskId?: number; activityText?: string;
   source?: string; needsApproval?: boolean;
   started?: boolean; tickets?: { intake_id: number; card: number }[];
   /** message events */
@@ -329,7 +329,7 @@ export class HubClient {
     return this.request<ProjectPhases>("GET", `/phases?${new URLSearchParams({ project })}`);
   }
   health() { return this.request<HubHealth>("GET", "/health"); }
-  events(opts: { project?: string; type?: string; since?: number; limit?: number } = {}) {
+  events(opts: { project?: string; type?: string; since?: number; limit?: number; audience?: "person" } = {}) {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
     const s = q.toString();

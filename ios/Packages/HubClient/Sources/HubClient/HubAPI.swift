@@ -263,7 +263,7 @@ public final class HubAPI: HubServing, @unchecked Sendable {
     public func card(id: Int) async throws -> CardDetail { try await get(CardDetail.self, "/card", ["id": String(id)]) }
 
     public func events(project: String?, since: Int, limit: Int = 300) async throws -> EventsResponse {
-        var q: [String: String] = ["since": String(since), "limit": String(limit)]
+        var q: [String: String] = ["audience": "person", "since": String(since), "limit": String(limit)]
         if let project, !project.isEmpty { q["project"] = project }
         return try await get(EventsResponse.self, "/events", q)
     }

@@ -69,7 +69,7 @@ public final class EventStream: @unchecked Sendable {
                 while !Task.isCancelled {
                     do {
                         // Catch up first, then listen: anything between the two is deduplicated by id.
-                        let missed = try await api.events(project: project, since: last, limit: 300)
+                        let missed = try await api.events(project: project, since: last, limit: 500)
                         for ev in missed.events where ev.id > last { last = ev.id; continuation.yield(.event(ev)) }
                         try await listen(&last, attempt: &attempt, continuation: continuation)
                     } catch is CancellationError {
@@ -98,7 +98,7 @@ public final class EventStream: @unchecked Sendable {
     }
 
     private func listen(_ last: inout Int, attempt: inout Int, continuation: AsyncStream<StreamUpdate>.Continuation) async throws {
-        let wire = HubAPI.wirePath("/stream", [("events", "1"), ("session", sessionName)])
+        let wire = HubAPI.wirePath("/stream", [("audience", "person"), ("events", "1"), ("session", sessionName)])
         guard let url = URL(string: baseURL.absoluteString.trimmingSuffix("/") + wire) else { throw HubError.invalidURL }
         var req = URLRequest(url: url)
         req.timeoutInterval = 75            // the hub sends a keepalive every 20 s
