@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { relative } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { resolveProject } from "../../lib/project.mjs";
 import { createStandby, planTurn, readiness } from "../../lib/orchestrator-standby.mjs";
@@ -99,8 +98,7 @@ test("Codex receives data on stdin, read-only, with no user config, rules, shell
     assert.ok(!args.join(" ").includes(work.title));
     assert.ok(prompt.includes(work.title));
     schemaFile = args[args.indexOf("--output-schema") + 1];
-    assert.ok(!relative(tmpdir(), schemaFile).startsWith(".."));
-    assert.ok(relative(host.checkout, schemaFile).startsWith(".."));
+    assert.ok(relative(realpathSync(host.checkout), realpathSync(schemaFile)).startsWith(".."));
     assert.deepEqual(JSON.parse(readFileSync(schemaFile, "utf8")).properties.action.enum, ["dispatch", "ask", "block"]);
     return '{"action":"ask","text":"Which view?"}';
   });
@@ -108,6 +106,23 @@ test("Codex receives data on stdin, read-only, with no user config, rules, shell
   assert.equal(existsSync(schemaFile), false);
   await assert.rejects(planTurn(codex, work, async () => '{"action":"deploy","text":"no"}'));
   await assert.rejects(planTurn(codex, work, async () => "not json"));
+});
+
+test("a temp dir inside the checkout never receives the Codex schema file", async () => {
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = join(host.checkout, "tmp-inside-checkout");
+  try {
+    let schemaFile;
+    await planTurn({ ...host, agent: "codex" }, task, async (exe, args) => {
+      schemaFile = args[args.indexOf("--output-schema") + 1];
+      assert.ok(relative(realpathSync(host.checkout), realpathSync(schemaFile)).startsWith(".."));
+      return '{"action":"block","text":"operator work"}';
+    });
+    assert.equal(existsSync(schemaFile), false);
+    assert.equal(existsSync(process.env.TMPDIR), false);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+  }
 });
 
 test("no work or denied lease cannot start a turn, one admitted ticket carries its generation", async () => {
