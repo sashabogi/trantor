@@ -1,5 +1,15 @@
 # Hub Capture relay (#17308)
 
+Slice 2 reconnaissance: the full upstream contract is now available at
+crebral-capture `1fe06d3`, `docs/relay-contract.md`. Remaining work is ticket
+answers/asks, request publication, answers/redirects and roster refresh. Both
+reply classes get five tries under this card's explicit override. A delivered
+reply whose result PUT fails must retain that result and retry only the PUT.
+Hub routes already implement the UUID dedupe and conversation updates.
+The contract also specifies `updated_at` as the completion-time fallback,
+unchanged-status suppression, and rewriting the uploaded session's target to
+the hand-off's chosen project. Live enablement remains with the orchestrator.
+
 Slice 1 covers the scheduler, service heartbeat, claimed hand-offs, and status.
 Replies, requests, roster and redirects belong to slice 2. The end-to-end drill
 with every Mac app closed remains the orchestrator's responsibility.
