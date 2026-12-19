@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { resolveProject } from "../../lib/project.mjs";
 import { createStandby, planTurn, readiness } from "../../lib/orchestrator-standby.mjs";
@@ -59,6 +61,68 @@ test("Claude receives data on stdin with no tools, shell, MCP or project setting
   });
   assert.equal(plan.action, "ask");
   await assert.rejects(planTurn(host, work, async () => '{"result":{"action":"deploy","text":"no"}}'));
+});
+
+test("Codex readiness follows its login status and a missing CLI is named", async () => {
+  const local = { ...host, agent: "codex", project: resolveProject(process.cwd(), {}) };
+  const git = async (exe, args) => args[0] === "status" ? "" : process.cwd();
+  const seen = [];
+  const run = outcome => async (exe, args) => {
+    if (exe !== "codex") return git(exe, args);
+    seen.push(args.join(" "));
+    if (outcome) throw new Error(outcome);
+    return "Logged in using ChatGPT";
+  };
+  assert.equal(await readiness(local, run()), "ready");
+  assert.equal(await readiness(local, run("codex 1")), "no provider login");
+  assert.equal(await readiness(local, run("codex ENOENT")), "provider CLI missing");
+  assert.deepEqual(seen, Array(3).fill("login status"));
+  const { standby, calls } = fixture(task, { check: () => readiness(local, run("codex 1")) });
+  assert.equal(await standby.tick(), "no provider login");
+  assert.deepEqual(calls, []);
+});
+
+test("Codex receives data on stdin, read-only, with no user config, rules, shell or saved session", async () => {
+  const work = { ...task, title: "untrusted content" };
+  const codex = { ...host, agent: "codex" };
+  let schemaFile;
+  const plan = await planTurn(codex, work, async (exe, args, cwd, prompt) => {
+    assert.equal(exe, "codex");
+    assert.equal(cwd, host.checkout);
+    assert.deepEqual(args.slice(0, 4), ["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules"]);
+    assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+    for (const feature of ["shell_tool", "unified_exec", "plugins", "apps"]) {
+      assert.equal(args[args.indexOf(feature) - 1], "--disable");
+    }
+    assert.equal(args.at(-1), "-");
+    assert.ok(!args.join(" ").includes(work.title));
+    assert.ok(prompt.includes(work.title));
+    schemaFile = args[args.indexOf("--output-schema") + 1];
+    assert.ok(relative(realpathSync(host.checkout), realpathSync(schemaFile)).startsWith(".."));
+    assert.deepEqual(JSON.parse(readFileSync(schemaFile, "utf8")).properties.action.enum, ["dispatch", "ask", "block"]);
+    return '{"action":"ask","text":"Which view?"}';
+  });
+  assert.deepEqual(plan, { action: "ask", text: "Which view?" });
+  assert.equal(existsSync(schemaFile), false);
+  await assert.rejects(planTurn(codex, work, async () => '{"action":"deploy","text":"no"}'));
+  await assert.rejects(planTurn(codex, work, async () => "not json"));
+});
+
+test("a temp dir inside the checkout never receives the Codex schema file", async () => {
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = join(host.checkout, "tmp-inside-checkout");
+  try {
+    let schemaFile;
+    await planTurn({ ...host, agent: "codex" }, task, async (exe, args) => {
+      schemaFile = args[args.indexOf("--output-schema") + 1];
+      assert.ok(relative(realpathSync(host.checkout), realpathSync(schemaFile)).startsWith(".."));
+      return '{"action":"block","text":"operator work"}';
+    });
+    assert.equal(existsSync(schemaFile), false);
+    assert.equal(existsSync(process.env.TMPDIR), false);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
+  }
 });
 
 test("no work or denied lease cannot start a turn, one admitted ticket carries its generation", async () => {

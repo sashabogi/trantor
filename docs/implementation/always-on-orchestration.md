@@ -246,6 +246,7 @@ the processes after changing policy. This disabled example uses placeholders.
 }
 ```
 
+Each host's `agent` is `claude` or `codex` and names the provider CLI its listener uses.
 Use the configured machine label or host ID and the exact pre-enrolled project
 session names. Order hosts by priority with the interactive primary first. Keep the
 hub's Capture policy on ASK. The first lease requires an active primary. Its MCP
@@ -263,11 +264,15 @@ Its placeholders identify the project, Node executable, Trantor installation roo
 checkout, private policy file, CLI search path and log. Run it as a dedicated user
 with a pre-enrolled project write key and a separate Claude Code login. The listener
 checks the checkout and provider each minute. A missing login reports
-`no provider login` locally and leaves the lease available. The service has no
+`no provider login` locally and leaves the lease available. A Claude host is ready when
+`claude auth status --json` reports `loggedIn: true`. A Codex host is ready when
+`codex login status` exits successfully. The service has no
 installation or enrollment step of its own.
 
 The listener signs as its own instance. It polls for an approved Capture ticket on
-lease renewal and gives Claude one bounded, tool-free planning turn when needed.
+lease renewal and gives the provider one bounded planning turn when needed. Claude runs with no tools.
+Codex runs through `codex exec` in the read-only sandbox without user configuration,
+rules, saved session, shell or plugin tools, and answers in the same JSON schema.
 A fixed set of operations handles questions, work admission and independent gate
 receipts. This service does not run the unrestricted crew shell. An existing attempt
 takes precedence over dispatch. Unconfirmed admission is retried once with the same

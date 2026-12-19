@@ -25,9 +25,12 @@ test("no implicit projects or alternate primary from a different checkout, machi
   for (const change of [{ hub: "http://elsewhere.invalid" }, { session: "other" }, { machine: "studio-mac" }, { directory: dir }]) {
     assert.equal(primaryHost({ ...args, ...change }), null);
   }
-  for (const change of [{ mode: "auto" }, { concurrency: 2 }, { hosts: [hosts[1], hosts[1]] }, { hosts: [] }]) {
+  for (const change of [{ mode: "auto" }, { concurrency: 2 }, { hosts: [hosts[1], hosts[1]] }, { hosts: [] },
+    { hosts: [hosts[0], { ...hosts[1], agent: "shell" }] }]) {
     assert.throws(() => parse({ enabled: true, ...change }));
   }
+  const mixed = parse({ enabled: true, hosts: [hosts[0], { ...hosts[1], agent: "codex" }] });
+  assert.deepEqual(mixed.get("demo").map(host => host.agent), ["claude", "codex"]);
 });
 
 test("MCP renews every minute, fails closed and reacquires after sleep", async () => {
