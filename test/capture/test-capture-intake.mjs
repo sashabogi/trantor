@@ -234,7 +234,7 @@ try {
   const filedStatus = await cli(["capture-handoff", "--status", legacy]);
   check("--status answers todo, with the project and card, before the receipt has learned it", () => {
     assert.equal(read(join(legacy, "handoff.json")).tickets["legacy/1"].card, null);
-    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), waiting_on: "approval", waiting_request: null, waiting_since: filedStatus.output.tickets[0].waiting_since, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill: legacyCard.drill, done_at: null, thread: [], open_question: null, note: "" }] });
+    assert.deepEqual(filedStatus.output, { project: "demo", tickets: [{ id: "legacy/1", intake_id: 3, status: "todo", project: "demo", card: legacyCard.id, assignee: null, seen: false, updated_at: new Date(legacyCard.updated).toISOString(), waiting_on: "approval", waiting_request: null, waiting_since: filedStatus.output.tickets[0].waiting_since, needs_approval: true, approved_by: null, approved_at: null, checked: null, live: null, drill: legacyCard.drill, done_at: null, thread: [], open_question: null, note: "", note_plain: "", marks: [] }] });
     assert.equal(readFileSync(join(legacy, "handoff.json"), "utf8"), legacyReceipt);
   });
   const whereNow = await cli(["capture-handoff", "--unassigned", legacy]);
@@ -314,7 +314,7 @@ try {
   check("a filed receipt follows the approved card into doing", () => {
     assert.deepEqual(progress.output, { project: "demo", tickets: [{
       id: "legacy/1", intake_id: 3, project: "demo", card: legacyCard.id, status: "doing",
-      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), waiting_on: "seat", waiting_request: null, waiting_since: progress.output.tickets[0].waiting_since, needs_approval: false, approved_by: "capture-test:demo", approved_at: new Date(active.approvedAt).toISOString(), checked: null, live: null, drill: legacyCard.drill, done_at: null, thread: [], open_question: null, note: "Investigating.",
+      assignee: "seat:demo", seen: true, updated_at: new Date(active.updated).toISOString(), waiting_on: "seat", waiting_request: null, waiting_since: progress.output.tickets[0].waiting_since, needs_approval: false, approved_by: "capture-test:demo", approved_at: new Date(active.approvedAt).toISOString(), checked: null, live: null, drill: legacyCard.drill, done_at: null, thread: [], open_question: null, note: "Investigating.", note_plain: "Investigating.", marks: [],
     }] });
   });
   const ask = await api("/send", { from: "orch:demo", to: "recorder", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Blue or red?` });
