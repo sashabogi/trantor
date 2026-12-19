@@ -261,8 +261,9 @@ fi
 
 try {
   const brief = read(resolve("bin/crew-runner.mjs"));
-  check("brief: explicit sync instructions take precedence", brief.includes("Follow an explicit sync instruction from the orchestrator")
-    && brief.includes("first carry out any explicit sync instruction and recheck"));
+  check("brief: runner aligns the branch and seats cannot reset it by hand",
+    brief.includes("runner has already aligned your seat branch")
+    && /Never \\`git reset\\`, \\`rebase\\` or \\`checkout\\` your seat branch yourself/.test(brief));
   await alignmentGuardScenarios();
   await scenario("no-card");
   await scenario("not-seat");
