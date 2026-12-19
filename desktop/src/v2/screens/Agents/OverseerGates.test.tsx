@@ -22,6 +22,7 @@ const PEERS = { peers: [
 const OVERSEER = { engine: true, lastTickTs: now - 2_000, tickMs: 30_000, clearMs: 1, dutySession: "claude:trantor-duty",
   watching: { sessions: 3, projects: 2, claims: 0, links: 0 }, autonomy: { trantor: 2 }, links: [], warnings: [], standing: 0 };
 const GATES = { gates: [
+  { id: 9, project: "trantor", claim: "Old paused gate", status: "open", ts: now - 48 * 86_400_000, stale: { reason: "project paused" } },
   { id: 7, project: "trantor", claim: "#12345 verify the migration on a copy of prod", howToVerify: "run it against the snapshot", status: "open", by: "codex-8", ts: now - 10 * 60_000 },
   { id: 8, project: "other", claim: "gate in another project", status: "open", by: "kimi-9:other", ts: now - 60_000 },
 ] };
@@ -78,6 +79,15 @@ const gatePanel = () => host.querySelector('section[aria-label="Verification gat
 const textButton = (scope: ParentNode, text: string) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === text);
 
 describe("Overseer column: verification gates and the escalation ledger (#14491)", () => {
+  it("keeps hub-classified stale gates out of the current queue without discarding them", async () => {
+    await mount();
+    const stale = gatePanel()?.querySelector("details");
+    expect(stale?.textContent).toContain("Stale · 1");
+    expect(stale?.textContent).toContain("Old paused gate · project paused");
+    expect(stale?.querySelectorAll("button").length).toBe(0);
+    expect(gatePanel()?.querySelectorAll('[data-testid="gate-row"]').length).toBe(1);
+    expect(sent).toEqual([]);
+  });
   it("lists this project's open gates with their blast line, and not another project's", async () => {
     await mount();
     const rows = gatePanel()?.querySelectorAll('[data-testid="gate-row"]') ?? [];

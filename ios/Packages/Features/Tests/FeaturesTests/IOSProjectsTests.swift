@@ -276,7 +276,7 @@ final class IOSProjectsTests: XCTestCase {
     func testCrewDisplayMapsLiveStateAndCards() {
         let peer = Peer(session: "codex-15:trantor", online: true, status: "waiting", project: "trantor", kind: "agent")
         XCTAssertEqual(ProjectCrewDisplay.seat(peer, cards: []).state, .waiting)
-        let card = Card(id: 7, title: "Build chat", status: "doing", assignee: peer.session)
+        let card = Card(id: 7, project: "trantor", title: "Build chat", status: "doing", assignee: peer.session)
         let working = ProjectCrewDisplay.seat(peer, cards: [card])
         XCTAssertEqual(working.state, .working)
         XCTAssertEqual(working.cardLine, "#7 Build chat")

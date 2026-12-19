@@ -93,7 +93,9 @@ const VERDICT = {
 } as const;
 
 function Gates({ client, project, ov, peers }: { client: HubClient; project: string; ov: OverseerData; peers: Peer[] }) {
-  const gates = ov.gates.filter(g => g.status === "open" && (!project || g.project === project));
+  const open = ov.gates.filter(g => g.status === "open" && (!project || g.project === project));
+  const gates = open.filter(g => !g.stale);
+  const stale = open.filter(g => g.stale);
   const [blasts, setBlasts] = useState<Map<number, GateBlast | null>>(new Map());
   const seen = useRef<Set<number>>(new Set());
   const key = gates.map(g => g.id).join(",");
@@ -116,7 +118,10 @@ function Gates({ client, project, ov, peers }: { client: HubClient; project: str
   });
   return (
     <Panel title="Verification gates" count={gates.length}>
-      {gates.length === 0 && <p className={MUTED}>No open gates{project ? ` for ${project}` : ""}.</p>}
+      {stale.length > 0 && <details><summary>Stale · {stale.length}</summary>
+        {stale.map(g => <p key={g.id}>{g.claim} · {g.stale?.reason}</p>)}
+      </details>}
+      {gates.length === 0 && <p className={MUTED}>No current gates{project ? ` for ${project}` : ""}.</p>}
       <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
         {gates.map(g => {
           const blast = blasts.get(g.id) ?? null;

@@ -72,16 +72,16 @@ final class IOSFleetActivityTests: XCTestCase {
                        "5 seats · 1 working · 3 machines")
         XCTAssertEqual(FleetSeatList.summary(peers: [], health: []), "0 seats · 0 working")
 
-        XCTAssertEqual(FleetSeatList.cardLine(peers[2], cards: []), "#12 approver role")
-        XCTAssertEqual(FleetSeatList.cardLine(peers[1], cards: []), "for codex-4")
+        XCTAssertNil(FleetSeatList.cardLine(peers[2], cards: []), "Status text is not an assigned card")
+        XCTAssertNil(FleetSeatList.cardLine(peers[1], cards: []))
         XCTAssertNil(FleetSeatList.cardLine(peers[0], cards: []), "A bare state word is not a card")
         XCTAssertNil(FleetSeatList.cardLine(Peer(session: "a"), cards: []))
-        XCTAssertEqual(FleetSeatList.cardLine(Peer(session: "a", status: "orchestrating"), cards: []), "orchestrating")
+        XCTAssertNil(FleetSeatList.cardLine(Peer(session: "a", status: "orchestrating"), cards: []))
         let cards = [Card(id: 14998, project: "trantor", title: "Fleet and Activity", status: "doing", assignee: "kimi-8:trantor"),
                      Card(id: 7, project: "example-project-e", title: "Other project", status: "doing", assignee: "kimi-8:trantor"),
                      Card(id: 8, project: "trantor", title: "Finished", status: "done", assignee: "codex-9:trantor")]
         XCTAssertEqual(FleetSeatList.cardLine(peers[0], cards: cards), "#14998 Fleet and Activity")
-        XCTAssertEqual(FleetSeatList.cardLine(peers[1], cards: cards), "for codex-4", "A finished card is not what the seat is on")
+        XCTAssertNil(FleetSeatList.cardLine(peers[1], cards: cards), "A finished card is not what the seat is on")
         let shown = FleetSeatList.display(peers[2], cards: [])
         XCTAssertEqual(shown.name, "codex-4")
         XCTAssertEqual(shown.state, .working)

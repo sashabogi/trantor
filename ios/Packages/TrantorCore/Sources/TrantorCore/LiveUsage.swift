@@ -7,15 +7,18 @@ public struct LiveUsageSeat: Identifiable, Equatable, Sendable {
     public var id: String { peer.project + "/" + peer.session }
 
     public func entry(in snapshot: BalancesResponse?) -> BalanceEntry? {
-        guard !peer.llm.isEmpty else { return nil }
-        return snapshot?.entries.first { Self.provider($0.provider) == Self.provider(peer.llm) }
+        let reported = peer.provider.isEmpty ? (peer.llm.isEmpty ? String(peer.session.split(separator: ":").first ?? "") : peer.llm) : peer.provider
+        guard !reported.isEmpty else { return nil }
+        return snapshot?.entries.first { Self.provider($0.provider) == Self.provider(reported) }
     }
 
     private static func provider(_ value: String) -> String {
-        switch value.lowercased() {
+        let base = value.lowercased().trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: #"-\d+$"#, with: "", options: .regularExpression)
+        switch base {
         case "moonshot": return "kimi"
-        case "zhipu", "zai": return "glm"
-        default: return value.lowercased()
+        case "zhipu", "zai", "z.ai", "glm (z.ai)", "zai-coding-plan": return "glm"
+        default: return base
         }
     }
 

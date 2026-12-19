@@ -222,6 +222,11 @@ public struct Proposal: Codable, Equatable, Sendable, Identifiable, Hashable {
     }
 }
 
+public struct GateStaleness: Codable, Equatable, Sendable, Hashable {
+    public let reason: String
+    public init(reason: String) { self.reason = reason }
+}
+
 public struct VerifyGate: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var id: Int
     public var project: String
@@ -231,17 +236,19 @@ public struct VerifyGate: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var status: String
     public var by: String
     public var ts: Double
+    public var stale: GateStaleness?
     public init(id: Int, project: String = "", claim: String = "", why: String = "", howToVerify: String = "",
-                status: String = "open", by: String = "", ts: Double = 0) {
+                status: String = "open", by: String = "", ts: Double = 0, stale: GateStaleness? = nil) {
         self.id = id; self.project = project; self.claim = claim; self.why = why
-        self.howToVerify = howToVerify; self.status = status; self.by = by; self.ts = ts
+        self.howToVerify = howToVerify; self.status = status; self.by = by; self.ts = ts; self.stale = stale
     }
-    enum CodingKeys: String, CodingKey { case id, project, claim, why, howToVerify, status, by, ts }
+    enum CodingKeys: String, CodingKey { case id, project, claim, why, howToVerify, status, by, ts, stale }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lenientInt(.id); project = c.lenientString(.project); claim = c.lenientString(.claim)
         why = c.lenientString(.why); howToVerify = c.lenientString(.howToVerify)
         status = c.lenientString(.status); by = c.lenientString(.by); ts = c.lenientDouble(.ts)
+        stale = c.lenient(GateStaleness.self, .stale)
     }
 }
 
@@ -258,21 +265,27 @@ public struct Peer: Codable, Equatable, Sendable, Identifiable, Hashable {
     public var lastSeen: Double
     /// The machine the seat runs on, as the hub reports it (empty when the hub sends none).
     public var machine: String
+    public var provider: String
+    public var currentCard: Card?
+    public var currentCardReported: Bool
     public var id: String { session }
     public init(session: String, online: Bool = false, status: String = "", health: String = "", project: String = "",
                 phase: String = "", llm: String = "", model: String = "", kind: String = "", lastSeen: Double = 0,
-                machine: String = "") {
+                machine: String = "", provider: String = "", currentCard: Card? = nil, currentCardReported: Bool = false) {
         self.session = session; self.online = online; self.status = status; self.health = health
         self.project = project; self.phase = phase; self.llm = llm; self.model = model; self.kind = kind
-        self.lastSeen = lastSeen; self.machine = machine
+        self.lastSeen = lastSeen; self.machine = machine; self.provider = provider; self.currentCard = currentCard
+        self.currentCardReported = currentCardReported || currentCard != nil
     }
-    enum CodingKeys: String, CodingKey { case session, online, status, health, project, phase, llm, model, kind, lastSeen, machine }
+    enum CodingKeys: String, CodingKey { case session, online, status, health, project, phase, llm, model, kind, lastSeen, machine, provider, currentCard, currentCardReported }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         session = c.lenientString(.session); online = c.lenientBool(.online); status = c.lenientString(.status)
         health = c.lenientString(.health); project = c.lenientString(.project); phase = c.lenientString(.phase)
         llm = c.lenientString(.llm); model = c.lenientString(.model); kind = c.lenientString(.kind)
         lastSeen = c.lenientDouble(.lastSeen); machine = c.lenientString(.machine)
+        provider = c.lenientString(.provider); currentCard = c.lenient(Card.self, .currentCard)
+        currentCardReported = c.contains(.currentCard) || c.lenientBool(.currentCardReported)
     }
 }
 

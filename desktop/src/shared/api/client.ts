@@ -104,6 +104,7 @@ export type HubEvent = {
 export type VerifyGate = {
   id: number; project: string; claim: string; why?: string; howToVerify?: string;
   status: "open" | "verified" | "failed" | "waived"; by?: string; ts: number;
+  stale?: { reason: string } | null;
 };
 
 export type Message = {

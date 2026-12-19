@@ -13,7 +13,7 @@ enum ProjectPanel: String, Identifiable {
 enum ProjectCrewDisplay {
     static func seat(_ peer: Peer, cards: [Card]) -> CrewSeatDisplay {
         let status = peer.status.lowercased()
-        let card = cards.first { $0.assignee == peer.session && ["doing", "blocked"].contains($0.status) }
+        let card = peer.assignedCard(in: cards)
         let state: SeatDisplayState
         if !peer.online { state = .offline }
         else if card?.status == "blocked" || status.hasPrefix("blocked") { state = .blocked }

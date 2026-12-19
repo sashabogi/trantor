@@ -34,9 +34,7 @@ struct CrewSeatSheet: View {
     private var current: Peer { store.fleet.peers.first { $0.id == peer.id } ?? peer }
 
     private var currentCard: Card? {
-        guard model.board.project == store.project else { return nil }
-        return model.board.cards.filter { $0.assignee == peer.session && ["doing", "blocked", "testing"].contains($0.status) }
-            .sorted { $0.updated > $1.updated }.first
+        current.assignedCard(in: model.board.project == store.project ? model.board.cards : [])
     }
 
     var body: some View {

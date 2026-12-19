@@ -125,22 +125,9 @@ enum FleetSeatList {
 
     static func ordered(_ peers: [Peer]) -> [Peer] { groups(peers).flatMap(\.peers) }
 
-    /// "#14998 Board and card sheet" from the open board when it holds the seat's card, else what the
-    /// seat itself reports beyond its state word, else nil.
     static func cardLine(_ peer: Peer, cards: [Card]) -> String? {
-        if let card = cards.first(where: {
-            $0.project == peer.project && $0.assignee == peer.session && ["doing", "blocked"].contains($0.status)
-        }) {
-            return "#\(card.id) \(card.title)"
-        }
-        let reported = peer.status.trimmingCharacters(in: .whitespaces)
-        let lowered = reported.lowercased()
-        for word in ["working", "waiting", "blocked", "ready", "idle", "done", "offline", "stale"] where lowered.hasPrefix(word) {
-            let rest = reported.dropFirst(word.count).trimmingCharacters(in: CharacterSet(charactersIn: " ·:-"))
-            let line = rest.lowercased().hasPrefix("on ") ? String(rest.dropFirst(3)) : rest
-            return line.isEmpty ? nil : line
-        }
-        return reported.isEmpty ? nil : reported
+        let card = peer.assignedCard(in: cards)
+        return card.map { "#\($0.id) \($0.title)" }
     }
 
     @MainActor static func display(_ peer: Peer, cards: [Card]) -> CrewSeatDisplay {

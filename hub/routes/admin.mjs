@@ -1,3 +1,4 @@
+import { seatUsageProvider } from "../../lib/seat-usage-provider.mjs";
 import { wakeApprovedCapture } from "../capture-handoff.mjs";
 import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";
@@ -402,8 +403,19 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       prunePeers();
       const cutoff = now() - ONLINE_MS;
       const ttlCut = now() - PEER_TTL_MS;   // #8723: memory rows are for declaredCrewFor + duty only, never a listing
+      const readableCards = filterReadable(auth, state.tasks, card => card.project || "");
+      const currentCard = (session, project) => {
+        const card = readableCards.filter(row => row.assignee === session && row.project === project &&
+          ["doing", "blocked", "testing"].includes(row.status))
+          .sort((a, b) => (b.updated || 0) - (a.updated || 0) || b.id - a.id)[0];
+        if (!card) return null;
+        const { id, title, status, assignee, updated } = card;
+        return { id, project, title, status, assignee, updated };
+      };
       const peerRows = filterDiscoverable(auth, Object.entries(state.peers), ([, v]) => v.project || "").filter(([, v]) => (v.lastSeen || 0) >= ttlCut);
       return json(res, 200, { hubVersion: HUB_VERSION, authMode: AUTH_MODE, peers: peerRows.map(([s, v]) => ({ session: s, lastSeen: v.lastSeen, online: v.lastSeen > cutoff, status: v.status || "", health: healthOf(v.status), project: v.project || "", phase: v.phase || "", phaseSince: v.phaseSince || 0,
+        provider: seatUsageProvider({ session: s, llm: v.llm, agent: v.agent }),
+        currentCard: currentCard(s, v.project),
         pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "",
         kind: peerKindOf(v),   // #8723 bounce-3: same resolver declaredCrewFor reads — never a roster-only answer
         llm: v.llm || "", model: v.model || "", machine: v.machine || undefined, adapterVersion: v.adapterVersion || null, hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) })) });

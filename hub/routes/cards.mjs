@@ -1,4 +1,6 @@
 import { isActivityEvent, activityEvent } from "../../lib/activity-feed.mjs";
+import { verifyGateStale } from "../../lib/verify-gate-state.mjs";
+import { readConfig } from "../../lib/project.mjs";
 import { staleTesting } from "../testing-reminder.mjs";
 import { captureWaiting } from "../capture-waiting.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
@@ -886,7 +888,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const project = canon(String(q.project || ""));
       let gates = filterReadable(auth, state.verifyGates.filter(g => !project || g.project === project), g => g.project || "");
       if (q.all !== "1") gates = gates.filter(g => g.status === "open");
-      return json(res, 200, { gates });
+      const config = readConfig();
+      const context = { cards: state.tasks, frozenProjects: config.frozenProjects || [], projectMeta: state.projectMeta, now: now() };
+      return json(res, 200, { gates: gates.map(gate => ({ ...gate, stale: verifyGateStale(gate, context) })) });
     }
     // --- agent-proposed permissions (governance): the autonomy ladder made two-directional ---
     // An agent needing more rope FILES A PROPOSAL here instead of assuming or working around.
