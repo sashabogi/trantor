@@ -5,6 +5,7 @@ import { ReviewDraftContext, takeReviewDraft } from "./reviewDraft";
 // composer_draft_set — so a draft survives a restart and never rides into another project.
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentProps } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
@@ -137,6 +138,15 @@ function SessionComposer(p: ClassicProps & {
   // #14030: the Mode menu consults the table — below the feature's verified range it shows its
   // honest unavailable row; above it the closed-loop read stays the guard.
   const mode = useAgentMode(p.target, p.working, featureRange(useAgentCliCompatibility(), "Mode menu"));
+  useEffect(() => {
+    let stopped = false;
+    const off = listen<string>("session-controls-changed", event => {
+      if (stopped || event.payload !== p.project) return;
+      mode.read();
+      window.dispatchEvent(new Event("project-permissions-changed"));
+    });
+    return () => { stopped = true; void off.then(unlisten => unlisten()); };
+  }, [p.project, mode.read]);
   const liveAuto = mode.mode === "auto" || mode.mode === "bypassPermissions";
   const pickPermission = (value: string) => {
     if (value !== "auto" || !mode.supported) { harness.set(value); return; }

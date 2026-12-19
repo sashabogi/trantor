@@ -108,14 +108,16 @@ public struct ChatMeta: Codable, Equatable, Sendable {
     public var blocked: Bool
     public var model: String
     public var context: ChatContext
-    public init(working: Bool = false, blocked: Bool = false, model: String = "", context: ChatContext = .init()) {
-        self.working = working; self.blocked = blocked; self.model = model; self.context = context
+    public var controls: SessionControls?
+    public init(working: Bool = false, blocked: Bool = false, model: String = "", context: ChatContext = .init(), controls: SessionControls? = nil) {
+        self.working = working; self.blocked = blocked; self.model = model; self.context = context; self.controls = controls
     }
-    enum CodingKeys: String, CodingKey { case working, blocked, model, context }
+    enum CodingKeys: String, CodingKey { case working, blocked, model, context, controls }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         working = c.lenientBool(.working); blocked = c.lenientBool(.blocked); model = c.lenientString(.model)
         context = c.lenient(ChatContext.self, .context) ?? .init()
+        controls = c.lenient(SessionControls.self, .controls)
     }
 }
 

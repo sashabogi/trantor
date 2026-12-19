@@ -5,6 +5,7 @@ import { makeChip } from "../../../features/chat/attachments";
 import { act, useRef, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import type { AgentCliCompatibility } from "../../../shared/api/client";
@@ -236,6 +237,25 @@ describe("ComposerAdapter mode menu", () => {
     await mount({ suggestion: "yes", live: false, liveWhy: "not hosted", onSuggestionHandled: () => { handled.push("handled"); } });
     expect(calls.some(c => c.cmd === "pane_send")).toBe(false);
     expect(handled).toEqual([]);
+  });
+
+  it("rereads live mode and permissions after a phone control for this project", async () => {
+    let changed = false;
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "pane_mode_get") return { mode: changed ? "auto" : "default", prompt_showing: false };
+      if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: changed ? "bypass" : "prompt", baton: changed ? "auto" : "ask" } });
+      return null;
+    }, { shouldMockEvents: true });
+    await mount();
+    changed = true;
+    await act(async () => { await emit("session-controls-changed", "another-project"); });
+    expect(chip()?.getAttribute("aria-label")).toContain("Ask first");
+    await act(async () => { await emit("session-controls-changed", "trantor"); });
+    await flush();
+    expect(chip()?.getAttribute("aria-label")).toContain("mode: Auto");
+    expect(chip()?.getAttribute("aria-label")).toContain("permission: Full auto");
+    expect(calls.some(c => c.cmd === "pane_mode_set")).toBe(false);
   });
 
   it("shows the read mode and offers only the modes every session has, above the relabelled launch section", async () => {

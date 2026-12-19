@@ -8,7 +8,7 @@ const ALLOWED = new Set([
     "/machines/health", "/_op", "/notification/resolve"]
     .map(path => `GET ${path}`),
   ...["/enroll", "/task", "/task/update", "/task/checklist-toggle", "/send", "/delivered",
-    "/verify-gate", "/hold/decide", "/proposal/decide", "/session/prompt", "/session/prompt/cancel", "/session/answer",
+    "/verify-gate", "/hold/decide", "/proposal/decide", "/session/prompt", "/session/prompt/cancel", "/session/answer", "/session/control",
     "/crew/command", "/project/start", "/device/register", "/device/unregister",
     "/device/live-activity/register", "/device/live-activity/unregister"].map(path => `POST ${path}`),
 ]);

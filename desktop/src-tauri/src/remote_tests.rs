@@ -1365,3 +1365,22 @@ fn a_stale_not_blocked_or_unoffered_choice_presses_nothing() {
     assert_eq!(failed.error.as_deref(), Some("herdr: no pane"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn session_control_uses_claimed_values_and_keeps_actual_mirror_state() {
+    let prompt = json!({"id": 17401, "project": "trantor", "kind": "control", "text": "",
+        "session": "sid", "dial": "mode", "value": "auto"});
+    let hub = FakeHub::new(vec![(200, json!({"prompt": prompt}))]);
+    let result = claim_and_execute(&hub, "mac", "trantor", json!(17401), &AtomicBool::new(true), "mac",
+        |claimed, execution| async move {
+            assert_eq!(claimed["kind"], "control");
+            assert_eq!(claimed["value"], "auto");
+            assert!(execution.begin());
+            json!({"outcome": "delivered"})
+        }).await.unwrap().unwrap();
+    assert_eq!(result["host"], "mac");
+    assert_eq!(result["id"], 17401);
+    let mut mirrored = mirror();
+    mirrored.controls = json!({"mode": "default", "models": [], "modes": [], "permissions": []});
+    assert_eq!(mirrored.payload("trantor", true)["meta"]["controls"]["mode"], "default");
+}

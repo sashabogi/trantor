@@ -325,6 +325,7 @@ struct ProjectChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
+            SessionControlsView(store: store)
             if !photos.pending.isEmpty { attachmentChips }
             if let error = photos.error { Text(error).font(.tCaption).foregroundStyle(Palette.down) }
             if !photos.readyToSend {
