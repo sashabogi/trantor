@@ -8,6 +8,7 @@ import { join, basename } from "node:path";
 import { homedir, hostname } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
 import { leaseClient, localMachine, orchestrationPolicies, ORCHESTRATOR_RENEW_MS, primaryHost } from "./lib/orchestration.mjs";
+import { recordSessionInstance } from "./lib/session-instances.mjs";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
 import { missingLocalRunners } from "./bin/crew/processes.mjs";
@@ -115,6 +116,12 @@ function adoptInboxCursor(res, messages = []) {
 // Instance id: no harness session_id exists here, so mint a
 // random id at boot — its lifetime ≈ the session's; the endorsed subkey it keys signs all traffic.
 const INSTANCE_ID = `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+try {
+  const removeInstance = recordSessionInstance(SESSION, INSTANCE_ID);
+  process.once("exit", removeInstance);
+} catch (error) {
+  process.stderr.write(`[trantor-mcp] cannot record session instance: ${error.message}\n`);
+}
 let leadership;
 const fenced = (path, body) => leadership ? leadership.decorate(path, body) : body;
 async function api(method, path, payload, { timeoutMs } = {}) {

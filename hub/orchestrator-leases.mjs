@@ -115,6 +115,11 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
   if (captureApproval(ctx.state, project) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
+  if (result.status !== 200 && input.generation !== undefined) {
+    ctx.appendEvent?.("orchestrator.lease_lost", project, auth.identity?.name || "", {
+      machine: input.machine, generation: input.generation, error: result.body.error,
+    });
+  }
   if (result.status === 200 && result.rank > 0) result.body.work = await captureWork(ctx, project);
   if (result.changed) {
     const { machine, session, generation } = result.body;
