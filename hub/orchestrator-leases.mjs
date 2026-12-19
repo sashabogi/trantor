@@ -90,9 +90,18 @@ export function createLeases({ policies, store, now = Date.now }) {
       const at = now();
       const same = owns(row, auth, at);
       const renewing = input.generation !== undefined;
-      if (renewing && (!same || row.generation !== input.generation)) return { status: 409, body: stale };
+      if (input.release === true) {
+        if (!same || row.generation !== input.generation) return { status: 409, body: stale };
+        const released = { ...row, expiresAt: at };
+        await save(released);
+        return { status: 200, body: leaseView(released, at) };
+      }
+      if (renewing && (!same || row.generation !== input.generation)) {
+        return { status: 409, body: { ...stale, holder: leaseView(row, at) } };
+      }
+      const reconnect = active(row, at) && matches(row, auth);
       const currentRank = hosts.findIndex(h => h.pubkey === row?.pubkey);
-      if (!same && ((rank > 0 && !row) || (active(row, at) && rank >= currentRank))) {
+      if (!same && !reconnect && ((rank > 0 && !row) || (active(row, at) && rank >= currentRank))) {
         return { status: 409, body: { ...stale, holder: leaseView(row, at) } };
       }
       const { machine, session, pubkey } = hosts[rank];

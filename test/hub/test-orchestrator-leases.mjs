@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { PassThrough } from "node:stream";
+import { leaseClient, releaseLeaseOnEnd } from "../../lib/orchestration.mjs";
 import { createLeases, fileLeases, routeLease, withLease } from "../../hub/orchestrator-leases.mjs";
 
 function fixture(t) {
@@ -38,10 +40,11 @@ test("signed primary establishes the lease, renews, expires exactly at five minu
   advance(1);
   assert.equal((await beat(0, 1)).status, 409);
   const attempts = await Promise.all([beat(1), beat(1, undefined, auth(hosts[1], "other"))]);
-  assert.deepEqual(attempts.map(r => r.status), [200, 409]);
+  assert.deepEqual(attempts.map(r => r.status), [200, 200]);
+  assert.deepEqual(attempts.map(r => r.body.generation), [2, 3]);
   ctx.leases = open();
-  assert.equal((await ctx.leases.view("demo")).generation, 2);
-  assert.equal((await beat(0)).body.generation, 3);
+  assert.equal((await ctx.leases.view("demo")).generation, 3);
+  assert.equal((await beat(0)).body.generation, 4);
   assert.equal((await beat(1, 2)).status, 409);
   assert.equal((await ctx.leases.view("demo")).session, "laptop:demo");
 });
@@ -84,4 +87,102 @@ test("hand-back serializes with a pending dispatch and checks expiry at mutation
   const actor = auth(hosts[0]);
   await assert.rejects(withLease({ ctx, auth: actor, input: { orchestratorGeneration: 3 }, path: "/dispatch", project: "demo" },
     () => { advance(300_000); actor.checkOrchestrator(); }), { code: "stale_orchestrator" });
+});
+
+function relay(ctx, host, signer) {
+  return leaseClient({ ...host, project: "demo" }, async (path, input) => {
+    const result = await routeLease({ ctx, auth: signer, P: path, req: { method: "POST", input } });
+    return { ok: result.status === 200, status: result.status, json: result.body };
+  });
+}
+
+test("same-session reconnect immediately takes over and fences old renewals and writes", async t => {
+  const { ctx, beat, write, auth, hosts, open } = fixture(t);
+  const old = relay(ctx, hosts[0], auth(hosts[0]));
+  await old.beat();
+  const replacementAuth = auth(hosts[0], "replacement");
+  const replacement = relay(ctx, hosts[0], replacementAuth);
+  const lease = await replacement.beat();
+  assert.equal(lease.generation, 2);
+  assert.equal(lease.renewedAt, 100);
+  assert.equal((await beat(0, 1)).status, 409);
+  assert.equal((await write(0, 1, "/send")).status, 409);
+  assert.equal(await withLease({ ctx, auth: replacementAuth, project: "demo", path: "/send",
+    input: replacement.decorate("/send", {}) }, () => "ok"), "ok");
+  await assert.rejects(old.beat(), /current orchestrator lease required/);
+  await assert.rejects(old.beat(), /current orchestrator lease required/);
+  assert.equal((await replacement.beat()).generation, 2);
+  assert.equal((await open().view("demo")).generation, 2);
+});
+
+test("same rank cannot take over with a different session or pubkey", async t => {
+  const { ctx, beat, hosts, auth } = fixture(t);
+  await beat(0);
+  const original = { ...hosts[0] };
+  for (const change of [{ session: "other:demo" }, { pubkey: "other-key" }]) {
+    Object.assign(hosts[0], original, change);
+    assert.equal((await beat(0, undefined, auth(hosts[0], "other"))).status, 409);
+    assert.equal((await ctx.leases.view("demo")).generation, 1);
+  }
+  Object.assign(hosts[0], original);
+  assert.equal((await beat(0, undefined, { ...auth(hosts[0], "other"), superseded: true })).status, 403);
+});
+
+test("stdin end releases the relay lease and preserves the next generation", async t => {
+  const { ctx, auth, hosts, beat } = fixture(t);
+  const client = relay(ctx, hosts[0], auth(hosts[0]));
+  await client.beat();
+  const input = new PassThrough();
+  const timer = setInterval(() => assert.fail("renewal after stdin end"), 60000);
+  t.after(() => clearInterval(timer));
+  const errors = [];
+  let released;
+  const finished = new Promise(resolve => { released = resolve; });
+  releaseLeaseOnEnd(input, { release: async () => { await client.release(); released(); } }, timer,
+    error => { errors.push(error); released(); });
+  input.resume();
+  input.end();
+  await finished;
+  assert.deepEqual(errors, []);
+  assert.equal((await ctx.leases.view("demo")).state, "absent");
+  assert.throws(() => client.decorate("/send", {}), /lease unavailable/);
+  await assert.rejects(client.beat(), /lease stopped/);
+  assert.equal((await beat(0, undefined, auth(hosts[0], "new"))).body.generation, 2);
+});
+
+test("old or incorrect generations cannot release a replacement's lease", async t => {
+  const { ctx, auth, hosts, beat } = fixture(t);
+  const old = relay(ctx, hosts[0], auth(hosts[0]));
+  await old.beat();
+  const signer = auth(hosts[0], "new");
+  await beat(0, undefined, signer);
+  await old.release();
+  for (const generation of [undefined, 1]) {
+    const result = await routeLease({ ctx, auth: signer, P: "/orchestrator/lease",
+      req: { method: "POST", input: { project: "demo", machine: hosts[0].machine, release: true, generation } } });
+    assert.equal(result.status, 409);
+  }
+  assert.equal((await ctx.leases.view("demo")).state, "held");
+  assert.equal((await ctx.leases.view("demo")).generation, 2);
+});
+
+test("release waits for an in-flight acquisition and prevents later beats", async () => {
+  let complete;
+  const acquisition = new Promise(resolve => { complete = resolve; });
+  const calls = [];
+  const host = { project: "demo", machine: "studio-mac", session: "studio-mac:demo" };
+  const client = leaseClient(host, async (_, input) => {
+    calls.push(input);
+    if (!input.release) return acquisition;
+    return { ok: true, json: { state: "absent", generation: 1 } };
+  });
+  const beat = client.beat();
+  const release = client.release();
+  await assert.rejects(client.beat(), /lease stopped/);
+  complete({ ok: true, json: { ...host, generation: 1 } });
+  await Promise.all([beat, release]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].release, true);
+  assert.equal(calls[1].generation, 1);
+  assert.throws(() => client.decorate("/send", {}), /lease unavailable/);
 });

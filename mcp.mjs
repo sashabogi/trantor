@@ -7,7 +7,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir, hostname } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
-import { leaseClient, localMachine, orchestrationPolicies, ORCHESTRATOR_RENEW_MS, primaryHost } from "./lib/orchestration.mjs";
+import { leaseClient, releaseLeaseOnEnd, localMachine, orchestrationPolicies, ORCHESTRATOR_RENEW_MS, primaryHost } from "./lib/orchestration.mjs";
 import { recordSessionInstance } from "./lib/session-instances.mjs";
 import { randomUUID } from "node:crypto";
 import { advise, loadWorld } from "./bin/advise.mjs";
@@ -997,7 +997,8 @@ if (!isHomeDirSession) {
       await renew();
       const timer = setInterval(renew, ORCHESTRATOR_RENEW_MS);
       timer.unref();
-      process.stdin.once("end", () => clearInterval(timer));
+      releaseLeaseOnEnd(process.stdin, leadership, timer,
+        error => process.stderr.write(`[trantor-mcp] ${error.message}\n`));
     }
   }
 
