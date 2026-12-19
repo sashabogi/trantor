@@ -7,7 +7,7 @@ import { AGENT_CLIS, probeAgentCli } from "../lib/agent-cli-compatibility.mjs";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveProject, resolveProjectInfo, resolveHub, DEFAULT_HUB_URL, gitRoot, readProjectId, checkoutFor, localCheckoutFor, orchSessionsPath, PROJECT_MARKER, busDir as resolveBusDir } from "../lib/project.mjs";
 import { loadOrCreate } from "../lib/identity.mjs";
@@ -21,6 +21,7 @@ import { herdrBin } from "./herdr-agent.mjs";
 import { axeDoctorStatus } from "../lib/sim/axe-status.mjs";
 import { plistPinnedPaths, scriptPinnedPaths, launcherPathFindings } from "../lib/launch-node.mjs";
 import { canaryDoctorRows, readLastRun, readEpisodes, readRecovered, CANARY_LABEL } from "../lib/canary/canary.mjs";
+import { dutyRunnerPid } from "../lib/canary/probes.mjs";
 import { diskTimerStatus } from "../lib/disk-schedule.mjs";
 import { slotCount } from "../lib/heavy-gate.mjs";
 import { relayDoctorRow, relayStatus } from "../lib/relay-service.mjs";
@@ -185,8 +186,11 @@ section("duty seat (the fleet watcher)");
   const BUSD = join(H, ".agent-bus");
   const DUTY_PLIST = join(H, "Library", "LaunchAgents", "com.trantor.duty.plist");
   const FIX_UP = "trantor duty up   (installs the launchd keepalive com.trantor.duty, which relaunches the seat after a crash or reboot)";
-  let pid = 0;
-  try { pid = Number(readFileSync(join(BUSD, "duty.pid"), "utf8")) || 0; if (pid) process.kill(pid, 0); else pid = 0; } catch { pid = 0; }
+  const pid = dutyRunnerPid({ busDir: BUSD,
+    readText: path => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
+    pidAlive: pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } },
+    exec: (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 }),
+  });
   // #14646: ALIVE is not AWAKE. The duty process once sat up for three days on a node binary a
   // Homebrew upgrade had deleted mid-flight — it lost the hub, parked, and took no turn while
   // looking healthy. The runner's turn log is on disk and survives the process: the one witness
