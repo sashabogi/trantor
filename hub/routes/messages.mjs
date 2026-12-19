@@ -126,7 +126,7 @@ function routeMessageViews({ req, res, q, P, auth, ctx }) {
       // #12112: a stream carries only what its signer may read, by the same checks /inbox and /events
       // apply, so a key scoped to one project never sees another project's messages or events live.
       const entry = {
-        session, res, events: q.events === "1",
+        session, res, events: q.events === "1", personFeed: q.audience === "person",
         readsMessage: m => inboxReadable(auth, m, session),
         readsEvent: ev => canRead(auth, ev.project || ""),
       };

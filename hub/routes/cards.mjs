@@ -1,3 +1,4 @@
+import { isActivityEvent, activityEvent } from "../../lib/activity-feed.mjs";
 import { staleTesting } from "../testing-reminder.mjs";
 import { captureWaiting } from "../capture-waiting.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
@@ -609,13 +610,16 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const taskId = q.taskId ? Number(q.taskId) : null;
       const wants = String(q.type || "").split(",").map(s => s.trim()).filter(Boolean);
       const typeOk = (t) => !wants.length || wants.some(w => w.endsWith(".") ? String(t).startsWith(w) : t === w);
+      const personFeed = q.audience === "person";
       let out = filterReadable(auth, state.events, e => e.project || "").filter(e =>
+        (!personFeed || isActivityEvent(e)) &&
         (!proj || canon(e.project) === proj) &&
         (!since || e.id > since) &&
         (taskId == null || e.taskId === taskId || (Array.isArray(e.refs) && e.refs.includes(taskId))) &&
         (!q.by || e.by === q.by) &&
         typeOk(e.type));
       out = out.slice(-limit);
+      if (personFeed) out = out.map(activityEvent);
       return json(res, 200, { events: out, cursor: out.length ? out[out.length - 1].id : since,
         latest: state.events.length ? state.events[state.events.length - 1].id : 0 });
     }

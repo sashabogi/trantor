@@ -1,3 +1,4 @@
+import { isActivityEvent, activityEvent } from "../lib/activity-feed.mjs";
 import { isPersonPeer, personMessageVisible } from "../lib/person-peer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
 import { captureProgress } from "./capture-progress.mjs";
@@ -114,7 +115,9 @@ function inboxResponse(auth, messages, cursor, rewound = false, deliveredUpTo = 
 function pushEventToStreams(ev) {
   for (const s of streams) {
     if (!s.events || (s.readsEvent && !s.readsEvent(ev)) || s.res.writableEnded || s.res.destroyed) continue;
-    try { s.res.write(`event: ev\ndata: ${JSON.stringify(ev)}\n\n`); } catch {}
+    if (s.personFeed && !isActivityEvent(ev)) continue;
+    const row = s.personFeed ? activityEvent(ev) : ev;
+    try { s.res.write(`event: ev\ndata: ${JSON.stringify(row)}\n\n`); } catch {}
   }
 }
 // The unified log keeps card events in their legacy flat shape for /history, /card and TIMELINE.

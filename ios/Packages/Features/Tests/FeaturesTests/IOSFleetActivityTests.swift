@@ -258,6 +258,13 @@ final class IOSFleetActivityTests: XCTestCase {
         XCTAssertTrue(spoken.contains("codex-4:trantor"))
     }
 
+    func testActivityUsesTheSharedHubSentence() {
+        let event = HubEvent(id: 1, type: "moved", by: "worker", taskId: 12,
+                             payload: .object(["activityText": .string("worker moved card #12: Fix Activity to testing"),
+                                               "title": .string("Fix Activity"), "to": .string("testing")]))
+        XCTAssertEqual(EventList.line(event), "worker moved card #12: Fix Activity to testing")
+    }
+
     func testEventsReadAsOneLineUnderTheirDay() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
