@@ -32,7 +32,7 @@ mkdirSync(fixtures);
 execFileSync("tar", ["-xzf", join(root, "test/fixtures/capture/1eee291.tar.gz"), "-C", fixtures]);
 const original = join(fixtures, "fixtures/one-hour");
 const read = path => JSON.parse(readFileSync(path, "utf8"));
-const env = drillEnv({ HOME: dir, TRANTOR_DEV_ROOT: dev, RELAY_HOST_ID: "capture-test", RELAY_SESSION: "capture-test:demo", TRANTOR_NO_UPDATE_CHECK: "1" });
+const env = drillEnv({ HOME: dir, XDG_CACHE_HOME: join(dir, "cache"), TRANTOR_DEV_ROOT: dev, RELAY_HOST_ID: "capture-test", RELAY_SESSION: "capture-test:demo", TRANTOR_NO_UPDATE_CHECK: "1" });
 let hub;
 let proxy;
 let checks = 0;
@@ -555,6 +555,33 @@ try {
     assert.equal(verified.tickets[0].live, new Date(at).toISOString());
     assert.equal(verified.tickets[0].done_at, doneAt);
     assert.equal(verified.tickets[0].drill, drill);
+  });
+
+  const beforeDelete = await cli(["--status", statusSource]);
+  await api("/task/update", { id: secondCard, by: "seat:demo", delete: true });
+  const deletion = (await api("/card?id=" + secondCard)).events.findLast(event => event.type === "deleted");
+  const mixed = await cli(["--status", statusSource]);
+  check("deleted card uses its event time and leaves the other ticket unchanged", () => {
+    assert.equal(mixed.code, 0);
+    assert.deepEqual(mixed.output.tickets[0], beforeDelete.output.tickets[0]);
+    assert.deepEqual(mixed.output.tickets[1], { id: "status/2", status: "removed", card: secondCard, removed_at: new Date(deletion.ts).toISOString() });
+  });
+
+  const retired = bundle("retired");
+  const old = await api("/task", { project: "retired", title: "old ticket", by: "seat:retired" });
+  writeFileSync(join(retired, "handoff.json"), JSON.stringify({ project: "retired", tickets: { old: { card: old.task.id } } }));
+  await api("/project/delete", { project: "retired" });
+  const start = Date.now();
+  const batchRemoved = await cli(["--status", retired, statusSource]);
+  const singleRemoved = await cli(["--status", retired]);
+  check("deleted project keeps first observation across batch and single polls", () => {
+    assert.equal(batchRemoved.code, 0);
+    const [gone, active] = batchRemoved.output.sessions;
+    const removed_at = gone.tickets[0].removed_at;
+    assert.ok(Date.parse(removed_at) >= start && Date.parse(removed_at) <= Date.now());
+    assert.deepEqual(gone.tickets, [{ id: "old", status: "removed", card: old.task.id, removed_at }]);
+    assert.deepEqual(singleRemoved.output.tickets, gone.tickets);
+    assert.deepEqual(active.tickets, mixed.output.tickets);
   });
 
   const intakeSource = bundle("intake", true);

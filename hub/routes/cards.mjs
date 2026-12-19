@@ -645,6 +645,15 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         const { key, ...waiting } = captureWaiting(ctx, task);
         return { ...cardRow(task), ...waiting, thread, open_question: openQuestion(thread)?.id ?? null };
       });
+      // Include deletion times without exposing event text or scanning the log on normal polls.
+      const missing = new Set(ids.filter(id => id > 0));
+      for (const card of cards) missing.delete(card.id);
+      for (let i = state.events.length - 1; missing.size && i >= 0; i--) {
+        const event = state.events[i];
+        if (event.type !== "deleted" || !missing.has(event.taskId) || canon(event.project) !== proj) continue;
+        cards.push({ id: event.taskId, status: "removed", removed_at: new Date(event.ts).toISOString() });
+        missing.delete(event.taskId);
+      }
       const delivery = id => {
         const sent = state.messages.find(m => m.id === id && canon(m.project || "") === proj);
         return { id, read: !!sent && Number(state.peers[sent.to]?.deliveredUpTo || 0) >= id };
