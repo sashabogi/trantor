@@ -91,7 +91,7 @@ try {
   }
   const payload = { project: "demo", card: asked.request, from: "owner:demo", to: "lee", text: "Please check", by: "Owner", key: randomUUID() };
   for (const [change, code, reason] of [
-    [{ key: "invalid" }, 400, /UUID key/], [{ by: "" }, 400, /recorder name/], [{ text: " " }, 400, /non-empty/],
+    [{ key: "invalid" }, 400, /UUID key/], [{ by: "" }, 400, /recorder name/],
     [{ re: asked.id + 100 }, 409, /question changed/], [{ card: task.id }, 404, /Request or Capture/],
     [{ card: 999999 }, 404, /not found/], [{ project: "other" }, 404, /not found/],
   ]) {
@@ -116,6 +116,25 @@ try {
   check("refuses redirect after the request closes", () => assert.match(closed.error, /No open question/));
   const delivered = (await api("/inbox?session=seat%3Ademo&peek=1")).messages;
   check("only the eventual answer resumes the original ask", () => assert.equal(delivered[0].re, asked.id));
+  const blankFile = join(dir, "blank-note.txt");
+  for (const [label, text] of [["empty", ""], ["whitespace-only", " \t\n "]]) {
+    const parent = (await api("/task", { project: "demo", title: `${label} redirect note`, by: "orch:demo" })).task;
+    const question = await api("/send", { project: "demo", from: "seat:demo", to: "person:sam", kind: "ask", text: `❓ ask on #${parent.id}: Which color?` });
+    writeFileSync(blankFile, text);
+    const blankArgs = ["--redirect-request", String(question.request), "--to", "lee", "--text-file", blankFile, "--by", "Owner", "--key", randomUUID()];
+    const result = await cli(blankArgs);
+    const stored = (await api(`/requests?card=${question.request}`)).requests[0];
+    check(`${label} redirect note is stored as empty and preserves the question`, () => {
+      assert.equal(result.thread.at(-1).text, "");
+      assert.equal(result.thread.at(-1).kind, "redirect");
+      assert.equal(result.open_question, question.id);
+      assert.deepEqual(result.to, { id: "lee", name: "Lee" });
+      assert.deepEqual(stored, result);
+    });
+    assert.deepEqual(await cli(blankArgs), result);
+    const refused = await api("/requests/answer", { ...payload, card: question.request, text, key: randomUUID() }, 400);
+    check(`${label} request answer is still refused`, () => assert.match(refused.error, /non-empty/));
+  }
   const capture = (await api("/task", { project: "demo", title: "Capture ticket", source: "capture", by: "orch:demo" })).task;
   const question = await api("/send", { project: "demo", from: "orch:demo", to: "recorder", kind: "ask", text: `❓ ask on #${capture.id}: Which screen?` });
   const forwardArgs = ["--redirect-request", String(capture.id), "--to", "lee", "--text-file", file, "--by", "Sam", "--key", randomUUID()];

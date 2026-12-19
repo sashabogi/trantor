@@ -23,7 +23,7 @@ const key = "relay-test-key-never-log-32-characters";
 const baseTime = Date.parse("2026-12-19T00:00:00Z");
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const input = (id, project = null) => ({ session: { id, title: id, project, recorded_by: { name: "Sam" } },
-  bundle_url: `https://capture.example/bundles/${id}.zip`, tickets: [{ id: `${id}/1`, title: `Fix ${id}`, text: "Reproduce this bug", revision: "revision-1" }] });
+  bundle_url: `https://capture.example.com/bundles/${id}.zip`, tickets: [{ id: `${id}/1`, title: `Fix ${id}`, text: "Reproduce this bug", revision: "revision-1" }] });
 const sessionTemplate = JSON.parse(execFileSync("tar", ["-xOf", join(root, "test/fixtures/capture/1eee291.tar.gz"), "fixtures/one-hour/session.json"], { encoding: "utf8" }));
 const digest = text => createHash("sha256").update(text).digest("hex");
 function metadata(bundle) {
@@ -298,9 +298,9 @@ test("missing key disables the pass once, and stopping aborts an active call", a
 });
 
 test("service URL configuration accepts a base path and rejects embedded credentials", () => {
-  assert.equal(validateConfigValue("capture.serviceUrl", "https://capture.example/api"), "https://capture.example/api");
+  assert.equal(validateConfigValue("capture.serviceUrl", "https://capture.example.com/api"), "https://capture.example.com/api");
   assert.equal(validateConfigValue("capture.serviceUrl", ""), "");
-  for (const url of ["file:///tmp/capture", "https://key@capture.example", "https://capture.example/?key=x"]) {
+  for (const url of ["file:///tmp/capture", "https://key@capture.example.com", "https://capture.example.com/?key=x"]) {
     assert.throws(() => validateConfigValue("capture.serviceUrl", url));
   }
 });
@@ -387,7 +387,7 @@ test("filing an intake ticket preserves service URLs and the existing Mac bundle
     const ctx = await context(dir);
     ctx.state.projectMeta.demo = {};
     const adapter = createCaptureRelayHub(ctx);
-    for (const [id, bundle, machine] of [["url", "https://capture.example/v1/sessions/url/manifest", ""], ["mac", "/Users/sam/session", "sam-mac"]]) {
+    for (const [id, bundle, machine] of [["url", "https://capture.example.com/v1/sessions/url/manifest", ""], ["mac", "/Users/alice/session", "studio-mac"]]) {
       await adapter.intake({ ...input(id), bundle_url: bundle, machine }, new AbortController().signal);
     }
     let answer;
@@ -395,10 +395,10 @@ test("filing an intake ticket preserves service URLs and the existing Mac bundle
       ctx: { ...ctx, body: async () => ({ project: "demo" }), json: (_res, status, body) => { answer = { status, body }; return true; } } });
     assert.equal(answer.status, 200);
     const remote = ctx.state.tasks.find(task => task.title === "Fix url");
-    assert.match(remote.log[0].text, /Bundle \(Trantor Tickets\): https:\/\/capture.example\/v1\/sessions\/url\/manifest/);
+    assert.match(remote.log[0].text, /Bundle \(Trantor Tickets\): https:\/\/capture\.example\.com\/v1\/sessions\/url\/manifest/);
     assert.doesNotMatch(remote.log[0].text, /on this Mac|\(on /);
     const local = ctx.state.tasks.find(task => task.title === "Fix mac");
-    assert.match(local.log[0].text, /Bundle: \/Users\/sam\/session \(on sam-mac\)/);
+    assert.match(local.log[0].text, /Bundle: \/Users\/alice\/session \(on studio-mac\)/);
     assert.match(local.drill, /screenshots, if on this Mac/);
     await ctx.flush();
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -1,6 +1,6 @@
 # Hub Capture relay (#17308)
 
-The hub implements all six passes from crebral-capture `1fe06d3`,
+The hub implements all six passes from the capture service contract at `1fe06d3`,
 `docs/relay-contract.md`, using its own route handlers instead of a CLI process.
 The card explicitly changes three Mac behaviors: stale claims are recovered,
 both kinds of reply get five tries, and status covers every service session
