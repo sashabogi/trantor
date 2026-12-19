@@ -187,6 +187,16 @@ public struct DecisionsView: View {
                     } empty: {
                         if !allClear && needsYouCount == 0 { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
+                    if !model.decisions.staleQuestions.isEmpty {
+                        DisclosureGroup("Stale · \(model.decisions.staleQuestions.count)") {
+                            ForEach(model.decisions.staleQuestions) { ask in
+                                VStack(alignment: .leading) {
+                                    Text(ask.text)
+                                    Text(ask.inboxQuestion?.reason ?? "No longer waiting").font(.caption)
+                                }
+                            }
+                        }
+                    }
                     ForEach(model.questionRequests) { request in chatRow(request).id(request.id) }
                     if allClear {
                         StandardEmptyState(title: "All clear", explanation: confirmedDescription,
@@ -575,7 +585,11 @@ struct DecisionItemCard: View {
             if !proposal.condition.isEmpty { NowEvidenceLine(label: "When", text: proposal.condition) }
             if !proposal.exclusions.isEmpty { NowEvidenceLine(label: "Excludes", text: proposal.exclusions) }
             noteField("Note (optional)")
-        case .ask:
+        case .ask(let ask):
+            ForEach(ask.options ?? [], id: \.self) { option in
+                Button(option) { note = option; decide(affirm: true) }
+                    .disabled(state?.isBusy == true)
+            }
             noteField("Reply")
         }
     }

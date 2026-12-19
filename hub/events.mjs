@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
 import { captureProgress } from "./capture-progress.mjs";
+import { inboxQuestionState, isOperatorQuestion, questionRefs } from "../lib/inbox-question.mjs";
 import { publicView } from "../lib/identity.mjs";
 
 export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, notifier = null, leases }) {
@@ -95,7 +96,8 @@ function inboxWindow(value) {
   return { since: rewound ? tip : requested, tip, rewound };
 }
 function inboxResponse(auth, messages, cursor, rewound = false, deliveredUpTo = 0) {
-  const response = { messages, cursor };
+  const response = { messages: messages.map(message => isOperatorQuestion(message) ? { ...message, refs: questionRefs(message),
+    inboxQuestion: inboxQuestionState(message, state.messages, state.tasks, now()) } : message), cursor };
   if (deliveredUpTo > 0) response.deliveredUpTo = deliveredUpTo;
   if (rewound) response.rewound = true;
   if (auth?.superseded) response.superseded = true;

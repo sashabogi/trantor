@@ -1,3 +1,4 @@
+import { isOperatorQuestion } from "../../../../lib/inbox-question.mjs";
 // The Inbox's items and its ONE rule for "needs you" (#14060, #16266). A leaf on purpose: the Inbox,
 // the bottom bar, the Dashboard queue and the fleet seat ranking (shared/attention) all read it, so
 // none of them can grow a second copy of the rule.
@@ -44,7 +45,7 @@ function captureItems(input: InboxModelInput): CaptureItem[] {
       title: captureTitle(pending, "No project attached"), pending, waiting: [],
       unblocks: pending.length, unblockLabel: pending[0].session.title || pending[0].title });
   }
-  const remaining = new Map(input.cards.filter(card => card.needsApproval).map(card => [card.id, card]));
+  const remaining = new Map(input.cards.filter(card => card.needsApproval && !CLOSED.has(card.status)).map(card => [card.id, card]));
   for (const event of input.filings ?? []) {
     if (!event.started || !event.project) continue;
     const waiting: Card[] = [];
@@ -108,18 +109,10 @@ function proposalItem(proposal: Proposal): ProposalItem {
   };
 }
 
-// #15751: a message is a Question only when it actually asks something. A notice that says no
-// action is needed, or an alert/status that asks nothing, never gets quick-answer buttons.
-const NOTICE_KINDS = new Set(["alert", "status"]);
-const NO_ACTION = /\bno (?:action|reply|response|answer|decision) (?:is )?(?:needed|required)\b|\bnothing to (?:do|decide)\b/i;
+// Input messages have already been scoped to the signed-in mailbox by the caller.
+export const asksSomething = isOperatorQuestion;
 
-export function asksSomething(message: Pick<Message, "text" | "kind">): boolean {
-  if (NO_ACTION.test(message.text)) return false;
-  if (message.kind && NOTICE_KINDS.has(message.kind)) return message.text.includes("?");
-  return true;
-}
-
-/** A completion notice (kind "delivery") files as a question but asks nothing: it ranks done, never needs-you. */
+/** Completion deliveries belong to conversations, never Needs you. */
 export function isDeliveryMessage(message: Pick<Message, "kind">): boolean {
   return (message.kind ?? "").trim().toLowerCase() === "delivery";
 }
@@ -128,8 +121,8 @@ export function makeInboxItems(input: InboxModelInput): InboxItem[] {
   return [
     ...captureItems(input),
     ...input.messages.filter(asksSomething).map(message => messageItem(message, input)),
-    ...input.holds.map(holdItem),
-    ...input.proposals.map(proposalItem),
+    ...input.holds.filter(hold => hold.status === "pending").map(holdItem),
+    ...input.proposals.filter(proposal => proposal.status === "pending").map(proposalItem),
   ];
 }
 

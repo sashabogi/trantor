@@ -53,8 +53,8 @@ final class DecisionsStoreTests: XCTestCase {
                          VerifyGate(id: 8, project: "crm", claim: "done one", status: "verified", ts: 5)]
         hub.proposalsData = [Proposal(id: 4, session: "codex", project: "trantor", scope: "reap", status: "pending", ts: 5),
                              Proposal(id: 5, session: "codex", project: "trantor", scope: "x", status: "approved", ts: 6)]
-        hub.inboxData = [BusMessage(id: 30, ts: 300, from: "claude:trantor", to: "ios-phone", text: "ship it?", project: "trantor", kind: "ask"),
-                         BusMessage(id: 31, ts: 310, from: "codex", to: "ios-phone", text: "fyi", kind: "")]
+        hub.inboxData = [BusMessage(id: 30, ts: 300, from: "claude:trantor", to: "person:operator", text: "ship it?", project: "trantor", kind: "ask"),
+                         BusMessage(id: 31, ts: 310, from: "codex", to: "person:operator", text: "fyi", kind: "")]
         return hub
     }
 
@@ -138,13 +138,13 @@ final class DecisionsStoreTests: XCTestCase {
             holds: [Hold(id: 2, ts: 200), Hold(id: 1, ts: 100), Hold(id: 3, status: "go", ts: 1)],
             proposals: [Proposal(id: 4, status: "pending", ts: 5), Proposal(id: 5, status: "denied", ts: 6)],
             gates: [VerifyGate(id: 9, status: "open", ts: 10), VerifyGate(id: 8, status: "waived", ts: 5)],
-            asks: [BusMessage(id: 30, ts: 300, kind: "ask"), BusMessage(id: 31, ts: 310, kind: "ask"), BusMessage(id: 32, ts: 1, kind: "")],
+            asks: [BusMessage(id: 30, ts: 300, to: "owner", kind: "ask"), BusMessage(id: 31, ts: 310, to: "owner", kind: "ask"), BusMessage(id: 32, ts: 1, kind: "")],
             answeredAsks: [31])
         XCTAssertEqual(items.map(\.id), ["hold-1", "hold-2", "gate-9", "proposal-4", "ask-30"])
     }
 
     func testRefreshBuildsOneQueueFromAllFourSources() async {
-        let store = DecisionsStore(api: seededHub(), identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: seededHub(), identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         XCTAssertEqual(store.items.map(\.id), ["hold-1", "hold-2", "gate-9", "proposal-4", "ask-30"])
         XCTAssertEqual(store.pendingCount, 5)
@@ -154,15 +154,15 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testAnsweredAskLeavesTheQueue() async {
         let hub = seededHub()
-        hub.inboxData.append(BusMessage(id: 40, ts: 400, from: "ios-phone", to: "claude:trantor", text: "yes", re: 30))
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        hub.inboxData.append(BusMessage(id: 40, ts: 400, from: "person:operator", to: "claude:trantor", text: "yes", re: 30))
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         XCTAssertFalse(store.items.contains { $0.id == "ask-30" })
     }
 
     func testDecideIsNotOptimisticItStaysPendingUntilTheHubAnswers() async throws {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         let hold = try XCTUnwrap(store.items.compactMap { item -> Hold? in
             if case .hold(let h) = item.kind, h.id == 1 { return h } else { return nil } }.first)
@@ -185,7 +185,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testSecondTapWhilePendingDoesNothing() async throws {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         let hold = Hold(id: 1)
         hub.holdWrites()
@@ -199,7 +199,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testConflictMeansAlreadyDecidedAndRefreshes() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         hub.writeError = .conflict("hold already decided")
         hub.holdsData = hub.holdsData.filter { $0.id != 1 }       // the Mac decided it first
@@ -216,7 +216,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testFailureKeepsTheItemAndShowsTheReason() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         hub.writeError = .forbidden("operator permission required")
         await store.decideHold(Hold(id: 1), go: true)
@@ -226,7 +226,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testDroppedConnectionReconcilesBeforeReportingFailure() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         hub.writeError = .timeout(op: "op-1")
         hub.outcome = OpOutcome(status: "committed", code: 200)
@@ -239,7 +239,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testDroppedConnectionWithUnknownOutcomeIsAnHonestFailure() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         hub.writeError = .offline(op: "op-2")
         await store.decideHold(Hold(id: 1), go: false)
@@ -250,7 +250,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testProposalGateAndReplyCallTheRightEndpoints() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         await store.decideProposal(Proposal(id: 4), approve: false, note: "too broad")
         await store.resolveGate(VerifyGate(id: 9, project: "crm"), as: .waived, note: "n/a")
@@ -262,7 +262,7 @@ final class DecisionsStoreTests: XCTestCase {
 
     func testFailedRefreshKeepsDataAndMarksItStale() async {
         let hub = seededHub()
-        let store = DecisionsStore(api: hub, identity: "ios-phone", authenticator: StubAuthenticator())
+        let store = DecisionsStore(api: hub, identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
         let count = store.items.count
         hub.readError = .offline(op: nil)
@@ -362,7 +362,7 @@ final class DecisionsStoreTests: XCTestCase {
         let cache = StoreCache(directory: dir)
         defer { cache.clear() }
         let saved = Date(timeIntervalSince1970: 100)
-        cache.save([DecisionCacheRow(DecisionItem(kind: .ask(BusMessage(id: 30, text: "Keep question", kind: "ask"))))],
+        cache.save([DecisionCacheRow(DecisionItem(kind: .ask(BusMessage(id: 30, to: "owner", text: "Keep question", kind: "ask"))))],
                    name: "decisions", at: saved)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [DecisionsInboxFailureProtocol.self]
@@ -384,10 +384,10 @@ final class DecisionsStoreTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent(".agent-bus-out/14972/cache-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let cache = StoreCache(directory: dir)
-        let first = DecisionsStore(api: seededHub(), identity: "ios-phone", cache: cache, authenticator: StubAuthenticator())
+        let first = DecisionsStore(api: seededHub(), identity: "person:operator", cache: cache, authenticator: StubAuthenticator())
         await first.refresh()
 
-        let second = DecisionsStore(api: nil, identity: "ios-phone", cache: cache, authenticator: StubAuthenticator())
+        let second = DecisionsStore(api: nil, identity: "person:operator", cache: cache, authenticator: StubAuthenticator())
         XCTAssertEqual(second.items.map(\.id), first.items.map(\.id))
         XCTAssertTrue(second.freshness.isStale, "cached data is unconfirmed until the hub answers")
         XCTAssertNotNil(second.freshness.staleSince)
