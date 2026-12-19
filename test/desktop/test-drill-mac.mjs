@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { blockers, buildMac } from "../../bin/release-mac.mjs";
-import { claudeSettings, paneEnv, privateEnv, scratch } from "../../bin/drill-mac.mjs";
+import { startDrillHub, stopChild } from "../../bin/drill-seams.mjs";
+import { sfetch } from "../../lib/signed-fetch.mjs";
+import { claudeSettings, configureDrillProject, paneEnv, privateEnv, scratch } from "../../bin/drill-mac.mjs";
 
 const screen = { x: 0, y: 0, width: 1440, height: 900, scale: 2 };
 const window = { x: 32, y: 56, width: 1024, height: 680 };
@@ -22,6 +24,22 @@ test("private home owns app support, CLI config and the private herdr socket", (
     assert.equal(env.HERDR_SOCKET_PATH, join(home, "h"));
     assert.ok(Buffer.byteLength(env.HERDR_SOCKET_PATH + "-client.sock") < 104);
   } finally { rmSync(home, { recursive: true }); }
+});
+
+test("private drill selects Orchestrator layout with click-only actions", async t => {
+  const home = scratch();
+  const bus = join(home, "b");
+  const hub = await startDrillHub(home, bus, "enforce");
+  t.after(async () => {
+    await stopChild(hub.child);
+    rmSync(home, { recursive: true, force: true });
+  });
+  await configureDrillProject(hub, bus);
+  const owner = JSON.parse(readFileSync(join(bus, "keys", "drill-owner.json"), "utf8"));
+  const response = await sfetch(hub.url + "/projects/drill-desktop/git-policy", {}, owner);
+  const policy = await response.json();
+  assert.equal(policy.mode, "orchestrator");
+  assert.deepEqual(policy.effective, { land: "click", push: "click", integrate: "click" });
 });
 
 test("restore requires a complete visible window and evidence of processing the temporary state", () => {
@@ -77,8 +95,19 @@ test("terminal inherits a nonzero offset before attachment and checks the render
   let verified = false;
   let dismissed = false;
   let active = false;
+  const sizes = [];
+  const faces = [];
+  const grids = [];
+  let output = "NEWEST-abc";
   const result = await terminal({
-    marker: "abc", readPane: () => "NEWEST-abc", pane(op) { assert.equal(op, "run"); },
+    marker: "abc", readPane: () => output,
+    pane(op, command) {
+      assert.equal(op, "run");
+      if (command.includes("stty size")) {
+        const tag = command.match(/GRID-abc-\w+/)[0];
+        output = command + "\n" + tag + (sizes.length === 1 ? "-18 97" : "-26 151");
+      }
+    },
     scroll(offset) {
       assert.equal(opened, offset === undefined);
       return { offset_from_bottom: offset ?? 0, max_offset_from_bottom: 500 };
@@ -87,13 +116,44 @@ test("terminal inherits a nonzero offset before attachment and checks the render
       // "Terminal" by name also matches a tab; the drill must click the Session view face.
       if (op === "app_key" && args.chord === "Escape") dismissed = true;
       if (args.selector?.includes(":not([inert] *)")) active = dismissed;
-      if (op === "app_click") opened = active && args.selector === TERMINAL_FACE && !args.name;
+      if (op === "app_window") sizes.push(args.size);
+      if (op === "app_click") {
+        opened = active && args.selector === TERMINAL_FACE && !args.name;
+        faces.push(opened ? "terminal" : "chat");
+      }
+      if (args.selector?.includes("data-terminal-cols")) {
+        assert.ok(opened);
+        assert.match(args.selector, /data-layout="orchestrator"/);
+        grids.push(args.selector.match(/data-terminal-cols="(\d+)".*data-terminal-rows="(\d+)"/).slice(1));
+      }
       if (args.selector?.includes("Terminal scrollback")) verified = args.selector.includes('[aria-valuenow="500"]');
       return {};
     },
   });
   assert.equal(result.old.offset_from_bottom, 100);
   assert.ok(verified);
+  assert.deepEqual(faces, ["terminal", "chat", "terminal"]);
+  assert.deepEqual(sizes, ["1040x700", "1420x860", "restore"]);
+  assert.deepEqual(grids, [["97", "18"], ["151", "26"], ["151", "26"]]);
+  assert.deepEqual(result.widths, { narrow: 97, wide: 151, revealed: 151 });
+});
+
+test("a stuck PTY or stale xterm fails the terminal drill and restores the window", async () => {
+  for (const stale of ["pty", "xterm"]) {
+    let restored = false;
+    const drill = terminal({
+      marker: "abc", pane() {},
+      readPane: () => "NEWEST-abc\nGRID-abc-narrow-18 97\nGRID-abc-wide-25 97",
+      scroll: offset => ({ offset_from_bottom: offset ?? 0, max_offset_from_bottom: 500 }),
+      async app(op, args) {
+        if (op === "app_window" && args.size === "restore") restored = true;
+        if (stale === "xterm" && args.selector?.includes("data-terminal-cols")) throw new Error("wrong grid");
+        return {};
+      },
+    });
+    await assert.rejects(drill, stale === "pty" ? /PTY did not widen/ : /wrong grid/);
+    assert.ok(restored);
+  }
 });
 
 test("terminal face selector targets the second Session view button", () => {
