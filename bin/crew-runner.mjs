@@ -2498,6 +2498,16 @@ async function resolveWakeCard(messages, { session }) {
       ? gitOut(["log", "-5", "--format=%s%n%b"], TURN_DIR)
       : "";
     const alignForContract = shouldAlignForContract(card, statedBase, sessionCard, recentCardCommits);
+    // #17384: fetch the advertised default branch even when the base object is already local.
+    let originDefaultHead = "";
+    let originFetchFailed = false;
+    if (statedBase && IN_SEAT_WORKTREE && card && alignForContract) {
+      const fetched = spawnSync("git", ["fetch", "-q", "origin",
+        "+refs/heads/*:refs/remotes/origin/*", "+HEAD:refs/trantor/origin-default"],
+      { cwd: TURN_DIR, stdio: "ignore", timeout: 20000 });
+      if (fetched.status === 0) originDefaultHead = gitOut(["rev-parse", "refs/trantor/origin-default"], TURN_DIR);
+      else originFetchFailed = !!gitOut(["remote", "get-url", "origin"], TURN_DIR);
+    }
     let baseMissing = base && baseCard && !resolvesHere(base);
     if (baseMissing && statedBase) {
       // #15745: another machine may have received the contract before fetching its base.
@@ -2517,7 +2527,9 @@ async function resolveWakeCard(messages, { session }) {
     }
     let aligned = null;
     if (base && IN_SEAT_WORKTREE && card && alignForContract) {
-      aligned = alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base });
+      aligned = originFetchFailed
+        ? { ok: false, reason: "could not fetch origin default branch; seat left unchanged" }
+        : alignSeatWorktree({ dir: TURN_DIR, project: PROJ, agent: PERSONA, base, originDefaultHead });
     }
     // #15901: a stated base must be in HEAD before the CLI can discover it is stale.
     const alignmentRefused = aligned && !aligned.ok;

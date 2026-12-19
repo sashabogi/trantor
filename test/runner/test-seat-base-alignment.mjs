@@ -6,7 +6,6 @@ import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import { drillEnv, reapOnExit } from "../drill-env.mjs";
 
 let passed = 0, failed = 0;
@@ -17,7 +16,8 @@ function check(name, condition) {
 const git = (dir, ...args) => execFileSync("git", ["-c", "user.name=drill", "-c", "user.email=drill@example.test", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const root = mkdtempSync(join(tmpdir(), "seat-base-"));
+mkdirSync(resolve(".agent-bus-out"), { recursive: true });
+const root = mkdtempSync(join(resolve(".agent-bus-out"), "seat-base-"));
 
 // Exercise the delivery block directly to force skips that normal explicit-base policy prevents.
 async function alignmentGuardScenarios() {
@@ -49,8 +49,9 @@ async function alignmentGuardScenarios() {
       originMainHead: () => base,
       shouldAlignForContract: () => entry.align ?? true,
       resolvesHere: () => true,
-      gitOut: () => head,
+      gitOut: args => args[0] === "remote" ? "" : head,
       spawnSync: (command, args) => {
+        if (command === "git" && args[0] === "fetch") return { status: 1 };
         if (command !== "git" || args.join(" ") !== `merge-base --is-ancestor ${base} HEAD`) {
           throw new Error(`unexpected command: ${command} ${args.join(" ")}`);
         }
@@ -112,15 +113,21 @@ async function scenario(mode) {
   if (mode === "not-seat") base = tip;
   const firstBase = base;
   let firstCommit = "";
-  if (mode === "remote" || mode === "missing") {
+  if (mode.startsWith("remote") || mode === "missing") {
     const origin = join(home, "origin");
     git(repo, "clone", "--no-local", repo, origin);
     git(repo, "remote", "add", "origin", origin);
-    git(origin, "merge", "--no-ff", "-m", "integrate remote seat", tip);
-    base = mode === "remote" ? git(origin, "rev-parse", "HEAD") : "0123456789012345678901234567890123456789";
+    if (mode !== "remote-diverged") git(origin, "merge", "--no-ff", "-m", "integrate remote seat", tip);
+    else git(origin, "commit", "--allow-empty", "-qm", "remote integration");
+    if (mode === "remote-trunk") git(origin, "branch", "-m", "trunk");
+    base = mode.startsWith("remote") ? git(origin, "rev-parse", "HEAD") : "0123456789012345678901234567890123456789";
     let absent = false;
     try { git(seat, "cat-file", "-e", `${base}^{commit}`); } catch { absent = true; }
     check(`${mode}: contract base is absent before runner starts`, absent);
+    if (mode === "remote-known" || mode === "remote-offline") git(repo, "fetch", "origin", base);
+    if (mode === "remote-offline") git(repo, "remote", "set-url", "origin", join(home, "absent-origin"));
+    if (mode === "remote-ancestor") git(origin, "commit", "--allow-empty", "-qm", "newer than pinned base");
+    if (mode === "remote-dirty") writeFileSync(join(seat, "unfinished.txt"), "keep me\n");
   }
   if (mode === "dirty") writeFileSync(join(seat, "unfinished.txt"), "keep me\n");
   const log = join(home, "turn.log"), fakebin = join(home, "bin");
@@ -215,6 +222,15 @@ fi
         && [reason, "#15745", base, head].every(value => alerts[0].text.includes(value)));
       check(`${mode}: blocked note matches alert`, moves.some(move => move.status === "blocked"
         && move.id === 15745 && move.note === alerts[0]?.text));
+    } else if (mode === "remote-dirty" || mode === "remote-diverged" || mode === "remote-offline") {
+      const reason = mode === "remote-dirty" ? "dirty" : mode === "remote-offline" ? "could not fetch origin default branch" : "unmerged seat commits";
+      check(`${mode}: blocks before CLI starts`, blocked && !read(log));
+      check(`${mode}: alert names refusal reason`, sends.some(send => send.to === "owner:seat-base"
+        && send.kind === "alert" && send.text.includes(reason)));
+      check(`${mode}: blocked note names refusal reason`, moves.some(move => move.status === "blocked" && move.note.includes(reason)));
+      check(`${mode}: original tip retained`, git(seat, "rev-parse", "HEAD") === tip);
+      check(`${mode}: no harvest/reset fallback`, git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
+      if (mode === "remote-dirty") check("remote-dirty: unfinished file retained", read(join(seat, "unfinished.txt")) === "keep me\n");
     } else if (mode === "missing") {
       check("missing: blocks before a model turn", blocked && !read(log));
       check("missing: refusal reports the fetch attempt", moves.some(move => move.status === "blocked" && move.note?.includes("git fetch origin was tried")));
@@ -228,7 +244,8 @@ fi
       check(`${mode}: model starts at contract base`, read(log).trim() === base);
       check(`${mode}: seat branch advanced to base`, git(seat, "rev-parse", "HEAD") === base);
       check(`${mode}: no blocked card`, !blocked);
-      if (mode === "merged" || mode === "remote") check(`${mode}: merged head needs no harvest ref`, git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
+      if (mode.startsWith("remote")) check(`${mode}: runner uses fast-forward`, output.includes("fast-forwarded to contract base"));
+      if (mode === "merged" || mode.startsWith("remote")) check(`${mode}: merged head needs no harvest ref`, git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/harvest") === "");
       else {
         check("unharvested tip is preserved", git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads/harvest/15745") === tip);
         check("assigner receives preservation notice", sends.some(send => send.to === "owner:seat-base" && send.text?.includes("saved unharvested seat commits")));
@@ -243,6 +260,10 @@ fi
 }
 
 try {
+  const brief = read(resolve("bin/crew-runner.mjs"));
+  check("brief: runner aligns the branch and seats cannot reset it by hand",
+    brief.includes("runner has already aligned your seat branch")
+    && /Never \\`git reset\\`, \\`rebase\\` or \\`checkout\\` your seat branch yourself/.test(brief));
   await alignmentGuardScenarios();
   await scenario("no-card");
   await scenario("not-seat");
@@ -252,6 +273,12 @@ try {
   await scenario("diverged");
   await scenario("dirty");
   await scenario("remote");
+  await scenario("remote-known");
+  await scenario("remote-trunk");
+  await scenario("remote-ancestor");
+  await scenario("remote-offline");
+  await scenario("remote-dirty");
+  await scenario("remote-diverged");
   await scenario("missing");
 } finally {
   rmSync(root, { recursive: true, force: true });
