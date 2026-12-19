@@ -1,3 +1,4 @@
+import { isPersonPeer } from "../lib/person-peer.mjs";
 import * as collisionRules from "../lib/overseer.mjs";
 import * as sameProjectRules from "../lib/same-project.mjs";
 const { levelFor, checkoutKey, collisionIdentity } = collisionRules;
@@ -26,13 +27,16 @@ function overseerPolicy() {
     links: Array.isArray(p.links) ? p.links : [],
   };
 }
+function sendNotice(session, text, project) {
+  if (!isPersonPeer(state.peers[session])) duty.hubSend(session, text, project);
+}
 function overseerInputs() {
   return {
-    peers: Object.entries(state.peers).map(([session, v]) => ({
+    peers: Object.entries(state.peers).filter(([, peer]) => !isPersonPeer(peer)).map(([session, v]) => ({
       session, project: v.project || "", gitRoot: v.gitRoot || state.overseerState?.roots?.[session] || "", lastSeen: v.lastSeen || 0,
       llm: v.llm || "", model: v.model || "", status: v.status || "",
     })),
-    claims: [...fileClaims.values()],
+    claims: [...fileClaims.values()].filter(claim => !isPersonPeer(state.peers[claim.session])),
     // #7029: linked-activity needs an EVENT, and a card held from both sides of a link is one of
     // the two the hub already has. Only cards in hand travel — the board is 950+ rows and 99% of
     // them are done, so shipping the open ones keeps this tick as cheap as it was.
@@ -104,7 +108,7 @@ function decideHold(id, status, by) {
   hold.decidedTs = now();
   persistEpisodes();
   appendEvent("hold.decided", hold.project, by, { holdId: hold.id, file: hold.file, status });
-  duty.hubSend(hold.session, `File hold #${hold.id}: ${status === "go" ? "Go — retry your edit" : "No-go — your edit remains held"} (${hold.file}).`, hold.project);
+  sendNotice(hold.session, `File hold #${hold.id}: ${status === "go" ? "Go — retry your edit" : "No-go — your edit remains held"} (${hold.file}).`, hold.project);
   return hold;
 }
 
@@ -150,15 +154,16 @@ function overseerTick() {
   // episode-start branch (all parties) and the standing branch (newcomers only, same-project
   // included): existing members never re-hear it, so a standing condition cannot re-wake every tick.
   const intro = (c, me, others) => {
+    if (isPersonPeer(state.peers[me])) return;
     const project = state.peers[me]?.project || c.project;
     if (levelFor(project, pol.autonomy) < 2) return;
     if (c.kind === "remote-overlap") {
-      duty.hubSend(me, `⚠️ OVERSEER remote-overlap: ${c.detail || ""}`, project);
+      sendNotice(me, `⚠️ OVERSEER remote-overlap: ${c.detail || ""}`, project);
       return;
     }
     const rest = others.filter(p => p !== me);
     if (rest.length === 0) return;
-    duty.hubSend(me,
+    sendNotice(me,
       `🤝 OVERSEER ${c.kind}: you and ${rest.join(", ")} are working on overlapping ground${c.files?.length ? ` (${c.files.slice(0, 3).join(", ")})` : ""}. ${c.detail || ""} Coordinate directly — relay_send to ${rest[0]} — and split the work between you. No human needs to relay this.`,
       project);
   };
@@ -207,7 +212,7 @@ function overseerTick() {
       sameProjectFired.set(scope, { hash: _sameProject.memberSetHash(c.sessions), sessions: c.sessions, ts: t });
       appendEvent("overseer.warn", c.project, "overseer",
         { kind: c.kind, sessions: c.sessions || [], files: c.files || [], detail: c.detail || "", narrated: false });
-      if (levelFor(c.project, pol.autonomy) >= 2 && duty.session) duty.hubSend(duty.session, `⚠️ OVERSEER ${c.kind} [${c.project}]: ${c.detail || ""} — if the parties are not already coordinating, message them.`, c.project);
+      if (levelFor(c.project, pol.autonomy) >= 2 && duty.session) sendNotice(duty.session, `⚠️ OVERSEER ${c.kind} [${c.project}]: ${c.detail || ""} — if the parties are not already coordinating, message them.`, c.project);
       if (parties.length > 1) for (const me of parties) intro(c, me, parties);
       continue;
     }
@@ -240,7 +245,7 @@ function overseerTick() {
     c.since = t;
     appendEvent("overseer.warn", c.project, "overseer",
       { kind: c.kind, sessions: c.sessions || [], files: c.files || [], detail: c.detail || "", narrated: false });
-    if (levelFor(c.project, pol.autonomy) >= 2 && duty.session) duty.hubSend(duty.session, `⚠️ OVERSEER ${c.kind} [${c.project}]: ${c.detail || ""} — if the parties are not already coordinating, message them.`, c.project);
+    if (levelFor(c.project, pol.autonomy) >= 2 && duty.session) sendNotice(duty.session, `⚠️ OVERSEER ${c.kind} [${c.project}]: ${c.detail || ""} — if the parties are not already coordinating, message them.`, c.project);
     if (parties.length > 1 || c.kind === "remote-overlap") for (const me of parties) intro(c, me, parties);
 
   }

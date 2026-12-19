@@ -1,3 +1,4 @@
+import { isPersonPeer, personMessageVisible } from "../lib/person-peer.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: Event payloads preserve the established card wire contract, including numeric cost fields from legacy durable rows. */
 import { captureProgress } from "./capture-progress.mjs";
 import { inboxQuestionState, isOperatorQuestion, questionRefs } from "../lib/inbox-question.mjs";
@@ -44,6 +45,7 @@ function touch(session, status, project, hookVersion, auth, machine) {
   // derive project from a "host:project" session id if none given
   if (!p.project && session.includes(":")) p.project = canon(session.split(":").pop().slice(0, 80));
   applyPeerAuth(p, auth);
+  if (isPersonPeer(p)) { p.project = ""; p.gitRoot = ""; }
   state.peers[session] = p; markDirty();
   // Log the OFFLINE→ONLINE transition only — never the heartbeat itself, or the log would be
   // nothing but presence noise. The matching offline edge is emitted by sweepPresence().
@@ -70,7 +72,10 @@ function healthOf(status) {
   if (s.startsWith("errored")) return "errored";
   return "ok";
 }
-function deliverable(m, session) { return (m.to === session || m.to === "all") && m.from !== session; }
+function deliverable(m, session) {
+  return (m.to === session || m.to === "all") && m.from !== session
+    && (!isPersonPeer(state.peers[session]) || personMessageVisible(m));
+}
 // The delivery ledger records the highest message id handed to a session across /inbox and /poll,
 // whether read by relay_inbox or a PostToolUse hook. The deferred waker gives in-session delivery
 // first refusal; the high-water mark is monotonic.
