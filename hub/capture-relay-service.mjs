@@ -4,17 +4,25 @@ import { parse } from "yaml";
 import { validateCapture } from "../lib/capture/bundle.mjs";
 import { captureKey } from "./capture-keys.mjs";
 
-const sessionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/);
+const sessionId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const receipt = z.object({ project: z.string().nullable(), tickets: z.record(z.string(), z.object({
   card: z.number().int().nullable(), intake: z.number().int().nullable().optional(), state: z.enum(["pending", "done"]),
 })), message: z.object({ id: z.number().int().nullable(), state: z.enum(["pending", "done"]) }).optional() });
-const status = z.object({ tickets: z.array(z.object({ status: z.string().nullable(), live: z.string().nullable().optional(), done_at: z.string().nullable().optional() })) });
+const status = z.record(z.string(), z.unknown());
 const handoff = z.object({ session_id: sessionId, project: z.string().nullable(), state: z.enum(["requested", "relaying", "done", "failed"]),
   claimed_at: z.string().nullable().optional(), receipt: receipt.nullable().optional(), status: status.nullable().optional() });
 const listing = z.object({ handoffs: z.array(handoff) });
 const manifest = z.object({ schema: z.literal(1), session_id: sessionId,
   files: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/i) })) });
 const CLAIM_MS = 300_000;
+const author = z.object({ id: z.string(), display_name: z.string() });
+const reply = z.object({ key: z.string().regex(/^[A-Za-z0-9-]{8,64}$/), text: z.string().max(4000), by: author,
+  state: z.literal("pending"), kind: z.string().optional() });
+const ticketReplies = z.object({ replies: z.array(reply.extend({ ticket: z.string().regex(/^[A-Za-z0-9_-]{1,64}\/[^/]+$/) })) });
+const requestReplies = z.object({ replies: z.array(reply.extend({ request: z.string(), project: z.string(), card: z.number().int().positive(),
+  to: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+}).refine(row => row.request === `${row.project}#${row.card}`, "request target mismatch")) });
+const draftingKeys = new Set(["windows", "condensing_step_reached", "overflow", "calls", "retries", "ms"]);
 
 export function createCaptureRelayService({ serviceUrl, key, version, now = Date.now, fetcher = fetch, timeoutMs = 10_000 }) {
   const base = new URL(serviceUrl);
@@ -57,9 +65,11 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
       if (Buffer.byteLength(text) !== entry.size || createHash("sha256").update(text).digest("hex") !== entry.sha256.toLowerCase()) throw new Error("Capture metadata differs from manifest");
       return text;
     }
-    const session = validateCapture(JSON.parse(await read("session.json")), "session");
-    if (session.id !== id || (session.project !== undefined && session.project !== row.project)) throw new Error("session target mismatch");
+    const session = JSON.parse(await read("session.json"));
+    if (session.id !== id) throw new Error("session target mismatch");
     session.project = row.project;
+    for (const name of Object.keys(session.stats?.drafting ?? {})) if (!draftingKeys.has(name)) delete session.stats.drafting[name];
+    validateCapture(session, "session");
     const lines = async (name, kind) => (await read(name)).split(/\r?\n/).filter(line => line.trim()).map(line => validateCapture(JSON.parse(line), kind));
     const timeline = await lines("timeline.jsonl", "event");
     const transcript = await lines("transcript.jsonl", "transcriptSegment");
@@ -108,7 +118,19 @@ export function createCaptureRelayService({ serviceUrl, key, version, now = Date
       claims.delete(id);
       return result;
     },
+    async failHandoff(id, error, signal) {
+      const result = await call(`${path(id)}/handoff/result`, "PUT", { state: "failed", receipt: null, error: error.slice(0, 4000) }, signal);
+      claims.delete(id);
+      return result;
+    },
     sessions: async signal => (await getList("done", signal)).filter(row => row.receipt).map(row => ({ id: row.session_id, receipt: row.receipt, status: row.status })),
     status: (id, document, signal) => call(`${path(id)}/handoff/status`, "PUT", { status: document }, signal),
+    handoff: async (id, signal) => z.object({ handoff }).parse(await call(`${path(sessionId.parse(id))}/handoff`, "GET", undefined, signal)).handoff,
+    ticketReplies: async signal => ticketReplies.parse(await call("v1/handoff-replies?state=pending", "GET", undefined, signal)).replies,
+    requestReplies: async signal => requestReplies.parse(await call("v1/request-replies?state=pending", "GET", undefined, signal)).replies,
+    ticketReplyResult: (key, result, signal) => call(`v1/handoff-replies/${encodeURIComponent(key)}/result`, "PUT", result, signal),
+    requestReplyResult: (key, result, signal) => call(`v1/request-replies/${encodeURIComponent(key)}/result`, "PUT", result, signal),
+    roster: signal => call("v1/people", "GET", undefined, signal, true),
+    putRequest: (id, entry, signal) => call(`v1/requests/${encodeURIComponent(id)}`, "PUT", entry, signal),
   };
 }

@@ -9,7 +9,7 @@ export function redirectRequest(ctx, auth, b) {
     return { code: 404, payload: { error: "Request or Capture card not found" } };
   }
   let input;
-  try { input = captureMessageInput(ctx, b); }
+  try { input = captureMessageInput(ctx, b, { allowEmptyText: true }); }
   catch (error) { return { code: 400, payload: { error: error.message } }; }
   const { key, by, text } = input;
   const prior = found.captureRedirectKeys?.[key];

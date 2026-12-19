@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createCaptureRelay, statusCadence } from "../../hub/capture-relay.mjs";
 import { createCaptureRelayService } from "../../hub/capture-relay-service.mjs";
@@ -14,6 +14,7 @@ import { createAuthRuntime } from "../../hub/auth.mjs";
 import { createEventRuntime } from "../../hub/events.mjs";
 import { routeIntake } from "../../hub/routes/intake.mjs";
 import { validateConfigValue } from "../../lib/config-schema.mjs";
+import { sendMessage, captureMessageInput } from "../../hub/send-message.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const out = join(root, ".agent-bus-out");
@@ -37,10 +38,11 @@ function metadata(bundle) {
 async function mock(run) {
   const rows = new Map();
   const calls = [];
+  const cloud = { people: [], ticketReplies: [], requestReplies: [], requests: new Map() };
   let at = baseTime;
   let fail = () => false;
-  const stateOf = row => row.receipt ? "done" : row.claim ? "relaying" : "requested";
-  const doc = (id, row) => ({ session_id: id, project: row.input?.session.project ?? row.receipt?.project ?? null,
+  const stateOf = row => row.failed ? "failed" : row.receipt ? "done" : row.claim ? "relaying" : "requested";
+  const doc = (id, row) => ({ session_id: id, project: Object.hasOwn(row, "project") ? row.project : row.input?.session.project ?? row.receipt?.project ?? null,
     state: stateOf(row), claimed_at: row.claim ? new Date(row.claim.at).toISOString() : null, receipt: row.receipt ?? null, status: row.status ?? null });
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -57,17 +59,40 @@ async function mock(run) {
     }
     if (url.pathname === "/v1/handoffs") return answer(200, { handoffs: [...rows].filter(([, row]) =>
       stateOf(row) === url.searchParams.get("state")).map(([id, row]) => doc(id, row)) });
+    if (url.pathname === "/v1/people") return answer(200, { people: cloud.people });
+    for (const [route, replies] of [["handoff-replies", cloud.ticketReplies], ["request-replies", cloud.requestReplies]]) {
+      if (url.pathname === `/v1/${route}`) return answer(200, { replies: replies.filter(row => row.state === "pending") });
+      if (url.pathname.startsWith(`/v1/${route}/`) && url.pathname.endsWith("/result")) {
+        const row = replies.find(row => row.key === decodeURIComponent(url.pathname.split("/")[3]));
+        if (!row) return answer(404, {});
+        assert.ok(["failed", "delivered"].includes(body.state));
+        assert.ok(body.error === null || body.error.length <= 4000);
+        if (row.state !== "delivered") Object.assign(row, body);
+        return answer(200, { reply: row });
+      }
+    }
+    if (url.pathname.startsWith("/v1/requests/") && req.method === "PUT") {
+      const id = decodeURIComponent(url.pathname.split("/")[3]);
+      assert.equal(id, `${body.project}#${body.id}`);
+      assert.ok(Array.isArray(body.thread)); assert.ok(body.to.id);
+      cloud.requests.set(id, body);
+      return answer(200, { request: body });
+    }
     const [, , , id, action, claim] = url.pathname.split("/");
     const row = rows.get(decodeURIComponent(id));
     if (!row) return answer(404, {});
+    if (action === "handoff" && req.method === "GET") return answer(200, { handoff: doc(id, row) });
     if (action === "handoff" && claim === "claim") {
       if (row.receipt || (row.claim && at - row.claim.at < 300_000)) return answer(409, {});
       row.claim = { relay: "relay", at };
       return answer(200, { handoff: doc(id, row) });
     }
     if (action === "handoff" && claim === "result") {
-      assert.equal(body.state, "done"); assert.ok(body.receipt);
+      assert.ok(["done", "failed"].includes(body.state));
+      if (body.state === "done") assert.ok(body.receipt);
+      else { assert.equal(body.receipt, null); assert.ok(body.error); }
       if (stateOf(row) !== "relaying") return answer(409, {});
+      row.failed = body.state === "failed";
       row.receipt = body.receipt; return answer(200, { handoff: doc(id, row) });
     }
     if (action === "handoff" && claim === "status") {
@@ -86,7 +111,7 @@ async function mock(run) {
   const serviceUrl = `http://127.0.0.1:${server.address().port}`;
   const now = () => at;
   const service = createCaptureRelayService({ serviceUrl, key, version: "test-version", now });
-  try { await run({ rows, calls, service, serviceUrl, now, advance: ms => { at += ms; }, fail: fn => { fail = fn; } }); }
+  try { await run({ rows, calls, cloud, service, serviceUrl, now, advance: ms => { at += ms; }, fail: fn => { fail = fn; } }); }
   finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 }
 
@@ -230,9 +255,9 @@ test("a failed session backs off independently and does not block its siblings",
     advance(30_000); await relay.tick();
     advance(30_000); await relay.tick();
     assert.equal(calls.filter(call => call.url === "/v1/sessions/bad/handoff/status").length, 2);
-    assert.equal(calls.filter(call => call.url === "/v1/sessions/good/handoff/status").length, 2);
+    assert.equal(calls.filter(call => call.url === "/v1/sessions/good/handoff/status").length, 1);
     assert.equal(logs.some(line => line.includes(key)), false);
-    advance(30_000); fail(() => false); await relay.tick();
+    advance(120_000); fail(() => false); await relay.tick();
     relay.stop();
     assert.ok(rows.get("bad").status);
   });
@@ -376,4 +401,178 @@ test("filing an intake ticket preserves service URLs and the existing Mac bundle
     assert.match(local.drill, /screenshots, if on this Mac/);
     await ctx.flush();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const author = { id: "sam", display_name: "Sam" };
+const queuedTicket = (ticket, kind = "answer") => ({ key: randomUUID(), ticket, kind, text: "Recorder text", by: author, state: "pending" });
+const queuedRequest = (card, kind = "answer") => ({ key: randomUUID(), request: `demo#${card}`, project: "demo", card, kind,
+  text: "Person text", by: author, state: "pending" });
+async function hubFixture(run) {
+  const dir = mkdtempSync(join(out, "relay-passes-"));
+  try { await run(await context(dir)); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+async function projectTicket(ctx, id) {
+  ctx.state.peers["orch:demo"] = { kind: "orch", project: "demo", lastSeen: Date.now() };
+  ctx.state.orgPolicy.capture = { demo: "auto" };
+  return createCaptureRelayHub(ctx).intake(input(id, "demo"), new AbortController().signal);
+}
+function fromOrchestrator(ctx, message) {
+  const result = sendMessage(ctx, { identity: { name: "orch:demo", kind: "human", scopes: [{ project: "*", role: "owner" }] },
+    checkOrchestrator: () => {} }, { from: "orch:demo", project: "demo", ...message });
+  assert.equal(result.code, 200, JSON.stringify(result));
+  return result.payload;
+}
+
+test("ticket answers and asks reach both parties, and replaying a UUID after restart adds no message", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, cloud, service, now, advance }) => {
+    const receipt = await projectTicket(ctx, "conversation");
+    rows.set("conversation", { receipt });
+    const card = receipt.tickets["conversation/1"].card;
+    fromOrchestrator(ctx, { to: "recorder", kind: "ask", text: `Question on #${card}: which browser?` });
+    const answer = queuedTicket("conversation/1");
+    cloud.ticketReplies.push(answer);
+    let relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now });
+    await relay.tick();
+    assert.equal(answer.state, "delivered");
+    assert.equal(rows.get("conversation").status.tickets[0].open_question, null);
+    assert.ok(rows.get("conversation").status.tickets[0].thread.some(row => row.kind === "answer" && row.by === "Sam"));
+    const question = queuedTicket("conversation/1", "ask");
+    cloud.ticketReplies.push(question);
+    advance(30_000); await relay.tick();
+    assert.equal(question.state, "delivered");
+    const before = ctx.state.messages.length;
+    relay.stop(); question.state = "pending";
+    relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now });
+    await relay.tick();
+    assert.equal(question.state, "delivered");
+    assert.equal(ctx.state.messages.length, before);
+    const task = ctx.state.tasks.find(task => task.id === card);
+    const bump = Number(Object.keys(task.captureBumps)[0]);
+    fromOrchestrator(ctx, { to: "capture-relay", re: bump, text: "The browser issue is being tested." });
+    await ctx.flush();
+    advance(60_000); await relay.tick(); relay.stop();
+    assert.ok(rows.get("conversation").status.tickets[0].thread.some(row => row.text === "The browser issue is being tested."));
+  }));
+});
+
+test("roster, requests, empty-note redirects and answers synchronize without repeated writes", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, cloud, calls, service, now, advance }) => {
+    cloud.people = ["sam", "pat"].map(id => ({ id, name: id, roles: ["owner"], about: "Product", projects: ["demo"] }));
+    const receipt = await projectTicket(ctx, "people");
+    rows.set("people", { receipt });
+    const adapter = createCaptureRelayHub(ctx);
+    let rosterWrites = 0;
+    const relay = createCaptureRelay({ service, ...adapter, now, pushRoster: async (...args) => { rosterWrites++; await adapter.pushRoster(...args); } });
+    await relay.tick();
+    assert.deepEqual(ctx.state.capturePeople, cloud.people);
+    const parent = receipt.tickets["people/1"].card;
+    const sent = fromOrchestrator(ctx, { to: "person:sam", kind: "ask", text: `Question on #${parent}: approve this change?` });
+    const card = sent.request;
+    advance(30_000); await relay.tick();
+    assert.equal(cloud.requests.get(`demo#${card}`).to.id, "sam");
+    const redirect = { ...queuedRequest(card, "redirect"), text: "", to: { id: "pat", name: "pat" } };
+    cloud.requestReplies.push(redirect);
+    advance(30_000); await relay.tick();
+    assert.equal(redirect.state, "delivered");
+    advance(30_000); await relay.tick();
+    assert.equal(cloud.requests.get(`demo#${card}`).to.id, "pat");
+    assert.ok(cloud.requests.get(`demo#${card}`).open_question);
+    const answer = { ...queuedRequest(card), by: { id: "pat", display_name: "Pat" } };
+    cloud.requestReplies.push(answer);
+    advance(30_000); await relay.tick();
+    assert.equal(answer.state, "delivered");
+    advance(30_000); await relay.tick();
+    assert.equal(cloud.requests.get(`demo#${card}`).open_question, null);
+    assert.equal(cloud.requests.get(`demo#${card}`).status, "done");
+    assert.equal(calls.filter(call => call.url === `/v1/requests/demo%23${card}`).length, 3);
+    advance(450_000); await relay.tick();
+    assert.equal(rosterWrites, 1);
+    cloud.people[0].about = "Changed role description";
+    advance(600_000); await relay.tick(); relay.stop();
+    assert.equal(rosterWrites, 2);
+    assert.equal(ctx.state.capturePeople[0].about, "Changed role description");
+    assert.throws(() => captureMessageInput(ctx, { key: randomUUID(), by: "Sam", text: "" }), /non-empty/);
+  }));
+});
+
+test("ticket and request replies each get exactly five refused attempts, then failed", async () => {
+  await mock(async ({ rows, cloud, service, now, advance }) => {
+    rows.set("refused", { receipt: { project: "demo", tickets: {} } });
+    const ticket = queuedTicket("refused/1", "ask");
+    const request = queuedRequest(42);
+    cloud.ticketReplies.push(ticket); cloud.requestReplies.push(request);
+    const counts = { ticket: 0, request: 0 };
+    const reject = kind => { counts[kind]++; throw Object.assign(new Error("No open question on this ticket"), { hubRefusal: true }); };
+    const relay = createCaptureRelay({ service, now, intake: async () => {}, readStatuses: async due => new Map(due.map(row => [row.id, { tickets: [] }])),
+      deliverTicket: async () => reject("ticket"), deliverRequestReply: async () => reject("request") });
+    for (let index = 0; index < 5; index++) {
+      await relay.tick();
+      assert.equal(ticket.state, index === 4 ? "failed" : "pending");
+      assert.equal(request.state, ticket.state);
+      advance(30_000);
+    }
+    await relay.tick(); relay.stop();
+    assert.deepEqual(counts, { ticket: 5, request: 5 });
+    assert.match(ticket.error, /No open question/);
+    assert.equal(request.error, ticket.error);
+  });
+});
+
+test("a failed result PUT retries only the saved result for both reply classes", async () => {
+  await mock(async ({ rows, cloud, service, now, advance, fail }) => {
+    rows.set("result", { receipt: { project: "demo", tickets: {} } });
+    const ticket = queuedTicket("result/1"); const request = queuedRequest(42);
+    cloud.ticketReplies.push(ticket); cloud.requestReplies.push(request);
+    let executions = 0;
+    fail((req, res) => {
+      if (!req.url.includes("-replies/") || !req.url.endsWith("/result")) return false;
+      res.writeHead(503); res.end(key); return true;
+    });
+    const logs = [];
+    const relay = createCaptureRelay({ service, now, log: line => logs.push(line), intake: async () => {},
+      readStatuses: async due => new Map(due.map(row => [row.id, { tickets: [] }])),
+      deliverTicket: async () => { executions++; }, deliverRequestReply: async () => { executions++; } });
+    await relay.tick(); advance(30_000); await relay.tick();
+    assert.equal(executions, 2);
+    assert.equal(ticket.state, "pending"); assert.equal(request.state, "pending");
+    fail(() => false); advance(60_000); await relay.tick(); relay.stop();
+    assert.equal(executions, 2);
+    assert.equal(ticket.state, "delivered"); assert.equal(request.state, "delivered");
+    assert.ok(logs.every(line => !line.includes(key)));
+  });
+});
+
+test("reply acknowledgements wait for durable storage and retry with the original UUID", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, cloud, service, now, advance }) => {
+    const receipt = await projectTicket(ctx, "durable"); rows.set("durable", { receipt });
+    const card = receipt.tickets["durable/1"].card;
+    fromOrchestrator(ctx, { to: "recorder", kind: "ask", text: `Question on #${card}: what happened?` });
+    const reply = queuedTicket("durable/1"); cloud.ticketReplies.push(reply);
+    const flush = ctx.flush;
+    ctx.flush = async () => { throw new Error("persistence unavailable"); };
+    const relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now, log: () => {} });
+    await relay.tick();
+    assert.equal(reply.state, "pending");
+    const count = ctx.state.messages.length;
+    ctx.flush = flush;
+    advance(30_000); await relay.tick(); relay.stop();
+    assert.equal(reply.state, "delivered");
+    assert.equal(ctx.state.messages.length, count);
+  }));
+});
+
+test("status settling accepts keyed tickets and updated_at; unchanged documents are not put", async () => {
+  const recent = { tickets: { "s/1": { state: "done", updated_at: new Date(baseTime).toISOString() } } };
+  assert.equal(statusCadence(recent, baseTime), 600_000);
+  assert.equal(statusCadence(recent, baseTime + 7 * 86400_000), Infinity);
+  assert.equal(statusCadence({ tickets: [{ status: "doing", live: true }] }, baseTime), Infinity);
+  await mock(async ({ rows, calls, service, now, advance }) => {
+    rows.set("unchanged", { receipt: { project: "demo", tickets: {} }, status: recent });
+    let reads = 0;
+    const relay = createCaptureRelay({ service, now, intake: async () => {}, readStatuses: async () => { reads++; return new Map([["unchanged", recent]]); } });
+    await relay.tick(); advance(600_000); await relay.tick(); relay.stop();
+    assert.equal(reads, 2);
+    assert.equal(calls.filter(call => call.url.endsWith("/handoff/status")).length, 0);
+  });
 });
