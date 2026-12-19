@@ -347,6 +347,7 @@ public struct BalanceEntry: Codable, Equatable, Sendable, Identifiable, Hashable
 /// One machine's last load and memory report from `/machines/health`. A value the hub did not send
 /// stays nil; nothing here is estimated.
 public struct MachineHealth: Codable, Equatable, Sendable, Identifiable, Hashable {
+    public var staleAfterMs: Double = 90_000
     public var machine: String
     /// Load as a percent of one core's worth, as the machine reported it; it can pass 100.
     public var cpuPct: Double?
@@ -361,22 +362,25 @@ public struct MachineHealth: Codable, Equatable, Sendable, Identifiable, Hashabl
         self.machine = machine; self.cpuPct = cpuPct; self.memUsed = memUsed; self.memTotal = memTotal
         self.ts = ts; self.stale = stale
     }
-    enum CodingKeys: String, CodingKey { case machine, cpuPct, memUsed, memTotal, ts, stale }
+    enum CodingKeys: String, CodingKey { case machine, cpuPct, memUsed, memTotal, ts, stale, staleAfterMs }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         machine = c.lenientString(.machine); cpuPct = c.lenient(Double.self, .cpuPct)
         memUsed = c.lenient(Double.self, .memUsed); memTotal = c.lenient(Double.self, .memTotal)
         ts = c.lenient(Double.self, .ts); stale = c.lenientBool(.stale)
+        staleAfterMs = c.lenient(Double.self, .staleAfterMs) ?? 90_000
     }
 }
 
 public struct MachinesHealthResponse: Decodable, Sendable {
     public var machines: [MachineHealth]
-    enum CodingKeys: String, CodingKey { case machines }
+    enum CodingKeys: String, CodingKey { case machines, staleAfterMs }
     public init(machines: [MachineHealth] = []) { self.machines = machines }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         machines = c.lenientArray(MachineHealth.self, .machines).filter { !$0.machine.isEmpty }
+        let staleAfterMs = c.lenient(Double.self, .staleAfterMs) ?? 90_000
+        for index in machines.indices { machines[index].staleAfterMs = staleAfterMs }
     }
 }
 
