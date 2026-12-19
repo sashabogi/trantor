@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { resolveProject } from "../../lib/project.mjs";
-import { createStandby, planTurn, readiness } from "../../lib/orchestrator-standby.mjs";
+import { createStandby, planTurn, readiness, runCommand } from "../../lib/orchestrator-standby.mjs";
 import { activeCapture, captureWork, standbyWrite } from "../../hub/orchestrator-work.mjs";
 
 const host = { session: "standby:demo", machine: "studio-mac", checkout: process.cwd(), project: "demo" };
@@ -156,4 +157,30 @@ test("adopt running attempt, enqueue independent verification and close only mat
   await standby.tick();
   assert.equal(calls.at(-1).payload.status, "done");
   assert.equal(calls.at(-1).payload.acceptanceId, "gate");
+});
+
+test("runCommand preserves login identity but excludes unrelated parent variables", async () => {
+  const keys = ["USER", "LOGNAME", "STANDBY_UNRELATED_PARENT"];
+  const saved = keys.map(key => process.env[key]);
+  const childEnv = async () => JSON.parse(await runCommand(process.execPath,
+    ["-e", "process.stdout.write(JSON.stringify(process.env))"], process.cwd()));
+  try {
+    process.env.USER = "standby-user";
+    process.env.LOGNAME = "standby-login";
+    process.env.STANDBY_UNRELATED_PARENT = "excluded";
+    let env = await childEnv();
+    assert.equal(env.USER, "standby-user");
+    assert.equal(env.LOGNAME, "standby-login");
+    assert.equal(env.STANDBY_UNRELATED_PARENT, undefined);
+    delete process.env.USER;
+    delete process.env.LOGNAME;
+    env = await childEnv();
+    assert.equal(env.USER, userInfo().username);
+    assert.equal(env.LOGNAME, userInfo().username);
+    assert.equal(env.STANDBY_UNRELATED_PARENT, undefined);
+  } finally {
+    keys.forEach((key, index) => {
+      if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index];
+    });
+  }
 });
