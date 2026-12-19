@@ -6,6 +6,9 @@ import TrantorCore
 /// Every provider's budget and the last day's work by seat, from the hub's capacity read.
 @MainActor @Observable
 public final class UsageStore {
+    public private(set) var machineBalances: [String: BalancesResponse] = [:]
+    public private(set) var machineFailures: [String: String] = [:]
+    public private(set) var liveLoading = false
     public private(set) var providers: [UsageProvider] = []
     public private(set) var lastDay: [UsageSeat] = []
     /// When each provider's reading was taken, by provider: the hub's answer time less the age it sent.
@@ -31,6 +34,22 @@ public final class UsageStore {
     public func attention(now: Date = Date()) -> UsageProvider? {
         providers.filter { UsageReading.state($0, now: now) != .ok && UsageReading.state($0, now: now) != nil }
             .max { UsageReading.urgency($0, now: now) < UsageReading.urgency($1, now: now) }
+    }
+
+    /// Read the desktop endpoint once per machine, even when many seats share its quota.
+    public func refreshMachines(_ machines: Set<String>) async {
+        guard !liveLoading, let api else { return }
+        liveLoading = true
+        defer { liveLoading = false }
+        for machine in machines.sorted() where !machine.isEmpty {
+            guard !Task.isCancelled else { return }
+            do {
+                machineBalances[machine] = try await api.balances(machine: machine)
+                machineFailures.removeValue(forKey: machine)
+            } catch {
+                machineFailures[machine] = "Usage refresh failed; showing the last reading if available."
+            }
+        }
     }
 
     /// The capacity read, or the balances read where a hub does not offer capacity to this device:

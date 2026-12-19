@@ -120,34 +120,25 @@ final class IOSFleetActivityTests: XCTestCase {
         XCTAssertEqual(MachineMeters.seatLine(count: 1, projects: []), "1 seat")
     }
 
-    func testMachineFreshnessComesFromTheRoster() async {
+    func testMachinesUseDesktopHealthAndPeersInsteadOfRosterIdentity() async {
         let hub = DemoData.hub()
-        hub.rosterMachinesData = [
-            CrewRosterMachine(machine: "studio", updatedAt: Date().timeIntervalSince1970 * 1000 - 60_000),
-            CrewRosterMachine(machine: "laptop", updatedAt: Date().timeIntervalSince1970 * 1000 - 3_600_000),
-            CrewRosterMachine(machine: "attic", updatedAt: 0),
-        ]
-        hub.peersData = [Peer(session: "codex-4:trantor", online: true, project: "trantor", machine: "studio"),
-                         Peer(session: "kimi-8:example-project-e", online: false, project: "example-project-e", machine: "studio")]
+        hub.rosterMachinesData = [CrewRosterMachine(machine: "sasha@mac", updatedAt: 100_000)]
+        hub.machinesHealthData = ["MacBook-Pro-M1", "netcup", "Crebrals-Mac-mini"].map {
+            MachineHealth(machine: $0, cpuPct: 42, memUsed: 8, memTotal: 16, ts: 100_000)
+        }
+        hub.peersData = [Peer(session: "codex-4:trantor", online: true, project: "trantor", machine: "netcup"),
+                         Peer(session: "kimi-8:trantor", online: false, project: "trantor", machine: "netcup")]
         let model = AppModel(stub: hub, demo: true)
-        await model.refreshAll()
-        let project = MachinesSource.project(projects: model.projects.projects, peers: model.fleet.peers)
-        XCTAssertEqual(project, "trantor")
-        let store = model.crew(project: try! XCTUnwrap(project))
-        await store.refresh()
-        XCTAssertEqual(store.machines.map(\.machine), ["attic", "laptop", "studio"])
-        let rows = Dictionary(uniqueKeysWithValues: store.machines.map {
-            ($0.machine, MachinesSource.freshness($0, staleReason: store.staleReason($0)))
-        })
-        XCTAssertEqual(rows["studio"]?.fresh, true)
-        XCTAssertTrue(rows["studio"]?.text.hasPrefix("Answering") == true)
-        XCTAssertEqual(rows["laptop"]?.fresh, false)
-        XCTAssertTrue(rows["laptop"]?.text.contains("last answered 60 min ago") == true, rows["laptop"]?.text ?? "")
-        XCTAssertEqual(rows["attic"]?.text, "Stale · attic has not reported its roster.")
-        XCTAssertEqual(MachinesSource.projects(on: "studio", peers: model.fleet.peers), ["example-project-e", "trantor"])
-        XCTAssertEqual(MachinesSource.projects(on: "attic", peers: model.fleet.peers), [])
-        XCTAssertNil(MachinesSource.project(projects: [], peers: []), "No project: no roster read, no invented machine")
-        XCTAssertFalse(hub.calls.contains { $0.hasPrefix("crewCommand") }, "Machines never starts a seat")
+        await model.fleet.refresh()
+        let rows = FleetMachine.rows(peers: model.fleet.peers, health: model.fleet.machineHealth)
+        XCTAssertEqual(rows.map(\.machine), ["Crebrals-Mac-mini", "MacBook-Pro-M1", "netcup"])
+        XCTAssertEqual(rows.map { $0.peers.count }, [0, 0, 1])
+        XCTAssertEqual(rows.last?.projects, ["trantor"])
+        XCTAssertEqual(rows.last?.health?.cpuPct, 42)
+        XCTAssertTrue(rows.allSatisfy { $0.isStale(now: Date(timeIntervalSince1970: 200)) })
+        XCTAssertTrue(FleetSeatList.summary(peers: model.fleet.peers, health: model.fleet.machineHealth).contains("3 machines"))
+        XCTAssertTrue(hub.calls.contains("machinesHealth"))
+        XCTAssertFalse(hub.calls.contains { $0.hasPrefix("crew") }, "Machine rows do not read or start a crew roster")
     }
 
     // MARK: Cost

@@ -3,39 +3,12 @@ import TrantorCore
 import TrantorDesign
 import TrantorStore
 
-/// Fleet Machines: one card per machine in the crew roster, with the load and memory it last
-/// reported. The roster is read through an existing project's crew store (the roster is the same for
-/// every project) and each machine links to its projects' crew; nothing here starts a seat.
+/// Fleet Machines uses the same health reports and live-peer join as desktop Fleet.
 struct MachinesView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let project = MachinesSource.project(projects: model.projects.projects, peers: model.fleet.peers) {
-            MachinesList(store: model.crew(project: project))
-        } else {
-            StandardEmptyState(title: "No projects yet",
-                               explanation: "Machines report through a project's crew. Open Projects to choose one.",
-                               actionTitle: "Open Projects") { model.destination = .projects }
-        }
-    }
-}
-
-enum MachinesSource {
-    /// The project whose crew store reads the roster: the first known project, else a seat's project.
-    static func project(projects: [Project], peers: [Peer]) -> String? {
-        projects.first(where: { !$0.project.isEmpty })?.project ?? peers.first(where: { !$0.project.isEmpty })?.project
-    }
-
-    /// Projects with a seat on this machine, so the row can open each project's crew.
-    static func projects(on machine: String, peers: [Peer]) -> [String] {
-        Array(Set(peers.filter { $0.machine == machine && !$0.project.isEmpty }.map(\.project))).sorted()
-    }
-
-    /// "Answering · roster 3 min ago", or the store's stale reason. Never claims a fresh roster the
-    /// machine did not report.
-    static func freshness(_ machine: CrewRosterMachine, staleReason: String?, now: Date = Date()) -> (fresh: Bool, text: String) {
-        if let staleReason { return (false, "Stale · \(staleReason)") }
-        return (true, "Answering · roster \(ActivityAge.text(millis: machine.updatedAt, now: now))")
+        MachinesList()
     }
 }
 
@@ -84,26 +57,28 @@ enum MachineMeters {
 
 private struct MachinesList: View {
     @Environment(AppModel.self) private var model
-    let store: CrewStore
 
     var body: some View {
-        StandardReadState(freshness: store.freshness, hasContent: !store.machines.isEmpty,
-                          recover: { FleetActivityRecovery.perform($0, model: model) { await store.refresh() } }) {
-            LazyVStack(spacing: Space.md) {
-                ForEach(store.machines) { machine in
-                    MachineRow(machine: machine, staleReason: store.staleReason(machine),
-                               health: model.fleet.machineHealth.first { $0.machine == machine.machine },
-                               seats: model.fleet.peers.filter { $0.machine == machine.machine }.count,
-                               projects: MachinesSource.projects(on: machine.machine, peers: model.fleet.peers)) { project in
-                        model.open(.project(project, section: "crew"))
+        let store = model.fleet
+        TimelineView(.periodic(from: .now, by: 15)) { tick in
+            let rows = FleetMachine.rows(peers: store.peers, health: store.machineHealth,
+                                         projects: model.projects.projects, now: tick.date)
+            StandardReadState(freshness: store.freshness, hasContent: !rows.isEmpty,
+                              recover: { FleetActivityRecovery.perform($0, model: model) { await store.refresh() } }) {
+                LazyVStack(spacing: Space.md) {
+                    ForEach(rows) { row in
+                        MachineRow(machine: row.machine, health: row.health, healthStale: row.isStale(now: tick.date),
+                                   seats: row.peers.count, projects: row.projects) { project in
+                            model.open(.project(project, section: "crew"))
+                        }
+                        .readingRow(row.id)
                     }
-                    .readingRow(machine.id)
                 }
+            } empty: {
+                StandardEmptyState(title: "No machines",
+                                   explanation: "No machine has reported health or a live session yet.",
+                                   actionTitle: "Refresh") { Task { await store.refresh() } }
             }
-        } empty: {
-            StandardEmptyState(title: "No machines",
-                               explanation: "No machine has reported a crew roster. Open Trantor on your Mac or turn on the crew relay.",
-                               actionTitle: "Refresh") { Task { await store.refresh() } }
         }
         .task { if !store.freshness.hasConfirmedData { await store.refresh() } }
     }
@@ -113,24 +88,22 @@ private struct MachinesList: View {
 /// The seat line opens the crew of a project that runs here.
 private struct MachineRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    let machine: CrewRosterMachine
-    let staleReason: String?
+    let machine: String
     let health: MachineHealth?
+    let healthStale: Bool
     let seats: Int
     let projects: [String]
     let openCrew: (String) -> Void
 
     var body: some View {
-        let healthStale = health?.stale == true
-        let stale = staleReason != nil || healthStale
-        let stateText = healthStale ? MachineMeters.staleText(health ?? MachineHealth(machine: machine.machine))
-            : staleReason != nil ? "Stale" : "Answering"
+        let stateText = healthStale ? MachineMeters.staleText(health ?? MachineHealth(machine: machine))
+            : health == nil ? "No health report" : "Answering"
         let seatLine = MachineMeters.seatLine(count: seats, projects: projects)
         VStack(alignment: .leading, spacing: Space.sm) {
             (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.sm))) {
-                Text(machine.machine).font(.tHeadline).foregroundStyle(Palette.text).lineLimit(1)
+                Text(machine).font(.tHeadline).foregroundStyle(Palette.text).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(stateText).font(.tCallout.weight(.semibold)).foregroundStyle(stale ? Palette.warnText : Palette.okText)
+                Text(stateText).font(.tCallout.weight(.semibold)).foregroundStyle(healthStale ? Palette.warnText : health == nil ? Palette.muted : Palette.okText)
                     .lineLimit(1).fixedSize()
             }
             if let health {
@@ -141,9 +114,6 @@ private struct MachineRow: View {
                     MeterRow(label: "Memory", value: text, fraction: fraction, tone: MachineMeters.tone(fraction, stale: healthStale))
                 }
             }
-            if let staleReason, !healthStale {
-                Text(staleReason).font(.tCallout).foregroundStyle(Palette.text2).lineLimit(1)
-            }
             if projects.isEmpty {
                 Text(seatLine).font(.tCallout).foregroundStyle(Palette.text2).lineLimit(1)
             } else {
@@ -152,19 +122,19 @@ private struct MachineRow: View {
                         Button("Open \(project) crew") { openCrew(project) }
                     }
                 } label: {
-                    Text(healthStale ? "\(seatLine) · numbers are the last it reported" : seatLine)
+                    Text(seatLine)
                         .font(.tCallout).foregroundStyle(Palette.text2).lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .accessibilityIdentifier("machines.crew.\(machine.machine)")
+                .accessibilityIdentifier("machines.crew.\(machine)")
             }
         }
         .padding(.horizontal, Space.lg).padding(.top, Space.lg).padding(.bottom, projects.isEmpty ? Space.lg : Space.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(machine.machine), \(stateText)")
-        .accessibilityIdentifier("machines.row.\(machine.machine)")
+        .accessibilityLabel("\(machine), \(stateText)")
+        .accessibilityIdentifier("machines.row.\(machine)")
     }
 }

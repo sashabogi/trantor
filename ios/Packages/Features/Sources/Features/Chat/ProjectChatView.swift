@@ -134,6 +134,8 @@ struct ProjectChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            LiveUsageView(project: store.project, orchestratorOnly: true)
+                .padding(.horizontal, Space.lg).padding(.bottom, Space.xs)
             conversation
                 .accessibilityHidden(showingOverview)
                 .overlay(alignment: .top) {

@@ -53,7 +53,7 @@ public struct FleetView: View {
         let ordered = FleetSeatList.ordered(model.fleet.peers)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.md) {
-                ScreenHeading("Fleet", subtitle: FleetSeatList.summary(peers: model.fleet.peers, health: model.fleet.machineHealth))
+                ScreenHeading("Fleet", subtitle: FleetSeatList.summary(peers: model.fleet.peers, health: model.fleet.machineHealth, projects: model.projects.projects))
                     .accessibilityIdentifier("fleet.counts")
                 Picker("Fleet", selection: $model.fleetSegment) {
                     Text("Seats").tag(FleetSegment.seats)
@@ -62,6 +62,9 @@ public struct FleetView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("fleet.segment")
+                if model.fleetSegment != .cost {
+                    LiveUsageView(orchestratorOnly: true)
+                }
                 switch model.fleetSegment {
                 case .seats: FleetSeatsList(selected: wide ? FleetSelection.peer(model.selectedSeat, in: ordered)?.id : nil)
                 case .machines: MachinesView()
@@ -146,9 +149,9 @@ enum FleetSeatList {
     }
 
     /// "8 seats · 3 working · 3 machines". Machines are the ones seats and health reports name.
-    static func summary(peers: [Peer], health: [MachineHealth]) -> String {
+    static func summary(peers: [Peer], health: [MachineHealth], projects: [Project] = []) -> String {
         let working = peers.filter { state($0) == .working }.count
-        let machines = Set(peers.map(\.machine) + health.map(\.machine)).filter { !$0.isEmpty }.count
+        let machines = FleetMachine.rows(peers: peers, health: health, projects: projects).count
         return [peers.count == 1 ? "1 seat" : "\(peers.count) seats",
                 "\(working) working",
                 machines == 0 ? "" : machines == 1 ? "1 machine" : "\(machines) machines"]

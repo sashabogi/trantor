@@ -278,6 +278,14 @@ public final class AppModel {
         return true
     }
 
+    public func refreshLiveUsage() async {
+        async let seats: Void = fleet.refresh()
+        async let leases: Void = projects.refresh()
+        _ = await (seats, leases)
+        let rows = LiveUsageSeat.ordered(peers: fleet.peers, projects: projects.projects)
+        await usage.refreshMachines(Set(rows.map { $0.peer.machine }))
+    }
+
     public func refreshAll() async {
         // calibrates the signing clock before anything else, and remembers the public address
         if let health = try? await client?.health() {
