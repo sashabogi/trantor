@@ -11,12 +11,12 @@ export function previewTerminalDeps(project: string, agent: string, deps: Termin
       if (!location.surface) store.end(project, agent);
       return location;
     },
-    termAttach: (target, onBytes, machine) => {
+    termAttach: (target, onBytes, size, machine) => {
       const scan = observePreviewOutput(project, agent, machine ?? undefined, store);
       return deps.termAttach(target, bytes => {
         scan(terminalBytes(bytes));
         onBytes(bytes);
-      }, machine);
+      }, size, machine);
     },
   };
 }

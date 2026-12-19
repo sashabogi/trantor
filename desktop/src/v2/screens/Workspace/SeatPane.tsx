@@ -63,11 +63,14 @@ function LivePane({ project, seat, interactive, session, client, messageRef, dra
           <span className="min-w-0 flex-1 truncate text-v2-body font-semibold">{seat.label}</span>
           <Seg label="Session view" options={FACES} value={face} onChange={session?.onFace ?? setRunnerFace} />
         </header>
-        <div inert={!chatVisible || messageOnly} className={chatVisible && !messageOnly ? "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--v2-panel)]" : "hidden"}>
-          {runner && client ? <RunnerChat client={client} project={project} seat={seat} revision={revision}
-            visible={chatVisible && !messageOnly && !parked} /> : session?.chat}
+        {/* Keep the terminal measurable behind Chat so the first PTY frame uses the session width. */}
+        <div className={messageOnly ? "hidden" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
+          <div inert={!chatVisible || messageOnly} className={chatVisible ? "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--v2-panel)]" : "hidden"}>
+            {runner && client ? <RunnerChat client={client} project={project} seat={seat} revision={revision}
+              visible={chatVisible && !messageOnly && !parked} /> : session?.chat}
+          </div>
+          <div inert={chatVisible || messageOnly} className={`absolute inset-0 flex flex-col ${chatVisible ? "invisible" : ""}`}>{terminal}</div>
         </div>
-        <div inert={chatVisible || messageOnly} className={chatVisible || messageOnly ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>{terminal}</div>
         {runner && client && <SeatMessage client={client} project={project} seat={seat} messageRef={messageRef} draft={draft} parked={parked}
           onSent={() => setRevision(n => n + 1)} />}
       </>}

@@ -476,51 +476,86 @@ describe("TerminalPane", () => {
       .toEqual({ cols: 132, firstRowLength: 132, cursorY: 0 });
     await new Promise(resolve => setTimeout(resolve, 180));
     expect(term.cols).toBe(70);
-    expect(d.resized.at(-1)).toEqual({ sub: 42, cols: 70, rows: 37 });
+    expect(d.resized).toEqual([{ sub: 42, cols: 70, rows: 37 }]);
   });
 
-  it("fits and resizes the pty after attach and container resize", async () => {
+  it("waits for a measurable slot, then sends the initial grid with the attach", async () => {
+    let measurable = false;
+    const create = d.deps.createSession;
+    d.deps.createSession = (...args) => {
+      const session = create(...args);
+      const fit = session.fit;
+      session.fit = () => measurable ? fit() : false;
+      return session;
+    };
     await render(d);
-    await flush();
-
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
+    expect(d.attached).toEqual([]);
+    measurable = true;
+    d.setSessionSize(132, 37);
     d.fireResize();
-    expect(d.resized[d.resized.length - 1]).toEqual({ sub: 42, cols: 100, rows: 30 });
+    await flush();
+    expect(d.attachSizes).toEqual([{ cols: 132, rows: 37 }]);
+    expect(d.resized).toEqual([]);
   });
 
-  // #10028: every pty resize SIGWINCHes the attached TUI into a full-screen repaint — a divider
-  // drag emits dozens of ticks, and the pane's ~4KB frames at every intermediate width arrived
-  // interleaved (the doubled columns). The contract: ticks fit xterm every time but the pty
-  // resize is debounced to ONE send carrying the FINAL size, after the burst settles.
-  it("collapses a divider-drag burst into ONE pty resize with the settled size", async () => {
+  it("keeps the spawn width until a pending attach finishes, then applies the restored window", async () => {
+    let finish!: (sub: number) => void;
+    const attached = new Promise<number>(resolve => { finish = resolve; });
+    const attach = d.deps.termAttach;
+    d.deps.termAttach = async (...args) => {
+      await attach(...args);
+      return attached;
+    };
     await render(d);
+    const fits = d.fits;
+    d.setSessionSize(142, 38);
+    d.fireResize();
+    expect(d.fits).toBe(fits);
+    expect(d.resized).toEqual([]);
+    finish(42);
     await flush();
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
+    expect(d.attachSizes).toEqual([{ cols: 100, rows: 30 }]);
+    expect(d.resized).toEqual([{ sub: 42, cols: 142, rows: 38 }]);
+  });
 
+  it("refits on Chat to Terminal even without a resize event and keeps one attachment", async () => {
+    const face = (interactive: boolean) => act(async () => root.render(
+      <div inert={!interactive}><TerminalPane project="trantor" agent="codex" interactive={interactive} deps={d.deps} /></div>,
+    ));
+    await face(false);
+    expect(d.attachSizes).toEqual([{ cols: 100, rows: 30 }]);
+    d.setSessionSize(136, 32);
+    await face(true);
+    expect(d.resized).toEqual([{ sub: 42, cols: 136, rows: 32 }]);
+    await face(false);
+    await face(true);
+    expect(d.attached).toEqual(["pane-1"]);
+    expect(d.resized).toHaveLength(1);
+  });
+
+  it("collapses a divider-drag burst into ONE fit and pty resize with the settled size", async () => {
+    await render(d);
+    const initialFits = d.fits;
     for (let cols = 101; cols <= 120; cols++) {
       d.setSessionSize(cols, 30);
       d.fireResize();
     }
-    // mid-burst: xterm kept fitting (live reflow), the pty heard nothing
-    expect(d.fits).toBeGreaterThanOrEqual(21);
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
-
+    expect(d.fits).toBe(initialFits);
+    expect(d.resized).toEqual([]);
     await new Promise(resolve => setTimeout(resolve, 180));
-    expect(d.resized).toEqual([
-      { sub: 42, cols: 100, rows: 30 },
-      { sub: 42, cols: 120, rows: 30 },
-    ]);
+    expect(d.fits).toBe(initialFits + 1);
+    expect(d.resized).toEqual([{ sub: 42, cols: 120, rows: 30 }]);
   });
 
   it("a settled tick that repeats the already-sent size sends nothing", async () => {
     await render(d);
     await flush();
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
+    expect(d.resized).toEqual([]);
 
     d.fireResize();
     d.fireResize();
     await new Promise(resolve => setTimeout(resolve, 180));
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
+    expect(d.resized).toEqual([]);
   });
 
   it("an unmount mid-burst never sends the pending resize", async () => {
@@ -531,7 +566,7 @@ describe("TerminalPane", () => {
     d.fireResize();
     act(() => root.unmount());
     await new Promise(resolve => setTimeout(resolve, 180));
-    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 30 }]);
+    expect(d.resized).toEqual([]);
     expect(d.detached).toEqual([42]);
   });
 

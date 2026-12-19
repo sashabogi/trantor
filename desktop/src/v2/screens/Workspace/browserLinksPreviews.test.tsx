@@ -101,7 +101,8 @@ describe("B4 terminal previews", () => {
       surfaceFor: async () => ({ surface: present ? "pane" : null, machine: null }),
     }, store);
     const received: number[] = [];
-    await deps.termAttach("pane", bytes => { received.push(...new Uint8Array(bytes instanceof ArrayBuffer ? bytes : Array.from(bytes))); });
+    await deps.termAttach("pane", bytes => { received.push(...new Uint8Array(bytes instanceof ArrayBuffer ? bytes : Array.from(bytes))); }, { cols: 132, rows: 37 });
+    expect(terminal.attachSizes).toEqual([{ cols: 132, rows: 37 }]);
     const bytes = new TextEncoder().encode("VITE\nLocal: http://localhost:5173/\n");
     terminal.emitBytes(bytes);
     expect(received).toEqual(Array.from(bytes));

@@ -3,7 +3,7 @@
 // real code path against a real object, per the anti-slop no-module-mocking rule. It also
 // records what the pane did and can inject pty bytes and simulate user typing.
 import type { PaneSession, PaneDragDropEvent, TerminalDeps } from "./TerminalPane";
-import type { TerminalBytes } from "./herdr";
+import type { TerminalBytes, TerminalSize } from "./herdr";
 
 export type TerminalDouble = {
   deps: TerminalDeps;
@@ -12,6 +12,7 @@ export type TerminalDouble = {
   /** lines the pane wrote itself (attach failures) */
   lines: string[];
   attached: string[];
+  attachSizes: TerminalSize[];
   attachedMachines: Array<string | null | undefined>;
   opened: string[];
   written: Array<{ sub: number; data: string }>;
@@ -76,6 +77,7 @@ export function makeTerminalDouble(opts: {
   let onDataCb: ((data: string) => void) | null = null;
   let onBytesCb: ((bytes: TerminalBytes) => void) | null = null;
   let dragCb: ((event: PaneDragDropEvent) => void) | null = null;
+  let fitted = { cols, rows };
   let curCols = cols;
   let curRows = rows;
   const d: TerminalDouble = {
@@ -89,9 +91,9 @@ export function makeTerminalDouble(opts: {
           },
           write(bytes) { d.writes.push(bytes); },
           writeln(text) { d.lines.push(text); },
-          fit() { d.fits += 1; },
-          get cols() { return curCols; },
-          get rows() { return curRows; },
+          fit() { d.fits += 1; fitted = { cols: curCols, rows: curRows }; },
+          get cols() { return fitted.cols; },
+          get rows() { return fitted.rows; },
           dispose() { d.disposed = true; },
         };
         return session;
@@ -101,7 +103,8 @@ export function makeTerminalDouble(opts: {
         return { surface, machine: opts.surfaceMachine ?? null };
       },
       orchestratorOpen: async project => { d.opened.push(project); return openedPane; },
-      termAttach: async (target, onBytes, machine) => {
+      termAttach: async (target, onBytes, size, machine) => {
+        d.attachSizes.push(size);
         d.attached.push(target);
         d.attachedMachines.push(machine);
         onBytesCb = onBytes;
@@ -121,6 +124,7 @@ export function makeTerminalDouble(opts: {
     writes: [],
     lines: [],
     attached: [],
+    attachSizes: [],
     attachedMachines: [],
     opened: [],
     written: [],
