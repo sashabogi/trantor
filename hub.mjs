@@ -289,7 +289,7 @@ const captureRelay = createCaptureRelay({
   ...createCaptureRelayHub(context), enabled: !!captureRelayKey && !!captureServiceUrl,
   disabledReason: captureRelayKey ? "capture.serviceUrl is not set" : "CAPTURE_RELAY_KEY is not set",
   service: captureRelayKey && captureServiceUrl ? createCaptureRelayService({
-    serviceUrl: captureServiceUrl, key: captureRelayKey, relayId: store.HUB_SRC,
+    serviceUrl: captureServiceUrl, key: captureRelayKey, version: context.HUB_VERSION,
   }) : null,
 });
 server.once("listening", () => captureRelay.start());

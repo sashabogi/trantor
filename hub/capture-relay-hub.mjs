@@ -41,7 +41,7 @@ export function createCaptureRelayHub(ctx) {
       } else {
         const drill = `Reproduce the steps using the Capture bundle: ${bundle}.`;
         result = (await request("/task", { by, project: session.project, source: "capture", recorded_by: session.recorded_by,
-          machine, title: ticket.title, drill, note: `capture:${ticket.id}\n${ticket.text}\n\nBundle: ${bundle}\nDrill: ${drill}` })).body;
+          machine, title: ticket.title, drill, note: `capture:${ticket.id}\n${ticket.text}\n\nBundle (Trantor Tickets): ${bundle}\nDrill: ${drill}` })).body;
         receipt.tickets[ticket.id] = { revision: ticket.revision, card: result.task.id, state: "done" };
       }
     }

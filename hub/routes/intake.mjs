@@ -42,12 +42,15 @@ function fileIntake(ctx, b, by) {
   const tickets = rows.map(row => {
     const key = captureKey(`capture:${row.ticket}`);
     const copied = asString(bundles[row.session.id]);
-    const where = copied ?? `${row.bundle} (on ${row.machine})`;
-    const drill = `Reproduce the steps; screenshots, if on this Mac, are in ${where}.`;
+    const remote = /^https?:\/\//.test(copied ?? row.bundle);
+    const where = copied ?? (remote ? row.bundle : `${row.bundle} (on ${row.machine})`);
+    const drill = remote ? `Reproduce the steps using the Capture bundle: ${where}.` :
+      `Reproduce the steps; screenshots, if on this Mac, are in ${where}.`;
+    const bundleLabel = remote ? "Bundle (Trantor Tickets)" : "Bundle";
     const prior = findCapture(state, project, "card", key, now());
     const card = prior
       ? state.tasks.find(task => task.id === prior.id) ?? { id: prior.id }
-      : fileCard(ctx, { project, by, title: row.title, source: "capture", recorded_by: row.recorded_by, machine: row.machine, drill, note: `capture:${row.ticket}\n${row.text}\n\nBundle: ${where}\nDrill: ${drill}` },
+      : fileCard(ctx, { project, by, title: row.title, source: "capture", recorded_by: row.recorded_by, machine: row.machine, drill, note: `capture:${row.ticket}\n${row.text}\n\n${bundleLabel}: ${where}\nDrill: ${drill}` },
         { project, status: "todo", ts: now(), capture: key, signer: row.by });
     filed.set(row.id, card.id);
     return { intake_id: row.id, id: row.ticket, card: card.id, state: "filed", needs_approval: card.needsApproval === true };

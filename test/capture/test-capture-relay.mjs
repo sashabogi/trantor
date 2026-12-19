@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createCaptureRelay, statusCadence } from "../../hub/capture-relay.mjs";
 import { createCaptureRelayService } from "../../hub/capture-relay-service.mjs";
@@ -11,22 +12,36 @@ import { createCaptureRelayHub } from "../../hub/capture-relay-hub.mjs";
 import { createStoreRuntime } from "../../hub/store.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
 import { createEventRuntime } from "../../hub/events.mjs";
+import { routeIntake } from "../../hub/routes/intake.mjs";
 import { validateConfigValue } from "../../lib/config-schema.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const out = join(root, ".agent-bus-out");
 mkdirSync(out, { recursive: true });
-const key = "relay-test-key-never-log";
+const key = "relay-test-key-never-log-32-characters";
 const baseTime = Date.parse("2026-12-19T00:00:00Z");
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const input = (id, project = null) => ({ session: { id, title: id, project, recorded_by: { name: "Sam" } },
   bundle_url: `https://capture.example/bundles/${id}.zip`, tickets: [{ id: `${id}/1`, title: `Fix ${id}`, text: "Reproduce this bug", revision: "revision-1" }] });
+const sessionTemplate = JSON.parse(execFileSync("tar", ["-xOf", join(root, "test/fixtures/capture/1eee291.tar.gz"), "fixtures/one-hour/session.json"], { encoding: "utf8" }));
+const digest = text => createHash("sha256").update(text).digest("hex");
+function metadata(bundle) {
+  const files = new Map([["session.json", JSON.stringify({ ...sessionTemplate, ...bundle.session })], ["timeline.jsonl", ""], ["transcript.jsonl", ""]]);
+  for (const [index, ticket] of bundle.tickets.entries()) {
+    files.set(`tickets/${index + 1}.md`, `---\n${JSON.stringify({ schema: 1, id: ticket.id, title: ticket.title, kind: "problem", platform: "web", url: "", shots: ["shots/1.jpg"], cites: [] })}\n---\n${ticket.text}`);
+  }
+  files.set("shots/1.jpg", "media-must-not-be-downloaded");
+  return files;
+}
 
 async function mock(run) {
   const rows = new Map();
   const calls = [];
   let at = baseTime;
   let fail = () => false;
+  const stateOf = row => row.receipt ? "done" : row.claim ? "relaying" : "requested";
+  const doc = (id, row) => ({ session_id: id, project: row.input?.session.project ?? row.receipt?.project ?? null,
+    state: stateOf(row), claimed_at: row.claim ? new Date(row.claim.at).toISOString() : null, receipt: row.receipt ?? null, status: row.status ?? null });
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -36,27 +51,41 @@ async function mock(run) {
     if (req.headers.authorization !== `Bearer relay:${key}`) return answer(401, {});
     if (fail(req, res)) return;
     const url = new URL(req.url, "http://mock");
-    if (url.pathname === "/relay/heartbeat") return answer(200, { ok: true });
-    if (url.pathname === "/sessions") return answer(200, { sessions: [...rows].filter(([, row]) =>
-      url.searchParams.get("handoff") === "pending" ? !row.receipt : !!row.receipt).map(([id, row]) =>
-      row.receipt ? { id, receipt: row.receipt, status: row.status } : { id }) });
-    const [, , id, action, claim] = url.pathname.split("/");
+    if (url.pathname === "/v1/relay/heartbeat") {
+      assert.equal(body.name, "hub"); assert.ok(body.version);
+      return answer(200, { ...body, seen_at: new Date(at).toISOString() });
+    }
+    if (url.pathname === "/v1/handoffs") return answer(200, { handoffs: [...rows].filter(([, row]) =>
+      stateOf(row) === url.searchParams.get("state")).map(([id, row]) => doc(id, row)) });
+    const [, , , id, action, claim] = url.pathname.split("/");
     const row = rows.get(decodeURIComponent(id));
     if (!row) return answer(404, {});
     if (action === "handoff" && claim === "claim") {
-      if (row.claim && row.claim.relay !== body.relay && at - row.claim.at <= 300_000) return answer(409, {});
-      row.claim = { relay: body.relay, at };
-      return answer(200, row.input);
+      if (row.receipt || (row.claim && at - row.claim.at < 300_000)) return answer(409, {});
+      row.claim = { relay: "relay", at };
+      return answer(200, { handoff: doc(id, row) });
     }
-    if (action === "handoff") { row.receipt = body; return answer(200, { ok: true }); }
-    if (action === "status") { row.status = body; return answer(200, { ok: true }); }
+    if (action === "handoff" && claim === "result") {
+      assert.equal(body.state, "done"); assert.ok(body.receipt);
+      if (stateOf(row) !== "relaying") return answer(409, {});
+      row.receipt = body.receipt; return answer(200, { handoff: doc(id, row) });
+    }
+    if (action === "handoff" && claim === "status") {
+      assert.ok(body.status);
+      if (stateOf(row) !== "done") return answer(409, {});
+      row.status = body.status; return answer(200, { handoff: doc(id, row) });
+    }
+    const files = metadata(row.input);
+    if (action === "manifest") return answer(200, { schema: 1, session_id: row.input.session.id,
+      files: [...files].map(([path, text]) => ({ path, size: Buffer.byteLength(text), sha256: digest(text) })) });
+    if (action === "files") { res.end(files.get(url.pathname.split("/").slice(5).map(decodeURIComponent).join("/"))); return; }
     return answer(404, {});
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const serviceUrl = `http://127.0.0.1:${server.address().port}`;
   const now = () => at;
-  const service = createCaptureRelayService({ serviceUrl, key, relayId: "test-hub", now });
+  const service = createCaptureRelayService({ serviceUrl, key, version: "test-version", now });
   try { await run({ rows, calls, service, serviceUrl, now, advance: ms => { at += ms; }, fail: fn => { fail = fn; } }); }
   finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 }
@@ -74,7 +103,7 @@ async function context(dir) {
 test("claimed project and unassigned hand-offs use hub intake, persist, dedupe after restart, and batch status", async () => {
   const dir = mkdtempSync(join(out, "relay-"));
   try {
-    await mock(async ({ rows, calls, service, advance, now }) => {
+    await mock(async ({ rows, calls, service, serviceUrl, advance, now }) => {
       let ctx = await context(dir);
       ctx.state.peers["orch:demo"] = { kind: "orch", project: "demo", lastSeen: Date.now() };
       ctx.state.orgPolicy.capture = { demo: "auto" };
@@ -101,13 +130,13 @@ test("claimed project and unassigned hand-offs use hub intake, persist, dedupe a
       ctx.state.orgPolicy.capture.demo = "ask";
       const held = await adapter.intake(input("approval", "demo"), new AbortController().signal);
       assert.equal(ctx.state.tasks.find(task => task.id === held.tickets["approval/1"].card).needsApproval, true);
-      assert.ok(ctx.state.tasks.find(task => task.id === card).log[0].text.includes("https://capture.example/bundles/project.zip"));
+      assert.ok(ctx.state.tasks.find(task => task.id === card).log[0].text.includes(`Bundle (Trantor Tickets): ${serviceUrl}/v1/sessions/project/manifest`));
       assert.ok(calls.every(call => call.auth === `Bearer relay:${key}`));
-      assert.equal(calls.filter(call => call.url.includes("bundles/")).length, 0);
+      assert.equal(calls.filter(call => call.url.includes("/files/shots/")).length, 0);
       const count = { tasks: ctx.state.tasks.length, intake: ctx.state.captureIntake.tickets.length, messages: ctx.state.messages.length };
       ctx = await context(dir);
       adapter = createCaptureRelayHub(ctx);
-      for (const row of rows.values()) delete row.receipt;
+      for (const row of rows.values()) { delete row.receipt; delete row.claim; }
       advance(30_000);
       relay = createCaptureRelay({ service, ...adapter, now });
       await relay.tick();
@@ -180,8 +209,8 @@ test("status replaces whole documents at open/done cadences with one batch read"
     advance(540_000); await relay.tick();
     relay.stop();
     assert.deepEqual(batches.at(-1), ["open", "done"]);
-    assert.equal(calls.filter(call => call.url === "/relay/heartbeat").length, 4);
-    assert.ok(calls.filter(call => call.url.endsWith("/status")).every(call => call.method === "PUT" && "message" in call.body));
+    assert.equal(calls.filter(call => call.url === "/v1/relay/heartbeat").length, 4);
+    assert.ok(calls.filter(call => call.url.endsWith("/status")).every(call => call.method === "PUT" && "message" in call.body.status));
     assert.equal(statusCadence(done(), now() + 8 * 86400_000), Infinity);
   });
 });
@@ -190,7 +219,7 @@ test("a failed session backs off independently and does not block its siblings",
   await mock(async ({ rows, calls, service, now, advance, fail }) => {
     for (const id of ["bad", "good"]) rows.set(id, { receipt: { project: "demo", tickets: {} } });
     fail((req, res) => {
-      if (req.url !== "/sessions/bad/status") return false;
+      if (req.url !== "/v1/sessions/bad/handoff/status") return false;
       res.writeHead(503); res.end(key); return true;
     });
     const logs = [];
@@ -200,8 +229,8 @@ test("a failed session backs off independently and does not block its siblings",
     assert.ok(rows.get("good").status);
     advance(30_000); await relay.tick();
     advance(30_000); await relay.tick();
-    assert.equal(calls.filter(call => call.url === "/sessions/bad/status").length, 2);
-    assert.equal(calls.filter(call => call.url === "/sessions/good/status").length, 2);
+    assert.equal(calls.filter(call => call.url === "/v1/sessions/bad/handoff/status").length, 2);
+    assert.equal(calls.filter(call => call.url === "/v1/sessions/good/handoff/status").length, 2);
     assert.equal(logs.some(line => line.includes(key)), false);
     advance(30_000); fail(() => false); await relay.tick();
     relay.stop();
@@ -212,7 +241,7 @@ test("a failed session backs off independently and does not block its siblings",
 test("no overlapping passes; a hung response body times out and heartbeat continues", async () => {
   await mock(async ({ service, calls, now, advance, fail }) => {
     fail((req, res) => {
-      if (!req.url.includes("handoff=pending")) return false;
+      if (!req.url.includes("state=requested")) return false;
       res.writeHead(200, { "content-type": "application/json" }); res.write('{"sessions":'); return true;
     });
     const relay = createCaptureRelay({ service, now, timeoutMs: 50, log: () => {}, intake: async () => {}, readStatuses: async () => new Map() });
@@ -222,7 +251,7 @@ test("no overlapping passes; a hung response body times out and heartbeat contin
     advance(30_000); fail(() => false);
     await relay.tick();
     relay.stop();
-    assert.equal(calls.filter(call => call.url === "/relay/heartbeat").length, 2);
+    assert.equal(calls.filter(call => call.url === "/v1/relay/heartbeat").length, 2);
   });
 });
 
@@ -270,7 +299,7 @@ test("real hub starts its relay with config and environment only; no Mac process
       assert.equal(rows.get("startup").status?.tickets[0].status, "intake", stderr);
       assert.equal(stderr.includes(key), false);
       const saved = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"));
-      assert.equal(saved.captureIntake.tickets[0].bundle, "https://capture.example/bundles/startup.zip");
+      assert.equal(saved.captureIntake.tickets[0].bundle, `${serviceUrl}/v1/sessions/startup/manifest`);
     } finally {
       if (proc.exitCode === null) proc.kill("SIGTERM");
       await closed;
@@ -294,4 +323,57 @@ test("bad claims never file: wrong session, invalid dedupe key, oversized text",
     relay.stop();
     assert.equal(filed, 0);
   });
+});
+
+test("restart takes over a stale claim after a failed result write without filing twice", async () => {
+  const dir = mkdtempSync(join(out, "relay-takeover-"));
+  try {
+    await mock(async ({ rows, service, serviceUrl, now, advance, fail, calls }) => {
+      rows.set("retry", { input: input("retry") });
+      fail((req, res) => {
+        if (!req.url.endsWith("/handoff/result")) return false;
+        res.writeHead(503); res.end("{}"); return true;
+      });
+      let ctx = await context(dir);
+      let relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now, log: () => {} });
+      await relay.tick(); relay.stop();
+      assert.equal(rows.get("retry").receipt, undefined);
+      assert.equal(ctx.state.captureIntake.tickets.length, 1);
+      const intakeId = ctx.state.captureIntake.tickets[0].id;
+      ctx = await context(dir);
+      const restarted = createCaptureRelayService({ serviceUrl, key, version: "restart", now });
+      relay = createCaptureRelay({ service: restarted, ...createCaptureRelayHub(ctx), now });
+      fail(() => false);
+      advance(30_000); await relay.tick();
+      assert.equal(rows.get("retry").receipt, undefined);
+      advance(270_001); await relay.tick(); relay.stop();
+      assert.equal(rows.get("retry").receipt.tickets["retry/1"].intake, intakeId);
+      assert.equal(ctx.state.captureIntake.tickets.length, 1);
+      assert.equal(ctx.state.events.filter(event => event.type === "intake.pending").length, 1);
+      assert.equal(calls.filter(call => call.url.endsWith("/handoff/claim")).length, 2);
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("filing an intake ticket preserves service URLs and the existing Mac bundle wording", async () => {
+  const dir = mkdtempSync(join(out, "relay-intake-"));
+  try {
+    const ctx = await context(dir);
+    ctx.state.projectMeta.demo = {};
+    const adapter = createCaptureRelayHub(ctx);
+    for (const [id, bundle, machine] of [["url", "https://capture.example/v1/sessions/url/manifest", ""], ["mac", "/Users/sam/session", "sam-mac"]]) {
+      await adapter.intake({ ...input(id), bundle_url: bundle, machine }, new AbortController().signal);
+    }
+    let answer;
+    await routeIntake({ req: { method: "POST" }, res: {}, P: "/intake/file", q: {}, auth: { identity: { name: "operator" } },
+      ctx: { ...ctx, body: async () => ({ project: "demo" }), json: (_res, status, body) => { answer = { status, body }; return true; } } });
+    assert.equal(answer.status, 200);
+    const remote = ctx.state.tasks.find(task => task.title === "Fix url");
+    assert.match(remote.log[0].text, /Bundle \(Trantor Tickets\): https:\/\/capture.example\/v1\/sessions\/url\/manifest/);
+    assert.doesNotMatch(remote.log[0].text, /on this Mac|\(on /);
+    const local = ctx.state.tasks.find(task => task.title === "Fix mac");
+    assert.match(local.log[0].text, /Bundle: \/Users\/sam\/session \(on sam-mac\)/);
+    assert.match(local.drill, /screenshots, if on this Mac/);
+    await ctx.flush();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
