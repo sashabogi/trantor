@@ -269,7 +269,7 @@ struct ProjectRow: View {
     }
 
     var body: some View {
-        HStack(spacing: Space.md) {
+        HStack(spacing: Space.sm) {
             ConversationMark(name: project.project)
             VStack(alignment: .leading, spacing: Space.xs) {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
@@ -283,7 +283,7 @@ struct ProjectRow: View {
                 Text(excerpt).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(2)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if unread > 0 {
                 Text("\(unread)").font(.caption.bold()).foregroundStyle(Palette.onAccent)
                     .padding(Space.xs).frame(minWidth: 22).background(Palette.accentSolid, in: Capsule())
