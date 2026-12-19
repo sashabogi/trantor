@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.128 (2026-12-19)
+
+- Fixed: the Terminal tab drew sessions at the wrong width, so lines wrapped at mixed widths and started halfway across the pane. The terminal now starts at the pane's real size and keeps both ends in step when you resize the window, split the pane or switch between Chat and Terminal.
+- Fixed: typing a bare "quit" or "exit" in Chat ended the agent session. Chat now sends those words as text, so the agent reads them instead of closing.
+- The Inbox shows why a Capture ticket is waiting: on you, on approval, on the orchestrator, or on nobody.
+
 ## Trantor 2.1.127 (2026-12-18)
 
 - Switching projects in the sidebar is faster: it no longer waits on a command-line call before the window can redraw, and the project badges and the notification bell stay put instead of redrawing on every switch.
