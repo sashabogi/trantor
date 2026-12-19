@@ -9,7 +9,7 @@ struct SessionControlsView: View {
         if let controls = store.snapshot.meta.controls {
             VStack(alignment: .leading, spacing: Space.sm) {
                 ViewThatFits(in: .horizontal) {
-                    HStack { menus(controls) }
+                    HStack(spacing: Space.xs) { menus(controls) }
                     VStack(alignment: .leading) { menus(controls) }
                 }
                 if let status = store.controlStatus {
@@ -21,7 +21,8 @@ struct SessionControlsView: View {
         }
     }
     @ViewBuilder private func menus(_ controls: SessionControls) -> some View {
-        choiceMenu("Model", current: store.snapshot.meta.model.isEmpty ? "Unknown" : store.snapshot.meta.model,
+        choiceMenu("Model", current: controls.models.first { $0.value == store.snapshot.meta.model }?.label
+                   ?? (store.snapshot.meta.model.isEmpty ? "Unknown" : store.snapshot.meta.model),
                    choices: controls.models, dial: .model)
         choiceMenu("Mode", current: label(controls.mode, choices: controls.modes), choices: controls.modes, dial: .mode)
         choiceMenu("Permissions", current: label(controls.permission, choices: controls.permissions),
@@ -40,8 +41,16 @@ struct SessionControlsView: View {
                     Text("Ask before acting and Act without asking apply on the next launch. Full auto also switches the live mode and enables automatic handoffs.")
                 }
             } label: {
-                Text("\(title): \(current)").font(.tCaption).lineLimit(2)
+                HStack(spacing: 3) {
+                    Text(current).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 8))
+                }
+                .font(.system(size: 11)).foregroundStyle(Palette.text2)
+                .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+                .background(Palette.panel2, in: Capsule())
+                .frame(minHeight: HitTarget.minimum)
             }
+            .accessibilityLabel("\(title): \(current)")
             .accessibilityIdentifier("chat.controls.\(dial.rawValue)")
         }
     }

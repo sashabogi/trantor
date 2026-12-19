@@ -6,10 +6,14 @@ public struct LiveUsageSeat: Identifiable, Equatable, Sendable {
     public let orchestrator: Bool
     public var id: String { peer.project + "/" + peer.session }
 
-    public func entry(in snapshot: BalancesResponse?) -> BalanceEntry? {
+    public var providerID: String {
         let reported = peer.provider.isEmpty ? (peer.llm.isEmpty ? String(peer.session.split(separator: ":").first ?? "") : peer.llm) : peer.provider
-        guard !reported.isEmpty else { return nil }
-        return snapshot?.entries.first { Self.provider($0.provider) == Self.provider(reported) }
+        return Self.provider(reported)
+    }
+
+    public func entry(in snapshot: BalancesResponse?) -> BalanceEntry? {
+        guard !providerID.isEmpty else { return nil }
+        return snapshot?.entries.first { Self.provider($0.provider) == providerID }
     }
 
     private static func provider(_ value: String) -> String {

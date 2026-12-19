@@ -62,9 +62,6 @@ public struct FleetView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("fleet.segment")
-                if model.fleetSegment != .cost {
-                    LiveUsageView(orchestratorOnly: true)
-                }
                 switch model.fleetSegment {
                 case .seats: FleetSeatsList(selected: wide ? FleetSelection.peer(model.selectedSeat, in: ordered)?.id : nil)
                 case .machines: MachinesView()

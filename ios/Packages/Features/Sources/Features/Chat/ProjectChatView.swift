@@ -73,12 +73,7 @@ struct ProjectView: View {
         .conversationPane(glow: chat.pendingQuestions.isEmpty && chat.snapshot.prompt == nil ? Palette.working : Palette.warn)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { panel.wrappedValue = .actions } label: { Label("Project actions", systemImage: "ellipsis") }
-                    .accessibilityIdentifier("project.actions")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: panel) { selected in
             ProjectSheet(project: project, selected: selected, panel: panel)
                 .environment(\.duoPane, false)
@@ -134,8 +129,6 @@ struct ProjectChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            LiveUsageView(project: store.project, orchestratorOnly: true)
-                .padding(.horizontal, Space.lg).padding(.bottom, Space.xs)
             conversation
                 .accessibilityHidden(showingOverview)
                 .overlay(alignment: .top) {
@@ -315,7 +308,9 @@ struct ProjectChatView: View {
         return ProjectChatHeader(project: store.project, host: store.snapshot.host,
             waiting: waiting, working: BoardPresentation.lane(cards, status: "doing").count,
             crew: model.crew(project: store.project).seats.count,
-            contextFraction: store.snapshot.meta.context.fraction, expanded: $showingOverview)
+            contextFraction: store.snapshot.meta.context.fraction, expanded: $showingOverview,
+            usage: AnyView(ProjectUsagePill(project: store.project)),
+            actions: { model.openProjectSection = "actions" })
     }
 
     private var canSend: Bool {

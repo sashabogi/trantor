@@ -160,19 +160,6 @@ public struct ProjectsView: View {
         }
     }
 
-    @ViewBuilder private func headline(_ rows: [ConversationSummary]) -> some View {
-        if let row = rows.first, row.failed {
-            Label("Card failed on \(row.id)", systemImage: "xmark").foregroundStyle(Palette.badText)
-        } else if model.needsYouCount > 0 {
-            Label("\(model.needsYouCount) need you", systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warnText)
-        } else if model.decisions.freshness.hasConfirmedData && !model.decisions.freshness.isStale &&
-                    model.projects.freshness.hasConfirmedData && !model.projects.freshness.isStale {
-            Label("All clear. Nothing waits on you.", systemImage: "checkmark").foregroundStyle(Palette.okText)
-        } else {
-            Text("Checking for requests…").foregroundStyle(Palette.muted)
-        }
-    }
-
     private func projectList(_ rows: [ConversationSummary], split: Bool) -> some View {
         let store = model.projects
         let sorted = rows.filter {
@@ -181,12 +168,11 @@ public struct ProjectsView: View {
         let visible = atTop ? sorted : sorted.sorted {
             (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max)
         }
-        let glow = rows.first?.failed == true ? Palette.badText : model.needsYouCount > 0 ? Palette.warnText : Palette.okText
+        let glow = model.needsYouCount > 0 ? Palette.warnText : Palette.working
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.sm) {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text("Projects").font(.title.bold()).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
-                    headline(rows).font(.subheadline.weight(.semibold))
                     if searching { search }
                 }.padding(Space.sm)
                 if store.projects.isEmpty || store.freshness.isStale {
@@ -203,7 +189,7 @@ public struct ProjectsView: View {
                     let selected = split && listSelection == row.id
                     Button { select(row.id, split: split) } label: {
                         ProjectRow(project: row.project, excerpt: row.excerpt, needsYou: row.waiting, working: row.working,
-                                   failed: row.failed, unread: row.unread, updated: row.updated)
+                                   failed: row.failed, workingSeat: row.workingSeat, unread: row.unread, updated: row.updated)
                             .background(selected ? Palette.selectedBg : Palette.raised)
                             .overlay(alignment: .leading) { if selected { Rectangle().fill(Palette.accentText).frame(width: 3) } }
                             .clipShape(RoundedRectangle(cornerRadius: Radius.lg))
@@ -238,6 +224,34 @@ func laneColor(_ status: String) -> Color {
     }
 }
 
+struct ProjectRowState {
+    enum Tone { case needsYou, working, idle }
+    let text: String
+    let tone: Tone
+    var color: Color {
+        switch tone {
+        case .needsYou: Palette.warnText
+        case .working: Palette.workingText
+        case .idle: Palette.muted
+        }
+    }
+
+    init(counts: [String: Int], needsYou: Int, workingSeat: String? = nil) {
+        let waiting = max(needsYou, counts["needsYou", default: 0])
+        let active = counts["doing", default: 0] + counts["testing", default: 0]
+        if waiting > 0 {
+            text = "Needs you \(waiting)" + (active > 0 ? " · In progress \(active)" : "")
+            tone = .needsYou
+        } else if active > 0 {
+            text = workingSeat.map { "Working · \($0)" } ?? "In progress \(active)"
+            tone = .working
+        } else {
+            text = "Quiet"
+            tone = .idle
+        }
+    }
+}
+
 struct ProjectRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let project: Project
@@ -246,22 +260,16 @@ struct ProjectRow: View {
     var working = false
 
     var failed = false
+    var workingSeat: String?
     var unread = 0
     var updated: Double?
 
-    private var state: (String, String, Color) {
-        if failed { return ("Failed", "xmark", Palette.badText) }
-        if needsYou > 0 { return ("Needs you", "exclamationmark.triangle", Palette.warnText) }
-        if working { return ("Working", "dot.circle", Palette.workingText) }
-        if project.counts["blocked", default: 0] > 0 { return ("Blocked", "pause", Palette.warnText) }
-        if project.counts["done", default: 0] > 0 && !project.counts.contains(where: { $0.key != "done" && $0.value > 0 }) {
-            return ("Done", "checkmark", Palette.okText)
-        }
-        return (project.idle ? "Idle" : "Ready", project.idle ? "pause" : "circle", Palette.muted)
+    private var state: ProjectRowState {
+        ProjectRowState(counts: project.counts, needsYou: needsYou, workingSeat: workingSeat)
     }
 
     var body: some View {
-        HStack(spacing: Space.md) {
+        HStack(spacing: Space.sm) {
             ConversationMark(name: project.project)
             VStack(alignment: .leading, spacing: Space.xs) {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
@@ -270,22 +278,12 @@ struct ProjectRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if (updated ?? project.lastActivity) > 0 { TimeAgo(millis: updated ?? project.lastActivity) }
                 }
-                Text("\(Image(systemName: state.1)) \(state.0)  \(Text(excerpt).foregroundStyle(Palette.muted).fontWeight(.regular))")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(state.2)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                if let lease = project.orchestratorLease {
-                    TimelineView(.periodic(from: .now, by: 30)) { tick in
-                        if lease.state == "held", let machine = lease.machine, let session = lease.session,
-                           let expiry = lease.expiresAt, expiry > tick.date.timeIntervalSince1970 * 1000 {
-                            Text("In charge · \(session) on \(machine)")
-                        } else {
-                            Text("No confirmed orchestrator")
-                        }
-                    }.font(.footnote).foregroundStyle(Palette.muted)
-                }
+                Text(state.text).font(.subheadline.weight(.semibold)).foregroundStyle(state.color)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                Text(excerpt).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(2)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if unread > 0 {
                 Text("\(unread)").font(.caption.bold()).foregroundStyle(Palette.onAccent)
                     .padding(Space.xs).frame(minWidth: 22).background(Palette.accentSolid, in: Capsule())

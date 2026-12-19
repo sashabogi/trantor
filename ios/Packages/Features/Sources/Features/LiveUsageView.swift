@@ -5,64 +5,38 @@ import TrantorStore
 
 struct LiveUsageView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var scenePhase
-    var project: String? = nil
-    var orchestratorOnly = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { tick in
-            let rows = LiveUsageSeat.ordered(peers: model.fleet.peers, projects: model.projects.projects,
-                                             project: project, now: tick.date)
-                .filter { !orchestratorOnly || $0.orchestrator }
-            VStack(alignment: .leading, spacing: Space.sm) {
-                if rows.isEmpty {
-                    Text(orchestratorOnly ? "Orchestrator usage unavailable" : "No live agents reporting usage")
-                        .font(.footnote).foregroundStyle(Palette.muted)
+            let seats = LiveUsageSeat.ordered(peers: model.fleet.peers, projects: model.projects.projects, now: tick.date)
+            let accounts = LiveUsageAccount.grouped(seats: seats, snapshots: model.usage.machineBalances)
+            VStack(alignment: .leading, spacing: Space.md) {
+                if let seat = seats.first(where: \.orchestrator) {
+                    let name = seat.entry(in: model.usage.machineBalances[seat.peer.machine])
+                        .map { $0.label.isEmpty ? $0.provider.capitalized : $0.label } ?? seat.providerID.capitalized
+                    Label("Orchestrator on \(name) · \(seat.peer.machine)", systemImage: "circle.fill")
+                        .font(.caption).foregroundStyle(Palette.muted).lineLimit(1)
+                        .accessibilityIdentifier("usage.orchestrator")
                 }
-                ForEach(rows) { row in
-                    let snapshot = model.usage.machineBalances[row.peer.machine]
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text(row.orchestrator ? "Orchestrator · \(row.peer.session)" : row.peer.session)
-                            .font(.subheadline.weight(.semibold))
-                        if let entry = row.entry(in: snapshot) {
-                            if !entry.ok {
-                                Text("Provider usage unavailable").foregroundStyle(Palette.warnText)
-                            } else if entry.kind == "windows" || !entry.windows.isEmpty {
-                                ForEach(Array(entry.windows.enumerated()), id: \.offset) { _, window in
-                                    windowLine(window, now: tick.date)
-                                }
-                                if entry.windows.isEmpty { Text("No usage windows reported") }
-                            } else if let left = entry.remainingPct {
-                                Text("Quota · \(Int((100 - left).rounded()))% used")
-                                resetLine(entry.resetTime)
-                            } else if let left = entry.remaining {
-                                Text("\(left.formatted(.currency(code: entry.currency))) remaining")
-                            } else {
-                                Text("No usage figures reported")
-                            }
-                            Text("\(entry.label.isEmpty ? entry.provider : entry.label) · \(row.peer.machine) · shared quota")
-                                .foregroundStyle(Palette.muted)
-                        } else {
-                            Text(model.usage.liveLoading ? "Loading usage…" : "Usage not reported for this agent")
-                                .foregroundStyle(Palette.muted)
-                        }
-                        if let failure = model.usage.machineFailures[row.peer.machine] {
-                            Text(failure).foregroundStyle(Palette.warnText)
-                        }
-                        if let snapshot, snapshot.ts > 0,
-                           snapshot.stale || tick.date.timeIntervalSince1970 * 1000 - snapshot.ts > 30 * 60_000 {
-                            Text("Snapshot older than 30 minutes").foregroundStyle(Palette.warnText)
-                        }
-                    }
-                    .font(.footnote)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("usage.live.\(row.id)")
+                if accounts.isEmpty {
+                    Text("No live agents reporting usage").font(.footnote).foregroundStyle(Palette.muted)
+                }
+                ForEach(accounts) { account in
+                    LiveUsageAccountCard(account: account, now: tick.date,
+                                         failure: model.usage.machineFailures[account.machine])
                 }
             }
         }
-        .task(id: scenePhase) {
+        .modifier(LiveUsageRefresh())
+    }
+}
+
+struct LiveUsageRefresh: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content.task(id: scenePhase) {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await model.refreshLiveUsage()
@@ -70,45 +44,100 @@ struct LiveUsageView: View {
             }
         }
     }
+}
 
-    @ViewBuilder private func windowLine(_ window: BalanceWindow, now: Date) -> some View {
-        let expired = (window.resetsAt ?? .greatestFiniteMagnitude) <= now.timeIntervalSince1970 * 1000
-        let age = window.observedAt.map { now.timeIntervalSince1970 * 1000 - $0 } ?? window.ageMs
-        let stale = window.stale || (age ?? 0) > 30 * 60_000
-        VStack(alignment: .leading, spacing: 2) {
-            if orchestratorOnly {
-                Text(compactWindow(window, expired: expired, stale: stale))
-            } else {
-                if expired {
-                    Text("\(window.name) · awaiting a new window")
-                } else if let used = window.usedPct {
-                    Text("\(window.name) · \(Int(used.rounded()))% used")
+struct ProjectUsagePill: View {
+    @Environment(AppModel.self) private var model
+    let project: String
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { tick in
+            let seats = LiveUsageSeat.ordered(peers: model.fleet.peers, projects: model.projects.projects,
+                                             project: project, now: tick.date).filter(\.orchestrator)
+            let account = LiveUsageAccount.grouped(seats: seats, snapshots: model.usage.machineBalances).first
+            let stale = account?.staleSuffix(now: tick.date) != nil
+            Button { model.selection = .cost } label: {
+                HStack(spacing: 4) {
+                    Circle().fill(stale || account?.usedPercent(now: tick.date) == nil ? Palette.muted : Palette.working)
+                        .frame(width: 5, height: 5)
+                    Text(account?.pill(now: tick.date) ?? "Usage —")
+                        .font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                }
+                .foregroundStyle(Palette.text2).padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+                .background(Palette.panel2, in: Capsule())
+                .frame(minHeight: HitTarget.minimum)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Orchestrator usage, \(account?.pill(now: tick.date) ?? "unavailable")\(stale ? ", stale" : "")")
+            .accessibilityHint("Opens Fleet Usage")
+            .accessibilityIdentifier("project.usage")
+        }
+        .modifier(LiveUsageRefresh())
+    }
+}
+
+private struct LiveUsageAccountCard: View {
+    let account: LiveUsageAccount
+    let now: Date
+    let failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            Text(account.name).font(.headline).foregroundStyle(Palette.text)
+            Text(account.subtitle).font(.caption).foregroundStyle(Palette.muted)
+            if let entry = account.entry {
+                if !entry.ok {
+                    Text("Provider usage unavailable").foregroundStyle(Palette.warnText)
+                } else if account.mainWindow == nil, let balance = entry.remaining {
+                    Text("\(balance.formatted(.currency(code: entry.currency.isEmpty ? "USD" : entry.currency))) remaining")
+                        .foregroundStyle(entry.low ? Palette.warnText : Palette.text2)
+                } else if let used = account.usedPercent(now: now) {
+                    let low = entry.low || used >= 90
+                    HStack {
+                        Text(account.mainWindow?.name ?? "Quota")
+                        Spacer()
+                        Text(entry.low && entry.remainingPct != nil
+                             ? "\(Int((entry.remainingPct ?? 0).rounded()))% left" : "\(Int(used.rounded()))% used")
+                    }
+                    .foregroundStyle(low ? Palette.warnText : Palette.text2)
+                    MeterBar(fraction: min(1, max(0, used / 100)), tone: low ? .warning : .normal)
                 } else {
-                    Text("\(window.name) · usage unavailable")
+                    Text("Usage unavailable").foregroundStyle(Palette.muted)
                 }
-                resetLine(window.resetsAt)
-                if let age {
-                    Text("\(max(0, Int(age / 60_000)))m old\(stale ? " · stale" : "")")
+                if let reset = account.mainWindow?.resetsAt ?? entry.resetTime {
+                    Text("Resets \(Date(timeIntervalSince1970: reset / 1000).formatted(date: .abbreviated, time: .shortened))")
+                        .foregroundStyle(Palette.muted)
                 }
+                ForEach(Array(entry.windows.filter { $0 != account.mainWindow }.enumerated()), id: \.offset) { _, window in
+                    let expired = (window.resetsAt ?? .greatestFiniteMagnitude) <= now.timeIntervalSince1970 * 1000
+                    Text("\(window.name) · \(expired ? "awaiting update" : window.usedPct.map { "\(Int($0.rounded()))% used" } ?? "unavailable")")
+                        .foregroundStyle(Palette.muted)
+                }
+            } else {
+                Text("Usage not reported for this account").foregroundStyle(Palette.muted)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.xs) { seatChips }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], alignment: .leading, spacing: Space.xs) { seatChips }
+            }
+            if let failure { Text(failure).foregroundStyle(Palette.warnText) }
+            if let suffix = account.staleSuffix(now: now) {
+                Text(suffix).foregroundStyle(Palette.muted)
             }
         }
-        .foregroundStyle(stale || expired ? Palette.muted : Palette.text)
+        .font(.caption)
+        .padding(Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.card))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("usage.account.\(account.id)")
     }
 
-    private func compactWindow(_ window: BalanceWindow, expired: Bool, stale: Bool) -> String {
-        let value = expired ? "awaiting update" : window.usedPct.map { "\(Int($0.rounded()))% used" } ?? "unavailable"
-        let reset = window.resetsAt.map {
-            "resets " + Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .shortened)
-        } ?? "reset not reported"
-        return "\(window.name) · \(value) · \(reset)\(stale ? " · stale" : "")"
-    }
-
-    @ViewBuilder private func resetLine(_ millis: Double?) -> some View {
-        if let millis, millis > 0 {
-            Text("Resets \(Date(timeIntervalSince1970: millis / 1000).formatted(date: .abbreviated, time: .shortened))")
-                .foregroundStyle(Palette.muted)
-        } else {
-            Text("Reset time not reported").foregroundStyle(Palette.muted)
+    private var seatChips: some View {
+        ForEach(account.seatNames, id: \.self) { name in
+            Text(name).font(.caption2).lineLimit(1)
+                .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+                .background(Palette.panel, in: Capsule())
         }
     }
 }

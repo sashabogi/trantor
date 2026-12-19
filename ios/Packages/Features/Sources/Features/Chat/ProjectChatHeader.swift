@@ -2,6 +2,7 @@ import SwiftUI
 import TrantorDesign
 
 struct ProjectChatHeader: View {
+    @Environment(\.dismiss) private var dismiss
     let project: String
     let host: String
     let waiting: Int
@@ -9,18 +10,26 @@ struct ProjectChatHeader: View {
     let crew: Int
     let contextFraction: Double?
     @Binding var expanded: Bool
+    var usage: AnyView = AnyView(EmptyView())
+    var actions: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            HStack {
-                ProjectHeading(project: project).layoutPriority(1)
-                if !host.isEmpty {
-                    Spacer(minLength: 0)
-                    Text(host).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(1)
+            HStack(spacing: Space.sm) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left").frame(minWidth: 32, minHeight: HitTarget.minimum)
+                }.accessibilityLabel("Back to Projects")
+                Button { actions?() } label: {
+                    HStack(spacing: Space.sm) {
+                        ConversationMark(name: project)
+                        Text(project).font(.headline).foregroundStyle(Palette.text).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(project), project actions")
+                .accessibilityIdentifier("project.actions")
+                usage.fixedSize()
             }
-            .contentShape(Rectangle())
-            .onTapGesture { expanded = false }
             Button { expanded.toggle() } label: {
                 HStack(spacing: Space.xs) {
                     ViewThatFits(in: .horizontal) {
@@ -31,7 +40,7 @@ struct ProjectChatHeader: View {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.caption2.bold()).foregroundStyle(Palette.muted)
                 }
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: HitTarget.minimum)
                 .contentShape(Rectangle())
             }
@@ -40,6 +49,7 @@ struct ProjectChatHeader: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("project.banner")
             .contextMenu {
+                if let actions { Button("Project actions", action: actions) }
                 if let fraction = contextFraction {
                     Text("Context use \(min(1, max(0, fraction)), format: .percent.precision(.fractionLength(0)))")
                 }
