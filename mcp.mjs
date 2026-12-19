@@ -343,6 +343,23 @@ server.tool("relay_task_check", "Tick (or untick) one checklist item on a card, 
     return { content: [{ type: "text", text: `card #${id} checklist: [${mark}] "${item.text}"${detail} — ${closed}/${task.checklist.length} done` }] };
   });
 
+server.registerTool("relay_task_assign", {
+  description: "Assign a card to a known peer of its project after sending the seat its contract. Requires the current orchestrator lease where enabled.",
+  inputSchema: { id: z.number(), assignee: z.string().trim().min(1).max(60), project: z.string().optional() },
+  outputSchema: { id: z.number(), assignee: z.string(), project: z.string() },
+}, async ({ id, assignee, project }) => {
+  const proj = project || PROJECT;
+  const { peers } = await api("GET", "/peers");
+  const candidates = peers.filter(peer => peer.project === proj);
+  if (!candidates.some(peer => peer.session === assignee)) {
+    const live = candidates.filter(peer => peer.online && peer.kind === "agent").map(peer => peer.session);
+    throw new Error(`Unknown assignee ${assignee} in project ${proj}; live seats: ${live.join(", ") || "(none)"}`);
+  }
+  const { task } = await api("POST", "/task/update", { id, assignee, project: proj, reassign: true, by: SESSION });
+  return { content: [{ type: "text", text: `card #${task.id} assigned to ${task.assignee}` }],
+    structuredContent: { id: task.id, assignee: task.assignee, project: task.project } };
+});
+
 server.registerTool("relay_task_move", {
   description: "Move a card: todo -> doing -> testing -> done. Never go straight to done: move to 'testing' when finished, run the tests/typecheck, then 'done' only if green, else 'failed' (relay_send what broke). blocked = waiting on something external. A move to testing or done MUST carry a `note`: what changed plus the evidence (command, pass counts).",
   inputSchema: { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]),

@@ -131,7 +131,7 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   return ctx.json(res, result.status, result.body);
 }
 
-function workerWrite({ state, auth, path, input, project }) {
+function workerWrite({ state, auth, path, input, project, checkOwner = true }) {
   const session = auth.identity?.name;
   const peer = state.peers[session];
   if (!auth.trusted || auth.superseded || peer?.kind !== "agent" || peer.project !== project || peer.pubkey !== auth.pubkey) return false;
@@ -140,7 +140,7 @@ function workerWrite({ state, auth, path, input, project }) {
     return input.kind !== "ask" || state.tasks.some(t => t.id === cardRefs(input.text)[0] && t.project === project && t.assignee === session);
   }
   const task = state.tasks.find(t => t.id === Number(input.id) && t.project === project);
-  return task?.assignee === session && (path === "/task/checklist-toggle" ||
+  return task && (!checkOwner || task.assignee === session) && (path === "/task/checklist-toggle" ||
     (path === "/task/update" && !input.delete && input.assignee === undefined && input.status !== "done"));
 }
 
@@ -156,6 +156,12 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
     if (tickets.some(row => row.kind === "card" && row.key.startsWith(input.key + "/"))) return run();
   }
   if (!configured && workerWrite({ state: ctx.state, auth, path, input, project })) return run();
+  if (!configured && path.startsWith("/task/") &&
+      workerWrite({ state: ctx.state, auth, path, input, project, checkOwner: false })) {
+    const task = ctx.state.tasks.find(t => t.id === Number(input.id) && t.project === project);
+    return ctx.json(res, 403, { code: "not_card_owner",
+      error: `card #${task.id} is assigned to ${task.assignee || "(none)"}; ask your orchestrator to relay_task_assign it to you` });
+  }
   const generation = input.orchestratorGeneration;
   delete input.orchestratorGeneration;
   return leases.store.locked(project, row => {

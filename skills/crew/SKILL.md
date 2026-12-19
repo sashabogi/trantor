@@ -133,6 +133,12 @@ direct message or @mention it (`@codex …`) in a broadcast. The inverse rule ho
 session that is asking the operator a question never triggers a wake — its messages batch
 until the answer arrives.
 
+After sending each contract with `relay_send`, call
+`relay_task_assign({id: <card>, assignee: "<seat>:<project>"})` to give the seat ownership.
+Use a peer ID from `relay_peers`; the tool rejects unknown peers. Assignment requires the
+current orchestrator lease where enabled. The seat can then move its card to doing and testing.
+If it receives `not_card_owner`, assign the card before asking it to retry.
+
 ## Phase 4 — SUPERVISE ACTIVELY (never wait passively)
 Loop until the board is done — you are a foreman, not a mailbox:
 1. `relay_wait(120)` (long waits are safe for YOU only; crew runners handle their own waiting).
