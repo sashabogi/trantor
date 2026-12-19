@@ -117,17 +117,17 @@ if (process.argv.includes("--smoke")) {
     : `[trantor] hub smoke ok (store: ${STORE_KIND})\n`);
   process.exit(storeFailed ? 1 : 0);
 }
-const reaper = createReaper({
-  state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
-  now: events.now, appendCardEvent: events.appendCardEvent, appendEvent: events.appendEvent,
-  appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, sweepPresence: events.sweepPresence, ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS,
-  FOCUS_OFFLINE_MS, FOCUS_IDLE_MS, REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
-  CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
-});
 const duty = createDuty({
   state: store.state, now: events.now, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, canon: authRuntime.canon,
   markDirty: store.markDirty, pushToStreams: events.pushToStreams, OVERSEER_TICK_MS, ONLINE_MS,
+});
+const reaper = createReaper({
+  hubSend: duty.hubSend, state: store.state, markDirty: store.markDirty, canon: authRuntime.canon,
+  now: events.now, appendCardEvent: events.appendCardEvent, appendEvent: events.appendEvent,
+  appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, sweepPresence: events.sweepPresence, ONLINE_MS, PEER_TTL_MS, PEER_FORGET_MS,
+  FOCUS_OFFLINE_MS, FOCUS_IDLE_MS, REAP_GRACE_MS, TODO_STALE_MS, REAP_INTERVAL_MS,
+  CONTRACT_ABANDON_MS, CONTRACT_WINDOW_MS,
 });
 const overseer = createOverseer({
   state: store.state, fileClaims: events.fileClaims, now: events.now,

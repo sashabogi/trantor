@@ -1,3 +1,4 @@
+import { startTestHub } from "../lib/test-hub.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createReaper } from "../../hub/reaper.mjs";
@@ -15,7 +16,7 @@ function fixture() {
   const peer = { project, kind: "orch", lastSeen: time };
   const state = { seq: 0, messages: [], projectMeta: {}, tasks: [card], peers: { [session]: peer } };
   const ctx = { state, now: () => time, ONLINE_MS: 300000, REAP_INTERVAL_MS: 60000, OVERSEER_TICK_MS: 60000,
-    appendEvent() {}, markDirty() {}, pushToStreams() {}, canon: name => name, canRead: () => true,
+    sweepPresence() {}, appendEvent() {}, markDirty() {}, pushToStreams() {}, canon: name => name, canRead: () => true,
     json: (_, code, payload) => payload, copyTask: task => task };
   ctx.hubSend = createDuty(ctx).hubSend;
   const tick = () => createReaper(ctx).reapStaleCards();
@@ -84,4 +85,22 @@ test("catch-up includes older work beyond the eight recent cards without sending
   assert.equal(snapshot.testing.length, 8);
   assert.deepEqual(snapshot.staleTesting, [{ id: 17, age: "5h" }]);
   assert.equal(state.messages.length, 0);
+});
+
+test("the running hub delivers once and drops moved cards from catch-up", async () => {
+  const hub = await startTestHub({ env: { RELAY_REAP_INTERVAL_MS: "60" } });
+  const post = (path, body) => fetch(hub.base + path, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body) }).then(response => response.json());
+  const get = path => fetch(hub.base + path).then(response => response.json());
+  try {
+    await post("/register", { project, session, kind: "orch" });
+    const { task } = await post("/task", { project, title: "Awaiting review", status: "testing", ts: Date.now() - 5 * hour });
+    await new Promise(resolve => setTimeout(resolve, 450));
+    const inbox = await get(`/inbox?session=${session}&since=0`);
+    assert.deepEqual(inbox.messages.map(row => row.text), [`#${task.id} verified and waiting for you to close it, 5h`]);
+    await post("/task/update", { id: task.id, status: "doing", by: session });
+    assert.deepEqual((await get(`/catchup?project=${project}`)).staleTesting, []);
+  } finally {
+    await hub.stop();
+  }
 });
