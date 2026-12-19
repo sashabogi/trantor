@@ -30,7 +30,7 @@ beforeEach(() => {
     if (command === "machine_id") return "host-a";
     if (command === "machine_list") return JSON.stringify({ machines: [{ label: "host-b", name: "Builder Box" }] });
     if (command === "local_sessions") return [];
-    if (command === "identity_name") return "operator";
+    if (command === "identity_name") return "owner";
     return null;
   });
 });
@@ -166,7 +166,7 @@ describe("jumpPaletteModel", () => {
       { session: "trantor-duty:proj-b", project: "proj-b", online: true, lastSeen: NOW - 60_000, status: "idle", machine: "host-c", kind: "agent" },
     ];
     const question: Message = {
-      id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "operator", project: "proj-b",
+      id: 162661, ts: NOW - 13 * 3600_000, from: "trantor-duty:proj-b", to: "owner", kind: "ask", project: "proj-b",
       text: "Please choose the next step\nIt has waited since the last drill.",
     };
     const rows = buildJumpRows({ peers, messages: [question], now: NOW });
@@ -391,7 +391,7 @@ describe("JumpPalette component", () => {
       if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks: cards }) };
       if (path.startsWith("/inbox")) {
         return { status: 200, body: JSON.stringify({ messages: [
-          { id: 162661, from: "trantor-duty:proj-c", to: "operator", project: "proj-c", text: "Please choose the next step", ts: NOW - 13 * 3600_000 },
+          { id: 162661, from: "trantor-duty:proj-c", to: "owner", kind: "ask", project: "proj-c", text: "Please choose the next step", ts: NOW - 13 * 3600_000 },
         ], cursor: 0 }) };
       }
       return { status: 200, body: "{}" };

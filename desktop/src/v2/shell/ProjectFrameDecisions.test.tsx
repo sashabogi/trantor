@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
   ci = { sha: "a", tag: null, hasRemote: true, localCheckout: true, tagPublishedAt: null, ci: { state: "green" } };
   proposals = []; holds = []; messages = [];
-  mockIPC(command => command === "identity_name" ? "me" : command === "ci_status" ? JSON.stringify(ci) : null);
+  mockIPC(command => command === "identity_name" ? "person:operator" : command === "ci_status" ? JSON.stringify(ci) : null);
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); clearMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -56,7 +56,7 @@ it("shows a quiet line at zero decisions and no button", async () => {
 });
 
 it("counts this project's questions, proposals and held edits and opens the Inbox filtered to it", async () => {
-  messages = [{ id: 1, ts: 1, from: "a:trantor", to: "me", text: "go?", project: "trantor" }];
+  messages = [{ id: 1, ts: Date.now(), from: "a:trantor", to: "person:operator", kind: "ask", text: "go?", project: "trantor" }];
   proposals = [
     { id: 1, project: "trantor", session: "s", scope: "edit", condition: "", exclusions: "", status: "pending", ts: 1 },
     { id: 2, project: "other", session: "s", scope: "edit", condition: "", exclusions: "", status: "pending", ts: 1 },

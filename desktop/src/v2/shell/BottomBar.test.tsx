@@ -595,7 +595,7 @@ describe("waiting item in bottom bar (#16258)", () => {
     ];
     mockIPC((command, args) => {
       if (command === "machine_id") return "studio-mac";
-      if (command === "identity_name") return "operator";
+      if (command === "identity_name") return "owner";
       if (command !== "hub_request") return null;
       // SAFETY: the hub_request branch receives HubClient requests, which always carry a string path.
       const { path } = args as { path: string };
@@ -604,7 +604,7 @@ describe("waiting item in bottom bar (#16258)", () => {
       if (path.startsWith("/holds")) return { status: 200, body: JSON.stringify({ holds: [] }) };
       if (path.startsWith("/proposals")) return { status: 200, body: JSON.stringify({ proposals: [] }) };
       if (path.startsWith("/tasks")) return { status: 200, body: JSON.stringify({ tasks: [] }) };
-      if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162660, from: "codex-8:proj-b", to: "operator", project: "proj-b", text: "Approval required", ts: now }], cursor: 0 }) };
+      if (path.startsWith("/inbox")) return { status: 200, body: JSON.stringify({ messages: [{ id: 162660, from: "codex-8:proj-b", to: "owner", kind: "ask", project: "proj-b", text: "Approval required", ts: now }], cursor: 0 }) };
       return { status: 200, body: JSON.stringify(report()) };
     });
     await act(async () => {
@@ -624,13 +624,13 @@ describe("fleet Inbox waiting source (#16266)", () => {
     const onOpenInbox = vi.fn();
     const onFocusSeat = vi.fn();
     const client = new HubClient("http://test");
-    mockIPC((command) => command === "identity_name" ? "operator" : command === "machine_id" ? "studio-mac" : null);
+    mockIPC((command) => command === "identity_name" ? "owner" : command === "machine_id" ? "studio-mac" : null);
     vi.spyOn(client, "peers").mockResolvedValue([]);
     vi.spyOn(client, "tasks").mockResolvedValue([]);
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: kind === "question" ? [
-      { id: 162661, from: "trantor-duty", to: "operator", project: "trantor-duty", text: "Please choose the next step", ts: now - 13 * 3600_000 },
-      { id: 162662, from: "other", to: "someone-else", project: "other", text: "Not your question", ts: now },
+      { id: 162661, from: "trantor-duty", to: "owner", kind: "ask", project: "trantor-duty", text: "Please choose the next step", ts: now - 13 * 3600_000 },
+      { id: 162662, from: "other", to: "person:someone-else", kind: "ask", project: "other", text: "Not your question", ts: now },
     ] : [], cursor: 0 });
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: kind === "proposal" ? [
       { id: 162663, session: "external-tool", project: "other-project", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: now },

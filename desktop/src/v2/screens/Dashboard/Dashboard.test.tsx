@@ -22,7 +22,7 @@ const BODIES = new Map<string, unknown>([
   ] }],
   ["/holds", { holds: [{ id: 7, project: "trantor", file: "panes.rs", session: "kimi-9:trantor", other: "glm-5:trantor", status: "pending", ts: now - 360_000 }] }],
   ["/proposals", { proposals: [{ id: 3, session: "glm-5:trantor", project: "trantor", scope: "push to seat branch", condition: "c", exclusions: "e", status: "pending", ts: now - 120_000 }], pendingCount: 1 }],
-  ["/inbox", { messages: [{ id: 5, ts: now - 60_000, from: "kimi-9:trantor", to: "operator", project: "trantor", text: "keep the tab for 60 s?" }], cursor: 5 }],
+  ["/inbox", { messages: [{ id: 5, ts: now - 60_000, from: "kimi-9:trantor", to: "owner", kind: "ask", project: "trantor", text: "keep the tab for 60 s?" }], cursor: 5 }],
   ["/economics", { windows: { lifetime: { calls: 10, tokens_in: 1, tokens_out: 1, cost_usd: 1.5, opus_equiv_usd: 40, saved_usd: 38.5 } } }],
   ["/machines/health", { machines: [{ machine: "remotehost", cpuPct: 8, memUsed: 35, memTotal: 63, ts: now }], staleAfterMs: 90_000 }],
 ]);
@@ -44,7 +44,7 @@ beforeEach(() => {
     removeItem: (k: string) => { mem.delete(k); }, clear: () => mem.clear(), key: () => null, length: 0,
   });
   mockIPC(command => {
-    if (command === "identity_name") return "operator";
+    if (command === "identity_name") return "owner";
     if (command === "machine_id") return "MacBook-Example";
     if (command === "known_projects") return ["attic", "example-project-c", "example-project-e", "trantor"];
     if (command === "local_sessions") return [];

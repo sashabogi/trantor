@@ -1,12 +1,9 @@
-// Staleness is computed from the WORK, and only the work: a newer message from the same seat, or
-// every cited card closed. These tests pin the rules AND the two deliberate non-rules — age and
-// sender liveness — because both were tried, both were wrong, and both will be proposed again.
 import { describe, expect, it } from "vitest";
 import { stalenessOf } from "./staleness";
 import type { Card, Message, Peer } from "../../shared/api/client";
 
 const msg = (over: Partial<Message> = {}): Message =>
-  ({ id: 1, ts: 0, from: "seat:trantor", to: "me:trantor", text: "?", ...over });
+  ({ id: 1, ts: Date.now(), from: "seat:trantor", to: "owner", project: "trantor", kind: "ask", text: "?", ...over });
 
 const card = (id: number, status: string): Card =>
   ({ id, project: "trantor", title: `card ${id}`, status });
@@ -54,9 +51,17 @@ describe("stalenessOf", () => {
     expect(stalenessOf(m, [m], [], [card(100, "done")]).stale).toBe(false);
   });
 
-  it("age is never a staleness signal — a nine-hour-old unanswered question still matters", () => {
-    const m = msg({ ts: Date.now() - 9 * 60 * 60 * 1000 });
-    expect(stalenessOf(m, [m], [], []).stale).toBe(false);
+  it("age alone is not a signal while the question has an open card subject", () => {
+    const m = msg({ ts: Date.now() - 30 * 24 * 60 * 60 * 1000, refs: [100] });
+    expect(stalenessOf(m, [m], [], [card(100, "doing")]).stale).toBe(false);
+  });
+
+  it("a question without an answerable subject becomes stale at 24 hours", () => {
+    const now = Date.now();
+    const m = msg({ ts: now - 24 * 60 * 60 * 1000 });
+    expect(stalenessOf(m, [m], [], [], now - 1).stale).toBe(false);
+    expect(stalenessOf(m, [m], [], [], now))
+      .toEqual({ stale: true, reason: "No answerable subject after 24 hours" });
   });
 
   it("sender liveness is not a signal — an offline sender's question still matters", () => {
