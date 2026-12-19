@@ -298,6 +298,13 @@ public struct BalanceWindow: Codable, Equatable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = c.lenientString(.name); usedPct = c.lenient(Double.self, .usedPct)
         resetsAt = c.lenient(Double.self, .resetsAt)
+        // OAuth sends ISO dates; status-line snapshots send Unix milliseconds.
+        if resetsAt == nil, let text = c.lenient(String.self, .resetsAt) {
+            let formatter = ISO8601DateFormatter()
+            let plain = formatter.date(from: text)
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            resetsAt = (plain ?? formatter.date(from: text)).map { $0.timeIntervalSince1970 * 1000 }
+        }
         observedAt = c.lenient(Double.self, .observedAt)
         ageMs = c.lenient(Double.self, .ageMs)
         stale = c.lenientBool(.stale)

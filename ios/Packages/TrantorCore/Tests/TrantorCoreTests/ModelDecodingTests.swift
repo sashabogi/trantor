@@ -148,7 +148,7 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertEqual(entries[1].windows[0].observedAt, 1_799_999_820_000)
         XCTAssertEqual(entries[1].windows[0].ageMs, 180_000)
         XCTAssertFalse(entries[1].windows[0].stale)
-        XCTAssertNil(entries[1].windows[1].resetsAt, "A reset sent as text is not guessed at")
+        XCTAssertEqual(entries[1].windows[1].resetsAt, 1_799_971_200_000, "OAuth ISO reset dates match the desktop")
         XCTAssertNil(entries[1].windows[1].observedAt)
         XCTAssertNil(entries[1].windows[1].ageMs)
         XCTAssertFalse(entries[1].windows[1].stale)

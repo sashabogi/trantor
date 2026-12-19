@@ -3,8 +3,7 @@ import TrantorCore
 import TrantorDesign
 import TrantorStore
 
-/// Fleet > Usage: every provider's quota, reset and state with where the number came from and how
-/// old it is, then the last day's turns and tokens by seat.
+/// Fleet > Usage: live agents' desktop balance snapshots, then the last day's work by seat.
 struct UsageContent: View {
     @Environment(AppModel.self) private var model
 
@@ -14,24 +13,9 @@ struct UsageContent: View {
     var body: some View {
         let usage = model.usage
         VStack(alignment: .leading, spacing: Space.md) {
-            StandardReadState(freshness: usage.freshness, hasContent: !usage.providers.isEmpty,
+            LiveUsageView()
+            StandardReadState(freshness: usage.freshness, hasContent: !usage.lastDay.isEmpty,
                               recover: { FleetActivityRecovery.perform($0, model: model) { await usage.refresh() } }) {
-                if usage.reduced {
-                    Label { Text(UsageContent.reducedNote).fixedSize(horizontal: false, vertical: true) } icon: { Image.trantor(.warning) }
-                        .font(.tCallout).foregroundStyle(Palette.text2)
-                        .padding(Space.lg).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.card))
-                        .accessibilityIdentifier("usage.reduced")
-                }
-                // Ages count on between polls without a poll changing anything.
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    LazyVStack(spacing: Space.md) {
-                        ForEach(usage.providers) { provider in
-                            UsageCard(provider: provider, takenAt: usage.observed[provider.provider], now: context.date)
-                                .readingRow(provider.id)
-                        }
-                    }
-                }
                 // A hub that did not send the day's work has not said the day was idle.
                 if !usage.reduced { Eyebrow("Last 24 hours").padding(.top, Space.sm).accessibilityAddTraits(.isHeader) }
                 if usage.reduced {
@@ -49,8 +33,8 @@ struct UsageContent: View {
                     .background(Palette.panel2, in: RoundedRectangle(cornerRadius: Radius.card))
                 }
             } empty: {
-                StandardEmptyState(title: "No usage yet",
-                                   explanation: "The hub has no provider readings yet. A Mac running Trantor sends them.",
+                StandardEmptyState(title: "No recent activity",
+                                   explanation: "The hub has not reported turns for the last 24 hours.",
                                    actionTitle: "Refresh") { Task { await usage.refresh() } }
             }
         }
