@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.131 (2026-12-19)
+
+- Activity reads as what happened: who moved which card, who sent what. The tool-call records that used to fill it are gone.
+- Your phone no longer counts as a session working on a project, so it stops getting overseer notices, and seat start and stop messages don't show as unread.
+- Verify gates on paused projects, on closed cards, or idle for two weeks move to a Stale list instead of asking for you.
+- Reconnecting the relay with /mcp keeps the orchestrator working. Before, it could lock card moves and messages for up to five minutes.
+
 ## Trantor 2.1.130 (2026-12-19)
 
 - You can change a session's model, mode and permissions from the iPhone. The desktop app applies the change with the same controls you use on the Mac, then shows the phone what the session actually switched to. Bypass and full auto ask for Face ID on the phone.
