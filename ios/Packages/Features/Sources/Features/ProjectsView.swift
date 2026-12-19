@@ -20,8 +20,12 @@ enum ProjectListLayout {
         guard let text = turns.last(where: { $0.role == "assistant" && !$0.text.isEmpty })?.text else {
             return "No conversation yet"
         }
+        return plainText(text)
+    }
+
+    static func plainText(_ text: String) -> String {
         let firstLine = text.split(separator: "\n").first.map(String.init) ?? text
-        let attributed = try? AttributedString(markdown: firstLine, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        let attributed = try? AttributedString(markdown: firstLine, options: .init(interpretedSyntax: .full))
         return attributed.map { String($0.characters) } ?? firstLine
     }
 
@@ -158,8 +162,7 @@ public struct ProjectsView: View {
 
     @ViewBuilder private func headline(_ rows: [ConversationSummary]) -> some View {
         if let row = rows.first, row.failed {
-            let name = row.failure.map { CrewStore.spec(for: $0) } ?? "Card"
-            Label("\(name) failed on \(row.id)", systemImage: "xmark").foregroundStyle(Palette.badText)
+            Label("Card failed on \(row.id)", systemImage: "xmark").foregroundStyle(Palette.badText)
         } else if model.needsYouCount > 0 {
             Label("\(model.needsYouCount) need you", systemImage: "exclamationmark.triangle").foregroundStyle(Palette.warnText)
         } else if model.decisions.freshness.hasConfirmedData && !model.decisions.freshness.isStale &&

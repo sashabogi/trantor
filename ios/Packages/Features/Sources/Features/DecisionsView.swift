@@ -187,8 +187,14 @@ public struct DecisionsView: View {
                     } empty: {
                         if !allClear && needsYouCount == 0 { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
-                    if !model.decisions.staleQuestions.isEmpty {
-                        DisclosureGroup("Stale · \(model.decisions.staleQuestions.count)") {
+                    if !model.decisions.staleQuestions.isEmpty || !model.decisions.staleGates.isEmpty {
+                        DisclosureGroup("Stale · \(model.decisions.staleQuestions.count + model.decisions.staleGates.count)") {
+                            ForEach(model.decisions.staleGates) { gate in
+                                VStack(alignment: .leading) {
+                                    Text(gate.claim)
+                                    Text(gate.stale?.reason ?? "").font(.caption)
+                                }
+                            }
                             ForEach(model.decisions.staleQuestions) { ask in
                                 VStack(alignment: .leading) {
                                     Text(ask.text)

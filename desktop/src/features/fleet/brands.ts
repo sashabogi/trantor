@@ -1,3 +1,4 @@
+import { seatUsageProvider } from "../../../../lib/seat-usage-provider.mjs";
 import { isHostIdentity, VENDOR_COLOR } from "../../v2/ui/identity";
 import claudeSvg from "@lobehub/icons-static-svg/icons/claude.svg?raw";
 import deepseekSvg from "@lobehub/icons-static-svg/icons/deepseek.svg?raw";
@@ -44,9 +45,8 @@ export const BRANDS = {
  *  heartbeat RELAY_AGENT verbatim) — the suffix is an instance number, not a brand, so it is
  *  stripped before the brand table lookup; an unknown base still monograms. */
 export function brandFor(name: string, llm?: string, machineId?: string): Brand | null {
-  const raw = (llm || name.split(":")[0] || "").toLowerCase().trim();
-  const key = raw === "glm (z.ai)" || raw === "z.ai" ? "glm" : raw;
-  const brand = dictGet(BRANDS, key) ?? dictGet(BRANDS, key.replace(/-\d+$/, ""));
+  const key = seatUsageProvider({ session: name, llm });
+  const brand = dictGet(BRANDS, key);
   if (brand) return brand;
   if (isHostIdentity(name, machineId)) return BRANDS.claude;
   return null;

@@ -50,6 +50,7 @@ public enum DecisionActionState: Equatable, Sendable {
 @MainActor @Observable
 public final class DecisionsStore {
     public private(set) var items: [DecisionItem] = []
+    public private(set) var staleGates: [VerifyGate] = []
     public private(set) var staleQuestions: [BusMessage] = []
     public var drafts: [String: String] = [:]
     public private(set) var actions: [String: DecisionActionState] = [:]
@@ -85,6 +86,7 @@ public final class DecisionsStore {
         self.authenticator = authenticator
         self.api = api; self.identity = identity; self.cache = cache
         if let c = cache.load([DecisionCacheRow].self, name: "decisions") {
+            staleGates = c.value.compactMap(\.gate).filter { $0.status == "open" && $0.stale != nil }
             items = Self.merge(holds: c.value.compactMap(\.hold), proposals: c.value.compactMap(\.proposal),
                                gates: c.value.compactMap(\.gate), asks: c.value.compactMap(\.ask), answeredAsks: [])
             freshness.fromCache(savedAt: c.savedAt)
@@ -99,7 +101,7 @@ public final class DecisionsStore {
                              answeredAsks: Set<Int>) -> [DecisionItem] {
         var out: [DecisionItem] = []
         out += holds.filter(\.isPending).map { DecisionItem(kind: .hold($0)) }
-        out += gates.filter { $0.status == "open" }.map { DecisionItem(kind: .gate($0)) }
+        out += gates.filter { $0.status == "open" && $0.stale == nil }.map { DecisionItem(kind: .gate($0)) }
         out += proposals.filter { $0.status == "pending" }.map { DecisionItem(kind: .proposal($0)) }
         out += asks.filter { $0.waitsOnOperator && !answeredAsks.contains($0.id) }.map { DecisionItem(kind: .ask($0)) }
         return out.sorted { a, b in
@@ -148,6 +150,7 @@ public final class DecisionsStore {
             } catch {
                 inboxFailure = StoreFailure(error)
             }
+            staleGates = gates.filter { $0.status == "open" && $0.stale != nil }
             items = Self.merge(holds: holds, proposals: proposals.proposals, gates: gates, asks: asks, answeredAsks: answered)
             let live = Set(items.map(\.id))
             actions = actions.filter { id, state in
@@ -158,7 +161,7 @@ public final class DecisionsStore {
                 freshness.failed(inboxFailure)
             } else {
                 freshness.fresh()
-                cache.save(items.map(DecisionCacheRow.init), name: "decisions")
+                cache.save((items + staleGates.map { DecisionItem(kind: .gate($0)) }).map(DecisionCacheRow.init), name: "decisions")
             }
         } catch {
             freshness.failed(error)
