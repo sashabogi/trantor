@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
-import { captureStatuses } from "../../lib/capture/status.mjs";
+import { captureStatuses, cardRow } from "../../lib/capture/status.mjs";
 import { drillEnv } from "../drill-env.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -147,6 +147,37 @@ test("intake tickets filed into the same project share the batch card read", asy
       assert.equal(reads.length, 2);
       assert.equal(result.sessions[0].tickets[0].card, 1);
       assert.ok(result.sessions.every(row => row.tickets[0].status === "doing"));
+    },
+  });
+});
+
+test("single and batch status separate hub marks while preserving the original preview", async () => {
+  const hollow = { kind: "hollow", text: "no verified-at sha in the note" };
+  const blast = { kind: "blast", text: "unavailable" };
+  const plain = "Ready — checked twice";
+  const flagged = `HOLLOW: ${hollow.text} — ${plain}`;
+  const cases = [
+    [flagged, [hollow]],
+    [plain + "\nblast: unavailable", [blast]],
+    [flagged + "\nblast: unavailable", [hollow, blast]],
+    [plain, []],
+  ];
+  await fixture({
+    respond(req, res) {
+      res.setHeader("content-type", "application/json");
+      const cards = cases.map(([text], i) => cardRow({ id: i + 1, status: "testing", log: [{ text }] }));
+      res.end(JSON.stringify({ cards, messages: cards.map(({ id }) => ({ id: 100 + id, read: false })), message: null }));
+    },
+    async check({ paths, cli }) {
+      const batch = await cli(paths.slice(0, cases.length));
+      for (const [i, [text, marks]] of cases.entries()) {
+        const ticket = batch.output.sessions[i].tickets[0];
+        assert.equal(ticket.note, text.split("\n")[0]);
+        assert.equal(ticket.note_plain, plain);
+        assert.deepEqual(ticket.marks, marks);
+      }
+      const single = await cli([paths[2]]);
+      assert.deepEqual(single.output.tickets, batch.output.sessions[2].tickets);
     },
   });
 });
