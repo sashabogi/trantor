@@ -1,4 +1,4 @@
-import { staleTesting } from "./testing-reminder.mjs";
+import { remindStaleTesting } from "./testing-reminder.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createReaper({
@@ -137,15 +137,7 @@ function reapStaleCards() {
       continue;
     }
     if (t.status === "done") continue;
-    if (t.status === "testing") {
-      const episode = staleTesting({ state, now, ONLINE_MS }, t);
-      if (episode && t.testingRemindedSince !== episode.since) {
-        copyTask(t).testingRemindedSince = episode.since;
-        hubSend(episode.session, `#${t.id} verified and waiting for you to close it, ${episode.age}`, t.project);
-        changed = true;
-      }
-      continue;
-    }
+    if (t.status === "testing") continue;
     if (t.status === "todo" && (t.updated || t.ts || 0) < now() - TODO_STALE_MS) {
       t = copyTask(t);
       const from = t.status;
@@ -180,6 +172,7 @@ function reapStaleCards() {
       t.status = "stale"; t.updated = reapedAt; t._reaped = true; changed = true;
     }
   }
+  if (remindStaleTesting({ state, now, ONLINE_MS, hubSend })) changed = true;
   if (changed) markDirty();
 }
 setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();
