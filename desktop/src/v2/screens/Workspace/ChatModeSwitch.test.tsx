@@ -219,6 +219,9 @@ describe("the session chat across mode switches (#14733)", () => {
     await act(async () => { if (chat instanceof HTMLElement) chat.click(); });
     expect(mem.get(sessionFaceKey("trantor"))).toBe("chat");
     expectChatShown();
+    expect(terminal?.isConnected).toBe(true);
+    expect(terminal?.closest("[inert].invisible")).not.toBeNull();
+    expect(terminal?.closest("[hidden], .hidden")).toBeNull();
   });
 
   it("memory off opens the default Chat face instead of the stored Terminal face", async () => {

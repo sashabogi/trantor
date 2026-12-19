@@ -17,7 +17,7 @@ import { addChips, formatBytes, makeChip, removeChip, serializeForSend, type Att
 import { useLocalEchoes, dismissEcho, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, nextChipId, scheduleSave, type ComposerDraft } from "./composerDraft";
 import { clampComposerPx, growComposerPx, loadComposerHeight, maxComposerPx, minComposerPx, saveComposerHeight } from "./composerHeight";
 import { FONT_STEPS, type FontStep } from "./prefs";
-import { gaugeLabel, gaugeTone, gaugeUnknownWindow, composerSlot, normalizeAttachments, type ContextGauge, type OpenQuestion, type PromptVerdict } from "./streaming";
+import { gaugeLabel, gaugeTone, gaugeUnknownWindow, composerSlot, prepareChatText, type ContextGauge, type OpenQuestion, type PromptVerdict } from "./streaming";
 import { projectSessions, takeoverAction, type ProjectSessions } from "./takeover";
 import { TakeoverStrip } from "./TakeoverStrip";
 
@@ -656,7 +656,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   };
 
   const sendText = (raw: string): boolean => {
-    const text = normalizeAttachments(raw.trim());
+    const text = prepareChatText(raw);
     if (!text || !target) return false;
     void sendEcho(text, project, target, userTexts, () => line(text), undefined, working).then(onSent);
     return true;

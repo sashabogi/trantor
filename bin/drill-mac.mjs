@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, sy
 import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { tofuEnroll } from "../lib/enroll.mjs";
+import { generate } from "../lib/identity.mjs";
+import { sfetch } from "../lib/signed-fetch.mjs";
 import { createBrowserClient } from "../lib/browser-client.mjs";
 import { asString } from "../lib/decode.mjs";
 import { shellQuote } from "./crew/core.mjs";
@@ -152,19 +155,34 @@ async function privatePane(env, bus, project, children) {
   };
 }
 
+// The fixed Developer rail does not change width with the window. Give this disposable hub
+// its own owner and select Orchestrator while retaining click-only git actions.
+export async function configureDrillProject(hub, bus) {
+  const owner = { ...generate(), name: "drill-owner", kind: "human", createdAt: Date.now() };
+  if (!await tofuEnroll(hub.url, owner, "human")) throw new Error("Private drill owner enrollment failed");
+  mkdirSync(join(bus, "keys"), { recursive: true });
+  json(join(bus, "keys", "drill-owner.json"), owner);
+  const clicks = { land: "click", push: "click", integrate: "click" };
+  for (const [method, path, data] of [
+    ["POST", "/project", { project: PROJECT, brief: "Throwaway desktop drill" }],
+    ["PUT", `/projects/${PROJECT}/git-policy`, { mode: "orchestrator", overrides: { orchestrator: clicks }, revision: 0 }],
+  ]) {
+    const response = await sfetch(hub.url + path, {
+      method, headers: { "content-type": "application/json" }, body: JSON.stringify(data), signal: AbortSignal.timeout(5000),
+    }, owner);
+    if (!response.ok) throw new Error(`Private drill ${path} failed (${response.status})`);
+  }
+}
+
 async function setup(home, children) {
   const bus = join(home, "b");
-  const hub = await startDrillHub(home, bus, "off");
+  const hub = await startDrillHub(home, bus, "enforce");
   children.push({ stop: () => stopChild(hub.child) });
   const env = privateEnv(home, hub.env);
   const project = join(env.TRANTOR_DEV_ROOT, PROJECT);
   for (const dir of [project, env.TMPDIR, dirname(checkSocketHome(home))]) mkdirSync(dir, { recursive: true });
   run("git", ["init", "-q", project], { env });
-  const response = await fetch(`${hub.url}/project`, {
-    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(5000),
-    body: JSON.stringify({ project: PROJECT, brief: "Throwaway desktop drill" }),
-  });
-  if (!response.ok) throw new Error(`Private project creation failed (${response.status})`);
+  await configureDrillProject(hub, bus);
   // The app's local_hub_ensure starts a second hub on the default port for literal localhost pins.
   const url = hub.url.replace("127.0.0.1", "127.1");
   json(join(bus, "config.json"), {

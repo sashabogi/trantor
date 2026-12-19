@@ -11,7 +11,7 @@ import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity"
 import { useBoundChat, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
 import { useSavedPrompts } from "../../../features/chat/savedPrompts";
 import { takeSavedPrompt, watchSavedPrompt } from "../../shell/savedPromptIntent";
-import { normalizeAttachments, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
+import { prepareChatText, composerSlot, type PromptVerdict } from "../../../features/chat/streaming";
 import { parseAutonomy } from "./useWorkspaceData";
 import { useAttachments } from "../../ui/useAttachments";
 import { Composer2, type Choice } from "../../ui/Composer2";
@@ -198,7 +198,7 @@ function SessionComposer(p: ClassicProps & {
     // #14488: the draft goes only to the project it was written for, refused here the classic way.
     if (!canSendDraft(current, slot)) { setNote("This draft belongs to another project — not sent"); return; }
     // #13984 drill: chips serialize at send and clear with the words, the classic order (serializeForSend, then normalize).
-    const text = normalizeAttachments(attachments.serialize(raw).trim());
+    const text = prepareChatText(attachments.serialize(raw));
     if (!text || !p.target || disabledReason || !ready()) return;
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(() => { p.onSent(); mode.read(); });
     setCurrent(emptyDraft(slot));
@@ -219,7 +219,7 @@ function SessionComposer(p: ClassicProps & {
     if (consumed.current === p.suggestion) return;
     consumed.current = p.suggestion;
     if (!p.target || disabledReason || !ready()) return;
-    const text = normalizeAttachments(p.suggestion.trim());
+    const text = prepareChatText(p.suggestion);
     if (!text) return;
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
     p.onSuggestionHandled?.();

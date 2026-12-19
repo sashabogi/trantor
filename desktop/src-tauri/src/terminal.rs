@@ -12,8 +12,16 @@ use std::{
 };
 use tauri::{ipc::Channel, State};
 
-const DEFAULT_COLS: u16 = 80;
-const DEFAULT_ROWS: u16 = 24;
+const fn pty_size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        cols,
+        rows,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+const SHELL_SIZE: PtySize = pty_size(80, 24);
 const DETACH_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 /// #14637: the stored killer is portable-pty's `clone_killer`, which sends SIGHUP *only* —
 /// unlike the crate's own `Child::kill`, which escalates to SIGKILL after a grace period. A
@@ -129,7 +137,7 @@ fn reap_sessions(sessions: &[Arc<TerminalSession>], deadline: Instant) -> bool {
 impl TerminalManager {
     #[cfg(test)]
     fn attach_command(&self, cmd: CommandBuilder, on_bytes: ByteSink) -> Result<u64, String> {
-        self.attach_session(None, cmd, on_bytes, None)
+        self.attach_session(None, cmd, SHELL_SIZE, on_bytes, None)
     }
 
     /// A plain shell child (#14080): unkeyed, so the one-attach-per-pane rule never merges two.
@@ -139,13 +147,14 @@ impl TerminalManager {
         on_bytes: ByteSink,
         on_end: EndSink,
     ) -> Result<u64, String> {
-        self.attach_session(None, cmd, on_bytes, Some(on_end))
+        self.attach_session(None, cmd, SHELL_SIZE, on_bytes, Some(on_end))
     }
 
     fn attach_session(
         &self,
         target: Option<String>,
         mut cmd: CommandBuilder,
+        size: PtySize,
         on_bytes: ByteSink,
         on_end: Option<EndSink>,
     ) -> Result<u64, String> {
@@ -153,12 +162,7 @@ impl TerminalManager {
         crate::identity_env::scrub_pty_command(&mut cmd);
         let pty = native_pty_system();
         let pair = pty
-            .openpty(PtySize {
-                cols: DEFAULT_COLS,
-                rows: DEFAULT_ROWS,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
+            .openpty(size)
             .map_err(|e| format!("open pty: {e}"))?;
         let mut reader = pair
             .master
@@ -231,6 +235,7 @@ impl TerminalManager {
         &self,
         target: &str,
         cmd: CommandBuilder,
+        size: PtySize,
         on_bytes: ByteSink,
     ) -> Result<AttachOutcome, String> {
         // Kill-first, reap-waited: the old client is gone from herdr's registry before the new
@@ -242,7 +247,7 @@ impl TerminalManager {
             Some(old_sub) => self.detach(old_sub).ok(),
             None => None,
         };
-        let sub = self.attach_session(Some(target.to_string()), cmd, on_bytes, None)?;
+        let sub = self.attach_session(Some(target.to_string()), cmd, size, on_bytes, None)?;
         crate::lock_or_recover(&self.targets).insert(target.to_string(), sub);
         Ok(AttachOutcome { sub, replaced })
     }
@@ -279,12 +284,7 @@ impl TerminalManager {
         let result = {
             let master = crate::lock_or_recover(&session.master);
             master
-                .resize(PtySize {
-                    cols,
-                    rows,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                })
+                .resize(pty_size(cols, rows))
                 .map_err(|e| format!("term resize {sub}: {e}"))
         };
         result
@@ -465,6 +465,8 @@ fn local_attach_args(target: &str, orphan_terminal: Option<&str>) -> Vec<String>
 pub async fn term_attach(
     target: String,
     machine: Option<String>,
+    cols: u16,
+    rows: u16,
     on_bytes: Channel<Vec<u8>>,
     terminals: State<'_, TerminalManager>,
 ) -> Result<u64, String> {
@@ -492,6 +494,7 @@ pub async fn term_attach(
         .attach_target(
             &registry_target,
             cmd,
+            pty_size(cols, rows),
             Arc::new(move |bytes| {
                 let _ = on_bytes.send(bytes);
             }),
@@ -572,6 +575,28 @@ mod tests {
             }
         }
         assert!(seen.contains(needle), "child never printed {needle:?}: {seen:?}");
+    }
+
+    #[test]
+    fn attach_starts_at_the_fitted_size() {
+        let manager = TerminalManager::default();
+        let (tx, rx) = mpsc::channel();
+        let sub = manager
+            .attach_target(
+                "w9:p1G",
+                shell_command("stty size; read line; stty size"),
+                pty_size(132, 37),
+                Arc::new(move |bytes| {
+                    let _ = tx.send(bytes);
+                }),
+            )
+            .expect("attach")
+            .sub;
+        wait_for_output(&rx, "37 132");
+        manager.resize(sub, 70, 28).expect("split");
+        manager.write(sub, "\n").expect("read resized grid");
+        wait_for_output(&rx, "28 70");
+        manager.detach(sub).expect("detach");
     }
 
     #[test]
@@ -661,6 +686,7 @@ mod tests {
             .attach_target(
                 "w9:p1G",
                 shell_command("trap '' HUP; printf 'READY'; while :; do sleep 1; done"),
+                SHELL_SIZE,
                 Arc::new(move |bytes| {
                     let _ = tx.send(bytes);
                 }),
@@ -946,14 +972,14 @@ mod tests {
         let sink: ByteSink = Arc::new(|_| {});
 
         let first = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), Arc::clone(&sink))
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::clone(&sink))
             .expect("first attach")
             .sub;
         let first_pid = manager.session(first).expect("first session").pid;
         assert!(first_pid.is_some(), "portable-pty should expose the child pid on Unix");
 
         let second = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), sink)
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, sink)
             .expect("second attach")
             .sub;
         let second_pid = manager.session(second).expect("second session").pid;
@@ -963,7 +989,7 @@ mod tests {
         // The replacement report proves kill-first: the OLD child was killed AND reaped before
         // the new spawn registered — herdr never sees two clients of ours on one pane.
         let outcome = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("third attach");
         let replaced = outcome.replaced.expect("the live second client was replaced");
         assert_eq!(replaced.pid, second_pid, "the killed client is the one this app registered");
@@ -980,7 +1006,7 @@ mod tests {
     fn detach_via_sub_cleans_the_target_index() {
         let manager = TerminalManager::default();
         let sub = manager
-            .attach_target("w2R:p1", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w2R:p1", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("attach")
             .sub;
         assert_eq!(manager.lookup_target("w2R:p1"), Some(sub));
@@ -993,7 +1019,7 @@ mod tests {
     fn a_child_that_exits_on_its_own_leaves_a_stale_entry_the_next_attach_purges() {
         let manager = TerminalManager::default();
         let sub = manager
-            .attach_target("w9:p1G", shell_command("exit 0"), Arc::new(|_| {}))
+            .attach_target("w9:p1G", shell_command("exit 0"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("attach")
             .sub;
         assert!(wait_reaped(&manager, sub), "the child exited by itself");
@@ -1002,7 +1028,7 @@ mod tests {
         // …and the next request for the pane removes it and installs the fresh client, reporting
         // the dead one as reaped rather than trying to stream from a corpse.
         let outcome = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("re-attach over a stale entry");
         assert!(outcome.replaced.expect("stale entry reported").reaped);
         assert_eq!(manager.lookup_target("w9:p1G"), Some(outcome.sub));
@@ -1013,11 +1039,11 @@ mod tests {
     fn kill_all_drops_every_session_and_reaps_every_child() {
         let manager = TerminalManager::default();
         let a = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("attach a")
             .sub;
         let b = manager
-            .attach_target("w2R:p1", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w2R:p1", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("attach b")
             .sub;
         let raw = manager
@@ -1041,14 +1067,14 @@ mod tests {
         // A command that cannot spawn: the binary does not exist.
         let missing = CommandBuilder::new("/nonexistent/herdr-stand-in");
         let err = manager
-            .attach_target("w9:p1G", missing, Arc::new(|_| {}))
+            .attach_target("w9:p1G", missing, SHELL_SIZE, Arc::new(|_| {}))
             .expect_err("spawn of a missing binary fails");
         assert!(err.contains("spawn"), "failed at spawn: {err}");
         assert_eq!(manager.target_count(), 0, "no entry for a child that never existed");
         assert_eq!(manager.kill_all(), KillAllReport { killed: 0, all_reaped: true });
         // The pane is still attachable afterwards: the registry is not poisoned by the failure.
         let sub = manager
-            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), Arc::new(|_| {}))
+            .attach_target("w9:p1G", shell_command("while :; do sleep 1; done"), SHELL_SIZE, Arc::new(|_| {}))
             .expect("attach after a failed spawn")
             .sub;
         assert!(manager.detach(sub).expect("detach").reaped);

@@ -35,10 +35,7 @@ import {
 
 const SEATS_POLL_MS = 12_000;
 
-/// Every pty resize is a SIGWINCH that makes the attached TUI repaint its whole screen (#10028):
-/// a drag's per-tick resizes arrive as interleaved partial frames — the doubled columns. So the
-/// fit runs per tick (renderer-local reflow) while the pty resize is debounced to ONE settled
-/// send, letting the final SIGWINCH repaint the TUI exactly once, after the burst drains.
+// #10028, #17307: one SIGWINCH per drag. Keep parsing the old grid until both sides resize.
 const PANE_RESIZE_DEBOUNCE_MS = 150;
 
 /** The slice of Tauri's DragDropEvent the pane reacts to. HTML5 drop never fires under Tauri —
@@ -54,13 +51,13 @@ export type PaneDragDropEvent =
 // The three xterm objects collapse into ONE session because they share a lifetime: terminal, fit
 // addon and webgl addon are used together and disposed as a unit.
 export type PaneSession = {
-  readonly viewport?: Pick<Terminal, "buffer" | "scrollToLine" | "scrollToBottom" | "onWriteParsed" | "onRender">;
+  readonly viewport?: Pick<Terminal, "buffer" | "resize" | "scrollToLine" | "scrollToBottom" | "onWriteParsed" | "onRender">;
   getSelection?(): string;
   onSelectionChange?(cb: () => void): { dispose(): void };
   onData(cb: (data: string) => void): { dispose(): void };
   write(bytes: Uint8Array): void;
   writeln(text: string): void;
-  fit(): void;
+  fit(): void | false;
   readonly cols: number;
   readonly rows: number;
   dispose(): void;
@@ -70,7 +67,7 @@ export type TerminalDeps = {
   createSession(host: HTMLElement, context: { project: string; agent: string }): PaneSession;
   surfaceFor(project: string, agent: string, machine?: string): Promise<SurfaceLocation>;
   orchestratorOpen(project: string): Promise<string>;
-  termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, machine?: string | null): Promise<number>;
+  termAttach: typeof termAttach;
   termWrite(sub: number, data: string): Promise<string>;
   termResize(sub: number, cols: number, rows: number): Promise<void>;
   termScroll?: TermScroll;
@@ -121,7 +118,12 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
   term.attachCustomKeyEventHandler(event => !copyTerminalSelection(event, term.getSelection()));
   term.open(host);
   const detachInteraction = attachTerminalInteraction(term, host, context.project, context.agent);
-  try { fit.fit(); } catch { /* host not laid out yet; the ResizeObserver fits again shortly. */ }
+  const recordGrid = () => {
+    host.dataset.terminalCols = String(term.cols);
+    host.dataset.terminalRows = String(term.rows);
+  };
+  term.onResize(recordGrid);
+  recordGrid();
   return {
     viewport: term,
     getSelection: () => term.getSelection(),
@@ -129,7 +131,10 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
     onData: cb => term.onData(data => { if (terminalDataAllowed(data)) cb(data); }),
     write: bytes => term.write(bytes),
     writeln: text => term.writeln(text),
-    fit: () => fit.fit(),
+    fit() {
+      if (!host.clientWidth || !host.clientHeight || !fit.proposeDimensions()) return false;
+      fit.fit();
+    },
     get cols() { return term.cols; },
     get rows() { return term.rows; },
     // Teardown runs inside a React cleanup, where a throw is fatal to the whole tree. Each step
@@ -321,6 +326,8 @@ function SeatTerminal({
   const viewportRef = useRef<ReturnType<typeof trackViewport>>(undefined);
   // A portal can move between equal-size slots without a ResizeObserver tick.
   useLayoutEffect(() => { viewportRef.current?.sync(); });
+  const fitNow = useRef<() => void>(undefined);
+  useLayoutEffect(() => { if (interactive) fitNow.current?.(); }, [interactive]);
   const acceptsInputRef = useRef(acceptsInput);
   const inputRef = useRef<ReturnType<typeof attachTerminalInput> | null>(null);
   useLayoutEffect(() => {
@@ -462,40 +469,6 @@ function SeatTerminal({
       if (pasteTimer !== null) clearTimeout(pasteTimer);
       pasteTimer = setTimeout(flushPaste, 30);
     });
-    // The last size actually delivered to the pty: a settle send that would repeat it is a
-    // no-op and is skipped, so idle ResizeObserver ticks (layout jitter, sibling relayouts)
-    // never wake the TUI at all.
-    let sentCols: number | null = null;
-    let sentRows: number | null = null;
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    const sendResize = () => {
-      resizeTimer = null;
-      const sub = subRef.current;
-      if (sub === null) return;
-      if (sentCols === session.cols && sentRows === session.rows) return;
-      sentCols = session.cols;
-      sentRows = session.rows;
-      void deps.termResize(sub, session.cols, session.rows);
-    };
-    const resize = () => {
-      if (!hostRef.current) return;
-      try { session.fit(); } catch { return; }
-      viewport?.sync(true);
-      if (resizeTimer !== null) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(sendResize, PANE_RESIZE_DEBOUNCE_MS);
-    };
-    // The FIRST size goes out immediately, not debounced: the attach child spawns the pane at
-    // the Rust pty's 80x24 default, and waiting 150ms would show the TUI drawing at the wrong
-    // width before the real one lands.
-    const resizeNow = () => {
-      if (!hostRef.current) return;
-      try { session.fit(); } catch { return; }
-      viewport?.sync(true);
-      sendResize();
-    };
-    const ro = new ResizeObserver(resize);
-    ro.observe(hostRef.current);
-
     // herdr answers a failed attach on STDOUT and exits, so its error arrives as terminal bytes
     // rather than a rejected promise — which is how a raw JSON envelope ended up rendered as the
     // seat's "terminal". Catch that one shape and say what it means instead.
@@ -516,30 +489,74 @@ function SeatTerminal({
       }
     };
 
-    deps.termAttach(surface, onBytes, surfaceMachine)
-      .then(sub => {
-        if (!alive) {
-          void deps.termDetach(sub);
-          return;
+    let attaching = false;
+    let resizing = false;
+    let pending = false;
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    const fitAndSync = () => {
+      clearTimeout(resizeTimer);
+      if (!alive || attaching) return;
+      if (resizing) {
+        pending = true;
+        return;
+      }
+      const previous = { cols: session.cols, rows: session.rows };
+      try { if (session.fit() === false) return; } catch { return; }
+      viewport?.sync(true);
+      const { cols, rows } = session;
+      const sub = subRef.current;
+      if (sub === null) {
+        attaching = true;
+        void deps.termAttach(surface, onBytes, { cols, rows }, surfaceMachine)
+          .then(id => {
+            if (!alive) {
+              void deps.termDetach(id);
+              return;
+            }
+            subRef.current = id;
+            input = attachTerminalInput(project, agent, surface, surfaceMachine, data => writeSub(id, data), flushPaste);
+            inputRef.current = input;
+            input.enable(acceptsInputRef.current);
+            if (hostRef.current?.contains(document.activeElement)) input.focus();
+            viewport?.attach(id);
+            // The slot may have moved while the attach child was starting.
+            attaching = false;
+            fitAndSync();
+          })
+          .catch(err => {
+            if (alive) session.writeln(`\r\nterminal attach failed: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        return;
+      }
+      if (cols === previous.cols && rows === previous.rows) return;
+      resizing = true;
+      void deps.termResize(sub, cols, rows).catch(() => {
+        if (alive) session.viewport?.resize(previous.cols, previous.rows);
+      }).finally(() => {
+        resizing = false;
+        if (pending) {
+          pending = false;
+          fitAndSync();
         }
-        subRef.current = sub;
-        input = attachTerminalInput(project, agent, surface, surfaceMachine, data => writeSub(sub, data), flushPaste);
-        inputRef.current = input;
-        input.enable(acceptsInputRef.current);
-        if (hostRef.current?.contains(document.activeElement)) input.focus();
-        resizeNow();
-        viewport?.attach(sub);
-      })
-      .catch(err => {
-        if (alive) session.writeln(`\r\nterminal attach failed: ${err instanceof Error ? err.message : String(err)}`);
       });
+    };
+    const ro = new ResizeObserver(() => {
+      viewport?.sync(true);
+      clearTimeout(resizeTimer);
+      if (subRef.current === null) fitAndSync();
+      else resizeTimer = setTimeout(fitAndSync, PANE_RESIZE_DEBOUNCE_MS);
+    });
+    ro.observe(hostRef.current);
+    fitNow.current = fitAndSync;
+    fitAndSync();
 
     return () => {
       alive = false;
       ro.disconnect();
       viewport?.dispose();
       viewportRef.current = undefined;
-      if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
+      fitNow.current = undefined;
+      clearTimeout(resizeTimer);
       selectionSub?.dispose();
       onData.dispose();
       const sub = subRef.current;

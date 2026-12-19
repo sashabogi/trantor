@@ -82,9 +82,11 @@ export async function orchRestorables(): Promise<RestorableSession[]> {
   return invoke<RestorableSession[]>("orch_restorables");
 }
 
-export async function termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, machine?: string | null): Promise<number> {
+export type TerminalSize = { cols: number; rows: number };
+
+export async function termAttach(target: string, onBytes: (bytes: TerminalBytes) => void, size: TerminalSize, machine?: string | null): Promise<number> {
   const onBytesChannel = new Channel<TerminalBytes>(onBytes);
-  return invoke<number>("term_attach", { target, machine, onBytes: onBytesChannel });
+  return invoke<number>("term_attach", { target, machine, cols: size.cols, rows: size.rows, onBytes: onBytesChannel });
 }
 
 /** Writes keystrokes/drops into the pty. Returns how many chunks Rust split the payload into —

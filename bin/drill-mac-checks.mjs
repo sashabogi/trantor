@@ -85,7 +85,44 @@ export function atBottom(scroll) {
   return scroll?.offset_from_bottom === 0 && scroll.max_offset_from_bottom > 0;
 }
 
-export async function terminal({ app, pane, scroll, readPane, marker }) {
+const CHAT_FACE = '[role="group"][aria-label="Session view"] button:nth-of-type(1)';
+
+async function terminalWidths({ app, pane, readPane, marker }) {
+  const size = size => app("app_window", { action: "size", size });
+  const measure = async name => {
+    // Allow the divider debounce and repaint to finish. Only command output contains
+    // the full marker followed by digits, so an echoed command cannot pass.
+    await sleep(500);
+    const tag = 'GRID-' + marker + '-' + name;
+    pane("run", "printf '\\n" + tag + "-%s\\n' \"$(stty size)\"");
+    const match = await until(name + " stty size", () => readPane().match(new RegExp(tag + "-\\s*(\\d+)\\s+(\\d+)")));
+    const rows = Number(match[1]);
+    const cols = Number(match[2]);
+    if (!rows || !cols) throw new Error("Empty terminal grid");
+    const selector = '[data-layout="orchestrator"] [data-agent-slot="__orchestrator__"] [data-interactive="true"] ' +
+      '[data-terminal-cols="' + cols + '"][data-terminal-rows="' + rows + '"]';
+    await app("app_read", { selector });
+    return cols;
+  };
+  try {
+    await size("1040x700");
+    const narrow = await measure("narrow");
+    await size("1420x860");
+    const wide = await measure("wide");
+    if (wide <= narrow) throw new Error("PTY did not widen: " + narrow + " to " + wide);
+    await app("app_click", { selector: CHAT_FACE });
+    await until("Chat face selected", () => app("app_read", { selector: CHAT_FACE + '[aria-pressed="true"]' }));
+    await app("app_click", { selector: TERMINAL_FACE });
+    const revealed = await measure("revealed");
+    if (revealed !== wide) throw new Error("Terminal lost the wide PTY after Chat");
+    return { narrow, wide, revealed };
+  } finally {
+    await size("restore");
+  }
+}
+
+export async function terminal(ctx) {
+  const { app, pane, scroll, readPane, marker } = ctx;
   pane("run", `seq 1 600; printf 'NEWEST-%s\\n' ${marker}`);
   await until("terminal history", () => readPane().includes(`NEWEST-${marker}`));
   const old = await scroll(100);
@@ -107,7 +144,7 @@ export async function terminal({ app, pane, scroll, readPane, marker }) {
   await sleep(500);
   const latest = await current();
   if (!latest || !readPane().includes(`NEWEST-${marker}`)) throw new Error("Terminal lost its newest line after opening");
-  return { old, latest };
+  return { old, latest, widths: await terminalWidths(ctx) };
 }
 
 export async function workspace(app) {
