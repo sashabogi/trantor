@@ -364,6 +364,10 @@ try {
   // SAME project where it stands instead of starting blind. Cheap + LLM-free.
   if (!isPrintSeat) try {
     const cu = await jget(`${url}/catchup?project=${encodeURIComponent(project)}`, session).catch(() => null);
+    if (isOrchSession && cu?.staleTesting?.length) {
+      const waiting = cu.staleTesting.map(card => `#${card.id} (${card.age})`).join(", ");
+      additionalContext += `Testing cards waiting for your closeout — ${sanitize(waiting)}\n`;
+    }
     sessionTitle = sessionTitleFrom(project, cu);   // Non-seat sessions keep the board-derived picker title on every source.
     // #11853: only a FRESH start pays for the full board dump. A resumed session still carries the copy
     // it got at startup and a compacted one carries the summary, so each `claude -c` was welding another

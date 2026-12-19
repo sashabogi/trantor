@@ -1,3 +1,4 @@
+import { staleTesting } from "../testing-reminder.mjs";
 import { captureWaiting } from "../capture-waiting.mjs";
 /* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-conditional-empty-object-spread -- SAFETY: Card wire envelopes and omission semantics are a compatibility contract; this module is a mechanical extraction with unchanged suites. */
 import { captureProgress } from "../capture-progress.mjs";
@@ -367,6 +368,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         (t.history ||= []).push({ from: t.status, to: b.status, by: b.by || "", ts: now(), cardRevision: t.revision });
         if (t.history.length > 40) t.history.splice(0, 10);
         delete t.live;
+        delete t.testingRemindedSince;
         t.status = b.status;
         // WHO is actually working this card — the SIGNED mover, not the assignee. A card filed by
         // the orchestrator and built by a seat wore the orchestrator's face on every board
@@ -729,6 +731,10 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       return json(res, 200, {
         project: proj, brief: state.projectMeta[proj]?.brief || "",
         counts, total: mine.length,
+        staleTesting: mine.flatMap(task => {
+          const episode = staleTesting(ctx, task);
+          return episode ? [{ id: task.id, age: episode.age }] : [];
+        }),
         doing: pick("doing", 8), testing: pick("testing", 8), failed: pick("failed", 8),
         blocked: pick("blocked", 8), todo: pick("todo", 10), recentDone: pick("done", 8),
         lastActivity,

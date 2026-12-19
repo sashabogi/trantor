@@ -46,6 +46,15 @@ try {
   await fetch(`${hub.base}/proposal/decide`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ id: proposal.proposal.id, status: "approved", by: "owner@test" }) });
 
+  const waiting = await fetch(`${hub.base}/task`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ project: proj, title: "Ready for review", status: "testing", by: "test", ts: Date.now() - 5 * 3600000 }) }).then(r => r.json());
+  const label = `#${waiting.task.id} (5h)`;
+  for (const source of ["startup", "resume"]) {
+    const context = parse(runHook(source, { TRANTOR_ORCH: proj })).additionalContext || "";
+    ok(`${source} lists stale testing cards for the orchestrator`, context.includes(label));
+  }
+  ok("ordinary resumes omit the orchestrator list", !parse(runHook("resume")).additionalContext.includes(label));
+
   for (const entrypoint of ["sdk-cli", "sdk-python"]) {
     for (const source of ["startup", "resume", "compact", "clear", ""]) {
       const result = runHook(source, { CLAUDE_CODE_ENTRYPOINT: entrypoint, RELAY_AGENT: "probe-seat" });
