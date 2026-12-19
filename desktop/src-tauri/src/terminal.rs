@@ -575,6 +575,23 @@ mod tests {
     }
 
     #[test]
+    fn attach_starts_at_the_fitted_size() {
+        let manager = TerminalManager::default();
+        let (tx, rx) = mpsc::channel();
+        let sub = manager
+            .attach_target(
+                "w9:p1G",
+                shell_command("stty size"),
+                Arc::new(move |bytes| { let _ = tx.send(bytes); }),
+            )
+            .expect("attach")
+            .sub;
+        let output = rx.recv_timeout(Duration::from_secs(5)).expect("stty output");
+        manager.detach(sub).expect("detach");
+        assert_eq!(String::from_utf8_lossy(&output).trim(), "37 132");
+    }
+
+    #[test]
     fn sub_ids_are_monotonic_and_removed_on_detach() {
         let manager = TerminalManager::default();
         let sink: ByteSink = Arc::new(|_| {});

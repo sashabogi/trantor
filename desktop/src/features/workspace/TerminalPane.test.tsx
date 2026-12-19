@@ -458,6 +458,27 @@ describe("TerminalPane", () => {
     expect(measured).toBeLessThan(100);
   });
 
+  it("parses a live PTY row at its original width until the split settles", async () => {
+    let width = 132;
+    const term = new Terminal({ cols: width, rows: 37 });
+    d.deps.createSession = node => {
+      term.open(node);
+      return Object.assign(term, { fit: () => term.resize(width, 37) });
+    };
+    await render(d);
+    width = 70;
+    d.fireResize();
+    const row = "a".repeat(131) + "Z";
+    d.emitBytes(new TextEncoder().encode(row));
+    await new Promise<void>(resolve => term.write("", resolve));
+    const first = term.buffer.active.getLine(0)?.translateToString(true);
+    expect({ cols: term.cols, firstRowLength: first?.length, cursorY: term.buffer.active.cursorY })
+      .toEqual({ cols: 132, firstRowLength: 132, cursorY: 0 });
+    await new Promise(resolve => setTimeout(resolve, 180));
+    expect(term.cols).toBe(70);
+    expect(d.resized.at(-1)).toEqual({ sub: 42, cols: 70, rows: 37 });
+  });
+
   it("fits and resizes the pty after attach and container resize", async () => {
     await render(d);
     await flush();
