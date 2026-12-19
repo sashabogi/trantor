@@ -348,6 +348,8 @@ let dirty = false;
 // `cardEvents` key — so downgrading to a pre-0.17.54 hub still boots with its full TIMELINE
 // instead of a silently empty history. Cheap insurance on a live hub; drop the mirror later.
 let persisting = false;
+let persistPending = null;
+let persistError = null;
 const persistHealth = createPersistHealth({
   baseMs: process.env.RELAY_PERSIST_RETRY_BASE_MS,
   maxMs: process.env.RELAY_PERSIST_RETRY_MAX_MS,
@@ -384,6 +386,7 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 if (runTaskBootMigrations()) dirty = true;
 let lastPersisted = durableStore ? snapshotState() : null;
 const recordPersistFailure = (kind, error) => {
+  persistError = error;
   dispatcher?.store.closeAdmission();
   dirty = true;
   const failure = persistHealth.failed(error);
@@ -392,19 +395,22 @@ const recordPersistFailure = (kind, error) => {
   }
 };
 const persist = () => {
-  if (!dirty || persisting || !persistHealth.canAttempt()) return;
+  if (persisting) return persistPending;
+  if (!dirty || !persistHealth.canAttempt()) return;
   if (durableStore) {
     const snapshot = snapshotState();
     dirty = false; persisting = true;
-    durableStore.saveDelta(ORG_ID, lastPersisted, snapshot, { src: HUB_SRC }).then(() => {
+    persistPending = durableStore.saveDelta(ORG_ID, lastPersisted, snapshot, { src: HUB_SRC }).then(() => {
       lastPersisted = snapshot;
+      persistError = null;
       persistHealth.succeeded();
     }).catch(e => {
       recordPersistFailure("Postgres", e);
     }).finally(() => {
       persisting = false;
+      persistPending = null;
     });
-    return;
+    return persistPending;
   }
   try {
     const serialized = JSON.stringify(snapshotState());
@@ -414,10 +420,19 @@ const persist = () => {
     writeFileSync(temporary, serialized);
     renameSync(temporary, DATA);
     dirty = false;
+    persistError = null;
     persistHealth.succeeded();
   } catch (e) {
     recordPersistFailure("JSON", e);
   }
+};
+const flush = async ({ signal } = {}) => {
+  do {
+    signal?.throwIfAborted();
+    await persist();
+    signal?.throwIfAborted();
+    if (persistError) throw persistError;
+  } while (dirty || persisting);
 };
 const persistTickMs = Math.min(1000, Math.max(10, Number(process.env.RELAY_PERSIST_RETRY_BASE_MS) || 1000));
 setInterval(persist, persistTickMs).unref?.();
@@ -519,7 +534,7 @@ setInterval(persist, persistTickMs).unref?.();
       if (previous !== -1) lastPersisted.tasks[previous] = task;
       return task;
     },
-    state, durableStore, persist, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
+    state, durableStore, persist, flush, persistHealth, markDirty, copyTask, copyMessage, reload, startChangeSubscription,
     turnTelemetry, HUB_SRC, appendTaskLog, appendTaskNote, cleanChecklist, cleanChecklistNote, cleanDrill, hasDrillLine, stripNulText,
   };
 }

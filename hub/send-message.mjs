@@ -8,11 +8,11 @@ import { hasContractText } from "../lib/turn-policy.mjs";
 
 // Check the key and expected question in the same synchronous hub turn as the send. A lost
 // response can be retried even after a second ask, without answering that ask by mistake.
-export function captureMessageInput(ctx, b) {
+export function captureMessageInput(ctx, b, { allowEmptyText = false } = {}) {
   const key = asString(b.key)?.toLowerCase() ?? "";
   const by = asString(b.by)?.trim();
   const text = ctx.stripNulText(asString(b.text)).trim();
-  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key) || !by || /[\r\n\0]/.test(by) || !text) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(key) || !by || /[\r\n\0]/.test(by) || (!text && !allowEmptyText)) {
     throw new Error("A UUID key, recorder name and non-empty text are required");
   }
   return { key, by, text };
@@ -158,7 +158,7 @@ function applyAsk(ctx, msg, refs, re, recorder, holder) {
       if (ctx.leases?.policies.has(t.project) && kind === "ask" && msg.from === t.assignee && msg.to !== "recorder") {
         t.crewQuestion = { id: msg.id, text, to: msg.from };
       }
-      if (holder && t.crewQuestion?.id === re && t.crewQuestion.to === msg.to) delete t.crewQuestion;
+      if (holder && t.crewQuestion && t.crewQuestion.id === re && t.crewQuestion.to === msg.to) delete t.crewQuestion;
       if (recorder && recorder.card === t.id) {
         // The send itself can trim an older question off the bus. Use the thread we validated.
         t.captureThread = [...recorder.thread, { id: msg.id, from: recorder.author, by: recorder.by, kind: "answer",
