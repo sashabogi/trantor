@@ -46,7 +46,6 @@ function touch(session, status, project, hookVersion, auth, machine) {
   // derive project from a "host:project" session id if none given
   if (!p.project && session.includes(":")) p.project = canon(session.split(":").pop().slice(0, 80));
   applyPeerAuth(p, auth);
-  if (isPersonPeer(p)) { p.project = ""; p.gitRoot = ""; }
   state.peers[session] = p; markDirty();
   // Log the OFFLINE→ONLINE transition only — never the heartbeat itself, or the log would be
   // nothing but presence noise. The matching offline edge is emitted by sweepPresence().

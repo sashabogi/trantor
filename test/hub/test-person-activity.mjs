@@ -42,12 +42,31 @@ test("real collisions notify agents but never a person configured as duty", () =
   assert.deepEqual(notices.map(n => n[0]).sort(), ["one", "two"]);
 });
 
-test("signed phone presence has no project lane even after further touches", () => {
-  const { state, events } = setup();
+test("signed phone retains project context after further touches without joining overseer work", () => {
+  const { state, events, overseer, notices } = setup();
   const auth = { identity: { name: "ios-iphone", kind: "human", scopes: [] } };
   events.touch("ios-iphone", "reading", project, undefined, auth);
   events.touch("ios-iphone", "reading", project);
-  assert.equal(state.peers["ios-iphone"].project, "");
+  assert.equal(state.peers["ios-iphone"].project, project);
+  state.peers[`glm:${project}`] = { kind: "agent", project, lastSeen: Date.now() };
+  overseer.overseerTick();
+  assert.deepEqual(overseer.lastCollisions, []);
+  assert.deepEqual(notices, []);
+});
+
+test("agents registered by a human owner still participate in overseer work", () => {
+  const { state, events, overseer } = setup();
+  const auth = { identity: { name: "owner", kind: "human", scopes: [] } };
+  for (const session of ["one", "two"]) {
+    events.touch(session, "working", project, undefined, auth);
+    state.peers[session].kind = "agent";
+    events.touch(session, "working", project);
+    assert.equal(state.peers[session].project, project);
+  }
+  const inputs = overseer.overseerInputs();
+  assert.deepEqual(inputs.peers.map(p => p.session).sort(), ["one", "two"]);
+  assert.equal(detectCollisions(inputs).length, 1);
+  assert.equal(events.deliverable({ from: "hub", to: "one", text: "OVERSEER file-overlap" }, "one"), true);
 });
 
 test("person inbox and live stream suppress lifecycle and historical overseer messages", () => {
