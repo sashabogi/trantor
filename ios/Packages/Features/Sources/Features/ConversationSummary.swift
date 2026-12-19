@@ -8,6 +8,7 @@ struct ConversationSummary: Identifiable {
     let excerpt: String
     let waiting: Int
     let working: Bool
+    let workingSeat: String?
     let unread: Int
     let updated: Double
 
@@ -22,6 +23,9 @@ struct ConversationSummary: Identifiable {
         let prompt = chat.hasLiveSnapshot ? chat.snapshot.prompt : nil
         let questions = chat.pendingQuestions
         working = project.counts["doing", default: 0] > 0 || project.counts["testing", default: 0] > 0
+        workingSeat = model.fleet.peers.first {
+            $0.project == project.project && $0.online && $0.status.hasPrefix("working")
+        }.map { CrewStore.spec(for: $0) }
         waiting = decisions.count + questions.count + (prompt == nil ? 0 : 1)
         updated = max(project.lastActivity, chat.snapshot.updatedAt)
         unread = model.inbox.received.filter {

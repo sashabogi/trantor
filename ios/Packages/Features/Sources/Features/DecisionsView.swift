@@ -20,6 +20,8 @@ struct NowSelection: Equatable {
 }
 
 enum NowPresentation {
+    static func subtitle(current: Int, stale: Int) -> String { "\(current) need you · \(stale) stale" }
+
     static func working(_ peers: [Peer]) -> [Peer] {
         peers.filter { $0.online && $0.status.hasPrefix("working") && !AuroraStandingState.hasFailed($0) }
     }
@@ -68,6 +70,7 @@ public struct DecisionsView: View {
     @Environment(\.shellLayout) private var shellLayout
     @State private var queueAnchor: String?
     @State private var pairedLayout = false
+    @State private var showingStale = false
     @State private var receipt: String?
     @State private var selection = NowSelection()
     @AccessibilityFocusState private var focusedDetail: String?
@@ -84,6 +87,7 @@ public struct DecisionsView: View {
     private var working: [Peer] { NowPresentation.working(model.fleet.peers) }
     private var prompts: [ChatStore] { model.promptChats }
     private var needsYouCount: Int { model.needsYouCount }
+    private var staleCount: Int { model.decisions.staleQuestions.count + model.decisions.staleGates.count }
     private var orderedIDs: [String] {
         model.terminalRequests.map(\.id) + model.decisions.items.map(\.id) + model.questionRequests.map(\.id)
     }
@@ -130,6 +134,7 @@ public struct DecisionsView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingStale) { staleList }
         .refreshable { await refresh() }
         .sensoryFeedback(.success, trigger: model.decisions.confirmedWriteCount)
         .onChange(of: selectedID, initial: true) { _, id in
@@ -165,12 +170,10 @@ public struct DecisionsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Space.sm) {
                     Text("Now").font(.title.bold()).accessibilityAddTraits(.isHeader).id("needs-you")
-                    let asks = model.decisions.items.filter { if case .ask = $0.kind { return true }; return false }.count
-                    let questions = asks + model.questionRequests.count
-                    Text("\(needsYouCount) waiting · \(questions) questions · \(needsYouCount - questions) to review")
+                    Text(NowPresentation.subtitle(current: needsYouCount, stale: staleCount))
                         .font(.subheadline).foregroundStyle(Palette.muted)
                     if !split, let receipt { Label(receipt, systemImage: "checkmark").foregroundStyle(Palette.okText) }
-                    if split { Label("Needs you · \(needsYouCount)", systemImage: "exclamationmark.triangle").font(.subheadline.bold()) }
+                    Eyebrow("Needs you").accessibilityAddTraits(.isHeader)
                     ForEach(model.terminalRequests) { request in chatRow(request).id(request.id) }
                     StandardReadState(freshness: model.decisions.freshness, hasContent: !model.decisions.items.isEmpty,
                                       recover: recover) {
@@ -187,23 +190,21 @@ public struct DecisionsView: View {
                     } empty: {
                         if !allClear && needsYouCount == 0 { Text("No decisions waiting.").font(.tCallout).foregroundStyle(Palette.text2) }
                     }
-                    if !model.decisions.staleQuestions.isEmpty || !model.decisions.staleGates.isEmpty {
-                        DisclosureGroup("Stale · \(model.decisions.staleQuestions.count + model.decisions.staleGates.count)") {
-                            ForEach(model.decisions.staleGates) { gate in
-                                VStack(alignment: .leading) {
-                                    Text(gate.claim)
-                                    Text(gate.stale?.reason ?? "").font(.caption)
-                                }
-                            }
-                            ForEach(model.decisions.staleQuestions) { ask in
-                                VStack(alignment: .leading) {
-                                    Text(ask.text)
-                                    Text(ask.inboxQuestion?.reason ?? "No longer waiting").font(.caption)
-                                }
-                            }
-                        }
-                    }
                     ForEach(model.questionRequests) { request in chatRow(request).id(request.id) }
+                    if staleCount > 0 {
+                        Button { showingStale = true } label: {
+                            HStack {
+                                Text("Stale · \(staleCount)")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.subheadline).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, Space.md).frame(minHeight: HitTarget.minimum)
+                            .overlay(RoundedRectangle(cornerRadius: Radius.button)
+                                .strokeBorder(Palette.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4])))
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("now.stale")
+                    }
                     if allClear {
                         StandardEmptyState(title: "All clear", explanation: confirmedDescription,
                                            actionTitle: "Open a project") { model.selection = .projects }
@@ -235,6 +236,27 @@ public struct DecisionsView: View {
         }
         .stage()
         .accessibilityIdentifier("decisions.queue")
+    }
+
+    private var staleList: some View {
+        NavigationStack {
+            List {
+                ForEach(model.decisions.staleGates) { gate in
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text(gate.claim)
+                        Text(gate.stale?.reason ?? "No longer waiting").font(.caption).foregroundStyle(Palette.muted)
+                    }
+                }
+                ForEach(model.decisions.staleQuestions) { ask in
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text(ask.text)
+                        Text(ask.inboxQuestion?.reason ?? "No longer waiting").font(.caption).foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+            .navigationTitle("Stale · \(staleCount)")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { showingStale = false } } }
+        }.trantorTheme()
     }
 
     @ViewBuilder private func chatRow(_ request: NowChatRequest) -> some View {
