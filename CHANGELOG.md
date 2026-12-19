@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.130 (2026-12-19)
+
+- You can change a session's model, mode and permissions from the iPhone. The desktop app applies the change with the same controls you use on the Mac, then shows the phone what the session actually switched to. Bypass and full auto ask for Face ID on the phone.
+- The iPhone shows live usage like the desktop bottom bar: the orchestrator at the top of the project screen, and every seat in Fleet, Usage.
+- Fleet, Machines on the iPhone lists your machines with their seats instead of your account name.
+
 ## Trantor 2.1.129 (2026-12-19)
 
 - The Inbox only asks you questions that were actually sent to you. Notices between agents, hub flags and replies meant for an orchestrator stay with that orchestrator.
