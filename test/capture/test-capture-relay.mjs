@@ -14,7 +14,7 @@ import { createAuthRuntime } from "../../hub/auth.mjs";
 import { createEventRuntime } from "../../hub/events.mjs";
 import { routeIntake } from "../../hub/routes/intake.mjs";
 import { validateConfigValue } from "../../lib/config-schema.mjs";
-import { sendMessage, captureMessageInput } from "../../hub/send-message.mjs";
+import { sendMessage, sendCaptureMessage, captureMessageInput } from "../../hub/send-message.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const out = join(root, ".agent-bus-out");
@@ -235,6 +235,7 @@ test("status replaces whole documents at open/done cadences with one batch read"
     relay.stop();
     assert.deepEqual(batches.at(-1), ["open", "done"]);
     assert.equal(calls.filter(call => call.url === "/v1/relay/heartbeat").length, 4);
+    assert.equal(calls.filter(call => call.url === "/v1/handoffs?state=done").length, 3);
     assert.ok(calls.filter(call => call.url.endsWith("/status")).every(call => call.method === "PUT" && "message" in call.body.status));
     assert.equal(statusCadence(done(), now() + 8 * 86400_000), Infinity);
   });
@@ -493,6 +494,9 @@ test("roster, requests, empty-note redirects and answers synchronize without rep
     assert.equal(rosterWrites, 2);
     assert.equal(ctx.state.capturePeople[0].about, "Changed role description");
     assert.throws(() => captureMessageInput(ctx, { key: randomUUID(), by: "Sam", text: "" }), /non-empty/);
+    for (const [target, ask, request] of [[parent, true, false], [parent, false, false], [card, false, true]]) {
+      assert.equal(sendCaptureMessage(ctx, {}, { project: "demo", card: target, key: randomUUID(), by: "Sam", text: "" }, ask, request).code, 400);
+    }
   }));
 });
 
@@ -574,5 +578,109 @@ test("status settling accepts keyed tickets and updated_at; unchanged documents 
     await relay.tick(); advance(600_000); await relay.tick(); relay.stop();
     assert.equal(reads, 2);
     assert.equal(calls.filter(call => call.url.endsWith("/handoff/status")).length, 0);
+  });
+});
+
+test("two relays and a restarted relay dedupe ticket asks and request redirects by UUID", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, cloud, service, now }) => {
+    const receipt = await projectTicket(ctx, "parallel"); rows.set("parallel", { receipt });
+    const adapter = createCaptureRelayHub(ctx);
+    cloud.people = ["sam", "pat"].map(id => ({ id, name: id, roles: [], about: "", projects: ["demo"] }));
+    await adapter.pushRoster({ people: cloud.people }, new AbortController().signal);
+    const parent = receipt.tickets["parallel/1"].card;
+    const card = fromOrchestrator(ctx, { to: "person:sam", kind: "ask", text: `Question on #${parent}: approve?` }).request;
+    const ticket = queuedTicket("parallel/1", "ask");
+    const redirect = { ...queuedRequest(card, "redirect"), text: "", to: { id: "pat", name: "pat" } };
+    cloud.ticketReplies.push(ticket); cloud.requestReplies.push(redirect);
+    const synchronize = method => {
+      let count = 0; let ready;
+      const both = new Promise(resolve => { ready = resolve; });
+      return async signal => {
+        const replies = await service[method](signal);
+        if (++count === 2) ready();
+        await both;
+        return replies;
+      };
+    };
+    const shared = { ...service, ticketReplies: synchronize("ticketReplies"), requestReplies: synchronize("requestReplies") };
+    const relays = [0, 1].map(() => createCaptureRelay({ service: shared, ...adapter, now }));
+    const before = ctx.state.messages.length;
+    await Promise.all(relays.map(relay => relay.tick())); relays.forEach(relay => relay.stop());
+    assert.equal(ticket.state, "delivered"); assert.equal(redirect.state, "delivered");
+    assert.equal(ctx.state.messages.length, before + 2);
+    ticket.state = redirect.state = "pending";
+    const restarted = createCaptureRelay({ service, ...adapter, now });
+    await restarted.tick(); restarted.stop();
+    assert.equal(ticket.state, "delivered"); assert.equal(redirect.state, "delivered");
+    assert.equal(ctx.state.messages.length, before + 2);
+    assert.equal(ctx.state.tasks.find(task => task.id === card).captureThread.filter(row => row.kind === "redirect").length, 1);
+  }));
+});
+
+test("an old receipt resolves replies after inbox filing, and unknown ticket kinds are answers", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, cloud, service, now }) => {
+    ctx.state.projectMeta.demo = {};
+    ctx.state.peers["orch:demo"] = { kind: "orch", project: "demo", lastSeen: Date.now() };
+    const adapter = createCaptureRelayHub(ctx);
+    const receipt = await adapter.intake(input("inbox"), new AbortController().signal);
+    rows.set("inbox", { receipt });
+    let answer;
+    await routeIntake({ req: { method: "POST" }, res: {}, P: "/intake/file", q: {}, auth: { identity: { name: "operator" } },
+      ctx: { ...ctx, body: async () => ({ project: "demo" }), json: (_res, status, body) => { answer = { status, body }; return true; } } });
+    assert.equal(answer.status, 200);
+    const card = ctx.state.tasks.find(task => task.source === "capture").id;
+    fromOrchestrator(ctx, { to: "recorder", kind: "ask", text: `Question on #${card}: which screen?` });
+    const reply = queuedTicket("inbox/1", "legacy"); cloud.ticketReplies.push(reply);
+    const relay = createCaptureRelay({ service, ...adapter, now });
+    await relay.tick(); relay.stop();
+    assert.equal(reply.state, "delivered");
+    assert.equal(rows.get("inbox").status.tickets[0].project, "demo");
+    assert.equal(rows.get("inbox").status.tickets[0].open_question, null);
+    assert.equal(receipt.project, null);
+  }));
+});
+
+test("hand-off metadata follows the chosen project and drops unsupported drafting statistics", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, service, now }) => {
+    ctx.state.peers["orch:demo"] = { kind: "orch", project: "demo", lastSeen: Date.now() };
+    const bundle = input("retarget", "old-project");
+    bundle.session.stats = { ...sessionTemplate.stats, drafting: { ...sessionTemplate.stats?.drafting, unsupported_stat: 99 } };
+    rows.set("retarget", { input: bundle, project: "demo" });
+    const relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now });
+    await relay.tick(); relay.stop();
+    assert.equal(rows.get("retarget").receipt.project, "demo");
+    assert.equal(ctx.state.tasks[0].project, "demo");
+  }));
+});
+
+test("refused partial hand-offs publish failed only after durable filing", async () => {
+  await hubFixture(async ctx => mock(async ({ rows, calls, service, now, advance }) => {
+    rows.set("no-orchestrator", { input: input("no-orchestrator", "demo") });
+    const flush = ctx.flush;
+    ctx.flush = async () => { throw new Error("disk unavailable"); };
+    const relay = createCaptureRelay({ service, ...createCaptureRelayHub(ctx), now, log: () => {} });
+    await relay.tick();
+    assert.equal(rows.get("no-orchestrator").failed, undefined);
+    assert.equal(calls.filter(call => call.url.endsWith("/handoff/result")).length, 0);
+    ctx.flush = flush;
+    advance(30_000); await relay.tick(); relay.stop();
+    assert.equal(rows.get("no-orchestrator").failed, true);
+    const result = calls.find(call => call.url.endsWith("/handoff/result"));
+    assert.deepEqual(result.body, { state: "failed", receipt: null, error: "No project orchestrator registered" });
+    assert.equal(ctx.state.tasks.length, 1);
+  }));
+});
+
+test("a redirect without a recipient remains pending without spending delivery attempts", async () => {
+  await mock(async ({ cloud, service, now, advance }) => {
+    const reply = queuedRequest(42, "redirect"); cloud.requestReplies.push(reply);
+    let deliveries = 0;
+    const relay = createCaptureRelay({ service, now, intake: async () => {}, readStatuses: async () => new Map(),
+      deliverRequestReply: async () => { deliveries++; } });
+    for (let count = 0; count < 6; count++) { await relay.tick(); advance(30_000); }
+    assert.equal(reply.state, "pending"); assert.equal(deliveries, 0);
+    reply.to = { id: "sam", name: "Sam" };
+    await relay.tick(); relay.stop();
+    assert.equal(reply.state, "delivered"); assert.equal(deliveries, 1);
   });
 });

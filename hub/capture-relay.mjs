@@ -27,6 +27,7 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
   const published = new Map();
   let roster;
   let rosterAt = -Infinity;
+  let statusAt = -Infinity;
 
   async function bounded(action) {
     const controller = new AbortController();
@@ -77,6 +78,8 @@ export function createCaptureRelay({ service, intake, readStatuses, deliverTicke
   }
 
   async function statuses() {
+    if (now() - statusAt < OPEN_MS) return;
+    statusAt = now();
     const sessions = await bounded(signal => service.sessions(signal));
     const ids = new Set(sessions.map(session => session.id));
     for (const id of checked.keys()) if (!ids.has(id)) checked.delete(id);
