@@ -8,6 +8,18 @@ trantor capture-handoff --status <bundle-path> --json
 folder), not the `.capture/<session-id>` copy in the checkout, which carries no receipt.
 The command only reads: it takes no lock and writes nothing.
 
+Pass multiple bundle paths to read them in one call:
+`trantor capture-handoff --status <bundle-path> <bundle-path> ... --json`.
+The result is `{"sessions":[{"session":"<input bundle-path>","project":...,"tickets":[...],"message":...}]}`
+in input order. A single path keeps the original output shape. Sessions share one
+status read per project (up to 200 cards per request), and one intake read. Older hubs
+may require additional reads for message delivery marks. Any invalid receipt fails
+the call with the usual error shape.
+
+The entire status operation has a 20-second deadline, including identity lookup,
+network reads and retries. Exceeding it prints a clear timeout error and exits 1.
+
+
 ```
 {"project":"<p>","tickets":[{"id":"<ticket>","card":<n>,"status":"todo|doing|testing|done|failed|blocked",
   "assignee":<seat|null>,"seen":<bool>,"updated_at":"<iso>","live":null,"note":"<one line>"}],

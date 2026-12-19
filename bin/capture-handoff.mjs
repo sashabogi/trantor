@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Worker, isMainThread } from "node:worker_threads";
 import { parseArgs } from "node:util";
 import { readFileSync, realpathSync } from "node:fs";
 import { checkoutFor, hostId, localProjectNames, resolveHub } from "../lib/project.mjs";
@@ -8,13 +9,26 @@ import { humanCandidates, load, resolveOwnerIdentity, resolveProjectSigner } fro
 import { readBundle } from "../lib/capture/bundle.mjs";
 import { handoff, handoffIntake } from "../lib/capture/handoff.mjs";
 import { hubClient, intakeHub } from "../lib/capture/hub-client.mjs";
-import { captureStatus } from "../lib/capture/status.mjs";
+import { captureStatus, captureStatuses } from "../lib/capture/status.mjs";
 
 const args = process.argv.slice(2);
 const json = args.includes("--json");
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --roster <file> --json | --requests --json | --answer-request <card> --text-file <path> --by <name> --key <uuid> --json | --redirect-request <card> --to <person-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
+const USAGE = "Usage: trantor capture-handoff <project> <bundle-path> --json | --unassigned <bundle-path> --json | --status <bundle-path> [<bundle-path> ...] --json | (--ask | --reply) <bundle-path> <ticket-id> --text-file <path> --by <name> --key <uuid> --json | --roster <file> --json | --requests --json | --answer-request <card> --text-file <path> --by <name> --key <uuid> --json | --redirect-request <card> --to <person-id> --text-file <path> --by <name> --key <uuid> --json | --list --json | --version --json";
 const projects = () => localProjectNames().map(id => ({ id, checkout: checkoutFor(id) })).filter(project => project.checkout);
+// Keep the deadline outside synchronous identity/keychain work as well as network reads.
+if (isMainThread && args.includes("--status")) {
+  const timer = setTimeout(() => {
+    console.log(JSON.stringify({ code: 1, cards: [], errors: ["capture-handoff --status timed out after 20 seconds"] }));
+    process.exit(1);
+  }, 20000);
+  const worker = new Worker(new URL(import.meta.url), { argv: args });
+  worker.on("error", error => {
+    console.log(JSON.stringify({ code: 1, cards: [], errors: [error.message] }));
+    process.exitCode = 1;
+  });
+  worker.on("exit", code => { clearTimeout(timer); process.exitCode = code || process.exitCode || 0; });
+} else {
 let output;
 try {
   const { values, positionals: positional } = parseArgs({ args, allowPositionals: true, options: {
@@ -60,7 +74,7 @@ try {
     }
   }
   else if (values.status || conversation) {
-    if (positional.length !== (conversation ? 2 : 1) || values.version || values.list) throw new Error(USAGE);
+    if ((conversation ? positional.length !== 2 : positional.length < 1) || values.version || values.list) throw new Error(USAGE);
     // The operator's own key first: it reads every project they handed off to, where a crew
     // seat's key is scoped to its own project and the hub answers 403 for the rest.
     const signers = [...humanCandidates().map(name => load(name)).filter(Boolean).map(identity => ({ identity, name: identity.name })),
@@ -73,20 +87,23 @@ try {
       if (project) projectHub = resolveHub(project).replace(/\/+$/, "");
       const hub = path.startsWith("/intake") ? intakeHub() : projectHub;
       let refusal = "";
-      while (signers.length) {
-        const response = await sfetchJson(`${hub}${path}`, { method: "GET", ...signers[0], signal: AbortSignal.timeout(15000) });
+      const candidates = [...signers];
+      while (candidates.length) {
+        const response = await sfetchJson(`${hub}${path}`, { method: "GET", ...candidates[0], signal: AbortSignal.timeout(15000) });
         const body = await response.json().catch(() => ({}));
         if (response.status !== 401 && response.status !== 403) {
           if (!response.ok && response.status !== 404) throw new Error(body.error || `Hub HTTP ${response.status}`);
           return { status: response.status, body };
         }
-        refusal = `${signers[0].name}: ${response.status} ${body.error || ""}`.trim();
-        signers.shift();
+        refusal = `${candidates[0].name}: ${response.status} ${body.error || ""}`.trim();
+        candidates.shift();
       }
       throw new Error(`Hub refused the read (${refusal})`);
     };
     const bundle = realpathSync(positional[0]);
-    const status = await captureStatus({ bundle, request });
+    const status = values.status && positional.length > 1
+      ? await captureStatuses({ bundles: positional.map(path => realpathSync(path)), request, sessions: positional })
+      : await captureStatus({ bundle, request });
     if (conversation) {
       const ticket = status.tickets.find(entry => entry.id === positional[1]);
       if (!ticket) throw new Error(`Unknown ticket ${positional[1]}`);
@@ -131,3 +148,4 @@ try {
   process.exitCode = 1;
 }
 console.log(json ? JSON.stringify(output) : JSON.stringify(output, null, 2));
+}

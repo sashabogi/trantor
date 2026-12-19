@@ -645,11 +645,16 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         const { key, ...waiting } = captureWaiting(ctx, task);
         return { ...cardRow(task), ...waiting, thread, open_question: openQuestion(thread)?.id ?? null };
       });
+      const delivery = id => {
+        const sent = state.messages.find(m => m.id === id && canon(m.project || "") === proj);
+        return { id, read: !!sent && Number(state.peers[sent.to]?.deliveredUpTo || 0) >= id };
+      };
+      if (q.messages !== undefined) {
+        const ids = String(q.messages).split(",").filter(Boolean).map(Number).filter(Number.isInteger);
+        return json(res, 200, { project: proj, cards, messages: ids.map(delivery) });
+      }
       const messageId = Number(q.message);
-      if (!Number.isInteger(messageId)) return json(res, 200, { project: proj, cards, message: null });
-      const sent = state.messages.find(m => m.id === messageId && canon(m.project || "") === proj);
-      const read = !!sent && Number(state.peers[sent.to]?.deliveredUpTo || 0) >= messageId;
-      return json(res, 200, { project: proj, cards, message: { id: messageId, read } });
+      return json(res, 200, { project: proj, cards, message: Number.isInteger(messageId) ? delivery(messageId) : null });
     }
     if (req.method === "POST" && P === "/project") {        // set a project's brief (what & why)
       const b = await body(req); const k = canon(String(b.project || "").slice(0, 80));

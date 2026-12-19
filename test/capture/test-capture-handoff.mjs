@@ -358,6 +358,16 @@ try {
     assert.deepEqual(withoutWaitingTime(olderHub), withoutWaitingTime(delivered.output));
     assert.ok(olderHub.tickets.every(ticket => ticket.waiting_since === null));
   });
+  const batchStatus = await cli(["--status", statusSource, statusSource]);
+  check("batch status on the real hub preserves the single-session output", () => {
+    assert.equal(batchStatus.code, 0);
+    assert.deepEqual(batchStatus.output, { sessions: [0, 1].map(() => ({ session: statusSource, ...delivered.output })) });
+  });
+  const batchMarks = await hubRead(`/capture/status?project=demo&cards=${firstCard}&messages=${filed.message.id},999999`);
+  check("batch delivery marks distinguish read and missing messages", () => {
+    assert.deepEqual(batchMarks.body.messages, [{ id: filed.message.id, read: true }, { id: 999999, read: false }]);
+    assert.equal(batchMarks.body.cards.length, 1);
+  });
   const otherProject = await hubRead(`/capture/status?project=other&cards=${firstCard}&message=${filed.message.id}`);
   check("hub status read never answers for another project's cards or message", () => assert.deepEqual(otherProject.body, { project: "other", cards: [], message: { id: filed.message.id, read: false } }));
   check("status never writes or locks the bundle", () => { assert.equal(readFileSync(join(statusSource, "handoff.json"), "utf8"), receiptBytes); assert.equal(existsSync(join(statusSource, "handoff.lock")), false); });
