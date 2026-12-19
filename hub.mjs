@@ -43,6 +43,9 @@ import { routeCapacity } from "./hub/routes/capacity.mjs";   // #14653: register
 import { createNotifier } from "./hub/notifier.mjs";
 import { createHubDiagnostics } from "./lib/hub-diagnostics.mjs";
 import { createRelayMeter, toolFor, cardOf, seatOf, skipHuman } from "./hub/relay-meter.mjs";
+import { createCaptureRelay } from "./hub/capture-relay.mjs";
+import { createCaptureRelayService } from "./hub/capture-relay-service.mjs";
+import { createCaptureRelayHub } from "./hub/capture-relay-hub.mjs";
 
 const PORT = Number(process.env.RELAY_PORT || 4477);
 const HOST = process.env.RELAY_HOST || "127.0.0.1";
@@ -280,6 +283,17 @@ function requestHandler(runtime, ctx, gate = null) {
 
 diagnostics.start();
 const server = http.createServer(requestHandler(authRuntime, context));
+const captureServiceUrl = readConfig().capture?.serviceUrl;
+const captureRelayKey = process.env.CAPTURE_RELAY_KEY;
+const captureRelay = createCaptureRelay({
+  ...createCaptureRelayHub(context), enabled: !!captureRelayKey && !!captureServiceUrl,
+  disabledReason: captureRelayKey ? "capture.serviceUrl is not set" : "CAPTURE_RELAY_KEY is not set",
+  service: captureRelayKey && captureServiceUrl ? createCaptureRelayService({
+    serviceUrl: captureServiceUrl, key: captureRelayKey, relayId: store.HUB_SRC,
+  }) : null,
+});
+server.once("listening", () => captureRelay.start());
+server.once("close", () => captureRelay.stop());
 server.listen(PORT, HOST, () => console.error(`[trantor] hub on http://${HOST}:${PORT} (auth: ${AUTH_MODE}; data: ${DATA})`));
 
 if (process.env.RELAY_PUBLIC_PORT) {
