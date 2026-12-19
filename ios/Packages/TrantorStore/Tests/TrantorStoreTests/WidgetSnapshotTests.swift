@@ -37,7 +37,7 @@ final class WidgetSnapshotTests: XCTestCase {
                     Hold(id: 2, project: "trantor", file: "lib/x.mjs", ts: 90)],
             proposals: [Proposal(id: 7, project: "trantor", scope: "deploy anytime", ts: 80)],
             gates: [VerifyGate(id: 3, project: "trantor", claim: "widget renders", ts: 70)],
-            asks: [BusMessage(id: 4, ts: 60, from: "codex", text: "ship it?", kind: "ask")],
+            asks: [BusMessage(id: 4, ts: 60, from: "codex", to: "owner", text: "ship it?", kind: "ask")],
             answeredAsks: [])
         let snap = WidgetSnapshot.derive(from: items)
         XCTAssertEqual(snap.count, 5)
@@ -75,7 +75,7 @@ final class WidgetSnapshotTests: XCTestCase {
 
         let ask = WidgetSnapshot.derive(from: DecisionsStore.merge(
             holds: [], proposals: [], gates: [],
-            asks: [BusMessage(id: 1, ts: 1, from: "glm-4", text: "which build?", kind: "ask")], answeredAsks: []))
+            asks: [BusMessage(id: 1, ts: 1, from: "glm-4", to: "person:operator", text: "which build?", kind: "ask")], answeredAsks: []))
         XCTAssertEqual(ask.top?.kind, "ask")
         XCTAssertEqual(ask.top?.title, "which build?")
     }
