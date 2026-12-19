@@ -42,6 +42,7 @@ struct PromptStatusList: Decodable {
 }
 
 public protocol HubServing: Sendable {
+    func changeSessionControl(project: String, session: String, dial: SessionControlDial, value: String) async throws -> PromptStatus
     func crewRoster() async throws -> [CrewRosterMachine]
     func crewCommand(project: String, action: CrewAction, seats: [String], from: String?, to: String?, machine: String?) async throws -> CrewCommandStatus
     func crewCommandStatus(id: String) async throws -> CrewCommandStatus
@@ -176,6 +177,12 @@ public final class HubAPI: HubServing, @unchecked Sendable {
 
     public func chat(project: String, after: Int) async throws -> ChatSnapshot {
         try await get(ChatSnapshot.self, "/session/chat", ["project": project, "after": String(after)])
+    }
+
+    public func changeSessionControl(project: String, session: String, dial: SessionControlDial, value: String) async throws -> PromptStatus {
+        try decode(PromptStatus.self, await post("/session/control", [
+            "project": .string(project), "session": .string(session), "dial": .string(dial.rawValue), "value": .string(value),
+        ]))
     }
 
     public func sendPrompt(project: String, text: String, attachments: [PromptAttachment] = []) async throws -> PromptStatus {
@@ -498,6 +505,10 @@ public final class HubAPI: HubServing, @unchecked Sendable {
 }
 
 public extension HubServing {
+    func changeSessionControl(project: String, session: String, dial: SessionControlDial, value: String) async throws -> PromptStatus {
+        throw HubError.server(code: 501, message: "Session controls unavailable")
+    }
+
     func machinesHealth() async throws -> [MachineHealth] {
         throw HubError.server(code: 501, message: "Machine health unavailable")
     }

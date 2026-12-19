@@ -139,6 +139,10 @@ public final class AppModel {
             guard let self else { return false }
             return self.isDemo || (self.settings.isPaired && ChatStore.allowsWriting(scopes: self.settings.scopes, project: project))
         }
+        store.mayControl = { [weak self] in
+            guard let self else { return false }
+            return self.isDemo || (self.settings.isPaired && CrewStore.allowsControl(scopes: self.settings.scopes, project: project))
+        }
         chats[project] = store
         return store
     }

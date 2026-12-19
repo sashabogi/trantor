@@ -79,6 +79,9 @@ public final class ChatStore {
     private var answerReceipts: [String: String] = [:]
     private static let staleAnswer = "That question was already answered or replaced."
     private static let stalePrompt = "That prompt was already answered or replaced."
+    public private(set) var changingControl = false
+    public private(set) var controlStatus: String?
+    @ObservationIgnored public var mayControl: @MainActor () -> Bool = { false }
     public var sendError: String?
     public var api: HubServing?
     @ObservationIgnored public var mayWrite: @MainActor () -> Bool = { false }
@@ -96,6 +99,41 @@ public final class ChatStore {
     private var answerSentAt: [String: Date] = [:]
     /// A hub from before #15328 has no batched status read; fall back to one read per row.
     private var batchUnsupported = false
+
+    public func changeControl(_ dial: SessionControlDial, value: String) async {
+        guard !changingControl, mayControl(), disabledReason == nil, let api else { return }
+        let session = snapshot.session, currentGeneration = generation
+        changingControl = true
+        controlStatus = "Confirming…"
+        defer { changingControl = false }
+        let authenticated = requiresAuthentication() ? await authenticator.authenticate() : true
+        guard authenticated, !Task.isCancelled else { controlStatus = "Not confirmed"; return }
+        guard generation == currentGeneration, snapshot.session == session, mayControl(), disabledReason == nil else {
+            controlStatus = "Session changed; refresh before trying again."; return
+        }
+        do {
+            let receipt = try await api.changeSessionControl(project: project, session: session, dial: dial, value: value)
+            guard generation == currentGeneration, snapshot.session == session else { controlStatus = nil; return }
+            controlStatus = "Waiting for the desktop…"
+            for _ in 0..<60 {
+                try await Task.sleep(for: .seconds(2))
+                guard generation == currentGeneration, snapshot.session == session else { controlStatus = nil; return }
+                let status = try await api.promptStatus(id: receipt.id)
+                if status.status == "delivered" || status.status == "sent" {
+                    controlStatus = dial == .model ? "Model request sent. The reported model updates when the session confirms it." : "Applied by the desktop. The controls show its reported state."
+                    await refresh()
+                    return
+                }
+                if status.status == "failed" || status.status == "cancelled" || status.status == "expired" {
+                    controlStatus = status.failureReason
+                    return
+                }
+            }
+            controlStatus = "Still waiting for the desktop. Refresh to see the current state."
+        } catch {
+            controlStatus = (error as? HubError)?.userMessage ?? error.localizedDescription
+        }
+    }
 
     public init(project: String, api: HubServing? = nil, cache: StoreCache = StoreCache(directory: nil),
                 authenticator: any Authenticator = DeviceAuthenticator()) {
@@ -132,6 +170,7 @@ public final class ChatStore {
         snapshot = incoming
         snapshot.turns = Array(byIndex.values.filter { $0.idx < incoming.total }.sorted { $0.idx < $1.idx }.suffix(200))
         if changedSession {
+            controlStatus = nil
             for toolID in answers.keys { answers[toolID] = .stale(Self.staleAnswer) }
             answerReceipts = [:]
         }
@@ -547,6 +586,7 @@ public final class ChatStore {
 
     public func disconnect() {
         generation += 1
+        controlStatus = nil
         freshness = Freshness()
         api = nil; hasLiveSnapshot = false
         snapshot = ChatSnapshot(); outgoing = []; answers = [:]; answerReceipts = [:]; focusedToolID = nil

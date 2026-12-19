@@ -4,6 +4,27 @@ import TrantorCore
 @testable import HubClient
 
 final class ChatTransportTests: XCTestCase {
+    func testControlRequestNamesSessionAndDial() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = HubAPI(baseURL: URL(string: "https://hub.example")!, signer: Signer(privateKey: Curve25519.Signing.PrivateKey()), session: session)
+        ChatURLProtocol.reset()
+        let receipt = try await api.changeSessionControl(project: "demo", session: "s1", dial: .permission, value: "auto")
+        XCTAssertEqual(receipt.status, "queued")
+        let request = try XCTUnwrap(ChatURLProtocol.requests.first)
+        XCTAssertEqual(request.0.url?.path, "/session/control")
+        XCTAssertEqual(request.0.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.1)) as? [String: Any])
+        XCTAssertEqual(body["project"] as? String, "demo")
+        XCTAssertEqual(body["session"] as? String, "s1")
+        XCTAssertEqual(body["dial"] as? String, "permission")
+        XCTAssertEqual(body["value"] as? String, "auto")
+        XCTAssertNil(body["text"])
+        XCTAssertNotNil(request.0.value(forHTTPHeaderField: "x-trantor-sig"))
+    }
+
     func testChatAndPromptRoutesSignExactWireAndCreateOperationID() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ChatURLProtocol.self]
