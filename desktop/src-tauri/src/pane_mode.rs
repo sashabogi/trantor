@@ -236,12 +236,14 @@ fn claude_pane(target: &str) -> Result<HerdrPane, String> {
     }
 }
 
+pub(crate) fn read_mode(target: &str) -> Result<ModeRead, String> {
+    let s = claude_pane(target)?.read()?;
+    Ok(ModeRead { mode: s.mode.as_str(), prompt_showing: s.prompt_showing })
+}
+
 #[tauri::command]
 pub(crate) async fn pane_mode_get(target: String) -> Result<ModeRead, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let s = claude_pane(&target)?.read()?;
-        Ok(ModeRead { mode: s.mode.as_str(), prompt_showing: s.prompt_showing })
-    })
+    tauri::async_runtime::spawn_blocking(move || read_mode(&target))
     .await
     .map_err(|e| format!("mode read task failed: {e}"))?
 }

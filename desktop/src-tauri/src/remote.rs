@@ -11,9 +11,12 @@ use std::{
     time::Duration,
 };
 use tokio::sync::mpsc;
+use tauri::Emitter;
 
 #[path = "remote_crew.rs"]
 mod crew;
+#[path = "remote_controls.rs"]
+mod controls;
 
 const WINDOW: usize = 400;
 const PUBLISH_BYTES: usize = 64 * 1024;
@@ -308,6 +311,8 @@ struct Mirror {
     turns: Vec<Value>,
     meta: chat::ChatMeta,
     working: Option<bool>,
+    controls: Value,
+    controls_sampled: u64,
     /// herdr's blocked bit for the seat's pane, sampled every tick (#15166).
     blocked: bool,
     /// The pending prompt the phone is shown while blocked; None while the session takes input.
@@ -488,7 +493,7 @@ impl Mirror {
         json!({"project": project, "session": self.session, "total": self.total, "turns": turns,
             "prompt": self.prompt,
             "meta": {"working": self.working, "blocked": self.blocked,
-                "model": self.meta.model, "context": self.meta.context}})
+                "model": self.meta.model, "context": self.meta.context, "controls": self.controls}})
     }
 
     async fn publish(
@@ -817,6 +822,9 @@ fn queued_path(project: &str) -> Result<String, String> {
 }
 
 async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: String, execution: ClaimExecution) -> Value {
+    if prompt["kind"] == "control" {
+        return controls::deliver(&prompt, &seat, &execution).await;
+    }
     if prompt["kind"] == "crew" {
         return crew::deliver(&prompt, &seat, enabled(), &crew::LiveRunner, &execution).await;
     }
@@ -969,7 +977,7 @@ fn addressed_here(prompt: &Value, label: &str) -> bool {
     }
 }
 
-async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>) {
+async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>, app: tauri::AppHandle) {
     let mut pending_acks: VecDeque<(String, Value)> = VecDeque::new();
     let mut locks = HashMap::new();
     loop {
@@ -1065,6 +1073,7 @@ async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>) {
                     continue;
                 }
                 let lock = project_lock(&mut locks, &project);
+                let app = app.clone();
                 tokio::spawn(async move {
                     // Claim promptly so a queued command does not expire behind a slow one.
                     let seats = tokio::task::spawn_blocking(hosted).await;
@@ -1098,7 +1107,11 @@ async fn prompt_worker(mut events: mpsc::UnboundedReceiver<RelayEvent>) {
                             let base = base.clone();
                             move |prompt, seat, execution| async move {
                                 let _guard = lock.lock().await;
-                                deliver_claimed(prompt, seat, base, execution).await
+                                let control = prompt["kind"] == "control";
+                                let project = seat.project.clone();
+                                let result = deliver_claimed(prompt, seat, base, execution).await;
+                                if control { let _ = app.emit("session-controls-changed", project); }
+                                result
                             }
                         },
                     )
@@ -1131,7 +1144,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
     if EVENTS.set(sender).is_err() {
         return;
     }
-    tauri::async_runtime::spawn(prompt_worker(receiver));
+    tauri::async_runtime::spawn(prompt_worker(receiver, app.clone()));
     tauri::async_runtime::spawn(crew::roster_worker());
     tauri::async_runtime::spawn(async move {
         let mut mirrors: HashMap<(String, String), Mirror> = HashMap::new();
@@ -1170,6 +1183,12 @@ pub(crate) fn start(app: tauri::AppHandle) {
                             if let Some(line) = mirror.note_read(&seat.project, &read) {
                                 eprintln!("{line}");
                             }
+                        }
+                        if epoch_millis().saturating_sub(mirror.controls_sampled) >= 15_000 {
+                            let controls = controls::read(&seat);
+                            if controls != mirror.controls { mirror.dirty = true; }
+                            mirror.controls = controls;
+                            mirror.controls_sampled = epoch_millis();
                         }
                         let map = statuses.get_or_insert_with(herdr::agent_statuses);
                         mirror.observe(

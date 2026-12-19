@@ -44,6 +44,19 @@ const PROJECT_BRIEF_BYTES_MAX = 2 * 1024 * 1024;
 // oxlint-disable-next-line no-control-regex -- stripping ANSI escape sequences IS matching control characters
 const stripAnsi = (s) => String(s).replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "");
 
+/* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: validate desktop controls at the HTTP JSON boundary before exposing choices. */
+function normalizeControls(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const choices = key => Array.isArray(raw[key]) ? raw[key].slice(0, 20)
+    .filter(c => typeof c?.value === "string" && typeof c?.label === "string")
+    .map(c => ({ value: c.value.slice(0, 80), label: c.label.slice(0, 120) })) : [];
+  return { models: choices("models"), modes: choices("modes"), permissions: choices("permissions"),
+    mode: typeof raw.mode === "string" ? raw.mode.slice(0, 80) : null,
+    permission: typeof raw.permission === "string" ? raw.permission.slice(0, 80) : null };
+}
+
+/* oxlint-enable anti-slop/no-runtime-typeof */
+
 export function createSessionRuntime({ state, markDirty, appendEvent, pushEventToStreams, notifier, attachmentsDir }) {
   const now = () => Date.now();
   const mirrors = new Map();     // project -> { session, total, turns: Map(idx->turn), have, meta, updatedAt, host }
@@ -239,6 +252,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       blocked: !!meta.blocked,
       model: String(meta.model || "").slice(0, 120),
       context: meta.context ?? null,
+      controls: normalizeControls(meta.controls),
     };
     m.prompt = normalized.prompt;
     m.updatedAt = now();
@@ -325,13 +339,37 @@ function pruneMachinesHealth() {
     const isPrompt = P === "/session/prompt" || P === "/session/prompt/claim" || P === "/session/prompt/ack" || P === "/session/prompt/cancel";
     const isAttachment = P === "/session/attachment";
     const isPromptStatus = P === "/session/prompts/status";
+    const isControl = P === "/session/control";
     const isAnswer = P === "/session/answer";
     const isCrewCommand = P === "/crew/command";
     const isProjectStart = P === "/project/start";
     const isCrewRoster = P === "/crew/roster";
     const isMachinesHealth = P === "/machines/health";
-    if (!isChat && !isPrompts && !isPrompt && !isPromptStatus && !isAttachment && !isAnswer && !isCrewCommand && !isProjectStart && !isCrewRoster && !isMachinesHealth) return false;
+    if (!isControl && !isChat && !isPrompts && !isPrompt && !isPromptStatus && !isAttachment && !isAnswer && !isCrewCommand && !isProjectStart && !isCrewRoster && !isMachinesHealth) return false;
     const { body, json, canon, scopeAllows, canRead } = ctx;
+
+    if (req.method === "POST" && isControl) {
+      const b = await body(req);
+      const project = canon(String(b.project || "").slice(0, 80));
+      if (!scopeAllows(auth?.identity, project, "approver")) return json(res, 403, { error: "approver scope required" });
+      const mirror = mirrors.get(project);
+      if (!mirror || !b.session || b.session !== mirror.session) return json(res, 409, { error: "session changed; refresh before changing controls" });
+      const choices = { model: "models", mode: "modes", permission: "permissions" };
+      const key = choices[b.dial];
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- SAFETY: reject non-string HTTP control values before comparing the advertised catalog.
+      if (!key || typeof b.value !== "string" || !mirror.meta.controls?.[key]?.some(c => c.value === b.value)) {
+        return json(res, 400, { error: "control is not offered by this session" });
+      }
+      expireQueued();
+      if (queueFull()) return json(res, 429, { error: "prompt queue full" });
+      const p = { id: ++state.sessionPromptSeq, project, session: mirror.session, kind: "control",
+        dial: b.dial, value: b.value, text: "", by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued" };
+      state.sessionPrompts.push(p);
+      trimPrompts(); markDirty();
+      appendEvent("chat.control.queued", project, p.by, { promptId: p.id, dial: p.dial, value: p.value });
+      pushEventToStreams({ ts: p.ts, type: "chat.prompt", id: p.id, project });
+      return json(res, 200, { id: p.id, status: p.status });
+    }
 
     // #12137: the phone's answer to an AskUserQuestion joins the SAME queue as a plain prompt,
     // as kind "answer" — same claim, ack, expiry and audit trail; the desktop relay maps the
@@ -613,6 +651,7 @@ function pruneMachinesHealth() {
     const promptView = (p) => {
       const view = { id: p.id, project: p.project, text: p.text, by: p.by, ts: p.ts, status: p.status, kind: p.kind || "prompt" };
       if (p.attachments?.length) view.attachments = p.attachments.map(({ name, size }) => ({ name, size }));
+      if (p.kind === "control") { view.session = p.session; view.dial = p.dial; view.value = p.value; }
       if (p.kind === "answer") {
         view.session = p.session; view.toolId = p.toolId;
         if (p.choice) view.choice = p.choice;
@@ -729,7 +768,7 @@ function pruneMachinesHealth() {
         // for claiming (never re-claimed, never re-typed); phones keep it queued until the
         // transcript itself shows the turn.
         p.status = "sent";
-      } else if (outcome === "blocked" && p.kind !== "answer" && p.kind !== "crew") {
+      } else if (outcome === "blocked" && p.kind !== "answer" && p.kind !== "crew" && p.kind !== "control") {
         p.status = "held";
         p.heldAt = now();
         p.heldCount = Number(p.heldCount ?? -1) + 1;
