@@ -275,6 +275,22 @@ describe("a pending send keeps its own project and pane (#6250)", () => {
     await act(async () => {});
   };
 
+  it.each(["quit", "exit", ":q", "/exit", "/quit", "  /QuIt  ", " EXIT "])(
+    "delivers %j as literal Chat text", async input => {
+      view("alpha", "pane-alpha", []);
+      await sendDraft(input);
+      expect(paneSends()).toEqual([{ cmd: "pane_send", args: {
+        target: "pane-alpha", text: `The user typed "${input.trim()}" in Chat.`,
+      } }]);
+    });
+
+  it("leaves a sentence containing quit unchanged", async () => {
+    view("alpha", "pane-alpha", []);
+    const text = "Why did the process quit early?";
+    await sendDraft(text);
+    expect(paneSends()).toEqual([{ cmd: "pane_send", args: { target: "pane-alpha", text } }]);
+  });
+
   it("a send to project A, a switch to B, B's turn boundary: B's pane receives nothing, and A's echo still clears it", async () => {
     view("alpha", "pane-alpha", []);
     await sendDraft("where are the drills");

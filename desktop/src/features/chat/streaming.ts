@@ -249,6 +249,15 @@ export function receiptFor(p: Pick<PendingSend, "text" | "at">, userTexts: strin
  *  the composer's auto-retry fence. */
 const IMAGE_PATH_RE = /(?:\/|~\/)[^\n]*?\.(?:png|jpe?g|gif|webp|heic|tiff?|pdf)/gi;
 
+// Quote standalone CLI exit commands before recording the echo so retries and receipts
+// use the same text the model sees. Leave intentional controls like /model alone.
+export function prepareChatText(raw: string): string {
+  const text = raw.trim();
+  return /^(?:\/?(?:quit|exit)|:q)$/i.test(text)
+    ? `The user typed "${text}" in Chat.`
+    : normalizeAttachments(text);
+}
+
 /** #5709: CC's attachment conversion drops an image when several paths ride one message inline.
  *  One path per line converts every image, so the composer normalizes at send time: each path
  *  moves to its own leading line and a "(image N)" marker holds its place in the prose. Single-
