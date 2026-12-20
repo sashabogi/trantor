@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { readOrchSessionRecord } from "../../lib/project.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "sessionstart-herdr-restore-"));
@@ -70,6 +71,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
       CLAUDE_PROJECT_DIR: projectDir,
       RELAY_PROJECT: "trantor",
       RELAY_SESSION: "probe:trantor",
+      RELAY_HOST_ID: "restore-host",
       RELAY_URL: hub.base,
       TRANTOR_ORCH: "trantor",
       HERDR_ENV: "1",
@@ -80,6 +82,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
       PATH: `${fakebin}:${process.env.PATH}`,
       TRANTOR_NO_UPDATE_CHECK: "1",
       TRANTOR_NO_BALANCE_CHECK: "1",
+      TRANTOR_ORCHESTRATION_FILE: "",
     },
   });
   let stdout = "", stderr = "";
@@ -94,8 +97,13 @@ async function runHook(source, storedSession, sessionId = "live-session") {
 }
 
 const strip = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
-  "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID"];
+  "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "TRANTOR_SEAT", "RELAY_AGENT"];
+const resumePrefix = ["env", ...strip.flatMap(name => ["-u", name]),
+  "RELAY_AGENT=", "TRANTOR_SEAT=", `CLAUDE_PROJECT_DIR=${projectDir}`,
+  "RELAY_SESSION=restore-host:trantor", "RELAY_PROJECT=trantor", `RELAY_URL=${hub.base}`,
+  "TRANTOR_ORCHESTRATION_FILE=", "TRANTOR_ORCH=trantor", "claude"];
 try {
+  writeFileSync(join(bus, "orch-sessions.txt"), "trantor\tprior-codex\tcodex\t/prior-rollout.jsonl\n");
   const restored = await runHook("startup", "stale-session");
   assert.equal(restored.reports.length, 1);
   assert.ok(restored.calls.every(line => !line.startsWith("pane report-agent")), restored.calls.join("\n"));
@@ -108,12 +116,14 @@ try {
   assert.deepEqual(request.params, {
     pane_id: "w1:p1", source: "herdr:claude", agent: "claude", seq: request.params.seq,
     agent_session_id: "live-session", session_start_source: "resume",
-    resume_argv: ["env", ...strip.flatMap(name => ["-u", name]), "TRANTOR_ORCH=trantor", "claude",
+    resume_argv: [...resumePrefix,
       "--permission-mode", "default", "--resume", "live-session"],
     agent_session_path: join(work, "live-session.jsonl"),
   });
   assert.ok(Number.isFinite(request.params.seq));
-  assert.match(readFileSync(join(bus, "orch-sessions.txt"), "utf8"), /^trantor\tlive-session$/m);
+  assert.deepEqual(readOrchSessionRecord("trantor", join(bus, "orch-sessions.txt")), {
+    id: "live-session", agent: "claude", transcriptPath: join(work, "live-session.jsonl"),
+  });
 
   const current = await runHook("startup", "live-session");
   assert.equal(current.reports.length, 0);
@@ -125,8 +135,8 @@ try {
   writeFileSync(join(bus, "autonomy.json"), JSON.stringify({ projects: { trantor: { harness: "bypass" } } }));
   const bypass = await runHook("startup", "stale-session", "bypass-session");
   assert.equal(bypass.reports.length, 1);
-  assert.deepEqual(bypass.reports[0].params.resume_argv, ["env", ...strip.flatMap(name => ["-u", name]),
-    "TRANTOR_ORCH=trantor", "claude", "--dangerously-skip-permissions", "--resume", "bypass-session"]);
+  assert.deepEqual(bypass.reports[0].params.resume_argv, [...resumePrefix,
+    "--dangerously-skip-permissions", "--resume", "bypass-session"]);
   console.log("sessionstart herdr restore: 4 passed");
 } finally {
   await hub.stop();

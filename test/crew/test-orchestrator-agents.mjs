@@ -167,6 +167,25 @@ test("launch pins survive hostile ambient identity and Codex MCP configuration",
   assert.equal(output.seat, "");
 });
 
+test("restore hook context gets its nonempty directory and hub pins from the session environment", t => {
+  const ctx = fixture(t);
+  const env = { ...ctx.env, CLAUDE_PROJECT_DIR: ctx.dir, RELAY_URL: "http://127.0.0.1:43210" };
+  const minimal = { root: ROOT, project: ctx.project, permissions: "ask", env };
+  const argv = orchestratorResumeArgv(minimal, "restored");
+  assert.ok(argv.includes(`CLAUDE_PROJECT_DIR=${ctx.dir}`));
+  assert.ok(argv.includes(`RELAY_URL=${env.RELAY_URL}`));
+  assert.ok(argv.includes("RELAY_SESSION=test-host:demo"));
+  assert.equal(argv.includes("CLAUDE_PROJECT_DIR="), false);
+  assert.equal(argv.includes("RELAY_URL="), false);
+  writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ hubs: { demo: "http://127.0.0.1:43211" } }));
+  delete env.RELAY_URL;
+  const script = `import {orchestratorResumeArgv} from ${JSON.stringify(new URL("../../bin/crew/open.mjs", import.meta.url).href)};
+console.log(JSON.stringify(orchestratorResumeArgv({root:${JSON.stringify(ROOT)},project:'demo',permissions:'ask',env:process.env},'restored')));`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+  assert.ok(JSON.parse(child.stdout).includes("RELAY_URL=http://127.0.0.1:43211"));
+});
+
 function herdrFixture(ctx, agent = "") {
   writeFileSync(ctx.statePath, "demo\therdrws\t__ws__\tw1\n" + "demo\torch\t__orch__\tw1:p1\n");
   const log = join(ctx.home, "herdr-log.jsonl");
