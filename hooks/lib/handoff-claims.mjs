@@ -149,3 +149,12 @@ export function markHandoffReadReminder({ sessionId, dir = handoffDir() }) {
       stamp.readReminderShown ? null : { ...stamp, readReminderShown: true });
   } catch { return false; }
 }
+
+// Called only after the failed successor has been fenced and stopped; its token cannot recap again.
+export function releaseHandoffClaim(path) {
+  return updateRecord(path, record => {
+    const { claim, consumedBy, consumedAt, ...rest } = record;
+    return { ...rest, consumed: false,
+      states: [...(record.states || []), { state: "rollback", ts: Math.floor(Date.now() / 1000), by: claim?.session_id || "" }] };
+  });
+}

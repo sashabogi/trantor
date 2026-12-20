@@ -55,6 +55,7 @@ const WRITERS = {
   intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
   claim: "trantor claim [--agent codex|kimi] [--session <id>] [--transcript <path>] [--recap] [--json]",
+  switch: "trantor switch <project> --agent claude|codex [--model <id>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
   drill: "trantor drill [--keep | --mac]",
   summarize: "trantor summarize [--project P] [--limit N] [--all] [--dry] [--quiet]",
@@ -251,6 +252,7 @@ switch (cmd) {
   case "handoff": run("bin/baton.mjs"); break;
   case "takeover": run("bin/takeover.mjs"); break;
   case "claim": run("bin/claim.mjs"); break;
+  case "switch": run("bin/switch.mjs"); break;
   case "drill": run("bin/drill-surface.mjs"); break;
   case "summarize": run("bin/summarize.mjs"); break;
   case "policy": run("bin/policy.mjs"); break;
@@ -406,6 +408,7 @@ switch (cmd) {
   trantor autonomy    how much Trantor may do unasked: seats, your harness, commit/push/deploy
   trantor adopt       take over a session already running in a Terminal, then open it here
   trantor takeover    the whole move in one command: idle-gate the Terminal session, end it gracefully, adopt, open in the pane — [--force] [--session <id>] [--dry-run]
+  trantor switch      change the orchestrator agent with handoff, recap confirmation and rollback
   trantor claim       claim the pending handoff and print successor context; --recap verifies transcript evidence
   trantor integrate   collect the crew's work, merge it, verify it, push it (--dry-run to rehearse)
   trantor review publish   publish each seat's diff to the hub for per-hunk review (Mixed mode)

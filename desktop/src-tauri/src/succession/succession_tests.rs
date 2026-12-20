@@ -506,3 +506,13 @@ fn restorables_are_orch_rows_without_a_live_agent() {
     // A malformed row never panics and never restores.
     assert!(restorables_from("garbage-no-tabs\n\torch\t\t\n", &live).is_empty());
 }
+
+#[test]
+fn targeted_handoff_uses_shared_switch_with_optional_model() {
+    assert_eq!(trantor_switch_args("demo", Some("clicked"), Some("codex"), None).unwrap(),
+        vec!["switch", "demo", "--agent", "codex", "--reason", "clicked"]);
+    assert_eq!(trantor_switch_args("demo", None, Some("claude"), Some("chosen")).unwrap(),
+        vec!["switch", "demo", "--agent", "claude", "--model", "chosen"]);
+    assert!(trantor_switch_args("demo", None, None, Some("chosen")).is_err());
+    assert!(trantor_switch_args("demo", None, Some("unknown"), None).is_err());
+}

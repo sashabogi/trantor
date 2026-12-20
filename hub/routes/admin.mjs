@@ -283,10 +283,23 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       } catch {}
       return json(res, 200, { level, links: links.map(l => ({ projects: l.projects, reason: l.reason })), peers: peersOut, inflight, warnings });
     }
-    // Supersession: EXPLICIT, never automatic — the baton-claim
-    // path calls this when a fresh session consumes a handoff, marking every OTHER instance of the
-    // named durable identity superseded so /inbox + /poll carry superseded:true. Informational,
-    // never a hard block. Accepted only from an endorsed instance of the SAME identity, or the owner.
+    if (req.method === "POST" && P === "/orchestrator/switch-progress") {
+      const b = await body(req);
+      const project = canon(b.project);
+      const stages = ["writing handoff", "waiting for turn", "stopping", "starting claude", "starting codex", "recap confirmed", "rolled back", "failed"];
+      if (!project || !stages.includes(b.stage) || !["claude", "codex"].includes(b.agent)) {
+        return json(res, 400, { error: "project, switch stage and agent required" });
+      }
+      if (AUTH_MODE !== "off" && !scopeAllows(auth?.identity, project, "write")) return json(res, 403, { error: "forbidden" });
+      appendEvent("orchestrator.switch", project, auth.identity?.name || "", {
+        stage: b.stage, agent: b.agent, model: String(b.model || "").slice(0, 200),
+        reason: String(b.reason || "").slice(0, 1000), rollback: b.rollback === true,
+        restoredAgent: b.restoredAgent === "claude" || b.restoredAgent === "codex" ? b.restoredAgent : "",
+      });
+      return json(res, 200, { ok: true });
+    }
+    // Ordinary claims retain temporary supersession; an explicit switch permanently retires old instances.
+    // Only the same durable identity or the owner may supersede them.
     if (req.method === "POST" && P === "/instance/supersede") {
       const b = await body(req);
       const name = String(b.name || "").slice(0, 200);
@@ -304,9 +317,11 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       }
       let flipped = 0;
       for (const rec of Object.values(state.instances || {})) {
-        if (rec.name !== name || rec.superseded) continue;
+        if (rec.name !== name || (rec.superseded && b.permanent !== true)) continue;
         if (spared.has(rec.instanceId)) continue;
-        rec.superseded = now(); rec.supersededBy = except || ""; flipped++;
+        rec.superseded = now(); rec.supersededBy = except || "";
+        if (b.permanent === true) rec.retired = true;
+        flipped++;
       }
       if (flipped) markDirty();
       return json(res, 200, { ok: true, superseded: flipped });

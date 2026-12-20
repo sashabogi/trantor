@@ -42,7 +42,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
                     if !policy::claim(&mut claimed, &project, &session, frac, busy) { continue; }
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = crate::succession::handoff_now(app, project.clone(), Some("unattended".into())).await {
+                        if let Err(error) = crate::succession::handoff_now(app, project.clone(), Some("unattended".into()), None, None).await {
                             // Do not retry a failed chain on the same transcript every tick. The
                             // existing handoff state exposes the failure; a manual retry is allowed.
                             crate::app_trace(&format!("handoff[{project}]: unattended session={session} failed: {error}"));

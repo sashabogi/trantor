@@ -279,14 +279,40 @@ pub(crate) async fn handoff_now(
     app: tauri::AppHandle,
     project: String,
     reason: Option<String>,
+    agent: Option<String>,
+    model: Option<String>,
 ) -> Result<String, String> {
     let _chain = HandoffChainGuard::begin(app, project.trim())?;
     crate::handoff_state::chain_begin(project.trim());
-    let result = run_handoff(project.clone(), reason).await;
+    let result = if agent.is_some() || model.is_some() {
+        run_targeted_handoff(&project, reason.as_deref(), agent.as_deref(), model.as_deref()).await
+    } else {
+        run_handoff(project.clone(), reason).await
+    };
     if let Err(error) = &result {
         crate::handoff_state::chain_stage(project.trim(), "FAILED", Some(error.clone()));
     }
     result
+}
+
+pub(crate) fn trantor_switch_args<'a>(project: &'a str, reason: Option<&'a str>, agent: Option<&'a str>, model: Option<&'a str>) -> Result<Vec<&'a str>, String> {
+    let agent = agent.ok_or("agent is required when choosing a model")?;
+    if !["claude", "codex"].contains(&agent) { return Err("agent must be claude or codex".into()); }
+    let mut args = vec!["switch", project, "--agent", agent];
+    if let Some(model) = model.filter(|m| !m.is_empty()) { args.extend(["--model", model]); }
+    if let Some(reason) = reason { args.extend(["--reason", reason]); }
+    Ok(args)
+}
+
+async fn run_targeted_handoff(project: &str, reason: Option<&str>, agent: Option<&str>, model: Option<&str>) -> Result<String, String> {
+    let project = project.trim();
+    let dir = project_dir(project).ok_or_else(|| format!("no local checkout for {project}"))?;
+    let args = trantor_switch_args(project, reason, agent, model)?;
+    let mut command = trantor_cli::async_command();
+    command.args(args).current_dir(dir);
+    let (stdout, _) = run_command_output(command, "trantor switch").await?;
+    crate::handoff_state::chain_stage(project, "RECAPPED", None);
+    Ok(stdout)
 }
 
 async fn run_handoff(project: String, reason: Option<String>) -> Result<String, String> {
