@@ -142,6 +142,11 @@ function launchParts(ctx, id) {
   return { adapter, env, options };
 }
 
+// A predecessor killed mid-TUI (Codex on SIGTERM) leaves the pane on the alternate screen with mouse
+// tracking on: the next agent draws there and the pane loses all scrollback (#17435). Leave alt screen,
+// mouse modes and bracketed paste, show the cursor, before every launch.
+export const TERMINAL_RESET = String.raw`printf '\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?25h';`;
+
 export function orchestratorCommand(ctx, id) {
   const { adapter, env, options } = launchParts(ctx, id);
   const transcript = adapter.transcript(ctx, id);
@@ -156,7 +161,7 @@ export function orchestratorCommand(ctx, id) {
     const at = arg.indexOf("=");
     return at > 0 ? `${arg.slice(0, at)}=${shellQuote(arg.slice(at + 1))}` : shellQuote(arg);
   }).join(" ");
-  return `${prefix} ${formatCommand(argv[0], argv.slice(1))}`;
+  return `${TERMINAL_RESET} ${prefix} ${formatCommand(argv[0], argv.slice(1))}`;
 }
 
 export function orchestratorResumeArgv(ctx, id) {

@@ -144,7 +144,21 @@ console.log(JSON.stringify({result:{agent:{agent_status:'working'}}}));
       HERDR_SOCKET_PATH: join(directory, "no-such.sock") } },
     { deadlines: { boundary: 50, recap: 50, cadence: 5 }, output: () => {} });
   await runtime.kickoff("claude", () => true);
-  await assert.rejects(runtime.kickoff("claude", () => false), /did not become ready/);
+  await assert.rejects(runtime.kickoff("claude", () => false), /did not become ready before deadline \(herdr: working\)/);
+});
+
+test("a successor stuck on a modal fails with herdr's evidence, not a bare timeout", async t => {
+  const { directory } = fixture(t), bin = join(directory, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(directory, "crew-windows.txt"), "demo\torch\t__orch__\tw2R:p2N\n");
+  writeFileSync(join(bin, "herdr"), `#!${process.execPath}
+if (process.argv[3] === 'explain') console.log('agent: codex\\nstate: blocked\\nevidence: "Update available 0.177.3 -> 0.179.0"');
+else console.log(JSON.stringify({result:{agent:{agent_status:'blocked'}}}));
+`, { mode: 0o755 });
+  const runtime = switchRuntime({ home: directory, dir: directory, root: ROOT, project: "demo",
+    env: { ...process.env, AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac" } },
+    { deadlines: { boundary: 50, recap: 50, cadence: 5 }, output: () => {} });
+  await assert.rejects(runtime.kickoff("codex"), /herdr: blocked: evidence: "Update available/);
 });
 
 for (const operation of ["fence", "stop", "save"]) {
@@ -296,7 +310,9 @@ async function integration(t, scenario, target = "codex", model = "") {
       const body = input ? JSON.parse(input) : {};
       if (req.url === "/fixture/run") {
         try {
-          await startAgent("/bin/sh", ["-c", `exec ${body.command}`], { cwd: dir, env: body.env });
+          // the launch line leads with the terminal reset (#17435); exec only the agent part
+          const command = /^printf '[^']*';\s*/.test(body.command) ? body.command.replace(/^(printf '[^']*';)\s*/, "$1 exec ") : `exec ${body.command}`;
+          await startAgent("/bin/sh", ["-c", command], { cwd: dir, env: body.env });
           res.writeHead(200); res.end("{}");
         } catch (error) { res.writeHead(500); res.end(error.message); }
         return;

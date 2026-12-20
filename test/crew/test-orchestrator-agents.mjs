@@ -35,7 +35,7 @@ function rollout(ctx, id, { dir = ctx.dir, timestamp = Date.now(), malformed = f
   return path;
 }
 const settingsEnv = argv => Object.fromEntries(argv.flatMap((arg, index) => {
-  if (arg !== "-c") return [];
+  if (arg !== "-c" || !argv[index + 1].startsWith("mcp_servers.relay.env.")) return [];
   const setting = argv[index + 1], at = setting.indexOf("=");
   return [[setting.slice("mcp_servers.relay.env.".length, at), JSON.parse(setting.slice(at + 1))]];
 }));
@@ -57,9 +57,11 @@ test("Claude launch/resume preserve permission flags and settings-default model"
 
 test("Codex explicit full-auto equivalent, resume, and operator model pins", () => {
   const adapter = orchestratorAdapter("codex");
-  assert.deepEqual(adapter.launch({ permissions: "ask" }), ["codex", "--ask-for-approval", "on-request"]);
+  assert.deepEqual(adapter.launch({ permissions: "ask" }), ["codex", "--ask-for-approval", "on-request", "-c", "check_for_update_on_startup=false"]);
   assert.deepEqual(adapter.resume({ id: "native", model: "picked", permissions: "bypass" }),
-    ["codex", "--dangerously-bypass-approvals-and-sandbox", "--model", "picked", "resume", "native"]);
+    ["codex", "--dangerously-bypass-approvals-and-sandbox", "--model", "picked", "-c", "check_for_update_on_startup=false", "resume", "native"]);
+  // #17435: the update picker is a modal herdr reads as blocked, so every launch turns it off
+  assert.ok(adapter.launch({ permissions: "ask" }).join(" ").includes("-c check_for_update_on_startup=false"));
   // #17435: bypass must never leave an approval prompt or the network-blocking sandbox in front of hub calls.
   const bypass = adapter.launch({ permissions: "bypass" });
   assert.ok(!bypass.includes("--ask-for-approval") && !bypass.includes("--sandbox"), bypass.join(" "));
@@ -164,7 +166,9 @@ test("launch pins survive hostile ambient identity and Codex MCP configuration",
   writeFileSync(join(ctx.bin, "claude"), `#!${process.execPath}\nconsole.log(JSON.stringify({args:process.argv.slice(2), session:process.env.RELAY_SESSION, orch:process.env.TRANTOR_ORCH, seat:process.env.TRANTOR_SEAT}));\n`, { mode: 0o755 });
   const run = spawnSync("/bin/sh", ["-c", orchestratorCommand(ctx, "id")], { env: { ...ctx.env, RELAY_AGENT: "codex", RELAY_SESSION: "wrong", TRANTOR_SEAT: "demo" }, encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
-  const output = JSON.parse(run.stdout);
+  // #17435: the launch resets alt screen and mouse modes first, so stdout starts with those escapes
+  assert.ok(run.stdout.startsWith("\x1b[?1049l"), JSON.stringify(run.stdout.slice(0, 20)));
+  const output = JSON.parse(run.stdout.replace(/^(\x1b\[\?\d+[hl])+/, ""));
   assert.deepEqual(output.args, ["--permission-mode", "default", "--model", ctx.model, "--session-id", "id"]);
   assert.equal(output.session, "test-host:demo");
   assert.equal(output.seat, "");
