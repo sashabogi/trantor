@@ -292,6 +292,8 @@ pub fn run() {
             sessions::sessions_list,
             sessions::session_transcript,
             orchestrator_chat,
+            crate::chat::controls::chat_models,
+            crate::chat::controls::chat_model_set,
             link_exists::paths_exist,
             link_exists::commits_exist,
             link_exists::resolve_link_path,

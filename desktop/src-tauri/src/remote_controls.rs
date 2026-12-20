@@ -22,11 +22,13 @@ fn permission(raw: &str, mode: Option<&str>, claude: bool) -> Option<&'static st
 }
 
 pub(super) fn read(seat: &local_sessions::HerdrSeat) -> Value {
-    let claude = herdr::agent_kind_and_status(&seat.surface).0.as_deref() == Some("claude");
+    let binding = chat::ChatBinding::resolve(&seat.project, &seat.agent, None);
+    let claude = binding.as_ref().is_some_and(|b| b.agent == "claude");
     let mode = if claude { pane_mode::read_mode(&seat.surface).ok().map(|r| r.mode).filter(|m| *m != "unknown") } else { None };
     let raw = settings::read_autonomy(Some(seat.project.clone())).ok();
     let modes: Vec<_> = MODES.iter().copied().filter(|(value, _)| matches!(*value, "default" | "acceptEdits" | "plan") || mode == Some(*value)).collect();
-    json!({"models": choices(if claude { MODELS } else { &[] }),
+    let models = binding.as_ref().and_then(|b| chat::controls::models(b).ok()).unwrap_or_default();
+    json!({"models": models,
         "modes": choices(if claude { &modes } else { &[] }), "mode": mode,
         "permissions": choices(if raw.is_some() { PERMISSIONS } else { &[] }),
         "permission": raw.as_deref().and_then(|raw| permission(raw, mode, claude))})
@@ -68,19 +70,22 @@ async fn apply(prompt: &Value, seat: &local_sessions::HerdrSeat, execution: &Cla
     let seat = seat.clone();
     let expected_session = prompt["session"].as_str().unwrap_or_default().to_string();
     let prompt = prompt.clone();
-    let (dial, value, claude) = tokio::task::spawn_blocking({
+    let (dial, value, binding) = tokio::task::spawn_blocking({
         let seat = seat.clone();
         move || {
             if !enabled().load(Ordering::SeqCst) || !still_hosted(&seat) { return Err("Session is no longer hosted here.".into()); }
-            let claude = herdr::agent_kind_and_status(&seat.surface).0.as_deref() == Some("claude");
-            let session = chat::orch_session_id(&seat.project);
-            let (dial, value) = validate(&prompt, session.as_deref(), claude)?;
-            Ok::<_, String>((dial, value, claude))
+            let binding = chat::ChatBinding::resolve(&seat.project, &seat.agent, None).ok_or("No verified live Chat session")?;
+            let (dial, value) = if prompt["dial"] == "model" {
+                if prompt["session"] != binding.session_id { return Err("The session changed; refresh before changing controls.".into()); }
+                ("model".into(), prompt["value"].as_str().ok_or("Missing model")?.to_string())
+            } else { validate(&prompt, Some(&binding.session_id), binding.agent == "claude")? };
+            Ok::<_, String>((dial, value, binding))
         }
     }).await.map_err(|e| e.to_string())??;
+    let claude = binding.agent == "claude";
     if dial == "mode" || (dial == "permission" && value == "auto" && claude) { mode_gate().await?; }
     // Recheck after the version query: a restart or disabled relay must not redirect this request.
-    if !enabled().load(Ordering::SeqCst) || chat::orch_session_id(&seat.project).as_deref() != Some(expected_session.as_str()) || !still_hosted(&seat) {
+    if !enabled().load(Ordering::SeqCst) || binding.session_id != expected_session || !binding.current() || !still_hosted(&seat) {
         return Err("The session changed before the control was applied.".into());
     }
     if !execution.begin() { return Err(CLAIM_LOST.into()); }
@@ -88,8 +93,8 @@ async fn apply(prompt: &Value, seat: &local_sessions::HerdrSeat, execution: &Cla
         pane_mode::pane_mode_set(seat.surface, value).await?;
     } else if dial == "model" {
         return tokio::task::spawn_blocking(move || {
-            settings::project_model_pick(seat.project, value.clone())?;
-            Ok(prompt_result(panes::pane_send(seat.surface, format!("/model {value}"))))
+            chat::controls::set_model(&binding, &value)?;
+            Ok(json!({"outcome":"delivered"}))
         }).await.map_err(|e| e.to_string())?;
     } else {
         if value == "auto" && claude {

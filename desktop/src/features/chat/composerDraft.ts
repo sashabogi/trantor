@@ -7,6 +7,8 @@ import { makeChip, type AttachmentChip } from "./attachments";
 
 export type ChatBinding = {
   project: string; machine: string; seat: string; pane: string; sessionId: string; worktree: string;
+  agent?: string;
+  transcript?: string;
 };
 
 // Both faces resolve a local pane, but only Chat has a verified harness session.

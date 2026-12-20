@@ -346,7 +346,7 @@ pub(crate) fn spawn_status_watcher(window: tauri::Window, binding: ChatBinding, 
         // The suggestion rides the status path (#11649): read the screen only where an idle input
         // line can show one, on the frames and quiet ticks this watcher already handles.
         let read_suggestion = |status: &str, pane: &str| -> Option<String> {
-            if !cc_suggestion::status_shows_suggestion(status) {
+            if binding.agent != "claude" || !cc_suggestion::status_shows_suggestion(status) {
                 return None;
             }
             let found = cc_suggestion::suggestion_for(pane);
@@ -564,6 +564,8 @@ mod chat_watcher_tests {
             pane: "w1:p1".into(),
             session_id: "before".into(),
             worktree: PathBuf::from("/projects/p"),
+            agent: "claude".into(),
+            transcript: PathBuf::from("/missing/before.jsonl"),
         };
         let (old, retiring, _) = chat_watchers_watch(&key, Some(binding.clone()));
         let handle = format!("chat:{old}");
