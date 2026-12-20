@@ -174,6 +174,34 @@ test("launch pins survive hostile ambient identity and Codex MCP configuration",
   assert.equal(output.seat, "");
 });
 
+test("project orchestration opt-in survives empty pins and validates the selected absolute path", t => {
+  const ctx = fixture(t), policy = join(ctx.home, "policy file.json");
+  writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: { orchestrationFile: policy } } }));
+  for (const value of [undefined, ""]) {
+    if (value === undefined) delete ctx.env.TRANTOR_ORCHESTRATION_FILE;
+    else ctx.env.TRANTOR_ORCHESTRATION_FILE = value;
+    for (const agent of ["claude", "codex"]) {
+      ctx.agent = agent;
+      assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, policy);
+      const argv = orchestratorResumeArgv(ctx, "native");
+      assert.ok(argv.includes(`TRANTOR_ORCHESTRATION_FILE=${policy}`));
+      if (agent === "codex") assert.equal(settingsEnv(argv).TRANTOR_ORCHESTRATION_FILE, policy);
+    }
+  }
+  assert.equal(orchestratorIdentityEnv({ ...ctx, project: "other" }).TRANTOR_ORCHESTRATION_FILE, "");
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = join(ctx.home, "override.json");
+  assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, ctx.env.TRANTOR_ORCHESTRATION_FILE);
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = "relative.json";
+  assert.throws(() => orchestratorResumeArgv(ctx, "native"), /absolute/);
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = "";
+  for (const orchestrationFile of ["relative.json", "~/policy.json", 42, {}]) {
+    writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: { orchestrationFile } } }));
+    assert.throws(() => orchestratorCommand(ctx, ""), /absolute/);
+  }
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = policy;
+  assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, policy);
+});
+
 test("restore hook context gets its nonempty directory and hub pins from the session environment", t => {
   const ctx = fixture(t);
   const env = { ...ctx.env, CLAUDE_PROJECT_DIR: ctx.dir, RELAY_URL: "http://127.0.0.1:43210" };
@@ -271,6 +299,9 @@ test("open refuses invalid flags, missing login, and a failed pane launch withou
 
 test("rendered Codex launch runs the recorder and preserves exact MCP pins through the shell", async t => {
   const ctx = fixture(t);
+  const policy = join(ctx.home, "policy file.json");
+  writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: { orchestrationFile: policy } } }));
+  delete ctx.env.TRANTOR_ORCHESTRATION_FILE;
   ctx.agent = "codex";
   writeFileSync(join(ctx.bin, "codex"), `#!${process.execPath}
 import {mkdirSync,writeFileSync} from 'node:fs'; import {join} from 'node:path';
@@ -287,6 +318,7 @@ writeFileSync(join(parent,'rollout-fixture-shell-native.jsonl'),JSON.stringify({
   const argv = JSON.parse(readFileSync(join(ctx.home, "argv.json"), "utf8"));
   assert.equal(settingsEnv(argv).RELAY_SESSION, "test-host:demo");
   assert.equal(settingsEnv(argv).TRANTOR_ORCH, "demo");
+  assert.equal(settingsEnv(argv).TRANTOR_ORCHESTRATION_FILE, policy);
   assert.equal(argv.includes("--session-id"), false);
   assert.equal(argv.includes("--model"), false);
 });
@@ -318,7 +350,7 @@ test("same pinned Codex identity acquires and renews the generic orchestrator le
   assert.equal(host.session, "test-host:demo");
 });
 
-test("actual relay MCP registers and sends under pinned identity despite Codex config branding", async t => {
+for (const source of ["project", "env", "other"]) test(`actual relay MCP registration and write with ${source} orchestration setting`, async t => {
   const ctx = fixture(t), requests = [];
   const hub = createServer((req, res) => {
     let input = "";
@@ -335,8 +367,15 @@ test("actual relay MCP registers and sends under pinned identity despite Codex c
   await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
   t.after(() => { hub.closeAllConnections(); hub.close(); });
   ctx.hub = `http://127.0.0.1:${hub.address().port}`;
-  ctx.env.TRANTOR_ORCHESTRATION_FILE = join(ctx.home, "orchestration.json");
-  writeFileSync(ctx.env.TRANTOR_ORCHESTRATION_FILE, JSON.stringify({ projects: { demo: {
+  const policy = join(ctx.home, "orchestration.json");
+  delete ctx.env.TRANTOR_ORCHESTRATION_FILE;
+  writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: {
+    orchestrationFile: source === "env" ? join(ctx.home, "must-not-read.json") : policy,
+  } } }));
+  if (source === "env") ctx.env.TRANTOR_ORCHESTRATION_FILE = policy;
+  if (source === "other") ctx.project = "other";
+  const session = `test-host:${ctx.project}`;
+  writeFileSync(policy, JSON.stringify({ projects: { demo: {
     enabled: true, hub: ctx.hub, mode: "ask", concurrency: 1,
     hosts: ["test-host", "standby"].map(machine => ({ machine, session: `${machine}:demo`, checkout: ctx.dir, agent: "codex", pubkey: (machine === "test-host" ? "a" : "b").repeat(64) })),
   } } }));
@@ -369,13 +408,18 @@ test("actual relay MCP registers and sends under pinned identity despite Codex c
   await waitFor(() => replies.has(2));
   assert.equal(replies.get(2).result?.isError, undefined, JSON.stringify(replies.get(2)));
   const registration = requests.find(req => req.path === "/register");
-  assert.equal(registration.body.session, "test-host:demo");
+  assert.equal(registration.body.session, session);
   assert.equal(registration.body.kind, "orch");
-  assert.equal(requests.find(req => req.path === "/send").body.from, "test-host:demo");
-  assert.equal(requests.find(req => req.path === "/orchestrator/lease").body.machine, "test-host");
-  assert.equal(requests.find(req => req.path === "/send").body.orchestratorGeneration, 7);
+  assert.equal(requests.find(req => req.path === "/send").body.from, session);
+  if (source === "other") {
+    assert.equal(requests.some(req => req.path === "/orchestrator/lease"), false);
+    assert.equal(requests.find(req => req.path === "/send").body.orchestratorGeneration, undefined);
+  } else {
+    assert.equal(requests.find(req => req.path === "/orchestrator/lease").body.machine, "test-host");
+    assert.equal(requests.find(req => req.path === "/send").body.orchestratorGeneration, 7);
+  }
   const exited = new Promise(resolve => child.once("exit", resolve));
   child.stdin.end();
   await exited;
-  assert.equal(requests.find(req => req.path === "/orchestrator/lease" && req.body.release).body.generation, 7);
+  if (source !== "other") assert.equal(requests.find(req => req.path === "/orchestrator/lease" && req.body.release).body.generation, 7);
 });

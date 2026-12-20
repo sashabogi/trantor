@@ -212,9 +212,10 @@ provides no evidence that the phone displayed an alert.
 
 ## Pilot configuration
 
-Leave `TRANTOR_ORCHESTRATION_FILE` unset to keep the feature off. For the pilot, supply
-the same private JSON file by absolute path to the hub, primary Claude session and
-standby service. Only a project with explicit `enabled: true` participates. Restart
+Leave `TRANTOR_ORCHESTRATION_FILE` and the local project's `orchestrationFile` unset
+to keep the feature off. For the pilot, supply the same private JSON file by absolute
+path to the hub, primary session and standby service. Only a project with explicit
+`enabled: true` participates. Restart
 the processes after changing policy. This disabled example uses placeholders.
 
 ```json
@@ -245,6 +246,27 @@ the processes after changing policy. This disabled example uses placeholders.
   }
 }
 ```
+
+For primary launches and resumes through Trantor, the local bus `config.json` can
+explicitly pin that path per project:
+
+```json
+{
+  "projects": {
+    "demo": { "orchestrationFile": "/private/trantor/orchestration.json" }
+  }
+}
+```
+
+The launcher reads this via `readProjectConfig` from `AGENT_BUS_DIR` (or
+`RELAY_DATA_DIR`, otherwise `~/.agent-bus`). A nonempty
+`TRANTOR_ORCHESTRATION_FILE` overrides the project setting; an empty generated pin
+falls back to it. The selected path must be absolute. The launcher passes it to
+both Claude and Codex and pins it in Codex's relay MCP environment on launch and
+resume, including switches from a shell without the variable. Other projects get
+no local opt-in from this entry. There is no policy-file discovery or reading of
+Claude settings. The hub and standby service still need their explicit environment
+setting; this local launch configuration does not change their policy checks.
 
 Each host's `agent` is `claude` or `codex` and names the provider CLI its listener uses.
 Use the configured machine label or host ID and the exact pre-enrolled project
