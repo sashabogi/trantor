@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { call, formatCommand, parseJsonOutput, shellQuote } from "./core.mjs";
-import { createWorkspace, herdrCall, paneAlive, reportAgent, splitPane, workspaceList, workspacePane } from "./herdr.mjs";
+import { createWorkspace, herdrCall, paneAlive, reportOrchestratorSession, splitPane, workspaceList, workspacePane } from "./herdr.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
@@ -170,7 +170,7 @@ export function orchestratorResumeArgv(ctx, id) {
 }
 
 function reportOrchestrator(ctx, pane, id) {
-  reportAgent(ctx, pane, ctx.agent || "claude", { sessionId: id, resumeArgv: orchestratorResumeArgv(ctx, id) });
+  reportOrchestratorSession(ctx, pane, ctx.agent || "claude", { sessionId: id, resumeArgv: orchestratorResumeArgv(ctx, id) });
 }
 
 function paneAgent(ctx, pane) {

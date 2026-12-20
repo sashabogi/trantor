@@ -224,7 +224,9 @@ test("open hosts Codex in the tracked empty pane and recognizes it on reattach",
   assert.equal(paneHasAgent(ctx, "w1:p1"), true);
   assert.equal(await openOrchestrator(ctx, []), 0);
   assert.equal(calls().some(args => args[1] === "run"), false);
-  assert.equal(calls().find(args => args[1] === "report-agent")[6], "codex");
+  // #17435: reattach clears any pinned state and never reports one; herdr's detection owns the status
+  assert.equal(calls().find(args => args[1] === "release-agent")[6], "codex");
+  assert.equal(calls().some(args => args[1] === "report-agent"), false);
   assert.equal(await openOrchestrator(ctx, ["--agent", "claude"]), 1);
   assert.equal(calls().some(args => args[1] === "run"), false, "never types a launch into a live agent");
 });
@@ -244,7 +246,8 @@ writeFileSync(join(path,'rollout-fixture-native.jsonl'),JSON.stringify({type:'se
   assert.equal(record.id, "native");
   assert.equal(record.agent, "codex");
   assert.match(record.transcriptPath, /rollout-fixture-native.jsonl$/);
-  const report = calls().find(args => args[1] === "report-agent");
+  const report = calls().find(args => args[1] === "report-agent-session");
+  assert.equal(report.includes("--state"), false, "identity only, no lifecycle state (#17435)");
   assert.equal(report[report.indexOf("--agent-session-id") + 1], "native");
   assert.equal(report.at(-1), "native");
   assert.ok(report.includes("mcp_servers.relay.env.RELAY_SESSION=\"test-host:demo\""));

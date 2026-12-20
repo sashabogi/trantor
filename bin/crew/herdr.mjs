@@ -1,5 +1,5 @@
 import { call, formatCommand, gridColumns, parseJsonOutput, runnerCommand } from "./core.mjs";
-import { herdrReportArgs } from "../../lib/herdr-integration.mjs";
+import { herdrReleaseArgs, herdrReportArgs, herdrSessionArgs } from "../../lib/herdr-integration.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 
 export function herdrCall(ctx, args) {
@@ -104,6 +104,16 @@ export function closePane(ctx, id) {
   }
   if (ctx.dry) { console.log(`[dry] herdr pane close ${id}`); return true; }
   return herdrCall(ctx, ["pane", "close", id]).ok;
+}
+
+// Orchestrator panes: drop any state an older release pinned, then register identity only (#17435).
+export function reportOrchestratorSession(ctx, pane, agent, { sessionId = "", resumeArgv = [] } = {}) {
+  if (!pane) return;
+  const calls = [herdrReleaseArgs({ pane, agent }), herdrSessionArgs({ pane, agent, sessionId, resumeArgv })].filter(a => a.length);
+  for (const args of calls) {
+    if (ctx.dry) console.log(`[dry] ${formatCommand("herdr", args)}`);
+    else herdrCall(ctx, args);
+  }
 }
 
 export function reportAgent(ctx, pane, agent, { sessionId = "", resumeArgv = [] } = {}) {
