@@ -1,31 +1,35 @@
 import { checkAgentCliLaunch } from "../../lib/agent-cli-compatibility.mjs";
 import { offerRestore } from "./restore.mjs";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { spawn, execSync, execFileSync } from "node:child_process";
-import { call, parseJsonOutput } from "./core.mjs";
+import { call, formatCommand, parseJsonOutput, shellQuote } from "./core.mjs";
 import { createWorkspace, herdrCall, paneAlive, reportAgent, splitPane, workspaceList, workspacePane } from "./herdr.mjs";
 import { dropState, readRows, recordState } from "./state.mjs";
 import { resolveOrchestratorDir } from "./worktrees.mjs";
 import { herdrBin } from "../herdr-agent.mjs";
 import { ensureHerdrSigned, HERDR_SIGN_IDENTIFIER } from "../../lib/herdr-signing.mjs";
-import { readConfig } from "../../lib/project.mjs";
+import { readConfig, resolveHubInfo } from "../../lib/project.mjs";
+import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, processHasOrchestrator,
+  readOrchestratorSession, resolveOrchestratorChoice, writeOrchestratorSession } from "../../lib/orchestrator-agents.mjs";
 
 const STRIP = [
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-  "CLAUDE_CODE_EXECPATH", "CLAUDE_PID",
+  "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "TRANTOR_SEAT", "RELAY_AGENT",
 ];
 
 function usage() {
-  console.log("usage: trantor open [<project>] [--permissions ask]\n  host THIS project's orchestrator session as a herdr pane in workspace trantor:<project>\n  (creating the workspace if needed) and print its TARGET on stdout. A second open REATTACHES:\n  it prints the existing target and exits 0 without spawning a second orchestrator.");
+  console.log("usage: trantor open [<project>] [--permissions ask] [--agent claude|codex] [--model <id>]\n  host THIS project's orchestrator session as a herdr pane in workspace trantor:<project>\n  (creating the workspace if needed) and print its TARGET on stdout. A second open REATTACHES:\n  it prints the existing target and exits 0 without spawning a second orchestrator.");
 }
 
 function parseArgs(args) {
   let project = "";
   let permissions = "";
+  let agent;
+  let model;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--help" || arg === "-h") return { help: true };
@@ -34,25 +38,23 @@ function parseArgs(args) {
       if (permissions !== "ask") throw new Error("trantor open: --permissions accepts only ask");
       continue;
     }
+    if (arg === "--agent" || arg === "--model") {
+      const value = args[++index];
+      if (!value || value.startsWith("--")) throw new Error(`trantor open: ${arg} requires a value`);
+      if (arg === "--agent") { orchestratorAdapter(value); agent = value; }
+      else model = value;
+      continue;
+    }
     if (arg.startsWith("--")) throw new Error(`trantor open: unknown flag '${arg}'`);
     project = arg;
   }
-  return { project, permissions };
-}
-
-function sessionFile(ctx) {
-  return join(ctx.home, ".agent-bus", "orch-sessions.txt");
+  return { project, permissions, agent, model };
 }
 
 function sessionId(ctx) {
-  const file = sessionFile(ctx);
-  if (existsSync(file)) {
-    const row = readFileSync(file, "utf8").split("\n").map(line => line.split("\t")).find(([project, id]) => project === ctx.project && id);
-    if (row) return row[1];
-  }
-  const id = randomUUID();
-  if (!ctx.dry) writeFileSync(file, `${existsSync(file) ? readFileSync(file, "utf8") : ""}${ctx.project}\t${id}\n`);
-  return id;
+  const previous = readOrchestratorSession(ctx);
+  if (previous?.agent === ctx.agent) return previous.id;
+  return ctx.agent === "claude" ? randomUUID() : "";
 }
 
 // #11641: a handoff is stale once its own session kept working after writing it (auto handoffs fire
@@ -116,15 +118,10 @@ export function takeoverSessionId(ctx, id) {
 
 // #14563: bare `claude` inherits permissions.defaultMode from ~/.claude/settings.json, so a
 // prompt project still ran bypass there — the dial must say its side out loud, both sides.
-function harnessFlag(ctx) {
-  if (ctx.permissions === "ask") return " --permission-mode default";
+function harnessMode(ctx) {
+  if (ctx.permissions === "ask") return "ask";
   const result = call(process.execPath, [join(ctx.root, "bin/autonomy.mjs"), "get", "harness", "--project", ctx.project], { env: ctx.env });
-  return result.stdout === "bypass" ? " --dangerously-skip-permissions" : " --permission-mode default";
-}
-
-function transcript(ctx, id) {
-  const slug = ctx.dir.replace(/[/.]/g, "-");
-  return join(ctx.home, ".claude", "projects", slug, `${id}.jsonl`);
+  return result.stdout === "bypass" ? "bypass" : "ask";
 }
 
 // #15474: Code Mode trial, opted in per project by config.json codeModeProjects. Set after the
@@ -134,35 +131,67 @@ export function codeModeEnv(ctx) {
   return Array.isArray(list) && list.includes(ctx.project) ? ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1"] : [];
 }
 
+function launchParts(ctx, id) {
+  const adapter = orchestratorAdapter(ctx.agent);
+  const relayEnv = orchestratorIdentityEnv(ctx);
+  const env = ["env", ...STRIP.flatMap(name => ["-u", name]),
+    ...Object.entries(relayEnv).map(([key, value]) => `${key}=${value}`),
+    ...(adapter.agent === "claude" ? codeModeEnv(ctx) : [])];
+  const options = { id, model: ctx.model, permissions: harnessMode(ctx), relayEnv };
+  return { adapter, env, options };
+}
+
 export function orchestratorCommand(ctx, id) {
-  const env = ["env", ...STRIP.map(name => `-u ${name}`), `TRANTOR_ORCH=${ctx.project}`, ...codeModeEnv(ctx)].join(" ");
-  const action = existsSync(transcript(ctx, id)) ? `--resume ${id}` : `--session-id ${id}`;
-  return `${env} claude${harnessFlag(ctx)} ${action}`;
+  const { adapter, env, options } = launchParts(ctx, id);
+  const transcript = adapter.transcript(ctx, id);
+  const resume = !!transcript && existsSync(transcript);
+  let argv = resume ? adapter.resume(options) : adapter.launch(options);
+  if (adapter.agent === "codex" && !resume) {
+    const recorder = { home: ctx.home, dir: ctx.dir, project: ctx.project,
+      resumeArgv: [...env, ...adapter.resume({ ...options, id: "%SESSION%" })] };
+    argv = [process.execPath, join(ctx.root, "lib/orchestrator-agents.mjs"), JSON.stringify(recorder), ...argv];
+  }
+  const prefix = env.map(arg => {
+    const at = arg.indexOf("=");
+    return at > 0 ? `${arg.slice(0, at)}=${shellQuote(arg.slice(at + 1))}` : shellQuote(arg);
+  }).join(" ");
+  return `${prefix} ${formatCommand(argv[0], argv.slice(1))}`;
 }
 
 export function orchestratorResumeArgv(ctx, id) {
-  const resumeArgv = ["env", ...STRIP.flatMap(name => ["-u", name]), `TRANTOR_ORCH=${ctx.project}`, ...codeModeEnv(ctx), "claude"];
-  // #14563: the reported resume argv must be the SAME command the pane runs, dial included.
-  resumeArgv.push(...harnessFlag(ctx).trim().split(" "));
-  resumeArgv.push("--resume", id);
-  return resumeArgv;
+  const { adapter, env, options } = launchParts(ctx, id);
+  return id ? [...env, ...adapter.resume(options)] : [];
 }
 
 function reportOrchestrator(ctx, pane, id) {
-  reportAgent(ctx, pane, "claude", { sessionId: id, resumeArgv: orchestratorResumeArgv(ctx, id) });
+  reportAgent(ctx, pane, ctx.agent || "claude", { sessionId: id, resumeArgv: orchestratorResumeArgv(ctx, id) });
+}
+
+function paneAgent(ctx, pane) {
+  const result = herdrCall(ctx, ["pane", "process-info", "--pane", pane]);
+  if (!result.ok) return "";
+  const info = parseJsonOutput(result.stdout)?.result?.process_info;
+  return ["claude", "codex"].find(agent => processHasOrchestrator(info, agent)) || "";
 }
 
 export function paneHasAgent(ctx, pane) {
-  const result = herdrCall(ctx, ["pane", "process-info", "--pane", pane]);
-  const info = parseJsonOutput(result.stdout)?.result?.process_info;
-  if (!result.ok || !info) return false;
-  const processes = Array.isArray(info.foreground_processes) ? info.foreground_processes : [];
-  return processes.some(process => {
-    const command = [process.name, process.argv0, process.cmdline, ...(Array.isArray(process.argv) ? process.argv : [])]
-      .filter(Boolean)
-      .join(" ");
-    return /(^|[/\s])claude(?:\.exe)?(?:$|\s)/i.test(command);
-  });
+  return !!paneAgent(ctx, pane);
+}
+
+async function checkLaunch(ctx) {
+  checkAgentCliLaunch([ctx.agent], ctx);
+  if (ctx.dry || ctx.agent === "claude") return;
+  const ready = await orchestratorReadiness(ctx.agent, ctx);
+  if (ready !== "ready") throw new Error(`trantor open: ${ctx.agent}: ${ready}`);
+}
+
+function recordSession(ctx, id) {
+  const previous = readOrchestratorSession(ctx);
+  // Claude's startup hook owns handoff adoption; leave its old id until the claim succeeds.
+  if (ctx.agent === "claude" && previous?.agent === "claude") return;
+  if (ctx.agent === "codex" && !id && previous?.agent === "codex" && previous.id) return;
+  writeOrchestratorSession(ctx, { id, agent: ctx.agent,
+    transcriptPath: orchestratorAdapter(ctx.agent).transcript(ctx, id) });
 }
 
 function tracked(ctx, live) {
@@ -178,7 +207,7 @@ function tracked(ctx, live) {
   return { workspace, pane };
 }
 
-function reattach(ctx, workspace, pane, id) {
+async function reattach(ctx, workspace, pane, id) {
   if (!pane) return false;
   if (ctx.dry) { console.log(`herdr:${workspace || "%DRYWS"}/${pane}`); return true; }
   // Two probes, because herdr answers them from different places: a pane a restart left in the
@@ -191,13 +220,22 @@ function reattach(ctx, workspace, pane, id) {
   }
   const renamed = herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
   if (!renamed.ok) { dropState(ctx, ctx.project, "orch"); return false; }
-  if (!paneHasAgent(ctx, pane)) {
-    checkAgentCliLaunch(["claude"], ctx);
+  const active = paneAgent(ctx, pane);
+  if (active && ctx.explicitAgent && active !== ctx.agent) {
+    throw new Error(`trantor open: ${active} is still running in ${pane}; finish its turn and retire it before opening ${ctx.agent}`);
+  }
+  if (!active) {
+    await checkLaunch(ctx);
     const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
     if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
+    recordSession(ctx, id);
     reportOrchestrator(ctx, pane, id);
-    console.error(`— orchestrator pane was empty: resumed session ${id} in herdr:${workspace || "?"}/${pane} —`);
+    console.error(`— orchestrator pane was empty: started ${ctx.agent}${id ? ` session ${id}` : ""} in herdr:${workspace || "?"}/${pane} —`);
   } else {
+    if (ctx.agent !== active) ctx.model = "";
+    ctx.agent = active;
+    const recorded = readOrchestratorSession(ctx);
+    id = recorded?.agent === active ? recorded.id : "";
     reportOrchestrator(ctx, pane, id);
     console.error(`— orchestrator already hosted: reattached to herdr:${workspace || "?"}/${pane} —`);
   }
@@ -237,7 +275,9 @@ function hostPane(ctx, chosen, id) {
   }
   if (!pane) throw new Error("trantor open: could not create the orchestrator pane");
   herdrCall(ctx, ["pane", "rename", pane, `orchestrator · ${ctx.project}`]);
-  herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
+  const started = herdrCall(ctx, ["pane", "run", pane, orchestratorCommand(ctx, id)]);
+  if (!started.ok) throw new Error(`trantor open: could not start the orchestrator in pane ${pane}`);
+  recordSession(ctx, id);
   reportOrchestrator(ctx, pane, id);
   return pane;
 }
@@ -303,24 +343,27 @@ export async function openOrchestrator(ctx, args) {
   if (parsed.help) { usage(); return 0; }
   try {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project), { permissions: parsed.permissions });
+    Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
+    const config = ctx.config ?? readConfig(ctx.env, ctx.home);
+    ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;
     if (!ctx.dry) maybeBuildGraft(ctx.dir);
     if (!ctx.have.herdr) throw new Error("trantor open needs herdr (the pane host) — install: curl -fsSL https://herdr.dev/install.sh | sh");
     ensureHerdrSignedForOpen({ dry: ctx.dry });
     let id = sessionId(ctx);
-    const stale = supersededHandoff(ctx, id);
+    const stale = ctx.agent === "claude" ? supersededHandoff(ctx, id) : null;
     if (stale) {
       const at = secs => new Date(secs * 1000).toISOString();
       console.error(`— handoff ${stale.file} was superseded by later work in session ${id} (handoff ${at(stale.handoffAt)}, transcript ${at(stale.workedAt)}): resuming it, leaving the handoff unclaimed —`);
     }
-    if (hasPendingHandoff(ctx, id)) {
+    if (ctx.agent === "claude" && hasPendingHandoff(ctx, id)) {
       const fresh = takeoverSessionId(ctx, id);
       console.error(`— recorded session ${id} handed off: starting fresh as ${fresh} to claim it —`);
       id = fresh;
     }
     const live = ctx.dry ? { proven: false, ids: new Set(), names: new Set(), items: [] } : workspaceList(ctx);
     const prior = tracked(ctx, live);
-    if (reattach(ctx, prior.workspace, prior.pane, id)) { await offerRestore(ctx); return 0; }
-    checkAgentCliLaunch(["claude"], ctx);
+    if (await reattach(ctx, prior.workspace, prior.pane, id)) { await offerRestore(ctx); return 0; }
+    await checkLaunch(ctx);
     const chosen = chooseWorkspace(ctx, live, prior.workspace);
     // #7285: ONE herdrws row per project — re-record exactly like the orch row below, never append.
     // The appended duplicate made the next `up` close the "stale" copy of the live workspace.
@@ -331,7 +374,7 @@ export async function openOrchestrator(ctx, args) {
     recordState(ctx, ctx.project, "orch", "__orch__", pane);
     await offerRestore(ctx);
     console.log(`herdr:${chosen.workspace}/${pane}`);
-    console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (claude in ${ctx.dir}). 'trantor down' spares it. —`);
+    console.error(`— orchestrator pane hosted: herdr:${chosen.workspace}/${pane} (${ctx.agent} in ${ctx.dir}). 'trantor down' spares it. —`);
     return 0;
   } catch (error) {
     console.error(error.message);
