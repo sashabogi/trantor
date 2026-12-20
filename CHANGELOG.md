@@ -4,6 +4,11 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.132 (2026-12-20)
+
+- Chat and the iPhone follow whichever agent is running a project's orchestrator, Codex as well as Claude. A Codex orchestrator's turns show in Chat, and prompts from Chat and the phone reach it.
+- For a Codex session, the model menu lists Codex's own models. When Codex stops on its own permission or question prompt, Chat shows it with Open in Terminal.
+
 ## Trantor 2.1.131 (2026-12-19)
 
 - Activity reads as what happened: who moved which card, who sent what. The tool-call records that used to fill it are gone.
