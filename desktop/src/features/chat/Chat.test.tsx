@@ -1901,7 +1901,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     vi.unstubAllGlobals();
   });
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
-  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]"), openTerminal?: () => void) => {
+  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]"), openTerminal?: () => void, agent = "claude") => {
     const { deps, handlers } = makeDeps();
     const logs: string[] = [];
     const original = deps.invoke;
@@ -1910,6 +1910,11 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     deps.orchestratorOf = async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" });
     deps.Composer = ({ live }) => <button disabled={!live}>Send message</button>;
     deps.invoke = async <T,>(cmd: string, args?: InvokeArgs) => {
+      if (cmd === "chat_watch") {
+        const result = await original<{ current: number; generation: number; binding: { agent?: string } }>(cmd, args);
+        // SAFETY: chat_watch retains its IPC shape; this fixture changes only the bound agent.
+        return { ...result, binding: { ...result.binding, agent } } as T;
+      }
       if (cmd === "app_log" && args && "line" in args) logs.push(String(args.line));
       if (cmd === "ask_target") {
         // SAFETY: this command returns the resolved pane id as a string.
@@ -2031,6 +2036,20 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     expect(host.textContent).not.toContain("Trust folder?");
     expect(button("Open Terminal")).toBeUndefined();
     expect(button("Send message")?.disabled).toBe(false);
+  });
+
+  it("shows Codex's blocked screen and Open Terminal without Claude permission buttons", async () => {
+    const openTerminal = vi.fn();
+    const { fire, status, answer } = await mount(Promise.resolve("Codex permission preview"), openTerminal, "codex");
+    await status("blocked");
+    await fire("orch-ask", permission);
+    expect(host.textContent).toContain("Codex permission preview");
+    expect(button("Yes")).toBeUndefined();
+    expect(button("No")).toBeUndefined();
+    expect(button("Send message")?.disabled).toBe(true);
+    await act(async () => button("Open Terminal")?.click());
+    expect(openTerminal).toHaveBeenCalledOnce();
+    expect(answer).not.toHaveBeenCalled();
   });
 
   it("drops a queued click when the prompt changes before the input queue drains", async () => {

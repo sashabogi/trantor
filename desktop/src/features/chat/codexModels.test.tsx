@@ -1,16 +1,25 @@
 // @vitest-environment happy-dom
-import { act, type ComponentProps } from "react";
+import { act, useRef, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ComposerAdapter } from "../../v2/screens/Workspace/ComposerAdapter";
-import { draftSlots } from "./composerDraft";
+import { draftSlots, useChatInput, type ChatBinding } from "./composerDraft";
 
 let host: HTMLDivElement;
 let root: Root;
 const dispatch = vi.fn();
 const calls: Array<{ cmd: string; args: unknown }> = [];
 let rejectModel = false;
+const binding: ChatBinding = {
+  project: "trantor", seat: "orchestrator", machine: "studio", pane: "w4:p1", sessionId: "codex-session", worktree: "/projects/trantor", agent: "codex",
+};
+
+function BoundComposer(props: ComponentProps<typeof ComposerAdapter>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const input = useChatInput(binding, props.target, ref);
+  return <div ref={ref} onFocusCapture={input?.focus}><ComposerAdapter {...props} /></div>;
+}
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -42,11 +51,12 @@ afterEach(async () => {
 
 async function mount(agent = "codex") {
   const props: ComponentProps<typeof ComposerAdapter> = {
-    project: "trantor", target: "w4:p1", agent, live: true, liveWhy: "", model: "cli-model", modelSource: "reported",
+    project: "trantor", target: "chat:17", agent, live: true, liveWhy: "", model: "cli-model", modelSource: "reported",
     working: false, userTexts: [], context: { tokens: null, window: 0, frac: null }, fontStep: "m",
     onFontStep: () => {}, onSent: () => {}, onLongRunChange: () => {}, onDispatch: dispatch,
   };
-  await act(async () => root.render(<ComposerAdapter {...props} />));
+  await act(async () => root.render(<BoundComposer {...props} />));
+  await act(async () => host.querySelector<HTMLTextAreaElement>("textarea")?.focus());
   await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
 }
 
@@ -61,7 +71,7 @@ it("lists Codex CLI models and applies the chosen value through the session cont
   await mount();
   expect(host.textContent).not.toContain("Opus");
   await choose();
-  expect(calls.find(row => row.cmd === "chat_model_set")?.args).toEqual({ target: "w4:p1", model: "cli-model" });
+  expect(calls.find(row => row.cmd === "chat_model_set")?.args).toEqual({ target: "chat:17", model: "cli-model" });
   expect(calls.some(row => row.cmd === "project_model_pick" || row.cmd === "pane_send")).toBe(false);
   expect(dispatch).toHaveBeenCalledWith("model", "cli-model");
 });

@@ -838,6 +838,9 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
         return json!({"outcome":"not_ready", "error":"The session changed; refresh before sending."});
     };
     if prompt["kind"] == "answer" {
+        if binding.agent != "claude" {
+            return json!({"outcome":"not_ready", "error":"Answer this prompt in the session's terminal on the Mac."});
+        }
         let pane = seat.surface.clone();
         let current = tokio::task::spawn_blocking(move || still_hosted(&seat))
             .await

@@ -1050,7 +1050,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // against the bound session's results, since tool ids are local to a session.
   const showPrompts = useSyncExternalStore(watchTerminalPrompts, terminalPromptsEnabled);
   const offer = !history && target && binding ? liveAsks[binding.sessionId] : null;
-  const pendingAsk = offer && offer.project === project && !transcriptAnswered(offer, chat) ? offer : null;
+  const nativeAnswers = !binding?.agent || binding.agent === "claude";
+  const pendingAsk = offer && offer.project === project && (nativeAnswers || offer.kind === "relay_ask") && !transcriptAnswered(offer, chat) ? offer : null;
   const blocked = status === "blocked";
   const busAsk = pendingAsk?.kind === "relay_ask";
   const locked = blocked || !!(pendingAsk && !busAsk && !pendingAsk.dialog);
