@@ -26,7 +26,7 @@ const KICKOFF_PROMPT = "You have just taken over via handoff. FIRST open every f
 
 export function takeoverKickoff(agent) {
   return agent === "codex"
-    ? "FIRST run `trantor takeover` to claim the pending handoff and load your context. " + KICKOFF_PROMPT
+    ? "FIRST run `trantor claim` to claim the pending handoff and load your context. " + KICKOFF_PROMPT
     : KICKOFF_PROMPT;
 }
 

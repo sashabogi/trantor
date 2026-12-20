@@ -1,3 +1,6 @@
+// Codex fixture: public rows from a real local rollout; paths, IDs, timestamps, commands and text sanitized.
+// Provider envelopes/tool names preserved; reasoning omitted; rows ordered metadata, user, read, reply.
+// Kimi reuses desktop sessions/kimi.jsonl; rejection cases are synthetic.
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -109,8 +112,8 @@ await test("takeover retries preserve claim boundary and spare own relay instanc
   await takeoverHandoff(options);
   assert.deepEqual(JSON.parse(readFileSync(file)).claim, first);
   await assert.rejects(takeoverHandoff({ ...options, sessionId: "other" }), /identity/);
-  assert.match(takeoverKickoff("codex"), /FIRST run `trantor takeover`/);
-  assert.doesNotMatch(takeoverKickoff("claude"), /run `trantor takeover`/);
+  assert.match(takeoverKickoff("codex"), /FIRST run `trantor claim`/);
+  assert.doesNotMatch(takeoverKickoff("claude"), /run `trantor claim`/);
 });
 
 await test("CLI uses a real sibling relay registration, signed supersede request and orch-sessions record", async () => {
@@ -128,13 +131,13 @@ await test("CLI uses a real sibling relay registration, signed supersede request
     `import { recordSessionInstance } from ${JSON.stringify(pathToFileURL(join(root, "lib/session-instances.mjs")).href)}; recordSessionInstance('fixture:project', 'sibling-mcp'); console.log('ready'); setInterval(() => {}, 1000);`], { env });
   try {
     await new Promise((resolve, reject) => { mcp.stdout.once("data", resolve); mcp.once("error", reject); });
-    const result = await run(process.execPath, [join(root, "bin/cli.mjs"), "takeover", "--json"], { cwd: projectDir, env, timeout: 15000 });
+    const result = await run(process.execPath, [join(root, "bin/cli.mjs"), "claim", "--json"], { cwd: projectDir, env, timeout: 15000 });
     assert.equal(JSON.parse(result.stdout).sessionId, "successor");
     const request = requests.find(r => r.url === "/instance/supersede");
     assert.ok(request.body.exceptInstanceIds.includes("sibling-mcp"));
     assert.deepEqual(readOrchSessionRecord("project"), { id: "successor", agent: "codex", transcriptPath });
     appendFileSync(transcriptPath, jsonl([fresh(read), fresh(reply)]));
-    const recapped = await run(process.execPath, [join(root, "bin/cli.mjs"), "takeover", "--recap", "--json"], { cwd: projectDir, env, timeout: 15000 });
+    const recapped = await run(process.execPath, [join(root, "bin/cli.mjs"), "claim", "--recap", "--json"], { cwd: projectDir, env, timeout: 15000 });
     assert.equal(JSON.parse(recapped.stdout).recapped, true);
   } finally {
     const exited = new Promise(resolve => mcp.once("exit", resolve)); mcp.kill("SIGTERM"); await exited;
