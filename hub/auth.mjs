@@ -253,6 +253,7 @@ function crossProjectGuard(auth, P, b) {
 }
 // Supersession lasts while its claimant is live, with startup grace; legacy claims defer to another live instance.
 function supersessionActive(rec) {
+  if (rec?.retired) return true;
   if (!rec?.superseded) return false;
   const cut = now() - SUPERSEDE_GRACE_MS;
   const insts = Object.values(state.instances || {});
@@ -312,7 +313,9 @@ async function authenticate(req, path, strict = false) {
     identity.lastSeen = now();
     state.instances[verified.pubkey] = rec; markDirty();
     return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: durableHdr, identity,
-             instanceId: instId, instancePubkey: verified.pubkey, superseded: supersessionActive(rec) };
+             instanceId: instId, instancePubkey: verified.pubkey,
+             get retired() { return !!rec.retired; },
+             get superseded() { return supersessionActive(rec); } };
   }
   const identity = findIdentity(verified.pubkey);
   if (!identity) return soft("unknown identity");
@@ -321,6 +324,7 @@ async function authenticate(req, path, strict = false) {
   return { ok: true, mode: AUTH_MODE, trusted: true, pubkey: verified.pubkey, identity };
 }
 function authorize(auth, method, P, project) {
+  if (auth?.retired && method !== "GET") return { ok: false, code: 409, error: "orchestrator instance retired by switch" };
   if (AUTH_MODE === "off" || PUBLIC_ENDPOINTS.has(P)) return { ok: true };
   if (auth?.warning && AUTH_MODE === "warn") return { ok: true };
   if (!auth?.identity) return { ok: false, code: 401, error: "signature required" };

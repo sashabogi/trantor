@@ -52,6 +52,7 @@ function parseArgs(args) {
 }
 
 function sessionId(ctx) {
+  if (ctx.env.TRANTOR_SWITCH_FRESH === "1") return ctx.agent === "claude" ? randomUUID() : "";
   const previous = readOrchestratorSession(ctx);
   if (previous?.agent === ctx.agent) return previous.id;
   return ctx.agent === "claude" ? randomUUID() : "";
@@ -343,6 +344,7 @@ export async function openOrchestrator(ctx, args) {
   if (parsed.help) { usage(); return 0; }
   try {
     Object.assign(ctx, resolveOrchestratorDir(ctx, parsed.project), { permissions: parsed.permissions });
+    if (ctx.env.TRANTOR_SWITCH_FRESH === "1") parsed.model ||= "";
     Object.assign(ctx, resolveOrchestratorChoice(ctx, parsed), { explicitAgent: !!parsed.agent });
     const config = ctx.config ?? readConfig(ctx.env, ctx.home);
     ctx.hub = config.hubs?.[ctx.project] || ctx.env.CREW_HUB || ctx.hub || resolveHubInfo(ctx.project, ctx.env).url;
