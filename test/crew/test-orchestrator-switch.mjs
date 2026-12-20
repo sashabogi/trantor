@@ -1,7 +1,7 @@
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -16,9 +16,12 @@ import { generate, loadOrCreateInstance, signRequest, instanceHeaders } from "..
 import { drillEnv } from "../drill-env.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-function fixture(t) {
+function fixture(t, cleanup = async () => {}) {
   const directory = mkdtempSync(join(ROOT, ".agent-bus-out/switch-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(async () => {
+    await cleanup();
+    rmSync(directory, { recursive: true, force: true });
+  });
   const file = join(directory, "demo-1.json");
   writeFileSync(file, JSON.stringify({ id: "demo-1", consumed: false, summary: "Authored handoff", states: [] }));
   return { directory, file };
@@ -121,17 +124,44 @@ test("rollback failure preserves handoff and reports failure without saving", as
 
 function run(cmd, args, options) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { timeout: 20_000, killSignal: "SIGKILL", ...options, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });
     child.on("error", reject);
-    child.on("exit", code => resolve({ code, stdout, stderr }));
+    child.on("close", code => resolve({ code, stdout, stderr }));
   });
 }
 
 async function integration(t, scenario, target = "codex", model = "") {
-  const { directory } = fixture(t), home = directory, bus = join(home, ".agent-bus"), bin = join(home, "bin"), dir = join(home, "demo");
+  const children = [], servers = [];
+  const { directory } = fixture(t, async () => {
+    // Reap writers before removing their home; a failed removal used to skip server cleanup.
+    await Promise.all(children.map(async ({ child, closed }) => {
+      if (child.exitCode !== null || child.signalCode !== null) return closed;
+      child.kill("SIGTERM");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+      try { await closed; } finally { clearTimeout(timer); }
+    }));
+    await Promise.all(servers.map(server => new Promise((resolve, reject) => {
+      server.closeAllConnections?.();
+      server.close(error => error ? reject(error) : resolve());
+    })));
+  }), home = directory, bus = join(home, ".agent-bus"), bin = join(home, "bin"), dir = join(home, "demo");
+  const startAgent = (command, args, options) => new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const closed = new Promise(done => child.once("close", done));
+    children.push({ child, closed });
+    let stdout = "", stderr = "";
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`Agent readiness timeout: ${stderr}`)); }, 5000);
+    child.stderr.on("data", data => { stderr += data; });
+    child.stdout.on("data", data => {
+      stdout += data;
+      if (stdout.includes("ready\n")) { clearTimeout(timer); resolve(); }
+    });
+    child.once("error", error => { clearTimeout(timer); reject(error); });
+    child.once("close", code => { clearTimeout(timer); reject(new Error(`Agent exited before ready (${code}): ${stderr}`)); });
+  });
   for (const path of [bus, bin, dir, join(bus, "handoffs"), join(dir, "graft/.graph")]) mkdirSync(path, { recursive: true });
   assert.equal((await run("git", ["init", "--quiet", dir], {})).code, 0);
   const predecessor = target === "codex" ? "claude" : "codex";
@@ -153,15 +183,24 @@ async function integration(t, scenario, target = "codex", model = "") {
   const hub = httpServer((req, res) => {
     let input = "";
     req.on("data", chunk => { input += chunk; });
-    req.on("end", () => { requests.push({ path: req.url, body: input ? JSON.parse(input) : {} });
+    req.on("end", async () => {
+      const body = input ? JSON.parse(input) : {};
+      if (req.url === "/fixture/run") {
+        try {
+          await startAgent("/bin/sh", ["-c", `exec ${body.command}`], { cwd: dir, env: body.env });
+          res.writeHead(200); res.end("{}");
+        } catch (error) { res.writeHead(500); res.end(error.message); }
+        return;
+      }
+      requests.push({ path: req.url, body });
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true })); });
   });
   await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
-  t.after(() => { hub.closeAllConnections(); hub.close(); });
+  servers.push(hub);
   env.RELAY_URL = `http://127.0.0.1:${hub.address().port}`;
   writeFileSync(join(bus, "config.json"), JSON.stringify({ hubs: { demo: env.RELAY_URL }, restorePrompted: ["demo"] }));
   writeFileSync(join(bin, "herdr"), `#!${process.execPath}
-import {readFileSync,writeFileSync,appendFileSync} from 'node:fs'; import {spawn} from 'node:child_process';
+import {readFileSync,appendFileSync} from 'node:fs';
 const args=process.argv.slice(2), path=process.env.SWITCH_TEST_STATE;
 appendFileSync(process.env.SWITCH_TEST_LOG,JSON.stringify(args)+'\\n');
 let state={};try{state=JSON.parse(readFileSync(path,'utf8'));}catch{}
@@ -169,7 +208,8 @@ if(args[0]==='workspace') console.log(JSON.stringify({workspaces:[{workspace_id:
 else if(args[0]==='agent') console.log(JSON.stringify({result:{agent:state.pid?{agent_status:'idle'}:null}}));
 else if(args[1]==='process-info') console.log(JSON.stringify({result:{process_info:{shell_pid:1,foreground_process_group_id:state.pid||1,foreground_processes:state.pid?[{pid:state.pid,name:state.agent}]:[{pid:1,name:'sh'}]}}}));
 else if(args[1]==='run') {
- const child=spawn('/bin/sh',['-c',args[3]],{env:process.env,stdio:'ignore',detached:true});child.unref();
+ const response=await fetch(process.env.RELAY_URL+'/fixture/run',{method:'POST',body:JSON.stringify({command:args[3],env:process.env})});
+ if(!response.ok){console.error(await response.text());process.exit(1);}
  console.log('{}');
 } else console.log('{}');
 `, { mode: 0o755 });
@@ -186,16 +226,11 @@ const id=agent+'-'+process.pid, transcript=join(process.env.HOME,id+'.jsonl');
 writeFileSync(transcript,agent==='codex'?JSON.stringify({type:'session_meta',payload:{id,cwd:process.cwd()}})+'\\n':'');
 writeFileSync(process.env.SWITCH_TEST_STATE,JSON.stringify({pid:process.pid,agent,id,transcript}));
 process.on('SIGTERM',()=>{writeFileSync(process.env.SWITCH_TEST_STATE,'{}');process.exit(0);});
+console.log('ready');
 setInterval(()=>{},1000);
 `, { mode: 0o755 });
   }
-  const child = spawn(join(bin, predecessor), [], { cwd: dir, env, stdio: "ignore" });
-  const cleanup = () => {
-    try { const state = JSON.parse(readFileSync(stateFile, "utf8")); if (state.pid) process.kill(state.pid, "SIGTERM"); } catch {}
-    if (child.exitCode === null) child.kill("SIGTERM");
-  };
-  t.after(cleanup);
-  while (!existsSync(stateFile)) await new Promise(resolve => setTimeout(resolve, 10));
+  await startAgent(join(bin, predecessor), [], { cwd: dir, env });
   if (scenario === "missing") {
     rmSync(join(bin, target));
     // Only the stub directory can supply provider executables in this fixture.
@@ -227,9 +262,8 @@ setInterval(()=>{},1000);
     });
   });
   await new Promise(resolve => server.listen(socketPath, resolve));
-  t.after(() => server.close());
-  const result = await run(process.execPath, [join(ROOT, "bin/cli.mjs"), "switch", "demo", "--agent", target, ...(model ? ["--model", model] : [])], { cwd: dir, env });
-  cleanup();
+  servers.push(server);
+  const result = await run(process.execPath, [join(ROOT, "bin/cli.mjs"), "switch", "demo", "--agent", target, ...(model ? ["--model", model] : [])], { cwd: dir, env, signal: t.signal });
   const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
   assert.equal(result.code, scenario === "success" ? 0 : 2, result.stdout + result.stderr);
   assert.equal(events.at(-1).ok, scenario === "success");
