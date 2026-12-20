@@ -194,9 +194,16 @@ test("project orchestration opt-in survives empty pins and validates the selecte
   ctx.env.TRANTOR_ORCHESTRATION_FILE = "relative.json";
   assert.throws(() => orchestratorResumeArgv(ctx, "native"), /absolute/);
   ctx.env.TRANTOR_ORCHESTRATION_FILE = "";
-  for (const orchestrationFile of ["relative.json", "~/policy.json", 42, {}]) {
+  for (const orchestrationFile of [false, 0, null, "relative.json", "~/policy.json", 42, {}]) {
     writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: { orchestrationFile } } }));
     assert.throws(() => orchestratorCommand(ctx, ""), /absolute/);
+    ctx.env.TRANTOR_ORCHESTRATION_FILE = policy;
+    assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, policy);
+    ctx.env.TRANTOR_ORCHESTRATION_FILE = "";
+  }
+  for (const projectConfig of [{}, { orchestrationFile: "" }]) {
+    writeFileSync(join(ctx.bus, "config.json"), JSON.stringify({ projects: { demo: projectConfig } }));
+    assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, "");
   }
   ctx.env.TRANTOR_ORCHESTRATION_FILE = policy;
   assert.equal(orchestratorIdentityEnv(ctx).TRANTOR_ORCHESTRATION_FILE, policy);

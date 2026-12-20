@@ -247,8 +247,7 @@ the processes after changing policy. This disabled example uses placeholders.
 }
 ```
 
-For primary launches and resumes through Trantor, the local bus `config.json` can
-explicitly pin that path per project:
+Primary launches and resumes can pin the path in the local bus `config.json`.
 
 ```json
 {
@@ -258,15 +257,11 @@ explicitly pin that path per project:
 }
 ```
 
-The launcher reads this via `readProjectConfig` from `AGENT_BUS_DIR` (or
-`RELAY_DATA_DIR`, otherwise `~/.agent-bus`). A nonempty
-`TRANTOR_ORCHESTRATION_FILE` overrides the project setting; an empty generated pin
-falls back to it. The selected path must be absolute. The launcher passes it to
-both Claude and Codex and pins it in Codex's relay MCP environment on launch and
-resume, including switches from a shell without the variable. Other projects get
-no local opt-in from this entry. There is no policy-file discovery or reading of
-Claude settings. The hub and standby service still need their explicit environment
-setting; this local launch configuration does not change their policy checks.
+A nonempty `TRANTOR_ORCHESTRATION_FILE` wins. An empty or unset variable uses the
+project setting. The selected path must be an absolute string. Trantor passes it
+to Claude and Codex, including Codex's relay MCP pins on launch and resume. Other
+projects stay off unless configured. No files are discovered or Claude settings
+read. The hub and standby still need their explicit environment setting.
 
 Each host's `agent` is `claude` or `codex` and names the provider CLI its listener uses.
 Use the configured machine label or host ID and the exact pre-enrolled project
