@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, processHasOrchestrator,
+  codexTranscript, orchestratorSessionsPath, readOrchestratorSession, writeOrchestratorSession,
+  readOrchestratorChoice, saveOrchestratorChoice, resolveOrchestratorChoice, runRecordedCodex } from "../../lib/orchestrator-agents.mjs";
+import { orchestratorCommand, orchestratorResumeArgv, openOrchestrator, paneHasAgent,
+  hasPendingHandoff, takeoverSessionId, supersededHandoff } from "../../bin/crew/open.mjs";
+import { leaseClient } from "../../lib/orchestration.mjs";
+import { readOrchSessionRecord, writeOrchSession } from "../../lib/project.mjs";
+import { drillEnv } from "../drill-env.mjs";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+function fixture(t) {
+  mkdirSync(join(ROOT, ".agent-bus-out"), { recursive: true });
+  const home = mkdtempSync(join(ROOT, ".agent-bus-out", "orch-agents-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, "demo"), bin = join(home, "bin"), bus = join(home, ".agent-bus");
+  for (const path of [dir, bin, bus]) mkdirSync(path, { recursive: true });
+  mkdirSync(join(dir, "graft", ".graph"), { recursive: true });
+  const env = drillEnv({ HOME: home, CODEX_HOME: join(home, ".codex"), AGENT_BUS_DIR: bus,
+    RELAY_HOST_ID: "test-host", TRANTOR_ORCHESTRATION_FILE: "", PATH: `${bin}:${process.env.PATH}` });
+  return { home, dir, root: ROOT, env, project: "demo", machine: "test-host", permissions: "ask", hub: "http://127.0.0.1:1",
+    statePath: join(bus, "crew-windows.txt"), have: { herdr: true }, bin, bus, config: {} };
+}
+function rollout(ctx, id, { dir = ctx.dir, timestamp = Date.now(), malformed = false } = {}) {
+  const parent = join(ctx.env.CODEX_HOME, "sessions", "2026", "12", "20");
+  mkdirSync(parent, { recursive: true });
+  const path = join(parent, `rollout-fixture-${id}.jsonl`);
+  writeFileSync(path, malformed ? "broken\n" : JSON.stringify({ type: "session_meta", timestamp: new Date(timestamp).toISOString(), payload: { id, cwd: dir } }) + "\n");
+  return path;
+}
+const settingsEnv = argv => Object.fromEntries(argv.flatMap((arg, index) => {
+  if (arg !== "-c") return [];
+  const setting = argv[index + 1], at = setting.indexOf("=");
+  return [[setting.slice("mcp_servers.relay.env.".length, at), JSON.parse(setting.slice(at + 1))]];
+}));
+
+test("Claude launch/resume preserve permission flags and settings-default model", t => {
+  const ctx = fixture(t), adapter = orchestratorAdapter();
+  assert.deepEqual(adapter.launch({ id: "native", permissions: "ask" }), ["claude", "--permission-mode", "default", "--session-id", "native"]);
+  assert.deepEqual(adapter.resume({ id: "native", permissions: "bypass", model: "opus" }),
+    ["claude", "--dangerously-skip-permissions", "--model", "opus", "--resume", "native"]);
+  assert.match(orchestratorCommand(ctx, "native"), /claude --permission-mode default --session-id native$/);
+  const path = adapter.transcript(ctx, "native");
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, "");
+  assert.match(orchestratorCommand(ctx, "native"), /claude --permission-mode default --resume native$/);
+  ctx.config.codeModeProjects = ["demo"];
+  assert.match(orchestratorCommand(ctx, "native"), /TRANTOR_ORCH=demo CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude/);
+  assert.ok(orchestratorResumeArgv(ctx, "native").includes("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1"));
+});
+
+test("Codex explicit full-auto equivalent, resume, and operator model pins", () => {
+  const adapter = orchestratorAdapter("codex");
+  assert.deepEqual(adapter.launch({ permissions: "ask" }), ["codex", "--ask-for-approval", "on-request"]);
+  assert.deepEqual(adapter.resume({ id: "native", model: "picked", permissions: "bypass" }),
+    ["codex", "--ask-for-approval", "on-request", "--sandbox", "workspace-write", "--model", "picked", "resume", "native"]);
+  assert.throws(() => orchestratorAdapter("other"), /Unsupported/);
+});
+
+test("foreground signatures recognize both agents without accepting similarly named processes", () => {
+  for (const agent of ["claude", "codex"]) {
+    for (const info of [{ name: agent }, { argv0: `/opt/bin/${agent}` }, { argv: ["node", `/opt/bin/${agent}`, "resume", "id"] }]) {
+      assert.equal(processHasOrchestrator({ foreground_processes: [info] }, agent), true);
+    }
+    assert.equal(processHasOrchestrator({ foreground_processes: [{ name: `${agent}-helper` }] }, agent), false);
+    assert.equal(processHasOrchestrator({}, agent), false);
+  }
+});
+
+test("readiness probes distinguish authentication failure and absent CLI", async () => {
+  for (const agent of ["claude", "codex"]) {
+    const calls = [];
+    assert.equal(await orchestratorReadiness(agent, {}, async (cli, args) => { calls.push([cli, args]); return '{"loggedIn":true}'; }), "ready");
+    assert.deepEqual(calls, [[agent, agent === "claude" ? ["auth", "status", "--json"] : ["login", "status"]]]);
+    assert.equal(await orchestratorReadiness(agent, {}, async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); }), "provider CLI missing");
+    assert.equal(await orchestratorReadiness(agent, {}, async () => { throw new Error("signed out"); }), "no provider login");
+  }
+  assert.equal(await orchestratorReadiness("claude", {}, async () => '{"loggedIn":false}'), "no provider login");
+});
+
+test("choices are project scoped; one-off agent/model overrides do not rewrite saved preferences", t => {
+  const ctx = fixture(t);
+  assert.deepEqual(resolveOrchestratorChoice(ctx), { agent: "claude", model: "" });
+  saveOrchestratorChoice(ctx, { agent: "codex", model: "picked" });
+  assert.deepEqual(resolveOrchestratorChoice(ctx), { agent: "codex", model: "picked" });
+  assert.deepEqual(resolveOrchestratorChoice(ctx, { agent: "claude" }), { agent: "claude", model: "" });
+  assert.deepEqual(resolveOrchestratorChoice(ctx, { agent: "codex", model: "one-off" }), { agent: "codex", model: "one-off" });
+  assert.deepEqual(readOrchestratorChoice(ctx), { agent: "codex", model: "picked" });
+  assert.deepEqual(readOrchestratorChoice({ ...ctx, project: "other" }), { agent: "claude", model: "" });
+});
+
+test("session map reads legacy Claude rows and adds agent/transcript without shifting the id", t => {
+  const ctx = fixture(t), file = orchestratorSessionsPath(ctx);
+  writeFileSync(file, "demo\told\nother\tuntouched\n");
+  assert.deepEqual(readOrchestratorSession(ctx), { id: "old", agent: "claude", transcriptPath: "" });
+  writeOrchestratorSession(ctx, { id: "new", agent: "codex", transcriptPath: "/a path/rollout.jsonl" });
+  assert.deepEqual(readOrchestratorSession(ctx), { id: "new", agent: "codex", transcriptPath: "/a path/rollout.jsonl" });
+  assert.match(readFileSync(file, "utf8"), /other\tuntouched\ndemo\tnew\tcodex\t\/a path\/rollout.jsonl\n/);
+});
+
+test("canonical Claude rewrites preserve the agent and future columns and update the transcript id", t => {
+  const ctx = fixture(t), file = orchestratorSessionsPath(ctx);
+  writeFileSync(file, "demo\told\n");
+  assert.deepEqual(readOrchSessionRecord("demo", file), { id: "old", agent: "claude", transcriptPath: "" });
+  writeFileSync(file, "demo\told\tclaude\t/a path/old.jsonl\tfuture\nother\tkeep\n");
+  assert.equal(writeOrchSession("demo", "new", "orch-pane-start", { file }), true);
+  assert.deepEqual(readOrchSessionRecord("demo", file), { id: "new", agent: "claude", transcriptPath: "/a path/new.jsonl" });
+  assert.match(readFileSync(file, "utf8"), /demo\tnew\tclaude\t\/a path\/new.jsonl\tfuture\n/);
+  assert.equal(writeOrchSession("demo", "native", "trantor-open", { file, agent: "codex", transcriptPath: "/rollout-native.jsonl" }), true);
+  assert.equal(writeOrchSession("demo", "native", "unknown", { file }), true);
+  assert.equal(readOrchSessionRecord("demo", file).agent, "codex");
+  const read = spawnSync(process.execPath, ["--input-type=module", "-e", `import {readOrchSession} from ${JSON.stringify(new URL("../../lib/project.mjs", import.meta.url).href)}; console.log(readOrchSession('demo'));`], { env: ctx.env, encoding: "utf8" });
+  assert.equal(read.status, 0, read.stderr);
+  assert.equal(read.stdout.trim(), "native");
+});
+
+test("Codex transcript lookup rejects unrelated, old, malformed, and ambiguous fresh sessions", t => {
+  const ctx = fixture(t), now = Date.now();
+  const old = rollout(ctx, "old", { timestamp: now - 10000 });
+  rollout(ctx, "foreign", { dir: join(ctx.home, "other") });
+  rollout(ctx, "bad", { malformed: true });
+  const current = rollout(ctx, "current", { timestamp: now });
+  assert.deepEqual(codexTranscript(ctx, "current"), { id: "current", transcriptPath: current });
+  assert.deepEqual(codexTranscript(ctx, "", now), { id: "current", transcriptPath: current });
+  assert.deepEqual(codexTranscript(ctx, "old"), { id: "old", transcriptPath: old });
+  rollout(ctx, "twin", { timestamp: now });
+  assert.equal(codexTranscript(ctx, "", now), null);
+  assert.equal(orchestratorAdapter("codex").transcript(ctx, "missing"), "");
+});
+
+test("Codex metadata can include a large instructions field without losing the session id", t => {
+  const ctx = fixture(t), path = rollout(ctx, "large");
+  const row = JSON.parse(readFileSync(path, "utf8"));
+  row.payload.base_instructions = { text: "x".repeat(100000) };
+  writeFileSync(path, JSON.stringify(row) + "\n");
+  assert.equal(codexTranscript(ctx, "large").id, "large");
+});
+
+test("launch pins survive hostile ambient identity and Codex MCP configuration", t => {
+  const ctx = fixture(t);
+  ctx.agent = "codex";
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = join(ctx.home, "policy file.json");
+  const pins = orchestratorIdentityEnv(ctx);
+  const argv = orchestratorResumeArgv(ctx, "id");
+  const effective = { RELAY_AGENT: "codex", RELAY_SESSION: "codex:wrong", RELAY_URL: "http://wrong", TRANTOR_ORCH: "wrong", ...settingsEnv(argv) };
+  assert.deepEqual(effective, pins);
+  assert.equal(effective.RELAY_SESSION, "test-host:demo");
+  assert.equal(effective.TRANTOR_ORCH, "demo");
+  assert.equal(effective.RELAY_URL, ctx.hub);
+  assert.equal(effective.TRANTOR_ORCHESTRATION_FILE, ctx.env.TRANTOR_ORCHESTRATION_FILE);
+  assert.equal(effective.TRANTOR_SEAT, "");
+  assert.equal(argv.includes("--model"), false);
+  ctx.agent = "claude";
+  ctx.model = "model with 'quotes'; $(touch should-never-exist)";
+  writeFileSync(join(ctx.bin, "claude"), `#!${process.execPath}\nconsole.log(JSON.stringify({args:process.argv.slice(2), session:process.env.RELAY_SESSION, orch:process.env.TRANTOR_ORCH, seat:process.env.TRANTOR_SEAT}));\n`, { mode: 0o755 });
+  const run = spawnSync("/bin/sh", ["-c", orchestratorCommand(ctx, "id")], { env: { ...ctx.env, RELAY_AGENT: "codex", RELAY_SESSION: "wrong", TRANTOR_SEAT: "demo" }, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const output = JSON.parse(run.stdout);
+  assert.deepEqual(output.args, ["--permission-mode", "default", "--model", ctx.model, "--session-id", "id"]);
+  assert.equal(output.session, "test-host:demo");
+  assert.equal(output.seat, "");
+});
+
+function herdrFixture(ctx, agent = "") {
+  writeFileSync(ctx.statePath, "demo\therdrws\t__ws__\tw1\n" + "demo\torch\t__orch__\tw1:p1\n");
+  const log = join(ctx.home, "herdr-log.jsonl");
+  ctx.env.HERDR_TEST_LOG = log;
+  ctx.env.HERDR_TEST_AGENT = agent;
+  writeFileSync(join(ctx.bin, "herdr"), `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+appendFileSync(process.env.HERDR_TEST_LOG, JSON.stringify(args)+'\\n');
+if(args[1]==='run' && process.env.HERDR_TEST_FAIL_RUN) process.exit(1);
+if(args[0]==='workspace') console.log(JSON.stringify({workspaces:[{workspace_id:'w1',label:'trantor:demo'}]}));
+else if(args[1]==='process-info') console.log(JSON.stringify({result:{process_info:{foreground_processes:process.env.HERDR_TEST_AGENT?[{name:process.env.HERDR_TEST_AGENT}]:[]}}}));
+else console.log('{}');
+`, { mode: 0o755 });
+  writeFileSync(join(ctx.bin, "codex"), `#!${process.execPath}\nif(process.argv[2]==='--version') console.log('codex-cli 0.177.3'); if(process.argv[2]==='login' && process.env.CODEX_TEST_SIGNED_OUT) process.exit(1);\n`, { mode: 0o755 });
+  return () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+}
+
+test("open hosts Codex in the tracked empty pane and recognizes it on reattach", async t => {
+  const ctx = fixture(t), calls = herdrFixture(ctx);
+  assert.equal(await openOrchestrator(ctx, ["--agent", "codex", "--model", "picked"]), 0);
+  const run = calls().find(args => args[0] === "pane" && args[1] === "run");
+  assert.ok(run, "used the existing pane");
+  assert.match(run[3], /orchestrator-agents.mjs/);
+  assert.match(run[3], /codex --ask-for-approval on-request --model picked/);
+  assert.deepEqual(readOrchestratorSession(ctx), { agent: "codex", id: "", transcriptPath: "" });
+  writeFileSync(ctx.env.HERDR_TEST_LOG, "");
+  ctx.env.HERDR_TEST_AGENT = "codex";
+  assert.equal(paneHasAgent(ctx, "w1:p1"), true);
+  assert.equal(await openOrchestrator(ctx, []), 0);
+  assert.equal(calls().some(args => args[1] === "run"), false);
+  assert.equal(calls().find(args => args[1] === "report-agent")[6], "codex");
+  assert.equal(await openOrchestrator(ctx, ["--agent", "claude"]), 1);
+  assert.equal(calls().some(args => args[1] === "run"), false, "never types a launch into a live agent");
+});
+
+test("Codex recorder captures a native id at exit and command construction resumes that exact thread", async t => {
+  const ctx = fixture(t);
+  ctx.agent = "codex";
+  const calls = herdrFixture(ctx);
+  ctx.env.HERDR_PANE_ID = "w1:p1";
+  ctx.resumeArgv = orchestratorResumeArgv(ctx, "%SESSION%");
+  const script = join(ctx.home, "fake-codex.mjs");
+  writeFileSync(script, `import {mkdirSync,writeFileSync} from 'node:fs'; import {join} from 'node:path';
+const path=join(process.env.CODEX_HOME,'sessions','2026','12','20'); mkdirSync(path,{recursive:true});
+writeFileSync(join(path,'rollout-fixture-native.jsonl'),JSON.stringify({type:'session_meta',timestamp:new Date().toISOString(),payload:{id:'native',cwd:process.cwd()}})+'\\n');`);
+  assert.equal(await runRecordedCodex(ctx, [process.execPath, script]), 0);
+  const record = readOrchestratorSession(ctx);
+  assert.equal(record.id, "native");
+  assert.equal(record.agent, "codex");
+  assert.match(record.transcriptPath, /rollout-fixture-native.jsonl$/);
+  const report = calls().find(args => args[1] === "report-agent");
+  assert.equal(report[report.indexOf("--agent-session-id") + 1], "native");
+  assert.equal(report.at(-1), "native");
+  assert.ok(report.includes("mcp_servers.relay.env.RELAY_SESSION=\"test-host:demo\""));
+  assert.match(orchestratorCommand(ctx, "native"), /resume native$/);
+  assert.doesNotMatch(orchestratorCommand(ctx, "native"), /orchestrator-agents.mjs/);
+});
+
+test("open refuses invalid flags, missing login, and a failed pane launch without recording a session", async t => {
+  const ctx = fixture(t), calls = herdrFixture(ctx);
+  assert.equal(await openOrchestrator(ctx, ["--agent", "unknown"]), 1);
+  assert.equal(await openOrchestrator(ctx, ["--model"]), 1);
+  ctx.env.CODEX_TEST_SIGNED_OUT = "1";
+  assert.equal(await openOrchestrator(ctx, ["--agent", "codex"]), 1);
+  assert.equal(calls().some(args => args[1] === "run"), false);
+  assert.equal(readOrchestratorSession(ctx), null);
+  delete ctx.env.CODEX_TEST_SIGNED_OUT;
+  ctx.env.HERDR_TEST_FAIL_RUN = "1";
+  assert.equal(await openOrchestrator(ctx, ["--agent", "codex"]), 1);
+  assert.equal(readOrchestratorSession(ctx), null);
+});
+
+test("rendered Codex launch runs the recorder and preserves exact MCP pins through the shell", async t => {
+  const ctx = fixture(t);
+  ctx.agent = "codex";
+  writeFileSync(join(ctx.bin, "codex"), `#!${process.execPath}
+import {mkdirSync,writeFileSync} from 'node:fs'; import {join} from 'node:path';
+writeFileSync(join(process.env.HOME,'argv.json'),JSON.stringify(process.argv.slice(2)));
+const parent=join(process.env.CODEX_HOME,'sessions','2026','12','20'); mkdirSync(parent,{recursive:true});
+writeFileSync(join(parent,'rollout-fixture-shell-native.jsonl'),JSON.stringify({type:'session_meta',timestamp:new Date().toISOString(),payload:{id:'shell-native',cwd:process.cwd()}})+'\\n');
+`, { mode: 0o755 });
+  const child = spawn("/bin/sh", ["-c", orchestratorCommand(ctx, "")], { cwd: ctx.dir, env: ctx.env, stdio: ["ignore", "pipe", "pipe"] });
+  let error = "";
+  child.stderr.on("data", chunk => { error += chunk; });
+  const code = await new Promise((resolve, reject) => { child.once("exit", resolve); child.once("error", reject); });
+  assert.equal(code, 0, error);
+  assert.equal(readOrchestratorSession(ctx).id, "shell-native");
+  const argv = JSON.parse(readFileSync(join(ctx.home, "argv.json"), "utf8"));
+  assert.equal(settingsEnv(argv).RELAY_SESSION, "test-host:demo");
+  assert.equal(settingsEnv(argv).TRANTOR_ORCH, "demo");
+  assert.equal(argv.includes("--session-id"), false);
+  assert.equal(argv.includes("--model"), false);
+});
+
+test("Claude handoff freshness and later human activity keep their existing semantics", t => {
+  const ctx = fixture(t), dir = join(ctx.bus, "handoffs"), path = join(ctx.home, "transcript.jsonl");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "demo-one.json"), JSON.stringify({ session_id: "old", stamp: 1000, transcript_path: path }));
+  assert.equal(hasPendingHandoff(ctx, "old"), true);
+  assert.notEqual(takeoverSessionId(ctx, "old"), "old");
+  writeFileSync(path, JSON.stringify({ type: "user", origin: { kind: "human" }, timestamp: new Date(1121000).toISOString(), message: { content: "continued" } }) + "\n");
+  assert.ok(supersededHandoff(ctx, "old"));
+  assert.equal(hasPendingHandoff(ctx, "old"), false);
+  assert.equal(takeoverSessionId(ctx, "old"), "old");
+});
+
+test("same pinned Codex identity acquires and renews the generic orchestrator lease", async t => {
+  const ctx = fixture(t), pins = settingsEnv(orchestratorResumeArgv({ ...ctx, agent: "codex" }, "id"));
+  const requests = [];
+  const host = { project: pins.RELAY_PROJECT, session: pins.RELAY_SESSION, machine: ctx.machine };
+  const lease = leaseClient(host, async (path, body) => {
+    requests.push({ path, body });
+    return { ok: true, json: { ...host, generation: 7 } };
+  });
+  assert.equal((await lease.beat()).generation, 7);
+  assert.equal((await lease.beat()).generation, 7);
+  assert.equal(requests[1].body.generation, 7);
+  assert.equal(lease.decorate("/send", {}).orchestratorGeneration, 7);
+  assert.equal(host.session, "test-host:demo");
+});
+
+test("actual relay MCP registers and sends under pinned identity despite Codex config branding", async t => {
+  const ctx = fixture(t), requests = [];
+  const hub = createServer((req, res) => {
+    let input = "";
+    req.on("data", data => { input += data; });
+    req.on("end", () => {
+      const body = input ? JSON.parse(input) : {};
+      requests.push({ path: req.url, body });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url === "/orchestrator/lease"
+        ? { session: "test-host:demo", machine: "test-host", generation: 7 }
+        : { ok: true, id: 1, peers: [], messages: [] }));
+    });
+  });
+  await new Promise(resolve => hub.listen(0, "127.0.0.1", resolve));
+  t.after(() => { hub.closeAllConnections(); hub.close(); });
+  ctx.hub = `http://127.0.0.1:${hub.address().port}`;
+  ctx.env.TRANTOR_ORCHESTRATION_FILE = join(ctx.home, "orchestration.json");
+  writeFileSync(ctx.env.TRANTOR_ORCHESTRATION_FILE, JSON.stringify({ projects: { demo: {
+    enabled: true, hub: ctx.hub, mode: "ask", concurrency: 1,
+    hosts: ["test-host", "standby"].map(machine => ({ machine, session: `${machine}:demo`, checkout: ctx.dir, agent: "codex", pubkey: (machine === "test-host" ? "a" : "b").repeat(64) })),
+  } } }));
+  const pins = settingsEnv(orchestratorResumeArgv({ ...ctx, agent: "codex" }, "native"));
+  const child = spawn(process.execPath, [join(ROOT, "mcp.mjs")], { cwd: ctx.dir,
+    env: { ...ctx.env, RELAY_AGENT: "codex", RELAY_SESSION: "codex:wrong", ...pins }, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { if (child.exitCode === null) child.kill("SIGTERM"); });
+  let buffer = "", errors = "";
+  child.stderr.on("data", data => { errors += data; });
+  const replies = new Map();
+  child.stdout.on("data", data => {
+    buffer += data;
+    let end;
+    while ((end = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+      try { const reply = JSON.parse(line); replies.set(reply.id, reply); } catch {}
+    }
+  });
+  const waitFor = async check => {
+    const deadline = Date.now() + 15000;
+    while (!check()) {
+      assert.ok(Date.now() < deadline && child.exitCode === null, errors || "MCP response timed out");
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  };
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1" } } }) + "\n");
+  await waitFor(() => replies.has(1));
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "relay_send", arguments: { to: "test-host:demo", text: "identity drill" } } }) + "\n");
+  await waitFor(() => replies.has(2));
+  assert.equal(replies.get(2).result?.isError, undefined, JSON.stringify(replies.get(2)));
+  const registration = requests.find(req => req.path === "/register");
+  assert.equal(registration.body.session, "test-host:demo");
+  assert.equal(registration.body.kind, "orch");
+  assert.equal(requests.find(req => req.path === "/send").body.from, "test-host:demo");
+  assert.equal(requests.find(req => req.path === "/orchestrator/lease").body.machine, "test-host");
+  assert.equal(requests.find(req => req.path === "/send").body.orchestratorGeneration, 7);
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  child.stdin.end();
+  await exited;
+  assert.equal(requests.find(req => req.path === "/orchestrator/lease" && req.body.release).body.generation, 7);
+});
