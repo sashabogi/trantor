@@ -339,7 +339,7 @@ function authorize(auth, method, P, project) {
   // Admission to these handlers is not authorization over an unspecified project: they
   // enforce row visibility, signer ownership, or the supersession identity boundary themselves.
   const checkedByRoute = method === "GET" && (FILTERED_READ_ENDPOINTS.has(P) || SHARED_READ_ENDPOINTS.has(P) || P === "/session/prompts" || P === "/notification/resolve")
-    || method === "POST" && ["/instance/supersede", "/telemetry/turns", "/delivered", "/hold/decide", "/project/start", "/crew/command"].includes(P)
+    || method === "POST" && ["/instance/supersede", "/instance/unretire", "/telemetry/turns", "/delivered", "/hold/decide", "/project/start", "/crew/command"].includes(P)
     || P.startsWith("/dispatch/") || P.startsWith("/dispatcher/");
   if (!project && (checkedByRoute || FLEET_SHARED_ENDPOINTS.has(P))) {
     return auth.identity.scopes.some(s => scopeAllows(auth.identity, s.project, need))

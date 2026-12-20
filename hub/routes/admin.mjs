@@ -300,11 +300,16 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
     }
     // Ordinary claims retain temporary supersession; an explicit switch permanently retires old instances.
     // Only the same durable identity or the owner may supersede them.
-    if (req.method === "POST" && P === "/instance/supersede") {
+    if (req.method === "POST" && ["/instance/supersede", "/instance/unretire"].includes(P)) {
       const b = await body(req);
       const name = String(b.name || "").slice(0, 200);
       const except = String(b.exceptInstanceId || "").slice(0, 200);
       if (!name) return json(res, 400, { error: "name required" });
+      const restoring = P === "/instance/unretire";
+      if ((restoring || b.retirementId !== undefined) &&
+          (typeof b.retirementId !== "string" || !b.retirementId || b.retirementId.length > 200)) {
+        return json(res, 400, { error: "retirementId must be a nonempty string of at most 200 characters" });
+      }
       if (b.exceptInstanceIds !== undefined && (!Array.isArray(b.exceptInstanceIds) ||
           b.exceptInstanceIds.length > 100 || b.exceptInstanceIds.some(id => typeof id !== "string" || !id || id.length > 200))) {
         return json(res, 400, { error: "exceptInstanceIds must be at most 100 instance ids" });
@@ -317,14 +322,24 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       }
       let flipped = 0;
       for (const rec of Object.values(state.instances || {})) {
+        if (restoring) {
+          if (rec.name !== name || !rec.retired || rec.retirementId !== b.retirementId) continue;
+          delete rec.retired; delete rec.retirementId;
+          rec.superseded = false; rec.supersededBy = "";
+          flipped++;
+          continue;
+        }
         if (rec.name !== name || (rec.superseded && b.permanent !== true)) continue;
         if (spared.has(rec.instanceId)) continue;
         rec.superseded = now(); rec.supersededBy = except || "";
-        if (b.permanent === true) rec.retired = true;
+        if (b.permanent === true && !rec.retired) {
+          rec.retired = true;
+          if (b.retirementId) rec.retirementId = b.retirementId;
+        }
         flipped++;
       }
       if (flipped) markDirty();
-      return json(res, 200, { ok: true, superseded: flipped });
+      return json(res, 200, { ok: true, [restoring ? "unretired" : "superseded"]: flipped });
     }
     if (req.method === "POST" && P === "/overseer/duty") {
       const b = await body(req);

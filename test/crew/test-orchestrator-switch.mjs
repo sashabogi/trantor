@@ -8,12 +8,14 @@ import { spawn } from "node:child_process";
 import { createServer as httpServer } from "node:http";
 import { createServer as socketServer } from "node:net";
 import { switchOrchestrator, lockSwitch, handoffReceipt } from "../../lib/orchestrator-switch.mjs";
+import { switchRuntime } from "../../lib/orchestrator-switch-runtime.mjs";
 import { releaseHandoffClaim, loadPendingHandoff, completeHandoffRecap } from "../../hooks/lib/handoff-claims.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
 import { routeAdmin } from "../../hub/routes/admin.mjs";
 import { createLeases, fileLeases, withLease } from "../../hub/orchestrator-leases.mjs";
-import { generate, loadOrCreateInstance, signRequest, instanceHeaders } from "../../lib/identity.mjs";
+import { generate, loadOrCreate, loadOrCreateInstance, signRequest, instanceHeaders } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { startTestHub } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 function fixture(t, cleanup = async () => {}) {
@@ -38,6 +40,7 @@ function machine(t, options = {}) {
     progress: async event => { events.push(event); },
     writeHandoff: async () => { calls.push("write"); return file; },
     fence: async () => { calls.push("fence"); }, stop: async () => { calls.push("stop"); },
+    unfence: async () => { calls.push("unfence"); },
     ready: async () => options.ready || "ready",
     open: async choice => { opened++; calls.push(["open", choice]); },
     kickoff: async agent => {
@@ -64,6 +67,7 @@ test("switch waits for boundary, fences, observes recap then saves default model
   assert.ok(runtime.now() >= 20);
   assert.deepEqual(calls.slice(0, 3), ["write", "fence", "stop"]);
   assert.deepEqual(calls.at(-1), ["save", { agent: "codex", model: "" }]);
+  assert.equal(calls.includes("unfence"), false);
   assert.deepEqual(events.map(e => e.stage), ["writing handoff", "waiting for turn", "stopping", "starting codex", "recap confirmed"]);
 });
 
@@ -82,12 +86,57 @@ for (const options of [{ ready: "provider CLI missing" }, { ready: "no provider 
     assert.equal(result.rolledBack, true);
     assert.equal(result.handoff, file);
     assert.ok(calls.some(c => c[0] === "open" && c[1] === previous));
+    assert.ok(calls.indexOf("unfence") < calls.findIndex(c => c[0] === "open" && c[1] === previous));
+    assert.ok(calls.includes("unfence"));
     assert.equal(calls.some(c => c[0] === "save"), false);
     assert.equal(events.at(-1).stage, "rolled back");
     assert.match(result.reason, options.ready ? new RegExp(options.ready) : options.failure === "no claim" ? /No claim/ : /No recap/);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).summary, "Authored handoff");
   });
 }
+
+for (const operation of ["fence", "stop", "save"]) {
+  test(`failure in ${operation} restores the predecessor and undoes its retirement`, async t => {
+    const { runtime, calls, events, previous, file } = machine(t);
+    const original = runtime[operation];
+    let failed = false;
+    runtime[operation] = async (...args) => {
+      await original(...args);
+      if (!failed) { failed = true; throw new Error(`${operation} failed`); }
+    };
+    const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+    assert.equal(result.rolledBack, true);
+    assert.equal(result.reason, `${operation} failed`);
+    assert.equal(result.handoff, file);
+    assert.ok(calls.includes("unfence"));
+    assert.ok(calls.some(c => c[0] === "open" && c[1] === previous));
+    assert.equal(events.at(-1).stage, "rolled back");
+  });
+}
+
+test("runtime treats herdr agent_not_found as absent and preserves other errors", async t => {
+  const { directory } = fixture(t), bin = join(directory, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(directory, "crew-windows.txt"), "demo\torch\t__orch__\tw2R:p2N\n");
+  const stub = join(bin, "herdr");
+  for (const stream of ["stdout", "stderr"]) {
+    for (const code of ["agent_not_found", "pane_not_found"]) {
+      writeFileSync(stub, `#!${process.execPath}
+if (process.argv[2] === 'pane') console.log(JSON.stringify({result:{process_info:{shell_pid:1,foreground_process_group_id:1,foreground_processes:[{pid:1,name:'sh'}]}}}));
+else {process.${stream}.write(JSON.stringify({id:'t',error:{code:'${code}',message:'agent target w2R:p2N not found'}}));process.exitCode=1;}
+`, { mode: 0o755 });
+      const runtime = switchRuntime({ home: directory, dir: directory, root: ROOT, project: "demo",
+        env: { ...process.env, AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac" } });
+      if (code === "agent_not_found") {
+        assert.equal(await runtime.status(), null);
+        await runtime.stop();
+      } else {
+        await assert.rejects(runtime.status(), /Command failed/);
+        await assert.rejects(runtime.stop(), /Command failed/);
+      }
+    }
+  }
+});
 
 test("a busy or unreadable boundary never fences or ends the predecessor", async t => {
   for (const state of ["working", null]) {
@@ -213,7 +262,10 @@ const args=process.argv.slice(2), path=process.env.SWITCH_TEST_STATE;
 appendFileSync(process.env.SWITCH_TEST_LOG,JSON.stringify(args)+'\\n');
 let state={};try{state=JSON.parse(readFileSync(path,'utf8'));}catch{}
 if(args[0]==='workspace') console.log(JSON.stringify({workspaces:[{workspace_id:'w1',label:'trantor:demo'}]}));
-else if(args[0]==='agent') console.log(JSON.stringify({result:{agent:state.pid?{agent_status:'idle'}:null}}));
+else if(args[0]==='agent') {
+ if(state.pid) console.log(JSON.stringify({result:{agent:{agent_status:'idle'}}}));
+ else {console.error(JSON.stringify({id:'t',error:{code:'agent_not_found',message:'agent target p1 not found'}}));process.exitCode=1;}
+}
 else if(args[1]==='process-info') console.log(JSON.stringify({result:{process_info:{shell_pid:1,foreground_process_group_id:state.pid||1,foreground_processes:state.pid?[{pid:state.pid,name:state.agent}]:[{pid:1,name:'sh'}]}}}));
 else if(args[1]==='run') {
  const response=await fetch(process.env.RELAY_URL+'/fixture/run',{method:'POST',body:JSON.stringify({command:args[3],env:process.env})});
@@ -278,6 +330,10 @@ setInterval(()=>{},1000);
   assert.equal(events.at(-2).stage, scenario === "success" ? "recap confirmed" : "rolled back");
   assert.deepEqual(requests.filter(r => r.path === "/orchestrator/switch-progress").map(r => r.body.stage), events.filter(e => e.stage).map(e => e.stage));
   assert.ok(requests.some(r => r.path === "/instance/supersede" && r.body.permanent === true));
+  const fences = requests.filter(r => r.path === "/instance/supersede");
+  const restores = requests.filter(r => r.path === "/instance/unretire");
+  assert.equal(restores.length, scenario === "success" ? 0 : 1);
+  if (restores.length) assert.equal(restores[0].body.retirementId, fences[0].body.retirementId);
   const choice = JSON.parse(readFileSync(join(bus, "orchestrator-choices.json"), "utf8")).demo;
   assert.deepEqual(choice, scenario === "success" ? { agent: target, model } : { agent: predecessor, model: "old-model" });
   assert.equal(JSON.parse(readFileSync(handoff, "utf8")).summary, "Exact authored handoff");
@@ -292,6 +348,82 @@ for (const scenario of ["success", "missing", "login", "no-claim", "no-recap"]) 
 }
 test("CLI passes an explicit model through S1 and persists it after recap", { timeout: 30_000 }, t => integration(t, "success", "codex", "chosen-model"));
 test("CLI switches back to Claude with a fresh session", { timeout: 30_000 }, t => integration(t, "success", "claude"));
+
+for (const failure of [undefined, "no recap", "stop"]) {
+  test(`switch retirement state survives ${failure || "success"}`, async t => {
+    const { runtime, calls } = machine(t, { failure });
+    const name = "studio-mac:demo";
+    const state = { instances: {
+      previous: { name, instanceId: "predecessor" },
+      ancient: { name, instanceId: "ancient", retired: true, retirementId: "older-switch" },
+      other: { name: "other:demo", instanceId: "other" },
+    } };
+    const ctx = { state, overseer: {}, AUTH_MODE: "off", now: Date.now,
+      body: async req => req.input, json: (_, status, body) => ({ status, body }), markDirty() {} };
+    const post = async (P, input) => {
+      const result = await routeAdmin({ ctx, P, req: { method: "POST", input } });
+      assert.equal(result.status, 200);
+    };
+    runtime.fence = retirementId => post("/instance/supersede", { name, permanent: true, retirementId });
+    runtime.unfence = retirementId => post("/instance/unretire", { name, retirementId });
+    if (failure === "stop") runtime.stop = async () => { throw new Error("stop failed after kill"); };
+    const open = runtime.open;
+    runtime.open = async choice => {
+      if (choice.agent === "claude") assert.equal(state.instances.previous.retired, undefined);
+      state.instances[choice.agent] = { name, instanceId: choice.agent };
+      await open(choice);
+    };
+    const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+    assert.equal(result.ok, !failure);
+    assert.equal(!!state.instances.previous.retired, !failure);
+    assert.equal(state.instances.ancient.retired, true);
+    assert.equal(state.instances.ancient.retirementId, "older-switch");
+    assert.equal(state.instances.other.retired, undefined);
+    if (failure) {
+      assert.equal(result.rolledBack, true);
+      assert.equal(state.instances.claude.retired, undefined, "rollback instance was never fenced");
+      assert.equal(state.instances.previous.superseded, false);
+      if (failure === "no recap") assert.equal(state.instances.codex.retired, true);
+    }
+    assert.ok(calls.some(c => c[0] === "open"));
+  });
+}
+
+test("unretire uses supersede authorization and restores signed predecessor writes", async t => {
+  const hub = await startTestHub({ env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+  t.after(() => hub.stop());
+  const request = async (identity, path, input, method = "POST") => {
+    const body = method === "POST" ? JSON.stringify(input) : undefined;
+    const headers = { "content-type": "application/json", ...signRequest(identity, { method, path, body }) };
+    if (identity.endorsement) Object.assign(headers, instanceHeaders(identity));
+    const response = await fetch(hub.base + path, { method, body, headers });
+    return { status: response.status, body: await response.json() };
+  };
+  const self = loadOrCreate("studio-mac:demo", "agent"), owner = loadOrCreate("operator", "human");
+  const outsider = loadOrCreate("phone", "human"), active = loadOrCreateInstance(self, "active");
+  const predecessor = loadOrCreateInstance(self, "predecessor");
+  for (const [identity, project, role] of [[self, "demo", "write"], [owner, "*", "owner"], [outsider, "demo", "owner"]]) {
+    assert.equal((await request(identity, "/enroll", { name: identity.name, kind: identity.kind, scopes: [{ project, role }] })).status, 200);
+  }
+  const inbox = `/inbox?session=${self.name}&peek=1`;
+  assert.equal((await request(predecessor, inbox, null, "GET")).status, 200);
+  const retire = () => request(self, "/instance/supersede", { name: self.name, permanent: true, retirementId: "switch-1", exceptInstanceId: "active" });
+  const payload = { name: self.name, retirementId: "switch-1" };
+  assert.equal((await retire()).status, 200);
+  const write = () => request(predecessor, "/register", { session: self.name, project: "demo" });
+  assert.equal((await write()).status, 409);
+  assert.equal((await request(outsider, "/instance/unretire", payload)).status, 403);
+  assert.equal((await request(predecessor, "/instance/unretire", payload)).status, 409);
+  assert.equal((await request(self, "/instance/unretire", { name: self.name })).status, 400);
+  assert.equal((await request(self, "/instance/unretire", { ...payload, retirementId: "wrong" })).body.unretired, 0);
+  assert.equal((await write()).status, 409);
+  for (const actor of [self, active, owner]) {
+    assert.equal((await request(actor, "/instance/unretire", payload)).body.unretired, 1);
+    assert.equal((await write()).status, 200);
+    assert.equal((await request(predecessor, inbox, null, "GET")).body.superseded, undefined);
+    assert.equal((await retire()).status, 200);
+  }
+});
 
 test("permanent retirement rejects old writes and lease renew/reacquire after successor disappears", async t => {
   const { directory } = fixture(t), identity = { ...generate(), name: "studio-mac:demo", scopes: [{ project: "demo", role: "write" }] };
