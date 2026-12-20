@@ -54,7 +54,7 @@ const WRITERS = {
   capture: "trantor capture approve <card> [--project <name>] [--json]",
   intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
   handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
-  takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",
+  takeover: "trantor takeover [--agent codex|kimi] [--session <id>] [--transcript <path>] [--recap] [--json] | --terminal [--force] [--session <id>] [--dry-run]",
   drill: "trantor drill [--keep | --mac]",
   summarize: "trantor summarize [--project P] [--limit N] [--all] [--dry] [--quiet]",
   policy: "trantor policy show | set <project> <1-4> | capture <project> ask|auto | link <a> <b> --reason <why> | unlink <a> <b> | check <a> <b>",
@@ -403,7 +403,7 @@ switch (cmd) {
   trantor herdr       install|remove|status the login agent that keeps panes alive across a reboot
   trantor autonomy    how much Trantor may do unasked: seats, your harness, commit/push/deploy
   trantor adopt       take over a session already running in a Terminal, then open it here
-  trantor takeover    the whole move in one command: idle-gate the Terminal session, end it gracefully, adopt, open in the pane — [--force] [--session <id>] [--dry-run]
+  trantor takeover    claim the pending handoff and print successor context; --recap verifies transcript evidence; --terminal adopts a Terminal session
   trantor integrate   collect the crew's work, merge it, verify it, push it (--dry-run to rehearse)
   trantor review publish   publish each seat's diff to the hub for per-hunk review (Mixed mode)
   trantor harvest     receipt for a seat commit you landed on main by hand: harvest <seat-sha> <main-sha> [--card N]

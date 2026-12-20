@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Terminal-to-pane takeover shares the app's idle gate, graceful end, adoption and open path.
-// Refuse ambiguous or active sessions; report the resume command if opening the pane fails.
+// Claim a provider handoff by default; --terminal retains terminal-to-pane adoption.
 import { readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -83,38 +82,50 @@ function recentCandidates(dir) {
 
 // Keep resolution and lifecycle actions behind the entrypoint guard so imports are inert.
 import { basename as _bn } from "node:path";
+import { takeoverHandoff } from "../lib/handoff-takeover.mjs";
 if (process.argv[1] && _bn(process.argv[1]) === "takeover.mjs") {
-  const project = args.find(a => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--session")
-    || resolveProject(process.cwd());
-  // By the project's id, so a renamed directory still answers (#6724).
-  const dir = localCheckoutFor(project);
-  if (!dir) { say(`no local checkout for ${project} (looked in ${devRootFor()})`); out(false, { reason: "no-checkout" }); }
-  const d = decide({ terminalPids: terminalClaudePids(dir, project), candidates: recentCandidates(dir), sessionFlag: opt("--session"), force: flag("--force") });
-  if (flag("--dry-run")) { say(`dry-run: ${d.action}${d.reason ? ` — ${d.reason}` : ""}${d.sid ? ` (sid ${d.sid}, pid ${d.pid})` : ""}`); out(true, { decision: d }); }
-  if (d.action === "refuse") { say(d.reason); out(false, { reason: d.reason }); }
+  if (!flag("--terminal")) {
+    try {
+      if (flag("--dry-run") || flag("--force")) throw new Error("--dry-run and --force belong to trantor takeover --terminal");
+      const result = await takeoverHandoff({ agent: opt("--agent"), sessionId: opt("--session"),
+        transcriptPath: opt("--transcript"), recap: flag("--recap") });
+      if (JSON_OUT) console.log(JSON.stringify(result));
+      else console.log(result.context || JSON.stringify(result));
+      process.exitCode = flag("--recap") && !result.recapped ? 2 : 0;
+    } catch (error) { console.error(error.message); process.exitCode = 2; }
+  } else {
+    const project = args.find(a => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--session")
+      || resolveProject(process.cwd());
+    // By the project's id, so a renamed directory still answers (#6724).
+    const dir = localCheckoutFor(project);
+    if (!dir) { say(`no local checkout for ${project} (looked in ${devRootFor()})`); out(false, { reason: "no-checkout" }); }
+    const d = decide({ terminalPids: terminalClaudePids(dir, project), candidates: recentCandidates(dir), sessionFlag: opt("--session"), force: flag("--force") });
+    if (flag("--dry-run")) { say(`dry-run: ${d.action}${d.reason ? ` — ${d.reason}` : ""}${d.sid ? ` (sid ${d.sid}, pid ${d.pid})` : ""}`); out(true, { decision: d }); }
+    if (d.action === "refuse") { say(d.reason); out(false, { reason: d.reason }); }
 
-  if (d.action === "takeover") {
-    say(`ending Terminal session pid ${d.pid} (idle ${IDLE_GATE_SEC}s gate passed)`);
-    try { process.kill(d.pid, "SIGTERM"); } catch {}
-    const deadline = Date.now() + 8000;
-    let alive = true;
-    while (alive && Date.now() < deadline) {
-      try { process.kill(d.pid, 0); spawnSync("sleep", ["0.3"]); } catch { alive = false; }
+    if (d.action === "takeover") {
+      say(`ending Terminal session pid ${d.pid} (idle ${IDLE_GATE_SEC}s gate passed)`);
+      try { process.kill(d.pid, "SIGTERM"); } catch {}
+      const deadline = Date.now() + 8000;
+      let alive = true;
+      while (alive && Date.now() < deadline) {
+        try { process.kill(d.pid, 0); spawnSync("sleep", ["0.3"]); } catch { alive = false; }
+      }
+      if (alive) { try { process.kill(d.pid, "SIGKILL"); } catch {} say("did not exit in 8s — killed"); }
+      else say("session ended cleanly");
+
+      const adopt = spawnSync(process.execPath, [join(HERE, "adopt.mjs"), project, "--session", d.sid], { encoding: "utf8", timeout: 20000 });
+      if (adopt.status !== 0) { say(`adopt failed: ${(adopt.stderr || adopt.stdout || "").trim().slice(0, 200)}`); out(false, { reason: "adopt-failed", sid: d.sid }); }
+      say(`adopted ${d.sid} as ${project}'s orchestrator thread`);
     }
-    if (alive) { try { process.kill(d.pid, "SIGKILL"); } catch {} say("did not exit in 8s — killed"); }
-    else say("session ended cleanly");
 
-    const adopt = spawnSync(process.execPath, [join(HERE, "adopt.mjs"), project, "--session", d.sid], { encoding: "utf8", timeout: 20000 });
-    if (adopt.status !== 0) { say(`adopt failed: ${(adopt.stderr || adopt.stdout || "").trim().slice(0, 200)}`); out(false, { reason: "adopt-failed", sid: d.sid }); }
-    say(`adopted ${d.sid} as ${project}'s orchestrator thread`);
+    const open = spawnSync(process.execPath, [join(HERE, "crew.mjs"), "open", project], { cwd: dir, encoding: "utf8", timeout: 120000 });
+    if (open.status !== 0) {
+      say(`open failed: ${(open.stderr || "").trim().slice(0, 200)}`);
+      if (d.sid) say(`the conversation is safe on disk — recover by hand: claude --resume ${d.sid}`);
+      out(false, { reason: "open-failed", sid: d.sid || null });
+    }
+    say(`pane hosted: ${(open.stdout || "").trim().split("\n").pop()}`);
+    out(true, { sid: d.sid || null });
   }
-
-  const open = spawnSync(process.execPath, [join(HERE, "crew.mjs"), "open", project], { cwd: dir, encoding: "utf8", timeout: 120000 });
-  if (open.status !== 0) {
-    say(`open failed: ${(open.stderr || "").trim().slice(0, 200)}`);
-    if (d.sid) say(`the conversation is safe on disk — recover by hand: claude --resume ${d.sid}`);
-    out(false, { reason: "open-failed", sid: d.sid || null });
-  }
-  say(`pane hosted: ${(open.stdout || "").trim().split("\n").pop()}`);
-  out(true, { sid: d.sid || null });
 }

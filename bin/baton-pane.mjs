@@ -1,24 +1,13 @@
 #!/usr/bin/env node
-// The --baton pane leg (#5643). When the dying session lives in a hosted pane, the Terminal
-// spawn is exactly wrong (the fresh window lands on the surface the operator is leaving), so
-// spawnFresh refuses — and until now the chain dead-ended at "open a new session manually".
-// A session cannot replace itself (SYSTEM-CONTRACT §5): this helper is the outside hand, run
-// DETACHED from the dying session so it survives it. The chain mirrors the app's proven
-// handoff_now (lib.rs): idle-gate → graceful end → reopen → kickoff prompt over the socket.
-//
-//   node bin/baton-pane.mjs --project <dir> --handoff <file> [--pane <id>]
-//
-// Env seams (the drill's off switches, same doctrine as TRANTOR_NO_HANDOFF_SPAWN):
-//   TRANTOR_BATON_IDLE_DEADLINE_S  give up waiting for idle after this many seconds (default 600)
-//   TRANTOR_BATON_AGENT_DROP_MS    give herdr this long to retire the ended agent (default 10000)
-//   TRANTOR_BATON_REOPEN           command to reopen the pane, instead of `trantor open`
-//                                  (the drill points this at its own herdr world)
-// Detached means nobody reads stdout: everything lands in <bus>/logs/baton-pane-<project>.log.
+// The detached baton helper replaces the hosted agent and prompts its successor in the same pane.
+// Overrides for the reopen command and deadlines keep drills inside their stubbed herdr world.
 import { readFileSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
+import { readOrchSessionRecord } from "../lib/project.mjs";
+import { readOrchestratorChoice } from "../lib/orchestrator-agents.mjs";
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ""; };
 const projectDir = arg("--project") || process.cwd();
@@ -34,6 +23,12 @@ const log = (s) => { try { appendFileSync(logFile, `${new Date().toISOString()} 
 // Same text as the app's kickoff (lib.rs KICKOFF_PROMPT) — one boot prompt so the successor
 // recaps unprompted instead of sitting idle until a human types (the 15-minute silence, #5649).
 const KICKOFF_PROMPT = "You have just taken over via handoff. FIRST open every file it names as read-first — memory, PRD, TDD — before you answer or touch anything; the summary points at them, it does not replace them (#8162). THEN recap per your instructions.";
+
+export function takeoverKickoff(agent) {
+  return agent === "codex"
+    ? "FIRST run `trantor takeover` to claim the pending handoff and load your context. " + KICKOFF_PROMPT
+    : KICKOFF_PROMPT;
+}
 
 // The pane, resolved exactly like the app does (orch_pane_from_rows): last orch row wins.
 export function orchPane(rows, project) {
@@ -79,11 +74,7 @@ function isShellProcess(p) {
   return SHELL_NAMES.has(name);
 }
 
-/** The pid the graceful end targets, from herdr's `pane process-info` result.process_info —
- *  parity with lib.rs foreground_pid_from_process_info. #6668: the 09-07 12:35 chain would have
- *  TERMed 80368, the pane's bare zsh, because foreground_process_group_id was taken as-is. The
- *  shell (process_info.shell_pid, or any entry named like one) is never a candidate: with only
- *  the shell in the foreground there is nothing to end, and the answer is null. */
+// Never target the pane shell when resolving the foreground agent PID.
 export function foregroundPid(info) {
   if (!info) return null;
   const procs = Array.isArray(info.foreground_processes) ? info.foreground_processes : [];
@@ -187,7 +178,7 @@ async function main() {
     // inside this socket's own 30s read timeout).
     const raw = await socketRequest({
       id: "trantor:agent.prompt", method: "agent.prompt",
-      params: { target: pane, text: KICKOFF_PROMPT, wait: { until: ["working", "blocked"], timeout_ms: 10_000 } },
+      params: { target: pane, text: takeoverKickoff(readOrchSessionRecord(projectName)?.agent || readOrchestratorChoice({ project: projectName, home: homedir(), env: process.env }).agent), wait: { until: ["working", "blocked"], timeout_ms: 10_000 } },
     });
     log(`kickoff result: ${kickoffVerdict(raw)}`);
   } catch (e) {

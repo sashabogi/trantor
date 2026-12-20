@@ -161,7 +161,7 @@ console.log("\nthe turn label");
   ok("turn 0 is dropped, not printed", stateTurnLabel({ cursor: { turn: 0 } }) === "");
   ok("a state derived at handoff drops the placeholder number", stateTurnLabel({ cursor: { turn: 1 }, notes: `${DERIVED_NOTE}\nmore` }) === "");
   ok("a missing cursor is dropped", stateTurnLabel({}) === "");
-  const src = readFileSync(new URL("../../hooks/sessionstart.mjs", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../../hooks/lib/handoff-context.mjs", import.meta.url), "utf8");
   ok("sessionstart no longer prints the bare turn", !/turn \$\{sanitize\(String\(handoff\.state\.cursor/.test(src) && src.includes("stateTurnLabel(handoff.state)") && src.includes("handoffFactsBlock(handoff, claimed"));
 }
 

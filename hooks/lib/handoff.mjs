@@ -618,7 +618,7 @@ export function renderStateBlock(state) {
 // How fresh a model-authored handoff must be before an automatic digest DEFERS to it: 15 minutes.
 // Older than that, the state it describes has likely moved on — compose fresh.
 const FRESH_HANDOFF_SEC = 15 * 60;
-const MANUAL_TRIGGERS = ["manual-skill", "manual-baton"];
+const MANUAL_TRIGGERS = ["manual-skill", "manual-baton", "relay_handoff-tool"];
 
 // The newest unconsumed MODEL-authored handoff for this project, if still fresh (#5648): the automatic
 // digest is the fallback, never the replacement for the author's exact words.
@@ -670,7 +670,7 @@ export function appendHandoffState(id, state, by = "") {
   } catch { return false; }
 }
 
-export function writeHandoff({ projectDir, sessionId, transcript, trigger, summary, force = false, projectName: projectNameArg }) {
+export function writeHandoff({ projectDir, sessionId, transcript, trigger, summary, force = false, projectName: projectNameArg, agent = "claude" }) {
   // #6074: the NAME may come from the session's registration (resolveHandoffSurface), not from
   // this directory's basename — a subfolder cwd must not rename the project on the record.
   const projectName = projectNameArg || basename(projectDir);
@@ -734,7 +734,7 @@ export function writeHandoff({ projectDir, sessionId, transcript, trigger, summa
     transcript_path: transcript || "", stamp: Number(stamp) || 0,
     // model-authored summary, persisted UNCAPPED (#8222) — the ~4KB cap lives at injection time;
     // the full story also lives at transcript_path
-    summary: narrative,
+    summary: narrative, agent,
     // attended|unattended — who pulls the baton trigger (resolved autonomy `baton` dial)
     mode: handoffMode(projectName),
     gitStatus, subagents, verifyGates, consumed: false,
