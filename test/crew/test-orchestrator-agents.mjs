@@ -59,7 +59,10 @@ test("Codex explicit full-auto equivalent, resume, and operator model pins", () 
   const adapter = orchestratorAdapter("codex");
   assert.deepEqual(adapter.launch({ permissions: "ask" }), ["codex", "--ask-for-approval", "on-request"]);
   assert.deepEqual(adapter.resume({ id: "native", model: "picked", permissions: "bypass" }),
-    ["codex", "--ask-for-approval", "on-request", "--sandbox", "workspace-write", "--model", "picked", "resume", "native"]);
+    ["codex", "--dangerously-bypass-approvals-and-sandbox", "--model", "picked", "resume", "native"]);
+  // #17435: bypass must never leave an approval prompt or the network-blocking sandbox in front of hub calls.
+  const bypass = adapter.launch({ permissions: "bypass" });
+  assert.ok(!bypass.includes("--ask-for-approval") && !bypass.includes("--sandbox"), bypass.join(" "));
   assert.throws(() => orchestratorAdapter("other"), /Unsupported/);
 });
 

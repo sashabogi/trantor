@@ -1,6 +1,6 @@
 {
   "name": "trantor",
-  "version": "0.18.242",
+  "version": "0.18.243",
   "type": "module",
   "bin": {
     "trantor": "bin/cli.mjs"

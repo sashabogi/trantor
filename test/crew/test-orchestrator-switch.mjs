@@ -43,12 +43,13 @@ function machine(t, options = {}) {
     unfence: async () => { calls.push("unfence"); },
     ready: async () => options.ready || "ready",
     open: async choice => { opened++; calls.push(["open", choice]); },
-    kickoff: async agent => {
+    kickoff: async (agent, claimed) => {
       calls.push(["kickoff", agent]);
+      if (claimed?.()) { calls.push("kickoff skipped: already claimed"); return; }
       if (opened === 1 && options.ready === undefined && options.failure === "no claim") return;
       const record = JSON.parse(readFileSync(file, "utf8"));
       record.claim = { session_id: `successor-${opened}`, agent, token: `token-${opened}` };
-      if (!(opened === 1 && options.failure === "no recap")) {
+      if (!(opened === 1 && options.failure === "no recap") && !(opened === 2 && options.restoredBusy)) {
         record.consumed = true; record.consumedBy = record.claim;
         record.states.push({ state: "recapped", by: record.claim.session_id });
       }
@@ -94,6 +95,57 @@ for (const options of [{ ready: "provider CLI missing" }, { ready: "no provider 
     assert.equal(JSON.parse(readFileSync(file, "utf8")).summary, "Authored handoff");
   });
 }
+
+// #17435 live drill: the restored Claude claimed the handoff at once but its first turn ran past the
+// recap deadline, and the switch reported "rollback failed" with the predecessor healthy and working.
+test("rollback counts a fresh claim by the restored predecessor even before its first turn ends", async t => {
+  const { runtime, events, file } = machine(t, { failure: "no claim", restoredBusy: true });
+  const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+  assert.equal(result.rolledBack, true);
+  assert.equal(events.at(-1).stage, "rolled back");
+  const record = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(record.claim.session_id, "successor-2");
+  assert.notEqual(record.consumed, true);
+});
+
+test("a forward switch still requires the recap, not just a claim", async t => {
+  const { runtime, events } = machine(t, { failure: "no recap" });
+  const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+  assert.equal(result.rolledBack, true);
+  assert.match(result.reason, /No recap/);
+  assert.equal(events.some(e => e.stage === "recap confirmed"), false);
+});
+
+test("kickoff is skipped when the successor already claimed the handoff", async t => {
+  const { runtime, calls, file } = machine(t);
+  const open = runtime.open;
+  runtime.open = async choice => {
+    await open(choice);
+    const record = JSON.parse(readFileSync(file, "utf8"));
+    record.claim = { session_id: "early", agent: choice.agent, token: "t" };
+    record.consumed = true; record.consumedBy = record.claim;
+    record.states.push({ state: "recapped", by: "early" });
+    writeFileSync(file, JSON.stringify(record));
+  };
+  const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+  assert.equal(result.ok, true);
+  assert.ok(calls.includes("kickoff skipped: already claimed"));
+});
+
+test("runtime kickoff returns without prompting a busy successor that already claimed", async t => {
+  const { directory } = fixture(t), bin = join(directory, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(directory, "crew-windows.txt"), "demo\torch\t__orch__\tw2R:p2N\n");
+  writeFileSync(join(bin, "herdr"), `#!${process.execPath}
+console.log(JSON.stringify({result:{agent:{agent_status:'working'}}}));
+`, { mode: 0o755 });
+  const runtime = switchRuntime({ home: directory, dir: directory, root: ROOT, project: "demo",
+    env: { ...process.env, AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac",
+      HERDR_SOCKET_PATH: join(directory, "no-such.sock") } },
+    { deadlines: { boundary: 50, recap: 50, cadence: 5 }, output: () => {} });
+  await runtime.kickoff("claude", () => true);
+  await assert.rejects(runtime.kickoff("claude", () => false), /did not become ready/);
+});
 
 for (const operation of ["fence", "stop", "save"]) {
   test(`failure in ${operation} restores the predecessor and undoes its retirement`, async t => {
