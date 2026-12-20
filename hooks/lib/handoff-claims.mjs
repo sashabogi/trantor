@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { handoffDir } from "../../lib/project.mjs";
 import { readFirstPaths, pathsReadIn } from "./handoff.mjs";
 
+import { providerRecapEvidence } from "../../lib/provider-transcripts.mjs";
+
 export const CLAIM_TTL_SECONDS = 600;
 
 export function claimHandoff(record, session, now, transcriptBytes = 0, token = "") {
@@ -122,9 +124,13 @@ export function completeHandoffRecap({ sessionId, transcriptPath, dir = handoffD
       if (record.claim?.session_id !== sessionId || record.claim?.token !== stamp.token) { guard = "claim-identity"; return null; }
       if (record.claim.transcript_path !== transcriptPath) { guard = "transcript-path"; guardDetail = { claimPath: record.claim.transcript_path, stopPath: transcriptPath }; return null; }
       const body = readFileSync(transcriptPath).subarray(record.claim.transcriptBytes).toString("utf8");
-      missed = pathsReadIn(transcriptPath, stamp.readFirst || [], { projectDir: record.project || process.cwd() }).missed;
-      const recapped = recapHandoff(record, { sessionId, token: stamp.token, missed,
-        replied: hasAssistantReply(body, record.claim.at) }, now);
+      const agent = record.claim.agent || "claude";
+      const evidence = agent === "claude"
+        ? { missed: pathsReadIn(transcriptPath, stamp.readFirst || [], { projectDir: record.project || process.cwd() }).missed,
+          replied: hasAssistantReply(body, record.claim.at) }
+        : providerRecapEvidence(body, { agent, paths: stamp.readFirst || [], projectDir: record.project || process.cwd(), claimedAt: record.claim.at });
+      missed = evidence.missed;
+      const recapped = recapHandoff(record, { sessionId, token: stamp.token, ...evidence }, now);
       if (!recapped) refused = record.consumed ? "record-consumed" : (missed.length ? "missed-reads" : "no-reply");
       return recapped;
     });

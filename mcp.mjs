@@ -15,7 +15,8 @@ import { missingLocalRunners } from "./bin/crew/processes.mjs";
 import { adviseCards, buildAdviceRequest, dispatchDecision, packagesToDrafts, parseCards, preflight, readCachedAdvice, readCapacity, requestAdvice } from "./lib/dispatcher/preflight.mjs";
 import { loadRegistry } from "./lib/canary/registry.mjs";
 import { loadSeatRecord } from "./lib/seat-record.mjs";
-import { resolveProject, hostId, resolveHubInfo, nonSeatReason, handoffDir, orchWriterSid, busDir } from "./lib/project.mjs";
+import { resolveProject, hostId, resolveHubInfo, nonSeatReason, orchWriterSid, readOrchSessionRecord, busDir } from "./lib/project.mjs";
+import { writeHandoff } from "./hooks/lib/handoff.mjs";
 import { signedPost, signedGet } from "./hooks/lib/api.mjs";
 import { ledgerPaths, anchorCursor, readCursor, writeCursor } from "./hooks/lib/inbox-ledger.mjs";
 import { formatInboxPage, fmtMessage } from "./hooks/lib/inbox-page.mjs";
@@ -869,17 +870,13 @@ server.tool("relay_handoff", "Write a rich handoff for THIS session so a fresh s
   { summary: z.string().describe("complete markdown handoff: TASK, STATE, KEY DECISIONS, NEXT STEPS, KEY FILES & locations") },
   async ({ summary }) => {
     const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-    const name = basename(project);
-    const dir = handoffDir();   // the SHARED resolver — a hardcoded homedir here diverged from the reader once already (handoff.mjs:21)
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const stamp = (() => { try { return execSync("date +%s", { encoding: "utf8" }).trim(); } catch { return String(process.pid); } })();
-    let git = ""; try { git = execSync("git -C " + JSON.stringify(project) + " status --short 2>/dev/null | head -30", { encoding: "utf8" }).trim(); } catch {}
-    // session_id: WHO wrote this. This server has no harness session id, so it records the orch
-    // thread's id when the evidence says the writer IS that thread (orchWriterSid). Without it a
-    // tool-written orchestrator handoff carries no writer and the baton-hold + map-follow logic in
-    // sessionstart.mjs can never fire (seen live: an orch handoff carried session_id null).
-    const rec = { id: `${name}-${stamp}`, project, projectName: name, machine: hostname(), trigger: "relay_handoff-tool", session_id: orchWriterSid(project, PROJECT), stamp: Number(stamp) || 0, summary: String(summary), gitStatus: git, consumed: false };
-    writeFileSync(join(dir, `${rec.id}.json`), JSON.stringify(rec, null, 2));
+    const name = PROJECT;
+    const writer = readOrchSessionRecord(PROJECT);
+    const sessionId = orchWriterSid(project, PROJECT);
+    const { record: rec } = writeHandoff({ projectDir: project, projectName: name,
+      sessionId, transcript: sessionId === writer?.id ? writer.transcriptPath : "",
+      agent: sessionId === writer?.id ? writer.agent : "", trigger: "relay_handoff-tool",
+      summary: String(summary), force: true });
     await api("POST", "/send", { from: SESSION, to: "all", text: `📋 Handoff ready for ${name} — open a fresh session here to take over (${rec.id}).` }).catch(() => {});
     return { content: [{ type: "text", text: `handoff saved (${rec.id}). A fresh session in ${name} will load it on start. Tell the user to open a new terminal here.` }] };
   });
