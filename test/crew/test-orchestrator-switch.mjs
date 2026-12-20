@@ -34,7 +34,7 @@ function machine(t, options = {}) {
     lockDirectory: join(directory, "locks"), deadlines: { boundary: 30, recap: 30 }, now: () => time,
     sleep: async () => { time += 10; },
     previous: async () => previous,
-    status: async () => options.busy ? "working" : time < 20 ? "working" : "idle",
+    status: async () => options.busy ? "working" : time < 20 ? "working" : options.finished || "idle",
     progress: async event => { events.push(event); },
     writeHandoff: async () => { calls.push("write"); return file; },
     fence: async () => { calls.push("fence"); }, stop: async () => { calls.push("stop"); },
@@ -65,6 +65,14 @@ test("switch waits for boundary, fences, observes recap then saves default model
   assert.deepEqual(calls.slice(0, 3), ["write", "fence", "stop"]);
   assert.deepEqual(calls.at(-1), ["save", { agent: "codex", model: "" }]);
   assert.deepEqual(events.map(e => e.stage), ["writing handoff", "waiting for turn", "stopping", "starting codex", "recap confirmed"]);
+});
+
+test("an unviewed finished turn (herdr reports done, never idle) is a boundary", async t => {
+  const { runtime, calls, events } = machine(t, { finished: "done" });
+  const result = await switchOrchestrator({ project: "demo", agent: "codex" }, runtime);
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.slice(0, 3), ["write", "fence", "stop"]);
+  assert.ok(events.some(e => e.stage === "stopping"));
 });
 
 for (const options of [{ ready: "provider CLI missing" }, { ready: "no provider login" }, { failure: "no claim" }, { failure: "no recap" }]) {
