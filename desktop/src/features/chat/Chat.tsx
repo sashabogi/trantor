@@ -1675,6 +1675,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       {!history && <ComposerView
         project={project}
         target={target}
+        agent={binding?.agent}
         live={liveness.live && !locked}
         liveWhy={locked ? "Answer the terminal prompt before sending a message." : liveness.why}
         blockedAsk={openAsk}

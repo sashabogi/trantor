@@ -193,24 +193,28 @@ fn agent_list() -> Option<String> {
     request_within(&req, Duration::from_millis(1500)).ok()
 }
 
-/// Live input requires a unique Claude report in both directions. A resumed
+/// Live input requires a unique agent report in both directions. A resumed
 /// conversation still reported by two panes has no safe write target.
-pub(crate) fn chat_session(pane: &str) -> Option<(String, Option<PathBuf>)> {
+pub(crate) fn chat_session(pane: &str) -> Option<(String, String, Option<PathBuf>)> {
     unique_chat_session(&agent_list()?, pane)
 }
 
-fn unique_chat_session(raw: &str, pane: &str) -> Option<(String, Option<PathBuf>)> {
+fn unique_chat_session(raw: &str, pane: &str) -> Option<(String, String, Option<PathBuf>)> {
     let v: serde_json::Value = serde_json::from_str(raw).ok()?;
     let agents = v["result"]["agents"].as_array()?;
     let mut matches = agents.iter().filter(|a| a["pane_id"] == pane);
     let agent = matches.next()?;
-    if matches.next().is_some() || agent["agent"] != "claude" {
+    let kind = agent["agent"].as_str()?;
+    if matches.next().is_some() || !matches!(kind, "claude" | "codex" | "kimi") {
+        return None;
+    }
+    if agent["agent_session"]["agent"].as_str().is_some_and(|reported| reported != kind) {
         return None;
     }
     let sid = reported_id(agent)?;
     let unique = agents.iter().filter(|a| reported_id(a).as_ref() == Some(&sid)).count() == 1;
     let cwd = agent["cwd"].as_str().map(PathBuf::from);
-    (unique && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then_some((sid, cwd))
+    (unique && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then_some((sid, kind.into(), cwd))
 }
 
 fn sessions_from_agent_list(raw: &str) -> Option<std::collections::HashMap<String, String>> {
@@ -496,12 +500,13 @@ mod tests {
     const AGENT_LIST_SESSIONS: &str = r#"{"id":"trantor:agent.list","result":{"type":"agent_list","agents":[{"terminal_id":"term_661d18ad7b633e","agent":"claude","agent_status":"idle","workspace_id":"w1H","tab_id":"w1H:t1","pane_id":"w1H:p1","focused":false,"agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"152505be-9b47-45e7-9c5c-211adda4695e"}},{"agent":"claude","agent_status":"working","pane_id":"w2R:p2N","workspace_id":"w2R"},{"agent":"claude","agent_status":"idle","pane_id":"w3:p1","agent_session":{"agent":"claude","kind":"path","value":"/tmp/x"}}]}}"#;
 
     #[test]
-    fn chat_requires_one_pane_and_one_reported_claude_id() {
+    fn chat_requires_one_pane_and_one_reported_agent_id() {
         let raw = AGENT_LIST_SESSIONS;
         assert!(unique_chat_session(raw, "w1H:p1").is_some());
         assert_eq!(unique_chat_session(raw, "w3:p1"), None);
         assert_eq!(unique_chat_session(&raw.replace("w2R:p2N", "w1H:p1"), "w1H:p1"), None);
-        assert_eq!(unique_chat_session(&raw.replace("claude", "codex"), "w1H:p1"), None);
+        assert_eq!(unique_chat_session(&raw.replace("claude", "codex"), "w1H:p1").unwrap().1, "codex");
+        assert_eq!(unique_chat_session(&raw.replace("claude", "unknown"), "w1H:p1"), None);
         let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
         v["result"]["agents"][1]["agent_session"] = v["result"]["agents"][0]["agent_session"].clone();
         assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), None);

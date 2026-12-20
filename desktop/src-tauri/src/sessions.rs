@@ -11,6 +11,10 @@ use std::time::UNIX_EPOCH;
 mod opencode;
 use opencode::*;
 
+#[path = "sessions_chat.rs"]
+mod chat_rows;
+pub(crate) use chat_rows::chat_row;
+
 static SESSION_INDEX: std::sync::Mutex<Option<HashMap<String, SessionRecord>>> =
     std::sync::Mutex::new(None);
 
@@ -674,30 +678,11 @@ fn transcript_messages(path: &Path, harness: &str) -> Result<Vec<TranscriptMessa
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let (role, content) = match harness {
-            "claude" => {
-                let content = &value["message"]["content"];
-                if super::bookkeeping_divider_text(&value, content).is_some() {
-                    continue;
-                }
-                (value["type"].as_str(), Some(content))
-            }
-            "codex" => {
-                if value.get("type").and_then(Value::as_str) != Some("response_item") {
-                    continue;
-                }
-                let payload = value.get("payload").unwrap_or(&Value::Null);
-                (
-                    payload.get("role").and_then(Value::as_str),
-                    payload.get("content"),
-                )
-            }
-            "kimi" => (
-                value.get("role").and_then(Value::as_str),
-                value.get("content"),
-            ),
-            _ => continue,
-        };
+        if !matches!(harness, "claude" | "codex" | "kimi") { continue; }
+        let value = chat_row(value);
+        let content = &value["message"]["content"];
+        if super::bookkeeping_divider_text(&value, content).is_some() { continue; }
+        let (role, content) = (value["type"].as_str(), Some(content));
         let Some(role) = role.filter(|role| *role == "user" || *role == "assistant") else {
             continue;
         };
@@ -796,6 +781,26 @@ fn runner_file(home: &Path, worktree: &Path, id: &str) -> Option<(PathBuf, &'sta
         Some(meta[field] == id && matches_runner_worktree(cwd, worktree))
     })?;
     valid.then_some((path, harness))
+}
+
+pub(crate) fn live_transcript_path(worktree: &Path, id: &str, agent: &str) -> Option<PathBuf> {
+    let (path, kind) = runner_file(&home_dir(), worktree, id)?;
+    (kind == agent).then_some(path)
+}
+
+pub(crate) fn transcript_matches(path: &Path, worktree: &Path, id: &str, agent: &str) -> bool {
+    if agent == "kimi" {
+        return live_transcript_path(worktree, id, agent).as_deref() == Some(path);
+    }
+    lines(path).ok().and_then(|mut rows| rows.find_map(|line| {
+        let row: Value = serde_json::from_str(&line).ok()?;
+        let (meta, field) = match agent {
+            "codex" if row["type"] == "session_meta" => (&row["payload"], "id"),
+            "claude" if row.get("sessionId").is_some() && row.get("cwd").is_some() => (&row, "sessionId"),
+            _ => return None,
+        };
+        Some(meta[field] == id && meta["cwd"].as_str().is_some_and(|cwd| matches_runner_worktree(cwd, worktree)))
+    })).unwrap_or(false)
 }
 
 fn runner_prompt(text: &str) -> Option<&str> {

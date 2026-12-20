@@ -1,6 +1,13 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[path = "chat_controls.rs"]
+pub(crate) mod controls;
+
+#[cfg(test)]
+#[path = "chat_provider_tests.rs"]
+mod provider_tests;
+
 /// The session id of this project's orchestrator conversation. Resolution order is the
 /// SYSTEM-CONTRACT §4 identity row: the pane's own herdr report, then `orch-sessions.txt`.
 /// Never "the newest transcript": guessing between conversations is the adopt picker's job.
@@ -399,7 +406,7 @@ pub(crate) fn merge_chat_meta(current: &mut ChatMeta, next: ChatMeta) {
     if !next.branch.is_empty() {
         current.branch = next.branch;
     }
-    current.context.window = next.context.window;
+    if next.context.window > 0 { current.context.window = next.context.window; }
     // Usage rows fold through the persistent guard (#5572): a batch is often ONE row, so the
     // poison filter must live across batches, in the meta the watcher carries — never in the
     // stateless per-batch decode alone.
@@ -568,8 +575,24 @@ pub(crate) fn complete_lines(raw: &str) -> Vec<&str> {
 }
 
 pub(crate) fn orchestrator_transcript_path(project: &str, sid: &str) -> Result<PathBuf, String> {
+    if let Some((id, agent, path)) = recorded_orchestrator(&desktop_bus_dir(), project) {
+        if id == sid {
+            if let Some(path) = path.filter(|p| p.is_absolute()) { return Ok(path); }
+            if agent != "claude" { return Err("The orchestrator has not recorded its transcript yet".into()); }
+        }
+    }
     let dir = project_dir(project).ok_or_else(|| format!("no local checkout for {project}"))?;
     Ok(chat_transcript_path(&dir, sid))
+}
+
+fn recorded_orchestrator(bus: &Path, project: &str) -> Option<(String, String, Option<PathBuf>)> {
+    let raw = std::fs::read_to_string(bus.join("orch-sessions.txt")).ok()?;
+    let mut fields = raw.lines().find(|line| line.split('\t').next() == Some(project))?.split('\t');
+    fields.next()?;
+    let id = fields.next()?.to_string();
+    let agent = fields.next().filter(|s| !s.is_empty()).unwrap_or("claude").to_string();
+    let path = fields.next().filter(|s| !s.is_empty()).map(PathBuf::from);
+    Some((id, agent, path))
 }
 
 fn chat_transcript_path(dir: &Path, sid: &str) -> PathBuf {
@@ -596,6 +619,8 @@ pub(crate) struct ChatBinding {
     pub(crate) pane: String,
     pub(crate) session_id: String,
     pub(crate) worktree: PathBuf,
+    pub(crate) agent: String,
+    pub(crate) transcript: PathBuf,
 }
 
 impl ChatBinding {
@@ -613,8 +638,27 @@ impl ChatBinding {
             "herdr" => git_panel::seat_worktree(&bus, project, seat).ok()?,
             _ => return None,
         };
-        let (session_id, cwd) = herdr::chat_session(&row.surface)?;
+        let (session_id, agent, cwd) = herdr::chat_session(&row.surface)?;
         let worktree = dir.canonicalize().ok()?;
+        let transcript = if row.kind == "orch" {
+            match recorded_orchestrator(&bus, project) {
+                Some((id, kind, path)) => {
+                    if id != session_id || kind != agent { return None; }
+                    path.or_else(|| (agent == "claude").then(|| chat_transcript_path(&worktree, &session_id)))?
+                }
+                None if agent == "claude" => chat_transcript_path(&worktree, &session_id),
+                None => return None,
+            }
+        } else if agent == "claude" {
+            chat_transcript_path(&worktree, &session_id)
+        } else {
+            sessions::live_transcript_path(&worktree, &session_id, &agent)?
+        };
+        if !transcript.is_absolute() { return None; }
+        let expected_claude = agent == "claude" && transcript == chat_transcript_path(&worktree, &session_id);
+        if !expected_claude && !sessions::transcript_matches(&transcript, &worktree, &session_id, &agent) {
+            return None;
+        }
         let binding = Self {
             project: project.to_string(),
             machine: local,
@@ -622,6 +666,8 @@ impl ChatBinding {
             pane: row.surface.clone(),
             session_id,
             worktree,
+            agent,
+            transcript,
         };
         // A new conversation may have no transcript until the first prompt.
         // Older herdr replies without cwd need the worktree-specific file.
@@ -643,11 +689,15 @@ impl ChatBinding {
     }
 
     pub(crate) fn path(&self) -> PathBuf {
-        chat_transcript_path(&self.worktree, &self.session_id)
+        self.transcript.clone()
     }
 
     pub(crate) fn current(&self) -> bool {
         Self::resolve(&self.project, &self.seat, Some(&self.machine)).as_ref() == Some(self)
+    }
+
+    pub(crate) fn matches_request(&self, project: &str, pane: &str, session: Option<&str>) -> bool {
+        self.project == project && self.pane == pane && session == Some(self.session_id.as_str())
     }
 }
 
@@ -859,6 +909,7 @@ pub(crate) fn skippable_big_row(line: &str) -> bool {
         Ok(row) => !matches!(
             row.kind.as_deref(),
             Some("user") | Some("assistant") | Some("system") | Some("queue-operation")
+                | Some("response_item") | Some("session_meta") | Some("turn_context") | Some("event_msg") | None
         ),
         Err(_) => false,
     }
@@ -888,6 +939,7 @@ where
     let mut repl_calls: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
     let mut receipt_texts: Vec<String> = Vec::new();
     let mut turn_ended = false;
+    let mut provider_seen = false;
     let mut meta = ChatMeta {
         context: chat_context(None, context_window),
         ..ChatMeta::default()
@@ -901,6 +953,23 @@ where
             Ok(v) => v,
             Err(_) => continue,
         };
+        if !provider_seen && (matches!(v["type"].as_str(), Some("response_item" | "session_meta" | "turn_context" | "event_msg"))
+            || v.get("role").is_some()) {
+            meta.context = chat_context(None, 0);
+            provider_seen = true;
+        }
+        let v = sessions::chat_row(v);
+        if v["type"] == "provider_meta" {
+            if let Some(value) = v["model"].as_str() { meta.model = value.into(); }
+            if let Some(value) = v["version"].as_str() { meta.version = value.into(); }
+            if let Some(value) = v["branch"].as_str() { meta.branch = value.into(); }
+            if let Some(value) = v["window"].as_u64() { meta.context.window = value; }
+            if let Some(value) = v["tokens"].as_u64() {
+                meta.guard.push(value);
+                meta.context = chat_context(meta.guard.report(), meta.context.window);
+            }
+            continue;
+        }
         // The receipt channel: RAW arrival truth, before display filtering. Plain user rows
         // and queue enqueues both prove a send arrived, whatever the display decides to show.
         match v.get("type").and_then(|t| t.as_str()) {
@@ -1573,6 +1642,8 @@ mod orch_session_tests {
             pane: "w1:p1".into(),
             session_id: "sid".into(),
             worktree,
+            agent: "claude".into(),
+            transcript: PathBuf::from("/missing/sid.jsonl"),
         };
         assert!(binding.matches_worktree(Some(&binding.worktree)));
         assert!(!binding.matches_worktree(binding.worktree.parent()));

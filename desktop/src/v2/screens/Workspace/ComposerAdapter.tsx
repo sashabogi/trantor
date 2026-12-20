@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Composer } from "../../../features/chat/Composer";
 import { modelLabel } from "../../../features/chat/modelLabel";
+import { useSessionModels } from "../../../features/chat/useSessionModels";
 import { brandOfModel, modelLabel as vendorModelLabel } from "../../ui/identity";
 import { useBoundChat, sendEcho, canSendDraft, composerDraftApi, draftSlots, emptyDraft, flushSaves, isEmptyDraft, scheduleSave, type ComposerDraft } from "../../../features/chat/composerDraft";
 import { useSavedPrompts } from "../../../features/chat/savedPrompts";
@@ -130,6 +131,7 @@ function SessionComposer(p: ClassicProps & {
   }, [focusReview, reviewDraft]);
   const value = current.text;
   const [note, setNote] = useState<string | null>(null);
+  const sessionModels = useSessionModels(p.target, p.agent ?? "claude");
   const [effort, setEffort] = useState<string | null>(null);
   const harness = useHarness(p.project);
   useEffect(() => {
@@ -255,14 +257,18 @@ function SessionComposer(p: ClassicProps & {
   // The pick is per project and saved before the slash command, exactly as the classic composer does it.
   const pickModel = (v: string) => {
     if (!ready()) return;
+    if (p.agent === "codex") {
+      void control(async () => { await sessionModels.set(v); p.onDispatch("model", v); });
+      return;
+    }
     void invoke("project_model_pick", { project: p.project, model: v })
       .catch(e => setNote(`Model not saved for this project: ${String(e)}`))
       .then(() => control(() => line(`/model ${v}`)));
     p.onDispatch("model", v);
   };
-  const claude = isClaudeHosted(p.model);
+  const claude = p.agent ? p.agent === "claude" : isClaudeHosted(p.model);
   const frac = p.context.frac;
-  const shown = note ?? mode.error ?? harness.error;
+  const shown = note ?? sessionModels.error ?? mode.error ?? harness.error;
   const modeProps = mode.supported ? {
     mode: mode.mode, modeChoices: mode.choices, onModeChange: (value: string) => control(() => mode.set(value)),
     modeReading: mode.reading, modeHint: mode.unverifiedNote, onModeMenuOpen: mode.read,
@@ -275,7 +281,7 @@ function SessionComposer(p: ClassicProps & {
           permissionHeading={PERMISSION_HEADING}
           label="Message the orchestrator" placeholder="Message the orchestrator (⇧⏎ new line)"
           agent="orchestrator" model={{ id: p.model || "unknown", label: shownModel(p.model) }}
-          modelChoices={claude ? MODEL_CHOICES : undefined} modelValue={modelChoiceOf(p.model || "")} onModelChange={pickModel}
+          modelChoices={claude ? MODEL_CHOICES : sessionModels.models} modelValue={claude ? modelChoiceOf(p.model || "") : p.model} onModelChange={pickModel}
           effort={claude ? effort : undefined} effortChoices={EFFORT_CHOICES} onEffortChange={pickEffort}
           permission={harness.auto && mode.supported && !liveAuto ? undefined : harness.permission}
           permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.permission ? pickPermission : undefined}

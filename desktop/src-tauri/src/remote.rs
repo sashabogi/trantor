@@ -828,6 +828,15 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
     if prompt["kind"] == "crew" {
         return crew::deliver(&prompt, &seat, enabled(), &crew::LiveRunner, &execution).await;
     }
+    let bound_seat = seat.clone();
+    let expected = prompt["session"].as_str().unwrap_or_default().to_string();
+    let binding = tokio::task::spawn_blocking(move || {
+        chat::ChatBinding::resolve(&bound_seat.project, &bound_seat.agent, None)
+            .filter(|b| b.matches_request(&bound_seat.project, &bound_seat.surface, Some(&expected)))
+    }).await.ok().flatten();
+    let Some(binding) = binding else {
+        return json!({"outcome":"not_ready", "error":"The session changed; refresh before sending."});
+    };
     if prompt["kind"] == "answer" {
         let pane = seat.surface.clone();
         let current = tokio::task::spawn_blocking(move || still_hosted(&seat))
@@ -843,6 +852,7 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
                     &crate::desktop_bus_dir().join("asks"),
                     || pane_blocked(&pane),
                     |keys| {
+                        if !binding.current() { return Err("Chat session changed".into()); }
                         if !execution.begin() { return Err(CLAIM_LOST.into()); }
                         panes::press_keys(&pane, keys)
                     },
@@ -859,6 +869,7 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
                 &prompt,
                 &crate::desktop_bus_dir().join("asks"),
                 |session, keys| async move {
+                    if !binding.current() { return Err("Chat session changed".into()); }
                     if !execution.begin() { return Err(CLAIM_LOST.into()); }
                     asks::ask_answer_session(session, keys).await
                 },
@@ -880,7 +891,7 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
                         error: Some("Phone relay is off; nothing was typed.".into()),
                     };
                 }
-                if still_hosted_surface(&surface) {
+                if binding.current() && still_hosted_surface(&surface) {
                     if !execution.begin() {
                         return panes::PromptDelivery { outcome: "not_ready", error: Some(CLAIM_LOST.into()) };
                     }
@@ -1175,10 +1186,10 @@ pub(crate) fn start(app: tauri::AppHandle) {
                     let mirror = mirrors.entry(key).or_default();
                     let connection = connections.get(&base).copied().unwrap_or(0);
                     mirror.reconnected(connection);
-                    if let Some(session) = chat::orch_session_id(&seat.project) {
-                        if let Ok(path) =
-                            chat::orchestrator_transcript_path(&seat.project, &session)
+                    if let Some(binding) = chat::ChatBinding::resolve(&seat.project, &seat.agent, None) {
+                        let session = binding.session_id.clone();
                         {
+                            let path = binding.path();
                             let read = mirror.read(&session, &path);
                             if let Some(line) = mirror.note_read(&seat.project, &read) {
                                 eprintln!("{line}");
@@ -1193,9 +1204,13 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         let map = statuses.get_or_insert_with(herdr::agent_statuses);
                         mirror.observe(
                             &session, map.as_ref(), &seat.surface, epoch_millis(),
-                            || asks::open_prompt(&crate::desktop_bus_dir().join("asks"), &session),
+                            || if binding.agent == "claude" {
+                                asks::open_prompt(&crate::desktop_bus_dir().join("asks"), &session)
+                            } else { asks::OpenPrompt::Unknown },
                             || panes::visible_screen(&seat.surface),
                         );
+                    } else {
+                        *mirror = Mirror { connection, ..Mirror::default() };
                     }
                 }
                 mirrors.retain(|key, _| hosts.contains(key));
@@ -1242,3 +1257,7 @@ mod tests;
 #[cfg(test)]
 #[path = "remote_delta_tests.rs"]
 mod delta_tests;
+
+#[cfg(test)]
+#[path = "remote_provider_tests.rs"]
+mod provider_tests;

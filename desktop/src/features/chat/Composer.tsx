@@ -37,6 +37,7 @@ type LongRunState = {
 import { UserMessage } from "../../v2/chat/UserMessage";
 import { brandFor } from "../../shared/Avatar";
 import { modelLabel } from "./modelLabel";
+import { useSessionModels } from "./useSessionModels";
 
 const MODELS = [
   { value: "default", label: "default" },
@@ -304,9 +305,10 @@ export function composerTakesDrop(hit: Element | null, root: Element | null): bo
 // named and this handler's verdict, so a misrouted drop is diagnosed from the log alone.
 const traceDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
 
-export function Composer({ project, target, live, liveWhy, blockedAsk, model, modelSource, working, userTexts, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
+export function Composer({ project, target, agent = "claude", live, liveWhy, blockedAsk, model, modelSource, working, userTexts, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
   project: string;
   target: string | null;
+  agent?: string;
   /** Is there an agent behind the pane to talk to (#5477)? Drives every input, with `liveWhy`
    *  naming the reason when there is not — a pane row that exists while its agent exited is the
    *  dead surface this exists to catch. */
@@ -394,6 +396,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   const [effort, setEffortValue] = useState("");
   const [effortSource, setEffortSource] = useState<Provenance>("unknown");
   const [error, setError] = useState<string | null>(null);
+  const sessionModels = useSessionModels(target, agent);
   const [longRun, setLongRun] = useState<LongRunState>({
     known: false,
     on: false,
@@ -688,6 +691,10 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
   // #11657: the pick is PER PROJECT (CC writes /model to the user file), so it lands in this
   // project's settings and arms the user-file restore (project_model.rs) BEFORE the slash command.
   const pickModel = (v: string) => {
+    if (agent === "codex") {
+      void sessionModels.set(v).then(() => onDispatch("model", v)).catch(e => setError(String(e)));
+      return;
+    }
     void invoke("project_model_pick", { project, model: v })
       .catch(e => setError(`model not saved for this project: ${String(e)}`))
       .then(() => line(`/model ${v}`));
@@ -811,10 +818,10 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
           label="model"
           value={model}
           source={modelSource}
-          options={MODELS}
+          options={agent === "claude" ? MODELS : sessionModels.models}
           onPick={pickModel}
           disabled={!live}
-          why={liveWhy}
+          why={sessionModels.error ?? liveWhy}
           icon={modelMark(model)}
           display={model ? modelLabel(model).short : undefined}
           detail={model ? modelLabel(model).full : undefined}
@@ -823,7 +830,7 @@ export function Composer({ project, target, live, liveWhy, blockedAsk, model, mo
           label="effort"
           value={effort}
           source={effortSource}
-          options={EFFORTS.map(e => ({ value: e, label: e }))}
+          options={agent === "claude" ? EFFORTS.map(e => ({ value: e, label: e })) : []}
           onPick={pickEffort}
           disabled={!live}
           why={liveWhy}
