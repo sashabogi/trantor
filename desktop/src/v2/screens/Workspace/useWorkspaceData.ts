@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Card, FileHold, HubClient, Message, Peer, Proposal } from "../../../shared/api/client";
 import { isPendingAskMessage } from "../../../shared/attention";
+import { addressedToMe } from "../../../features/inbox/needsYou";
 import { onSeenChange } from "../../../shared/seen";
 import { useTasks } from "../../../shared/tasks";
 import { usePendingHolds } from "../../../shared/FileHolds";
@@ -114,7 +115,7 @@ function useProjectSignals(client: HubClient, project: string) {
         me = identity;
         const mail = await client.inbox(me);
         if (!alive) return;
-        const mine = (mail.messages ?? []).filter(m => m.to === me && (!m.project || m.project === project));
+        const mine = (mail.messages ?? []).filter(m => addressedToMe(m, me) && (!m.project || m.project === project));
         setMessages(prev => keepSame(prev, mine));
       } catch {
         // Keep last known messages while offline or when identity is unavailable.

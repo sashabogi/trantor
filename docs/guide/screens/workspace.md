@@ -98,6 +98,8 @@ Header buttons:
 
 The transcript folds tool work into short lines ("Ran 2 commands", "Explored 1 file") that expand on click, and shows questions the orchestrator asked you with your answers.
 
+A question the orchestrator files for you (to you as the owner or a person on the roster) shows at the end of the transcript with its quick answers and a reply box. Answering it here is the same as answering it in the [Inbox](inbox.md): the question leaves both, and your phone. An ask id the orchestrator mentions, like `ask #52923`, is a link that opens that question in the Inbox.
+
 The composer at the bottom says **Message the orchestrator (⇧⏎ new line)**. Under it:
 
 - **The agent chip** (for example **Full auto**). It sets how the orchestrator's next session handles permissions: **Ask before acting**, **Act without asking** or **Full auto**. When the live mode can be read, it also offers the agent's own modes, like Plan or Accept edits.

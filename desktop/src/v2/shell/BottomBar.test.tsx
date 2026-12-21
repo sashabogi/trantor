@@ -629,8 +629,9 @@ describe("fleet Inbox waiting source (#16266)", () => {
     vi.spyOn(client, "tasks").mockResolvedValue([]);
     vi.spyOn(client, "holds").mockResolvedValue({ holds: [] });
     vi.spyOn(client, "inbox").mockResolvedValue({ messages: kind === "question" ? [
-      { id: 162661, from: "trantor-duty", to: "owner", kind: "ask", project: "trantor-duty", text: "Please choose the next step", ts: now - 13 * 3600_000 },
-      { id: 162662, from: "other", to: "person:someone-else", kind: "ask", project: "other", text: "Not your question", ts: now },
+      // #17577: the hub routes owner and person asks here under their stored addressee; a broadcast is still nobody's.
+      { id: 162661, from: "trantor-duty", to: "person:sasha", kind: "ask", project: "trantor-duty", text: "Please choose the next step", ts: now - 13 * 3600_000 },
+      { id: 162662, from: "other", to: "all", kind: "status", project: "other", text: "Not your question", ts: now },
     ] : [], cursor: 0 });
     vi.spyOn(client, "proposals").mockResolvedValue({ proposals: kind === "proposal" ? [
       { id: 162663, session: "external-tool", project: "other-project", scope: "restart", condition: "dead", exclusions: "live", status: "pending", ts: now },

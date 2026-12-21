@@ -4,9 +4,12 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { Link, LinkResolver } from "../../shared/linkify";
 import { linkResolverFor } from "../../shared/linkify";
+import { openAskFor } from "../../features/inbox/openAsks";
+import { questionKey } from "../../features/inbox/needsYou";
 import type { Navigate } from "../routes";
 import { openLink, openLinkDeps, type OpenLinkDeps } from "../shell/openLink";
 import { openInBrowserTab } from "../shell/openInBrowserTab";
+import { openInboxItem } from "../shell/inboxIntent";
 import { setOpenIntent } from "../shell/openIntent";
 
 export type LinkContextValue = {
@@ -43,6 +46,13 @@ export function ChatLinks({ project, navigate, seat, deps, browserOpen = openInB
     return {
       resolver: linkResolverFor(project),
       open: (link, modifiers) => {
+        // #17577: an ask id opens that ask in the Inbox, where its answer controls live.
+        const id = Number(link.href);
+        if (link.kind === "card" && openAskFor(project, id)) {
+          openInboxItem(questionKey(id));
+          navigate("inbox");
+          return;
+        }
         const action = link.kind === "url" && /^https?:\/\//i.test(link.href) && !modifiers?.metaKey
           ? browserOpen(project, link.href)
           : openLink(project, link, wired, seat);

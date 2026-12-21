@@ -14,6 +14,8 @@ test("the shared brief routes operator decisions when they arise, including on b
   const brief = orchestratorBrief();
   assert.match(brief, /As soon as a question or decision.*operator or project owner.*relay_ask.*person:<id>.*owner.*named manager/);
   assert.match(brief, /also ask in the session, but never leave it there alone/);
+  // #17577: the operator could not find an ask the orchestrator said was "in Trantor".
+  assert.match(brief, /ask waits in the operator’s Inbox: say "in your Inbox" and name the ask id \(ask #123\), never "in Trantor"/);
   assert.ok(upsertBriefBlock(upsertBriefBlock("", "old brief")).includes(brief));
 });
 

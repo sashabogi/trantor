@@ -6,6 +6,7 @@ import {
   type Message, type OverseerStatus, type Peer, type Proposal,
 } from "../../../shared/api/client";
 import { hasSeen, onSeenChange } from "../../../shared/seen";
+import { addressedToMe } from "../../../features/inbox/needsYou";
 import { orchRestorables, type RestorableSession } from "../../../features/workspace/herdr";
 import { dismissedSessionsApi } from "../../../features/workspace/dismissedSessions";
 import { visibleRestorables } from "../../../features/workspace/restorables";
@@ -54,7 +55,7 @@ export function useDashboardData(client: HubClient) {
   const peers = usePoll<Peer[]>(() => client.peers(), [client], 15_000, []);
   const proposals = usePoll<Proposal[]>(() => client.proposals({ status: "pending" }).then(r => r.proposals ?? []), [client], SLOW_MS, []);
   const holds = usePoll<FileHold[]>(() => client.holds().then(r => r.holds), [client], SLOW_MS, []);
-  const mail = usePoll<Message[]>(() => client.inbox(identity.value).then(r => (r.messages ?? []).filter(m => m.to === identity.value)),
+  const mail = usePoll<Message[]>(() => client.inbox(identity.value).then(r => (r.messages ?? []).filter(m => addressedToMe(m, identity.value))),
     [client, identity.value], 30_000, [], !!identity.value);
   const econ = usePoll<Economics | null>(() => client.economics(), [client], SLOW_MS, null);
   const machines = useMachineHealthReading(client);

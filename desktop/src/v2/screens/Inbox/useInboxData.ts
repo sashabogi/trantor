@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { addressedToMe } from "../../../features/inbox/needsYou";
 import type { FileHold, HubEvent, IntakeTicket, HubClient, Message, Peer, Proposal } from "../../../shared/api/client";
 
 type InboxData = {
@@ -36,7 +37,7 @@ export function useInboxData(client: HubClient) {
         ]);
         if (!alive || revision <= applied) return;
         applied = revision;
-        setData({ me, intake, filings, messages: (mail.messages ?? []).filter(message => message.to === me), peers,
+        setData({ me, intake, filings, messages: (mail.messages ?? []).filter(message => addressedToMe(message, me)), peers,
           proposals: proposals.proposals ?? [], holds: holds.holds ?? [], loaded: true, loading: false, error: "" });
       } catch (reason) {
         if (alive && revision > applied) {

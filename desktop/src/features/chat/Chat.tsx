@@ -21,6 +21,9 @@ import { clearQueuedEchoes, useChatInput, useLocalEchoes, type ChatBinding } fro
 import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
+import { OperatorAsk } from "./OperatorAsk";
+import { sidecarAskCovered } from "./operatorAsks";
+import { useOpenAsks } from "../inbox/openAsks";
 import { MultiAskCard } from "./MultiAskCard";
 import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
 import { askLeadIn, CC_LEAD_IN, declaredFromQuestion, selectChips, trimAsk, type DeclaredAsk } from "./suggestions";
@@ -1075,6 +1078,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const locked = blocked || !!(pendingAsk && !busAsk && !pendingAsk.dialog);
   const live = useLiveAsk(showPrompts || busAsk ? pendingAsk : null, binding?.pane, invokeFn);
   const activeLiveAsk = live?.dialog ? null : live;
+  // #17577: the operator's open asks ride the bus, and the card that answers them replaces the
+  // sidecar's bare copy of the same question rather than printing beside it.
+  const openAsks = useOpenAsks(project);
+  const bareAsk = busAsk ? activeLiveAsk?.questions[0]?.question : undefined;
+  const sidecarCovered = bareAsk !== undefined && sidecarAskCovered(openAsks, bareAsk);
   const permission = blocked && live?.dialog?.kind === "permission" ? live : null;
   const [snapshot, setSnapshot] = useState<{ source: LiveAsk; offer: LiveAsk } | null>(null);
   useEffect(() => {
@@ -1113,10 +1121,10 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     return () => { reading = false; };
   }, [unknown, active, binding, invokeFn]);
   useEffect(() => {
-    if (readingTop.current !== null || !(live || showTerminal)) return;
+    if (readingTop.current !== null || !(live || showTerminal || openAsks.length)) return;
     if (v2) restoreScroll();
     else foot.current?.scrollIntoView({ behavior: "smooth" });
-  }, [live, showTerminal, preview, v2, restoreScroll]);
+  }, [live, showTerminal, openAsks.length, preview, v2, restoreScroll]);
   const openAsk: OpenQuestion | null = activeLiveAsk
     ? { tool_id: activeLiveAsk.tool_use_id ?? askKey(activeLiveAsk), questions: activeLiveAsk.questions }
     : null;
@@ -1596,7 +1604,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         )}
         {!history && !v2 && <EchoConversation project={project} target={target} userTexts={userTexts} working={working} onSent={sync}
           send={(text, target) => invokeFn("pane_send", { target, text })} />}
-        {activeLiveAsk && (
+        {activeLiveAsk && !sidecarCovered && (
           <div key={JSON.stringify([askKey(activeLiveAsk), activeLiveAsk.ts, activeLiveAsk.questions])} className={`mb-3 ${v2 ? "px-4" : ""}`}>
             <div className="mb-1 text-[length:calc(10.5px*var(--chat-scale,1))] uppercase tracking-wider text-tr-muted">
               session · {activeLiveAsk.session_id.slice(0, 8)}
@@ -1605,6 +1613,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               : <LiveAskCard ask={activeLiveAsk} onAnswer={answerAsk} invokeFn={invokeFn} />}
           </div>
         )}
+        <OperatorAsk project={project} enabled={!history && seat === "orchestrator" && !machine} className={v2 ? "px-4" : ""} />
         {showTerminal && !(seat === "orchestrator" && !machine && startupTrust) && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}

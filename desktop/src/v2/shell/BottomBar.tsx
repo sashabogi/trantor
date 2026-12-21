@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Bell, RefreshCw, Server } from "lucide-react";
 import type { Card, FileHold, HubClient, MachinesHealthReport, Message, Peer, Proposal } from "../../shared/api/client";
 import { rankFleetSeats } from "../../shared/attention";
-import { inboxItemSession, makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
+import { addressedToMe, inboxItemSession, makeInboxItems, needsYouItems, rankInboxItems } from "../screens/Inbox/model";
 import { onSeenChange } from "../../shared/seen";
 import { agoLabel, chipFrom, isStale, type BalanceChip } from "../../features/fleet/balanceChips";
 import { BrandMark } from "../../features/fleet/BrandMark";
@@ -418,7 +418,7 @@ export function BottomBar({
           if (!alive || !identity?.trim()) return;
           me = identity;
           const mail = await client.inbox(me);
-          if (alive) setMessages((mail.messages ?? []).filter(m => m.to === me));
+          if (alive) setMessages((mail.messages ?? []).filter(m => addressedToMe(m, me)));
         } catch {
           // Keep existing messages if identity or inbox is unavailable.
         }

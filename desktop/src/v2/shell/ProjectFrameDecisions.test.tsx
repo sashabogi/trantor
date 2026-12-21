@@ -73,6 +73,20 @@ it("counts this project's questions, proposals and held edits and opens the Inbo
   expect(takeInboxProject()).toBeNull();
 });
 
+// #17577: the operator's session is not named "owner"; the hub routes the ask to them under its stored addressee.
+it("counts an operator ask the hub routed to the signed-in operator, and opens the Inbox on it", async () => {
+  mockIPC(command => command === "identity_name" ? "sasha@mac" : command === "ci_status" ? JSON.stringify(ci) : null);
+  messages = [{ id: 52923, ts: Date.now(), from: "MacBook-Pro-M1:trantor", to: "owner", kind: "ask", text: "Push main to GitHub now?",
+    project: "trantor", refs: [17577], inboxQuestion: { state: "open" } }];
+  const navigate = await render();
+  const button = decisions();
+  expect(button?.textContent).toContain("1 decision in trantor");
+  expect(button?.textContent).not.toContain("no decisions");
+  await act(async () => button?.click());
+  expect(navigate).toHaveBeenCalledWith("inbox");
+  expect(takeInboxProject()).toBe("trantor");
+});
+
 it("marks the Code tab only when the project's CI failed", async () => {
   await render();
   expect(host.querySelector("[data-ci-failed]")).toBeNull();

@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Search, Sparkles } from "lucide-react";
 import { filterSavedPrompts, useSavedPrompts, type SavedPrompt } from "../../features/chat/savedPrompts";
 import { localSessions, type Card, type FileHold, type HubClient, type Message, type Peer, type Proposal } from "../../shared/api/client";
+import { addressedToMe } from "../../features/inbox/needsYou";
 import { onAttentionSeenChange, seatSeenAt, type Attention } from "../../shared/attention";
 import { onSeenChange } from "../../shared/seen";
 import { useMachineNames } from "../../features/machines/MachineName";
@@ -127,7 +128,7 @@ export function JumpPalette({
             const me = await invoke<string>("identity_name", { base: client.baseUrl });
             if (!me?.trim()) return [];
             const mail = await client.inbox(me);
-            return (mail.messages ?? []).filter(m => m.to === me);
+            return (mail.messages ?? []).filter(m => addressedToMe(m, me));
           } catch {
             return [];
           }

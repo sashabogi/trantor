@@ -7,6 +7,7 @@ import { onSeenChange } from "../../../shared/seen";
 import { usePeers } from "../../../shared/presence";
 import { useTasks } from "../../../shared/tasks";
 import { useMachinesHealth } from "../../../features/fleet/MachineHealth";
+import { addressedToMe } from "../../../features/inbox/needsYou";
 import { useBalances } from "../../shell/useBalances";
 import { sessionsNeedingYou, toSeatViews, type SeatView } from "./model";
 
@@ -31,7 +32,7 @@ function useNeedsYou(client: HubClient, cards: Card[]): Set<string> {
             if (!identity?.trim()) return [];
             me = identity;
             const inbox = await client.inbox(me);
-            return (inbox.messages ?? []).filter(m => m.to === me);
+            return (inbox.messages ?? []).filter(m => addressedToMe(m, me));
           } catch {
             return [];
           }

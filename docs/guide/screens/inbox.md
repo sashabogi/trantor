@@ -27,6 +27,7 @@ Select an item to see it in full on the right: who asked, when, the whole questi
 - **Quick answer** gives one click replies: **Go ahead**, **No** and **Hold off for now**.
 - Or type an answer in your own words. The agent reads exactly what you write. Press Enter to send.
 - A **Proposal** has **Approve** and **Deny** instead.
+- An orchestrator's question to you also shows in the project's [Chat](workspace.md), with the same quick answers and a reply box. Answering it there is the same as answering it here.
 - The icon at the top right opens the whole conversation.
 
 The note at the bottom left says it: the same list is on your phone. Answer in either place and the other updates. See [The phone companion](../phone.md).

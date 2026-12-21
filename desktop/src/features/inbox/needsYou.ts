@@ -80,10 +80,13 @@ const CLOSED = new Set(["done", "failed", "stale", "cancelled"]);
 const openRefs = (message: Message, cards: readonly Card[]) =>
   (message.refs ?? []).filter(id => cards.some(card => card.id === id && !CLOSED.has(card.status)));
 
+/** The Inbox item key of the question a bus message carries: how a link names "this ask". */
+export const questionKey = (id: number): string => `message-${id}`;
+
 function messageItem(message: Message, input: InboxModelInput): MessageItem {
   const refs = openRefs(message, input.cards);
   return {
-    key: `message-${message.id}`, kind: "question", message, ts: message.ts,
+    key: questionKey(message.id), kind: "question", message, ts: message.ts,
     project: message.project ?? "", from: message.from, title: message.text,
     unblocks: refs.length,
     unblockLabel: refs.length ? `Unblocks ${refs.map(id => `#${id}`).join(" and ")}` : "Waiting on your answer",
@@ -111,6 +114,13 @@ function proposalItem(proposal: Proposal): ProposalItem {
 
 // Input messages have already been scoped to the signed-in mailbox by the caller.
 export const asksSomething = isOperatorQuestion;
+
+/** #17577: what `/inbox?session=<me>` hands back that is the READER'S own. An operator question keeps
+ *  its stored addressee (`owner` or `person:<id>`) when the hub routes it to this identity, so a bare
+ *  `to === me` filter dropped every ask the hub delivered. The hub has already decided who reads it;
+ *  a broadcast is still nobody's Inbox. */
+export const addressedToMe = (message: Pick<Message, "to" | "kind">, me: string): boolean =>
+  message.to === me || asksSomething(message);
 
 /** Completion deliveries belong to conversations, never Needs you. */
 export function isDeliveryMessage(message: Pick<Message, "kind">): boolean {

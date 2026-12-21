@@ -844,7 +844,7 @@ server.tool("relay_ask", "Ask a blocking question without forfeiting the contrac
     const payload = { from: SESSION, project: PROJECT, kind: "ask", text: `❓ ask on #${card}: ${question}`, ...(options ? { options } : {}) };
     if (to === "owner" || to.startsWith("person:")) {
       const sent = await api("POST", "/send", { ...payload, to });
-      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to}${sent.request ? ` on request #${sent.request}` : ""}. Your turn stays owed; the answer resumes this session. End your turn now.` }] };
+      return { content: [{ type: "text", text: `ask #${sent.id} sent to ${to}${sent.request ? ` on request #${sent.request}` : ""}. It waits in the operator's Inbox: tell them "in your Inbox" and name the ask id, never "in Trantor". Your turn stays owed; the answer resumes this session. End your turn now.` }] };
     }
     if (to === "recorder") {
       if (task.source !== "capture" || KIND.kind !== "orch") return { content: [{ type: "text", text: "Only the orchestrator can ask the recorder on a Capture ticket. Seats should ask their orchestrator with to: crew." }], isError: true };
