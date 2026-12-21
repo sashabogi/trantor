@@ -99,7 +99,7 @@ async function runHook(source, storedSession, sessionId = "live-session") {
 // A restored Claude must also clear the prior provider's session and orchestrator binding.
 const strip = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "TRANTOR_SEAT", "RELAY_AGENT",
-  "CODEX_THREAD_ID", "KIMI_SESSION_ID", "TRANTOR_ORCH_BINDING"];
+  "CODEX_THREAD_ID", "KIMI_SESSION_ID", "KIMI_CODE_SESSION_ID", "TRANTOR_ORCH_BINDING"];
 const resumePrefix = ["env", ...strip.flatMap(name => ["-u", name]),
   "RELAY_AGENT=", "TRANTOR_SEAT=", `CLAUDE_PROJECT_DIR=${projectDir}`,
   "RELAY_SESSION=restore-host:trantor", "RELAY_PROJECT=trantor", `RELAY_URL=${hub.base}`,

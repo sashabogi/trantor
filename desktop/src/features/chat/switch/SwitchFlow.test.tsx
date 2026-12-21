@@ -18,7 +18,7 @@ const agents: AgentStatus[] = ["claude", "codex", "kimi", "glm", "deepseek", "cu
 }));
 const catalogModel = (id: string) => modelsForAgent(agents.find(agent => agent.id === id)!)[id === "claude" || id === "codex" ? 1 : 0].value;
 let started: { agent: string; model: string }[];
-let kimiLoggedIn: boolean;
+let kimiState: "not_logged_in" | "connected" | "expired";
 let host: HTMLDivElement, root: Root;
 let settings: SwitchSettings;
 let records: ReturnType<typeof parseRuns>;
@@ -66,7 +66,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   settings = { ...DEFAULT_SWITCH_SETTINGS, models: { claude: catalogModel("claude"), codex: catalogModel("codex"), glm: catalogModel("glm"), deepseek: catalogModel("deepseek") } };
-  started = []; kimiLoggedIn = false;
+  started = []; kimiState = "not_logged_in";
   records = []; calls = []; sends = []; projects = []; refuseStart = false; refuseSend = false; refuseHistory = false; prefs.clear(); draftSlots.reset();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   mockIPC((cmd, raw) => {
@@ -93,10 +93,11 @@ beforeEach(() => {
     if (cmd === "own_machine_names") return ["studio", "studio-id"];
     if (cmd === "agent_settings_status") return JSON.stringify({ default: null, agents });
     if (cmd === "provider_status") return JSON.stringify(agents.map(agent => ({ provider: agent.id === "glm" ? "zai" : agent.id,
-      state: agent.id === "kimi" && !kimiLoggedIn ? "not_logged_in" : "connected", auth: { present: agent.id !== "kimi" || kimiLoggedIn, artifact: "login" },
-      reason: agent.id === "kimi" && !kimiLoggedIn ? "Run kimi login on this host; signed in on netcup" : "Connected" })));
+      state: agent.id === "kimi" ? kimiState : "connected", auth: { present: agent.id !== "kimi" || kimiState !== "not_logged_in", artifact: "login" },
+      reason: agent.id !== "kimi" || kimiState === "connected" ? "Connected"
+        : kimiState === "expired" ? "Kimi token expired; run kimi login on this host" : "Run kimi login on this host; signed in on linuxbox" })));
     if (cmd === "hub_request" && args.path === "/capacity") return { status: 200, body: JSON.stringify({ ts: Date.now(), budgets: { providers: [
-      { machine: "netcup", provider: "kimi", ageMs: 0, ok: true, remainingPct: 99 },
+      { machine: "linuxbox", provider: "kimi", ageMs: 0, ok: true, remainingPct: 99 },
       ...agents.map(agent => ({ machine: "studio", provider: agent.id === "glm" ? "zai" : agent.id, ageMs: 0, ok: true, remainingPct: 42 })),
     ] } }) };
     if (cmd === "hub_request") return { status: 200, body: JSON.stringify({ ts: Date.now(), entries: [{ provider: "claude", windows: [{ name: "7d", usedPct: 58 }] }] }) };
@@ -290,12 +291,32 @@ it("uses catalog selects for every roster agent and persists an explicit GLM cho
   await click("Save starting models");
   expect(prefs.get("demo")?.models.glm).toBe(catalogModel("glm"));
 });
-it("refreshes Kimi login state on focus without enabling its absent adapter", async () => {
-  await mount(); kimiLoggedIn = true;
+it("refreshes Kimi login state on focus and enables its configured adapter", async () => {
+  await mount(); kimiState = "connected";
   await act(async () => window.dispatchEvent(new Event("focus")));
   await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
   const row = host.querySelector('[data-menu-label="Switch to Kimi"]');
-  expect(host.textContent).toContain("no orchestrator launch adapter");
+  expect(row).not.toBeNull();
+  expect(row?.textContent).not.toContain("no orchestrator launch adapter");
   expect(row?.textContent).not.toContain("Run kimi login");
+  expect(row?.getAttribute("aria-disabled")).not.toBe("true");
+  await click("Switch to Kimi");
+  expect(host.querySelector('[aria-label="Confirm agent switch"]')).not.toBeNull();
+  await click("Switch to Kimi");
+  expect(started).toEqual([{ agent: "kimi", model: "" }]);
+});
+it("disables Kimi with its login reason when focus refresh finds an expired token", async () => {
+  kimiState = "connected";
+  await mount();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
+  expect(host.querySelector('[data-menu-label="Switch to Kimi"]')?.getAttribute("aria-disabled")).not.toBe("true");
+  kimiState = "expired";
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  const row = host.querySelector('[data-menu-label="Switch to Kimi"]');
+  expect(row).not.toBeNull();
+  expect(row?.textContent).toContain("Kimi token expired; run kimi login on this host");
   expect(row?.getAttribute("aria-disabled")).toBe("true");
+  await click("Switch to Kimi");
+  expect(host.querySelector('[aria-label="Confirm agent switch"]')).toBeNull();
+  expect(started).toEqual([]);
 });

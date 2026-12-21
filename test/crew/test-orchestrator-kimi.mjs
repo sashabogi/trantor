@@ -1,3 +1,5 @@
+// The wire fixture preserves selected real Kimi Code 2.7.2 protocol-1.5 envelopes and Bash call/result shapes.
+// Bodies, IDs, model, times and paths are sanitized placeholders; state.json identity is created in isolated tests.
 import "../isolate-bus.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
