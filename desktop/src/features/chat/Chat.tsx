@@ -1,3 +1,4 @@
+import { assistantActivityKey } from "./assistantActivity";
 import { Button } from "../../v2/ui/Button";
 import { openWorkspaceSeat } from "../../v2/shell/seatIntent";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
@@ -1375,7 +1376,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // #14250: each prompt's reply line and worked time, on the same grouped list.
   const facts = promptFacts(grouped);
 
-  const assistantActivity = useMemo(() => JSON.stringify([...chat.turns].reverse().find(t => t.role === "assistant")) ?? "", [chat.turns]);
+  const assistantActivity = useMemo(() => assistantActivityKey(chat.turns), [chat.turns]);
   const headerState: ChatHeaderState = {
     title: sessionHeaderTitle({ project }),
     branch: chat.meta.branch,
@@ -1383,6 +1384,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     text: history ? null : wakeNote?.text ?? ticker,
     model: dial.model,
     agent: binding?.agent,
+    sessionId: binding?.sessionId,
     handoff: seat === "orchestrator" && target && !history ? {
       confirming: handoffConfirm,
       disabledReason: handoffBusy ? "A handoff is already running" : liveness.live ? null : liveness.why,

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 
-export type HandoffState = { project: string; id: string; state: "IDLE" | "ARMED" | "WRITING" | "WRITTEN" | "ENDED" | "OPENED" | "CLAIMED" | "RECAPPED" | "FAILED"; reason?: string | null };
+export type HandoffState = { project: string; id: string; state: "IDLE" | "ARMED" | "WRITING" | "WRITTEN" | "ENDED" | "OPENED" | "CLAIMED" | "RECAPPED" | "FAILED"; reason?: string | null; task?: string | null; claimantSessionId?: string | null };
 let records: HandoffState[] = [];
 const subscribers = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;

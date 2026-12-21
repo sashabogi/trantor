@@ -13,13 +13,13 @@ import { setOpenIntent } from "../../shell/openIntent";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { IconButton } from "../../ui/IconButton";
-import { ChatHeader, type SheetKind } from "./ChatHeader";
+import type { SheetKind } from "./ChatHeader";
+import { SessionHeader } from "./SessionHeader";
 import { ComposerAdapter } from "./ComposerAdapter";
 import { PromptTimeline } from "./PromptTimeline";
 import type { SeatView } from "./seatModel";
 import type { ReviewTarget } from "./chatColumnState";
 import type { Card, HubClient } from "../../../shared/api/client";
-import { sessionHeaderTitle } from "./sessionTitle";
 import { useTasks } from "../../../shared/tasks";
 import { CommitDetail } from "../Code/CommitDetail";
 import { DiffDocument, type ChatActs } from "../Code/SourceDocuments";
@@ -137,7 +137,7 @@ export function RightPanel({ chatVisible, reviewDraft, project, seat, orchestrat
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div data-chat-drop-target className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat chatVisible={chatVisible} key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onOpenTerminal={onClose} onDock={() => {}} deps={CHAT_DEPS}
-          renderHeader={state => <ChatHeader state={{ ...state, title: sessionHeaderTitle({ project, card: session ? null : card }), branch: state.branch || session?.branch || "" }}
+          renderHeader={state => <SessionHeader project={project} session={session} card={card} state={state}
             brand={session?.harness ?? orchestrator?.brand} actions={{ sheet, onSheet: setSheet, project,
               sessionId: session?.id ?? orchestrator?.session ?? null, onBranch: pickBranch, onClose }} />}
           emptyAction={wake ? <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /> : undefined} onClose={() => setSession(null)} /></ChatNoTray></ReviewDraftContext.Provider>

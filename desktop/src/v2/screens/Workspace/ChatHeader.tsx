@@ -55,6 +55,7 @@ export type ChatHeaderState = {
   /** The session's model: the avatar's brand reads it. The model NAME shows in the composer, not here (#14515). */
   model: string;
   agent?: string;
+  sessionId?: string;
   handoff: HandoffControl | null;
   onBack: (() => void) | null;
   title: string;

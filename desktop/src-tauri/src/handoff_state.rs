@@ -7,6 +7,9 @@ pub(crate) struct HandoffState {
     id: String,
     state: &'static str,
     reason: Option<String>,
+    task: Option<String>,
+    #[serde(rename = "claimantSessionId")]
+    claimant_session_id: Option<String>,
 }
 
 const CLAIM_TTL_SECONDS: u64 = 600;
@@ -25,6 +28,44 @@ fn record_state(record: &serde_json::Value, stamp: u64, now: u64) -> &'static st
             "written" => Some("WRITTEN"), "ended" => Some("ENDED"),
             "opened" => Some("OPENED"), "failed" => Some("FAILED"), _ => None,
         })).unwrap_or("WRITTEN")
+}
+
+fn handoff_task(record: &serde_json::Value) -> Option<String> {
+    if let Some(task) = record["state"]["task"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(task.to_string());
+    }
+    static TASK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let heading = TASK.get_or_init(|| regex::Regex::new(
+        r"(?i)^(?:#{1,6}\s+|\*\*)?TASK\b(?:\s*\([^)]*\))?(?:\*\*)?\s*(?::\s*(.*))?$"
+    ).expect("task heading regex"));
+    let mut in_task = false;
+    for raw in record["summary"].as_str()?.lines() {
+        let line = raw.trim();
+        if let Some(found) = heading.captures(line) {
+            in_task = true;
+            let inline = found.get(1).map_or("", |m| m.as_str()).trim();
+            if !inline.is_empty() { return Some(inline.to_string()); }
+            continue;
+        }
+        if !in_task || line.is_empty() { continue; }
+        let markdown_heading = line.split_once(' ').is_some_and(|(prefix, _)|
+            prefix.len() <= 6 && prefix.chars().all(|c| c == '#'));
+        if markdown_heading || line.chars().all(|c| !c.is_lowercase()) {
+            return None;
+        }
+        let task = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line);
+        return Some(task.trim_matches('*').trim().to_string());
+    }
+    None
+}
+
+fn claimant_session(record: &serde_json::Value, state: &str) -> Option<String> {
+    let owner = match state {
+        "CLAIMED" => &record["claim"],
+        "RECAPPED" => &record["consumedBy"],
+        _ => return None,
+    };
+    owner["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 fn read_states(dir: &Path) -> Vec<HandoffState> {
@@ -47,7 +88,9 @@ fn read_states_at(dir: &Path, now: u64) -> Vec<HandoffState> {
         let state = record_state(&record, stamp, now);
         let reason = record["states"].as_array().and_then(|states| states.last())
             .and_then(|s| s["reason"].as_str()).or(record["reason"].as_str()).map(str::to_string);
-        let item = HandoffState { project: project.to_string(), id: stem.to_string(), state, reason };
+        let claimant_session_id = claimant_session(&record, state);
+        let task = claimant_session_id.as_ref().and_then(|_| handoff_task(&record));
+        let item = HandoffState { project: project.to_string(), id: stem.to_string(), state, reason, task, claimant_session_id };
         if latest.get(project).is_none_or(|(prior, _)| stamp > *prior) {
             latest.insert(project.to_string(), (stamp, item));
         }
@@ -72,7 +115,7 @@ pub(crate) fn chain_begin(project: &str) {
     let mut chains = crate::lock_or_recover(&CHAINS);
     chains.retain(|c| c.snapshot.project != project);
     chains.push(ChainState { previous_id, snapshot: HandoffState {
-        project: project.to_string(), id: format!("{project}-live"), state: "WRITING", reason: None,
+        project: project.to_string(), id: format!("{project}-live"), state: "WRITING", reason: None, task: None, claimant_session_id: None,
     }});
 }
 
@@ -102,6 +145,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn task_and_claimant_come_from_read_only_handoff_metadata() {
+        use serde_json::json;
+        let mut record = json!({"state":{"task":"Structured task"},
+            "summary":"## TASK\nRepair session switching\n## STATE\nWaiting",
+            "claim":{"session_id":"successor"}, "consumedBy":{"session_id":"recapped-session"}});
+        let before = record.clone();
+        assert_eq!(handoff_task(&record).as_deref(), Some("Structured task"));
+        assert_eq!(claimant_session(&record, "CLAIMED").as_deref(), Some("successor"));
+        assert_eq!(claimant_session(&record, "RECAPPED").as_deref(), Some("recapped-session"));
+        assert_eq!(claimant_session(&record, "IDLE"), None);
+        assert_eq!(claimant_session(&record, "FAILED"), None);
+        assert_eq!(record, before);
+        record["state"]["task"] = json!(" ");
+        for summary in ["## TASK\nRepair session switching\n## STATE\nWaiting",
+            "**TASK**\n- Repair session switching", "TASK:\nRepair session switching",
+            "## TASK (what we're doing + the goal)\nRepair session switching",
+            "TASK: Repair session switching", "## TASK\n**Repair session switching**"] {
+            record["summary"] = json!(summary);
+            assert_eq!(handoff_task(&record).as_deref(), Some("Repair session switching"));
+        }
+        record["summary"] = json!("## TASK\n#17481 Repair session switching");
+        assert_eq!(handoff_task(&record).as_deref(), Some("#17481 Repair session switching"));
+        for summary in ["Raw operator text", "## TASK\n## STATE\nUnrelated state", "TASK:\nSTATE:\nUnrelated state"] {
+            record["summary"] = json!(summary);
+            assert_eq!(handoff_task(&record), None);
+        }
+    }
+
+    #[test]
     fn records_survive_app_restart_and_latest_state_wins() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agent-bus-out");
         let dir = root.join(format!("handoff-state-{}", std::process::id()));
@@ -127,6 +199,11 @@ mod tests {
             assert_eq!(states[0].state, expected);
             if expected == "FAILED" { assert_eq!(states[0].reason.as_deref(), Some("open refused")); }
         }
+        std::fs::write(&file, r#"{"consumed":true,"consumedBy":{"session_id":"successor"},"summary":"## TASK\nRepair switching"}"#).expect("task record");
+        let states = read_states_at(&dir, 300);
+        let wire = serde_json::to_value(&states[0]).unwrap();
+        assert_eq!(wire["task"], "Repair switching");
+        assert_eq!(wire["claimantSessionId"], "successor");
         std::fs::remove_dir_all(&dir).expect("fixture cleanup");
     }
 
@@ -163,7 +240,7 @@ mod tests {
     #[test]
     fn live_chain_ignores_prior_recap_and_yields_to_its_successor_record() {
         let fixture = |id: &str, state| HandoffState {
-            project: "p".into(), id: id.into(), state, reason: None,
+            project: "p".into(), id: id.into(), state, reason: None, task: None, claimant_session_id: None,
         };
         let mut chain = ChainState { previous_id: Some("p-1".into()), snapshot: fixture("p-live", "ARMED") };
         let prior = merge_states(vec![fixture("p-1", "RECAPPED")], std::slice::from_ref(&chain));
