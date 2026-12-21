@@ -348,6 +348,7 @@ pub fn run() {
             handoff_drill::handoff_drill_finish,
             asks::ask_drill_close,
             orchestrator_status,
+            pane_agent,
             live_orchestrators,
             orchestrator_states,
             genesis::project_dev_root,

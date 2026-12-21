@@ -211,6 +211,12 @@ mod live_orchestrator_tests {
     }
 }
 
+/// Display-only identity from herdr, independent of transcript registration and saved choices.
+#[tauri::command]
+pub(crate) fn pane_agent(pane: String) -> Option<String> {
+    herdr::agent_kind_and_status(&pane).0
+}
+
 /// Is the orchestrator mid-turn? Resolved by PANE id rather than by agent label, because "claude"
 /// is not unique — a crew could run one as a seat. The pane is.
 #[tauri::command]

@@ -19,6 +19,12 @@ const mount = async (state = base, brand?: string) => {
 };
 
 describe("ChatHeader", () => {
+  it("never substitutes the saved choice when the live pane agent is unknown", async () => {
+    await mount({ ...base, agent: null }, "claude");
+    expect(host.querySelector("[data-brand]")).toBeNull();
+    expect(host.querySelector('[role="img"]')?.textContent).toBe("OR");
+  });
+
   it("orders the avatar, truncated title and branch chip; the model name stays in the composer (#14515)", async () => {
     await mount();
     const header = host.querySelector("header")!;

@@ -667,6 +667,16 @@ mod tests {
     }
 
     #[test]
+    fn pane_identity_does_not_require_session_registration() {
+        let raw = serde_json::json!({"result": {"agent": {
+            "agent": "codex", "agent_status": "working"
+        }}}).to_string();
+        assert_eq!(session_from_agent_get(&raw), None);
+        assert_eq!(kind_and_status_from_agent_get(&raw),
+            (Some("codex".into()), Some("working".into())));
+    }
+
+    #[test]
     fn unknown_error_codes_surface_their_message_verbatim() {
         let raw = r#"{"error":{"code":"something_new","message":"the server grew a new refusal"}}"#;
         assert_eq!(map_prompt_response(raw).unwrap_err(), "the server grew a new refusal");

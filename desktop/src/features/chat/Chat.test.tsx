@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { Chat, type ChatDeps } from "./Chat";
+import { ChatHeader } from "../../v2/screens/Workspace/ChatHeader";
 import { SessionsPage } from "../../v2/screens/Settings/SessionsPage";
 import { takeWorkspaceSeat } from "../../v2/shell/seatIntent";
 import type { HerdrSeat } from "../workspace/herdr";
@@ -1901,7 +1902,7 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     vi.unstubAllGlobals();
   });
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
-  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]"), openTerminal?: () => void, agent = "claude") => {
+  const mount = async (screen: Promise<string> = Promise.resolve("Trust folder? [REDACTED]"), openTerminal?: () => void, agent = "claude", boundAgent: string | null = agent) => {
     const { deps, handlers } = makeDeps();
     const logs: string[] = [];
     const original = deps.invoke;
@@ -1910,10 +1911,14 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     deps.orchestratorOf = async () => ({ project: "p", agent: "orch", surface: "surf1", kind: "orch" });
     deps.Composer = ({ live }) => <button disabled={!live}>Send message</button>;
     deps.invoke = async <T,>(cmd: string, args?: InvokeArgs) => {
+      if (cmd === "pane_agent") {
+        // SAFETY: pane_agent returns the detected provider independently of the transcript.
+        return agent as T;
+      }
       if (cmd === "chat_watch") {
         const result = await original<{ current: number; generation: number; binding: { agent?: string } }>(cmd, args);
         // SAFETY: chat_watch retains its IPC shape; this fixture changes only the bound agent.
-        return { ...result, binding: { ...result.binding, agent } } as T;
+        return { ...result, binding: boundAgent === null ? null : { ...result.binding, agent: boundAgent } } as T;
       }
       if (cmd === "app_log" && args && "line" in args) logs.push(String(args.line));
       if (cmd === "ask_target") {
@@ -1934,12 +1939,17 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     const fire = async (event: string, payload: AskEventPayload | Status) => {
       await act(async () => { for (const cb of handlers.get(event) ?? []) cb({ payload }); });
     };
-    await act(async () => { root.render(<Chat onOpenTerminal={openTerminal} project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
+    await act(async () => { root.render(<Chat renderHeader={state => <ChatHeader state={state} brand="claude" />} onOpenTerminal={openTerminal} project="p" dock="pane" variant="v2" onDock={() => {}} onClose={() => {}} deps={deps} />); });
     const status = (value: string) => fire("orch-status", { project: "p", generation: 1, pane: "surf1", status: value });
     return { fire, status, answer, logs };
   };
 
-  it("uses the watched Codex binding in the Chat header", async () => {
+  it.each([null, "claude"])("shows the live Codex pane while choice is Claude and binding is %s", async boundAgent => {
+    await mount(undefined, undefined, "codex", boundAgent);
+    expect(host.querySelector('header[aria-label="Chat"] [data-brand]')?.getAttribute("data-brand")).toBe("Codex");
+  });
+
+  it("shows Codex when the pane and watched binding agree", async () => {
     await mount(undefined, undefined, "codex");
     expect(host.querySelector('header[aria-label="Chat"] [data-brand]')?.getAttribute("data-brand")).toBe("Codex");
   });

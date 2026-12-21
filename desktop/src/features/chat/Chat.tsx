@@ -1,3 +1,4 @@
+import { usePaneAgent } from "./usePaneAgent";
 import { assistantActivityKey } from "./assistantActivity";
 import { Button } from "../../v2/ui/Button";
 import { openWorkspaceSeat } from "../../v2/shell/seatIntent";
@@ -543,6 +544,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const watchRef = useRef<ChatWatchResult | null>(null);
   const [active, setActive] = useState<ChatWatchResult | null>(null);
   const binding = active?.binding;
+  const paneAgent = usePaneAgent(history ? null : surface, invokeFn);
   const target = history ? "history" : binding && binding.project === project && binding.seat === seat &&
     binding.pane === surface && active === watchRef.current ? `chat:${active.generation}` : null;
   const userTexts = chat.receiptTexts.length ? chat.receiptTexts
@@ -1385,7 +1387,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : "doing",
     text: history ? null : wakeNote?.text ?? ticker,
     model: dial.model,
-    agent: binding?.agent,
+    agent: history ? binding?.agent : paneAgent,
     sessionId: binding?.sessionId,
     handoff: seat === "orchestrator" && target && !history ? {
       confirming: handoffConfirm,
