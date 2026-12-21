@@ -169,7 +169,7 @@ describe("Chat status re-seed (#5993)", () => {
     expect(statusSeeds()).toBe(baseline + 1);
   });
 
-  it("accepts only successor rows and ignores an outstanding predecessor snapshot on the same pane", async () => {
+  it("preserves prior rows but ignores an outstanding predecessor snapshot on the same pane", async () => {
     const d = makeDeps();
     handlers = d.handlers;
     let generation = 1;
@@ -215,7 +215,8 @@ describe("Chat status re-seed (#5993)", () => {
     await act(async () => finishOld(JSON.stringify([[turn("late snapshot")], [], 1, META, []])));
     await push(2, "s2", "successor");
     expect(host.textContent).toContain("successor");
-    expect(host.textContent).not.toMatch(/predecessor|late generation|late session|late snapshot/);
+    expect(host.textContent?.match(/predecessor/g)).toHaveLength(1);
+    expect(host.textContent).not.toMatch(/late generation|late session|late snapshot/);
     expect(reads).toHaveLength(2);
   });
 

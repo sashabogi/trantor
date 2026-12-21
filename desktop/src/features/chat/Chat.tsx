@@ -1,3 +1,4 @@
+import { useConversationTranscript } from "./conversationTranscript";
 import { usePaneAgent } from "./usePaneAgent";
 import { assistantActivityKey } from "./assistantActivity";
 import { Button } from "../../v2/ui/Button";
@@ -34,7 +35,7 @@ import {
   loadChatTop, saveChatTop, saveDismissedAt, saveFontStep, savePanelSize, saveTrayOpen, type FontStep,
 } from "./prefs";
 import {
-  applyBackfill, applyRows, applySessionChanged, bannerVisible, changedFiles, emptyChat, isDividerTurn,
+  applyBackfill, applyRows, applySessionChanged, bannerVisible, changedFiles, isDividerTurn,
   lastToolLabel, promptFacts, sessionLiveness, tickerText,
   type AskQuestion, type Backfill, type Block, type ChatState, type OpenQuestion, type RowsPayload,
   type SessionPayload, type ToolResult,
@@ -533,7 +534,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const { invoke: invokeFn, listen: listenFn, orchestratorOf: paneOf, Composer: ComposerView, TerminalPane: TermView } = deps;
   const history = Boolean(sessionId);
   const v2 = variant === "v2";
-  const [chat, setChat] = useState<ChatState>(emptyChat);
+  const { chat, visible, setChat, bindTranscript } = useConversationTranscript(deps, project, seat, machine, sessionId);
   const [switchHost, setSwitchHost] = useState<HTMLDivElement | null>(null);
   const [liveAsks, setLiveAsks] = useState<Record<string, OrchAsk>>({});
   const [revision, rebind] = useState(0);
@@ -708,7 +709,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     prevProject.current = project;
     if (switched) { setDismissedAt(null); saveDismissedAt(null); }
     setBannerArmedAt(null); setHandoffError(null); autoHandoffKey.current = null;
-    setChat(emptyChat); setLiveAsks({}); seenRef.current = 0; setError(null);
+    setLiveAsks({}); seenRef.current = 0; setError(null);
     // A new mount/switch owes nothing to the last episode's seq clock (#6146) — reset the
     // arbiter before the first commit of this episode so an in-flight commit from the PREVIOUS
     // project can never be mistaken for a newer one here.
@@ -843,7 +844,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
           void syncRef.current();
         }
       });
-  }, [project, sessionId, history, invokeFn]);
+  }, [project, sessionId, history, invokeFn, setChat]);
   syncRef.current = sync;
 
   const seedStatus = useCallback((watch: ChatWatchResult) => {
@@ -934,7 +935,6 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
                 p.sessionId !== watch.binding?.sessionId) return;
             watchRef.current = null;
             setActive(null);
-            setChat(emptyChat);
             seenRef.current = 0;
             setDismissedAt(null); saveDismissedAt(null);
             rebind(n => n + 1);
@@ -950,6 +950,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
             !b.worktree || !b.sessionId || !b.pane || (surface && b.pane !== surface))) {
           throw new Error("Cannot verify this Chat session");
         }
+        const boundSession = sessionId ?? b?.sessionId;
+        if (boundSession) seenRef.current = bindTranscript(boundSession).seen;
         watchRef.current = watch;
         setActive(watch);
         setStreamed(true);
@@ -980,7 +982,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         if (generation !== undefined) invokeFn("chat_unwatch", { project, seat, sessionId: sessionId ?? null, generation }).catch(() => {});
       });
     };
-  }, [project, sessionId, seat, machine, surface, revision, sync, history, askReady, scope, commitStatus, nextSeq, invokeFn, listenFn, seedStatus]);
+  }, [project, sessionId, seat, machine, surface, revision, sync, history, askReady, scope, commitStatus, nextSeq, invokeFn, listenFn, seedStatus, bindTranscript]);
 
   // The poll transport: runs until the watcher takes over, and again if it ever gives up.
   useEffect(() => {
@@ -1312,7 +1314,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       ...s,
       turns: [...s.turns, { role: "system", blocks: [{ kind: "divider", text }] }],
     }));
-  }, []);
+  }, [setChat]);
 
   // reason values are the CONTRACT with lib.rs HANDOFF_REASONS ("clicked"|"countdown"|
   // "unattended") — the rust side REJECTS anything else, so a rename here is a broken banner,
@@ -1375,7 +1377,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
 
   // #14084: the prompt timeline reads the turns as rendered, so its per-prompt changed-files
   // answer is computed on the same grouped list the transcript below draws.
-  const grouped = v2 ? [] : group(chat.turns);
+  const grouped = v2 ? [] : group(visible.turns);
   const changed = changedFiles(grouped);
   // #14250: each prompt's reply line and worked time, on the same grouped list.
   const facts = promptFacts(grouped);
@@ -1506,14 +1508,14 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         {/* The "session continued" divider is a TURN now (#5646): applySessionChanged keeps the
             predecessor thread and appends a divider item, so a second panel-level rule here would
             draw the same line twice. */}
-        {target && !chat.turns.length && !echoes.length && !activeLiveAsk && !showTerminal && !chat.continued && !error && (
+        {target && !visible.turns.length && !echoes.length && !activeLiveAsk && !showTerminal && !chat.continued && !error && (
           <div className={`px-1 py-2 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed text-tr-muted ${v2 ? "mx-4 mt-2" : ""}`}>
             {history
               ? "Nothing renderable was written to this session transcript."
               : "Nothing said yet. Type below and it reaches the session exactly as if you had typed it in the terminal."}
           </div>
         )}
-        {v2 && <Transcript ref={content} turns={chat.turns} results={chat.results} working={working} scale={fontScale(fontStep)}>
+        {v2 && <Transcript ref={content} turns={visible.turns} results={visible.results} working={working} scale={fontScale(fontStep)}>
           {!history && <EchoConversation project={project} target={target} userTexts={userTexts} v2 working={working} onSent={sync}
             send={(text, target) => invokeFn("pane_send", { target, text })} />}
           {!history && (working || status === "blocked") && (
@@ -1549,7 +1551,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               </div>
               {batch(t.blocks).map((b, j) =>
                 Array.isArray(b) ? (
-                  <ToolRun key={j} blocks={b} results={chat.results} />
+                  <ToolRun key={j} blocks={b} results={visible.results} />
                 ) : b.kind === "thinking" ? (
                   <Thinking key={j} text={b.text} />
                 ) : b.kind === "image" ? (

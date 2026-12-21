@@ -1,3 +1,4 @@
+import { clearConversationTranscript } from "../../../features/chat/conversationTranscript";
 import { BrandMark } from "../../../features/fleet/BrandMark";
 import { Icon as UIIcon } from "../../ui/Icon";
 // One header for the session identity, live controls and workspace actions.
@@ -27,7 +28,7 @@ function NewChatMenu({ project }: { project: string }) {
     setBusy(true);
     setError(null);
     invoke<string>("handoff_now", { project, reason: "clicked" })
-      .then(() => close())
+      .then(() => { clearConversationTranscript(project); close(); })
       .catch(e => { setError(String(e)); setConfirm(false); })
       .finally(() => setBusy(false));
   };

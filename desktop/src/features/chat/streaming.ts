@@ -1,3 +1,4 @@
+import { isGeneratedStartup } from "./startupMessages";
 // STREAMING: the chat's state machine, pure on purpose.
 // The watcher (#5474) emits `chat-rows` batches keyed by `after`, the line offset already folded
 // in; a mismatch means a missed batch, so we refetch via `orchestrator_chat` and trust its `total`.
@@ -85,6 +86,7 @@ function absorb(s: ChatState, fresh: Turn[], rs: ToolResult[], m: Meta, receipts
   let settled = s.turns;
   const additions: Turn[] = [];
   for (const t of fresh) {
+    if (t.role === "user" && t.blocks.length === 1 && t.blocks[0].kind === "text" && isGeneratedStartup(t.blocks[0].text)) continue;
     const marker = t.role === "system" && t.blocks.length === 1 && t.blocks[0].kind === "dequeue";
     if (!marker) { additions.push(t); continue; }
     const text = t.blocks[0].text;
@@ -403,6 +405,10 @@ export function isDividerTurn(t: Turn): boolean {
   return t.role === "system" || t.blocks.some(b => b.kind === "divider");
 }
 
+export function isSessionBoundary(t: Turn): boolean {
+  return t.blocks.some(b => b.kind === "divider" && b.text === "session continued");
+}
+
 /** Splice dropped file paths into the draft at the caret, each followed by one trailing space —
  *  the same splice the @-accept performs (#5507). Pure on purpose: the drop event hands over
  *  paths, the cursor does the placing, and this decides the text. */
@@ -422,6 +428,7 @@ export function changedFiles(turns: ReadonlyArray<Turn>): string[][] {
   const out: string[][] = Array.from(turns, () => []);
   let prompt = -1;
   turns.forEach((t, i) => {
+    if (isSessionBoundary(t)) { prompt = -1; return; }
     if (t.role === "user") {
       prompt = i;
       return;
@@ -448,6 +455,7 @@ export function promptFacts(turns: ReadonlyArray<Turn>): PromptFact[] {
   const out: PromptFact[] = turns.map(() => ({}));
   let prompt = -1;
   turns.forEach((t, i) => {
+    if (isSessionBoundary(t)) { prompt = -1; return; }
     if (t.role === "user") {
       prompt = i;
       return;

@@ -6,7 +6,7 @@ import { memo, useMemo, useRef, useSyncExternalStore, type Ref, type ReactNode }
 import { keepSame } from "../../shared/keepSame";
 import { systemMessageMode, watchSystemMessageMode, type SystemMessageMode } from "../../features/chat/prefs";
 import { group } from "../../features/chat/groupTurns";
-import { changedFiles, isDividerTurn, promptFacts, type ToolResult, type Turn } from "../../features/chat/streaming";
+import { changedFiles, isDividerTurn, isSessionBoundary, promptFacts, type ToolResult, type Turn } from "../../features/chat/streaming";
 import { foldBeforeReply, groupBlocks } from "../../features/chat/toolGroups";
 import { AssistantText } from "./Reply";
 import { AskedRow, ItemView } from "./ToolItems";
@@ -53,10 +53,18 @@ const Turns = memo(function Turns({ turns, results, working, systemMode }: { tur
   const lastAnswer = new Map<number, number>();
   let prompt = -1;
   grouped.forEach((t, i) => {
-    if (t.role === "user") prompt = i;
+    if (isSessionBoundary(t)) prompt = -1;
+    else if (t.role === "user") prompt = i;
     else if (t.role === "assistant") lastAnswer.set(prompt, i);
   });
-  const answerOf = (i: number) => { let p = i; while (p >= 0 && grouped[p].role !== "user") p--; return p; };
+  const answerOf = (i: number) => {
+    let p = i;
+    while (p >= 0 && grouped[p].role !== "user") {
+      if (isSessionBoundary(grouped[p])) return -1;
+      p--;
+    }
+    return p;
+  };
   return (
     <>
         {grouped.map((t, i) => {

@@ -635,3 +635,17 @@ it("a session change preserves the receipt window so the successor can pull the 
      expect(s.receiptTexts).toEqual(["stale"]);
    });
 });
+
+it("keeps successor recap facts and edits out of the predecessor prompt", () => {
+  const turns: Turn[] = [
+    { ...t("Earlier prompt"), ts: 1000 },
+    { role: "assistant", ts: 2000, blocks: [{ kind: "text", text: "Earlier reply" }] },
+    { role: "system", blocks: [{ kind: "divider", text: "session continued" }] },
+    { role: "assistant", ts: 9000, blocks: [
+      { kind: "text", text: "Successor recap" },
+      { kind: "tool", tool: "Edit", path: "successor.ts", text: "edit" },
+    ] },
+  ];
+  expect(promptFacts(turns)[0]).toEqual({ reply: "Earlier reply", workedMs: 1000 });
+  expect(changedFiles(turns)[0]).toEqual([]);
+});
