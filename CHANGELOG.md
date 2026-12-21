@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.140 (2026-12-21)
+
+- When Claude Code asks whether to trust a project's folder, Trantor shows the question with Trust and Don't trust buttons instead of timing out. Try again no longer reopens Claude Code over a question that's still waiting for you.
+- Questions an orchestrator asks you reach your Inbox and your phone again. You can also answer them right in the project's Chat, the header counts them, and a question's number links to it.
+- Changing the model from Chat changes only that session. Your default model for new Claude sessions stays what it was.
+- The update button always installs into your Applications folder and opens that copy, and says where it installs.
+
 ## Trantor 2.1.139 (2026-12-21)
 
 - You can switch a project's orchestrator to Kimi, GLM or DeepSeek as well as Claude and Codex. The model menu lists every agent you've set up with its logo and whether it can take over right now, and says why when it can't.
