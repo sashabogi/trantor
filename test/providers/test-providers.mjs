@@ -117,7 +117,7 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
 }
 // over_quota: a spent quota plan ANSWERS ok with 0% left (qwen's wall) — that is over_quota, not connected.
 {
-  const r = await one("qwen", { qwen: { provider: "qwen", ok: true, kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: NOW + 3 * 86400e3 } }, { env: { QWEN_API_KEY: "sk-q" }, bin: ["qwen", "opencode"] });
+  const r = await one("qwen", { qwen: { provider: "qwen", ok: true, kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: Date.now() + 3 * 86400e3 } }, { env: { QWEN_API_KEY: "sk-q" }, bin: ["qwen", "opencode"] });
   ok("ok-but-0% quota → over_quota (the qwen wall)", r.state === "over_quota", r.reason);
   ok("over_quota reason carries the reset", /exhausted/.test(r.reason) && /resets/.test(r.reason), r.reason);
 }
@@ -152,7 +152,7 @@ const one = async (provider, table, opts = {}) => (await statusOf(table, opts)).
 // Real-machine shape: qwen authenticates by API key on a machine with no qwen CLI —
 // the binary gate must not hide the account truth. Auth present → the probe decides.
 {
-  const r = await one("qwen", { qwen: { provider: "qwen", ok: true, kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: NOW + 3 * 86400e3 } }, { env: { QWEN_API_KEY: "sk-q" } });
+  const r = await one("qwen", { qwen: { provider: "qwen", ok: true, kind: "quota", remainingPct: 0, plan: "token plan", detail: "7-day token plan exhausted", resetTime: Date.now() + 3 * 86400e3 } }, { env: { QWEN_API_KEY: "sk-q" } });
   ok("authed provider without its binary still probes → over_quota, not not_installed", r.state === "over_quota", r.reason);
   ok("the missing binary rides its own contract field for the pane to render", r.binary.installed === false && r.binary.name === "qwen");
 }
