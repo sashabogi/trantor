@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -45,6 +45,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "process"] }
 `);
-execFileSync('cargo', ['test', '--offline', '--manifest-path', resolve(out, 'Cargo.toml'), ...(retryBase ? ['wake_retry'] : []), '--', '--test-threads=1'],
+// The runner's PATH can miss rustup's cargo; look there too, and skip loudly when there is none.
+const cargo = [process.env.CARGO, resolve(process.env.HOME || '', '.cargo/bin/cargo')].find(p => p && existsSync(p)) || 'cargo';
+try { execFileSync(cargo, ['--version'], { stdio: 'ignore' }); } catch {
+  console.log('SKIP startup-trust drill: cargo is not installed on this machine');
+  process.exit(0);
+}
+execFileSync(cargo, ['test', '--offline', '--manifest-path', resolve(out, 'Cargo.toml'), ...(retryBase ? ['wake_retry'] : []), '--', '--test-threads=1'],
   { cwd: root, stdio: 'inherit', timeout: 120000,
     env: { ...process.env, CARGO_TARGET_DIR: resolve(out, 'target') } });
