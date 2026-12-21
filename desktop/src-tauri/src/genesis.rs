@@ -164,13 +164,11 @@ fn project_new_cli_args(
     Ok(cli)
 }
 
-/// What lives in the project's orchestrator pane, read off `herdr agent list` (#6138). Only idle
-/// and working are live agents a wake can act on: idle takes the kickoff, working is busy. Every
-/// other reading (done, no status row, unparsable output) is NO live agent — that is the reopen
-/// path's job, exactly as before.
+/// A visible trust question can precede herdr's agent detection; preserve that pane on retry.
 enum PaneAgentState {
     Idle,
     Working,
+    TrustRequired,
     NoAgent,
 }
 
@@ -423,21 +421,31 @@ async fn project_wake_run(
         list.args(["agent", "list"]).env("PATH", terminal_path());
         let (agents, _) = run_command_output(list, "herdr agent list").await?;
         let state = live_pane_agent_state(&agents, &process_info, &pane);
+        let state = if pane_process_info_readable(&process_info) {
+            let target = pane.clone();
+            let screen = tokio::task::spawn_blocking(move || crate::panes::visible_screen_checked(&target))
+                .await.map_err(|error| error.to_string())??;
+            if screen.contains("Trust this folder?") { PaneAgentState::TrustRequired } else { state }
+        } else { state };
         wake_trace(&project, &format!("pane {pane} agent state {}", match state {
             PaneAgentState::Idle => "idle",
             PaneAgentState::Working => "working",
+            PaneAgentState::TrustRequired => "trust_required",
             PaneAgentState::NoAgent => "none",
         }));
-        if capture_card.is_some() && !matches!(state, PaneAgentState::NoAgent) {
+        if capture_card.is_some() && matches!(state, PaneAgentState::Idle | PaneAgentState::Working) {
             return Ok(format!("Orchestrator already live in {pane}"));
         }
         match state {
             // A LIVE idle orchestrator: deliver the kickoff straight into it — no reopen, no
             // stacking, no "already has a live orchestrator" refusal the operator cannot see
             // past (#6138). The idle wait inside kickoff_after_reopen is already satisfied.
-            PaneAgentState::Idle => {
+            PaneAgentState::Idle | PaneAgentState::TrustRequired => {
                 emit_wake_progress(&app, &project, wake_phase::OPENED, None);
-                let kickoff = cli_decided_kickoff(&project, &dir, kickoff).await;
+                let kickoff = match capture_card {
+                    Some(id) => capture_kickoff(id),
+                    None => cli_decided_kickoff(&project, &dir, kickoff).await,
+                };
                 let KickoffReport { outcome, attempts, elapsed_secs } =
                     kickoff_with_trust(&app, &project, &pane, kickoff, progress).await;
                 return match outcome {
