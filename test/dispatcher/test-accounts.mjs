@@ -557,8 +557,11 @@ test('Kimi OAuth identity wins over an API key; the key is only the no-OAuth fal
 
 test('Kimi JWT user_id and API-key fingerprint match runner and collector subjects', async t => {
   const { home, put } = identityFixture(t);
+  mkdirSync(join(home, '.kimi-code'), { recursive: true });
+  writeFileSync(join(home, '.kimi-code/config.toml'),
+    '[providers.kimi]\ntype = "kimi"\nbase_url = "https://api.kimi.ai/coding/v1"\n');
   const jwt = `x.${Buffer.from(JSON.stringify({ user_id: 'kimi-jwt-user', sub: 'different-sub' })).toString('base64url')}.y`;
-  put('.kimi/credentials/kimi-code.json', { access_token: jwt });
+  put('.kimi-code/credentials/kimi-code.json', { access_token: jwt });
   assert.equal(runnerAccountIdentity({ harness: 'kimi', home, env: {} }).subject,
     providerSubject({ provider: 'kimi', loginId: 'kimi-jwt-user' }));
   const env = { ZAI_API_KEY: 'fixture-api-secret' };
