@@ -3,7 +3,8 @@ import { askCard, captureThread, openQuestion } from "./capture-thread.mjs";
 import { fileCard } from "./routes/cards.mjs";
 
 const personSchema = z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1),
-  roles: z.array(z.string()), about: z.string(), projects: z.array(z.string()) });
+  roles: z.array(z.string()), about: z.string(), projects: z.array(z.string()),
+  identities: z.array(z.string().trim().min(1)).max(20).optional() });
 const rosterSchema = z.union([z.array(personSchema), z.object({ people: z.array(personSchema) })]);
 
 export function validateRoster(input) {

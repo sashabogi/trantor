@@ -107,7 +107,7 @@ const authRuntime = createAuthRuntime({
   LOOPBACK_BIND, ENROLL_MODE, seenNonces, diagnostics,
 });
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
-const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, notifier, leases });
+const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
 if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }

@@ -5,7 +5,7 @@ import { captureProgress } from "./capture-progress.mjs";
 import { inboxQuestionState, isOperatorQuestion, questionRefs } from "../lib/inbox-question.mjs";
 import { publicView } from "../lib/identity.mjs";
 
-export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, notifier = null, leases }) {
+export function createEventRuntime({ state, markDirty, AUTH_MODE, ONLINE_MS, canon, scopeAllows, notifier = null, leases }) {
 const streams = [];
 // live file claims: "project file session" -> { project, file, session, ts }. Ephemeral like
 // presence — see the /claim handler for the design.
@@ -73,8 +73,20 @@ function healthOf(status) {
   return "ok";
 }
 function deliverable(m, session) {
-  return (m.to === session || m.to === "all") && m.from !== session
+  return (m.to === session || m.to === "all" || operatorRecipient(m, session)) && m.from !== session
     && (!isPersonPeer(state.peers[session]) || personMessageVisible(m));
+}
+function operatorRecipient(message, session) {
+  if (!isOperatorQuestion(message)) return false;
+  const identity = state.identities?.[state.peers[session]?.pubkey];
+  if (!identity || identity.revoked || identity.name !== session) return false;
+  const owner = scopeAllows(identity, message.project, "owner");
+  if (message.to === "owner") return owner;
+  const person = state.capturePeople?.find(row => `person:${row.id}` === message.to);
+  if (!person) return false;
+  return person.identities === undefined
+    ? person.roles.includes("owner") && owner
+    : person.identities.includes(identity.name);
 }
 // The delivery ledger records the highest message id handed to a session across /inbox and /poll,
 // whether read by relay_inbox or a PostToolUse hook. The deferred waker gives in-session delivery
