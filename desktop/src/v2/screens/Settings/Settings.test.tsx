@@ -171,6 +171,7 @@ describe("UpdateRow", () => {
     const commands: string[] = [];
     mockIPC(command => {
       commands.push(command);
+      if (command === "app_update_install") return new Promise(() => {});
       if (command === "app_update_check") return {
         current: "2.0.0", latest: "2.0.1", tag: "app-v2.0.1", assetName: "Trantor.dmg",
         url: "https://example.test/Trantor.dmg", size: 1, updateAvailable: true,
@@ -181,6 +182,11 @@ describe("UpdateRow", () => {
     await flush();
     expect(commands.filter(command => command === "app_update_check")).toHaveLength(1);
     expect(host.textContent).toContain("Update available: v2.0.1");
+    expect(host.textContent).toContain("Installs to /Applications/Trantor.app and relaunches it.");
+    const install = [...host.querySelectorAll("button")].find(button => button.textContent === "Update to v2.0.1");
+    await act(async () => { install!.click(); });
+    expect(commands.filter(command => command === "app_update_install")).toHaveLength(1);
+    expect(host.textContent).toContain("Downloading and installing to /Applications/Trantor.app; the app will relaunch from there.");
   });
 
   it("keeps Check now when no newer release is available", async () => {

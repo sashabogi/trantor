@@ -139,8 +139,8 @@ export function UpdateRow() {
     await appUpdateInstall(update).catch(e => { setErr(e instanceof Error && e.message ? e.message : String(e)); setInstalling(false); });
   };
   const available = update?.updateAvailable;
-  const body = installing ? "Downloading and installing; the app will relaunch itself."
-    : available ? `You have v${update.current}. Installing replaces the app and relaunches it.`
+  const body = installing ? "Downloading and installing to /Applications/Trantor.app; the app will relaunch from there."
+    : available ? `You have v${update.current}. Installs to /Applications/Trantor.app and relaunches it.`
     : update ? `v${update.current} is the latest release.` : "Ships as GitHub release DMGs; the app checks at launch and every few hours.";
   return (
     <Row title={available ? `Update available: v${update.latest}` : "Updates"} body={<>{body}{err && <span role="alert" className="text-[var(--v2-bad)]"> {err}</span>}</>}>

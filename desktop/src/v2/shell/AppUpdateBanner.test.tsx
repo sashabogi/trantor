@@ -48,6 +48,7 @@ describe("AppUpdateBanner", () => {
     expect(banner()).toBeNull();
     render(release());
     expect(banner()?.textContent).toContain("Trantor v2.1.58 is available. You have v2.1.57.");
+    expect(banner()?.textContent).toContain("Installs to /Applications/Trantor.app and relaunches it.");
     expect(button("Update now")).not.toBeNull();
     expect(button("Later")).not.toBeNull();
   });
@@ -70,7 +71,7 @@ describe("AppUpdateBanner", () => {
     expect(invokes.filter(i => i.cmd === "app_update_install")).toEqual([
       { cmd: "app_update_install", args: { url: "https://example.test/Trantor_2.1.58.dmg", assetName: "Trantor_2.1.58.dmg" } },
     ]);
-    expect(banner()?.textContent).toContain("the app will relaunch itself");
+    expect(banner()?.textContent).toContain("the app will relaunch from /Applications/Trantor.app");
     expect(button("Installing…")?.disabled).toBe(true);
     expect(button("Later")?.disabled).toBe(true);
   });

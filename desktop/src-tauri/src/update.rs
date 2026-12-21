@@ -15,7 +15,7 @@ pub(crate) fn bundle_of_exe(exe: &std::path::Path) -> Option<std::path::PathBuf>
         .then(|| app.to_path_buf())
 }
 
-/// Where an update may install: the running bundle, when it is a real app outside a mounted DMG.
+/// Install into Applications even when launched from a build folder (#17580).
 pub(crate) fn install_target(exe: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let move_msg = "Move Trantor to Applications first, then update from there.";
     let app = bundle_of_exe(exe).ok_or_else(|| {
@@ -28,11 +28,7 @@ pub(crate) fn install_target(exe: &std::path::Path) -> Result<std::path::PathBuf
     if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
         return Err(format!("macOS is running Trantor from a temporary read-only copy. {move_msg}"));
     }
-    let parent = app.parent().ok_or_else(|| move_msg.to_string())?;
-    if std::fs::metadata(parent).map(|m| m.permissions().readonly()).unwrap_or(true) {
-        return Err(format!("The folder holding Trantor is not writable. {move_msg}"));
-    }
-    Ok(app)
+    Ok(std::path::PathBuf::from("/Applications/Trantor.app"))
 }
 
 #[derive(serde::Serialize)]
@@ -268,9 +264,13 @@ pub(crate) async fn app_update_install(url: String, asset_name: String) -> Resul
 
     // -n: a fresh instance of the NEW bundle even though this (old) one is still alive for a
     // few more milliseconds. Then exit — the overlap is the handoff.
-    let _ = identity_env::command("/usr/bin/open")
+    let status = identity_env::command("/usr/bin/open")
         .args(["-n", app_path])
-        .spawn();
+        .status()
+        .map_err(|e| format!("Installed to {app_path}, but could not relaunch it: {e}"))?;
+    if !status.success() {
+        return Err(format!("Installed to {app_path}, but relaunch failed: {status}"));
+    }
     std::thread::sleep(std::time::Duration::from_millis(300));
     std::process::exit(0);
 }
@@ -472,12 +472,14 @@ mod update_tests {
     }
 
     #[test]
-    fn a_writable_bundle_location_is_accepted() {
-        let dir = std::env::temp_dir().join(format!("trantor-14322-upd-{}", std::process::id()));
-        let exe = dir.join("Trantor.app/Contents/MacOS/x");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        assert_eq!(install_target(&exe), Ok(dir.join("Trantor.app")));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn updates_from_build_downloads_and_installed_bundles_target_applications() {
+        for exe in [
+            "/repo/desktop/src-tauri/target/switch-2.1.138/Trantor.app/Contents/MacOS/trantor-desktop",
+            "/Users/a/Downloads/Trantor.app/Contents/MacOS/trantor-desktop",
+            "/Applications/Trantor.app/Contents/MacOS/trantor-desktop",
+        ] {
+            assert_eq!(install_target(Path::new(exe)), Ok(PathBuf::from("/Applications/Trantor.app")));
+        }
     }
 
     // numeric-per-part is the whole point: a string compare calls "0.3.10" OLDER than "0.3.9"

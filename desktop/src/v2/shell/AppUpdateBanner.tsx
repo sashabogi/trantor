@@ -62,8 +62,8 @@ export function AppUpdateBanner({ update }: { update: AppUpdate | null }) {
       className="flex shrink-0 items-center gap-3 border-b border-[var(--v2-accent-edge)] bg-[var(--v2-accent-soft)] px-4 py-2">
       <p className="m-0 min-w-0 flex-1 text-v2-base text-[var(--v2-text)]">
         {installing
-          ? `Downloading and installing Trantor v${update.latest}; the app will relaunch itself.`
-          : `Trantor v${update.latest} is available. You have v${update.current}.`}
+          ? `Downloading and installing Trantor v${update.latest}; the app will relaunch from /Applications/Trantor.app.`
+          : `Trantor v${update.latest} is available. You have v${update.current}. Installs to /Applications/Trantor.app and relaunches it.`}
         {error && <span role="alert" className="text-[var(--v2-bad)]"> The update did not install: {error}</span>}
       </p>
       {update.notes?.trim() && <Button variant="quiet" onClick={() => setNotesOpen(true)}>What's new</Button>}
