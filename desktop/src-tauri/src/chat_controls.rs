@@ -127,15 +127,21 @@ pub(crate) async fn chat_models(target: String) -> Result<Vec<ModelChoice>, Stri
 
 #[tauri::command]
 pub(crate) async fn chat_model_set(app: tauri::AppHandle, target: String, model: String) -> Result<(), String> {
-    let bound = tokio::task::spawn_blocking(move || {
+    let (bound, restore) = tokio::task::spawn_blocking(move || {
         let bound = binding(&target)?;
+        let restore = if bound.agent == "claude" {
+            Some(crate::project_model::ModelRestore::start(&crate::project_model::BASELINE, crate::project_model::home_dir())?)
+        } else { None };
         set_model(&bound, &model)?;
-        Ok::<_, String>(bound)
+        Ok::<_, String>((bound, restore))
     }).await.map_err(|e| e.to_string())??;
-    if bound.agent == "claude" && bound.seat == "orchestrator" {
-        crate::startup_trust::wait_model(&app, &bound).await?;
+    let result = if bound.agent == "claude" && bound.seat == "orchestrator" {
+        crate::startup_trust::wait_model(&app, &bound).await
+    } else { Ok(()) };
+    if let Some(restore) = restore {
+        tokio::task::spawn_blocking(move || restore.finish()).await.map_err(|e| e.to_string())??;
     }
-    Ok(())
+    result
 }
 
 #[cfg(test)]

@@ -1,22 +1,15 @@
-// The chat model picker is per project (#11657). Claude Code persists `/model <v>` to the USER file
-// ~/.claude/settings.json, so one pick used to change the model of every project's next session.
-// A pick now (1) snapshots the user file's "model", (2) lands in <checkout>/.claude/settings.local.json
-// where Claude Code reads it for that project only, and (3) after the /model has gone to the pane,
-// puts the user file's "model" back to what it was if Claude Code rewrote it.
-//
-// Every function takes the home and checkout it works on, so tests run against temp dirs and never
-// near the real ~/.claude.
+// Keep composer model picks local to the project and restore Claude's user default.
+// Protection stays active through native confirmation, which can outlast a fixed timer.
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long after a pick the user file is watched for Claude Code's rewrite. The pane handles the
-/// slash command within a second or two; the window is generous because a late write that is not
-/// undone is exactly the bug.
+/// The legacy picker watches for this long; Chat additionally holds ModelRestore through consent.
 pub const RESTORE_WINDOW: Duration = Duration::from_secs(8);
 const POLL_EVERY: Duration = Duration::from_millis(250);
+static RESTORE_WRITE: Mutex<()> = Mutex::new(());
 
 fn global_file(home: &Path) -> PathBuf {
     home.join(".claude").join("settings.json")
@@ -79,16 +72,22 @@ pub fn snapshot_global(home: &Path) -> Option<Value> {
 /// Put the user file's "model" back to `before` if it differs now. Returns whether it rewrote.
 /// Every other key is carried through untouched; an unreadable file is left alone.
 pub fn restore_global(home: &Path, before: &Option<Value>) -> bool {
+    restore_global_checked(home, before).unwrap_or(false)
+}
+
+fn restore_global_checked(home: &Path, before: &Option<Value>) -> Result<bool, String> {
+    let _write = RESTORE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let path = global_file(home);
-    let Ok(mut obj) = read_object(&path) else { return false };
+    let mut obj = read_object(&path)?;
     if obj.get("model") == before.as_ref() {
-        return false;
+        return Ok(false);
     }
     match before {
         Some(v) => { obj.insert("model".into(), v.clone()); }
         None => { obj.remove("model"); }
     }
-    write_object(&path, &obj).is_ok()
+    write_object(&path, &obj)?;
+    Ok(true)
 }
 
 /// Write the pick into the project's local settings: `Some(v)` sets {"model": v}, `None` (the
@@ -119,6 +118,7 @@ pub fn pick_value(picked: &str) -> Option<&str> {
 pub struct Baseline {
     before: Option<Value>,
     until: Instant,
+    active: usize,
 }
 pub type BaselineSlot = Mutex<Option<Baseline>>;
 pub static BASELINE: BaselineSlot = Mutex::new(None);
@@ -126,11 +126,62 @@ pub static BASELINE: BaselineSlot = Mutex::new(None);
 pub fn claim_baseline(slot: &BaselineSlot, home: &Path, now: Instant, window: Duration) -> Option<Value> {
     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
     let before = match guard.as_ref() {
-        Some(b) if b.until > now => b.before.clone(),
+        Some(b) if b.active > 0 || b.until > now => b.before.clone(),
         _ => snapshot_global(home),
     };
-    *guard = Some(Baseline { before: before.clone(), until: now + window });
+    let active = guard.as_ref().map_or(0, |b| b.active);
+    *guard = Some(Baseline { before: before.clone(), until: now + window, active });
     before
+}
+
+// Keep the baseline alive while Claude waits for model consent (#17579).
+// A fixed timer can expire before the person answers the native dialog.
+pub struct ModelRestore<'a> {
+    slot: &'a BaselineSlot,
+    stop: std::sync::mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<Result<bool, String>>>,
+}
+
+impl<'a> ModelRestore<'a> {
+    pub fn start(slot: &'a BaselineSlot, home: PathBuf) -> Result<Self, String> {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let before = match guard.as_ref() {
+            Some(b) if b.active > 0 || b.until > now => b.before.clone(),
+            _ => read_object(&global_file(&home))?.get("model").cloned(),
+        };
+        let active = guard.as_ref().map_or(0, |b| b.active) + 1;
+        *guard = Some(Baseline { before: before.clone(), until: now + RESTORE_WINDOW, active });
+        let (stop, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            loop {
+                let _ = restore_global_checked(&home, &before);
+                if !matches!(receiver.recv_timeout(POLL_EVERY), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                    return restore_global_checked(&home, &before);
+                }
+            }
+        });
+        Ok(Self { slot, stop, worker: Some(worker) })
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        let Some(worker) = self.worker.take() else { return Ok(()) };
+        let _ = self.stop.send(());
+        let result = worker.join().map_err(|_| "Default model restoration stopped unexpectedly".to_string());
+        let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(b) = guard.as_mut() {
+            b.active -= 1;
+            b.until = Instant::now() + RESTORE_WINDOW;
+        }
+        result??;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<(), String> { self.stop() }
+}
+
+impl Drop for ModelRestore<'_> {
+    fn drop(&mut self) { let _ = self.stop(); }
 }
 
 /// Watch the user file until `deadline` and put "model" back whenever Claude Code has rewritten it.
@@ -186,7 +237,11 @@ mod tests {
         fn home(&self) -> PathBuf { self.root.join("home") }
         fn checkout(&self) -> PathBuf { self.root.join("checkout") }
         fn put_global(&self, v: Value) {
-            fs::write(global_file(&self.home()), v.to_string()).unwrap();
+            self.put_raw(&v.to_string());
+        }
+        fn put_raw(&self, text: &str) {
+            let _write = RESTORE_WRITE.lock().unwrap();
+            fs::write(global_file(&self.home()), text).unwrap();
         }
         fn global(&self) -> Value {
             serde_json::from_str(&fs::read_to_string(global_file(&self.home())).unwrap()).unwrap()
@@ -197,6 +252,59 @@ mod tests {
     }
     impl Drop for Sandbox {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.root); }
+    }
+
+    #[test]
+    fn consent_outliving_the_old_window_keeps_the_original_default() {
+        let sb = Sandbox::new("consent");
+        sb.put_global(json!({"model": "sonnet", "theme": "dark"}));
+        let slot = Mutex::new(None);
+        let restore = ModelRestore::start(&slot, sb.home()).unwrap();
+        std::thread::sleep(RESTORE_WINDOW + Duration::from_millis(50));
+        let later = Instant::now();
+        sb.put_global(json!({"model": "opus", "theme": "light"}));
+        assert_eq!(claim_baseline(&slot, &sb.home(), later, RESTORE_WINDOW), Some(json!("sonnet")));
+        restore.finish().unwrap();
+        assert_eq!(sb.global(), json!({"model": "sonnet", "theme": "light"}));
+        assert_eq!(slot.lock().unwrap().as_ref().unwrap().active, 0);
+    }
+
+    #[test]
+    fn cancelled_switch_restores_an_absent_default() {
+        let sb = Sandbox::new("cancel-consent");
+        sb.put_global(json!({"theme": "dark"}));
+        let slot = Mutex::new(None);
+        let restore = ModelRestore::start(&slot, sb.home()).unwrap();
+        sb.put_global(json!({"model": "opus", "theme": "dark"}));
+        drop(restore);
+        assert_eq!(sb.global(), json!({"theme": "dark"}));
+    }
+
+    #[test]
+    fn overlapping_dialogs_share_a_baseline_until_both_finish() {
+        let sb = Sandbox::new("overlapping-dialogs");
+        sb.put_global(json!({"model": "sonnet"}));
+        let slot = Mutex::new(None);
+        let first = ModelRestore::start(&slot, sb.home()).unwrap();
+        let second = ModelRestore::start(&slot, sb.home()).unwrap();
+        first.finish().unwrap();
+        assert_eq!(slot.lock().unwrap().as_ref().unwrap().active, 1);
+        sb.put_global(json!({"model": "fable"}));
+        second.finish().unwrap();
+        assert_eq!(sb.global(), json!({"model": "sonnet"}));
+    }
+
+    #[test]
+    fn unreadable_baseline_prevents_switch_and_restore_errors_are_reported() {
+        let sb = Sandbox::new("invalid-baseline");
+        let slot = Mutex::new(None);
+        sb.put_raw("invalid");
+        assert!(ModelRestore::start(&slot, sb.home()).is_err());
+        assert_eq!(fs::read_to_string(global_file(&sb.home())).unwrap(), "invalid");
+        sb.put_global(json!({"model": "sonnet"}));
+        let restore = ModelRestore::start(&slot, sb.home()).unwrap();
+        sb.put_raw("invalid");
+        assert!(restore.finish().is_err());
     }
 
     #[test]

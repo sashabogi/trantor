@@ -184,7 +184,7 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
       </>}>
       {canModel || canEffort || canSwitch ? close => (<>
         {canModel && <>
-          <MenuHeading>Model</MenuHeading>
+          <MenuHeading>{(p.agentProvider ?? brandOfModel(p.model.id)) === "claude" ? "Model for this project" : "Model for this session"}</MenuHeading>
           {p.modelChoices?.map(c => (
             <ChoiceRow key={c.value} choice={c} current={c.value === p.modelValue}
               leading={<BrandMark icon={brandOfModel(c.value)} size={14} />}

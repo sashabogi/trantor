@@ -50,6 +50,12 @@ function type(text: string) {
 }
 
 describe("Composer2", () => {
+  it.each([ ["claude", "Model for this project"], ["codex", "Model for this session"] ])("explains model scope for %s", (agentProvider, scope) => {
+    act(() => root.render(<Harness onSend={() => {}} extra={{ agentProvider }} />));
+    act(() => q('[data-group="model"] button')?.click());
+    expect(host.textContent).toContain(scope);
+  });
+
   it.each([false, true])("shows agent brands in switch rows, including while busy=%s", switchBusy => {
     const onAgentSwitch = vi.fn();
     act(() => root.render(<Harness onSend={() => {}} extra={{ switchBusy, onAgentSwitch,
