@@ -118,6 +118,7 @@ if (!v.ok) {
   process.exit(1);
 }
 console.log(`${G}verified (${v.cmd})${R}`);
+if (v.deploy) console.log(v.deploy.line);
 
 // 4. Ship.
 if (!a.push) {

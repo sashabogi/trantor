@@ -24,6 +24,7 @@ import { assertNoSecrets } from "./lib/scrub.mjs";
 import { isAddressablePeer, registeredOrchestrator } from "./lib/orchestrator-target.mjs";
 import { cardRefs, senderProjectOf, owesReadContract, isMessageCardTitle, OPEN_CARD_STATUSES, ownCardForInstance, contractedCardIds, hasContractText } from "./lib/turn-policy.mjs";
 import { markDoing, hollowVerdict, blastRadius, blastLine } from "./hooks/lib/hollow-move.mjs";
+import { deploymentVerdict, verifiedSha, appendDeployment } from "./lib/deploy-verification.mjs";
 import { createBrowserClient, BrowserError } from "./lib/browser-client.mjs";
 import { appClick, appControlTool, appNavigate, appRead, appScreenshotTool, appWindow } from "./lib/app-screenshot.mjs";
 import { readFile } from "node:fs/promises";
@@ -403,6 +404,9 @@ server.registerTool("relay_task_move", {
         }
       }
     } catch { /* the flag must never break a move */ }
+    const sha = verifiedSha(note);
+    const deploy = sha && ["testing", "done"].includes(status) ? deploymentVerdict(process.cwd(), sha) : null;
+    outNote = appendDeployment(outNote, deploy);
     try {
       await api("POST", "/task/update", { id, status, note: outNote, drill, by: SESSION, ...(blast ? { blast } : {}) });
     } catch (error) {
@@ -413,7 +417,7 @@ server.registerTool("relay_task_move", {
       throw error;
     }
     if (hollowAlert) await api("POST", "/send", hollowAlert).catch(() => {});
-    return { content: [{ type: "text", text: `card #${id} -> ${status}` }],
+    return { content: [{ type: "text", text: `card #${id} -> ${status}${deploy ? `\n${deploy.line}` : ""}` }],
       structuredContent: { id, status, moved: true, note: outNote } };
   });
 
@@ -517,8 +521,11 @@ server.tool("relay_verify_gate", "Record a verification gate: a claim that must 
     }
     if (action === "resolve") {
       if (!id) return { content: [{ type: "text", text: "id required to resolve a gate" }] };
-      const r = await api("POST", "/verify-gate", { resolve: true, id, status: status || "verified", note, project: proj, by: SESSION });
-      return { content: [{ type: "text", text: r.error ? `error: ${r.error}` : `gate #${id} resolved (${r.gate?.status || status || "verified"})` }] };
+      const sha = verifiedSha(note);
+      const deploy = sha && (!status || status === "verified") ? deploymentVerdict(process.cwd(), sha) : null;
+      if (deploy?.state === "failed") return { content: [{ type: "text", text: `gate #${id} remains open\n${deploy.line}` }], isError: true };
+      const r = await api("POST", "/verify-gate", { resolve: true, id, status: status || "verified", note: appendDeployment(note, deploy), project: proj, by: SESSION });
+      return { content: [{ type: "text", text: r.error ? `error: ${r.error}` : `gate #${id} resolved (${r.gate?.status || status || "verified"})${deploy ? `\n${deploy.line}` : ""}` }] };
     }
     if (!claim) return { content: [{ type: "text", text: "claim required to add a gate" }] };
     const r = await api("POST", "/verify-gate", { claim, why, howToVerify, project: proj, by: SESSION });
