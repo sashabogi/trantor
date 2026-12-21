@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -63,26 +63,75 @@ export function useSwitchSettings(project: string) {
   };
   return { settings: state?.project === project ? state.settings : null, error, saving, save };
 }
+type SwitchSnapshot = { runs: SwitchRun[]; error: string; starting: boolean };
+const EMPTY_SWITCH: SwitchSnapshot = { runs: [], error: "", starting: false };
+const stores = new Map<string, ReturnType<typeof switchStore>>();
+
+function switchStore(project: string) {
+  let snapshot = EMPTY_SWITCH;
+  let requested: SwitchRun | null = null;
+  let generation = 0;
+  let pending: Promise<void> | null = null;
+  let stop: (() => void) | undefined;
+  const subscribers = new Set<() => void>();
+  const publish = (next: SwitchSnapshot) => { snapshot = next; subscribers.forEach(fn => fn()); };
+  const refresh = () => {
+    if (pending) return pending;
+    const epoch = generation;
+    const job = invoke<unknown>("orchestrator_switch_records", { project }).then(value => {
+      if (epoch !== generation) return;
+      const records = parseRuns(value, project);
+      if (requested && records.some(record => record.id === requested?.id)) requested = null;
+      const runs = requested ? [requested, ...records] : records;
+      publish({ ...snapshot, runs, error: "" });
+    }).catch(error => {
+      if (epoch === generation) publish({ ...snapshot, error: String(error) });
+      throw error;
+    }).finally(() => { if (pending === job) pending = null; });
+    pending = job;
+    return job;
+  };
+  const read = () => { void refresh().catch(() => {}); };
+  return {
+    snapshot: () => snapshot,
+    refresh,
+    starting: (starting: boolean) => publish({ ...snapshot, starting }),
+    requested(run: SwitchRun) { requested = run; publish({ ...snapshot, runs: [run, ...snapshot.runs.filter(record => record.id !== run.id)] }); },
+    subscribe(callback: () => void) {
+      subscribers.add(callback);
+      if (subscribers.size === 1) {
+        read();
+        const timer = setInterval(read, 1000);
+        const off = listen<string>("orchestrator-switch-progress", event => { if (event.payload === project) read(); })
+          .catch(() => () => {});
+        stop = () => { clearInterval(timer); void off.then(unlisten => unlisten()).catch(() => {}); };
+      }
+      return () => {
+        subscribers.delete(callback);
+        if (!subscribers.size) {
+          stop?.(); generation++; pending = null; requested = null; snapshot = EMPTY_SWITCH;
+        }
+      };
+    },
+  };
+}
+
+function storeFor(project: string) {
+  let store = stores.get(project);
+  if (!store) { store = switchStore(project); stores.set(project, store); }
+  return store;
+}
+
+export function rememberSwitchRun(run: SwitchRun) { storeFor(run.project).requested(run); }
+
+export function setSwitchStarting(project: string, starting: boolean) { storeFor(project).starting(starting); }
+
 export function useSwitchRuns(project: string, enabled: boolean) {
-  const [state, setState] = useState<{ project: string; runs: SwitchRun[] } | null>(null);
-  const [error, setError] = useState("");
-  const generation = useRef(0);
-  const refresh = useCallback(async () => {
-    const version = ++generation.current;
-    const runs = parseRuns(await invoke<unknown>("orchestrator_switch_records", { project }), project);
-    if (version === generation.current) { setState({ project, runs }); setError(""); }
-  }, [project]);
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const read = () => { if (alive) void refresh().catch(e => { if (alive) setError(String(e)); }); };
-    read();
-    const timer = setInterval(read, 1000);
-    const off = listen<string>("orchestrator-switch-progress", e => { if (e.payload === project) read(); });
-    return () => { alive = false; clearInterval(timer); void off.then(f => f()); };
-  }, [project, enabled, refresh]);
-  const runs = state?.project === project ? state.runs : [];
-  return { runs, run: runs.find(r => !r.result) ?? runs[0] ?? null, error, refresh };
+  const store = useMemo(() => storeFor(project), [project]);
+  const subscribe = useCallback((callback: () => void) => enabled ? store.subscribe(callback) : () => {}, [store, enabled]);
+  const snapshot = useSyncExternalStore(subscribe, enabled ? store.snapshot : () => EMPTY_SWITCH);
+  const run = snapshot.runs.find(record => !record.result) ?? snapshot.runs[0] ?? null;
+  return { ...snapshot, run, switching: snapshot.starting || !!run && !run.result, refresh: store.refresh };
 }
 export type QueuedMessage = { id: string; runId: string; text: string };
 const key = (project: string) => `trantor:switch-queue:${project}`;

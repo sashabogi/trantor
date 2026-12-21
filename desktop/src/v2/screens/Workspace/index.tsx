@@ -1,4 +1,5 @@
 import { settleOnCancel } from "./settleOnCancel";
+import { WorkspaceProvider } from "./liveProvider";
 import { openCardSheet } from "../../shell/cardIntent";
 import { listen } from "@tauri-apps/api/event";
 import { openSettingsAt } from "../../shell/settingsIntent";
@@ -646,6 +647,10 @@ function useBrowserMotion(s: WorkspaceModel) {
 }
 
 export function WorkspaceScreen(props: ScreenProps) {
+  return <WorkspaceProvider project={props.project}><WorkspaceContent {...props} /></WorkspaceProvider>;
+}
+
+function WorkspaceContent(props: ScreenProps) {
   const s = useWorkspaceModel(props);
   useSessionMotion(s);
   useBrowserMotion(s);

@@ -75,6 +75,7 @@ beforeEach(() => {
     }
     if (cmd === "orchestrator_switch_log") return "The successor did not recap before the deadline";
     if (cmd === "hub_for_project") return "http://hub.test";
+    if (cmd === "handoff_states") return [];
     if (cmd === "machine_id") return "studio";
     if (cmd === "hub_request") return { status: 200, body: JSON.stringify({ ts: Date.now(), entries: [{ provider: "claude", windows: [{ name: "7d", usedPct: 58 }] }] }) };
     if (cmd === "autonomy_get") return JSON.stringify({ resolved: { harness: "prompt", baton: "ask" } });

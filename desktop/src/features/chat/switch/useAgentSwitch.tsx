@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "../../../v2/ui/Button";
 import { SwitchConfirm, SwitchProgress } from "./SwitchCard";
-import { agentName, mayDeliver, readQueue, useSwitchRuns, useSwitchSettings, writeQueue, type QueuedMessage, type SwitchAgent, type SwitchRun } from "./state";
+import { agentName, mayDeliver, rememberSwitchRun, setSwitchStarting, readQueue, useSwitchRuns, useSwitchSettings, writeQueue, type QueuedMessage, type SwitchAgent } from "./state";
 
 const draining = new Set<string>();
 export function useAgentSwitch(project: string, agent: string | undefined, enabled: boolean, live: boolean, deliver: (text: string) => Promise<void>) {
@@ -10,7 +10,6 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
   const history = useSwitchRuns(project, enabled);
   const [picked, setPicked] = useState<SwitchAgent | null>(null);
   const [starting, setStarting] = useState(false);
-  const [requested, setRequested] = useState<SwitchRun | null>(null);
   const [error, setError] = useState("");
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [retry, setRetry] = useState(0);
@@ -27,22 +26,19 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
     read(); window.addEventListener("switch-queue-changed", read);
     return () => window.removeEventListener("switch-queue-changed", read);
   }, [project]);
-  useEffect(() => {
-    if (requested && history.runs.some(record => record.id === requested.id)) setRequested(null);
-  }, [requested, history.runs]);
-  const run = requested ?? history.run;
-  const switching = enabled && (starting || !!run && !run.result);
+  const run = history.run;
+  const switching = enabled && (starting || history.switching);
   const start = (next: SwitchAgent) => {
     if (!enabled || !prefs.settings || pending.current || switching) { setError("already switching"); return; }
-    setError(""); setStarting(true);
+    setError(""); setStarting(true); setSwitchStarting(project, true);
     const job = invoke<string>("orchestrator_switch_start", { project, agent: next, model: prefs.settings[next] });
     pending.current = job;
     void job.then(async id => {
-      setRequested({ id, project, agent: next, model: prefs.settings?.[next] ?? "", previousAgent: agent || "Current agent", startedAt: Date.now(), stages: [], result: null });
+      rememberSwitchRun({ id, project, agent: next, model: prefs.settings?.[next] ?? "", previousAgent: agent || "Current agent", startedAt: Date.now(), stages: [], result: null });
       if (run?.result && !run.result.ok) writeQueue(project, readQueue(project).map(message => message.runId === run.id ? { ...message, runId: id } : message));
       setPicked(null); await history.refresh();
     })
-      .catch(e => setError(String(e))).finally(() => { pending.current = null; setStarting(false); });
+      .catch(e => setError(String(e))).finally(() => { pending.current = null; setStarting(false); setSwitchStarting(project, false); });
   };
   const pick = (next: SwitchAgent) => {
     if (switching) { setError("already switching"); return; }

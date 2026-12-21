@@ -11,6 +11,7 @@ import { herdrSeats, type HerdrSeat } from "../../../features/workspace/herdr";
 import { paneTargets } from "../../../features/workspace/paneTargets";
 import { hostPeer, seatPeers, seatViews, type SeatView, type SubagentInfo } from "./seatModel";
 import { coalesce, keepSame } from "../../../shared/keepSame";
+import { useWorkspaceProvider } from "./liveProvider";
 
 const POLL_MS = 12_000;
 const SIGNALS_POLL_MS = 60_000;
@@ -132,6 +133,7 @@ function useProjectSignals(client: HubClient, project: string) {
 }
 
 export function useWorkspaceData(client: HubClient, project: string): WorkspaceData {
+  const provider = useWorkspaceProvider();
   const machineId = useOwnMachineId();
   const { peers, error, refresh: refreshPeers } = usePeerList(client);
   const { rows, refresh: refreshPanes } = useLocalPanes(project);
@@ -150,9 +152,10 @@ export function useWorkspaceData(client: HubClient, project: string): WorkspaceD
     // The local orchestrator wins the initial selection. Avoid attaching a provisional crew terminal first.
     if (!rows || (!peers && !rows.length)) return null;
     const orch = rows.find(r => r.kind === "orch") ?? null;
-    const targets = paneTargets(seatPeers(peers ?? [], project, machineId), orch, hostPeer(peers ?? [], project, machineId), project);
+    const targets = paneTargets(seatPeers(peers ?? [], project, machineId), orch, hostPeer(peers ?? [], project, machineId), project)
+      .map(target => target.isOrchestrator ? { ...target, brand: provider ?? "" } : target);
     return seatViews(targets, holds, rows.filter(r => r.kind === "helper"), subagents, machineId);
-  }, [peers, rows, project, holds, subagents, machineId]);
+  }, [peers, rows, project, holds, subagents, machineId, provider]);
   // A seat nothing changed for stays the same object when another seat's heartbeat rebuilt the list.
   const kept = useRef<SeatView[] | null>(null);
   const seats = keepSame(kept.current, built);

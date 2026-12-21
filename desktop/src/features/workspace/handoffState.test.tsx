@@ -1,21 +1,22 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { HandoffRecapStatus } from "./HandoffRecapStatus";
 import { handoffStatusText, handoffWaiting, type HandoffState } from "./handoffState";
 
 type StateReply = { records: HandoffState[] };
 const ipc: StateReply = { records: [] };
-// SAFETY: this is the Tauri webview IPC interface used by invoke, implemented in-process for the drill.
-const webview = window as typeof window & { __TAURI_INTERNALS__?: { invoke: (command: string) => Promise<HandoffState[]> } };
-webview.__TAURI_INTERNALS__ = { invoke: async command => {
-  if (command !== "handoff_states") throw new Error(`unexpected command: ${command}`);
-  return ipc.records;
-} };
+beforeEach(() => mockIPC(command => {
+  if (command === "handoff_states") return ipc.records;
+  if (command === "orchestrator_switch_records") return [];
+  if (command === "plugin:event|listen") return 1;
+  return null;
+}));
 // SAFETY: enable React's documented test scheduler on this test's global object.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); clearMocks(); });
 
 it("project row and single chat line follow every fixture state and clear on RECAPPED", async () => {
   vi.useFakeTimers();

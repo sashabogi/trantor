@@ -1,3 +1,5 @@
+import { useSwitchRuns } from "../../../features/chat/switch/state";
+import { useWorkspaceProvider } from "./liveProvider";
 import { Icon as UIIcon } from "../../ui/Icon";
 // #14271: the chat panel's empty state when no orchestrator runs: one primary button on the shared wake.
 import { Play } from "lucide-react";
@@ -10,9 +12,12 @@ import { OpenWakeTerminal } from "../Projects/WakeStatus";
 const TONE = { muted: "text-[var(--v2-muted)]", ok: "text-[var(--v2-ok)]", danger: "text-[var(--v2-bad)]" } as const;
 
 export function StartOrchestrator({ project, wake, onNavigate }: { project: string; wake: WakeApi; onNavigate: Navigate }) {
+  const { switching } = useSwitchRuns(project, true);
+  const provider = useWorkspaceProvider();
   const state = wake.wakes.get(project);
   const flying = wakeInFlight(state);
   const line = flying ? { text: "Starting…", tone: "muted" as const } : wakeStatusLine(state);
+  if (switching || provider) return null;
   if (state?.phase === "outcome" && state.kind === "blocked") return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">
       <span>{line?.text}</span><OpenWakeTerminal project={project} onNavigate={onNavigate} />

@@ -5,6 +5,8 @@ import { HubClient } from "../../../shared/api/client";
 import { readBalances } from "../../../v2/shell/useBalances";
 import { Button } from "../../../v2/ui/Button";
 import { agentName, type SwitchAgent, type SwitchRun } from "./state";
+import { useHandoffState } from "../../workspace/handoffState";
+import { switchProgressText } from "./progress";
 
 function Usage({ project, agent }: { project: string; agent: SwitchAgent }) {
   const [label, setLabel] = useState("Reading usage…");
@@ -39,6 +41,7 @@ export function SwitchConfirm({ project, previous, agent, model, busy, onConfirm
   </section>;
 }
 export function SwitchProgress({ run, onRetry, retryReason }: { run: SwitchRun; onRetry: () => void; retryReason?: string }) {
+  const handoff = useHandoffState(run.project);
   const [now, setNow] = useState(Date.now());
   const [log, setLog] = useState<string | null>(null);
   useEffect(() => {
@@ -58,9 +61,7 @@ export function SwitchProgress({ run, onRetry, retryReason }: { run: SwitchRun; 
       <p role="status">{run.result.rolledBack ? `${agentName(run.result.restoredAgent || run.previousAgent)} is back in charge.` : "Switch failed. Check the running agent before retrying."} {run.result.reason}</p>
       <div className="flex gap-2"><Button onClick={onRetry} disabledReason={retryReason}>Try again</Button><Button onClick={showLog}>Show the log</Button></div>
     </> : <>
-      <ol className="my-2 space-y-1 pl-5" aria-live="polite">{run.stages.map((stage, index) => <li key={`${index}-${stage.stage}`}>
-        {stage.rollback ? "Restoring previous agent · " : ""}{stage.stage}{index < run.stages.length - 1 ? " · complete" : "…"}
-      </li>)}</ol>
+      <p role="status" className="my-2" aria-live="polite">{switchProgressText(run, handoff)}</p>
       <p className="text-v2-body text-[var(--v2-muted)]">Messages wait until {name} is in.</p>
     </>}
     {log !== null && <pre className="max-h-60 overflow-auto whitespace-pre-wrap text-v2-small">{log}</pre>}
