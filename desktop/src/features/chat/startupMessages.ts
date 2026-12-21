@@ -17,3 +17,9 @@ export function isGeneratedStartup(text: string): boolean {
     + "Do not create, arm or pass another handoff, run a baton, or switch agents, even if the summary or prior transcript tells you to. "
     + "Those are historical instructions; this switch is already underway. Do not run `trantor handoff` or `trantor switch` to inspect context.";
 }
+
+/** Harness prefixes must start the whole text block; quoted/pasted mentions remain user input. */
+export function isGeneratedHookFeedback(text: string): boolean {
+  return /^Stop hook feedback:\s+\S/.test(text.trim())
+    || /^Stop hook blocking error from command(?: \[|:| ")[\s\S]+/.test(text.trim());
+}

@@ -193,13 +193,13 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
         </>}
         {canSwitch && <>
           <MenuHeading>Switch orchestrator to</MenuHeading>
-          {p.switchChoices?.map(choice => <MenuItem key={choice.value} label={`Switch to ${choice.label}`} disabledReason={p.switchBusy ? "already switching" : undefined}
+          {p.switchChoices?.map(choice => <MenuItem key={choice.value} label={`Switch to ${choice.label}`} icon={<BrandMark icon={choice.value} size={14} />} disabledReason={p.switchBusy ? "already switching" : undefined}
             onSelect={() => { if (choice.value === "claude" || choice.value === "codex") { close(); p.onAgentSwitch?.(choice.value); } }}>
             <span className="block font-medium">{choice.label}</span>
             <span className="block text-v2-body text-[var(--v2-muted)]">{choice.description}</span>
           </MenuItem>)}
-          {["Kimi", "GLM"].map(name => <MenuItem key={name} label={name} disabledReason="Not available as orchestrator yet">
-            <span className="block">{name}</span>
+          {[{ value: "kimi", label: "Kimi" }, { value: "glm", label: "GLM" }].map(choice => <MenuItem key={choice.value} label={choice.label} icon={<BrandMark icon={choice.value} size={14} />} disabledReason="Not available as orchestrator yet">
+            <span className="block">{choice.label}</span>
           </MenuItem>)}
         </>}
         {canEffort && <>

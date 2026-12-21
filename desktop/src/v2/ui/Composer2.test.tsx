@@ -50,6 +50,25 @@ function type(text: string) {
 }
 
 describe("Composer2", () => {
+  it.each([false, true])("shows agent brands in switch rows, including while busy=%s", switchBusy => {
+    const onAgentSwitch = vi.fn();
+    act(() => root.render(<Harness onSend={() => {}} extra={{ switchBusy, onAgentSwitch,
+      switchChoices: [{ value: "codex", label: "Codex" }, { value: "deepseek", label: "DeepSeek" }],
+    }} />));
+    act(() => q('[data-group="model"] button')?.click());
+    for (const [label, brand] of [["Switch to Codex", "Codex"], ["Switch to DeepSeek", "DeepSeek"], ["Kimi", "Kimi"], ["GLM", "GLM (Z.ai)"]]) {
+      const row = q(`[data-menu-label="${label}"]`);
+      const mark = row?.querySelector<HTMLElement>(`[data-brand="${brand}"]`);
+      expect(mark?.querySelector("svg")).not.toBeNull();
+      expect(mark?.style.width).toBe("14px");
+      expect(mark?.style.height).toBe("14px");
+      expect(mark?.parentElement?.className).toBe(q('[data-menu-label="Sonnet"] [data-brand]')?.parentElement?.className);
+      expect(row?.getAttribute("aria-disabled")).toBe(switchBusy || label === "Kimi" || label === "GLM" ? "true" : null);
+    }
+    act(() => q('[data-menu-label="Switch to Codex"]')?.click());
+    expect(onAgentSwitch.mock.calls).toEqual(switchBusy ? [] : [["codex"]]);
+  });
+
   it("isolates the soft glow behind the rounded container and leaves the field without a ring", () => {
     act(() => root.render(<Harness onSend={() => {}} />));
     const composer = q("[data-v2-composer]");

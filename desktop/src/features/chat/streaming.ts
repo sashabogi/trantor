@@ -1,4 +1,4 @@
-import { isGeneratedStartup } from "./startupMessages";
+import { isGeneratedHookFeedback, isGeneratedStartup } from "./startupMessages";
 // STREAMING: the chat's state machine, pure on purpose.
 // The watcher (#5474) emits `chat-rows` batches keyed by `after`, the line offset already folded
 // in; a mismatch means a missed batch, so we refetch via `orchestrator_chat` and trust its `total`.
@@ -88,7 +88,11 @@ function absorb(s: ChatState, fresh: Turn[], rs: ToolResult[], m: Meta, receipts
   for (const t of fresh) {
     if (t.role === "user" && t.blocks.length === 1 && t.blocks[0].kind === "text" && isGeneratedStartup(t.blocks[0].text)) continue;
     const marker = t.role === "system" && t.blocks.length === 1 && t.blocks[0].kind === "dequeue";
-    if (!marker) { additions.push(t); continue; }
+    if (!marker) {
+      const blocks = t.blocks.filter(b => b.kind !== "text" || !isGeneratedHookFeedback(b.text));
+      if (blocks.length) additions.push(blocks.length === t.blocks.length ? t : { ...t, blocks });
+      continue;
+    }
     const text = t.blocks[0].text;
     const clearIn = (arr: Turn[]): boolean => {
       for (let i = arr.length - 1; i >= 0; i--) {

@@ -54,3 +54,30 @@ it("does not drop assistant explanations or user messages with additional blocks
   const user: Turn = { ...turn(agents), blocks: [...turn(agents).blocks, { kind: "text", text: "My question" }] };
   expect(applyBackfill(emptyChat, [[assistant, user], [], 2, emptyChat.meta], 0).turns).toEqual([assistant, user]);
 });
+
+const hookFeedback = [
+  "Stop hook feedback: Read these handoff files before recapping: memory.md",
+  "Stop hook feedback:\nYou have 29 unread DIRECT message(s)",
+  'Stop hook blocking error from command [node stop-hook.mjs]: Read the handoff first',
+];
+it.each(["user", "assistant"] as const)("filters generated hook output from %s in push and backfill", role => {
+  const generated = hookFeedback.map(text => ({ ...turn(text), role }));
+  const mixed: Turn = { role, blocks: [...turn(hookFeedback[0]).blocks, ...turn("Real reply").blocks] };
+  const turns = [turn("Real input"), ...generated, mixed];
+  const receiptTexts = turns.flatMap(t => t.blocks.map(b => b.text));
+  const pushed = applyRows(emptyChat, { project: "p", sessionId: "s", after: 0, total: 12, turns, results: [], meta: emptyChat.meta, receiptTexts }).state;
+  const fetched = applyBackfill(emptyChat, [turns, [], 12, emptyChat.meta, receiptTexts], 0);
+  expect(pushed).toEqual(fetched);
+  expect(pushed.turns).toEqual([turn("Real input"), { ...turn("Real reply"), role }]);
+  expect(pushed.seen).toBe(12);
+  expect(pushed.receiptTexts).toEqual(receiptTexts);
+});
+it.each(hookFeedback)("preserves quoted or discussed hook feedback: %s", feedback => {
+  const turns = [
+    turn("Explain this: " + feedback), turn('"' + feedback + '"'),
+    turn("<pasted_content>" + feedback + "</pasted_content>"),
+    turn("Why does Stop hook feedback: appear?"),
+    turn("Stop hook blocking error from commands needs documentation"),
+  ];
+  expect(applyBackfill(emptyChat, [turns, [], 5, emptyChat.meta], 0).turns).toEqual(turns);
+});
