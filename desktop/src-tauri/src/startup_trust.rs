@@ -82,7 +82,7 @@ pub(crate) async fn startup_trust_answer(project: String, id: u64, trust: Option
         let p = pending.get_mut(&project).filter(|p| p.id == id && p.answer.is_none())
             .ok_or("The Claude Code question has changed. Wait for the current question.")?;
         if p.binding.as_ref().is_some_and(|b| !b.current()) { return Err("Chat session changed.".into()); }
-        let current = dialog(&crate::panes::visible_screen(&p.pane))
+        let current = dialog(&crate::panes::visible_screen_checked(&p.pane)?)
             .filter(|d| d.folder == p.folder && d.title == p.title && d.text == p.text && d.options == p.options)
             .ok_or("The Claude Code dialog is no longer visible or has changed.")?;
         if !matches!(crate::herdr::pane_scroll(&p.pane, None), Ok(s) if s.offset_from_bottom == 0) {
@@ -116,15 +116,38 @@ impl Drop for Pending<'_> {
     }
 }
 
+struct ReadTrace<'a> { project: &'a str, pane: &'a str, reads: usize, last: String }
+impl ReadTrace<'_> {
+    fn record(&mut self, screen: &Result<String, String>) {
+        self.reads += 1;
+        self.last = match screen {
+            Ok(text) => format!("bytes={} first={:?}", text.len(),
+                crate::panes::bound_text(text.lines().next().unwrap_or("")).chars().take(160).collect::<String>()),
+            Err(error) => format!("error={:?}", crate::panes::bound_text(error)),
+        };
+        if self.reads == 1 { self.write("first"); }
+    }
+    fn write(&self, which: &str) {
+        crate::changes::trace(format!("wake: {} trust read {which} pane={} reads={} {}",
+            self.project, self.pane, self.reads, self.last));
+    }
+}
+impl Drop for ReadTrace<'_> {
+    fn drop(&mut self) { self.write("last"); }
+}
+
 pub(crate) async fn wait(app: &tauri::AppHandle, project: &str, pane: &str) -> Result<(), String> {
     let _pending = Pending { app, project };
+    let mut trace = ReadTrace { project, pane, reads: 0, last: "no read completed".into() };
     let mut deadline = Instant::now() + Duration::from_secs(90);
     let mut offered = false;
     loop {
         let target = pane.to_owned();
         let (screen, status) = tokio::task::spawn_blocking(move || (
-            crate::panes::visible_screen(&target), crate::herdr::agent_status(&target),
+            crate::panes::visible_screen_checked(&target), crate::herdr::agent_status(&target),
         )).await.map_err(|e| e.to_string())?;
+        trace.record(&screen);
+        let screen = screen?;
         let answer = crate::lock_or_recover(prompts()).get(project).and_then(|p| p.answer);
         if answer == Some(false) { return Err("Folder not trusted. Orchestrator start cancelled.".into()); }
         if let Some(d) = dialog(&screen).filter(|d| d.title == "Trust this folder?") {
@@ -185,7 +208,7 @@ pub(crate) async fn wait_model(app: &tauri::AppHandle, binding: &crate::chat::Ch
         let bound = binding.clone();
         let (screen, status) = tokio::task::spawn_blocking(move || {
             if !bound.current() { return Err("Chat session changed.".to_string()); }
-            Ok((crate::panes::visible_screen(&bound.pane), crate::herdr::agent_status(&bound.pane)))
+            Ok((crate::panes::visible_screen_checked(&bound.pane)?, crate::herdr::agent_status(&bound.pane)))
         }).await.map_err(|e| e.to_string())??;
         let answer = crate::lock_or_recover(prompts()).get(project).and_then(|p| p.answer);
         if let Some(d) = dialog(&screen).filter(|d| d.title == "Switch model?") {

@@ -480,15 +480,23 @@ pub(crate) fn screen_lines(raw: &str) -> String {
 
 /// The visible screen of `pane` as plain text. A read-only herdr call; empty when herdr refuses.
 pub(crate) fn visible_screen(pane: &str) -> String {
-    identity_env::command("herdr")
+    visible_screen_checked(pane).unwrap_or_default()
+}
+
+/// Startup must distinguish a blank booting terminal from a failed screen read.
+pub(crate) fn visible_screen_checked(pane: &str) -> Result<String, String> {
+    let out = identity_env::command("herdr")
         .args(["pane", "read", pane, "--source", "visible", "--format", "text"])
         .env("PATH", terminal_path())
         .stdin(std::process::Stdio::null())
         .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-        .unwrap_or_default()
+        .map_err(|error| format!("Could not read orchestrator pane {pane}: herdr could not start ({error})."))?;
+    if !out.status.success() {
+        return Err(format!("Could not read orchestrator pane {pane}: herdr exited with {}: {}",
+            out.status, bound_text(&String::from_utf8_lossy(&out.stderr))));
+    }
+    String::from_utf8(out.stdout)
+        .map_err(|error| format!("Could not read orchestrator pane {pane}: invalid UTF-8 ({error})."))
 }
 
 /// Is this seat writing to its worktree right now? One owner for this answer: herdr, which
