@@ -35,16 +35,18 @@ export function cardLine(card: { title: string; summary?: string } | null | unde
   return focusLine(card.summary) ?? focusLine(card.title);
 }
 
-/** The header title: "<project> · <focus>". The focus is the card the session is on, else its
- *  first prompt that is not boilerplate; with neither, the project stands alone. */
+/** Only task metadata names a session. Raw transcript prompts are never header titles. */
 export function sessionHeaderTitle(input: {
   project: string;
-  card?: { title: string; summary?: string } | null;
+  card?: { title: string; summary?: string; source?: string } | null;
   prompts?: readonly string[];
+  handoffTask?: string | null;
 }): string {
   const project = input.project.trim();
-  const prompt = (input.prompts ?? []).map(focusLine).find((line): line is string => line !== null);
-  const focus = cardLine(input.card) ?? prompt ?? null;
+  const card = input.card;
+  // Session and Capture cards can hold verbatim operator dictation until summarized.
+  const focus = focusLine(card?.summary) ?? focusLine(input.handoffTask) ??
+    (card && card.source !== "session" && card.source !== "capture" ? focusLine(card.title) : null);
   if (!project) return focus ?? "New chat";
   return focus ? `${project} · ${focus}` : project;
 }

@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installSystemdStub } from "./lib/systemd-stub.mjs";
 
+// The live orchestration policy belongs to the operator, not test children.
+delete process.env.TRANTOR_ORCHESTRATION_FILE;
+
 // A standalone suite gets the same isolation as a runner child, before app imports cache paths.
 const out = fileURLToPath(new URL("../.agent-bus-out/", import.meta.url));
 mkdirSync(out, { recursive: true });

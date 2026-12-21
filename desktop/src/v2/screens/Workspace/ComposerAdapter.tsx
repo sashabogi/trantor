@@ -1,3 +1,4 @@
+import { useControlError } from "../../../features/chat/useControlError";
 import { ReviewDraftContext, takeReviewDraft } from "./reviewDraft";
 // Composer2 standing in for the classic composer inside the classic Chat, through Chat's own
 // `deps.Composer` seam. It sends over the identical path: invoke("pane_send") with herdr's verdict (#13987).
@@ -130,8 +131,8 @@ function SessionComposer(p: ClassicProps & {
     setFocusReview(false);
   }, [focusReview, reviewDraft]);
   const value = current.text;
-  const [note, setNote] = useState<string | null>(null);
-  const sessionModels = useSessionModels(p.target, p.agent ?? "claude");
+  const [note, setNote] = useControlError(p.target, p.working, p.assistantActivity ?? "");
+  const sessionModels = useSessionModels(p.target, p.agent ?? "claude", p.working, p.assistantActivity ?? "");
   const [effort, setEffort] = useState<string | null>(null);
   const harness = useHarness(p.project);
   useEffect(() => {
@@ -201,7 +202,10 @@ function SessionComposer(p: ClassicProps & {
   }, [reviewDraft, p.project, p.target, input]);
   const control = async <T,>(write: () => Promise<T>) => {
     if (!ready() || !p.target) return;
-    await (input ? input.run(write) : write()).catch(e => setNote(String(e)));
+    await (input ? input.run(write) : write()).then(() => {
+      setNote(null);
+      sessionModels.clearError();
+    }).catch(e => setNote(String(e)));
   };
   const line = (text: string) => invoke<PromptVerdict>("pane_send", { target: p.target, text })
     .then(d => d ?? { outcome: "stalled", error: "the desktop did not answer" },
@@ -245,7 +249,7 @@ function SessionComposer(p: ClassicProps & {
   const stop = () => {
     if (!p.target) return;
     void control(() => invoke("pane_keys", { target: p.target, keys: "Escape" })
-      .catch(e => setNote(`Not interrupted: ${String(e)}`)));
+      .catch(e => { throw new Error(`Not interrupted: ${String(e)}`); }));
   };
   const stoppable = composerSlot(p.working, p.live, value, false, attachments.chips.length).kind === "stop" && !!p.target;
   const pickEffort = (v: string) => {

@@ -119,3 +119,10 @@ describe("ChatHeader", () => {
     expect(host.querySelector('[title="This chat\'s session works on branch fix/login"]')).not.toBeNull();
   });
 });
+
+it("prefers the composer's live agent over stale roster branding and model metadata", async () => {
+  await mount({ ...base, agent: "codex", model: "gpt-6.3-astra" }, "claude");
+  expect(host.querySelector("[data-brand]")?.getAttribute("data-brand")).toBe("Codex");
+  await mount({ ...base, agent: "claude", model: "gpt-6.3-astra" }, "codex");
+  expect(host.querySelector("[data-brand]")?.getAttribute("data-brand")).toBe("Claude");
+});

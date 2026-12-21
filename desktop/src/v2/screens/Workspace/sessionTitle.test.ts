@@ -17,11 +17,11 @@ describe("sessionHeaderTitle (#16829)", () => {
     expect(new Set(titles).size).toBe(3);
   });
 
-  it("skips boilerplate first messages and uses the first prompt that names work", () => {
+  it("never uses operator messages as task metadata", () => {
     expect(sessionHeaderTitle({
       project: "crebral-health",
       prompts: [KICKOFF, "NEW BUS MESSAGE for you:\n[codex:crebral-health]: done", "It seems ERAs are broken on the claims page"],
-    })).toBe("crebral-health · It seems ERAs are broken on the claims page");
+    })).toBe("crebral-health");
   });
 
   it("prefers the card the session is on, cleaned of screenshot markers and paste tags", () => {
@@ -39,7 +39,7 @@ describe("sessionHeaderTitle (#16829)", () => {
 
   it("falls past a card that was itself made from the takeover prompt", () => {
     expect(sessionHeaderTitle({ project: "trantor", card: { title: KICKOFF }, prompts: [KICKOFF, "Ship the usage read fix"] }))
-      .toBe("trantor · Ship the usage read fix");
+      .toBe("trantor");
     expect(sessionHeaderTitle({ project: "trantor", card: { title: KICKOFF }, prompts: [KICKOFF] })).toBe("trantor");
   });
 
@@ -49,7 +49,7 @@ describe("sessionHeaderTitle (#16829)", () => {
   });
 
   it("cuts a long focus to one header line", () => {
-    const title = sessionHeaderTitle({ project: "p", prompts: ["word ".repeat(80)] });
+    const title = sessionHeaderTitle({ project: "p", card: { title: "word ".repeat(80) } });
     expect(title.length).toBeLessThanOrEqual("p · ".length + 120);
     expect(title.endsWith("…")).toBe(true);
   });
@@ -84,4 +84,12 @@ describe("card titles made from operator messages", () => {
   it("keeps a plain title and a comparison that is not a tag", () => {
     expect(cardLine({ title: "Retry when attempts < 3 and the hub is up" })).toBe("Retry when attempts < 3 and the hub is up");
   });
+});
+
+ it("uses a summarized focus card or handoff task, never raw Capture or shell text", () => {
+  const raw = "sashabogojevic@MacBookPro trantor % trantor switch trantor --agent codex";
+  expect(sessionHeaderTitle({ project: "trantor", prompts: [raw] })).toBe("trantor");
+  expect(sessionHeaderTitle({ project: "trantor", card: { source: "session", title: raw } })).toBe("trantor");
+  expect(sessionHeaderTitle({ project: "trantor", card: { source: "capture", title: "Alright, well, again, we switched" }, handoffTask: "Repair session switching" })).toBe("trantor · Repair session switching");
+  expect(sessionHeaderTitle({ project: "trantor", card: { source: "session", title: raw, summary: "Repair session switching" } })).toBe("trantor · Repair session switching");
 });

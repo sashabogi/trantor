@@ -16,7 +16,7 @@ export const DRILL_IDENTITY_VARS = [
   "RELAY_URL", "CREW_PERSONA", "CREW_AGENT", "RUNNER_SESSION",
   // A mode flag scrubbed for the same reason: a seat under Trantor State exports it and drills
   // inheriting it armed state mode in every spawned runner (#7759).
-  "TRANTOR_STATE_ASSEMBLE",
+  "TRANTOR_STATE_ASSEMBLE", "TRANTOR_ORCHESTRATION_FILE",
   // #14897: interactive hook fixtures must not inherit a runner's focus-card opt-out.
   "TRANTOR_NO_FOCUS",
   // #14847: the A/B arm flags, same reason — a lean seat running the suite would hand every spawned

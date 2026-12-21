@@ -1375,15 +1375,14 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // #14250: each prompt's reply line and worked time, on the same grouped list.
   const facts = promptFacts(grouped);
 
-  // #16829: the header names the project and the first prompt that says what the session is doing.
-  const prompts = chat.turns.filter(t => t.role === "user" && !isDividerTurn(t))
-    .map(t => t.blocks.filter(b => b.kind === "text").map(b => b.text).join(" "));
+  const assistantActivity = useMemo(() => JSON.stringify([...chat.turns].reverse().find(t => t.role === "assistant")) ?? "", [chat.turns]);
   const headerState: ChatHeaderState = {
-    title: sessionHeaderTitle({ project, prompts }),
+    title: sessionHeaderTitle({ project }),
     branch: chat.meta.branch,
     tone: wakeNote ? (wakeNote.kind === "outcome" ? "ok" : "doing") : status === "blocked" ? "warn" : "doing",
     text: history ? null : wakeNote?.text ?? ticker,
-    model: chat.meta.model,
+    model: dial.model,
+    agent: binding?.agent,
     handoff: seat === "orchestrator" && target && !history ? {
       confirming: handoffConfirm,
       disabledReason: handoffBusy ? "A handoff is already running" : liveness.live ? null : liveness.why,
@@ -1683,6 +1682,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         model={dial.model}
         modelSource={dial.source}
         working={working}
+        assistantActivity={assistantActivity}
         userTexts={userTexts}
         context={chat.meta.context}
         fontStep={fontStep}

@@ -54,6 +54,7 @@ function NewChatMenu({ project }: { project: string }) {
 export type ChatHeaderState = {
   /** The session's model: the avatar's brand reads it. The model NAME shows in the composer, not here (#14515). */
   model: string;
+  agent?: string;
   handoff: HandoffControl | null;
   onBack: (() => void) | null;
   title: string;
@@ -71,7 +72,7 @@ export function ChatHeader({ state, brand, actions }: {
   state: ChatHeaderState; brand?: string; actions?: HeaderActions;
 }) {
   const machineId = useOwnMachineId();
-  const identity = !brand || brand === "orchestrator" ? brandOfModel(state.model) : brand;
+  const identity = state.agent || ((!brand || brand === "orchestrator") ? brandOfModel(state.model) : brand);
   const provider = brandFor(identity ?? "orchestrator", undefined, machineId);
   const avatarTitle = provider ? `Orchestrator · ${provider.label === "Claude" ? "Claude Code" : provider.label}` : "Orchestrator";
   const title = state.title.trim() || "New chat";

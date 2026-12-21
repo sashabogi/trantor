@@ -57,6 +57,7 @@ export type PaneSession = {
   onData(cb: (data: string) => void): { dispose(): void };
   write(bytes: Uint8Array): void;
   writeln(text: string): void;
+  drain?(): Promise<void>;
   fit(): void | false;
   readonly cols: number;
   readonly rows: number;
@@ -130,6 +131,7 @@ function createXtermSession(host: HTMLElement, context: { project: string; agent
     onSelectionChange: cb => term.onSelectionChange(cb),
     onData: cb => term.onData(data => { if (terminalDataAllowed(data)) cb(data); }),
     write: bytes => term.write(bytes),
+    drain: () => new Promise(resolve => term.write("", resolve)),
     writeln: text => term.writeln(text),
     fit() {
       if (!host.clientWidth || !host.clientHeight || !fit.proposeDimensions()) return false;
@@ -491,15 +493,22 @@ function SeatTerminal({
 
     let attaching = false;
     let resizing = false;
+    let fitting = false;
     let pending = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-    const fitAndSync = () => {
+    const fitAndSync = async () => {
       clearTimeout(resizeTimer);
       if (!alive || attaching) return;
-      if (resizing) {
+      if (resizing || fitting) {
         pending = true;
         return;
       }
+      // Parse queued cursor moves on the grid that produced them before changing its rows.
+      fitting = true;
+      await session.drain?.();
+      fitting = false;
+      pending = false;
+      if (!alive) return;
       const previous = { cols: session.cols, rows: session.rows };
       try { if (session.fit() === false) return; } catch { return; }
       viewport?.sync(true);

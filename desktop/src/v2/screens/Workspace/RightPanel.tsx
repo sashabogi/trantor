@@ -19,7 +19,7 @@ import { PromptTimeline } from "./PromptTimeline";
 import type { SeatView } from "./seatModel";
 import type { ReviewTarget } from "./chatColumnState";
 import type { Card, HubClient } from "../../../shared/api/client";
-import { cardLine, focusLine, sessionHeaderTitle } from "./sessionTitle";
+import { sessionHeaderTitle } from "./sessionTitle";
 import { useTasks } from "../../../shared/tasks";
 import { CommitDetail } from "../Code/CommitDetail";
 import { DiffDocument, type ChatActs } from "../Code/SourceDocuments";
@@ -115,12 +115,6 @@ export function ReviewContent(p: ReviewContentProps) {
   </div>;
 }
 
-/** #16829: a past session is named by its own stored title, the live one by the card it is on.
- *  Either falls back to the chat's own title when it holds nothing but a boilerplate prompt. */
-function headerTitle(project: string, session: SessionRow | null, card: Card | undefined, fallback: string): string {
-  if (session) return focusLine(session.title) ? sessionHeaderTitle({ project, prompts: [session.title] }) : fallback;
-  return cardLine(card) ? sessionHeaderTitle({ project, card }) : fallback;
-}
 
 export function RightPanel({ chatVisible, reviewDraft, project, seat, orchestrator, card, onPickBranch, onNavigate, onClose, wake }: {
   chatVisible?: boolean;
@@ -143,7 +137,7 @@ export function RightPanel({ chatVisible, reviewDraft, project, seat, orchestrat
     <section aria-label="Project panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div data-chat-drop-target className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ReviewDraftContext.Provider value={session ? null : reviewDraft ?? null}><ChatNoTray onOpenChange={openChange}><Chat chatVisible={chatVisible} key={session?.id ?? "live"} project={project} sessionId={session?.id} dock="pane" variant="v2" onOpenTerminal={onClose} onDock={() => {}} deps={CHAT_DEPS}
-          renderHeader={state => <ChatHeader state={{ ...state, title: headerTitle(project, session, card, state.title), branch: state.branch || session?.branch || "" }}
+          renderHeader={state => <ChatHeader state={{ ...state, title: sessionHeaderTitle({ project, card: session ? null : card }), branch: state.branch || session?.branch || "" }}
             brand={session?.harness ?? orchestrator?.brand} actions={{ sheet, onSheet: setSheet, project,
               sessionId: session?.id ?? orchestrator?.session ?? null, onBranch: pickBranch, onClose }} />}
           emptyAction={wake ? <StartOrchestrator project={project} wake={wake} onNavigate={onNavigate} /> : undefined} onClose={() => setSession(null)} /></ChatNoTray></ReviewDraftContext.Provider>

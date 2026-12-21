@@ -26,6 +26,16 @@ import { installResizeObserver, makeTerminalDouble, type TerminalDouble } from "
 
 installResizeObserver();
 
+beforeEach(() => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key), clear: () => values.clear(),
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
 const flush = () => act(async () => {
   await Promise.resolve();
   await Promise.resolve();
@@ -477,6 +487,33 @@ describe("TerminalPane", () => {
     await new Promise(resolve => setTimeout(resolve, 180));
     expect(term.cols).toBe(70);
     expect(d.resized).toEqual([{ sub: 42, cols: 70, rows: 37 }]);
+  });
+
+  it("drains queued footer cursor moves on the old grid before changing row count", async () => {
+    let rows = 37;
+    const term = new Terminal({ cols: 100, rows });
+    const parsedRows: number[] = [];
+    term.onWriteParsed(() => parsedRows.push(term.rows));
+    d.deps.createSession = node => {
+      term.open(node);
+      return Object.assign(term, {
+        drain: () => new Promise<void>(resolve => term.write("", resolve)),
+        fit: () => term.resize(100, rows),
+      });
+    };
+    await render(d);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    parsedRows.length = 0;
+    await act(async () => root.render(<TerminalPane project="trantor" agent="codex" interactive={false} deps={d.deps} />));
+    rows = 20;
+    await act(async () => {
+      d.emitBytes(new TextEncoder().encode("\x1b[36;1HTip: continue\r\n? for shortcuts"));
+      root.render(<TerminalPane project="trantor" agent="codex" interactive deps={d.deps} />);
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(parsedRows[0]).toBe(37);
+    expect(term.rows).toBe(20);
+    expect(d.resized).toEqual([{ sub: 42, cols: 100, rows: 20 }]);
   });
 
   it("waits for a measurable slot, then sends the initial grid with the attach", async () => {

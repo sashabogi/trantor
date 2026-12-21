@@ -1939,6 +1939,11 @@ describe("terminal prompts before transcript flush (#16346)", () => {
     return { fire, status, answer, logs };
   };
 
+  it("uses the watched Codex binding in the Chat header", async () => {
+    await mount(undefined, undefined, "codex");
+    expect(host.querySelector('header[aria-label="Chat"] [data-brand]')?.getAttribute("data-brand")).toBe("Codex");
+  });
+
   it("opens Terminal once and copies Other when delivery finds a changed prompt", async () => {
     const openTerminal = vi.fn();
     const { fire, status, answer } = await mount(undefined, openTerminal);

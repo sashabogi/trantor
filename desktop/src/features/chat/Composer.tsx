@@ -1,3 +1,4 @@
+import { useControlError } from "./useControlError";
 import { fullAutoMode, useAgentMode } from "../../v2/screens/Workspace/useAgentMode";
 import { featureRange, useAgentCliCompatibility } from "../../v2/shell/agentCli";
 import { BrandMark } from "../fleet/BrandMark";
@@ -305,7 +306,7 @@ export function composerTakesDrop(hit: Element | null, root: Element | null): bo
 // named and this handler's verdict, so a misrouted drop is diagnosed from the log alone.
 const traceDrop = (line: string) => { void invoke("app_log", { line: `drop #11513 ${line}` }).catch(() => {}); };
 
-export function Composer({ project, target, agent = "claude", live, liveWhy, blockedAsk, model, modelSource, working, userTexts, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
+export function Composer({ project, target, agent = "claude", live, liveWhy, blockedAsk, model, modelSource, working, assistantActivity = "", userTexts, context, fontStep, onFontStep, onSent, onLongRunChange, onDispatch, onDraftChange, suggestion, onSuggestionHandled, ccSuggestion }: {
   project: string;
   target: string | null;
   agent?: string;
@@ -322,6 +323,7 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   model: string;
   modelSource: Provenance;
   working: boolean;
+  assistantActivity?: string;
   /** Transcript user turns at submit: existing rows cannot acknowledge this new send. */
   userTexts: string[];
   /** The context window as the transcript reports it (#5508) — the gauge beside the dials. */
@@ -395,8 +397,8 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   }, []);
   const [effort, setEffortValue] = useState("");
   const [effortSource, setEffortSource] = useState<Provenance>("unknown");
-  const [error, setError] = useState<string | null>(null);
-  const sessionModels = useSessionModels(target, agent);
+  const [error, setError] = useControlError(target, working, assistantActivity);
+  const sessionModels = useSessionModels(target, agent, working, assistantActivity);
   const [longRun, setLongRun] = useState<LongRunState>({
     known: false,
     on: false,
@@ -682,7 +684,7 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   }, [suggestion]);
 
   // Interrupting is a KEY, not a message. Escape is what stops a turn in the harness.
-  const stop = () => { if (target) invoke("pane_keys", { target, keys: "Escape" }).catch(e => setError(String(e))); };
+  const stop = () => { if (target) invoke("pane_keys", { target, keys: "Escape" }).then(() => { setError(null); sessionModels.clearError(); }).catch(e => setError(String(e))); };
 
   // the slot rule lives in streaming.ts; chips are payload, so an image-only draft can be sent
   const slot = composerSlot(working, live, draft, false, chips.length);
@@ -692,7 +694,7 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   // project's settings and arms the user-file restore (project_model.rs) BEFORE the slash command.
   const pickModel = (v: string) => {
     if (agent === "codex") {
-      void sessionModels.set(v).then(() => onDispatch("model", v)).catch(e => setError(String(e)));
+      void sessionModels.set(v).then(() => { setError(null); onDispatch("model", v); }).catch(e => setError(String(e)));
       return;
     }
     void invoke("project_model_pick", { project, model: v })
