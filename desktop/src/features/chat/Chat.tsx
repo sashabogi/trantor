@@ -1,3 +1,4 @@
+import { StartupTrust, useStartupTrust } from "../genesis/StartupTrust";
 import { useConversationTranscript } from "./conversationTranscript";
 import { usePaneAgent } from "./usePaneAgent";
 import { assistantActivityKey } from "./assistantActivity";
@@ -1034,6 +1035,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // silent stretch, which reads as idle-with-nothing-to-do. So while a wake runs, its truth
   // REPLACES the ticker; when the chain lands, the outcome shows for the same few seconds the
   // sidebar row gives it, then the ticker returns.
+  const startupTrust = useStartupTrust(project, invokeFn, listenFn);
   const [wakeNote, setWakeNote] = useState<{ kind: "pending" | "outcome"; text: string } | null>(null);
   useEffect(() => {
     if (history) return;
@@ -1053,7 +1055,9 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const un = listenFn<WakeProgress>(WAKE_PROGRESS_EVENT, e => {
       if (!alive || e.payload.project !== project) return;
       const note = wakeProgressText(e.payload.phase, e.payload.detail);
-      setWakeNote(note);
+      if (e.payload.phase === "ended") {
+        setWakeNote(prev => prev?.text.includes("Orchestrator start cancelled") ? prev : null);
+      } else setWakeNote(note);
       if (note?.kind === "outcome") armFade();
       else drop();
     });
@@ -1487,7 +1491,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       {/* #6201 — a running wake's line outranks the session's own startup ticker: during the
           idle gate "working · 44s" is precisely the lie this card exists to correct. The
           outcome keeps the row for its few seconds, then the ticker returns. */}
-      {wakeNote ? (
+      {wakeNote && !startupTrust ? (
         <div className="flex shrink-0 items-center gap-1.5 px-3 pb-1.5">
           <span className="tr-dot shrink-0"
             style={{ background: wakeNote.kind === "outcome" ? "var(--color-tr-ok)" : "var(--color-tr-doing)", width: 6, height: 6 }} />
@@ -1502,6 +1506,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       )}
       </>)}
 
+      {!history && !machine && seat === "orchestrator" && startupTrust && <StartupTrust key={startupTrust.id} prompt={startupTrust} invokeFn={invokeFn} />}
       {!history && <HandoffRecapStatus project={project} divider error={handoffError} busy={handoffBusy} />}
 
       <div className="relative min-h-0 min-w-0 flex-1">

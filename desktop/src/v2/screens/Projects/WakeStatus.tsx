@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { StartupTrust, useStartupTrust, type TrustListen } from "../../../features/genesis/StartupTrust";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The wake, said plainly: a Workspace status line and a one-line shell notice (#13984).
 import { useEffect, useState } from "react";
@@ -21,11 +23,13 @@ export function OpenWakeTerminal({ project, onNavigate }: { project: string; onN
   }}>Open Terminal</Button>;
 }
 
-export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, onDismissHint, onNavigate }: {
+export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, onDismissHint, onNavigate, trustInvoke = invoke, trustListen }: {
   onNavigate: Navigate;
+  trustInvoke?: typeof invoke; trustListen?: TrustListen;
   project: string; state: WakeRowState | undefined; startedAt: number | undefined; hint: boolean;
   onRetry: (p: string) => void; onDismiss: (p: string) => void; onDismissHint: () => void;
 }) {
+  const trust = useStartupTrust(project, trustInvoke, trustListen);
   const flying = wakeInFlight(state);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -36,6 +40,7 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, 
     return () => clearInterval(timer);
   }, [flying, project, startedAt]);
   const line = wakeStatusLine(state, flying ? elapsed : undefined);
+  if (trust) return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
   if (!line && !hint) return null;
   return (
     <div role="status" aria-label={`${project} start status`}

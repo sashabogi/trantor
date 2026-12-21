@@ -295,6 +295,26 @@ describe("Chat wake chain note (#6201)", () => {
     host.remove();
   });
 
+  it.each(["classic", "v2"] as const)("shows startup trust in %s Chat before a transcript exists", async variant => {
+    const d = makeDeps(["p"]);
+    handlers = d.handlers;
+    act(() => root.render(<Chat project="p" dock="right" variant={variant} onDock={() => {}} onClose={() => {}} deps={d.deps} />));
+    await flush();
+    await fireJson("startup-trust", JSON.stringify({ project: "p", prompt: { project: "p", id: 7, folder: "/home/example/project" } }));
+    expect(host.querySelector('[aria-label="Folder trust"]')?.textContent).toContain("/home/example/project");
+    const trust = [...host.querySelectorAll("button")].find(b => b.textContent === "Trust this folder");
+    const deny = [...host.querySelectorAll("button")].find(b => b.textContent === "Don't trust");
+    expect(trust).toBeDefined();
+    expect(deny).toBeDefined();
+    expect(d.invokes.some(c => c.cmd === "startup_trust_answer")).toBe(false);
+    await act(async () => deny?.click());
+    expect(d.invokes.filter(c => c.cmd === "startup_trust_answer")).toHaveLength(1);
+    await fireJson("startup-trust", JSON.stringify({ project: "p", prompt: null }));
+    await fireProgress({ project: "p", phase: "kickoff_landed", detail: "Folder not trusted. Orchestrator start cancelled." });
+    await fireProgress({ project: "p", phase: "ended", detail: null });
+    if (variant === "classic") expect(host.textContent).toContain("Folder not trusted. Orchestrator start cancelled.");
+  });
+
   it("a window opened mid-wake reads 'kickoff pending' from the mount mark, and a quiet machine shows no note", async () => {
     render(["p"]);
     await flush();

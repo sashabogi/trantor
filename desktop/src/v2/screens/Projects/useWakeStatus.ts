@@ -82,6 +82,7 @@ export function useWakeStatus(invokeFn: Invoke, listenWake: ListenWake) {
       if (!started.current.has(p.project)) return;
       const next = wakeProgressRowState(p.phase, p.detail);
       setWakes(prev => applyWakeProgress(prev, p));
+      if (next?.phase === "trust") drop(deadlines.current, p.project);
       if (next?.phase === "outcome") {
         drop(deadlines.current, p.project);
         if (next.kind !== "sent" && wakeOutcomeIsTransient(next)) fade(p.project);

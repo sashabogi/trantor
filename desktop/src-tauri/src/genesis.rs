@@ -31,7 +31,7 @@ mod wake_phase {
     pub(super) const ENDED: &str = "ended";
 }
 
-fn emit_wake_progress(app: &tauri::AppHandle, project: &str, phase: &str, detail: Option<String>) {
+pub(crate) fn emit_wake_progress(app: &tauri::AppHandle, project: &str, phase: &str, detail: Option<String>) {
     use tauri::Emitter;
     let _ = app.emit(
         WAKE_PROGRESS_EVENT,
@@ -439,7 +439,7 @@ async fn project_wake_run(
                 emit_wake_progress(&app, &project, wake_phase::OPENED, None);
                 let kickoff = cli_decided_kickoff(&project, &dir, kickoff).await;
                 let KickoffReport { outcome, attempts, elapsed_secs } =
-                    kickoff_after_reopen(&pane, kickoff, progress).await;
+                    kickoff_with_trust(&app, &project, &pane, kickoff, progress).await;
                 return match outcome {
                     Ok(outcome) => Ok(format!(
                         "kickoff sent into idle pane {pane} · kickoff: {} · {attempts} attempt(s), {elapsed_secs}s",
@@ -492,13 +492,25 @@ async fn project_wake_run(
         // The reopened session is BOOTING (#6139): a prompt fired straight after `trantor open`
         // never reaches it. Ride the handoff chain's ladder; the progress callback feeds the row.
         let KickoffReport { outcome, attempts, elapsed_secs } =
-            kickoff_after_reopen(&pane, kickoff, progress).await;
+            kickoff_with_trust(&app, &project, &pane, kickoff, progress).await;
         wake_trace(&project, &match outcome {
             Ok(ref o) => format!("kickoff {} · {attempts} attempt(s), {elapsed_secs}s", kickoff_outcome_label(o)),
             Err(ref e) => format!("kickoff failed after {attempts} attempt(s), {elapsed_secs}s: {e}"),
         });
     });
     Ok(reopened_label(&pane))
+}
+
+async fn kickoff_with_trust(
+    app: &tauri::AppHandle, project: &str, pane: &str, kickoff: String,
+    progress: impl Fn(KickoffPhase, Option<String>),
+) -> KickoffReport {
+    progress(KickoffPhase::WaitingIdle, None);
+    if let Err(error) = crate::startup_trust::wait(app, project, pane).await {
+        progress(KickoffPhase::Landed, Some(error.clone()));
+        return KickoffReport { outcome: Err(error), attempts: 0, elapsed_secs: 0 };
+    }
+    kickoff_after_reopen(pane, kickoff, progress).await
 }
 
 // Ordinary genesis can recap and wait. A released ticket is a request to start work.

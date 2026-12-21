@@ -11,6 +11,7 @@ mod asks;
 pub use asks::probe_picker;
 mod dismissals;
 mod genesis;
+mod startup_trust;
 mod graft_cli;
 #[cfg(test)]
 mod test_support;

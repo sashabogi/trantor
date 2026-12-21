@@ -3,6 +3,7 @@
 // rows stay untouched. Pure state + classification, no React, directly unit-testable.
 
 export type WakeRowState =
+  | { phase: "trust"; folder: string }
   | { phase: "running" }
   // #6201 — the chain's kickoff section, refined by wake-progress events while the wake command
   // is still in flight: the idle gate that used to read as "waking…/working" silence, then the
@@ -52,6 +53,7 @@ function unseatableFix(text: string): string {
 /** The short line under the project name; `title` carries the full Rust line for the tooltip. */
 export function wakeRowLine(state: WakeRowState | undefined): { text: string; tone: "ok" | "muted" | "danger"; title?: string } | null {
   if (!state) return null;
+  if (state.phase === "trust") return { text: `Trust this folder? ${state.folder}`, tone: "danger" };
   if (state.phase === "running") return { text: "waking…", tone: "muted" };
   if (state.phase === "kickoff") {
     return state.step === "pending"

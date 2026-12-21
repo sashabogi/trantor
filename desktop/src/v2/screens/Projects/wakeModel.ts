@@ -18,6 +18,7 @@ export function wakeInFlight(state: WakeRowState | undefined): boolean {
 export function wakeStatusLine(state: WakeRowState | undefined, elapsedSeconds?: number): WakeLine | null {
   if (!state) return null;
   const elapsed = elapsedSeconds === undefined ? "" : ` · ${elapsedSeconds}s`;
+  if (state.phase === "trust") return { text: `Trust this folder? ${state.folder}`, tone: "muted", retry: false };
   if (state.phase === "running") return { text: `Opening the orchestrator…${elapsed}`, tone: "muted", retry: false };
   if (state.phase === "kickoff") {
     return state.step === "pending"

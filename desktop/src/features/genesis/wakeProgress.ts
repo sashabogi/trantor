@@ -10,7 +10,7 @@ export const WAKE_PROGRESS_EVENT = "wake-progress";
  *  (waiting_idle → kickoff_sent → kickoff_landed) plus genesis.rs's two ends — opened (the pane
  *  is known and live) and ended (the chain is done or was refused before it ran). The names are
  *  asserted in genesis::tests::kickoff_phase_names_are_the_frontend_contract. */
-export type WakePhase = "opened" | "waiting_idle" | "kickoff_sent" | "kickoff_landed" | "ended";
+export type WakePhase = "trust_required" | "opened" | "waiting_idle" | "kickoff_sent" | "kickoff_landed" | "ended";
 
 export type WakeProgress = { project: string; phase: WakePhase; detail: string | null };
 
@@ -19,6 +19,8 @@ export type WakeProgress = { project: string; phase: WakePhase; detail: string |
  *  returns. Null on ended: the note's absence IS the quiet state, never dead chrome. */
 export function wakeProgressText(phase: WakePhase, detail: string | null): { kind: "pending" | "outcome"; text: string } | null {
   switch (phase) {
+    case "trust_required":
+      return { kind: "pending", text: `Trust this folder? ${detail ?? ""}` };
     case "opened":
     case "waiting_idle":
       return { kind: "pending", text: WAKE_PENDING_LINE };
@@ -36,6 +38,8 @@ export function wakeProgressText(phase: WakePhase, detail: string | null): { kin
  *  the row until the next click, and the full detail rides in the tooltip). Null means clear. */
 export function wakeProgressRowState(phase: WakePhase, detail: string | null): WakeRowState | null {
   switch (phase) {
+    case "trust_required":
+      return { phase: "trust", folder: detail ?? "" };
     case "opened":
     case "waiting_idle":
       return { phase: "kickoff", step: "pending" };

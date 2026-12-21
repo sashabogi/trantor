@@ -360,6 +360,8 @@ pub fn run() {
             genesis::project_new,
             genesis::project_wake,
             genesis::wake_in_progress,
+            startup_trust::startup_trust_prompt,
+            startup_trust::startup_trust_answer,
             orchestrator_switch::orchestrator_switch_start,
             orchestrator_switch::orchestrator_switch_records,
             orchestrator_switch::orchestrator_switch_log,

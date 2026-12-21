@@ -17,7 +17,7 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
   const state = wake.wakes.get(project);
   const flying = wakeInFlight(state);
   const line = flying ? { text: "Starting…", tone: "muted" as const } : wakeStatusLine(state);
-  if (switching || provider) return null;
+  if (switching || provider || state?.phase === "trust") return null;
   if (state?.phase === "outcome" && state.kind === "blocked") return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">
       <span>{line?.text}</span><OpenWakeTerminal project={project} onNavigate={onNavigate} />
