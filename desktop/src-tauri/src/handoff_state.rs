@@ -199,7 +199,12 @@ mod tests {
             assert_eq!(states[0].state, expected);
             if expected == "FAILED" { assert_eq!(states[0].reason.as_deref(), Some("open refused")); }
         }
-        std::fs::write(&file, r#"{"consumed":true,"consumedBy":{"session_id":"successor"},"summary":"## TASK\nRepair switching"}"#).expect("task record");
+        let task_record = serde_json::json!({
+            "consumed": true,
+            "consumedBy": { "session_id": "successor" },
+            "summary": "## TASK\nRepair switching",
+        });
+        std::fs::write(&file, task_record.to_string()).expect("task record");
         let states = read_states_at(&dir, 300);
         let wire = serde_json::to_value(&states[0]).unwrap();
         assert_eq!(wire["task"], "Repair switching");
