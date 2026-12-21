@@ -638,6 +638,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const [unseenCount, setUnseenCount] = useState(0);
   const spokenSeen = useRef(0);
   const restoring = useRef(false);
+  const [backfilled, setBackfilled] = useState<typeof scope | null>(null);
 
   useLayoutEffect(() => {
     readingTop.current = memoryProject ? loadChatTop(memoryProject) : null;
@@ -832,6 +833,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         }
         seenRef.current = b[2];
         setChat(s => applyBackfill(s, b, after));
+        setBackfilled(scope);
         setError(null);
       })
       .catch(e => { if (watchRef.current === watch) setError(String(e)); })
@@ -843,7 +845,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
           void syncRef.current();
         }
       });
-  }, [project, sessionId, history, invokeFn, setChat]);
+  }, [project, sessionId, history, invokeFn, setChat, scope]);
   syncRef.current = sync;
 
   const seedStatus = useCallback((watch: ChatWatchResult) => {
@@ -1009,14 +1011,19 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const spoken = chat.turns.filter(t => t.blocks.some(b => b.kind === "text")).length;
     const added = Math.max(0, spoken - spokenSeen.current);
     spokenSeen.current = spoken;
+    // Cached turns can precede the current session's backfill on a project return.
+    // Establish the unread baseline only once that backfill has reached the view.
+    if (restoring.current) {
+      if (backfilled === scope) restoring.current = false;
+      return;
+    }
     if (readingTop.current === null) {
       if (!v2) foot.current?.scrollIntoView({ behavior: "smooth" });
     } else if (chat.turns.length) {
-      if (restoring.current) { restoring.current = false; return; }
       setUnseen(true);
       if (added) setUnseenCount(n => n + added);
     }
-  }, [chat.turns.length, echoes.length, v2]);
+  }, [chat.turns.length, echoes.length, v2, backfilled, scope]);
 
   const working = status === "working";
   useEffect(() => {
