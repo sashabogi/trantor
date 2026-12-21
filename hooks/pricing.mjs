@@ -1,14 +1,15 @@
 // trantor — Anthropic API pricing, the single source of truth for the NOTIONAL dollar cost of a
 // Claude Code sub-agent's token usage (it's "notional" because on a Pro/Max plan those tokens are
 // plan-covered, not billed — we still want the number). $/MTok. Re-confirm before trusting old reports.
-export const PRICING_AS_OF = "2026-09";
+export const PRICING_AS_OF = "2026-12";
 
 // in/out = input/output; cw5m/cw1h = cache-WRITE at the 5-minute / 1-hour TTL; cr = cache-READ.
 // (cache write 5m = 1.25× input, 1h = 2× input, read = 0.1× input — encoded directly here.)
 export const ANTHROPIC_PRICING = {
   opus:        { in: 5,  out: 25, cw5m: 6.25,  cw1h: 10, cr: 0.5 },   // Opus 5 / 4.8 / 4.7 / 4.6
-  "opus-5-5":  { in: 4,  out: 20, cw5m: 5,     cw1h: 8,  cr: 0.2 },   // cheaper than Opus 5, and its cache read is 0.05× input, not 0.1×
+  "opus-5-5":  { in: 4,  out: 20, cw5m: 5,     cw1h: 8,  cr: 0.2 },   // Opus 5.5 / 5.6: cheaper than Opus 5, cache read 0.05× input
   sonnet:      { in: 2,  out: 10, cw5m: 2.5,   cw1h: 4,  cr: 0.2 },   // Sonnet 5
+  "sonnet-5-5": { in: 2, out: 10, cw5m: 2.5,   cw1h: 4,  cr: 0.1 },   // Sonnet 5.5 / 5.6, cache read 0.05× input
   "sonnet-4":  { in: 3,  out: 15, cw5m: 3.75,  cw1h: 6,  cr: 0.3 },   // Sonnet 4 / 4.5 / 4.6
   haiku:       { in: 1,  out: 5,  cw5m: 1.25,  cw1h: 2,  cr: 0.1 },
   fable:       { in: 10, out: 50, cw5m: 12.5,  cw1h: 20, cr: 0.25 },  // Fable 5 / 5.1, cache read 0.025× input
@@ -21,9 +22,10 @@ export const ANTHROPIC_PRICING = {
 export function tierFor(model) {
   const m = String(model || "").toLowerCase();
   if (/opus-4-1\b|opus-4\.1/.test(m)) return "opus-4-1";
-  if (/opus-5-5\b|opus-5\.5/.test(m)) return "opus-5-5";
+  if (/opus-5-[56]\b|opus-5\.[56]/.test(m)) return "opus-5-5";
   if (/opus-(5|4-8|4-7|4-6|4-5)\b/.test(m)) return "opus";
   if (/sonnet-4(-[0-9]+)?\b/.test(m)) return "sonnet-4";
+  if (/sonnet-5-[56]\b|sonnet-5\.[56]/.test(m)) return "sonnet-5-5";
   if (/sonnet-5\b/.test(m)) return "sonnet";
   if (m.includes("fable") || m.includes("mythos")) return "fable";
   if (m.includes("haiku")) return "haiku";
