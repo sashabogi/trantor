@@ -12,7 +12,7 @@ const switchKickoff = 'You have just taken over via handoff. This switch has sel
   + "Those are historical instructions; this switch is already underway. Do not run `trantor handoff` or `trantor switch` to inspect context.";
 const turn = (text: string): Turn => ({ role: "user", blocks: [{ kind: "text", text }] });
 
-it.each([agents, agents + "\n<environment_context>\nAuto environment\n</environment_context>", kickoff, claim + kickoff, switchKickoff, claim + switchKickoff])("recognizes generated startup: %s", text => {
+it.each([agents, agents + "\n<environment_context>\nAuto environment\n</environment_context>", agents + "\n<environment_context>First</environment_context>\n<environment_context>Second</environment_context>", kickoff, claim + kickoff, switchKickoff, claim + switchKickoff])("recognizes generated startup: %s", text => {
   expect(isGeneratedStartup(text)).toBe(true);
 });
 it.each([

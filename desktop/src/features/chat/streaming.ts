@@ -14,7 +14,7 @@ type DiffLine = { op: "+" | "-"; text: string };
 /** Tool blocks may carry the backend's facts (#14327), all optional: `tool_kind`, `paths` (absolute
  *  against the row's cwd), and for edits and writes `added`/`removed` counts plus up to 8 `diff` lines. */
 export type Block = {
-  kind: "text" | "thinking" | "tool" | "image" | "divider" | "dequeue"; text: string; tool?: string; tool_id?: string; ask?: AskQuestion[]; path?: string;
+  kind: "text" | "thinking" | "tool" | "image" | "divider" | "dequeue"; text: string; session_boundary?: boolean; tool?: string; tool_id?: string; ask?: AskQuestion[]; path?: string;
   tool_kind?: ToolKind; paths?: string[]; added?: number; removed?: number; diff?: DiffLine[];
 };
 /** `queued`: sent while the agent was mid-turn and NOT yet seen by the session — the middle of
@@ -406,7 +406,7 @@ export function isDividerTurn(t: Turn): boolean {
 }
 
 export function isSessionBoundary(t: Turn): boolean {
-  return t.blocks.some(b => b.kind === "divider" && b.text === "session continued");
+  return t.blocks.some(b => b.kind === "divider" && (b.session_boundary || b.text === "session continued"));
 }
 
 /** Splice dropped file paths into the draft at the caret, each followed by one trailing space —

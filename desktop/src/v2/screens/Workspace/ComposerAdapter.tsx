@@ -223,7 +223,10 @@ function SessionComposer(p: ClassicProps & {
       }, undefined, p.working);
       if (!accepted) throw new Error("The new agent did not accept the message");
       p.onSent();
-    });
+    }, p.switchSuccessInTranscript);
+  useEffect(() => {
+    p.onSwitchState?.({ project: p.project, runs: switching.runs, switching: switching.switching });
+  }, [p.project, p.onSwitchState, switching.runs, switching.switching]);
   const queueing = useRef(false);
   const send = (raw: string) => {
     // #14488: the draft goes only to the project it was written for, refused here the classic way.

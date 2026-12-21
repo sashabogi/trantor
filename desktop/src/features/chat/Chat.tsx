@@ -489,9 +489,8 @@ export type ChatDeps = {
 };
 
 export const DEFAULT_CHAT_DEPS: ChatDeps = {
-  // The seam's args are the object literals Chat actually passes; tauri's InvokeArgs accepts them
-  // (Record is one arm of the union), so no cast is needed to hand them to the real invoke.
-  invoke: <T,>(cmd: string, args?: InvokeArgs) => invoke<T>(cmd, args),
+  // Share the IPC function identity with the Workspace pane observer.
+  invoke,
   listen: (event, cb) => listen(event, cb),
   orchestratorOf,
   answerAtSession: request => invoke("chat_prompt_answer", { request }),
@@ -534,7 +533,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const { invoke: invokeFn, listen: listenFn, orchestratorOf: paneOf, Composer: ComposerView, TerminalPane: TermView } = deps;
   const history = Boolean(sessionId);
   const v2 = variant === "v2";
-  const { chat, visible, setChat, bindTranscript } = useConversationTranscript(deps, project, seat, machine, sessionId);
+  const { chat, visible, setChat, bindTranscript, invalidateTranscript, onSwitchState, switching } = useConversationTranscript(deps, project, seat, machine, sessionId);
   const [switchHost, setSwitchHost] = useState<HTMLDivElement | null>(null);
   const [liveAsks, setLiveAsks] = useState<Record<string, OrchAsk>>({});
   const [revision, rebind] = useState(0);
@@ -933,6 +932,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
             const p = watchFrame<WatchFrame<SessionPayload>>(payload);
             if (history || p.project !== project || p.generation !== watch.generation ||
                 p.sessionId !== watch.binding?.sessionId) return;
+            invalidateTranscript();
             watchRef.current = null;
             setActive(null);
             seenRef.current = 0;
@@ -982,7 +982,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         if (generation !== undefined) invokeFn("chat_unwatch", { project, seat, sessionId: sessionId ?? null, generation }).catch(() => {});
       });
     };
-  }, [project, sessionId, seat, machine, surface, revision, sync, history, askReady, scope, commitStatus, nextSeq, invokeFn, listenFn, seedStatus, bindTranscript]);
+  }, [project, sessionId, seat, machine, surface, revision, sync, history, askReady, scope, commitStatus, nextSeq, invokeFn, listenFn, seedStatus, bindTranscript, invalidateTranscript]);
 
   // The poll transport: runs until the watcher takes over, and again if it ever gives up.
   useEffect(() => {
@@ -1499,7 +1499,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
 
       <div className="relative min-h-0 min-w-0 flex-1">
       <div ref={transcript} onScroll={onTranscriptScroll} className={`h-full min-w-0 overflow-x-hidden overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
-        {!target && surface === null && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
+        {!switching && !target && surface === null && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
           <div className="tr-card-ghost px-4 py-3 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed">
             No orchestrator session is hosted for this project yet. Open one from the Workspace lens
             and this becomes the conversation with it.
@@ -1684,6 +1684,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       {!history && <ComposerView
         orchestrator={seat === "orchestrator" && !machine}
         switchHost={switchHost}
+        onSwitchState={onSwitchState}
+        switchSuccessInTranscript={seat === "orchestrator" && !machine}
         project={project}
         target={target}
         agent={binding?.agent}

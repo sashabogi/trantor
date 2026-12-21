@@ -228,3 +228,17 @@ it("renders switch cards in the chat transcript instead of the composer when hos
     expect(transcript.querySelector('[aria-label="Confirm agent switch"]')).toBeNull();
   } finally { transcript.remove(); }
 });
+
+it("reports switch state to Chat and omits only its inline-owned success footer", async () => {
+  const onSwitchState = vi.fn();
+  records = parseRuns([{ ...running(), finishedAt: Date.now() + 67000, result: { ok: true } }], "demo");
+  await mount({ switchSuccessInTranscript: true, onSwitchState });
+  expect(host.textContent).not.toContain("Switched to Claude");
+  expect(host.textContent).toContain("Switch history");
+  expect(onSwitchState).toHaveBeenLastCalledWith({ project: "demo", runs: records, switching: false });
+  records = parseRuns([{ ...running("failed"), result: { ok: false, rolledBack: true, restoredAgent: "codex", reason: "failed recap" } }], "demo");
+  await tick();
+  expect(host.textContent).toContain("Switch to Claude didn’t finish");
+  expect(host.textContent).toContain("failed recap");
+  expect(host.textContent).toContain("Try again");
+});

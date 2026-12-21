@@ -5,7 +5,7 @@ import { SwitchConfirm, SwitchProgress } from "./SwitchCard";
 import { agentName, mayDeliver, rememberSwitchRun, setSwitchStarting, readQueue, useSwitchRuns, useSwitchSettings, writeQueue, type QueuedMessage, type SwitchAgent } from "./state";
 
 const draining = new Set<string>();
-export function useAgentSwitch(project: string, agent: string | undefined, enabled: boolean, live: boolean, deliver: (text: string) => Promise<void>) {
+export function useAgentSwitch(project: string, agent: string | undefined, enabled: boolean, live: boolean, deliver: (text: string) => Promise<void>, successInTranscript = false) {
   const prefs = useSwitchSettings(project);
   const history = useSwitchRuns(project, enabled);
   const [picked, setPicked] = useState<SwitchAgent | null>(null);
@@ -64,7 +64,7 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
   const panel = enabled ? <div className="flex flex-col gap-2" data-agent-switch>
     {picked ? <SwitchConfirm project={project} previous={agent || "Current agent"} agent={picked}
       model={prefs.settings?.[picked] ?? ""} busy={starting} onConfirm={() => start(picked)} onCancel={() => setPicked(null)} />
-      : run && <SwitchProgress run={run} onRetry={() => pick(run.agent)} retryReason={!prefs.settings?.enabled ? "Enable agent switching in Settings › Chat to retry" : run.agent === agent ? "This agent is already running; check the log before trying another switch" : undefined} />}
+      : run && !(successInTranscript && run.result?.ok) && <SwitchProgress run={run} onRetry={() => pick(run.agent)} retryReason={!prefs.settings?.enabled ? "Enable agent switching in Settings › Chat to retry" : run.agent === agent ? "This agent is already running; check the log before trying another switch" : undefined} />}
     {history.runs.some(record => !!record.result) && <details className="text-v2-body text-[var(--v2-muted)]">
       <summary>Switch history</summary>
       {history.runs.filter(record => !!record.result).map(record => <div key={record.id} className="flex items-center gap-2">
@@ -82,7 +82,7 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
       <Button onClick={() => writeQueue(project, [])}>Discard queued messages</Button>
     </div>}
   </div> : null;
-  return { switching, enqueue, panel, pick,
+  return { switching, runs: history.runs, enqueue, panel, pick,
     choices: enabled && prefs.settings?.enabled && agent ? (["claude", "codex"] as const).filter(next => next !== agent)
       .map(next => ({ value: next, label: agentName(next), description: prefs.settings?.[next] || "Agent default" })) : [],
     error: prefs.error || history.error,
