@@ -84,6 +84,13 @@ await test("only provider read calls count; no prose, reasoning, filename listin
     assert.deepEqual(evidence([call(cmd), reply]).missed, [], cmd);
   }
   assert.deepEqual(evidence([call("cat context.md", { workdir: "/other" }), reply]).missed, ["context.md"]);
+  // #17479: a live Codex recap rolled back because a later grep pattern ending in $ voided the whole command.
+  for (const cmd of ["cat context.md\nrg --files | grep -Ei '(^|/)(PRD|TDD)\\.md$'", "cat context.md; echo \"$HOME\""]) {
+    assert.deepEqual(evidence([call(cmd), reply]).missed, [], cmd);
+  }
+  for (const cmd of ["cat $DIR/context.md", "cat \"$(pwd)\"/context.md", "cat context.md > /dev/null && cat <<EOF\nx\nEOF", "cat <<'EOF'\ncat context.md\nEOF", "echo `cat context.md`", "cd \"$DIR\"; cat context.md"]) {
+    assert.deepEqual(evidence([call(cmd), reply]).missed, ["context.md"], cmd);
+  }
   assert.equal(evidence([{ ...reply, payload: { ...reply.payload, channel: "analysis" } }]).replied, false);
   assert.equal(evidence([{ ...reply, payload: { ...reply.payload, phase: "analysis" } }]).replied, false);
   const quoted = { ...read, payload: { ...read.payload, input: 'text("tools.exec_command({cmd: \\"cat context.md\\"})")' } };
