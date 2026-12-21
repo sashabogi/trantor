@@ -8,7 +8,7 @@
 // burn rate print unknown, never a guess.
 // Usage: trantor capacity [--json] [--version 1 [--snapshot <id>]]
 import { signedGet, sessionContext, relayUrl } from "../hooks/lib/api.mjs";
-import { fetchBalances, fmtBalance } from "../lib/balances.mjs";
+import { fetchBalances, fmtBalance, keptReadingExpired } from "../lib/balances.mjs";
 import { loadProfile } from "./profile.mjs";
 import { resolveKeys } from "../lib/provider-keys.mjs";
 import { detectedCliBalanceRows } from "../lib/providers.mjs";
@@ -79,19 +79,28 @@ for (const p of providers) {
   const via = p.via ? ` · via ${p.via}` : "";
   const age = p.ageMs != null ? ` · ${fmtAge(p.ageMs)}` : "";
   const low = p.low ? "  🔴 REFILL SOON" : "";
-  if (!p.ok) { console.log(`  ${p.label}${machine}${via}${age}: ⚠ ${p.error || "unread"}${low}`); continue; }
+  // #17509: a collector re-serving its last good row publishes ok:true with the probe's failure
+  // beside it. Past that reading's window the failure is the line; inside it the number prints,
+  // dated, with the reason the live read failed.
+  const dead = Boolean(p.probeError) && keptReadingExpired(p);
+  const kept = p.probeError && !dead && p.observedAt != null ? ` · kept from ${fmtAge(Math.max(0, Date.now() - p.observedAt))} ago · last read failed: ${p.probeError}` : "";
+  if (!p.ok || dead) { console.log(`  ${p.label}${machine}${via}${age}: ⚠ ${p.error || p.probeError || "unread"}${low}`); continue; }
   if (p.kind === "windows") {
-    const wins = (p.windows || []).map((w) => ` ${w.name} ${w.usedPct != null ? w.usedPct + "% used" : "unknown"}${w.ageMs != null ? " · " + fmtAge(w.ageMs) : ""}${w.stale ? " · STALE" : ""}${w.resetsAt ? " · resets " + fmtReset(w.resetsAt) : ""}${w.locked ? " · LOCKED" : ""}`);
-    console.log(`  ${p.label}${machine}${via}${age}:${wins.join("  ·") || " windows unknown"}${low}`);
+    const wins = (p.windows || []).map((w) => {
+      const reset = fmtReset(w.resetsAt);
+      return ` ${w.name} ${w.usedPct != null ? w.usedPct + "% used" : "unknown"}${w.ageMs != null ? " · " + fmtAge(w.ageMs) : ""}${w.stale ? " · STALE" : ""}${reset ? " · resets " + reset : ""}${w.locked ? " · LOCKED" : ""}`;
+    });
+    console.log(`  ${p.label}${machine}${via}${age}:${wins.join("  ·") || " windows unknown"}${kept}${low}`);
   } else if (p.kind === "quota") {
-    const reset = p.resetTime ? ` · resets ${fmtReset(p.resetTime)}` : "";
-    console.log(`  ${p.label}${p.plan ? " (" + p.plan + ")" : ""}${machine}${via}${age}: ${p.remainingPct != null ? p.remainingPct + "% left" : p.detail || "quota unknown"}${reset}${low}`);
+    const reset = fmtReset(p.resetTime);
+    const resetLine = p.resetTime == null ? "" : reset ? ` · resets ${reset}` : " · reset time passed";
+    console.log(`  ${p.label}${p.plan ? " (" + p.plan + ")" : ""}${machine}${via}${age}: ${p.remainingPct != null ? p.remainingPct + "% left" : p.detail || "quota unknown"}${resetLine}${kept}${low}`);
   } else if (p.kind === "subscription") {
     console.log(`  ${p.label}${machine}${via}${age}: ${p.plan || "subscription"}${low}`);
   } else {
     const sym = p.currency === "CNY" ? "¥" : p.currency === "EUR" ? "€" : "$";
     const left = p.remaining != null ? `${sym}${p.remaining.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${p.currency} left` : "no limit / unknown";
-    console.log(`  ${p.label}${machine}${via}${age}: ${left}${low}`);
+    console.log(`  ${p.label}${machine}${via}${age}: ${left}${kept}${low}`);
   }
 }
 const lows = providers.filter((p) => p.low);

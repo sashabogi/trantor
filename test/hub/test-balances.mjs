@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { isLow, fmtBalance, fetchBalances, kimiOAuthRegion, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW, USAGE_WINDOW_STALE_MS, resetMs, fmtReset } from "../../lib/balances.mjs";
+import { isLow, fmtBalance, fetchBalances, qwenResetFromMessage, snapshotPayload, DEFAULT_LOW, USAGE_WINDOW_STALE_MS, resetMs, fmtReset, resetPhrase, keptReadingExpired } from "../../lib/balances.mjs";
+import { KIMI_HOST_UNKNOWN_MESSAGE, KIMI_TOKEN_EXPIRED_MESSAGE, readKimiHost } from "../../lib/kimi-auth.mjs";
 import { detectedCliBalanceRows } from "../../lib/providers.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -198,98 +199,149 @@ ok(isLow({ ok: true, kind: "windows", windows: [{ name: "5h", usedPct: 91 }] }) 
 }
 
 // --- fetchBalances is scoped to the configured profile, NOT ambient env keys ---
-// Kimi Code OAuth uses its access token and rotates an expired login through the client's refresh grant.
+// #17509: Kimi Code is read-only for Trantor. The access token is used exactly as Kimi Code wrote
+// it, against the host Kimi Code's own config names; Trantor never refreshes the login (a second
+// refresher races Kimi's rotating refresh tokens) and never picks a host by region default — that
+// default once sent an overseas login's refresh token to the other region's OAuth host.
 {
   const home = mkdtempSync(join(tmpdir(), "trantor-kimi-oauth-"));
   const credentials = join(home, ".kimi-code", "credentials");
   mkdirSync(credentials, { recursive: true });
   const credentialPath = join(credentials, "kimi-code.json");
-  writeFileSync(credentialPath, JSON.stringify({ access_token: "kimi-oauth-token", expires_at: Date.now() + 60 * 60e3 }));
-  const previousHome = process.env.HOME;
-  process.env.HOME = home;
   const resetTime = Date.now() + 60 * 60e3;
+  const usages = {
+    user: { membership: { level: "LEVEL_CODING" } },
+    limits: [{ window: { duration: 5, timeUnit: "hours" }, detail: { limit: 100, remaining: 25, resetTime } }],
+  };
   let usageRequests = 0;
-  let refreshRequests = 0;
-  let refreshMode = "accept";
-  let refreshBody = "";
+  let oauthPosts = 0;
   let expectedToken = "kimi-oauth-token";
-  const api = http.createServer(async (req, res) => {
-    if (req.url === "/api/oauth/token") {
-      refreshRequests++;
-      for await (const chunk of req) refreshBody += chunk;
-      if (refreshMode === "reject") {
-        res.writeHead(400, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ error: "invalid_grant", error_description: "refresh token expired" }));
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({
-        access_token: "refreshed-oauth-token", refresh_token: "rotated-refresh-token",
-        expires_in: 900, scope: "kimi-code", token_type: "Bearer",
-      }));
-    }
+  const api = http.createServer((req, res) => {
+    if (req.url === "/api/oauth/token") { oauthPosts++; res.writeHead(400); return res.end("{}"); }
     usageRequests++;
-    ok(req.headers.authorization === `Bearer ${expectedToken}`, "Kimi OAuth: usage request uses the current credentials access_token");
+    ok(req.method === "GET" && req.url === "/coding/v1/usages", "Kimi OAuth: the probe is one read-only GET /usages");
+    ok(req.headers.authorization === `Bearer ${expectedToken}`, "Kimi OAuth: the usage request carries the access_token exactly as written");
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({
-      totalQuota: { limit: 1000, remaining: 2 },
-      usage: { resetTime: Date.now() + 7 * 86400e3 },
-      limits: [{ window: { duration: 5, timeUnit: "hours" }, detail: { limit: 100, remaining: 25, resetTime } }],
-    }));
+    res.end(JSON.stringify(usages));
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${api.address().port}`;
-  const env = { KIMI_CODE_BASE_URL: base, KIMI_CODE_OAUTH_HOST: base };
-  const rows = await fetchBalances(env, { only: ["kimi"] });
+  const env = { KIMI_CODE_BASE_URL: `${base}/coding/v1` };
+  const jwt = (payload) => `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.y`;
+  const exp = (secondsFromNow) => Math.floor(Date.now() / 1000) + secondsFromNow;
+  const noTemp = () => readdirSync(credentials).filter((name) => name.includes(".tmp")).length === 0;
+  const writeCreds = (data, mode = 0o640) => { writeFileSync(credentialPath, JSON.stringify(data)); chmodSync(credentialPath, mode); };
+
+  writeCreds({ access_token: "kimi-oauth-token", refresh_token: "kimi-refresh", expires_at: Date.now() + 60 * 60e3 });
+  const rows = await fetchBalances(env, { only: ["kimi"], home });
   const kimi = rows.find((row) => row.provider === "kimi");
   ok(kimi?.ok && kimi.via === "oauth", "Kimi OAuth: credentials file enables a row without KIMI_API_KEY");
   ok(kimi?.kind === "quota" && kimi.remainingPct === 25, "Kimi OAuth: remainingPct comes from left/limit in the 5h window, not weekly quota");
   ok(kimi?.resetTime === resetTime, "Kimi OAuth: row uses the 5h window resetTime");
+  ok(kimi?.host === `${base}/coding/v1`, "Kimi OAuth: the row names the host that was contacted");
 
-  const expiredFixture = {
-    access_token: "expired-oauth-token", refresh_token: "original-refresh-token",
-    expires_at: Math.floor(Date.now() / 1000) - 900, expires_in: 900,
-    scope: "kimi-code", token_type: "Bearer",
+  // An expired access token: no request, no refresh, no write-back — Kimi Code renews it itself.
+  const expiredFixture = { access_token: "expired-oauth-token", refresh_token: "original-refresh-token",
+    expires_at: exp(-900), expires_in: 900, scope: "kimi-code", token_type: "Bearer" };
+  writeCreds(expiredFixture);
+  const requestsBefore = usageRequests;
+  const [expired] = await fetchBalances(env, { only: ["kimi"], home });
+  ok(expired?.ok === false && expired.reason === "token_expired" && expired.via === "oauth"
+    && expired.error === KIMI_TOKEN_EXPIRED_MESSAGE,
+    "Kimi OAuth: an expired access token reports token_expired — never a refresh, never 'usage unread'");
+  ok(usageRequests === requestsBefore && oauthPosts === 0, "Kimi OAuth: an expired token makes no network call at all");
+  ok(readFileSync(credentialPath, "utf8") === JSON.stringify(expiredFixture) && (statSync(credentialPath).mode & 0o777) === 0o640 && noTemp(),
+    "Kimi OAuth: the credential file is untouched — same bytes, same mode, no temporary file");
+  ok(!expired.error.includes("original-refresh-token") && !expired.error.includes("expired-oauth-token"),
+    "Kimi OAuth: the error leaks no tokens");
+
+  // The token's own exp is what the API enforces: a JWT past it reads expired with no expires_at beside it.
+  writeCreds({ access_token: jwt({ iss: "kimi-auth", exp: exp(-5) }), refresh_token: "r" });
+  const [jwtExpired] = await fetchBalances(env, { only: ["kimi"], home });
+  ok(jwtExpired?.ok === false && jwtExpired.reason === "token_expired" && usageRequests === requestsBefore,
+    "Kimi OAuth: a JWT past its exp claim reads token_expired without a request");
+  const liveJwt = jwt({ iss: "kimi-auth", exp: exp(900) });   // built once: two builds can straddle a second
+  writeCreds({ access_token: liveJwt, refresh_token: "r" });
+  expectedToken = liveJwt;
+  const [jwtLive] = await fetchBalances(env, { only: ["kimi"], home });
+  ok(jwtLive?.ok && jwtLive.remainingPct === 25 && usageRequests === requestsBefore + 1,
+    "Kimi OAuth: a JWT still inside its exp reads the real quota");
+
+  // A refresh-only credential: nothing to read with, and Trantor must not mint an access token.
+  writeCreds({ access_token: "", refresh_token: "only-refresh", expires_at: 0 });
+  const [refreshOnly] = await fetchBalances(env, { only: ["kimi"], home });
+  ok(refreshOnly?.ok === false && refreshOnly.reason === "token_expired" && usageRequests === requestsBefore + 1 && oauthPosts === 0,
+    "Kimi OAuth: a refresh-only credential is token_expired — no POST /api/oauth/token, ever");
+  ok(noTemp() && JSON.parse(readFileSync(credentialPath, "utf8")).access_token === "",
+    "Kimi OAuth: a refresh-only credential is left exactly as it was");
+
+  // --- the host: Kimi Code's own config, then an explicit KIMI_CODE_BASE_URL, never a region default ---
+  // A fetch stub stands in for the network, so the real host names are asserted without a packet.
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push({ url: String(url), method: init.method || "GET" });
+    return new Response(JSON.stringify(usages), { status: 200, headers: { "content-type": "application/json" } });
   };
-  writeFileSync(credentialPath, JSON.stringify(expiredFixture));
-  chmodSync(credentialPath, 0o640);
-  expectedToken = "refreshed-oauth-token";
-  const beforeRefresh = Date.now() / 1000;
-  const refreshed = await fetchBalances(env, { only: ["kimi"] });
-  const refreshedKimi = refreshed.find((row) => row.provider === "kimi");
-  ok(refreshedKimi?.ok && refreshedKimi.remainingPct === 25, "Kimi OAuth: expired access token refreshes, then reads the real quota");
-  ok(refreshRequests === 1 && usageRequests === 2, "Kimi OAuth: expired token makes one refresh call before its usage call");
-  const grant = new URLSearchParams(refreshBody);
-  ok(grant.get("client_id") === "17e5f671-d194-4dfb-9706-5516cb48c098"
-    && grant.get("grant_type") === "refresh_token" && grant.get("refresh_token") === "original-refresh-token",
-  "Kimi OAuth: refresh uses the official public-client form grant");
-  const saved = JSON.parse(readFileSync(credentialPath, "utf8"));
-  ok(saved.access_token === "refreshed-oauth-token" && saved.refresh_token === "rotated-refresh-token"
-    && saved.expires_at >= Math.floor(beforeRefresh) + 900 && saved.expires_in === 900,
-  "Kimi OAuth: rotated real-shaped credentials and absolute expiry are persisted");
-  ok((statSync(credentialPath).mode & 0o777) === 0o640
-    && readdirSync(credentials).filter(name => name.includes(".tmp")).length === 0,
-  "Kimi OAuth: atomic credential replacement preserves the file mode and leaves no temporary file");
+  const hosts = () => seen.map((s) => new URL(s.url).hostname);
+  const macHome = () => {
+    const dir = mkdtempSync(join(tmpdir(), "trantor-kimi-mac-"));
+    mkdirSync(join(dir, ".kimi-code", "credentials"), { recursive: true });
+    writeFileSync(join(dir, ".kimi-code", "credentials", "kimi-code.json"),
+      JSON.stringify({ access_token: jwt({ iss: "kimi-auth", region: "overseas", exp: exp(900) }), refresh_token: "r" }));
+    return dir;
+  };
+  const writeConfig = (dir, providerLines) => writeFileSync(join(dir, ".kimi-code", "config.toml"),
+    ['default_model = "kimi-code/k3.1-pro"', "", ...providerLines].join("\n"));
+  const MAC = [
+    '[providers."managed:kimi-code"]', 'type = "kimi"', 'base_url = "https://api.kimi.ai/coding/v1"', "",
+    '[providers."managed:kimi-code".oauth]', 'storage = "file"', 'oauth_host = "https://auth.kimi.ai"', "",
+    '[services.moonshot_search]', 'base_url = "https://api.moonshot.cn/v1"', "",
+  ];
+  const NETCUP = [
+    '[providers."managed:kimi-code"]', 'type = "kimi"', 'base_url = "https://api.kimi.com/coding/v1"', "",
+    '[providers."managed:kimi-code".oauth]', 'storage = "file"', 'key = "oauth/kimi-code"', "",
+  ];
+  try {
+    // The Mac: token iss "kimi-auth", config.toml on auth.kimi.ai / api.kimi.ai.
+    const mac = macHome();
+    writeConfig(mac, MAC);
+    const [macRow] = await fetchBalances({}, { only: ["kimi"], home: mac });
+    ok(macRow?.ok && macRow.host === "https://api.kimi.ai/coding/v1", "Kimi host: the managed provider's base_url in config.toml is the host");
+    ok(seen.length === 1 && seen[0].method === "GET" && seen[0].url === "https://api.kimi.ai/coding/v1/usages",
+      "Kimi host: exactly one GET to api.kimi.ai — no refresh POST");
+    ok(hosts().every((h) => h.endsWith(".kimi.ai"))       && !seen.some((s) => /kimi\.com/.test(s.url)),
+      "Kimi host: only *.kimi.ai is contacted for an overseas login — never *.kimi.com");
+    ok(readKimiHost(mac, {}).oauthHost === "https://auth.kimi.ai", "Kimi host: the managed provider's oauth_host is read from its .oauth table");
 
-  refreshMode = "reject";
-  refreshBody = "";
-  expectedToken = "unused";
-  writeFileSync(credentialPath, JSON.stringify(expiredFixture));
-  const rejected = await fetchBalances(env, { only: ["kimi"] });
-  const rejectedKimi = rejected.find((row) => row.provider === "kimi");
-  ok(rejectedKimi?.ok === false && /refresh rejected/.test(rejectedKimi.error)
-    && /log in to Kimi Code again/.test(rejectedKimi.error) && !/usage unread/.test(rejectedKimi.error),
-  "Kimi OAuth: rejected refresh reports re-login, not usage unread");
-  ok(!rejectedKimi?.error.includes("original-refresh-token") && !rejectedKimi?.error.includes("expired-oauth-token")
-    && usageRequests === 2 && JSON.parse(readFileSync(credentialPath, "utf8")).access_token === "expired-oauth-token",
-  "Kimi OAuth: rejected refresh leaks no tokens, skips usage, and leaves credentials untouched");
+    // No config and no env: no network call, and the row says the host is unknown.
+    seen.length = 0;
+    const bare = macHome();
+    const [bareRow] = await fetchBalances({}, { only: ["kimi"], home: bare });
+    ok(seen.length === 0 && bareRow?.ok === false && bareRow.reason === "host_unknown" && bareRow.error === KIMI_HOST_UNKNOWN_MESSAGE,
+      "Kimi host: no config and no env → no network call; the row says 'Kimi host unknown'");
+    writeFileSync(join(bare, ".kimi-code", "region"), "global\n");
+    const [markerRow] = await fetchBalances({}, { only: ["kimi"], home: bare });
+    ok(seen.length === 0 && markerRow?.reason === "host_unknown",
+      "Kimi host: a region marker alone names no host — Trantor does not map a region to an endpoint");
 
-  const internationalToken = `x.${Buffer.from(JSON.stringify({ iss: "https://auth.kimi.ai" })).toString("base64url")}.y`;
-  writeFileSync(join(home, ".kimi-code", "region"), "mainland-cn\n");
-  ok(kimiOAuthRegion({ access_token: internationalToken }, {}, home) === "global",
-    "Kimi OAuth: an international token selects the international endpoint despite a stale mainland region marker");
+    // An explicit KIMI_CODE_BASE_URL outranks the file; Trantor follows whichever names the host.
+    const envWins = macHome();
+    writeConfig(envWins, MAC);
+    await fetchBalances({ KIMI_CODE_BASE_URL: "http://127.0.0.1:9/coding/v1/" }, { only: ["kimi"], home: envWins });
+    ok(seen.length === 1 && seen[0].url === "http://127.0.0.1:9/coding/v1/usages", "Kimi host: an explicit KIMI_CODE_BASE_URL wins over config.toml");
+
+    seen.length = 0;
+    const mainland = macHome();
+    writeConfig(mainland, NETCUP);
+    const [mainlandRow] = await fetchBalances({}, { only: ["kimi"], home: mainland });
+    ok(mainlandRow?.ok && mainlandRow.host === "https://api.kimi.com/coding/v1"
+      && hosts().every((h) => h.endsWith(".kimi.com")) && !seen.some((s) => /kimi\.ai/.test(s.url)),
+      "Kimi host: a mainland config contacts only *.kimi.com — Trantor follows Kimi Code, it never chooses");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   await new Promise((resolve) => api.close(resolve));
-  if (previousHome === undefined) delete process.env.HOME;
-  else process.env.HOME = previousHome;
 }
 
 const noProfile = await fetchBalances({ OPENROUTER_API_KEY: "x", KIMI_API_KEY: "y" });
@@ -445,6 +497,35 @@ const secs = Math.floor((Date.now() + 4.4 * 86400e3) / 1000);
 ok(resetMs(secs) === secs * 1000, "resetMs: an epoch-seconds reset becomes ms");
 ok(resetMs("2026-12-09T23:59:59Z") === Date.parse("2026-12-09T23:59:59Z") && resetMs(null) === null, "resetMs: ISO parses, null stays null");
 ok(fmtReset(secs) === "4d", `fmtReset: an epoch-seconds reset reads as the real future reset (got ${fmtReset(secs)})`);
+
+// #17509 — a reset already behind us has no countdown. The Mac footer said "resets soon" for two
+// days past its window: "soon" promised a reset that had already happened.
+{
+  const now = Date.now();
+  ok(fmtReset(now - 1000) === "" && fmtReset("not-a-time") === "" && fmtReset(null) === "",
+    "fmtReset: a reset already past, garbage or absent has no countdown — never 'soon'");
+  ok(fmtReset(now + 25 * 60e3, now) === "25m" && fmtReset(now + 90 * 60e3, now) === "2h" && fmtReset(now + 3 * 86400e3, now) === "3d",
+    "fmtReset: under an hour reads in minutes, then hours, then days");
+  ok(resetPhrase(now - 1000, now) === "reset time passed" && resetPhrase(null, now) === ""
+    && resetPhrase(now + 90 * 60e3, now) === "resets in 2h" && resetPhrase("2026-12-26T04:43:32.542640Z", Date.parse("2026-12-21T04:43:32.542640Z")) === "resets in 5d",
+    "resetPhrase: 'resets in X' while ahead, 'reset time passed' once the window rolled over, '' when absent — an ISO reset (Kimi) included");
+  const quota = { ok: true, kind: "quota", label: "Kimi Code", plan: "coding", remainingPct: 2, window: "7-day", resetTime: now - 2 * 86400e3, via: "oauth" };
+  ok(fmtBalance(quota, now) === "Kimi Code (coding): 2% left in 7-day window · reset time passed · via oauth"
+    && !fmtBalance(quota, now).includes("soon"),
+    "fmtBalance: a quota row whose window rolled over says so instead of 'resets soon'");
+  const live = { ...quota, remainingPct: 96, resetTime: now + 5 * 86400e3 };
+  ok(fmtBalance(live, now) === "Kimi Code (coding): 96% left in 7-day window · resets in 5d · via oauth", "fmtBalance: a live window still reads 'resets in 5d'");
+
+  // A kept last-good reading expires with its observation or with its window's reset.
+  const fresh = { kind: "quota", observedAt: now - 60e3, resetTime: now + 3600e3 };
+  ok(keptReadingExpired(fresh, now) === false, "keptReadingExpired: a minute-old reading of a live window still describes now");
+  ok(keptReadingExpired({ ...fresh, observedAt: now - USAGE_WINDOW_STALE_MS - 1 }, now) === true, "keptReadingExpired: older than the stale horizon is expired");
+  ok(keptReadingExpired({ ...fresh, resetTime: now - 1 }, now) === true, "keptReadingExpired: a quota window whose reset passed is expired however recent the reading");
+  ok(keptReadingExpired({ kind: "quota", resetTime: now + 3600e3 }, now) === true, "keptReadingExpired: a reading that cannot be dated is expired");
+  ok(keptReadingExpired({ kind: "prepaid", observedAt: now - 60e3 }, now) === false, "keptReadingExpired: a dated non-quota reading has no window to outlive");
+  const mac = { ...quota, observedAt: now - 3 * 86400e3, stale: true, probeError: "Kimi Code token refresh rejected (HTTP 400 invalid_grant)" };
+  ok(keptReadingExpired(mac, now) === true, "keptReadingExpired: the Mac's three-day-old 2% with a two-day-past reset is expired");
+}
 
 await hub.stop();
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");

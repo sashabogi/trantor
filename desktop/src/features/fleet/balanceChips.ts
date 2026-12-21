@@ -46,6 +46,14 @@ export type BalanceRow = Omit<BalanceEntry, "kind"> & {
   detail?: string;
   error?: string;
   windows?: BalanceWindow[];
+  // #17509 — the collector's last-good marker (lib/balance-publish.mjs): the live probe failed and
+  // this row is the last reading that worked, republished under a FRESH snapshot ts, so the
+  // snapshot's own age says nothing about it. `reason` is the adapter's machine-readable skip cause.
+  stale?: boolean;
+  observedAt?: number | null;
+  ageMs?: number | null;
+  probeError?: string | null;
+  reason?: string | null;
 };
 
 export type ChipTone = "ok" | "warn" | "fail";
@@ -120,15 +128,46 @@ export function isExpired(w: { resetsAt?: number | string | null; scoped?: boole
   return ms != null && ms <= now;
 }
 
-// Reset-time short form, mirrored from lib/balances.mjs fmtReset so chip and CLI agree: under
-// 48h → "5h", beyond → "3d", already past → "soon". Null when the row has no reset.
+// Reset-time short form, mirrored from lib/balances.mjs fmtReset so chip and CLI agree: under an
+// hour "25m", under 48h "5h", beyond "3d". A reset already behind us has no countdown (null): its
+// window rolled over and the percent beside it is history — never "soon" (#17509).
 function resetShort(t: number | string | null | undefined, now = Date.now()): string | null {
   const ms = epochMs(t);
-  if (ms == null) return null;
+  if (ms == null || ms <= now) return null;
   const hrs = (ms - now) / 3600e3;
-  if (hrs < 0) return "soon";
+  if (hrs < 1) return `${Math.max(1, Math.round(hrs * 60))}m`;
   if (hrs < 48) return `${Math.round(hrs)}h`;
   return `${Math.round(hrs / 24)}d`;
+}
+
+/** The reset line a quota chip prints: "resets in 5h" while the reset is ahead, "reset time passed"
+ *  once its window rolled over (the percent is history), "reset unknown" when the row names none. */
+export function resetLine(t: number | string | null | undefined, now = Date.now()): string {
+  const short = resetShort(t, now);
+  if (short) return `resets in ${short}`;
+  return epochMs(t) == null ? "reset unknown" : "reset time passed";
+}
+
+/** The collector's last-good marker on a row (#17509): the live probe failed and this is the last
+ *  reading that worked, so its own observation dates it — the snapshot ts is fresh. */
+export function isKeptReading(e: BalanceRow): boolean { return Boolean(e.probeError); }
+
+export function rowAgeMs(e: BalanceRow, now = Date.now()): number | null {
+  if (e.observedAt != null && Number.isFinite(e.observedAt)) return Math.max(0, now - e.observedAt);
+  if (e.ageMs != null && Number.isFinite(e.ageMs)) return Math.max(0, e.ageMs);
+  return null;
+}
+
+/** A kept reading past the footer's stale horizon, or past its own window's reset, describes a
+ *  window that is over: it is the probe failure it carries, not a number (mirrors lib/balances.mjs
+ *  keptReadingExpired — a Mac read "98% used" for three days off one). Undatable means expired. */
+export function isKeptReadingDead(e: BalanceRow, now = Date.now()): boolean {
+  if (!isKeptReading(e)) return false;
+  const observedAt = e.observedAt;
+  if (observedAt == null || !Number.isFinite(observedAt) || now - observedAt > STALE_DIM_MS) return true;
+  if (e.kind !== "quota") return false;
+  const reset = epochMs(e.resetTime);
+  return reset != null && reset <= now;
 }
 
 // The Orca-standard time-remaining: two units, largest first — "1h 45m", "5d 4h", "12m".
@@ -214,8 +253,8 @@ function windowsInfo(e: BalanceRow, now: number): WindowsInfo {
     const label = dictGet(WINDOW_LABEL, w.name) ?? `${w.name} window`;
     if (isExpired(w, now)) return `${label}: no active window`;
     const used = w.usedPct != null ? `${Math.round(w.usedPct)}% used` : "usage unknown";
-    const rs = w.resetsAt ? resetShort(w.resetsAt, now) : null;
-    const rl = rs ? (rs === "soon" ? "resets soon" : `resets in ${rs}`) : "";
+    const rs = resetShort(w.resetsAt, now);
+    const rl = rs ? `resets in ${rs}` : "";
     const ageMs = windowAgeMs(w, now);
     const al = ageMs != null ? windowAgeLabel(ageMs) : "";
     const st = isWindowStale(w, now) ? "stale" : "";
@@ -279,9 +318,22 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
   let windowsStale = false;
   let detail: string;
 
+  // #17509 — a kept last-good reading that outlived its window: the probe failure it carries is
+  // the truth, rendered like a failed row, with the age of the number it replaced beside it.
+  const keptDead = e.ok && isKeptReadingDead(e, now);
+  const keptAge = isKeptReading(e) ? rowAgeMs(e, now) : null;
+  // The adapter's skip cause names the state in the bar itself: a dead Kimi login must not hide
+  // behind a bare "?" the operator has to hover.
+  const unreadValue = e.reason === "token_expired" ? "token expired" : "?";
+
   if (!e.ok) {
     detail = e.error ? `error: ${e.error}` : "unreachable";
     tone = "fail";
+    value = unreadValue;
+  } else if (keptDead) {
+    detail = `error: ${e.probeError}${keptAge != null ? ` · last good reading ${agoLabel(keptAge)} ago` : ""}`;
+    tone = "fail";
+    value = unreadValue;
   } else if (e.kind === "windows") {
     const w = windowsInfo(e, now);
     value = w.value; barPct = w.barPct; tone = w.tone; detail = w.tooltip;
@@ -290,14 +342,15 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
     const pcLine = promptCacheLine(e.promptCache);
     if (pcLine) detail += ` · ${pcLine}`;
   } else if (e.kind === "quota") {
-    const rs = resetShort(e.resetTime, now);
     if (e.remainingPct != null) {
-      // The bar and the words agree with the windows rows: USED, counting up (Orca's read).
+      // The bar and the words agree with the windows rows: USED, counting up (Orca's read). The
+      // countdown drops out once the reset is behind us; the tooltip then says the window rolled
+      // over instead of "soon" (#17509).
       const usedPct = Math.max(0, Math.min(100, 100 - Math.round(e.remainingPct)));
       const t = untilLong(e.resetTime, now);
       value = `${usedPct}% used${t ? ` ${t}` : ""}`;
       barPct = usedPct;
-      detail = `${Math.round(e.remainingPct)}% left${rs ? ` · resets in ${rs}` : ""}`;
+      detail = `${Math.round(e.remainingPct)}% left · ${resetLine(e.resetTime, now)}`;
       if (e.low) tone = "warn";
     } else if (e.provider === "kimi") {
       value = "usage unread";
@@ -333,8 +386,15 @@ export function chipFrom(e: BalanceRow, opts: ChipOpts = {}): BalanceChip | null
 
   const via = e.via ? ` · via ${e.via}` : "";
   const snapStale = isStale(snap, now);
-  const stale = snapStale || windowsStale;
-  const staleLine = snapStale ? ` · as of ${agoLabel(now - snap)} ago` : "";
+  // A kept reading dims on ITS age: the snapshot ts beside it is rewritten on every collector tick,
+  // so a three-day-old "2% left" arrived looking fresh (#17509). While it is still datable and
+  // inside the horizon the number stays, dated, with the reason the live read failed.
+  const rowStale = keptAge != null && keptAge > STALE_DIM_MS;
+  const stale = snapStale || windowsStale || rowStale;
+  const keptLine = !keptDead && keptAge != null
+    ? ` · as of ${agoLabel(keptAge)} ago · last read failed: ${e.probeError}`
+    : "";
+  const staleLine = snapStale ? ` · as of ${agoLabel(now - snap)} ago` : keptLine;
   const chip: BalanceChip = {
     key: e.provider, label: brand.label, mono: brand.mono, icon: brand.icon, hue: brand.hue, fg: brand.fg,
     value, barPct, tone, stale, tooltip: `${full} · ${detail}${via}${staleLine}`,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,9 +9,15 @@ import { fileURLToPath } from "node:url";
 import { fetchBalances, fmtBalance } from "../../lib/balances.mjs";
 import {
   KIMI_CREDENTIAL_ARTIFACT,
+  KIMI_HOST_UNKNOWN_MESSAGE,
+  KIMI_TOKEN_EXPIRED_MESSAGE,
+  kimiAccessTokenExpiry,
   kimiMachinesFromCapacity,
+  kimiManagedProvider,
   kimiSignedOutMessage,
+  kimiTokenClaims,
   readKimiAuth,
+  readKimiHost,
 } from "../../lib/kimi-auth.mjs";
 import { providerStatus } from "../../lib/providers.mjs";
 import { drillEnv } from "../drill-env.mjs";
@@ -108,11 +114,77 @@ test("readKimiAuth: empty file, missing file, invalid JSON, legacy folder alone,
   writeKimiCreds(refreshOnly, { access_token: "", refresh_token: "live-refresh", expires_at: 100 });
   const refreshAuth = readKimiAuth(refreshOnly);
   assert.equal(refreshAuth.signedIn, true);
-  assert.equal(refreshAuth.expiresAt, null);
+  // #17509 — Trantor never refreshes, so an expiry is reported even beside a refresh token (100
+  // epoch-seconds reads as 1970 in ms): providerStatus calls it expired without a network round trip.
+  assert.equal(refreshAuth.expiresAt, 100_000);
 
   const filled = mkFixture(t);
   writeKimiCreds(filled, { access_token: "live-access", refresh_token: "live-refresh", expires_at: Math.floor(Date.now() / 1000) + 3600 });
   assert.equal(readKimiAuth(filled).signedIn, true);
+  assert.ok(readKimiAuth(filled).expiresAt > Date.now());
+});
+
+// #17509 — the token's own exp is what the API enforces; an expires_at beside it is the fallback.
+test("kimiAccessTokenExpiry: a JWT's exp wins, expires_at fills in for an opaque token, nothing says → null", () => {
+  const jwt = (payload) => `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.y`;
+  assert.equal(kimiTokenClaims(jwt({ iss: "kimi-auth", region: "overseas" })).iss, "kimi-auth");
+  assert.equal(kimiTokenClaims("opaque-token"), null);
+  assert.equal(kimiAccessTokenExpiry({ access_token: jwt({ exp: 1_800_000_000 }), expires_at: 1 }), 1_800_000_000_000);
+  assert.equal(kimiAccessTokenExpiry({ access_token: "opaque", expires_at: 1_800_000_000 }), 1_800_000_000_000);
+  assert.equal(kimiAccessTokenExpiry({ access_token: "opaque", expires_at: 1_800_000_000_000 }), 1_800_000_000_000);
+  assert.equal(kimiAccessTokenExpiry({ access_token: "opaque" }), null);
+});
+
+// #17509 — Trantor must never pick a Kimi host on its own. Kimi Code's config names it; an explicit
+// KIMI_CODE_BASE_URL overrides; there is no region table and no default.
+test("readKimiHost: the managed provider in config.toml, then explicit env — never a region default", (t) => {
+  const home = mkFixture(t);
+  mkdirSync(join(home, ".kimi-code"), { recursive: true });
+  // No config, no env → unknown. A region marker (the old third source) names no host either.
+  assert.deepEqual(readKimiHost(home, {}), { baseUrl: null, oauthHost: null, source: null });
+  writeFileSync(join(home, ".kimi-code", "region"), "global\n");
+  assert.equal(readKimiHost(home, {}).baseUrl, null, "a region marker alone is not a host");
+
+  // The Mac's shape (kimi 2.10): oauth_host lives in the provider's .oauth table.
+  writeFileSync(join(home, ".kimi-code", "config.toml"), [
+    'default_model = "kimi-code/k3.1-pro"',
+    'telemetry = true',
+    "",
+    "[providers.\"managed:kimi-code\"]",
+    'type = "kimi"',
+    'base_url = "https://api.kimi.ai/coding/v1"',
+    'api_key = "never-read"',
+    "",
+    "[providers.\"managed:kimi-code\".oauth]",
+    'storage = "file"',
+    'key = "oauth/kimi-code"',
+    'oauth_host = "https://auth.kimi.ai"  # trailing comment',
+    "",
+    '[models."kimi-code/k3.1-pro"]',
+    'provider = "managed:kimi-code"',
+    'capabilities = [ "thinking", "image_in" ]',
+    "",
+  ].join("\n"));
+  assert.deepEqual(readKimiHost(home, {}), { baseUrl: "https://api.kimi.ai/coding/v1", oauthHost: "https://auth.kimi.ai", source: "config" });
+  // Explicit env outranks the file; a trailing slash is not part of the host.
+  assert.deepEqual(readKimiHost(home, { KIMI_CODE_BASE_URL: "http://127.0.0.1:9/coding/v1/" }),
+    { baseUrl: "http://127.0.0.1:9/coding/v1", oauthHost: null, source: "env" });
+  // The oauth host env vars of the old refresher name no API host by themselves.
+  assert.equal(readKimiHost(home, { KIMI_CODE_OAUTH_HOST: "https://auth.kimi.ai" }).baseUrl, "https://api.kimi.ai/coding/v1");
+
+  // Another provider's base_url (a search service, an OpenAI-compatible endpoint) is never the Kimi host.
+  writeFileSync(join(home, ".kimi-code", "config.toml"), [
+    '[services.moonshot_search]', 'base_url = "https://api.kimi.com/coding/v1/search"', "",
+    '[providers.openrouter]', 'base_url = "https://openrouter.ai/api/v1"', "",
+  ].join("\n"));
+  assert.equal(readKimiHost(home, {}).baseUrl, null);
+  assert.equal(kimiManagedProvider('type = "kimi"'), null, "no providers table → no managed provider");
+  assert.deepEqual(kimiManagedProvider("[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\nbase_url = 42\n"), { name: "managed:kimi-code", base_url: null, oauth_host: null }, "a non-string base_url reads as none");
+  // A malformed table header drops its keys into the root table: no managed provider, unknown — and
+  // never a throw. The probe skips and says so.
+  writeFileSync(join(home, ".kimi-code", "config.toml"), "[providers.\"managed:kimi-code\"\ntype = \"kimi\"\nbase_url = \"https://api.kimi.ai/coding/v1\"\n");
+  assert.equal(readKimiHost(home, {}).baseUrl, null);
+  assert.equal(readKimiHost(join(home, "no-such-home"), {}).baseUrl, null);
 });
 
 test("readKimiAuth: kimi 2.10 per-environment login file counts when kimi-code.json is empty", (t) => {
@@ -270,8 +342,11 @@ test("providerStatus: empty token, legacy folder, and ambient KIMI_API_KEY all r
 
 test("fetchBalances: Kimi prefers OAuth over KIMI_API_KEY, refuses empty token file, and labels credential source", async (t) => {
   const seenAuth = [];
+  let oauthPosts = 0;
   const api = http.createServer(async (req, res) => {
     if (req.url === "/api/oauth/token") {
+      // #17509: a refresh endpoint still answered, to prove the adapter never asks.
+      oauthPosts++;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
         access_token: "refreshed-tok",
@@ -308,12 +383,31 @@ test("fetchBalances: Kimi prefers OAuth over KIMI_API_KEY, refuses empty token f
   assert.equal(seenAuth.length, callsBeforeEmpty);
   assert.equal(emptyRow.error, kimiSignedOutMessage());
 
+  // #17509 — read-only: a refresh-only credential gives Trantor nothing to read with, and it must
+  // not mint an access token to fix that. Kimi Code renews the login; the row says so.
   const refreshOnlyHome = mkFixture(t);
   writeKimiCreds(refreshOnlyHome, { access_token: "", refresh_token: "only-refresh", expires_at: 0 });
-  const [refreshedRow] = await fetchBalances({ KIMI_CODE_BASE_URL: base, KIMI_CODE_OAUTH_HOST: base }, { only: ["kimi"], home: refreshOnlyHome });
-  assert.equal(refreshedRow.ok, true);
-  assert.equal(refreshedRow.via, "oauth");
-  assert.equal(seenAuth.at(-1), "Bearer refreshed-tok");
+  const callsBeforeRefreshOnly = seenAuth.length;
+  const [refreshOnlyRow] = await fetchBalances({ KIMI_CODE_BASE_URL: base, KIMI_CODE_OAUTH_HOST: base }, { only: ["kimi"], home: refreshOnlyHome });
+  assert.equal(refreshOnlyRow.ok, false);
+  assert.equal(refreshOnlyRow.via, "oauth");
+  assert.equal(refreshOnlyRow.reason, "token_expired");
+  assert.equal(refreshOnlyRow.error, KIMI_TOKEN_EXPIRED_MESSAGE);
+  assert.equal(seenAuth.length, callsBeforeRefreshOnly);
+  assert.equal(oauthPosts, 0, "no POST /api/oauth/token — Trantor never refreshes the Kimi login");
+  assert.deepEqual(JSON.parse(readFileSync(join(refreshOnlyHome, ".kimi-code", "credentials", "kimi-code.json"), "utf8")),
+    { access_token: "", refresh_token: "only-refresh", expires_at: 0 }, "the credential file is left exactly as Kimi Code wrote it");
+
+  // A live login with no named host: no request, and the row says the host is unknown.
+  const liveHome = mkFixture(t);
+  writeKimiCreds(liveHome, { access_token: "live-but-hostless", refresh_token: "ref", expires_at: Date.now() + 3600e3 });
+  const callsBeforeHostless = seenAuth.length;
+  const [hostlessRow] = await fetchBalances({}, { only: ["kimi"], home: liveHome });
+  assert.equal(hostlessRow.ok, false);
+  assert.equal(hostlessRow.reason, "host_unknown");
+  assert.equal(hostlessRow.error, KIMI_HOST_UNKNOWN_MESSAGE);
+  assert.equal(seenAuth.length, callsBeforeHostless, "no host → no network call");
+  assert.match(fmtBalance(hostlessRow), /Kimi Code: ⚠ Kimi host unknown/);
 
   const apiKeyOnlyHome = mkFixture(t);
   const [keyRow] = await fetchBalances({ KIMI_API_KEY: "sk-explicit-key", KIMI_CODE_BASE_URL: base }, { only: ["kimi"], home: apiKeyOnlyHome });

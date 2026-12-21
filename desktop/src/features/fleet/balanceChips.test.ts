@@ -2,7 +2,7 @@
 // the pure helper. Pure inputs, pure assertions — no window. Reset short-forms are asserted
 // against Date.now()-relative timestamps so they cannot decay.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { chipFrom, isStale, isWindowStale, isZombie, epochMs, promptCacheLine, sortRows, toneClass, untilLong, windowAgeLabel, windowAgeMs, type BalanceRow } from "./balanceChips";
+import { chipFrom, isKeptReading, isKeptReadingDead, isStale, isWindowStale, isZombie, epochMs, promptCacheLine, resetLine, rowAgeMs, sortRows, toneClass, untilLong, windowAgeLabel, windowAgeMs, type BalanceRow } from "./balanceChips";
 
 // Rows are built from Date.now() and formatted a moment later: on a slow CI runner "2h" became
 // "1h 59m" and failed the v0.18.136 release. One frozen clock for the file.
@@ -73,18 +73,43 @@ describe("quota rows", () => {
     expect(c.tooltip).toContain("resets in 1h");
   });
 
-  it("omits the reset suffix when the row has no reset", () => {
+  // #17509 — a quota row with a number but no reset names that plainly; the old chip said nothing.
+  it("says the reset is unknown when a quota row names no reset", () => {
     const c = chipFrom(row({ kind: "quota", remainingPct: 89 }))!;
+    expect(c.tooltip).toContain("89% left · reset unknown");
     expect(c.tooltip).not.toContain("resets in");
   });
 
-  it("short-forms resets the same way the CLI does — days past 48h, soon when elapsed", () => {
+  // #17509 — the Mac footer read "98% used · resets in soon" for three days off one kept reading
+  // whose window had reset two days earlier. A reset behind us is never "soon".
+  it("short-forms resets the same way the CLI does — days past 48h; a reset already past says so, never 'soon'", () => {
     expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: Date.now() + 5 * 24 * 3600e3 }))!.tooltip).toContain("resets in 5d");
-    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: Date.now() - 1000 }))!.tooltip).toContain("resets in soon");
+    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: Date.now() + 25 * 60000 }))!.tooltip).toContain("resets in 25m");
+    const past = chipFrom(row({ kind: "quota", remainingPct: 2, resetTime: Date.now() - 2 * 86400e3 }))!;
+    expect(past.tooltip).toContain("reset time passed");
+    expect(past.tooltip).not.toContain("soon");
+    expect(past.value).toBe("98% used");
+    expect(past.value).not.toMatch(/\d+[hd]$/);
+    expect(resetLine(Date.now() - 1000)).toBe("reset time passed");
+    expect(resetLine(null)).toBe("reset unknown");
+    expect(resetLine("not-a-time")).toBe("reset unknown");
   });
 
   it("ignores a garbage reset time", () => {
-    expect(chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: "not-a-time" }))!.tooltip).not.toContain("resets in");
+    const c = chipFrom(row({ kind: "quota", remainingPct: 60, resetTime: "not-a-time" }))!;
+    expect(c.tooltip).not.toContain("resets in");
+    expect(c.tooltip).not.toContain("soon");
+  });
+
+  // #17509 — the adapter's skip cause names the state in the bar; a dead Kimi login is not a "?".
+  it("reads an expired Kimi login as 'token expired' in fail tone with the adapter's line in the tooltip", () => {
+    const c = chipFrom(row({ provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, reason: "token_expired",
+      error: "Kimi Code login token expired; open Kimi Code to refresh" }))!;
+    expect(c.value).toBe("token expired");
+    expect(c.tone).toBe("fail");
+    expect(c.tooltip).toBe("Kimi Code · error: Kimi Code login token expired; open Kimi Code to refresh");
+    const other = chipFrom(row({ kind: "quota", ok: false, error: "HTTP 503" }))!;
+    expect(other.value).toBe("?");
   });
 
   it("shows a question mark when the quota is unknown", () => {
@@ -253,6 +278,86 @@ describe("staleness and zombies", () => {
     expect(isZombie(z, Date.now())).toBe(true);
     expect(chipFrom(z, { snapshotTs: Date.now() })).toBeNull();
     expect(isZombie(row({ provider: "codex", kind: "subscription", plan: "plus" }), Date.now() - 25 * 3600e3)).toBe(false);
+  });
+});
+
+// #17509 — the collector re-serves its last good row under a FRESH snapshot ts when a probe fails.
+// The Mac's Kimi login died on 12-18 and the footer kept "98% used · resets soon" for three days,
+// because the chip only looked at the snapshot's age. The row's own observation dates it.
+describe("kept last-good readings (#17509)", () => {
+  // Read Date.now() at call time: the file's frozen clock is installed in beforeAll, after this
+  // describe body has been collected.
+  const macRow = (over: Partial<BalanceRow> = {}): BalanceRow => row({
+    provider: "kimi", label: "Kimi Code", kind: "quota", remainingPct: 2, low: true,
+    resetTime: Date.now() - 2 * 86400e3, stale: true, observedAt: Date.now() - 3 * 86400e3, ageMs: 3 * 86400e3,
+    probeError: "Kimi Code token refresh rejected (HTTP 400 invalid_grant); log in to Kimi Code again",
+    ...over,
+  });
+
+  it("a kept reading outlived by its window is the probe failure, never a stale percent", () => {
+    const c = chipFrom(macRow(), { snapshotTs: Date.now() })!;
+    expect(c.value).toBe("?");
+    expect(c.tone).toBe("fail");
+    expect(c.barPct).toBeNull();
+    expect(c.stale).toBe(true);
+    expect(c.tooltip).toContain("error: Kimi Code token refresh rejected (HTTP 400 invalid_grant)");
+    expect(c.tooltip).toContain("last good reading 3d ago");
+    expect(c.tooltip).not.toContain("98%");
+    expect(c.tooltip).not.toContain("soon");
+  });
+
+  it("an undatable kept reading is dead too", () => {
+    const now = Date.now();
+    const undatable = macRow({ observedAt: null, ageMs: null });
+    expect(isKeptReadingDead(undatable, now)).toBe(true);
+    expect(rowAgeMs(undatable, now)).toBeNull();
+    expect(chipFrom(undatable, { snapshotTs: now })!.value).toBe("?");
+  });
+
+  it("a quota reading dies with its reset even when the observation is recent", () => {
+    const now = Date.now();
+    const recent = macRow({ observedAt: now - 5 * 60000, ageMs: 5 * 60000, resetTime: now - 60000 });
+    const c = chipFrom(recent, { snapshotTs: now })!;
+    expect(c.value).toBe("?");
+    expect(c.tone).toBe("fail");
+    expect(c.tooltip).toContain("error: Kimi Code token refresh rejected");
+    expect(c.tooltip).toContain("last good reading 5m ago");
+  });
+
+  it("inside the horizon the number stays, dated, with the reason the live read failed", () => {
+    const now = Date.now();
+    const c = chipFrom(macRow({ remainingPct: 96, low: false, resetTime: now + 5 * 86400e3, observedAt: now - 5 * 60000, ageMs: 5 * 60000 }), { snapshotTs: now })!;
+    expect(c.value).toBe("4% used 5d");
+    expect(c.stale).toBe(false);
+    expect(c.tooltip).toContain("96% left · resets in 5d");
+    expect(c.tooltip).toContain("as of 5m ago · last read failed: Kimi Code token refresh rejected");
+  });
+
+  // The horizon is the whole grace: past it the row is the probe failure even while its window is
+  // still open — a dimmed number would be the "fresh-looking 2%" again, only greyer.
+  it("past the horizon a kept reading is the failure even while its window is still open", () => {
+    const now = Date.now();
+    const late = macRow({ remainingPct: 96, low: false, resetTime: now + 5 * 86400e3, observedAt: now - 45 * 60000, ageMs: 45 * 60000,
+      reason: "token_expired", probeError: "Kimi Code login token expired; open Kimi Code to refresh" });
+    const c = chipFrom(late, { snapshotTs: now })!;
+    expect(c.value).toBe("token expired");
+    expect(c.tone).toBe("fail");
+    expect(c.stale).toBe(true);
+    expect(c.tooltip).toContain("last good reading 45m ago");
+    expect(c.tooltip).not.toContain("4% used");
+  });
+
+  it("the kept marker on a dead login names the state in the bar", () => {
+    const c = chipFrom(macRow({ reason: "token_expired", probeError: "Kimi Code login token expired; open Kimi Code to refresh" }), { snapshotTs: Date.now() })!;
+    expect(c.value).toBe("token expired");
+    expect(c.tooltip).toContain("error: Kimi Code login token expired; open Kimi Code to refresh");
+  });
+
+  it("a row without the marker is untouched by any of this", () => {
+    const now = Date.now();
+    expect(isKeptReading(row({ kind: "quota", remainingPct: 50 }))).toBe(false);
+    expect(isKeptReadingDead(row({ kind: "quota", remainingPct: 50, observedAt: now - 10 * 86400e3 }), now)).toBe(false);
+    expect(chipFrom(row({ kind: "quota", remainingPct: 50, resetTime: now + 86400e3 }), { snapshotTs: now })!.tooltip).not.toContain("as of");
   });
 });
 
