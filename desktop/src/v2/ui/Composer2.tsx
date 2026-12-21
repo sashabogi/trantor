@@ -20,8 +20,8 @@ import { Menu, MenuItem } from "./Menu";
 export type { Choice } from "./ComposerMenu";
 
 export type Composer2Props = {
-  switchChoices?: readonly Choice[];
-  onAgentSwitch?: (agent: "claude" | "codex") => void;
+  switchChoices?: readonly (Choice & { disabledReason?: string })[];
+  onAgentSwitch?: (agent: string) => void;
   switchBusy?: boolean;
   fileSearch?: (query: string) => Promise<string[]>;
   onPickFile?: (path: string) => void;
@@ -193,14 +193,12 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
         </>}
         {canSwitch && <>
           <MenuHeading>Switch orchestrator to</MenuHeading>
-          {p.switchChoices?.map(choice => <MenuItem key={choice.value} label={`Switch to ${choice.label}`} icon={<BrandMark icon={choice.value} size={14} />} disabledReason={p.switchBusy ? "already switching" : undefined}
-            onSelect={() => { if (choice.value === "claude" || choice.value === "codex") { close(); p.onAgentSwitch?.(choice.value); } }}>
+          {p.switchChoices?.map(choice => <MenuItem key={choice.value} label={`Switch to ${choice.label}`} icon={<BrandMark icon={choice.value} size={14} />} disabledReason={p.switchBusy ? "already switching" : choice.disabledReason}
+            onSelect={() => { close(); p.onAgentSwitch?.(choice.value); }}>
             <span className="block font-medium">{choice.label}</span>
             <span className="block text-v2-body text-[var(--v2-muted)]">{choice.description}</span>
           </MenuItem>)}
-          {[{ value: "kimi", label: "Kimi" }, { value: "glm", label: "GLM" }].map(choice => <MenuItem key={choice.value} label={choice.label} icon={<BrandMark icon={choice.value} size={14} />} disabledReason="Not available as orchestrator yet">
-            <span className="block">{choice.label}</span>
-          </MenuItem>)}
+
         </>}
         {canEffort && <>
           <MenuHeading>Effort{at < 0 ? " · not set from here yet" : ""}</MenuHeading>

@@ -4,10 +4,16 @@ import { Button } from "../../../v2/ui/Button";
 import { SwitchConfirm, SwitchProgress } from "./SwitchCard";
 import { agentName, mayDeliver, rememberSwitchRun, setSwitchStarting, readQueue, useSwitchRuns, useSwitchSettings, writeQueue, type QueuedMessage, type SwitchAgent } from "./state";
 
+import { switchChoices } from "./choices";
+import { useSwitchInventory } from "./useSwitchInventory";
+
 const draining = new Set<string>();
 export function useAgentSwitch(project: string, agent: string | undefined, enabled: boolean, live: boolean, deliver: (text: string) => Promise<void>, successInTranscript = false) {
   const prefs = useSwitchSettings(project);
   const history = useSwitchRuns(project, enabled);
+  const availability = useSwitchInventory(project, enabled && !!prefs.settings?.enabled);
+  const choices = availability.inventory && prefs.settings ? switchChoices(availability.inventory, prefs.settings) : [];
+  const choiceFor = (next: string) => choices.find(choice => choice.value === next);
   const [picked, setPicked] = useState<SwitchAgent | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -29,12 +35,14 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
   const run = history.run;
   const switching = enabled && (starting || history.switching);
   const start = (next: SwitchAgent) => {
-    if (!enabled || !prefs.settings || pending.current || switching) { setError("already switching"); return; }
+    if (!enabled || !prefs.settings?.enabled || pending.current || switching) { setError("already switching"); return; }
+    const choice = availability.inventory && prefs.settings ? switchChoices(availability.inventory, prefs.settings).find(row => row.value === next) : undefined;
+    if (!choice || choice.disabledReason) { setError(choice?.disabledReason ?? "Refresh the configured agent list before switching"); return; }
     setError(""); setStarting(true); setSwitchStarting(project, true);
-    const job = invoke<string>("orchestrator_switch_start", { project, agent: next, model: prefs.settings[next] });
+    const job = invoke<string>("orchestrator_switch_start", { project, agent: next, model: choice.model });
     pending.current = job;
     void job.then(async id => {
-      rememberSwitchRun({ id, project, agent: next, model: prefs.settings?.[next] ?? "", previousAgent: agent || "Current agent", startedAt: Date.now(), stages: [], result: null });
+      rememberSwitchRun({ id, project, agent: next, model: choice.model, previousAgent: agent || "Current agent", startedAt: Date.now(), stages: [], result: null });
       if (run?.result && !run.result.ok) writeQueue(project, readQueue(project).map(message => message.runId === run.id ? { ...message, runId: id } : message));
       setPicked(null); await history.refresh();
     })
@@ -43,6 +51,8 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
   const pick = (next: SwitchAgent) => {
     if (switching) { setError("already switching"); return; }
     if (!prefs.settings?.enabled || next === agent) return;
+    const choice = choiceFor(next);
+    if (!choice || choice.disabledReason) { setError(choice?.disabledReason ?? "Refresh the configured agent list before switching"); return; }
     if (prefs.settings.ask) { setError(""); setPicked(next); } else start(next);
   };
   const enqueue = async (text: string) => {
@@ -63,7 +73,7 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
   }, [project, first?.id, canDeliver, retry]);
   const panel = enabled ? <div className="flex flex-col gap-2" data-agent-switch>
     {picked ? <SwitchConfirm project={project} previous={agent || "Current agent"} agent={picked}
-      model={prefs.settings?.[picked] ?? ""} busy={starting} onConfirm={() => start(picked)} onCancel={() => setPicked(null)} />
+      model={choiceFor(picked)?.model ?? ""} availability={choiceFor(picked)?.description ?? "Availability unknown"} disabledReason={choiceFor(picked)?.disabledReason ?? (!choiceFor(picked) ? "Refresh the configured agent list before switching" : undefined)} busy={starting} onConfirm={() => start(picked)} onCancel={() => setPicked(null)} />
       : run && !(successInTranscript && run.result?.ok) && <SwitchProgress run={run} onRetry={() => pick(run.agent)} retryReason={!prefs.settings?.enabled ? "Enable agent switching in Settings › Chat to retry" : run.agent === agent ? "This agent is already running; check the log before trying another switch" : undefined} />}
     {history.runs.some(record => !!record.result) && <details className="text-v2-body text-[var(--v2-muted)]">
       <summary>Switch history</summary>
@@ -83,8 +93,7 @@ export function useAgentSwitch(project: string, agent: string | undefined, enabl
     </div>}
   </div> : null;
   return { switching, runs: history.runs, enqueue, panel, pick,
-    choices: enabled && prefs.settings?.enabled && agent ? (["claude", "codex"] as const).filter(next => next !== agent)
-      .map(next => ({ value: next, label: agentName(next), description: prefs.settings?.[next] || "Agent default" })) : [],
-    error: prefs.error || history.error,
+    choices: enabled && prefs.settings?.enabled && agent ? choices.filter(choice => choice.value !== agent) : [],
+    error: prefs.error || history.error || availability.error,
   };
 }

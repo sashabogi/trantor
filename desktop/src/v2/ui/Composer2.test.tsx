@@ -53,20 +53,24 @@ describe("Composer2", () => {
   it.each([false, true])("shows agent brands in switch rows, including while busy=%s", switchBusy => {
     const onAgentSwitch = vi.fn();
     act(() => root.render(<Harness onSend={() => {}} extra={{ switchBusy, onAgentSwitch,
-      switchChoices: [{ value: "codex", label: "Codex" }, { value: "deepseek", label: "DeepSeek" }],
+      switchChoices: [{ value: "codex", label: "Codex" }, { value: "deepseek", label: "DeepSeek" },
+        { value: "kimi", label: "Kimi", disabledReason: "Run kimi login" }, { value: "glm", label: "GLM" }],
     }} />));
     act(() => q('[data-group="model"] button')?.click());
-    for (const [label, brand] of [["Switch to Codex", "Codex"], ["Switch to DeepSeek", "DeepSeek"], ["Kimi", "Kimi"], ["GLM", "GLM (Z.ai)"]]) {
+    for (const [label, brand] of [["Switch to Codex", "Codex"], ["Switch to DeepSeek", "DeepSeek"], ["Switch to Kimi", "Kimi"], ["Switch to GLM", "GLM (Z.ai)"]]) {
       const row = q(`[data-menu-label="${label}"]`);
       const mark = row?.querySelector<HTMLElement>(`[data-brand="${brand}"]`);
       expect(mark?.querySelector("svg")).not.toBeNull();
       expect(mark?.style.width).toBe("14px");
       expect(mark?.style.height).toBe("14px");
       expect(mark?.parentElement?.className).toBe(q('[data-menu-label="Sonnet"] [data-brand]')?.parentElement?.className);
-      expect(row?.getAttribute("aria-disabled")).toBe(switchBusy || label === "Kimi" || label === "GLM" ? "true" : null);
+      expect(row?.getAttribute("aria-disabled")).toBe(switchBusy || label === "Switch to Kimi" ? "true" : null);
     }
     act(() => q('[data-menu-label="Switch to Codex"]')?.click());
     expect(onAgentSwitch.mock.calls).toEqual(switchBusy ? [] : [["codex"]]);
+    if (!switchBusy) act(() => q('[data-group="model"] button')?.click());
+    act(() => q('[data-menu-label="Switch to GLM"]')?.click());
+    expect(onAgentSwitch.mock.calls).toEqual(switchBusy ? [] : [["codex"], ["glm"]]);
   });
 
   it("isolates the soft glow behind the rounded container and leaves the field without a ring", () => {

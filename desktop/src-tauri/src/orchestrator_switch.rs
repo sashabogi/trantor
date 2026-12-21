@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -30,8 +31,8 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 fn command_args(project: &str, agent: &str, model: &str, id: &str) -> Result<Vec<String>, String> {
-    if !valid_id(project) || !valid_id(id) || !matches!(agent, "claude" | "codex") {
-        return Err("Project and supported orchestrator agent required".into());
+    if !valid_id(project) || !valid_id(id) || !valid_id(agent) || !agent.as_bytes()[0].is_ascii_alphanumeric() {
+        return Err("Project and orchestrator agent id required".into());
     }
     if model.len() > 200 || model.chars().any(char::is_control) || model.starts_with('-') {
         return Err("Invalid starting model".into());
@@ -148,23 +149,33 @@ pub(crate) fn orchestrator_switch_log(project: String, id: String) -> Result<Str
 pub(crate) struct SwitchSettings {
     enabled: bool,
     ask: bool,
-    claude: String,
-    codex: String,
+    #[serde(default)]
+    models: BTreeMap<String, String>,
+    #[serde(default, skip_serializing)]
+    claude: Option<String>,
+    #[serde(default, skip_serializing)]
+    codex: Option<String>,
 }
 impl Default for SwitchSettings {
-    fn default() -> Self { Self { enabled: true, ask: true, claude: String::new(), codex: String::new() } }
+    fn default() -> Self { Self { enabled: true, ask: true, models: BTreeMap::new(), claude: None, codex: None } }
+}
+fn migrate_settings(mut settings: SwitchSettings) -> SwitchSettings {
+    for (agent, model) in [("claude", settings.claude.take()), ("codex", settings.codex.take())] {
+        if let Some(model) = model { settings.models.entry(agent.into()).or_insert(model); }
+    }
+    settings
 }
 fn preferences(dir: &Path, project: &str, settings: Option<SwitchSettings>) -> Result<SwitchSettings, String> {
     let path = dir.join(format!("{project}.json"));
     if let Some(settings) = settings {
-        command_args(project, "claude", &settings.claude, "settings")?;
-        command_args(project, "codex", &settings.codex, "settings")?;
+        let settings = migrate_settings(settings);
+        for (agent, model) in &settings.models { command_args(project, agent, model, "settings")?; }
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         write_json(&path, &serde_json::to_value(&settings).map_err(|e| e.to_string())?)?;
         return Ok(settings);
     }
     if !path.exists() { return Ok(SwitchSettings::default()); }
-    serde_json::from_value(read_json(&path)?).map_err(|e| e.to_string())
+    serde_json::from_value(read_json(&path)?).map(migrate_settings).map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub(crate) fn orchestrator_switch_settings(project: String, settings: Option<SwitchSettings>) -> Result<SwitchSettings, String> {
@@ -177,12 +188,35 @@ pub(crate) fn orchestrator_switch_settings(project: String, settings: Option<Swi
 mod tests {
     use super::*;
     #[test]
-    fn command_is_an_argument_vector_and_rejects_unsupported_agents_and_paths() {
+    fn command_is_an_argument_vector_and_rejects_invalid_agents_and_paths() {
         assert_eq!(command_args("demo", "codex", "model-name", "run-1").unwrap(),
             ["switch", "demo", "--agent", "codex", "--run-id", "run-1", "--model", "model-name"]);
-        for agent in ["kimi", "glm", ""] { assert!(command_args("demo", agent, "", "run").is_err()); }
+        for agent in ["../glm", "--help", ""] { assert!(command_args("demo", agent, "", "run").is_err()); }
         for project in ["../demo", "a/b", ""] { assert!(command_args(project, "claude", "", "run").is_err()); }
         assert!(command_args("demo", "claude", "--help", "run").is_err());
+    }
+    #[test]
+    fn logical_provider_agents_are_forwarded_to_cli_validation() {
+        for agent in ["kimi", "glm", "deepseek", "custom-provider"] {
+            let args = command_args("demo", agent, "", "run").unwrap();
+            assert_eq!(args[3], agent);
+        }
+    }
+    #[test]
+    fn legacy_models_migrate_without_overwriting_explicit_map_entries() {
+        let legacy: SwitchSettings = serde_json::from_value(json!({
+            "enabled": true, "ask": false, "claude": "legacy-claude", "codex": "legacy-codex",
+            "models": {"codex": "chosen-codex", "glm": "chosen-glm"}
+        })).unwrap();
+        let migrated = migrate_settings(legacy);
+        assert_eq!(migrated.models["claude"], "legacy-claude");
+        assert_eq!(migrated.models["codex"], "chosen-codex");
+        assert_eq!(migrated.models["glm"], "chosen-glm");
+        let saved = serde_json::to_value(&migrated).unwrap();
+        assert!(saved.get("claude").is_none() && saved.get("codex").is_none());
+        let reopened: SwitchSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(reopened.models, migrated.models);
+        assert!(!reopened.ask);
     }
     #[test]
     fn a_second_job_is_refused_until_the_owned_job_finishes() {
@@ -197,10 +231,10 @@ mod tests {
         let mut settings = preferences(&dir, "alpha", None).unwrap();
         assert!(settings.enabled && settings.ask);
         settings.ask = false;
-        settings.codex = "chosen-model".into();
+        settings.models.insert("codex".into(), "chosen-model".into());
         preferences(&dir, "alpha", Some(settings)).unwrap();
         assert!(!preferences(&dir, "alpha", None).unwrap().ask);
-        assert_eq!(preferences(&dir, "alpha", None).unwrap().codex, "chosen-model");
+        assert_eq!(preferences(&dir, "alpha", None).unwrap().models["codex"], "chosen-model");
         assert!(preferences(&dir, "beta", None).unwrap().ask);
         fs::remove_dir_all(dir).unwrap();
     }

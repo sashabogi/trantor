@@ -8,6 +8,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 type HubRequest = (args: { base: string; method: string; path: string; body: string | null }) => Promise<{ status: number; body: string }>;
 
+export type SwitchCapacityProvider = {
+  provider: string; machine: string; ageMs: number | null; ok: boolean;
+  kind?: string; error?: string | null; via?: string | null; low?: boolean;
+  remaining?: number | null; remainingPct?: number | null; currency?: string | null;
+  unlimited?: boolean; resetTime?: number | null;
+  windows?: { name: string; usedPct?: number | null; resetsAt?: number | null;
+    locked?: string | boolean | null; scoped?: boolean; stale?: boolean; ageMs?: number | null }[];
+};
+export type SwitchCapacityReport = { ts: number; budgets: { providers: SwitchCapacityProvider[] } };
+
 export type CaptureOrigin = {
   recorded_by?: { name: string; email?: string };
   machine?: string;
@@ -329,6 +339,7 @@ export class HubClient {
   phases(project: string) {
     return this.request<ProjectPhases>("GET", `/phases?${new URLSearchParams({ project })}`);
   }
+  capacity() { return this.request<SwitchCapacityReport>("GET", "/capacity"); }
   health() { return this.request<HubHealth>("GET", "/health"); }
   events(opts: { project?: string; type?: string; since?: number; limit?: number; audience?: "person" } = {}) {
     const q = new URLSearchParams();

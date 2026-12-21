@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type SwitchAgent = "claude" | "codex";
-export const agentName = (agent: string) => agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent;
-export type SwitchSettings = { enabled: boolean; ask: boolean; claude: string; codex: string };
-export const DEFAULT_SWITCH_SETTINGS: SwitchSettings = { enabled: true, ask: true, claude: "", codex: "" };
+export type SwitchAgent = string;
+export const agentName = (agent: string) => new Map([
+  ["claude", "Claude"], ["codex", "Codex"], ["kimi", "Kimi"], ["glm", "GLM"], ["deepseek", "DeepSeek"], ["openrouter", "OpenRouter"],
+]).get(agent) ?? agent;
+const validAgent = (agent: string) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(agent);
+export type SwitchSettings = { enabled: boolean; ask: boolean; models: Record<string, string> };
+export const DEFAULT_SWITCH_SETTINGS: SwitchSettings = { enabled: true, ask: true, models: {} };
 export type SwitchStage = { stage: string; ts: number; rollback: boolean };
 export type SwitchRun = {
   id: string; project: string; agent: SwitchAgent; model: string; previousAgent: string;
@@ -15,16 +18,27 @@ export type SwitchRun = {
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type -- SAFETY: These are the JSON decode boundaries for disk-backed switch records and Rust preferences. Every field copied into a domain value is validated here; malformed records never reach the UI. */
 export function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
 export function parseSettings(value: unknown): SwitchSettings {
-  if (!object(value) || typeof value.enabled !== "boolean" || typeof value.ask !== "boolean"
-    || typeof value.claude !== "string" || typeof value.codex !== "string") throw new Error("Switch settings were not returned");
-  return { enabled: value.enabled, ask: value.ask, claude: value.claude, codex: value.codex };
+  if (!object(value) || typeof value.enabled !== "boolean" || typeof value.ask !== "boolean") throw new Error("Switch settings were not returned");
+  const models: Record<string, string> = {};
+  if (value.models !== undefined) {
+    if (!object(value.models)) throw new Error("Invalid starting models");
+    for (const [agent, model] of Object.entries(value.models)) {
+      if (!validAgent(agent) || typeof model !== "string") throw new Error("Invalid starting model");
+      Object.defineProperty(models, agent, { value: model, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  for (const agent of ["claude", "codex"]) {
+    const legacy = value[agent];
+    if (legacy !== undefined && typeof legacy !== "string") throw new Error("Invalid legacy starting model");
+    if (!Object.prototype.hasOwnProperty.call(models, agent) && typeof legacy === "string") models[agent] = legacy;
+  }
+  return { enabled: value.enabled, ask: value.ask, models };
 }
 export function parseRuns(value: unknown, project: string): SwitchRun[] {
   if (!Array.isArray(value)) throw new Error("Switch history was not returned");
   return value.flatMap((r: unknown): SwitchRun[] => {
-    if (!object(r) || r.project !== project || typeof r.id !== "string" || !["claude", "codex"].includes(String(r.agent))
+    if (!object(r) || r.project !== project || typeof r.id !== "string" || typeof r.agent !== "string" || !validAgent(r.agent)
       || typeof r.startedAt !== "number" || !Array.isArray(r.stages)) return [];
-    if (r.agent !== "claude" && r.agent !== "codex") return [];
     const result = object(r.result) && typeof r.result.ok === "boolean" ? {
       ok: r.result.ok, rolledBack: r.result.rolledBack === true,
       reason: typeof r.result.reason === "string" ? r.result.reason : "",

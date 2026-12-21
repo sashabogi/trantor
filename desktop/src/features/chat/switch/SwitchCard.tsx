@@ -1,31 +1,13 @@
-import type { BalanceRow } from "../../fleet/balanceChips";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { HubClient } from "../../../shared/api/client";
-import { readBalances } from "../../../v2/shell/useBalances";
 import { Button } from "../../../v2/ui/Button";
 import { agentName, type SwitchAgent, type SwitchRun } from "./state";
 import { useHandoffState } from "../../workspace/handoffState";
 import { switchProgressText } from "./progress";
 
-function Usage({ project, agent }: { project: string; agent: SwitchAgent }) {
-  const [label, setLabel] = useState("Reading usage…");
-  useEffect(() => {
-    let alive = true;
-    void invoke<string>("hub_for_project", { project }).then(base => readBalances(new HubClient(base))).then(report => {
-      const row: BalanceRow | undefined = report.entries.find(e => e.provider === agent || (agent === "codex" && e.provider === "openai"));
-      const week = row?.windows?.find(w => /7.?d|week/i.test(w.name));
-      const text = week?.usedPct != null ? `${agentName(agent)} ${Math.round(week.usedPct)}% of 7 days used`
-        : row?.remainingPct != null ? `${agentName(agent)} ${Math.round(row.remainingPct)}% quota remaining` : "Usage unavailable";
-      if (alive) setLabel(report.ts && Date.now() - report.ts > 10 * 60_000 ? `${text} · last reported, may be out of date` : text);
-    }).catch(() => { if (alive) setLabel("Usage unavailable"); });
-    return () => { alive = false; };
-  }, [project, agent]);
-  return <p className="text-v2-body text-[var(--v2-muted)]">{label}</p>;
-}
 const CARD = "rounded-lg border border-[var(--v2-edge)] bg-[var(--v2-panel)] p-3 text-v2-base text-[var(--v2-text)]";
-export function SwitchConfirm({ project, previous, agent, model, busy, onConfirm, onCancel }: {
-  project: string; previous: string; agent: SwitchAgent; model: string; busy: boolean; onConfirm: () => void; onCancel: () => void;
+export function SwitchConfirm({ project, previous, agent, model, availability, disabledReason, busy, onConfirm, onCancel }: {
+  project: string; previous: string; agent: SwitchAgent; model: string; availability: string; disabledReason?: string; busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   const next = agentName(agent), old = agentName(previous);
   const card = useRef<HTMLElement>(null);
@@ -35,8 +17,8 @@ export function SwitchConfirm({ project, previous, agent, model, busy, onConfirm
     <p>{old} finishes its current turn first. Then it writes a handoff, {next} starts, reads it and recaps.</p>
     <p>If {next} doesn’t recap, {old} comes back on its own.</p>
     <p className="text-v2-body text-[var(--v2-muted)]">Starting model: {model || "Agent default"}</p>
-    <Usage project={project} agent={agent} />
-    <div className="flex gap-2"><Button variant="primary" busy={busy} onClick={onConfirm}>Switch to {next}</Button>
+    <p className="text-v2-body text-[var(--v2-muted)]">{availability}</p>
+    <div className="flex gap-2"><Button variant="primary" busy={busy} disabledReason={disabledReason} onClick={onConfirm}>Switch to {next}</Button>
       <Button disabled={busy} onClick={onCancel}>Cancel</Button></div>
   </section>;
 }
