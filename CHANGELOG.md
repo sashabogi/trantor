@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.139 (2026-12-21)
+
+- You can switch a project's orchestrator to Kimi, GLM or DeepSeek as well as Claude and Codex. The model menu lists every agent you've set up with its logo and whether it can take over right now, and says why when it can't.
+- A switch feels like one conversation with a different agent. The earlier chat stays, one "Switched to" line marks the change, the astronaut and header follow the agent that's actually running, and the startup instructions no longer show up as messages you sent.
+- When Claude Code asks whether to trust a new project's folder, Chat asks you instead of sitting on "waiting for idle". Pick Trust or Don't trust there; nothing is answered for you.
+- When Claude Code asks you to confirm a model change, Chat shows the question with its real choices instead of a block of terminal text.
+- Your phone can show a seat's running dev server and the project's changes. Turn it on in Settings, Phone, Share previews and changes.
+- The Kimi chip in the bottom bar says when the Kimi login has expired instead of showing an old percentage, and Trantor only talks to the Kimi server your Kimi Code is set up for.
+- Hook messages like "Stop hook feedback" no longer show up in Chat.
+
 ## Trantor 2.1.132 (2026-12-20)
 
 - Chat and the iPhone follow whichever agent is running a project's orchestrator, Codex as well as Claude. A Codex orchestrator's turns show in Chat, and prompts from Chat and the phone reach it.
