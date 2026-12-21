@@ -26,6 +26,7 @@ let generation: number;
 let gap: boolean;
 let project: string;
 let rows: Map<string, Turn[]>;
+let lineTotals: Map<string, number>;
 let sendCurrent: () => Promise<void>;
 let reportSwitch: ((state: TranscriptSwitchState) => void) | undefined;
 let headerActions = false;
@@ -51,6 +52,7 @@ beforeEach(() => {
   handlers = new Map(); session = "claude-1"; generation = 0; gap = false;
   project = `continuation-${crypto.randomUUID()}`;
   rows = new Map([["claude-1", [turn("Earlier operator turn")]], ["codex-1", [turn("Successor turn")]], ["claude-2", [turn("Third session turn")]]]);
+  lineTotals = new Map();
   invokes = []; headerActions = false;
   deps = {
     invoke: async <T,>(command: string, args?: InvokeArgs): Promise<T> => {
@@ -64,7 +66,7 @@ beforeEach(() => {
         // SAFETY: orchestrator_chat always supplies this query through the ChatDeps contract.
         const query = args as { sessionId: string; after: number };
         const all = rows.get(query.sessionId) ?? [];
-        result = JSON.stringify([all.slice(query.after), [], all.length, emptyChat.meta, []]);
+        result = JSON.stringify([all.slice(query.after), [], lineTotals.get(query.sessionId) ?? all.length, emptyChat.meta, []]);
       }
       if (command === "orchestrator_status") result = "idle";
       if (command === "wake_in_progress") result = [];
@@ -125,6 +127,30 @@ it("deduplicates same-session rebinds and rollback before and after successor ro
   expect(text().match(/Successor turn/g)).toHaveLength(1);
   expect(text()).toContain("Resumed predecessor");
   expect(text().match(/session continued/g)).toHaveLength(2);
+});
+
+it.each(["deepseek", "glm"])("streams the second %s turn at normalized JSONL offsets and retains it after rebind", async agent => {
+  await render();
+  const id = `ses_${agent}`;
+  rows.set(id, [turn("Takeover recap")]);
+  await change(id);
+  await act(async () => sendCurrent());
+  expect(invokes.filter(call => call.command === "pane_send")).toHaveLength(1);
+  const fresh: Turn[] = [turn("Second operator message"), { role: "assistant", blocks: [{ kind: "text", text: "Second provider reply" }] }];
+  const batch = { project, sessionId: id, generation, after: 1, total: 7, turns: fresh,
+    results: [], meta: { ...emptyChat.meta, model: `${agent}/fixture-model` }, receiptTexts: ["Second operator message"] };
+  lineTotals.set(id, 7);
+  await fire("chat-rows", batch);
+  expect(text().match(/Second operator message/g)).toHaveLength(1);
+  expect(text().match(/Second provider reply/g)).toHaveLength(1);
+  await fire("chat-rows", { ...batch, sessionId: "claude-1", turns: [turn("Stale predecessor")] });
+  expect(text()).not.toContain("Stale predecessor");
+  rows.set(id, [turn("Takeover recap"), ...fresh]);
+  await change(id);
+  expect(text().match(/Second provider reply/g)).toHaveLength(1);
+  await change("claude-2");
+  expect(text()).toContain("Second provider reply");
+  expect(text()).toContain("Third session turn");
 });
 it("ignores stale sessions, generations and projects and clears only the intentional new chat", async () => {
   await render();

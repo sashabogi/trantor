@@ -75,3 +75,73 @@ fn recorded_provider_metadata_and_rollout_identity_are_required() {
     assert!(!sessions::transcript_matches(&path, root.parent().unwrap(), "sid", "codex"));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+const OPENCODE: &str = include_str!("../test-fixtures/sessions/opencode-normalized.jsonl");
+
+#[test]
+fn opencode_normalized_stream_preserves_second_turn_and_partial_rows() {
+    let mut tail = TranscriptTail::default();
+    let split = OPENCODE.find("Second provider reply").unwrap() + 8;
+    let (_, first, total) = tail.push_chunk(&OPENCODE[..split]);
+    let first = decode_chat_lines_with_context_window(first, total, 200_000);
+    assert_eq!(first.meta.model, "deepseek/fixture-model");
+    assert_eq!(first.meta.context.window, 0);
+    assert_eq!(first.receipt_texts, ["Please take over.", "Second operator message"]);
+    assert_eq!(first.results.len(), 1);
+    assert_eq!(first.results[0].tool_id, "call_read");
+    assert!(!first.turns.iter().flat_map(|t| &t.blocks).any(|b| b.text.contains("Second provider reply")));
+    let (_, last, total) = tail.push_chunk(&OPENCODE[split..]);
+    let last = decode_chat_lines_with_context_window(last, total, 200_000);
+    assert_eq!(last.turns.len(), 1);
+    assert_eq!(last.turns[0].role, "assistant");
+    assert_eq!(last.turns[0].blocks[0].text, "Second provider reply");
+    assert_eq!(total, OPENCODE.lines().count());
+    let all = decode_chat_lines_with_context_window(OPENCODE.lines(), total, 200_000);
+    assert_eq!(all.turns.len(), 5);
+    assert!(!all.turns.iter().flat_map(|t| &t.blocks).any(|b| b.text.contains("reasoning") || b.text.contains("Partial answer")));
+}
+
+#[test]
+fn opencode_binding_and_pane_identity_require_the_same_recorded_provider() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.agent-bus-out").join(format!("opencode-binding-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("orchestrator-transcripts")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let path = root.join("orchestrator-transcripts/ses_fixture.jsonl");
+    let mut header: serde_json::Value = serde_json::from_str(OPENCODE.lines().next().unwrap()).unwrap();
+    header["payload"]["cwd"] = json!(root);
+    for (agent, model) in [("deepseek", "deepseek/fixture-model"), ("glm", "zai-coding-plan/fixture-model")] {
+        header["payload"]["agent"] = agent.into();
+        header["payload"]["model"] = model.into();
+        std::fs::write(&path, format!("{header}\n")).unwrap();
+        std::fs::write(root.join("orch-sessions.txt"), format!("p\tses_fixture\t{agent}\t{}\n", path.display())).unwrap();
+        assert_eq!(ChatBinding::source(&root, "p", &root, "ses_fixture", "opencode", true), Some((agent.into(), path.clone())));
+        assert_eq!(sessions::open_code_pane_agent(&root, "ses_fixture", Some(&root)), Some(agent.into()));
+        assert_eq!(sessions::open_code_pane_agent(&root, "ses_fixture", None), Some(agent.into()));
+        assert!(ChatBinding::source(&root, "p", &root, "ses_other", "opencode", true).is_none());
+        assert!(ChatBinding::source(&root, "p", root.parent().unwrap(), "ses_fixture", "opencode", true).is_none());
+        assert!(sessions::open_code_pane_agent(&root, "ses_fixture", root.parent()).is_none());
+        assert!(!sessions::transcript_matches(&path, &root, "ses_fixture", "codex"));
+        // A stale durable choice must not grant input or change the pane's observed provider.
+        std::fs::write(root.join("orch-sessions.txt"), format!("p\tses_fixture\tclaude\t{}\n", path.display())).unwrap();
+        assert!(ChatBinding::source(&root, "p", &root, "ses_fixture", "opencode", true).is_none());
+        assert_eq!(sessions::open_code_pane_agent(&root, "ses_fixture", Some(&root)), Some(agent.into()));
+    }
+    let copied = root.join("copied.jsonl");
+    std::fs::copy(&path, &copied).unwrap();
+    std::fs::write(root.join("orch-sessions.txt"), format!("p\tses_fixture\tglm\t{}\n", copied.display())).unwrap();
+    assert!(ChatBinding::source(&root, "p", &root, "ses_fixture", "opencode", true).is_none(), "foreign projection path");
+    std::fs::write(root.join("orch-sessions.txt"), "p\tses_fixture\tglm\n").unwrap();
+    assert!(ChatBinding::source(&root, "p", &root, "ses_fixture", "opencode", true).is_none(), "no recorded path");
+    for (key, value) in [("harness", "codex"), ("id", "ses_other"), ("agent", "unknown"), ("model", "deepseek/foreign"), ("cwd", "relative")] {
+        let mut invalid = header.clone();
+        invalid["payload"][key] = value.into();
+        std::fs::write(&path, format!("{invalid}\n")).unwrap();
+        assert!(sessions::open_code_pane_agent(&root, "ses_fixture", Some(&root)).is_none(), "{key}");
+    }
+    std::fs::write(&path, header.to_string()).unwrap();
+    assert!(sessions::open_code_pane_agent(&root, "ses_fixture", None).is_none(), "partial header");
+    header["normalized"] = 2.into();
+    std::fs::write(&path, format!("{header}\n")).unwrap();
+    assert!(sessions::open_code_pane_agent(&root, "ses_fixture", None).is_none(), "unknown format");
+    std::fs::remove_dir_all(root).unwrap();
+}

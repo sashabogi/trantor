@@ -18,7 +18,8 @@ pub(crate) fn chat_row(row: Value) -> Value {
                 "type":"tool_result", "tool_use_id":payload["call_id"], "content":payload["output"]}]}}),
             _ => return Value::Null,
         },
-        Some("session_meta") => json!({"type":"provider_meta", "version":payload["cli_version"], "branch":payload["git"]["branch"]}),
+        Some("session_meta") => json!({"type":"provider_meta", "model":payload["model"],
+            "version":payload["cli_version"], "branch":payload["git"]["branch"]}),
         Some("turn_context") => json!({"type":"provider_meta", "model":payload["model"]}),
         Some("event_msg") => match payload["type"].as_str() {
             Some("task_complete" | "turn_aborted") => json!({"type":"system", "subtype":"turn_duration"}),

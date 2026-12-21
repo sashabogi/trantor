@@ -784,16 +784,62 @@ fn runner_file(home: &Path, worktree: &Path, id: &str) -> Option<(PathBuf, &'sta
 }
 
 pub(crate) fn live_transcript_path(worktree: &Path, id: &str, agent: &str) -> Option<PathBuf> {
+    if matches!(agent, "glm" | "deepseek") {
+        let path = super::desktop_bus_dir().join("orchestrator-transcripts").join(format!("{id}.jsonl"));
+        return transcript_matches(&path, worktree, id, agent).then_some(path);
+    }
     let (path, kind) = runner_file(&home_dir(), worktree, id)?;
     (kind == agent).then_some(path)
 }
 
+pub(crate) fn is_open_code_session_id(id: &str) -> bool {
+    id.strip_prefix("ses_").is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+// The recorder pins provider and checkout to this session; a saved agent preference is not identity.
+fn open_code_transcript_identity(path: &Path, id: &str) -> Option<(String, PathBuf)> {
+    if !is_open_code_session_id(id) { return None; }
+    let mut header = String::new();
+    BufReader::new(File::open(path).ok()?).read_line(&mut header).ok()?;
+    if !header.ends_with('\n') { return None; }
+    let row: Value = serde_json::from_str(&header).ok()?;
+    let meta = &row["payload"];
+    if row["type"] != "session_meta" || row["normalized"] != 1 || meta["harness"] != "opencode" || meta["id"] != id {
+        return None;
+    }
+    let agent = meta["agent"].as_str()?;
+    let provider = match agent { "glm" => "zai-coding-plan", "deepseek" => "deepseek", _ => return None };
+    let (model_provider, model) = meta["model"].as_str()?.split_once('/')?;
+    if model_provider != provider || model.is_empty() { return None; }
+    let cwd = Path::new(meta["cwd"].as_str()?);
+    if !cwd.is_absolute() { return None; }
+    Some((agent.into(), cwd.canonicalize().ok()?))
+}
+
+pub(crate) fn open_code_pane_agent(bus: &Path, id: &str, cwd: Option<&Path>) -> Option<String> {
+    if !is_open_code_session_id(id) { return None; }
+    let path = bus.join("orchestrator-transcripts").join(format!("{id}.jsonl"));
+    let (agent, root) = open_code_transcript_identity(&path, id)?;
+    if let Some(cwd) = cwd {
+        if !cwd.is_absolute() || cwd.canonicalize().ok().as_ref() != Some(&root) { return None; }
+    }
+    Some(agent)
+}
+
 pub(crate) fn transcript_matches(path: &Path, worktree: &Path, id: &str, agent: &str) -> bool {
+    if matches!(agent, "glm" | "deepseek") {
+        return open_code_transcript_identity(path, id).is_some_and(|(kind, cwd)| {
+            kind == agent && worktree.canonicalize().ok().as_ref() == Some(&cwd)
+        });
+    }
     if agent == "kimi" {
         return live_transcript_path(worktree, id, agent).as_deref() == Some(path);
     }
     lines(path).ok().and_then(|mut rows| rows.find_map(|line| {
         let row: Value = serde_json::from_str(&line).ok()?;
+        if agent == "codex" && row["type"] == "session_meta" && row["payload"]["harness"] == "opencode" {
+            return Some(false);
+        }
         let (meta, field) = match agent {
             "codex" if row["type"] == "session_meta" => (&row["payload"], "id"),
             "claude" if row.get("sessionId").is_some() && row.get("cwd").is_some() => (&row, "sessionId"),

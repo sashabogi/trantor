@@ -211,10 +211,14 @@ mod live_orchestrator_tests {
     }
 }
 
-/// Display-only identity from herdr, independent of transcript registration and saved choices.
+/// Native identity comes from herdr; OpenCode's provider comes from its exact recorded session.
 #[tauri::command]
 pub(crate) fn pane_agent(pane: String) -> Option<String> {
-    herdr::agent_kind_and_status(&pane).0
+    let kind = herdr::agent_kind_and_status(&pane).0?;
+    if kind != "opencode" { return Some(kind); }
+    let (id, harness, cwd) = herdr::chat_session(&pane)?;
+    if harness != "opencode" { return None; }
+    sessions::open_code_pane_agent(&desktop_bus_dir(), &id, cwd.as_deref())
 }
 
 /// Is the orchestrator mid-turn? Resolved by PANE id rather than by agent label, because "claude"

@@ -128,6 +128,16 @@ it("clears the provider when changing projects", async () => {
   expect(host.querySelector('[aria-label="Orchestrator · Codex"]')).toBeNull();
 });
 
+it.each([["deepseek", "DeepSeek"], ["glm", "GLM (Z.ai)"]])("shows live %s in the header and astronaut despite a Claude model", async (agent, label) => {
+  await mount(agent);
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe(agent);
+  expect(host.querySelector(`[aria-label="Orchestrator · ${label}"]`)).not.toBeNull();
+  expect(host.querySelector('header[aria-label="Chat"] [data-brand]')?.getAttribute("data-brand")).toBe(label);
+  liveAgent = null; await tick();
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe("");
+  expect(host.querySelector(`[aria-label="Orchestrator · ${label}"]`)).toBeNull();
+});
+
 it("shares the pending start and accepted run before disk history catches up", async () => {
   await mount(null);
   expect(host.textContent).toContain("Start orchestrator");

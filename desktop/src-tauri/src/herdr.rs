@@ -205,7 +205,7 @@ fn unique_chat_session(raw: &str, pane: &str) -> Option<(String, String, Option<
     let mut matches = agents.iter().filter(|a| a["pane_id"] == pane);
     let agent = matches.next()?;
     let kind = agent["agent"].as_str()?;
-    if matches.next().is_some() || !matches!(kind, "claude" | "codex" | "kimi") {
+    if matches.next().is_some() || !matches!(kind, "claude" | "codex" | "kimi" | "opencode") {
         return None;
     }
     if agent["agent_session"]["agent"].as_str().is_some_and(|reported| reported != kind) {
@@ -214,7 +214,12 @@ fn unique_chat_session(raw: &str, pane: &str) -> Option<(String, String, Option<
     let sid = reported_id(agent)?;
     let unique = agents.iter().filter(|a| reported_id(a).as_ref() == Some(&sid)).count() == 1;
     let cwd = agent["cwd"].as_str().map(PathBuf::from);
-    (unique && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then_some((sid, kind.into(), cwd))
+    let valid_id = if kind == "opencode" {
+        crate::sessions::is_open_code_session_id(&sid)
+    } else {
+        sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    (unique && valid_id).then_some((sid, kind.into(), cwd))
 }
 
 fn sessions_from_agent_list(raw: &str) -> Option<std::collections::HashMap<String, String>> {
@@ -508,6 +513,27 @@ mod tests {
         assert_eq!(unique_chat_session(&raw.replace("claude", "codex"), "w1H:p1").unwrap().1, "codex");
         assert_eq!(unique_chat_session(&raw.replace("claude", "unknown"), "w1H:p1"), None);
         let mut v: serde_json::Value = serde_json::from_str(raw).unwrap();
+        v["result"]["agents"][1]["agent_session"] = v["result"]["agents"][0]["agent_session"].clone();
+        assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), None);
+    }
+
+    #[test]
+    fn opencode_chat_requires_an_exact_safe_unique_session() {
+        let mut v: serde_json::Value = serde_json::from_str(AGENT_LIST_SESSIONS).unwrap();
+        v["result"]["agents"][0]["agent"] = "opencode".into();
+        v["result"]["agents"][0]["agent_session"]["agent"] = "opencode".into();
+        for id in ["ses_abc123", "ses_Z9"] {
+            v["result"]["agents"][0]["agent_session"]["value"] = id.into();
+            assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), Some((id.into(), "opencode".into(), None)));
+        }
+        for id in ["ses_", "../ses_abc", "ses_a/b", "ses_a_b", "native-id"] {
+            v["result"]["agents"][0]["agent_session"]["value"] = id.into();
+            assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), None);
+        }
+        v["result"]["agents"][0]["agent_session"]["value"] = "ses_abc123".into();
+        v["result"]["agents"][0]["agent_session"]["agent"] = "claude".into();
+        assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), None);
+        v["result"]["agents"][0]["agent_session"]["agent"] = "opencode".into();
         v["result"]["agents"][1]["agent_session"] = v["result"]["agents"][0]["agent_session"].clone();
         assert_eq!(unique_chat_session(&v.to_string(), "w1H:p1"), None);
     }

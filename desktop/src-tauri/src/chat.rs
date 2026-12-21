@@ -638,27 +638,9 @@ impl ChatBinding {
             "herdr" => git_panel::seat_worktree(&bus, project, seat).ok()?,
             _ => return None,
         };
-        let (session_id, agent, cwd) = herdr::chat_session(&row.surface)?;
+        let (session_id, harness, cwd) = herdr::chat_session(&row.surface)?;
         let worktree = dir.canonicalize().ok()?;
-        let transcript = if row.kind == "orch" {
-            match recorded_orchestrator(&bus, project) {
-                Some((id, kind, path)) => {
-                    if id != session_id || kind != agent { return None; }
-                    path.or_else(|| (agent == "claude").then(|| chat_transcript_path(&worktree, &session_id)))?
-                }
-                None if agent == "claude" => chat_transcript_path(&worktree, &session_id),
-                None => return None,
-            }
-        } else if agent == "claude" {
-            chat_transcript_path(&worktree, &session_id)
-        } else {
-            sessions::live_transcript_path(&worktree, &session_id, &agent)?
-        };
-        if !transcript.is_absolute() { return None; }
-        let expected_claude = agent == "claude" && transcript == chat_transcript_path(&worktree, &session_id);
-        if !expected_claude && !sessions::transcript_matches(&transcript, &worktree, &session_id, &agent) {
-            return None;
-        }
+        let (agent, transcript) = Self::source(&bus, project, &worktree, &session_id, &harness, row.kind == "orch")?;
         let binding = Self {
             project: project.to_string(),
             machine: local,
@@ -672,6 +654,38 @@ impl ChatBinding {
         // A new conversation may have no transcript until the first prompt.
         // Older herdr replies without cwd need the worktree-specific file.
         binding.matches_worktree(cwd.as_deref()).then_some(binding)
+    }
+
+    fn source(bus: &Path, project: &str, worktree: &Path, session_id: &str, harness: &str, orchestrator: bool) -> Option<(String, PathBuf)> {
+        let agent = if harness == "opencode" {
+            sessions::open_code_pane_agent(bus, session_id, Some(worktree))?
+        } else {
+            harness.to_string()
+        };
+        let transcript = if orchestrator {
+            match recorded_orchestrator(bus, project) {
+                Some((id, kind, path)) => {
+                    if id != session_id || kind != agent { return None; }
+                    path.or_else(|| (agent == "claude").then(|| chat_transcript_path(worktree, session_id)))?
+                }
+                None if agent == "claude" => chat_transcript_path(worktree, session_id),
+                None => return None,
+            }
+        } else if agent == "claude" {
+            chat_transcript_path(worktree, session_id)
+        } else {
+            sessions::live_transcript_path(worktree, session_id, &agent)?
+        };
+        if !transcript.is_absolute() { return None; }
+        if matches!(agent.as_str(), "glm" | "deepseek")
+            && transcript != bus.join("orchestrator-transcripts").join(format!("{session_id}.jsonl")) {
+            return None;
+        }
+        let expected_claude = agent == "claude" && transcript == chat_transcript_path(worktree, session_id);
+        if !expected_claude && !sessions::transcript_matches(&transcript, worktree, session_id, &agent) {
+            return None;
+        }
+        Some((agent, transcript))
     }
 
     fn local_machine(names: Vec<String>, requested: Option<&str>) -> Option<String> {
