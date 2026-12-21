@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMain } from "../../lib/is-main.mjs";
@@ -107,6 +107,7 @@ for (const entry of entryPoints) test(`${entry}: main guard supports linked inst
   const predicate = declaration ? expression : expression.split(/\) (?:await |process\.exit\(|main\()/)[0];
   const probe = join(checkout, "probe.mjs");
   writeFileSync(probe, `import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMain } from ${JSON.stringify(pathToFileURL(join(root, "lib/is-main.mjs")).href)};
 const modulePath = fileURLToPath(import.meta.url);
@@ -133,4 +134,25 @@ test("resource guardian reaches its command handler through a linked install", t
   });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /usage: resource-guardian\.mjs/);
+});
+
+test("standalone leak guard runs through real and linked paths without the shared helper", t => {
+  const dir = scratch(t), checkout = join(dir, "checkout"), link = join(dir, "linked");
+  for (const file of ["bin/leak-guard.mjs", "lib/scrub.mjs"]) {
+    mkdirSync(join(checkout, file.split("/")[0]), { recursive: true });
+    copyFileSync(join(root, file), join(checkout, file));
+  }
+  assert.equal(existsSync(join(checkout, "lib/is-main.mjs")), false);
+  symlinkSync(checkout, link);
+  const script = join(checkout, "bin/leak-guard.mjs"), linked = join(link, "bin/leak-guard.mjs");
+  for (const args of [[script], [linked], ["--preserve-symlinks-main", linked]]) {
+    const result = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", timeout: 8000 });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /usage: node bin\/leak-guard\.mjs/);
+  }
+  const imported = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(linked).href)})`], {
+    cwd: dir, encoding: "utf8", timeout: 8000,
+  });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout + imported.stderr, "");
 });

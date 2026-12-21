@@ -2,11 +2,11 @@
 // trantor leak-guard (#15155): refuses private details in tracked files.
 //   node bin/leak-guard.mjs --staged | --all      (the pre-commit hook | CI and the release gate)
 // Rules here name no private value; names only this machine knows sit in ~/.agent-bus/leak-deny.txt.
-import { isMain } from "../lib/is-main.mjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findSecrets } from "../lib/scrub.mjs";
 
 const ALLOW_FILE = "configs/leak-guard.json";
@@ -165,4 +165,6 @@ function main(argv) {
   return 1;
 }
 
-if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)));
+// #17516: this script ships with scrub.mjs into other repos; its main guard must not add a package dependency.
+const IS_MAIN = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (IS_MAIN) process.exit(main(process.argv.slice(2)));
