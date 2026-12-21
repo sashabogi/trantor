@@ -128,7 +128,7 @@ export function completeHandoffRecap({ sessionId, transcriptPath, dir = handoffD
       const evidence = agent === "claude"
         ? { missed: pathsReadIn(transcriptPath, stamp.readFirst || [], { projectDir: record.project || process.cwd() }).missed,
           replied: hasAssistantReply(body, record.claim.at) }
-        : providerRecapEvidence(body, { agent, paths: stamp.readFirst || [], projectDir: record.project || process.cwd(), claimedAt: record.claim.at });
+        : providerRecapEvidence(body, { agent, paths: stamp.readFirst || [], projectDir: record.project || process.cwd(), claimedAt: record.claim.at, sourceAfterMs: record.claim.sourceAfterMs, sessionId });
       missed = evidence.missed;
       const recapped = recapHandoff(record, { sessionId, token: stamp.token, ...evidence }, now);
       if (!recapped) refused = record.consumed ? "record-consumed" : (missed.length ? "missed-reads" : "no-reply");

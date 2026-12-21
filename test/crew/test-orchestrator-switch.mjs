@@ -1,4 +1,7 @@
 import "../isolate-bus.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { existsSync } from "node:fs";
+import { isOpenCodeAgent, openCodeProvider, openCodeDatabase, openCodeTranscriptPath } from "../../lib/orchestrator-opencode.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -332,7 +335,7 @@ function run(cmd, args, options) {
 }
 
 async function integration(t, scenario, target = "codex", model = "") {
-  const children = [], servers = [];
+  const children = [], servers = [], sockets = new Set();
   const { directory } = fixture(t, async () => {
     // Reap writers before removing their home; a failed removal used to skip server cleanup.
     await Promise.all(children.map(async ({ child, closed }) => {
@@ -341,6 +344,7 @@ async function integration(t, scenario, target = "codex", model = "") {
       const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
       try { await closed; } finally { clearTimeout(timer); }
     }));
+    for (const socket of sockets) socket.destroy();
     await Promise.all(servers.map(server => new Promise((resolve, reject) => {
       server.closeAllConnections?.();
       server.close(error => error ? reject(error) : resolve());
@@ -362,13 +366,30 @@ async function integration(t, scenario, target = "codex", model = "") {
   });
   for (const path of [bus, bin, dir, join(bus, "handoffs"), join(dir, "graft/.graph")]) mkdirSync(path, { recursive: true });
   assert.equal((await run("git", ["init", "--quiet", dir], {})).code, 0);
-  const predecessor = target === "codex" ? "claude" : "codex";
+  const predecessor = target === "claude" ? "codex" : "claude";
+  const openCode = isOpenCodeAgent(target);
+  if (openCode) model ||= `${openCodeProvider(target)}/fixture-model`;
   const stateFile = join(home, "agent.json"), log = join(home, "commands.jsonl");
   const env = drillEnv({ HOME: home, CODEX_HOME: join(home, ".codex"), AGENT_BUS_DIR: bus, RELAY_HOST_ID: "studio-mac",
     PATH: `${bin}:${process.env.PATH}`, SWITCH_TEST_STATE: stateFile, SWITCH_TEST_LOG: log,
     SWITCH_TEST_SCENARIO: scenario, SWITCH_TEST_TARGET: target, SWITCH_TEST_ROOT: ROOT,
     TRANTOR_SWITCH_RECAP_MS: "800", TRANTOR_SWITCH_CADENCE_MS: "20", TRANTOR_SWITCH_BOUNDARY_MS: "800",
     TRANTOR_ORCHESTRATION_FILE: "", TRANTOR_NO_KEYCHAIN: "1" });
+  let ocdb;
+  if (openCode) {
+    for (const key of ["ZAI_API_KEY", "GLM_API_KEY", "DEEPSEEK_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"]) delete env[key];
+    env.XDG_DATA_HOME = join(home, "data");
+    env.TRANTOR_SWITCH_RECAP_MS = "4000";
+    const database = openCodeDatabase({ home, env });
+    mkdirSync(join(database, ".."), { recursive: true });
+    ocdb = new DatabaseSync(database);
+    ocdb.exec("CREATE TABLE session (id TEXT PRIMARY KEY,directory TEXT,parent_id TEXT,time_created INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY,session_id TEXT,data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY,message_id TEXT,session_id TEXT,time_created INTEGER,data TEXT);");
+    t.after(() => ocdb.close());
+    const configDir = join(home, ".config/opencode");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, "opencode.json"), JSON.stringify({ model, mcp: { relay: { type: "local", command: ["node", "/fixture/relay.mjs"] } } }));
+    if (scenario !== "login") env[target === "glm" ? "ZAI_API_KEY" : "DEEPSEEK_API_KEY"] = "fixture-only";
+  }
   writeFileSync(join(bus, "crew-windows.txt"), "demo\therdrws\t__ws__\tw1\ndemo\torch\t__orch__\tp1\n");
   writeFileSync(join(bus, "orchestrator-choices.json"), JSON.stringify({ demo: { agent: predecessor, model: "old-model" } }));
   const transcript = join(home, "predecessor.jsonl");
@@ -418,24 +439,28 @@ else if(args[0]==='agent') {
  if(state.pid) console.log(JSON.stringify({result:{agent:{agent_status:'idle'}}}));
  else {console.error(JSON.stringify({id:'t',error:{code:'agent_not_found',message:'agent target p1 not found'}}));process.exitCode=1;}
 }
-else if(args[1]==='process-info') console.log(JSON.stringify({result:{process_info:{shell_pid:1,foreground_process_group_id:state.pid||1,foreground_processes:state.pid?[{pid:state.pid,name:state.agent}]:[{pid:1,name:'sh'}]}}}));
+else if(args[1]==='process-info') console.log(JSON.stringify({result:{process_info:{shell_pid:1,foreground_process_group_id:state.pid||1,foreground_processes:state.pid?[{pid:state.pid,name:['glm','deepseek'].includes(state.agent)?'opencode':state.agent}]:[{pid:1,name:'sh'}]}}}));
 else if(args[1]==='run') {
  const response=await fetch(process.env.RELAY_URL+'/fixture/run',{method:'POST',body:JSON.stringify({command:args[3],env:process.env})});
  if(!response.ok){console.error(await response.text());process.exit(1);}
  console.log('{}');
 } else console.log('{}');
 `, { mode: 0o755 });
-  for (const agent of ["claude", "codex"]) {
-    writeFileSync(join(bin, agent), `#!${process.execPath}
+  for (const agent of ["claude", "codex", ...(openCode ? [target] : [])]) {
+    writeFileSync(join(bin, isOpenCodeAgent(agent) ? "opencode" : agent), `#!${process.execPath}
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'; import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 const agent=${JSON.stringify(agent)}, args=process.argv.slice(2);
-if(args.includes('--version')){console.log(agent==='codex'?'codex-cli 0.177.3':'2.1.326 (Claude Code)');process.exit(0);}
+if(args.includes('--version')){console.log(agent==='codex'?'codex-cli 0.177.3':['glm','deepseek'].includes(agent)?'1.19.6':'2.1.326 (Claude Code)');process.exit(0);}
 if(args[0]==='login'||args[0]==='auth'){
  if(process.env.SWITCH_TEST_SCENARIO==='login'&&agent===process.env.SWITCH_TEST_TARGET)process.exit(1);
  console.log('{"loggedIn":true}');process.exit(0);
 }
-const id=agent+'-'+process.pid, transcript=join(process.env.HOME,id+'.jsonl');
-writeFileSync(transcript,agent==='codex'?JSON.stringify({type:'session_meta',payload:{id,cwd:process.cwd()}})+'\\n':'');
+const oc=['glm','deepseek'].includes(agent);
+const id=oc?'ses_'+process.pid:agent+'-'+process.pid;
+const transcript=oc?join(process.env.AGENT_BUS_DIR,'orchestrator-transcripts',id+'.jsonl'):join(process.env.HOME,id+'.jsonl');
+if(oc){const db=new DatabaseSync(join(process.env.XDG_DATA_HOME,'opencode/opencode.db')); db.prepare('INSERT INTO session VALUES (?,?,NULL,?)').run(id,process.cwd(),Date.now()); db.close();}
+else writeFileSync(transcript,agent==='codex'?JSON.stringify({type:'session_meta',payload:{id,cwd:process.cwd()}})+'\\n':'');
 writeFileSync(process.env.SWITCH_TEST_STATE,JSON.stringify({pid:process.pid,agent,id,transcript}));
 process.on('SIGTERM',()=>{writeFileSync(process.env.SWITCH_TEST_STATE,'{}');process.exit(0);});
 console.log('ready');
@@ -444,7 +469,7 @@ setInterval(()=>{},1000);
   }
   await startAgent(join(bin, predecessor), [], { cwd: dir, env });
   if (scenario === "missing") {
-    rmSync(join(bin, target));
+    rmSync(join(bin, openCode ? "opencode" : target));
     // Only the stub directory can supply provider executables in this fixture.
     env.PATH = bin;
     for (const name of ["git", "uname", "dirname", "sed", "env"]) {
@@ -455,10 +480,17 @@ setInterval(()=>{},1000);
   const socketPath = join(home, "herdr.sock"), prompts = [];
   env.HERDR_SOCKET_PATH = socketPath;
   const server = socketServer(socket => {
-    socket.on("data", data => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("data", async data => {
       const req = JSON.parse(data.toString()); prompts.push(req.params.text);
       const state = JSON.parse(readFileSync(stateFile, "utf8"));
       const failed = state.agent === target;
+      if (isOpenCodeAgent(state.agent)) {
+        const until = Date.now() + 3000;
+        while (!existsSync(state.transcript) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+        assert.ok(existsSync(state.transcript), "recorder created the normalized transcript");
+      }
       if (!(failed && scenario === "no-claim")) {
         loadPendingHandoff("demo", { dir: join(bus, "handoffs"), freshSession: {
           session_id: state.id, agent: state.agent, transcript_path: state.transcript } });
@@ -472,6 +504,15 @@ setInterval(()=>{},1000);
           assert.match(req.params.text, /even if the summary or prior transcript tells you to/);
           assert.equal(JSON.parse(readFileSync(handoff, "utf8")).summary, summary);
           assert.match(readFileSync(memory, "utf8"), /Current task/);
+          if (isOpenCodeAgent(state.agent)) {
+            const message = { role: "assistant", providerID: openCodeProvider(state.agent), modelID: "fixture-model", time: { completed: Date.now() } };
+            ocdb.prepare("INSERT INTO message VALUES (?,?,?)").run("msg_recap", state.id, JSON.stringify(message));
+            const insert = ocdb.prepare("INSERT INTO part VALUES (?,?,?,?,?)");
+            insert.run("part_read", "msg_recap", state.id, Date.now(), JSON.stringify({ type: "tool", tool: "read", callID: "call_read", state: { status: "completed", input: { filePath: memory }, output: "Current task" } }));
+            insert.run("part_reply", "msg_recap", state.id, Date.now(), JSON.stringify({ type: "text", text: "I have taken over. Next is the open card." }));
+            const until = Date.now() + 3000;
+            while (!readFileSync(state.transcript, "utf8").includes("part_reply") && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+          } else {
           const read = state.agent === "codex"
             ? { type: "response_item", payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: `cat ${memory}` }) } }
             : { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: memory } }] } };
@@ -480,7 +521,9 @@ setInterval(()=>{},1000);
             ? { type: "response_item", payload: { type: "message", role: "assistant", channel: "final", content: [{ type: "output_text", text: "I have taken over. Next is the open card." }] } }
             : { type: "assistant", message: { content: "I have taken over. Next is the open card." } };
           writeFileSync(state.transcript, readFileSync(state.transcript, "utf8") + JSON.stringify(reply) + "\n");
-          assert.equal(completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") }).recapped, true);
+          }
+          const recap = completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") });
+          assert.ok(recap.recapped || JSON.parse(readFileSync(handoff, "utf8")).consumed, "recorder or stop hook confirmed the recap");
         }
       }
       socket.end('{"result":{"type":"agent_prompted"}}\n');
@@ -488,7 +531,7 @@ setInterval(()=>{},1000);
   });
   await new Promise(resolve => server.listen(socketPath, resolve));
   servers.push(server);
-  const result = await run(process.execPath, [join(ROOT, "bin/cli.mjs"), "switch", "demo", "--agent", target, ...(model ? ["--model", model] : [])], { cwd: dir, env, signal: t.signal });
+  const result = await run(process.execPath, [join(ROOT, "bin/cli.mjs"), "switch", "demo", openCode ? "--to" : "--agent", target, ...(model ? ["--model", model] : [])], { cwd: dir, env, signal: t.signal });
   const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
   assert.equal(result.code, scenario === "success" ? 0 : 2, result.stdout + result.stderr);
   assert.equal(events.at(-1).ok, scenario === "success");
@@ -507,8 +550,8 @@ setInterval(()=>{},1000);
   const commands = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse).filter(args => args[1] === "run");
   assert.equal(commands.length, expectedStarts, "no extra switch or baton loop");
   if (scenario === "success") assert.equal(commands[0][3].includes("--model"), !!model);
-  if (prompts.some(p => p.includes("trantor claim"))) assert.ok(target === "codex" || predecessor === "codex");
-  if (target === "codex" && !["missing", "login"].includes(scenario)) assert.match(prompts[0], /FIRST run `trantor claim`/);
+  if (prompts.some(p => p.includes("trantor claim"))) assert.ok(target === "codex" || predecessor === "codex" || openCode);
+  if ((target === "codex" || openCode) && !["missing", "login"].includes(scenario)) assert.match(prompts[0], /FIRST run `trantor claim`/);
 }
 for (const scenario of ["success", "missing", "login", "no-claim", "no-recap"]) {
   test(`CLI with stub herdr and agents: ${scenario}`, { timeout: 30_000 }, t => integration(t, scenario));
@@ -676,3 +719,17 @@ test("switch rejects a record id that could escape its directory", async t => {
   await assert.rejects(switchOrchestrator({ project: "demo", agent: "codex", runId: "../other" }, runtime), /Invalid switch run id/);
   assert.deepEqual(calls, []);
 });
+
+for (const agent of ["glm", "deepseek"]) {
+  for (const scenario of ["success", "missing", "login", "no-claim", "no-recap"]) {
+    test(`OpenCode CLI ${agent}: ${scenario}`, { timeout: 30000 }, t => integration(t, scenario, agent));
+  }
+  test(`rollback restores an OpenCode predecessor ${agent} and its chosen model`, async t => {
+    const { runtime, previous, calls } = machine(t, { failure: "no recap" });
+    previous.agent = agent; previous.model = `${openCodeProvider(agent)}/fixture-model`;
+    const result = await switchOrchestrator({ project: "demo", agent: "claude" }, runtime);
+    assert.equal(result.rolledBack, true);
+    assert.equal(result.restoredAgent, agent);
+    assert.ok(calls.some(call => call[0] === "open" && call[1] === previous));
+  });
+}

@@ -1,3 +1,8 @@
+import { takeoverHandoff, takeoverSession } from "../../lib/handoff-takeover.mjs";
+import { completeHandoffRecap } from "../../hooks/lib/handoff-claims.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { openCodeProvider, openCodeDatabase, openCodeModel, openCodeEnvironment, findOpenCodeSession, appendOpenCodeTranscript, validateOpenCodeTranscript } from "../../lib/orchestrator-opencode.mjs";
+import { readProviderTranscript, providerRecapEvidence } from "../../lib/provider-transcripts.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -7,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, processHasOrchestrator,
   codexTranscript, orchestratorSessionsPath, readOrchestratorSession, writeOrchestratorSession,
-  readOrchestratorChoice, saveOrchestratorChoice, resolveOrchestratorChoice, runRecordedCodex } from "../../lib/orchestrator-agents.mjs";
+  readOrchestratorChoice, saveOrchestratorChoice, resolveOrchestratorChoice, runRecordedCodex, runRecordedOpenCode } from "../../lib/orchestrator-agents.mjs";
 import { orchestratorCommand, orchestratorResumeArgv, openOrchestrator, paneHasAgent,
   hasPendingHandoff, takeoverSessionId, supersededHandoff } from "../../bin/crew/open.mjs";
 import { leaseClient } from "../../lib/orchestration.mjs";
@@ -430,3 +435,202 @@ for (const source of ["project", "env", "other"]) test(`actual relay MCP registr
   await exited;
   if (source !== "other") assert.equal(requests.find(req => req.path === "/orchestrator/lease" && req.body.release).body.generation, 7);
 });
+
+function openCodeFixture(t, agent = "deepseek") {
+  const ctx = fixture(t);
+  ctx.agent = agent;
+  for (const key of ["ZAI_API_KEY", "GLM_API_KEY", "DEEPSEEK_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"]) delete ctx.env[key];
+  ctx.model = `${openCodeProvider(agent)}/fixture-model`;
+  ctx.env.XDG_DATA_HOME = join(ctx.home, "data");
+  const configDir = join(ctx.home, ".config/opencode");
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "opencode.json"), JSON.stringify({ model: ctx.model,
+    mcp: { relay: { type: "local", command: ["node", "/fixture/relay.mjs"], environment: { RELAY_AGENT: "wrong" } } } }));
+  ctx.env[agent === "glm" ? "ZAI_API_KEY" : "DEEPSEEK_API_KEY"] = "fixture-only";
+  const database = openCodeDatabase(ctx);
+  mkdirSync(join(database, ".."), { recursive: true });
+  const db = new DatabaseSync(database);
+  db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, parent_id TEXT, time_created INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);`);
+  t.after(() => db.close());
+  const snapshot = JSON.parse(readFileSync(join(ROOT, "test/fixtures/provider-transcripts/opencode.json"), "utf8"));
+  for (const row of snapshot) if (row.message.providerID) row.message.providerID = openCodeProvider(agent);
+  const addSession = (id, dir = ctx.dir, created = 1000) => db.prepare("INSERT INTO session VALUES (?,?,NULL,?)").run(id, dir, created);
+  const addRows = (id, rows = snapshot) => {
+    for (const row of rows) {
+      db.prepare("INSERT OR REPLACE INTO message VALUES (?,?,?)").run(row.messageId, id, JSON.stringify(row.message));
+      db.prepare("INSERT OR REPLACE INTO part VALUES (?,?,?,?,?)").run(row.id, row.messageId, id, row.created, JSON.stringify(row.part));
+    }
+  };
+  return { ctx, db, snapshot, addSession, addRows };
+}
+
+for (const agent of ["glm", "deepseek"]) {
+  test(`${agent} launches the persistent OpenCode TUI with provider/model and resumable recorder`, t => {
+    const { ctx } = openCodeFixture(t, agent), adapter = orchestratorAdapter(agent);
+    assert.deepEqual(adapter.launch({ dir: ctx.dir, model: ctx.model, permissions: "ask" }), ["opencode", ctx.dir, "--model", ctx.model]);
+    assert.deepEqual(adapter.resume({ dir: ctx.dir, model: ctx.model, permissions: "bypass", id: "ses_fixture" }),
+      ["opencode", ctx.dir, "--model", ctx.model, "--auto", "--session", "ses_fixture"]);
+    assert.match(orchestratorCommand(ctx, ""), /orchestrator-agents.mjs/);
+    assert.ok(orchestratorResumeArgv(ctx, "ses_fixture").includes("ses_fixture"));
+    assert.deepEqual(resolveOrchestratorChoice(ctx, { agent }), { agent, model: ctx.model });
+    assert.throws(() => adapter.launch({ dir: ctx.dir, model: "wrong/model" }), /refusing/);
+    assert.throws(() => openCodeModel(agent, "", { ...ctx, home: ctx.dir }), /Choose --model/);
+    const env = openCodeEnvironment({ ...ctx, env: { ...ctx.env, OPENCODE_CONFIG_DIR: "/seat", OPENCODE_CONFIG_CONTENT: "wrong" } }, orchestratorIdentityEnv(ctx));
+    const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+    assert.equal(env.OPENCODE_CONFIG_DIR, undefined);
+    assert.equal(config.mcp.relay.environment.RELAY_SESSION, "test-host:demo");
+    assert.equal(config.mcp.relay.environment.RELAY_AGENT, "");
+    assert.equal(config.permission["*"], "ask");
+    assert.equal(env[agent === "glm" ? "ZAI_API_KEY" : "DEEPSEEK_API_KEY"], "fixture-only");
+  });
+
+  test(`${agent} readiness needs its own credentials and relay configuration`, async t => {
+    const { ctx } = openCodeFixture(t, agent);
+    assert.equal(await orchestratorReadiness(agent, ctx, async () => "1.19.6"), "ready");
+    delete ctx.env[agent === "glm" ? "ZAI_API_KEY" : "DEEPSEEK_API_KEY"];
+    assert.equal(await orchestratorReadiness(agent, ctx, async () => "1.19.6"), "no provider login");
+    assert.equal(await orchestratorReadiness(agent, ctx, async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); }), "provider CLI missing");
+  });
+
+  test(`${agent} normalizes only completed source records and preserves claim offsets on repeated reads`, t => {
+    const { ctx, snapshot, addSession, addRows } = openCodeFixture(t, agent);
+    addSession("ses_fixture"); addRows("ses_fixture");
+    const session = findOpenCodeSession(ctx, { since: 999 });
+    const path = appendOpenCodeTranscript(ctx, session);
+    const before = readFileSync(path, "utf8");
+    assert.equal(appendOpenCodeTranscript(ctx, session), path);
+    assert.equal(readFileSync(path, "utf8"), before);
+    const decoded = readProviderTranscript(path, { agent });
+    assert.equal(decoded.id, "ses_fixture");
+    assert.equal(decoded.cwd, ctx.dir);
+    assert.equal(decoded.messages.length, 2);
+    assert.deepEqual(decoded.calls.map(call => call.name), ["Read"]);
+    assert.doesNotMatch(before, /Synthetic reasoning|Partial answer|SECRET.md|PRD.md/);
+    const evidence = providerRecapEvidence(before, { agent, projectDir: ctx.dir, paths: ["MEMORY.md"], claimedAt: 1, sessionId: session.id });
+    assert.deepEqual(evidence, { replied: true, missed: [] });
+    assert.deepEqual(providerRecapEvidence(before, { agent, projectDir: ctx.dir, paths: ["MEMORY.md"], claimedAt: 1, sourceAfterMs: 1003, sessionId: session.id }),
+      { replied: true, missed: ["MEMORY.md"] });
+    assert.equal(providerRecapEvidence(before, { agent, projectDir: ctx.dir, paths: [], claimedAt: 1, sessionId: "ses_other" }).replied, false);
+    const streaming = snapshot.find(row => row.id === "part_streaming");
+    streaming.message.time.completed = 1200;
+    streaming.part.text = "Completed answer.";
+    addRows(session.id, [streaming]);
+    appendOpenCodeTranscript(ctx, session);
+    assert.ok(readFileSync(path, "utf8").startsWith(before));
+    assert.match(readFileSync(path, "utf8").slice(before.length), /Completed answer/);
+    assert.equal(validateOpenCodeTranscript(ctx, session.id, path).id, session.id);
+    const wrong = structuredClone(snapshot[1]); wrong.message.providerID = "foreign";
+    addRows(session.id, [wrong]);
+    assert.throws(() => appendOpenCodeTranscript(ctx, session), /changed provider/);
+    assert.throws(() => validateOpenCodeTranscript(ctx, session.id, path), /changed provider/);
+  });
+}
+
+test("OpenCode lookup rejects ambiguous, old, excluded, foreign-directory and subagent sessions", t => {
+  const { ctx, db, addSession } = openCodeFixture(t);
+  addSession("ses_old", ctx.dir, 5);
+  addSession("ses_foreign", ctx.home, 15);
+  addSession("ses_live", ctx.dir, 15);
+  assert.equal(findOpenCodeSession(ctx, { since: 10 }).id, "ses_live");
+  assert.equal(findOpenCodeSession(ctx, { since: 10, excluded: ["ses_live"] }), null);
+  addSession("ses_second", ctx.dir, 15);
+  assert.equal(findOpenCodeSession(ctx, { since: 10 }), null);
+  db.exec("UPDATE session SET parent_id='ses_live' WHERE id='ses_second'");
+  assert.equal(findOpenCodeSession(ctx, { since: 10 }).id, "ses_live");
+});
+
+test("OpenCode recorder discovers the native session, reports harness identity and exits with its child", { timeout: 10000 }, async t => {
+  const { ctx } = openCodeFixture(t);
+  const log = join(ctx.home, "report.jsonl");
+  ctx.env.HERDR_PANE_ID = "fixture-pane";
+  writeFileSync(join(ctx.bin, "herdr"), `#!${process.execPath}\nimport {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');`, { mode: 0o755 });
+  const script = join(ctx.home, "opencode-stub.mjs");
+  writeFileSync(script, `import {DatabaseSync} from 'node:sqlite';
+const db=new DatabaseSync(${JSON.stringify(openCodeDatabase(ctx))});
+db.prepare('INSERT OR IGNORE INTO session VALUES (?,?,NULL,?)').run('ses_recorded',process.cwd(),Date.now());
+db.close(); setTimeout(()=>process.exit(0),1200);`);
+  assert.equal(await runRecordedOpenCode(ctx, [process.execPath, script]), 0);
+  const recorded = readOrchestratorSession(ctx);
+  assert.equal(recorded.agent, "deepseek"); assert.equal(recorded.id, "ses_recorded");
+  const report = JSON.parse(readFileSync(log, "utf8"));
+  assert.equal(report[1], "report-agent-session");
+  assert.equal(report[report.indexOf("--agent") + 1], "opencode");
+  assert.ok(report.includes("ses_recorded"));
+  assert.equal(report.includes("--state"), false);
+  assert.ok(report.some(arg => arg.endsWith("/lib/orchestrator-agents.mjs")));
+  const original = readFileSync(recorded.transcriptPath, "utf8");
+  assert.equal(await runRecordedOpenCode({ ...ctx, id: recorded.id }, [process.execPath, script]), 0);
+  assert.equal(readFileSync(recorded.transcriptPath, "utf8"), original);
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 2);
+});
+
+for (const agent of ["glm", "deepseek"]) {
+  test(`${agent} claim binds to its launch and requires new reads and reply from that conversation`, async t => {
+    const { ctx, addSession, addRows, snapshot } = openCodeFixture(t, agent);
+    const now = Date.now();
+    addSession("ses_claim", ctx.dir, now);
+    for (const row of snapshot) row.created = now - 10000;
+    addRows("ses_claim");
+    const session = findOpenCodeSession(ctx, { id: "ses_claim" });
+    const path = appendOpenCodeTranscript(ctx, session);
+    const binding = join(ctx.home, "launch.json");
+    writeFileSync(binding, JSON.stringify({ id: session.id, agent, dir: ctx.dir, transcriptPath: path }));
+    ctx.env.TRANTOR_ORCH_BINDING = binding;
+    const handoffs = join(ctx.bus, "handoffs");
+    mkdirSync(handoffs, { recursive: true });
+    const file = join(handoffs, "demo-1.json"), memory = join(ctx.dir, "MEMORY.md");
+    writeFileSync(memory, "Fixture memory");
+    writeFileSync(file, JSON.stringify({ id: "demo-1", consumed: false, project: ctx.dir,
+      projectName: "demo", stamp: Math.floor(now / 1000), summary: `READ FIRST: ${memory}`, states: [] }));
+    const input = { project: "demo", projectDir: ctx.dir, env: ctx.env, dir: handoffs,
+      post: async () => ({ ok: true }), instances: () => ["fixture-instance"], recordSession: () => true };
+    const claimed = await takeoverHandoff(input);
+    assert.equal(claimed.sessionId, session.id);
+    assert.equal(claimed.agent, agent);
+    assert.throws(() => takeoverSession({ ...input, sessionId: "ses_other" }), /do not match/);
+    assert.equal(completeHandoffRecap({ sessionId: session.id, transcriptPath: path, dir: handoffs }).recapped, false);
+    const claim = JSON.parse(readFileSync(file, "utf8")).claim;
+    const lateOldRead = structuredClone(snapshot.find(row => row.id === "part_read"));
+    lateOldRead.id = "part_late_old"; lateOldRead.messageId = "msg_late_old";
+    addRows(session.id, [lateOldRead]);
+    appendOpenCodeTranscript(ctx, session);
+    assert.equal(completeHandoffRecap({ sessionId: session.id, transcriptPath: path, dir: handoffs }).recapped, false);
+    const fresh = snapshot.filter(row => ["part_read", "part_reply"].includes(row.id)).map(row => ({ ...structuredClone(row),
+      id: `${row.id}_fresh`, messageId: `${row.messageId}_fresh`, created: claim.sourceAfterMs + 1 }));
+    addRows(session.id, fresh);
+    appendOpenCodeTranscript(ctx, session);
+    assert.equal(completeHandoffRecap({ sessionId: session.id, transcriptPath: path, dir: handoffs }).recapped, true);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).consumedBy.agent, agent);
+  });
+}
+
+for (const agent of ["glm", "deepseek"]) {
+  test(`${agent} outgoing handoff uses normalized conversation only when no fresh authored note exists`, t => {
+    const { ctx, addSession, addRows } = openCodeFixture(t, agent);
+    addSession("ses_outgoing"); addRows("ses_outgoing");
+    const session = findOpenCodeSession(ctx, { id: "ses_outgoing" });
+    const transcriptPath = appendOpenCodeTranscript(ctx, session);
+    const result = spawnSync(process.execPath, [join(ROOT, "bin/switch-handoff.mjs"), JSON.stringify({
+      project: "demo", dir: ctx.dir, previous: { agent, id: session.id, transcriptPath }, reason: "fixture",
+    })], { cwd: ctx.dir, env: { ...ctx.env, TRANTOR_NO_HANDOFF_SPAWN: "1", TRANTOR_NO_BATON_SPAWN: "1" }, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const { file } = JSON.parse(result.stdout.trim().split("\n").at(-1));
+    const handoff = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(handoff.agent, agent);
+    assert.match(handoff.summary, /Task is the fixture/);
+    assert.doesNotMatch(handoff.summary, /Synthetic reasoning|Partial answer/);
+    handoff.trigger = "manual-skill";
+    handoff.stamp = Math.floor(Date.now() / 1000);
+    handoff.consumed = false;
+    handoff.summary = "Authored note must win over the transcript fallback.";
+    writeFileSync(file, JSON.stringify(handoff));
+    const preserved = spawnSync(process.execPath, [join(ROOT, "bin/switch-handoff.mjs"), JSON.stringify({
+      project: "demo", dir: ctx.dir, previous: { agent, id: session.id, transcriptPath: "/missing-on-purpose" }, reason: "fixture",
+    })], { cwd: ctx.dir, env: { ...ctx.env, TRANTOR_NO_HANDOFF_SPAWN: "1", TRANTOR_NO_BATON_SPAWN: "1" }, encoding: "utf8" });
+    assert.equal(preserved.status, 0, preserved.stdout + preserved.stderr);
+    const reused = JSON.parse(preserved.stdout.trim().split("\n").at(-1));
+    assert.equal(JSON.parse(readFileSync(reused.file, "utf8")).summary, handoff.summary);
+  });
+}

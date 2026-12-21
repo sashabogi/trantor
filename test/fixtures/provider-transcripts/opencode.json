@@ -1,0 +1,9 @@
+[
+  {"id":"part_user","messageId":"msg_user","created":1000,"message":{"role":"user"},"part":{"type":"text","text":"Please take over."}},
+  {"id":"part_reasoning","messageId":"msg_assistant","created":1001,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model","time":{"completed":1100}},"part":{"type":"reasoning","text":"Synthetic reasoning excluded from recap."}},
+  {"id":"part_read","messageId":"msg_tool","created":1002,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model"},"part":{"type":"tool","tool":"read","callID":"call_read","state":{"status":"completed","input":{"filePath":"MEMORY.md"},"output":"Fixture memory."}}},
+  {"id":"part_failed","messageId":"msg_tool","created":1003,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model"},"part":{"type":"tool","tool":"read","callID":"call_failed","state":{"status":"error","input":{"filePath":"SECRET.md"},"error":"denied"}}},
+  {"id":"part_running","messageId":"msg_tool","created":1004,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model"},"part":{"type":"tool","tool":"bash","callID":"call_running","state":{"status":"running","input":{"command":"cat PRD.md"}}}},
+  {"id":"part_streaming","messageId":"msg_streaming","created":1005,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model","time":{"created":1005}},"part":{"type":"text","text":"Partial answer"}},
+  {"id":"part_reply","messageId":"msg_reply","created":1006,"message":{"role":"assistant","providerID":"deepseek","modelID":"fixture-model","time":{"completed":1100}},"part":{"type":"text","text":"Task is the fixture. Memory is read. Next is the user's message."}}
+]

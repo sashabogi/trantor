@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+import { isOpenCodeAgent } from "../lib/orchestrator-opencode.mjs";
 import { writeHandoff, freshAuthoredHandoff } from "../hooks/lib/handoff.mjs";
 import { readProviderTranscript } from "../lib/provider-transcripts.mjs";
 
 const { project, dir, previous, reason } = JSON.parse(process.argv[2]);
 let summary;
-if (previous.agent === "codex" && !freshAuthoredHandoff(project)) {
-  const transcript = readProviderTranscript(previous.transcriptPath, { agent: "codex", cwd: dir });
+if ((previous.agent === "codex" || isOpenCodeAgent(previous.agent)) && !freshAuthoredHandoff(project)) {
+  const transcript = readProviderTranscript(previous.transcriptPath, { agent: previous.agent, cwd: dir });
   if (transcript.id !== previous.id) throw new Error("Predecessor transcript identity does not match");
   summary = "Provider transcript fallback; continue from the exchange below.\n\n"
     + transcript.messages.map(message => `${message.role}: ${message.text}`).join("\n\n");
