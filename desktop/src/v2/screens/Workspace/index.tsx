@@ -1,3 +1,4 @@
+import { settleOnCancel } from "./settleOnCancel";
 import { openCardSheet } from "../../shell/cardIntent";
 import { listen } from "@tauri-apps/api/event";
 import { openSettingsAt } from "../../shell/settingsIntent";
@@ -623,8 +624,8 @@ function useSessionMotion({ workspaceRef, project, dev, sessionCenter, chatCol, 
     const timing = { duration: 180, easing: "ease-out" };
     const pane = sessionCenter ? center : right;
     const other = sessionCenter ? right : center;
-    const move = pane.animate([{ transform: `translateX(${sessionCenter ? distance : -distance}px)` }, { transform: "none" }], timing);
-    const reveal = other.animate([{ transform: `translateX(${sessionCenter ? 24 : -24}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], timing);
+    const move = settleOnCancel(pane.animate([{ transform: `translateX(${sessionCenter ? distance : -distance}px)` }, { transform: "none" }], timing));
+    const reveal = settleOnCancel(other.animate([{ transform: `translateX(${sessionCenter ? 24 : -24}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], timing));
     return () => { move.cancel(); reveal.cancel(); };
   }, [workspaceRef, project, dev, sessionCenter, chatCol.frame.placement, browserFull]);
 }
@@ -639,7 +640,7 @@ function useBrowserMotion(s: WorkspaceModel) {
     const before = previous.current;
     previous.current = { wide: s.browserFull, left };
     if (!before || before.wide === s.browserFull || !pane.animate || document.documentElement.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const motion = pane.animate([{ transform: `translateX(${before.left - left}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+    const motion = settleOnCancel(pane.animate([{ transform: `translateX(${before.left - left}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" }));
     return () => motion.cancel();
   }, [s.browserFull, s.sessionCenter, s.workspaceRef]);
 }
