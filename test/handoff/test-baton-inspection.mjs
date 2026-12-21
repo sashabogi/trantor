@@ -26,6 +26,9 @@ for (const entry of ["baton.mjs", "cli.mjs", "write-handoff.mjs"]) {
     const record = JSON.stringify({ id: "demo-1", summary: "Exact existing note", consumed: false,
       claim: { session_id: "successor", token: "existing-claim" }, states: [{ state: "claimed" }] });
     writeFileSync(join(bus, "handoffs/demo-1.json"), record);
+    const large = JSON.stringify({ id: "demo-2", summary: "Large note 🐈\n".repeat(25000), consumed: false });
+    writeFileSync(join(bus, "handoffs/demo-2.json"), large);
+    writeFileSync(join(bus, "handoffs/recap-pending-successor-1.json"), JSON.stringify({ handoffId: "demo-1", token: "private-stamp" }));
     const transcripts = join(world, ".claude/projects", project.replace(/\//g, "-"));
     mkdirSync(transcripts, { recursive: true });
     writeFileSync(join(transcripts, "successor.jsonl"), JSON.stringify({ type: "assistant", message: {
@@ -59,9 +62,12 @@ syncBuiltinESMExports();
     const before = snapshot(world);
     const cases = [
       [["show", "demo-1"], 0, /Exact existing note/],
+      [["show", "demo-2"], 0, /Large note/],
       [["--help"], 0, /usage:/], [["-h"], 0, /usage:/],
       [["--help", "--latest", "--baton"], 0, /usage:/],
-      [["show"], 1, /exactly one/], [["show", "missing"], 1, /ENOENT/],
+      [["show"], 1, /exactly one/], [["show", "missing-1"], 1, /ENOENT/],
+      [["show", "recap-pending-successor"], 1, /exactly one/],
+      [["show", "recap-pending-successor-1"], 1, /not a handoff record/],
       [["show", "../demo-1"], 1, /no path/], [["show", "demo-1", "--baton"], 1, /exactly one/],
       [["inspect", "demo-1"], 1, /unsupported/], [["--json"], 1, /unsupported/],
       [["--latest", "--bogus"], 1, /unsupported/], [["--force", "show", "demo-1"], 1, /unsupported/],
@@ -75,6 +81,8 @@ syncBuiltinESMExports();
             cwd: project, env, timeout: 5000, stdio: [fd ?? (input === "none" ? "ignore" : "pipe"), "pipe", "pipe"],
           });
           let text = "";
+          child.stdout.setEncoding("utf8");
+          child.stderr.setEncoding("utf8");
           child.stdout.on("data", chunk => { text += chunk; });
           child.stderr.on("data", chunk => { text += chunk; });
           child.on("error", reject);
@@ -84,10 +92,10 @@ syncBuiltinESMExports();
         });
         if (fd !== null) closeSync(fd);
         assert.equal(result.signal, null, `${entry} ${args} (${input}) waited for stdin`);
-        assert.equal(result.code, code, result.text);
+        assert.equal(result.code, code, result.text.slice(-1000));
         assert.match(result.text, output);
         assert.deepEqual(snapshot(world), before, `${entry} ${args} (${input}) changed disk`);
-        if (args[0] === "show" && code === 0) assert.equal(result.text.trim(), record);
+        if (args[0] === "show" && code === 0) assert.equal(result.text, (args[1] === "demo-2" ? large : record) + "\n");
       }
     }
   });

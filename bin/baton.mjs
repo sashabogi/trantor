@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { checkHandoffArgs } from "./baton-args.mjs";
 import { writeHandoff, spawnBaton, resolveHandoffSurface, armBaton, contextUsage, controllingTty, turnInFlight, armMaxMs, sessionProcessState, stdinCarriesMarkdown } from "../hooks/lib/handoff.mjs";
 
-checkHandoffArgs();
+await checkHandoffArgs();
 
 // #6074: the skill path (write-handoff.mjs) and this CLI path must share ONE resolution of which
 // project this is and where the session lives. Both call resolveHandoffSurface; the name comes

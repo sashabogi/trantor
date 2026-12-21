@@ -8,7 +8,7 @@ import { writeHandoff, spawnBaton, resolveHandoffSurface } from "../hooks/lib/ha
 import { handoffDir } from "../lib/project.mjs";
 import { checkHandoffArgs } from "./baton-args.mjs";
 
-checkHandoffArgs();
+await checkHandoffArgs();
 
 const baton = process.argv.includes("--baton");
 // --latest: pass the baton on a handoff ALREADY on disk — composing it again cost 2m28s of
