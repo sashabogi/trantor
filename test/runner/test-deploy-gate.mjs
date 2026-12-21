@@ -1,5 +1,6 @@
 // #17566: exercise the actual MCP move with a local hub and a gh fixture, never a live deployment.
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -30,6 +31,7 @@ fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
 if (data.absent) process.exit(1);
 if (args[0] === 'auth') process.exit(0);
 const path = args[1];
+if (data.delayMs) await new Promise(resolve => setTimeout(resolve, data.delayMs));
 const value = data[path];
 if (value === undefined) process.exit(1);
 console.log(JSON.stringify(args.includes('--slurp') ? [value] : value));
@@ -97,14 +99,36 @@ try {
   check('no origin is skipped', () => assert.match(result.content[0].text, /deploy: skipped.*GitHub/));
   git('remote', 'add', 'origin', 'https://github.com/fixture/project.git');
   set({ [statusPath]: { statuses: [{ context: 'Vercel', state: 'failure' }] } });
+  async function responsive(name, operation) {
+    set({ delayMs: 1200 });
+    writeFileSync(calls, '');
+    let settled = false;
+    const pending = operation().finally(() => { settled = true; });
+    try {
+      const deadline = Date.now() + 10000;
+      while (!readFileSync(calls, 'utf8').includes(statusPath) && Date.now() < deadline) await delay(20);
+      assert.ok(readFileSync(calls, 'utf8').includes(statusPath), 'gh entered the delayed API call');
+      const listing = await call('relay_verify_gate', { action: 'list' });
+      check(name, () => { assert.ok(listing.content.length); assert.equal(settled, false, 'another tool must finish before the slow lookup'); });
+    } finally { await pending; }
+  }
+  await responsive('MCP serves another tool during a move deployment lookup', move);
+  await responsive('MCP serves another tool during verification gate lookup', () => call('relay_verify_gate', { action: 'resolve', id: gateId, note: `verified at ${sha}` }));
+  set({ [statusPath]: { statuses: [{ context: 'Vercel', state: 'failure' }] } });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bins}:${oldPath}`;
   try {
-    const verdict = verify(repo, 'exit 0');
+    const verdict = await verify(repo, 'exit 0');
     check('integration verify refuses failed deployment despite local green', () => { assert.equal(verdict.ok, false); assert.match(verdict.tail, /deploy-failed:.*Vercel/); });
-    check('exhausted lookup budget skips without throwing', () => assert.equal(deploymentVerdict(repo, sha, { timeoutMs: 0 }).state, 'skipped'));
+    const expired = await deploymentVerdict(repo, sha, { timeoutMs: 0 });
+    check('exhausted lookup budget skips without throwing', () => assert.equal(expired.state, 'skipped'));
+    set({ delayMs: 3000 });
+    const started = Date.now();
+    const timedOut = await deploymentVerdict(repo, sha, { timeoutMs: 500 });
+    check('slow gh is stopped within the shared deadline', () => { assert.equal(timedOut.state, 'skipped'); assert.ok(Date.now() - started < 2000); });
     set({ [statusPath]: { statuses: [{ context: 'Vercel', state: 'pending' }] } });
-    check('integration pending deploy remains nonfatal', () => assert.equal(verify(repo, 'exit 0').ok, true));
+    const pending = await verify(repo, 'exit 0');
+    check('integration pending deploy remains nonfatal', () => assert.equal(pending.ok, true));
   } finally { process.env.PATH = oldPath; }
   check('long notes retain the existing hollow and blast marks', () => {
     const note = appendDeployment(`HOLLOW: no diff — ${'e'.repeat(1900)}\nblast: unavailable`, { line: 'deploy-failed: Vercel (failure)' });

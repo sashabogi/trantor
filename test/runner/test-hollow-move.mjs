@@ -209,7 +209,7 @@ const blastOf = async (id) => {
   const moved = ((await r.json()).events || []).filter(e => e.type === "moved").pop();
   return moved?.blast;
 };
-const lastLine = (card) => lastNote(card).split("\n").pop();
+const blastNote = (card) => lastNote(card).split("\n").findLast(line => line.startsWith("blast: "));
 const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ from: ORCH, to: SESSION, project: "hollowproj", text: `take #${id}\nbase: ${base}` }) });
 {
@@ -222,7 +222,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   commit("a=2");
   await call("relay_task_move", { id, status: "testing", note: `node test/x.mjs 1/1, verified at ${SHA}` });
   const card = await getCard(id);
-  ok("#7968: the note ends with the dependents count", lastLine(card) === "blast: 2 files depend on the 1 changed", lastLine(card));
+  ok("#7968: the note contains the dependents count", blastNote(card) === "blast: 2 files depend on the 1 changed", blastNote(card));
   const b = await blastOf(id);
   ok("#7968: the moved event carries blast {base, changed, dependents}",
     b?.base === base && b?.dependents === 2 && b?.changed?.length === 1 && b.changed[0] === "lib/a.mjs" && b.unindexed?.length === 0, JSON.stringify(b));
@@ -237,7 +237,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   writeFileSync(join(REPO, "package.json"), '{"name":"hollow-fixture-2","type":"module"}\n');
   commit("rename");
   await call("relay_task_move", { id, status: "done", note: `bumped the name; node test/runner/test-hollow-move.mjs green, verified at ${SHA}` });
-  ok("#7968: an unindexed-only change reads `not in the graph`", lastLine(await getCard(id)) === "blast: not in the graph (package.json)", lastLine(await getCard(id)));
+  ok("#7968: an unindexed-only change reads `not in the graph`", blastNote(await getCard(id)) === "blast: not in the graph (package.json)", blastNote(await getCard(id)));
   const b = await blastOf(id);
   ok("#7968: the event names the unindexed path with zero dependents", b?.dependents === 0 && b?.unindexed?.[0] === "package.json", JSON.stringify(b));
 }
@@ -249,7 +249,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   writeFileSync(join(REPO, "lib", "a.mjs"), "export const a = 3;\n");
   commit("a=3");
   await call("relay_task_move", { id, status: "testing", note: `node test/x.mjs 1/1, verified at ${SHA}` });
-  ok("#7968: without a base line the diff is taken from merge-base main HEAD", lastLine(await getCard(id)) === "blast: 2 files depend on the 1 changed", lastLine(await getCard(id)));
+  ok("#7968: without a base line the diff is taken from merge-base main HEAD", blastNote(await getCard(id)) === "blast: 2 files depend on the 1 changed", blastNote(await getCard(id)));
   ok("#7968: the event's base is main's tip", (await blastOf(id))?.base === git(["rev-parse", "main"]));
 }
 {
@@ -260,7 +260,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   await seat2.call("relay_task_move", { id, status: "testing", note: `eyeballed, verified at ${SHA}` });
   const card = await getCard(id);
   ok("#7968: graft absent — the move still lands", card?.status === "testing", card?.status);
-  ok("#7968: graft absent — the note fails open to `blast: unavailable`", lastLine(card) === "blast: unavailable", lastLine(card));
+  ok("#7968: graft absent — the note fails open to `blast: unavailable`", blastNote(card) === "blast: unavailable", blastNote(card));
   ok("#7968: graft absent — the event carries {unavailable:true}", JSON.stringify(await blastOf(id)) === '{"unavailable":true}', JSON.stringify(await blastOf(id)));
   seat2.kill();
 }
@@ -275,7 +275,7 @@ const contract = (id, base) => fetch(`${HUB}/send`, { method: "POST", headers: {
   await seat3.call("relay_task_move", { id, status: "testing", note: `eyeballed, verified at ${SHA}` });
   const took = Date.now() - t0;
   ok("#7968: graft slow — the move lands inside the box, not after graft", took < 5000 && (await getCard(id))?.status === "testing", `${took}ms`);
-  ok("#7968: graft slow — the note says unavailable", lastLine(await getCard(id)) === "blast: unavailable", lastLine(await getCard(id)));
+  ok("#7968: graft slow — the note says unavailable", blastNote(await getCard(id)) === "blast: unavailable", blastNote(await getCard(id)));
   seat3.kill();
 }
 

@@ -112,7 +112,7 @@ if (!merged.length && !dry) {
 //    whatever the operator turned on.
 if (dry) { console.log(`${D}[dry] would verify, then push=${a.push}${R}`); process.exit(0); }
 console.log(`\n${D}verifying…${R}`);
-const v = verify(repo);
+const v = await verify(repo);
 if (!v.ok) {
   console.log(`${RED}verify FAILED (${v.cmd}) — not pushing${R}\n${D}${v.tail}${R}`);
   process.exit(1);

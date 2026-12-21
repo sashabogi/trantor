@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { z } from "zod";
 import { createLeases, withLease } from "../../hub/orchestrator-leases.mjs";
+import { verifiedSha, appendDeployment } from "../../lib/deploy-verification.mjs";
 import { routeCards } from "../../hub/routes/cards.mjs";
 
 const source = readFileSync(new URL("../../mcp.mjs", import.meta.url), "utf8");
@@ -14,6 +15,7 @@ function tool(name, api, session = "laptop:demo") {
   const end = source.indexOf('\nserver.', start + 1);
   runInNewContext(source.slice(start, end), {
     z, api, PROJECT: "demo", SESSION: session, process: { cwd: () => "." },
+    verifiedSha, appendDeployment, deploymentVerdict: async () => ({ state: "skipped", line: "deploy: skipped (fixture)" }),
     markDoing() {}, blastRadius: () => null, hollowVerdict: () => ({ checked: false }),
     server: { registerTool(_name, _schema, fn) { handler = fn; } },
   });

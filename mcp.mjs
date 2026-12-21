@@ -405,7 +405,7 @@ server.registerTool("relay_task_move", {
       }
     } catch { /* the flag must never break a move */ }
     const sha = verifiedSha(note);
-    const deploy = sha && ["testing", "done"].includes(status) ? deploymentVerdict(process.cwd(), sha) : null;
+    const deploy = sha && ["testing", "done"].includes(status) ? await deploymentVerdict(process.cwd(), sha) : null;
     outNote = appendDeployment(outNote, deploy);
     try {
       await api("POST", "/task/update", { id, status, note: outNote, drill, by: SESSION, ...(blast ? { blast } : {}) });
@@ -522,7 +522,7 @@ server.tool("relay_verify_gate", "Record a verification gate: a claim that must 
     if (action === "resolve") {
       if (!id) return { content: [{ type: "text", text: "id required to resolve a gate" }] };
       const sha = verifiedSha(note);
-      const deploy = sha && (!status || status === "verified") ? deploymentVerdict(process.cwd(), sha) : null;
+      const deploy = sha && (!status || status === "verified") ? await deploymentVerdict(process.cwd(), sha) : null;
       if (deploy?.state === "failed") return { content: [{ type: "text", text: `gate #${id} remains open\n${deploy.line}` }], isError: true };
       const r = await api("POST", "/verify-gate", { resolve: true, id, status: status || "verified", note: appendDeployment(note, deploy), project: proj, by: SESSION });
       return { content: [{ type: "text", text: r.error ? `error: ${r.error}` : `gate #${id} resolved (${r.gate?.status || status || "verified"})${deploy ? `\n${deploy.line}` : ""}` }] };

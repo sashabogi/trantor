@@ -92,9 +92,9 @@ console.log("\nTwo seats on the same lines is a COLLISION, not something to reso
 
 console.log("\nVerify is a GATE, and it reports what broke:");
 {
-  const green = verify(repo, "exit 0");
+  const green = await verify(repo, "exit 0");
   ok("a passing command verifies", green.ok === true);
-  const red = verify(repo, "echo 'boom: 3 failed' >&2; exit 1");
+  const red = await verify(repo, "echo 'boom: 3 failed' >&2; exit 1");
   ok("a failing command does NOT verify", red.ok === false);
   ok("…and the reason is carried back for the operator", /boom/.test(red.tail || ""), red.tail);
 }
