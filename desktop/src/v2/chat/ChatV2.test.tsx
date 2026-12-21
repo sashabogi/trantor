@@ -5,6 +5,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InvokeArgs } from "@tauri-apps/api/core";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { SessionHeader } from "../screens/Workspace/SessionHeader";
+import type { HandoffState } from "../../features/workspace/handoffState";
 import { Chat, type ChatDeps } from "../../features/chat/Chat";
 import type { Block, ToolResult, Turn } from "../../features/chat/streaming";
 
@@ -47,8 +50,12 @@ function makeDeps(turns: Turn[], results: ToolResult[], opts: { model?: string; 
 
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
+let handoffs: HandoffState[];
+beforeEach(() => {
+  handoffs = [];
+  mockIPC(cmd => cmd === "handoff_states" ? handoffs : null);
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
+afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); clearMocks(); });
 
 const flush = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
 const mount = async (deps: ChatDeps, extra: Partial<Parameters<typeof Chat>[0]> = {}) => {
@@ -139,18 +146,24 @@ describe("Chat in the 2.0 shell", () => {
     expect(status?.textContent).not.toContain("fable");
   });
 
-  it("wires the project, the first prompt and the session branch into the single header", async () => {
+  it("wires focus task metadata and the session branch into the header without using raw prompts", async () => {
     const { deps } = makeDeps([{ role: "user", blocks: [say("  Fix   the login\nform  ")] }], [], { model: "claude-opus-5-5", branch: "chat-checkout" });
     await mount(deps);
+    expect(host.querySelector('header [title="p"]')).not.toBeNull();
+    await mount(deps, { renderHeader: state => <SessionHeader project="p" session={null} state={state}
+      card={{ id: 1, project: "p", title: "Raw captured operator text", summary: "Repair login validation", source: "capture", status: "doing" }} /> });
     const header = host.querySelector("header");
-    expect(header?.querySelector('[title="p · Fix the login form"]')).not.toBeNull();
+    expect(header?.querySelector('[title="p · Repair login validation"]')).not.toBeNull();
+    expect(header?.textContent).not.toContain("Fix the login");
+    expect(header?.textContent).not.toContain("Raw captured operator text");
     expect(header?.textContent).toContain("on chat-checkout");
     expect(header?.querySelector('[title="This chat\'s session works on branch chat-checkout"]')).not.toBeNull();
     expect(header?.textContent).not.toContain("Opus 5.5");
     expect(host.querySelector('[data-testid="chat-status"]')).toBeNull();
   });
 
-  it("never titles the header with the handoff kickoff: the next real prompt names the work (#16829)", async () => {
+  it("titles a claimed handoff from its task, never the kickoff or the next raw prompt (#16829)", async () => {
+    handoffs = [{ project: "p", id: "handoff-1", state: "CLAIMED", task: "Repair usage accounting", claimantSessionId: "s1" }];
     const kickoff = "You have just taken over via handoff. Recap now per your instructions.";
     const { deps } = makeDeps([
       { role: "user", blocks: [say(kickoff)] },
@@ -159,8 +172,12 @@ describe("Chat in the 2.0 shell", () => {
     ], []);
     await mount(deps);
     const header = host.querySelector("header");
-    expect(header?.querySelector('[title="p · Fix the usage read"]')).not.toBeNull();
-    expect(header?.querySelector('[title*="taken over via handoff"]')).toBeNull();
+    expect(header?.querySelector('[title="p"]')).not.toBeNull();
+    expect(header?.textContent).not.toContain("Fix the usage read");
+    await mount(deps, { renderHeader: state => <SessionHeader project="p" session={null} state={state} /> });
+    expect(host.querySelector('header [title="p · Repair usage accounting"]')).not.toBeNull();
+    expect(host.querySelector("header")?.textContent).not.toContain("Fix the usage read");
+    expect(host.querySelector('header [title*="taken over via handoff"]')).toBeNull();
   });
 
   it("a session whose only prompt is the handoff kickoff is titled by its project alone (#16829)", async () => {
@@ -214,10 +231,14 @@ describe("Chat in the 2.0 shell", () => {
     expect(button("Hand off")).toBeNull();
     let closed = 0;
     const past = makeDeps(talk, []);
-    await mount(past.deps, { sessionId: "sess-1", onClose: () => { closed++; } });
+    await mount(past.deps, { sessionId: "sess-1", onClose: () => { closed++; },
+      renderHeader: state => <SessionHeader project="p" state={state}
+        session={{ id: "sess-1", harness: "claude", title: "Stored build investigation", lastMessage: "", messageCount: 2, model: "", branch: "", updatedAt: 1, cwd: "/projects/p" }} /> });
     expect(button("Hand off")).toBeNull();
-    expect(host.querySelector("header")?.textContent).toContain("check the build");
+    expect(host.querySelector('header [title="p · Stored build investigation"]')).not.toBeNull();
+    expect(host.querySelector("header")?.textContent).not.toContain("check the build");
     expect(host.querySelector('[data-testid="chat-status"]')).toBeNull();
+    expect(button("Back")).not.toBeNull();
     await click(button("Back"));
     expect(closed).toBe(1);
   });
