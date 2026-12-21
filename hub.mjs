@@ -34,6 +34,7 @@ import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
 import { routeDevices } from "./hub/routes/devices.mjs";
 import { createSessionRuntime } from "./hub/routes/session.mjs";
+import { createPhonePreviewRuntime } from "./hub/routes/phone-preview.mjs";
 import { routeWorktreeStatus } from "./hub/routes/worktree-status.mjs";
 import { routeDispatcher } from "./hub/routes/dispatcher.mjs";
 import { dispatcherUnavailable, routeDispatcherOperations } from "./hub/routes/dispatcher-operations.mjs";
@@ -197,7 +198,8 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
   listAsks: () => sessionChat.listNotificationAsks() });
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
-const routes = [routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const phonePreview = createPhonePreviewRuntime();
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

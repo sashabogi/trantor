@@ -1,3 +1,4 @@
+import { parseDiffComment } from "./phone-preview.mjs";
 import { hashId } from "../notifier.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 // #12129: the hub is the meeting point between the desktop relay and the phone. The chat mirror
@@ -614,8 +615,18 @@ function pruneMachinesHealth() {
     if (req.method === "POST" && P === "/session/prompt") {
       const b = await body(req);
       const project = canon(String(b.project || "").slice(0, 80));
-      const text = String(b.text || "");
+      let text = String(b.text || "");
       if (!project || !text.trim()) return json(res, 400, { error: "project and non-empty text required" });
+      let diffComment;
+      if (b.diffComment !== undefined) {
+        res.setHeader("Cache-Control", "no-store");
+        if (project === "*" || project === "all") return json(res, 400, { error: "one explicit project required" });
+        if (ctx.AUTH_MODE !== "off" && !scopeAllows(auth?.identity, project, "approver")) return json(res, 403, { error: "approver role required" });
+        const parsedComment = parseDiffComment(b.diffComment);
+        if (!parsedComment.success) return json(res, 400, { error: "invalid diff comment path, line, side or sequence" });
+        diffComment = parsedComment.data;
+        text = `Diff comment on ${diffComment.path}:${diffComment.line} (${diffComment.side}, changes ${diffComment.sequence}):\n\n${text}`;
+      }
       if (text.length > PROMPT_TEXT_MAX) return json(res, 400, { error: `text must be <= ${PROMPT_TEXT_MAX} chars` });
       const parsed = parseAttachments(b.attachments);
       if (parsed.error) return json(res, 400, { error: parsed.error });
@@ -630,6 +641,7 @@ function pruneMachinesHealth() {
       }
       state.sessionPromptSeq += 1;
       const p = { id: state.sessionPromptSeq, project, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued" };
+      if (diffComment) p.diffComment = diffComment;
       try {
         p.attachments = storeAttachments(p.id, parsed.attachments);
       } catch (error) {
@@ -651,6 +663,7 @@ function pruneMachinesHealth() {
     // the bytes go to the claimer through GET /session/attachment.
     const promptView = (p) => {
       const view = { id: p.id, project: p.project, text: p.text, by: p.by, ts: p.ts, status: p.status, kind: p.kind || "prompt" };
+      if (p.diffComment) view.diffComment = p.diffComment;
       if (p.attachments?.length) view.attachments = p.attachments.map(({ name, size }) => ({ name, size }));
       if (p.kind === "control") { view.session = p.session; view.dial = p.dial; view.value = p.value; }
       if (p.kind === "answer") {

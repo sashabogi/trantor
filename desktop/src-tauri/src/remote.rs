@@ -45,7 +45,7 @@ pub(crate) fn relay_chat_get() -> Result<bool, String> {
     Ok(preference(&config))
 }
 
-fn read_config(path: &Path) -> Result<Value, String> {
+pub(crate) fn read_config(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
         Ok(raw) => serde_json::from_str(&raw).map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
@@ -54,11 +54,15 @@ fn read_config(path: &Path) -> Result<Value, String> {
 }
 
 fn save_preference(path: &Path, on: bool) -> Result<(), String> {
+    save_preference_for(path, "relayChatToPhone", on)
+}
+
+fn save_preference_for(path: &Path, key: &str, on: bool) -> Result<(), String> {
     let mut config = read_config(path)?;
     config
         .as_object_mut()
         .ok_or("config.json is not an object")?
-        .insert("relayChatToPhone".into(), json!(on));
+        .insert(key.into(), json!(on));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -69,6 +73,11 @@ fn save_preference(path: &Path, on: bool) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     std::fs::rename(temp, path).map_err(|e| e.to_string())
+}
+
+pub(crate) fn save_setting(key: &str, on: bool) -> Result<(), String> {
+    let _guard = crate::lock_or_recover(&SETTING_WRITE);
+    save_preference_for(&crate::desktop_bus_dir().join("config.json"), key, on)
 }
 
 #[tauri::command]

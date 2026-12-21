@@ -40,6 +40,7 @@ export function createPreviewStore() {
   };
   return {
     read,
+    projects: () => [...projects.keys()],
     subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
     append(project: string, seat: string, text: string) {
       if (!read(project).some(p => p.running && p.seat === seat)) return;
@@ -86,6 +87,18 @@ export function createPreviewStore() {
   };
 }
 export const previewStore = createPreviewStore();
+export type PhonePreviewTarget = { seat: string; url: string; title: string };
+type SendPhoneTargets = (project: string, targets: PhonePreviewTarget[]) => Promise<void>;
+export function connectPhonePreviews(store: PreviewStore, send: SendPhoneTargets = (project, targets) => invoke<void>("phone_preview_targets", { project, targets })) {
+  return store.subscribe(() => {
+    for (const project of store.projects()) {
+      const targets = store.read(project).filter(p => p.running && !p.machine)
+        .map(p => ({ seat: p.seat, url: p.url, title: `${p.label}: ${p.tool}` }));
+      void send(project, targets).catch(error => console.error("Phone preview targets", error));
+    }
+  });
+}
+connectPhonePreviews(previewStore);
 export type PreviewStore = ReturnType<typeof createPreviewStore>;
 export const previewChipLabel = (p: SeatPreview): string => `Open ${new URL(p.url).host} in Browser`;
 export const previewNote = (p: SeatPreview): string => `${p.tool}, started by ${p.label} ${ago(p.started)}${p.running ? "" : ", stopped"}`;

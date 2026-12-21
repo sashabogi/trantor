@@ -8,6 +8,7 @@ import { HubClient, hubForProject, knownProjects, type AgentCliCompatibility } f
 import { AccountsPane } from "../../../features/settings/providers/AccountsPane";
 import { AgentsPane } from "../../../features/settings/agents/AgentsPane";
 import { PairPhone } from "../../../features/settings/PairPhone";
+import { RelayPreview } from "../../../features/settings/RelayPreview";
 import { RelayChat } from "../../../features/settings/RelayChat";
 import { Avatar } from "../../ui/Avatar";
 import { Button } from "../../ui/Button";
@@ -94,6 +95,7 @@ export function PhoneCard({ hubBase }: { hubBase: string }) {
     <Section title="Phone" sub="The companion app enrolls itself from a QR: one invite, single use, ten minutes.">
       <PairPhone hubBase={hubBase} />
       <RelayChat />
+      <RelayPreview />
     </Section>
   );
 }

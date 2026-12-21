@@ -1400,3 +1400,17 @@ fn phone_brand_follows_the_current_binding_without_waiting_for_a_model() {
     mirror.observe_agent("successor", "codex");
     assert_eq!(mirror.payload("demo", true)["meta"]["agent"], "codex");
 }
+
+#[tokio::test]
+async fn phone_diff_comment_delivers_hub_context_unchanged() {
+    let fetcher = FakeFetcher::new(vec![]);
+    let text = "Diff comment on src/app.ts:12 (new, changes 7):\n\nCould we simplify this?";
+    let prompt = json!({"id":42,"text":text,"diffComment":{"path":"src/app.ts","line":12,"side":"new","sequence":7}});
+    let body = deliver_prompt_claimed(&fetcher, prompt, attach_seat(), Path::new("unused"), |surface, actual| async move {
+        assert_eq!(surface, "pane-1");
+        assert_eq!(actual, text);
+        panes::PromptDelivery { outcome: "delivered", error: None }
+    }).await;
+    assert_eq!(body["outcome"], "delivered");
+    assert!(fetcher.requests.lock().unwrap().is_empty());
+}

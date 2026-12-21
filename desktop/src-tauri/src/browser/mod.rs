@@ -2,6 +2,7 @@
 
 pub mod commands;
 mod core;
+pub(crate) mod phone_capture;
 mod app_screenshot;
 mod app_snapshot_plan;
 #[cfg(target_os = "macos")]

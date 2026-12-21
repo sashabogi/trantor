@@ -60,6 +60,7 @@ mod agent_cli;
 mod file_ops;
 mod settings;
 mod remote;
+mod phone_publish;
 mod icons;
 mod local_sessions;
 mod subagents;

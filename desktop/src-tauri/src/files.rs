@@ -256,7 +256,7 @@ pub(crate) fn file_diff(
     file_diff_at(&root, &path, side)
 }
 
-fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) -> Result<String, String> {
+pub(crate) fn file_diff_at(root: &Path, path: &str, side: Option<FileDiffSide>) -> Result<String, String> {
     if path.contains("..") || Path::new(path).is_absolute() {
         return Err("path escapes the project".into());
     }

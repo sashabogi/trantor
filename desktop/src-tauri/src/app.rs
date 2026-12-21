@@ -195,6 +195,7 @@ pub fn run() {
             native_notify::install_delegate();
             browser::init(app.handle());
             remote::start(app.handle().clone());
+            phone_publish::start(app.handle().clone());
             crate::unattended::start(app.handle().clone());
             // #14513: geometry-event saves, so window state survives a kill and not only a clean exit.
             window_state_save::arm(app.handle());
@@ -228,6 +229,9 @@ pub fn run() {
             known_projects,
             hub_request,
             start_stream,
+            phone_publish::relay_preview_get,
+            phone_publish::relay_preview_set,
+            phone_publish::phone_preview_targets,
             remote::relay_chat_get,
             remote::relay_chat_set,
             capture_intake,

@@ -110,13 +110,17 @@ pub(crate) async fn preview_announcements(
     project: String,
     seat: String,
 ) -> Vec<String> {
-    static READS: LazyLock<Mutex<Reads>> = LazyLock::new(|| Mutex::new(Reads::new()));
     if !crate::project_window::owns(window.app_handle(), &project, &window)
         || !window.is_visible().unwrap_or(false)
         || window.is_minimized().unwrap_or(true)
     {
         return vec![];
     }
+    background_announcements(&project, &seat).await
+}
+
+pub(crate) async fn background_announcements(project: &str, seat: &str) -> Vec<String> {
+    static READS: LazyLock<Mutex<Reads>> = LazyLock::new(|| Mutex::new(Reads::new()));
     let Ok(rows) = std::fs::read_to_string(crate::desktop_bus_dir().join("crew-windows.txt"))
     else {
         return vec![];
