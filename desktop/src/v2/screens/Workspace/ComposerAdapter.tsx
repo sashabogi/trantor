@@ -290,10 +290,13 @@ function SessionComposer(p: ClassicProps & {
     p.onDispatch("effort", v);
   };
   // The pick is per project and saved before the slash command, exactly as the classic composer does it.
+  const modelChanging = useRef(false);
   const pickModel = (v: string) => {
-    if (!ready()) return;
-    if (p.agent === "codex") {
-      void control(async () => { await sessionModels.set(v); p.onDispatch("model", v); });
+    if (!ready() || modelChanging.current) return;
+    if (!p.agent || p.agent === "claude" || p.agent === "codex") {
+      modelChanging.current = true;
+      void control(async () => { await sessionModels.set(v); p.onDispatch("model", v); })
+        .finally(() => { modelChanging.current = false; });
       return;
     }
     void invoke("project_model_pick", { project: p.project, model: v })

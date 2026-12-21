@@ -1605,7 +1605,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               : <LiveAskCard ask={activeLiveAsk} onAnswer={answerAsk} invokeFn={invokeFn} />}
           </div>
         )}
-        {showTerminal && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
+        {showTerminal && !(seat === "orchestrator" && !machine && startupTrust) && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}
         {!history && v2 && <div ref={setSwitchHost} className="px-4" data-switch-transcript />}

@@ -80,3 +80,38 @@ describe("startup folder trust", () => {
     expect(wakeStatusLine(state.get("alpha"))?.text).toContain("Folder not trusted");
   });
 });
+
+const modelPrompt: TrustPrompt = { project: "alpha", folder: "", id: 9, title: "Switch model?",
+  text: "Your next response will be slower and use more tokens", options: ["Switch", "Cancel"] };
+
+describe("Claude model confirmation", () => {
+  it.each([0, 1])("sends only the chosen option %s and waits for dismissal", async choice => {
+    await act(async () => root.render(<StartupTrust prompt={modelPrompt} invokeFn={mocks.invoke} />));
+    expect(host.textContent).toContain("Switch model?");
+    expect(host.textContent).toContain(modelPrompt.text);
+    expect(host.textContent).not.toContain("Terminal");
+    expect(buttons().map(b => b.textContent)).toEqual(["Switch", "Cancel"]);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await act(async () => buttons()[choice].click());
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("startup_trust_answer", { project: "alpha", id: 9, choice });
+    expect(buttons().every(b => b.disabled)).toBe(true);
+    expect(host.textContent).toContain("Choice sent. Waiting for Claude Code");
+    expect(host.textContent).not.toContain("Folder not trusted");
+  });
+
+  it("restores the model question and clears it on dismissal through the shared event", async () => {
+    mocks.invoke.mockResolvedValue(modelPrompt);
+    await act(async () => root.render(<ChatTrust />));
+    expect(host.textContent).toContain("Switch model?");
+    await act(async () => event({ payload: { project: "alpha", prompt: null } }));
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it("keeps the current question answerable when the backend rejects a changed dialog", async () => {
+    mocks.invoke.mockRejectedValueOnce("The Claude Code dialog is no longer visible or has changed.");
+    await act(async () => root.render(<StartupTrust prompt={modelPrompt} invokeFn={mocks.invoke} />));
+    await act(async () => buttons()[0].click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("has changed");
+    expect(buttons().every(b => !b.disabled)).toBe(true);
+  });
+});

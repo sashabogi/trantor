@@ -126,8 +126,16 @@ pub(crate) async fn chat_models(target: String) -> Result<Vec<ModelChoice>, Stri
 }
 
 #[tauri::command]
-pub(crate) async fn chat_model_set(target: String, model: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || set_model(&binding(&target)?, &model)).await.map_err(|e| e.to_string())?
+pub(crate) async fn chat_model_set(app: tauri::AppHandle, target: String, model: String) -> Result<(), String> {
+    let bound = tokio::task::spawn_blocking(move || {
+        let bound = binding(&target)?;
+        set_model(&bound, &model)?;
+        Ok::<_, String>(bound)
+    }).await.map_err(|e| e.to_string())??;
+    if bound.agent == "claude" && bound.seat == "orchestrator" {
+        crate::startup_trust::wait_model(&app, &bound).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -58,11 +58,11 @@ const headings = () => [...host.querySelectorAll('[role="menu"] div')].map(d => 
 const open = () => act(async () => { chip()?.click(); });
 const pick = (label: string) => act(async () => { rows().find(r => r.textContent?.startsWith(label))?.click(); });
 
-function BoundComposer({ binding, target, suggestion }: { binding: ChatBinding; target: string; suggestion?: string }) {
+function BoundComposer({ binding, target, suggestion, over }: { binding: ChatBinding; target: string; suggestion?: string; over?: Partial<ComponentProps<typeof ComposerAdapter>> }) {
   const root = useRef<HTMLDivElement>(null);
   const input = useChatInput(binding, target, root);
   return <div ref={root} onFocusCapture={input?.focus}>
-    <ComposerAdapter {...props({ project: binding.project, target, suggestion })} />
+    <ComposerAdapter {...props({ project: binding.project, target, suggestion, ...over })} />
   </div>;
 }
 
@@ -690,5 +690,43 @@ describe("project permission chip (#14563)", () => {
     harness = "prompt";
     await act(async () => { window.dispatchEvent(new Event("project-permissions-changed")); });
     expect(chip()?.textContent).toContain("Ask first");
+  });
+});
+
+
+describe("Claude model switch confirmation", () => {
+  it("reports the new model only after the native confirmation completes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<null>(resolve => { finish = () => resolve(null); });
+    const dispatched = vi.fn();
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "chat_model_set") return pending;
+      return claudeAt("default")(cmd, args);
+    });
+    await act(async () => root.render(<BoundComposer binding={binding} target="chat:10" over={{ agent: "claude", onDispatch: dispatched }} />));
+    await act(async () => host.querySelector("textarea")?.focus());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
+    await pick("Sonnet");
+    expect(calls.filter(c => c.cmd === "chat_model_set").map(c => c.args)).toEqual([{ target: "chat:10", model: "sonnet" }]);
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(calls.filter(c => c.cmd === "pane_send")).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
+    await pick("Sonnet");
+    expect(calls.filter(c => c.cmd === "chat_model_set")).toHaveLength(1);
+    await act(async () => finish());
+    expect(dispatched).toHaveBeenCalledWith("model", "sonnet");
+  });
+
+  it("keeps the reported model after cancellation", async () => {
+    const dispatched = vi.fn();
+    ipc(claudeAt("default", () => null));
+    mockIPC((cmd, args) => cmd === "chat_model_set" ? Promise.reject("Model switch cancelled.") : claudeAt("default")(cmd, args));
+    await act(async () => root.render(<BoundComposer binding={binding} target="chat:10" over={{ agent: "claude", onDispatch: dispatched }} />));
+    await act(async () => host.querySelector("textarea")?.focus());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-group="model"] button')?.click());
+    await pick("Sonnet");
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Model switch cancelled.");
   });
 });
