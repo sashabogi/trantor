@@ -53,7 +53,7 @@ const WRITERS = {
   card: "trantor card live <id> --where <place> --sha <7-64 hex> [--note <text>]",
   capture: "trantor capture approve <card> [--project <name>] [--json]",
   intake: "trantor intake list [--all] [--json] | start <name> [--permissions ask|bypass] [--dir <parent>] [--brief <file>] [--only <ids>] [--json] | file <project> [--only <ids>] [--json]",
-  handoff: "trantor handoff [--latest] [--force] [--write-only] [--reason <text>]",
+  handoff: "trantor handoff [--baton] [--latest] [--force] [--write-only] [--reason <text>] | show <id>",
   claim: "trantor claim [--agent codex|kimi] [--session <id>] [--transcript <path>] [--recap] [--json]",
   switch: "trantor switch <project> --agent claude|codex [--model <id>]",
   takeover: "trantor takeover [--force] [--session <id>] [--dry-run] [--json]",

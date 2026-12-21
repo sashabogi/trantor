@@ -6,6 +6,9 @@ import { readFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { writeHandoff, spawnBaton, resolveHandoffSurface } from "../hooks/lib/handoff.mjs";
 import { handoffDir } from "../lib/project.mjs";
+import { checkHandoffArgs } from "./baton-args.mjs";
+
+checkHandoffArgs();
 
 const baton = process.argv.includes("--baton");
 // --latest: pass the baton on a handoff ALREADY on disk — composing it again cost 2m28s of

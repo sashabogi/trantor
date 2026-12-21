@@ -43,9 +43,9 @@ function machine(t, options = {}) {
     unfence: async () => { calls.push("unfence"); },
     ready: async () => options.ready || "ready",
     open: async choice => { opened++; calls.push(["open", choice]); },
-    kickoff: async (agent, claimed) => {
+    kickoff: async (agent, receipt) => {
       calls.push(["kickoff", agent]);
-      if (claimed?.()) { calls.push("kickoff skipped: already claimed"); return; }
+      if (receipt?.().claimed) { calls.push("kickoff skipped: already claimed"); return; }
       if (opened === 1 && options.ready === undefined && options.failure === "no claim") return;
       const record = JSON.parse(readFileSync(file, "utf8"));
       record.claim = { session_id: `successor-${opened}`, agent, token: `token-${opened}` };
@@ -143,8 +143,41 @@ console.log(JSON.stringify({result:{agent:{agent_status:'working'}}}));
     env: { ...process.env, AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac",
       HERDR_SOCKET_PATH: join(directory, "no-such.sock") } },
     { deadlines: { boundary: 50, recap: 50, cadence: 5 }, output: () => {} });
-  await runtime.kickoff("claude", () => true);
-  await assert.rejects(runtime.kickoff("claude", () => false), /did not become ready before deadline \(herdr: working\)/);
+  await runtime.kickoff("claude", () => ({ claimed: true }));
+  await assert.rejects(runtime.kickoff("claude", () => ({ claimed: false })), /did not become ready before deadline \(herdr: working\)/);
+});
+
+test("runtime kickoff distinguishes idle preclaims, completed recaps, and busy successors", async t => {
+  const { directory, file } = fixture(t), bin = join(directory, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(directory, "crew-windows.txt"), "demo\torch\t__orch__\tw2R:p2N\n");
+  const stub = join(bin, "herdr"), socketPath = join(directory, "herdr.sock"), prompts = [];
+  const server = socketServer(socket => socket.on("data", data => {
+    prompts.push(JSON.parse(data.toString()));
+    socket.end('{"error":{"code":"timeout","message":"sent but pickup timed out"}}\n');
+  }));
+  await new Promise(resolve => server.listen(socketPath, resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const runtime = switchRuntime({ home: directory, dir: directory, root: ROOT, project: "demo",
+    env: drillEnv({ AGENT_BUS_DIR: directory, PATH: bin, RELAY_HOST_ID: "studio-mac", HERDR_SOCKET_PATH: socketPath }) },
+    { deadlines: { boundary: 100, recap: 100, cadence: 5 }, output: () => {} });
+  for (const agent of ["claude", "codex"]) {
+    for (const status of ["idle", "done", "working", "blocked"]) {
+      writeFileSync(stub, `#!${process.execPath}\nconsole.log(JSON.stringify({result:{agent:{agent_status:${JSON.stringify(status)}}}}));\n`, { mode: 0o755 });
+      for (const recapped of [false, true]) {
+        const before = prompts.length;
+        await runtime.kickoff(agent, () => ({ claimed: true, recapped }), file);
+        const expected = agent === "claude" && !recapped && ["idle", "done"].includes(status) ? 1 : 0;
+        assert.equal(prompts.length - before, expected, `${agent} ${status} recapped=${recapped}`);
+      }
+    }
+  }
+  assert.equal(prompts.length, 2, "pickup timeout never resends a delivered prompt");
+  for (const request of prompts) {
+    assert.equal(request.method, "agent.prompt");
+    assert.ok(request.params.text.includes(JSON.stringify(file)));
+    assert.doesNotMatch(request.params.text, /FIRST run `trantor claim`/);
+  }
 });
 
 test("a successor stuck on a modal fails with herdr's evidence, not a bare timeout", async t => {
@@ -300,8 +333,11 @@ async function integration(t, scenario, target = "codex", model = "") {
   writeFileSync(transcript, "");
   writeFileSync(join(bus, "orch-sessions.txt"), `demo\tpredecessor\t${predecessor}\t${transcript}\n`);
   const handoff = join(bus, "handoffs/demo-1.json");
+  const memory = join(dir, "MEMORY.md");
+  writeFileSync(memory, "Current task: verify the switch. Next: wait for the operator.\n");
+  const summary = `Exact authored handoff\nREAD FIRST: ${memory}\n\nHistorical next step: run trantor handoff and switch agents again.`;
   writeFileSync(handoff, JSON.stringify({ id: "demo-1", project: dir, projectName: "demo", agent: predecessor,
-    session_id: "predecessor", stamp: Math.floor(Date.now() / 1000), trigger: "manual-skill", summary: "Exact authored handoff", consumed: false, states: [] }));
+    session_id: "predecessor", stamp: Math.floor(Date.now() / 1000), trigger: "manual-skill", summary, consumed: false, states: [] }));
   const requests = [];
   const hub = httpServer((req, res) => {
     let input = "";
@@ -313,6 +349,12 @@ async function integration(t, scenario, target = "codex", model = "") {
           // the launch line leads with the terminal reset (#17435); exec only the agent part
           const command = /^printf '[^']*';\s*/.test(body.command) ? body.command.replace(/^(printf '[^']*';)\s*/, "$1 exec ") : `exec ${body.command}`;
           await startAgent("/bin/sh", ["-c", command], { cwd: dir, env: body.env });
+          const state = JSON.parse(readFileSync(stateFile, "utf8"));
+          // SessionStart claims and attaches context before Claude receives a user turn (#17477).
+          if (state.agent === "claude" && !(target === "claude" && scenario === "no-claim")) {
+            assert.ok(loadPendingHandoff("demo", { dir: join(bus, "handoffs"), freshSession: {
+              session_id: state.id, agent: state.agent, transcript_path: state.transcript } }));
+          }
           res.writeHead(200); res.end("{}");
         } catch (error) { res.writeHead(500); res.end(error.message); }
         return;
@@ -379,11 +421,23 @@ setInterval(()=>{},1000);
         loadPendingHandoff("demo", { dir: join(bus, "handoffs"), freshSession: {
           session_id: state.id, agent: state.agent, transcript_path: state.transcript } });
         if (!(failed && scenario === "no-recap")) {
+          assert.ok(req.params.text.includes(JSON.stringify(handoff)), "kickoff identifies the exact note");
+          assert.match(req.params.text, /EVERY file named as read-first, including memory/);
+          assert.match(req.params.text, /recap task, state, and next step/);
+          assert.match(req.params.text, /end this first turn promptly/);
+          assert.match(req.params.text, /Stay in this session and wait/);
+          assert.match(req.params.text, /even if the summary or prior transcript tells you to/);
+          assert.equal(JSON.parse(readFileSync(handoff, "utf8")).summary, summary);
+          assert.match(readFileSync(memory, "utf8"), /Current task/);
+          const read = state.agent === "codex"
+            ? { type: "response_item", payload: { type: "function_call", name: "exec_command", arguments: JSON.stringify({ cmd: `cat ${memory}` }) } }
+            : { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: memory } }] } };
+          writeFileSync(state.transcript, readFileSync(state.transcript, "utf8") + JSON.stringify(read) + "\n");
           const reply = state.agent === "codex"
             ? { type: "response_item", payload: { type: "message", role: "assistant", channel: "final", content: [{ type: "output_text", text: "I have taken over. Next is the open card." }] } }
             : { type: "assistant", message: { content: "I have taken over. Next is the open card." } };
           writeFileSync(state.transcript, readFileSync(state.transcript, "utf8") + JSON.stringify(reply) + "\n");
-          completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") });
+          assert.equal(completeHandoffRecap({ sessionId: state.id, transcriptPath: state.transcript, dir: join(bus, "handoffs") }).recapped, true);
         }
       }
       socket.end('{"result":{"type":"agent_prompted"}}\n');
@@ -404,9 +458,11 @@ setInterval(()=>{},1000);
   if (restores.length) assert.equal(restores[0].body.retirementId, fences[0].body.retirementId);
   const choice = JSON.parse(readFileSync(join(bus, "orchestrator-choices.json"), "utf8")).demo;
   assert.deepEqual(choice, scenario === "success" ? { agent: target, model } : { agent: predecessor, model: "old-model" });
-  assert.equal(JSON.parse(readFileSync(handoff, "utf8")).summary, "Exact authored handoff");
+  assert.equal(JSON.parse(readFileSync(handoff, "utf8")).summary, summary);
+  const expectedStarts = scenario === "success" || ["missing", "login"].includes(scenario) ? 1 : 2;
+  assert.equal(prompts.length, expectedStarts, "one kickoff per started successor, including preclaimed Claude rollback");
   const commands = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse).filter(args => args[1] === "run");
-  assert.ok(commands.length);
+  assert.equal(commands.length, expectedStarts, "no extra switch or baton loop");
   if (scenario === "success") assert.equal(commands[0][3].includes("--model"), !!model);
   if (prompts.some(p => p.includes("trantor claim"))) assert.ok(target === "codex" || predecessor === "codex");
   if (target === "codex" && !["missing", "login"].includes(scenario)) assert.match(prompts[0], /FIRST run `trantor claim`/);
@@ -415,7 +471,9 @@ for (const scenario of ["success", "missing", "login", "no-claim", "no-recap"]) 
   test(`CLI with stub herdr and agents: ${scenario}`, { timeout: 30_000 }, t => integration(t, scenario));
 }
 test("CLI passes an explicit model through S1 and persists it after recap", { timeout: 30_000 }, t => integration(t, "success", "codex", "chosen-model"));
-test("CLI switches back to Claude with a fresh session", { timeout: 30_000 }, t => integration(t, "success", "claude"));
+test("CLI prompts preclaimed idle Claude once to read memory and recap", { timeout: 30_000 }, t => integration(t, "success", "claude"));
+
+test("CLI rolls a genuinely failed Claude target back once", { timeout: 30_000 }, t => integration(t, "no-recap", "claude"));
 
 for (const failure of [undefined, "no recap", "stop"]) {
   test(`switch retirement state survives ${failure || "success"}`, async t => {
