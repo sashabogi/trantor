@@ -8,6 +8,7 @@ export function isGeneratedStartup(text: string): boolean {
   const boot = value.startsWith(claim) ? value.slice(claim.length) : value;
   if (!boot.startsWith(takeover)) return false;
   const body = boot.slice(takeover.length);
+  if (body === "Recap now per your instructions.") return true;
   if (body === "FIRST open every file it names as read-first — memory, PRD, TDD — before you answer or touch anything; the summary points at them, it does not replace them (#8162). THEN recap per your instructions.") return true;
   const intro = /^This switch has selected (?:claude|codex)\. Read the exact existing handoff JSON file at "[^\n]+" using a read-only file tool\. /.exec(body);
   return intro !== null && body.slice(intro[0].length) ===

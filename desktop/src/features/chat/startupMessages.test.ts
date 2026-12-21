@@ -4,6 +4,7 @@ import { applyBackfill, applyRows, emptyChat, type Turn } from "./streaming";
 
 const agents = "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nProject rules\n</INSTRUCTIONS>";
 const claim = "FIRST run `trantor claim` to claim the pending handoff and load your context. ";
+const shortKickoff = "You have just taken over via handoff. Recap now per your instructions.";
 const kickoff = "You have just taken over via handoff. FIRST open every file it names as read-first — memory, PRD, TDD — before you answer or touch anything; the summary points at them, it does not replace them (#8162). THEN recap per your instructions.";
 const switchKickoff = 'You have just taken over via handoff. This switch has selected codex. Read the exact existing handoff JSON file at "/projects/example/handoff.json" using a read-only file tool. '
   + "Read its full summary and open EVERY file named as read-first, including memory notes, current-state files, PRD and TDD, before answering. "
@@ -14,6 +15,21 @@ const turn = (text: string): Turn => ({ role: "user", blocks: [{ kind: "text", t
 
 it.each([agents, agents + "\n<environment_context>\nAuto environment\n</environment_context>", agents + "\n<environment_context>First</environment_context>\n<environment_context>Second</environment_context>", kickoff, claim + kickoff, switchKickoff, claim + switchKickoff])("recognizes generated startup: %s", text => {
   expect(isGeneratedStartup(text)).toBe(true);
+});
+it.each([shortKickoff, claim + shortKickoff])("filters the exact short takeover prompt: %s", text => {
+  expect(isGeneratedStartup(text)).toBe(true);
+  const turns = [turn(text), turn("Real input")];
+  const pushed = applyRows(emptyChat, { project: "p", sessionId: "s", after: 0, total: 2, turns, results: [], meta: emptyChat.meta }).state;
+  const fetched = applyBackfill(emptyChat, [turns, [], 2, emptyChat.meta], 0);
+  expect(pushed.turns).toEqual([turn("Real input")]);
+  expect(fetched.turns).toEqual(pushed.turns);
+});
+it.each([shortKickoff, claim + shortKickoff])("preserves extra user words around the short takeover prompt: %s", text => {
+  for (const input of ["Explain this: " + text, text + " Please explain the recap."]) {
+    expect(isGeneratedStartup(input)).toBe(false);
+    const turns = [turn(input)];
+    expect(applyBackfill(emptyChat, [turns, [], 1, emptyChat.meta], 0).turns).toEqual(turns);
+  }
 });
 it.each([
   "# AGENTS.md instructions\nPlease update these instructions.",
