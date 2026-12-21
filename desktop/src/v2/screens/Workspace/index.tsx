@@ -647,10 +647,6 @@ function useBrowserMotion(s: WorkspaceModel) {
 }
 
 export function WorkspaceScreen(props: ScreenProps) {
-  return <WorkspaceProvider project={props.project}><WorkspaceContent {...props} /></WorkspaceProvider>;
-}
-
-function WorkspaceContent(props: ScreenProps) {
   const s = useWorkspaceModel(props);
   useSessionMotion(s);
   useBrowserMotion(s);
@@ -662,6 +658,7 @@ function WorkspaceContent(props: ScreenProps) {
   const orchestratorShown = s.tiles ? s.tiles.some(seat => seat.isOrchestrator) : selected?.isOrchestrator;
   return (
     // #14250: the area under the project header is a chrome ground; every pane is its own panel with a 6px gap.
+    <WorkspaceProvider agent={orchestrator?.brand || null}>
     <ChatLinks project={project} navigate={onNavigate}>
     <SeatPaneHosts key={project} project={project} seats={seats} client={client}
       selectedKey={selected?.key} messageRef={messageRef} draft={messageDraft} session={{
@@ -694,5 +691,6 @@ function WorkspaceContent(props: ScreenProps) {
     </div>
     </SeatPaneHosts>
     </ChatLinks>
+    </WorkspaceProvider>
   );
 }

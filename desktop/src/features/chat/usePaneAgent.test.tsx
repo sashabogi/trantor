@@ -10,8 +10,8 @@ let agent: string | null;
 const read = vi.fn(async () => agent);
 // SAFETY: the hook only invokes pane_agent, whose IPC result is a nullable string.
 const invoke = async <T,>() => await read() as T;
-function Identity({ pane }: { pane: string | null }) {
-  const agent = usePaneAgent(pane, invoke);
+function Identity({ pane, transport = invoke }: { pane: string | null; transport?: typeof invoke }) {
+  const agent = usePaneAgent(pane, transport);
   return <span>{agent ?? "unknown"}</span>;
 }
 const render = (pane: string | null) => act(async () => root.render(<Identity pane={pane} />));
@@ -61,4 +61,45 @@ it("clears a stale identity if herdr becomes unreachable", async () => {
   read.mockRejectedValueOnce(new Error("unreachable"));
   await act(async () => vi.advanceTimersByTimeAsync(2_000));
   expect(host.textContent).toBe("unknown");
+});
+
+
+it("shares reads with a second observer and keeps polling until the last one leaves", async () => {
+  await act(async () => root.render(<><Identity pane="shared" /><Identity pane="shared" /></>));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toBe("claudeclaude");
+  await act(async () => root.render(<Identity pane="shared" />));
+  agent = "codex";
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toBe("codex");
+  await act(async () => root.render(null));
+  await act(async () => vi.advanceTimersByTimeAsync(10_000));
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("keeps injected transports and different pane surfaces independent", async () => {
+  const otherCalls = vi.fn();
+  const otherTransport = <T,>() => { otherCalls(); return invoke<T>(); };
+  read.mockResolvedValueOnce("claude").mockResolvedValueOnce("codex").mockResolvedValueOnce("kimi");
+  await act(async () => root.render(<>
+    <Identity pane="shared" /><Identity pane="shared" transport={otherTransport} /><Identity pane="other" />
+  </>));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(otherCalls).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toBe("claudecodexkimi");
+});
+
+it("discards a late response when the same surface is subscribed again", async () => {
+  let finish: (value: string) => void = () => {};
+  read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await render("same-pane");
+  await render(null);
+  agent = "codex";
+  await render("same-pane");
+  expect(host.textContent).toBe("codex");
+  await act(async () => finish("claude"));
+  expect(host.textContent).toBe("codex");
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(read).toHaveBeenCalledTimes(3);
 });

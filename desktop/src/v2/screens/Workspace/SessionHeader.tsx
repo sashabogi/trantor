@@ -1,6 +1,5 @@
 import { useHandoffState } from "../../../features/workspace/handoffState";
-import { useEffect, type ComponentProps } from "react";
-import { useReportProvider } from "./liveProvider";
+import type { ComponentProps } from "react";
 import type { Card } from "../../../shared/api/client";
 import type { SessionRow } from "../../../features/code/sessionsApi";
 import { ChatHeader } from "./ChatHeader";
@@ -10,12 +9,6 @@ export function SessionHeader({ project, session, card, state, ...props }: Compo
   project: string; session: SessionRow | null; card?: Card;
 }) {
   const handoff = useHandoffState(project);
-  const report = useReportProvider();
-  const agent = session ? null : state.agent ?? null;
-  useEffect(() => {
-    report?.(agent);
-    return () => report?.(null);
-  }, [report, agent, project]);
   const handoffTask = !session && state.sessionId && handoff?.claimantSessionId === state.sessionId
     && (handoff.state === "CLAIMED" || handoff.state === "RECAPPED") ? handoff.task : null;
   const title = session

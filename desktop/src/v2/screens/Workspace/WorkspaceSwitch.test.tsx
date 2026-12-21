@@ -2,6 +2,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { usePaneAgent } from "../../../features/chat/usePaneAgent";
+import type { SessionRow } from "../../../features/code/sessionsApi";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { HubClient } from "../../../shared/api/client";
 import { rememberSwitchRun, setSwitchStarting, useSwitchRuns, type SwitchAgent, type SwitchRun } from "../../../features/chat/switch/state";
@@ -17,25 +20,33 @@ import { SeatAstronaut } from "../../ui/SeatAstronaut";
 
 let root: Root, host: HTMLDivElement;
 let runs: SwitchRun[], handoffs: HandoffState[], calls: string[];
+let liveAgent: string | null;
+type Face = "chat" | "history" | "terminal";
+const past: SessionRow = { id: "past", harness: "claude", title: "Earlier conversation", lastMessage: "", messageCount: 1, model: "claude-opus", branch: "", updatedAt: 1, cwd: "/project" };
+function Header({ project, history }: { project: string; history: boolean }) {
+  const agent = usePaneAgent(history ? null : "window:pane", invoke);
+  return <SessionHeader project={project} session={history ? past : null} state={{ agent: history ? "claude" : agent, model: "claude-opus", title: "Replay", branch: "", text: null, tone: "ok", handoff: null, onBack: null }} />;
+}
 const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200, body: JSON.stringify(
   path.startsWith("/peers") ? { peers: [{ session: "MacBook-Example:demo", online: true }] }
     : path.startsWith("/tasks") ? { tasks: [] } : path.startsWith("/holds") ? { holds: [] } : { proposals: [], messages: [] },
 ) }));
 const wake = { wakes: new Map(), start: vi.fn() };
-function Replay({ agent, project }: { agent: string | null; project: string }) {
+function Replay({ project, face }: { project: string; face: Face }) {
   const { seats } = useWorkspaceData(client, project);
   const { run } = useSwitchRuns(project, true);
   const seat = seats?.find(row => row.isOrchestrator);
-  return <>
-    <SessionHeader project={project} session={null} state={{ agent, model: "claude-opus", title: "Replay", branch: "", text: null, tone: "ok", handoff: null, onBack: null }} />
+  return <WorkspaceProvider agent={seat?.brand || null}>
+    {face !== "terminal" && <Header project={project} history={face === "history"} />}
     {seat && <div data-provider={seat.brand}><SeatAstronaut vendor={seat.brand} name="orchestrator" state="ready" /></div>}
     <StartOrchestrator project={project} wake={wake} onNavigate={() => {}} />
     <HandoffRecapStatus project={project} />
     {run && <SwitchProgress run={run} onRetry={() => {}} />}
-  </>;
+  </WorkspaceProvider>;
 }
-const mount = async (agent: string | null, project = "demo") => {
-  await act(async () => root.render(<WorkspaceProvider project={project}><Replay agent={agent} project={project} /></WorkspaceProvider>));
+const mount = async (agent: string | null, project = "demo", face: Face = "chat") => {
+  liveAgent = agent;
+  await act(async () => root.render(<Replay project={project} face={face} />));
 };
 const tick = async () => { await act(async () => vi.advanceTimersByTimeAsync(2000)); };
 const record = (agent: SwitchAgent): SwitchRun => ({ id: "switch-1", project: "demo", agent, previousAgent: agent === "claude" ? "codex" : "claude", model: "", startedAt: Date.now(), stages: [], result: null });
@@ -45,9 +56,10 @@ beforeEach(() => {
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
   vi.spyOn(client, "streamEvents").mockReturnValue(() => {});
-  runs = []; handoffs = []; calls = [];
+  runs = []; handoffs = []; calls = []; liveAgent = null;
   mockIPC(command => {
     calls.push(command);
+    if (command === "pane_agent") return liveAgent;
     if (command === "orchestrator_switch_records") return runs;
     if (command === "handoff_states") return handoffs;
     if (command === "herdr_seats") return JSON.stringify([{ project: "demo", agent: "orchestrator", kind: "orch", surface: "window:pane", live: true }]);
@@ -90,7 +102,7 @@ it.each(["claude", "codex"] as const)("replays stop, start, claim and recap into
   expect(host.querySelector('[aria-label^="Switched to"]')).not.toBeNull();
   expect(host.textContent).not.toContain("Start orchestrator");
   expect(host.querySelectorAll('[role="status"]')).toHaveLength(0);
-  expect(calls).not.toContain("pane_agent");
+  expect(calls.filter(command => command === "pane_agent")).toHaveLength(6);
   expect(calls).not.toContain("orchestrator_switch_start");
 });
 it("keeps failures visible and returns offline recovery after a failed switch", async () => {
@@ -111,7 +123,7 @@ it("rejects old claim records and keeps rollback authoritative", () => {
 });
 it("clears the provider when changing projects", async () => {
   await mount("codex");
-  await mount(null, "other");
+  await mount(null, "other", "terminal");
   expect(host.querySelector('[data-provider]')).toBeNull();
   expect(host.querySelector('[aria-label="Orchestrator · Codex"]')).toBeNull();
 });
@@ -135,4 +147,24 @@ it("shares the pending start and accepted run before disk history catches up", a
   const before = calls.filter(command => command === "orchestrator_switch_records").length;
   await tick();
   expect(calls.filter(command => command === "orchestrator_switch_records")).toHaveLength(before);
+});
+
+
+it.each(["history", "terminal"] as const)("keeps observing the Workspace provider with %s visible", async face => {
+  await mount("codex", "demo", face);
+  expect(calls.filter(command => command === "pane_agent")).toHaveLength(1);
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe("codex");
+  if (face === "history") expect(host.textContent).toContain("Earlier conversation");
+  else expect(host.querySelector('[aria-label="Chat"]')).toBeNull();
+  liveAgent = "claude"; await tick();
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe("claude");
+  liveAgent = "codex"; await tick();
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe("codex");
+  expect(calls.filter(command => command === "pane_agent")).toHaveLength(3);
+  await mount("codex");
+  expect(calls.filter(command => command === "pane_agent")).toHaveLength(3);
+  expect(host.querySelector('[aria-label="Orchestrator · Codex"]')).not.toBeNull();
+  liveAgent = null; await tick();
+  expect(host.querySelector('[data-provider]')?.getAttribute("data-provider")).toBe("");
+  expect(host.textContent).toContain("Start orchestrator");
 });

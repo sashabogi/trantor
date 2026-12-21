@@ -11,7 +11,7 @@ import { herdrSeats, type HerdrSeat } from "../../../features/workspace/herdr";
 import { paneTargets } from "../../../features/workspace/paneTargets";
 import { hostPeer, seatPeers, seatViews, type SeatView, type SubagentInfo } from "./seatModel";
 import { coalesce, keepSame } from "../../../shared/keepSame";
-import { useWorkspaceProvider } from "./liveProvider";
+import { usePaneAgent } from "../../../features/chat/usePaneAgent";
 
 const POLL_MS = 12_000;
 const SIGNALS_POLL_MS = 60_000;
@@ -133,10 +133,10 @@ function useProjectSignals(client: HubClient, project: string) {
 }
 
 export function useWorkspaceData(client: HubClient, project: string): WorkspaceData {
-  const provider = useWorkspaceProvider();
   const machineId = useOwnMachineId();
   const { peers, error, refresh: refreshPeers } = usePeerList(client);
   const { rows, refresh: refreshPanes } = useLocalPanes(project);
+  const provider = usePaneAgent(rows?.find(row => row.kind === "orch")?.surface, invoke);
   const subagents = useSubagents(project);
   const refresh = useCallback(() => { refreshPeers(); refreshPanes(); }, [refreshPeers, refreshPanes]);
   const cards = useTasks(client, project);
