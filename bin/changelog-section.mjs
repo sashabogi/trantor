@@ -2,7 +2,7 @@
 // #14809: print one release's CHANGELOG.md section, the body for its GitHub release:
 //   gh release create app-v2.1.63 <dmg> --notes "$(node bin/changelog-section.mjs app-v2.1.63)"
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../lib/is-main.mjs';
 
 /** Which heading words a tag or version names: app-v* is the app, v* the CLI, a bare version either. */
 function wanted(ref) {
@@ -24,7 +24,7 @@ export function changelogSection(md, ref) {
   return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const ref = process.argv[2] ?? '';
   const md = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
   const body = changelogSection(md, ref);

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Browse live crew models and preview the same routing used at launch.
+import { isMain } from "../lib/is-main.mjs";
 import { execSync, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, statSync } from "node:fs";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url";
 import { loadWorld } from "./advise.mjs";
 import { discoverModels } from "../lib/discovery/index.mjs";
 
@@ -94,6 +95,6 @@ export async function runModels(args, options = {}) {
   return selected;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   runModels(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
 }

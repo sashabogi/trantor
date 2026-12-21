@@ -1,19 +1,9 @@
 #!/usr/bin/env node
-// trantor baton-close — the second half of the baton pass. Runs DETACHED, armed by the handoff hook.
-// Waits until the FRESH session has consumed the handoff (consumed:true on the handoff file = it
-// started and loaded the context), THEN closes the ORIGINAL session's Terminal window — so you're never
-// left with two live sessions on one project, and never a gap where neither is alive.
-//
-// NON-DESTRUCTIVE by contract (incident 2026-06-21): this NEVER force-kills a session. It only ever
-// runs for an OPT-IN auto-close (config.autoCloseOriginal) or a manual /trantor:handoff, and before
-// closing it (a) waits for the fresh session's first real turn, (b) re-validates the window's tty so it
-// can never close the wrong window, and (c) ABORTS if the original session is still working (recent
-// transcript activity or live sub-agents) — leaving it alive for you to close yourself. The old code
-// SIGKILLed every process on the original tty the instant the fresh session emitted one turn, which
-// killed an in-flight 2-agent build mid-flight. Args: <handoffFile> <originalWindowId> <originalTty>
+// Opt-in baton close waits for takeover, validates the original tty, and aborts if it is working.
+// Never force-kill a session. Args: <handoffFile> <originalWindowId> <originalTty>.
+import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { subagentsActive } from "../hooks/lib/handoff.mjs";
 
 const [, , handoffFile, windowId, originalTty] = process.argv;
@@ -21,11 +11,8 @@ const POLL_MS = 1500, TIMEOUT_MS = 180_000;
 // The original session counts as "still working" if its OWN transcript was written within this window
 // (it's mid-turn / mid-tool-call) — we leave it alone rather than risk closing live work.
 const ORIG_QUIET_MS = 12_000, SUBAGENT_ACTIVE_MS = 90_000;
-// Once the handoff is consumed (= injected into the fresh session's context), wait up to this long for
-// the fresh session to actually PRODUCE its first assistant turn (it boots with `claude 'Recap…'`, so it
-// genuinely reads the handoff and replies) before we close the original. If the fresh session never
-// emits a turn (e.g. it crashed, or a non-recap spawn), we close anyway after this grace so we don't
-// leave two windows forever — the handoff is already in its context, so there's no data loss.
+// After consumption, allow the fresh session this long to produce its first turn.
+// Close after the grace period even without a reply; the handoff is already loaded.
 const ENGAGE_GRACE_MS = 45_000;
 
 const handoff = () => { try { return JSON.parse(readFileSync(handoffFile, "utf8")); } catch { return null; } };
@@ -104,16 +91,16 @@ function closeWindow(id, tty) {
 }
 
 // Only run the close watcher when executed directly — importing this file (tests) must not block.
-const isMain = (() => { try { return import.meta.url === pathToFileURL(process.argv[1]).href; } catch { return false; } })();
+const IS_MAIN = isMain(import.meta.url);
 
-if (isMain) (async () => {
+if (IS_MAIN) (async () => {
   if (!handoffFile || !windowId) process.exit(0);
   const deadline = Date.now() + TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (consumed()) {
       await waitForTakeover(); // don't close until the fresh session has actually produced its recap turn
       // Final safety gate: never close a session that's still working. If the original is mid-turn or has
-      // live sub-agents, abort and leave it alive — the user closes it when ready (incident 2026-06-21).
+      // live sub-agents, abort and leave it alive — the user closes it when ready.
       if (originalStillWorking(handoff())) {
         process.stderr.write(`[trantor] baton-close: original session still working (recent activity / live sub-agents) — leaving it alive, NOT closing\n`);
         process.exit(0);

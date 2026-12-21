@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // #14264: helpers share the crew pane registry so the desktop can attach to their live output.
+import { isMain } from "../lib/is-main.mjs";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -116,7 +117,7 @@ export function main(args = process.argv.slice(2), env = process.env) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try { process.exitCode = main(); }
   catch (error) { console.error(`trantor helper: ${error.message}`); process.exitCode = 1; }
 }

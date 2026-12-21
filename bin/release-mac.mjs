@@ -1,7 +1,7 @@
+import { isMain } from "../lib/is-main.mjs";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { CHECKS } from "./drill-mac-checks.mjs";
 import { reportPath, validSha } from "./drill-mac-report.mjs";
 
@@ -80,7 +80,7 @@ export function buildMac(mode, args, {
   return result.status ?? 1;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   try { process.exitCode = buildMac(process.argv[2], process.argv.slice(3)); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }

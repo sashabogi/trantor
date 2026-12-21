@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url';
+import { isMain } from "../lib/is-main.mjs";
 import { signedPost, sessionContext } from '../hooks/lib/api.mjs';
 
 export async function runPolicyDraft(args, { post = signedPost, context = sessionContext,
@@ -35,6 +35,6 @@ export async function runPolicyDraft(args, { post = signedPost, context = sessio
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = await runPolicyDraft(process.argv.slice(2));
 }

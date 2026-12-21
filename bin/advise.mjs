@@ -3,11 +3,11 @@
 // scrooge | crew | hybrid) from task difficulty × plan economics × context horizon.
 //   echo '{"task":"build X","packages":[{"title":"engine","difficulty":"hard"},…]}' | node bin/advise.mjs
 // Reads profile.json and Scrooge's registry + capabilities (read-only); exposed as `relay_advise`.
+import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { execSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { busDir, readConfig, resolveProject } from "../lib/project.mjs";
 import { loadCatalog, lookup as catalogLookup, effortParams, UNCATALOGUED_STATUS } from "../lib/model-catalog.mjs";
 import { benchedAt, loadSeatRecord } from "../lib/seat-record.mjs";
@@ -282,6 +282,6 @@ async function main() {
   console.log(JSON.stringify(out, null, 2));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = (await main()) ?? 0;
 }

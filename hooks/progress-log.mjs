@@ -3,6 +3,7 @@
 // file per commit and per card move, so a weeks-long session is not summarized only at the end
 // (#13871). Fail-silent by contract: never blocks or breaks the tool flow.
 import { execFileSync } from "node:child_process";
+import { isMain } from "../lib/is-main.mjs";
 import { appendProgress } from "./lib/current-state.mjs";
 import { gitCheckoutRoot } from "./lib/git-checkout.mjs";
 import { readStdinWithin, failOpenAfter } from "./lib/fail-open.mjs";
@@ -41,4 +42,4 @@ async function main() {
   if (line) appendProgress(gitCheckoutRoot(cwd) || cwd, line);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch(() => {}).finally(() => process.exit(0));
+if (isMain(import.meta.url)) main().catch(() => {}).finally(() => process.exit(0));

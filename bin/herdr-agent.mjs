@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Keep herdr alive across reboot; Trantor restores opted-in orchestrators after its server returns.
 // Server lifetime and conversation restore are separate: `trantor open` resumes the project session.
+import { isMain } from "../lib/is-main.mjs";
 import { existsSync, writeFileSync, unlinkSync, mkdirSync, chmodSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -194,4 +195,4 @@ if (cmd === "refresh-restore") {
 }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isMain(import.meta.url)) main();

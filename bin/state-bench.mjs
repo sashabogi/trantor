@@ -4,39 +4,14 @@
    log appended by the runner, a handoff record. A measurement tool that crashes on a format shift
    reports nothing; one that coerces silently reports a number that is not true. Both are worse
    than a typeof at the boundary. */
-// Trantor State P7 — the bench (TDD §8 Phase 2a, §7.5, §7.3).
-//
-// This is the only file in the project whose job is to say NO. Every other package makes the
-// harness work; this one is the thing that can tell us it does not, and so it is built on three
-// rules that are easy to write down and easy to violate by accident:
-//
-//   1. AN UNKNOWN IS NEVER A PASS. Every gate has three outcomes — pass, fail, and "could not be
-//      evaluated" — and the third exits non-zero like the second. A missing baseline, a run log
-//      that was never written, fewer than the required turns: each of those is a NO, not a shrug.
-//      A tool that reports green when it measured nothing is worse than no tool.
-//   2. NOTHING IS FABRICATED. There is no default, no estimate and no fallback number anywhere in
-//      here. A cost that the envelope did not carry is `null` and voids the ratio; it is never 0,
-//      because a 0 flatters the ≥5× gate.
-//   3. THE BASELINE IS A PRE-CONDITION, NOT A STEP. `requireBaseline()` runs before any
-//      measurement and checks the artifact is in the COMMITTED tree (`git cat-file -e HEAD:…`),
-//      not merely on disk. A 5× claim measured against a baseline captured afterwards is
-//      unfalsifiable, and a file that exists on disk is a file that could have been written after
-//      the run. Being in HEAD is the part that cannot be back-dated by the measurement.
-//
-//   node bin/state-bench.mjs --baseline --card <id> --transcript <path>   capture the baseline
-//   node bin/state-bench.mjs --run --card <id>            the Phase-2a gate, all seven checks
-//   node bin/state-bench.mjs --disturb --card <id> --file <p>   inject the §8.5 disturbance
-//   node bin/state-bench.mjs --patches [--from <jsonl>]   §7.3 malformed vs evidence, separately
-//   node bin/state-bench.mjs --handoffs 10                §8 Phase-1 field-drop gate
-//   node bin/state-bench.mjs --turns                      §8.7 turns-per-card, median over n≥3
-//   node bin/state-bench.mjs --report --card <id>         the comparison table
-//
-// Everything above the dispatch is pure and exported, so test/state/test-bench.mjs measures the
-// measurements rather than restating them.
+// State P7 bench (§8): unknown measurements fail; missing values are never fabricated.
+// Comparison gates require a baseline already committed before the run.
+// CLI: --baseline, --run, --disturb, --patches, --handoffs, --turns, --report.
+import { isMain } from "../lib/is-main.mjs";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { busDir, handoffDir, resolveProject } from "../lib/project.mjs";
 import { EVIDENCE_CODES, MALFORMED_CODES, stateError } from "../lib/state/schema.mjs";
 import { readJournal, readState, statePath } from "../lib/state/store.mjs";
@@ -53,17 +28,8 @@ export const SLOPE_TOLERANCE = 0.5;
 export const COST_FACTOR = 5;
 /** §8.4: a slope fitted over fewer turns than this is noise wearing a gate's clothes. */
 export const MIN_TURNS = 8;
-/**
- * Relative token prices, base input = 1: the published Anthropic multipliers (cache read 0.1×,
- * 5-minute cache write 1.25×, output 5× on the Opus/Sonnet ladder).
- *
- * These are an ASSUMPTION, not a measurement, which is why nothing reaches for them by default.
- * They exist because the alternative on an unpriced transcript is worse in a way that is easy to
- * miss: `input + output` is not a cost proxy when the prose path pays almost everything through
- * cache_read (card 6909: input 216, cache_read 14,535,924), so an unweighted token ratio comes out
- * near 1× and reads as "the design does nothing" for reasons that have nothing to do with the
- * design. Every report that uses these says `basis: weighted` and names them.
- */
+/** Optional relative prices: input 1, cache read 0.1, cache write 1.25, output 5.
+ * These are assumptions, never defaults; reports using them declare `basis: weighted`. */
 export const TOKEN_WEIGHTS = { input: 1, cache_read: 0.1, cache_creation: 1.25, output: 5 };
 /** §8.5: the step after a disturbance may read more input than the run's median — state changed —
  *  but a RE-READ BURST is a multiple, not a margin. Above this the seat re-oriented. */
@@ -147,25 +113,9 @@ export function fitSlope(values) {
 
 // ── the baseline: capture, and the pre-condition ──────────────────────────────────────────────
 
-/**
- * Decompose a CC transcript into per-turn rows.
- *
- * THE UNIT IS THE THING THIS FUNCTION CAN GET WRONG, so it is chosen out loud. §8.4 fits a slope
- * against turn index to ask whether context grows with the work. On the state path one turn is one
- * `claude -p` invocation — one model call carrying the assembled prefix. The comparable unit on
- * the prose path is therefore ONE MODEL CALL, i.e. one assistant row with usage, because that is
- * where the growing conversation is re-sent and re-read.
- *
- * The tempting alternative — group by user prompt — is wrong for a crew seat and wrong in the
- * flattering direction: a seat wakes twice and works for two hours, so grouping by prompt collapses
- * 108 model calls into 2 rows, erases the curve entirely, and hands the baseline a per-"turn"
- * figure that no state-path step will ever be compared against honestly. Measured on card 6909:
- * 2 rows by prompt, 108 by call. `--unit prompt` keeps the other reading available for a session
- * that really is prompt-driven; it is never the default.
- *
- * @returns {{turn:number, ts:number, cost_usd:number|null, input:number, output:number,
- *            cache_read:number, cache_creation:number, assistant_rows:number}[]|null}
- */
+/** One assistant usage row is one model call, comparable to one state-path invocation.
+ * Grouping by prompt hides context growth; it remains an explicit --unit prompt option.
+ * @returns {{turn:number, ts:number, cost_usd:number|null, input:number, output:number, cache_read:number, cache_creation:number, assistant_rows:number}[]|null} */
 export function perTurnFromTranscript(path, { unit = "call" } = {}) {
   let raw;
   try { raw = readFileSync(path, "utf8"); } catch { return null; }
@@ -206,11 +156,8 @@ function isToolResult(row) {
   return c.some(part => part && typeof part === "object" && part.type === "tool_result");
 }
 
-/** The rows a MEASUREMENT gate may read: every row except one the time box cut short (#7135).
- *  A cut row is honest — recordStep keeps its absent cost null and its cache_read 0 — and §8.7
- *  needs it to find the cut, but it measured nothing: its 0 is not a cache miss and its null is
- *  not a price. Gates 3, 4 and 5 filter through here so one boxed turn neither reads as preamble
- *  drift nor voids a whole run's cost basis; §8.6 and §8.7 keep the full record. */
+/** Exclude time-boxed rows from measurement gates: absent cost/cache data is not a measurement.
+ * Evidence and runway gates retain these rows to detect the cut (#7135). */
 export function measurableSteps(steps) {
   return (Array.isArray(steps) ? steps : []).filter(s => s?.cut !== true);
 }
@@ -230,14 +177,8 @@ export function totals(rows) {
   return out;
 }
 
-/**
- * GATE 1 (§8, Phase 2a) — the pre-condition, checked before a single measurement runs.
- *
- * Existence on disk is not the test. The artifact has to be in the committed tree, because the
- * whole point of §7.5 is that the baseline cannot have been produced to fit the result. A file in
- * the working tree could have been written thirty seconds ago by the run it is judging; a blob
- * reachable from HEAD could not.
- */
+/** Gate 1: require the baseline in the committed tree, not merely on disk,
+ * so the measured run cannot manufacture its own comparison (§7.5). */
 export function requireBaseline({ project, card, repo = REPO }) {
   const doc = baselineDoc(card, repo);
   const rel = doc.startsWith(`${repo}/`) ? doc.slice(repo.length + 1) : doc;
@@ -301,16 +242,8 @@ export function baselineMarkdown({ project, card, transcript, rows, capturedAt, 
 
 // ── gate 3: the cache actually hit ────────────────────────────────────────────────────────────
 
-/**
- * GATE 3 (§8) — `cache_read_input_tokens > 0` on every step after the first.
- *
- * This is the check that catches the §0 assumption breaking silently. A zero here means the
- * assembled preamble drifted between turns, prefix caching never engaged, and the cost claim is
- * void even when the totals happen to look fine — which they can, on a short run, for entirely
- * unrelated reasons. The first step is exempt because there is nothing before it to have cached.
- * Cut rows are excluded before any of this (measurableSteps): a boxed turn's cache_read 0 is an
- * absence of measurement, not a miss.
- */
+/** Gate 3: every measured step after the first must hit the prefix cache.
+ * Exclude cut rows; their zero cache count means no measurement, not a miss. */
 export function checkCache(steps) {
   const rows = measurableSteps(steps);
   if (rows.length < 2) {
@@ -332,18 +265,8 @@ export function checkCache(steps) {
 
 // ── gate 4: the cost curve ────────────────────────────────────────────────────────────────────
 
-/**
- * GATE 4 (§8) — per-turn cost flat against turn index, total ≥COST_FACTOR× below the baseline.
- *
- * Reports the ratio it MEASURES. If that comes out at 2×, 2× is the answer and the design has a
- * problem worth knowing about; a bench that only knows how to agree is not a gate. When no row
- * carries a price the ratio is computed on total tokens and says so in `basis`, because tokens are
- * a real measurement and a price derived from a rate card we did not record is not.
- *
- * Cut rows are excluded first (measurableSteps): one boxed turn's null price used to void
- * `cost_usd` for the ENTIRE run through totals(), silently downgrading a measured-dollar result
- * to an estimate — the unfalsifiability the PRD forbids (#7135).
- */
+/** Gate 4: measure a flat cost curve and a total at least COST_FACTOR below baseline.
+ * Report the actual ratio and basis; exclude cut rows before choosing dollar or token totals. */
 export function costGate(steps, baselineRows, opts = {}) {
   const factor = opts.factor ?? COST_FACTOR;
   const minTurns = opts.minTurns ?? MIN_TURNS;
@@ -390,19 +313,8 @@ export function costGate(steps, baselineRows, opts = {}) {
 
 // ── gate 5: the disturbance ───────────────────────────────────────────────────────────────────
 
-/**
- * GATE 5 (§8) — after the card and a file are mutated mid-run, the NEXT step acts on current
- * state: no re-read burst, no invented recovery step.
- *
- * Two assertions, because either alone is cheatable. The token bound catches the burst (a seat
- * that quietly re-read half the worktree), and the action check catches the cheaper failure the
- * bound cannot see: one small `Read` that says the state block did not carry, so the seat went
- * back to the filesystem to find out where it was.
- *
- * Cut rows are excluded first (measurableSteps): a boxed turn's zeroed measurements are not a
- * recovery step — if the row after a disturbance was cut, this check reports NO_NEXT_STEP rather
- * than passing on a turn that never ran.
- */
+/** Gate 5: the next measured step must act on disturbed state without a re-read burst.
+ * Check both token bounds and actions; a cut next step cannot count as recovery. */
 export function disturbanceCheck(steps, opts = {}) {
   const rows = measurableSteps(steps);
   const marks = rows.map((s, i) => (s.disturbed ? i : -1)).filter(i => i >= 0);
@@ -433,17 +345,9 @@ export function disturbanceCheck(steps, opts = {}) {
 
 // ── gate 6: the evidence pipeline, live ───────────────────────────────────────────────────────
 
-/**
- * item → rev, BY REPLAYING THE OPS JOURNAL (§4.4, §8.6).
- *
- * Items carry no `rev` and must not gain one: the journal is one accepted patch per line, in
- * order, each with the rev it produced, which is exactly the information a rev field would have
- * duplicated. Replaying it costs a loop and adds nothing to the schema.
- *
- * An item that leaves `done` loses its rev — it did not land — and one that returns takes the new
- * one, because the evidence that matters is the evidence at the rev it landed on THIS time.
- * @returns {Map<string, number>} id → the rev at which it entered `done`
- */
+/** Replay accepted journal ops to find the rev when each item last entered done.
+ * Leaving done removes its rev; returning records the new landing.
+ * @returns {Map<string, number>} id → the rev at which it entered `done` */
 export function itemRevsFromJournal(journal) {
   const landed = new Map();
   for (const entry of journal || []) {
@@ -464,14 +368,8 @@ export function itemRevsFromJournal(journal) {
   return landed;
 }
 
-/**
- * GATE 6 (§8) — the evidence pipeline is live, not theoretical.
- *
- * Three claims, and the third is the one that matters: at least one real gate ran with a
- * `verify.cmd` recorded; every item in `done` has green evidence at the rev it landed on; and at
- * least one `move → done` was REJECTED with a failure tail. A run where nothing was ever rejected
- * has not tested the rule — it has only shown that a green path stays green.
- */
+/** Gate 6: require a real verify.cmd, green evidence at every done rev,
+ * and a rejected done transition with a failure tail to prove enforcement. */
 export function evidenceAudit({ state, journal, steps }) {
   const revs = itemRevsFromJournal(journal);
   const byRev = new Map();
@@ -513,17 +411,8 @@ export function seatClass(seat) {
   return /(^|[:/-])claude\b/.test(String(seat || "")) ? "enforced" : "prompt";
 }
 
-/**
- * §7.3 / §8 — the invalid-patch budget, with the two classes reported SEPARATELY.
- *
- * `UNVERIFIED_DONE` and `NEEDS_GATE` are not malformed output: the patch was well-formed and the
- * CODE was wrong, which is the system working. Counting them would trip the circuit breaker on the
- * healthiest seat there is — one writing perfect patches against a failing test — and drop it back
- * to the transcript path precisely when the evidence loop is doing its job. Hence two columns.
- *
- * A record is `{seat, code, retry_code, class?}`; the budget is measured AFTER one retry, so a
- * record that failed once and passed on the retry is not an invalid patch.
- */
+/** Measure malformed patches after one retry, separately from evidence failures.
+ * UNVERIFIED_DONE and NEEDS_GATE reflect bad code, not malformed output (§7.3). */
 export function classifyPatches(records) {
   const classes = { enforced: null, prompt: null };
   for (const rec of records || []) {
@@ -548,13 +437,8 @@ export function classifyPatches(records) {
 
 // ── Phase 1: the handoff field-drop gate ──────────────────────────────────────────────────────
 
-/**
- * The set of FIELDS an object carries, as dotted paths. Dynamic key spaces (`files`, `ext`) can
- * collapse to a `*` segment: when the comparison object has to be re-derived at audit time, git
- * has moved since the handoff and a literal path diff would report every changed file as a
- * "dropped field", which is noise dressed as a failure. The shape is what #6528 threatened and
- * what this gate is for.
- */
+/** Compare dotted field paths; collapse dynamic files/ext keys to wildcard segments
+ * so changing filenames do not masquerade as dropped handoff fields. */
 export function fieldPaths(obj, { collapse = [], prefix = "" } = {}) {
   const out = new Set();
   const walk = (node, path) => {
@@ -570,14 +454,8 @@ export function fieldPaths(obj, { collapse = [], prefix = "" } = {}) {
   return out;
 }
 
-/**
- * §8 Phase 1 — 10 real handoffs carry a schema-valid STATE with 0 dropped fields.
- *
- * Two ways to fail, and one deliberate STRICTNESS. §8 says exit non-zero on a null `state` where
- * the seat had a card and a dirty worktree; the record does not store its card, so this checks
- * `gitStatus` alone — a dirty worktree with no state fails. That is stricter than §8, which is the
- * safe direction for a falsification tool: it can accuse a clean case, never excuse a real drop.
- */
+/** Phase 1: ten real handoffs must carry schema-valid state with no dropped fields.
+ * A dirty worktree without state fails, even when the record lacks a card ID. */
 export function handoffAudit(records, { readSource } = {}) {
   const results = [];
   for (const rec of records || []) {
@@ -623,13 +501,8 @@ export function wasCut(rows) {
   return (rows || []).some(r => r?.cut === true);
 }
 
-/**
- * §8.7 — median turns-per-card on the state path vs the baseline path, over n ≥ MIN_CARDS.
- *
- * With fewer cards the gate CARRIES FORWARD: the number is recorded and the gate stays open into
- * the next phase. It does not pass. One card is an anecdote, and a metric that can be satisfied by
- * an anecdote is not a gate — so "not enough data" exits non-zero like any other unknown.
- */
+/** Compare median turns per card across at least MIN_CARDS (§8.7).
+ * With fewer cards, report the count and keep the gate open; insufficient data is not a pass. */
 export function turnsGate(pairs, { minCards = MIN_CARDS } = {}) {
   const usable = (pairs || []).filter(p => p.state?.length && p.baseline?.length)
     .map(p => ({
@@ -643,12 +516,8 @@ export function turnsGate(pairs, { minCards = MIN_CARDS } = {}) {
     out.message = `n=${usable.length} card(s) with both paths recorded; §8.7 wants ≥${minCards}. The medians are recorded on the card and this gate CARRIES FORWARD to the next phase — it is not waived.`;
     return out;
   }
-  // Runway is only a question for a run something STOPPED. A state run that reached its own end has
-  // no runway problem, and scoring it against a baseline that WAS stopped inverts the metric — the
-  // better the state path does, the worse this reads. That is not hypothetical: the first real
-  // Phase-2a run finished card #6448 in ONE turn against a 149-turn baseline that never finished,
-  // and this gate called it FEWER_TURNS (#8066). The regression §8.7 exists to catch is the state
-  // path being cut EARLIER than the prose path, and that still fails below.
+  // Only interrupted runs have a runway limit; completed runs must not fail for finishing early.
+  // A state run cut earlier than the prose baseline still fails (#8066).
   const stopped = usable.filter(u => u.state_cut);
   out.cut_n = stopped.length;
   if (!stopped.length) {
@@ -671,13 +540,8 @@ export function evaluateRun({ project, card, repo = REPO, ...opts }) {
   const gates = [];
   const base = requireBaseline({ project, card, repo });
   gates.push({ n: 1, name: "baseline committed (§7.5)", ok: base.ok, code: base.code ?? null, message: base.ok ? `${base.doc} in HEAD · ${base.rows.length} baseline turns` : base.message });
-  // §7.5 exists so the >=5x CLAIM cannot be made against a number recorded after the fact, and that
-  // still holds: with no baseline the phase does NOT open and this run cannot pass. But halting here
-  // also blocked gates 3, 5 and 6 — which read the state run alone and never touch the baseline — so
-  // "does the evidence pipeline work at all" was unanswerable for any card without prose-path
-  // history. Since every card that HAS a baseline is now done, that was every card worth asking
-  // about. The unfalsifiability guard is kept where it belongs (gates 4 and 7, the comparisons) and
-  // the mechanism gates are allowed to report.
+  // Without a committed baseline, comparisons cannot pass, but independent mechanism gates
+  // still report cache, disturbance, and evidence results (§7.5).
   const noBaseline = !base.ok;
 
   const steps = readJsonl(runPath(project, card));
@@ -904,9 +768,9 @@ function cmdRun(project, repo, { report = false } = {}) {
   process.exit(verdict.ok ? 0 : 1);
 }
 
-const isMain = (() => { try { return import.meta.url === pathToFileURL(process.argv[1] || "").href; } catch { return false; } })();
+const IS_MAIN = isMain(import.meta.url);
 
-if (isMain) {
+if (IS_MAIN) {
   const project = val("--project") || resolveProject(process.cwd());
   // Where the COMMITTED artifact lives and whose HEAD gate 1 reads. Defaults to this checkout; a
   // test drives the pre-condition against a temp repo through it, which is the only way to prove

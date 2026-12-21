@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The shell calls this before every destructive turn sweep (#10497).
+import { isMain } from "../lib/is-main.mjs";
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 
 export function snapshotBeforeCut(workDir, reason = "stall") {
   const git = args => {
@@ -30,7 +30,7 @@ export function snapshotBeforeCut(workDir, reason = "stall") {
     return { ok: true, files, sha: git(["rev-parse", "HEAD"]).trim() };
   } catch (e) { return { ok: false, error: e.message }; }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   const result = snapshotBeforeCut(process.argv[2], process.argv[3]);
   if (!result.ok) console.error(`cut snapshot failed: ${result.error}`);
   process.exit(result.ok ? 0 : 1);

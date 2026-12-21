@@ -1,21 +1,9 @@
 #!/usr/bin/env node
-// trantor genesis-kickoff [<project>] — which boot prompt a WOKEN orchestrator gets (#6112).
-//
-// Two paths into a project (operator ruling 2026-09-02 23:15). Path A, blank: the orchestrator
-// wakes plainly and works iteratively with the operator. Path B, from a brief: the PRD sits in
-// docs/PRD.md and the wake CONVENES the crew review (/trantor:prd-review) before anything is
-// built. Waking an adopted project that has docs/PRD.md and no build cards takes path B too, so
-// a project that parked with its PRD in place needs no re-genesis: the next Wake convenes it.
-//
-// The decision needs two facts only the CLI holds together — the checkout's durable docs/PRD.md
-// and the project's SIGNED board — so it lives here. The desktop app (genesis sheet, sidebar
-// Wake, workspace open) runs this in the checkout and relays the one line it prints; on exit 1
-// the app types its own plain wake instead. A board that cannot be read therefore fails CLOSED
-// to the plain wake, never to a review nobody verified was due: the plain-woken orchestrator
-// still sees docs/PRD.md and the CLAUDE.md pointer and can convene by hand.
+// #6112: a PRD with no build cards triggers crew review; other wakes use the plain prompt.
+// Decide from the checkout and signed board; unreadable boards fall back to a plain wake.
+import { isMain } from "../lib/is-main.mjs";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { loadIdentity, signedGet } from "../hooks/lib/api.mjs";
 import { ensureEnrolled as enrollViaOwnerInvite } from "../lib/enroll.mjs";
 import { hostId, resolveHub, resolveProject } from "../lib/project.mjs";
@@ -33,6 +21,8 @@ const PRE_BUILD_TITLE = /^(genesis:|prd review:|tdd review:)/i;
 const CONVERSATION_SOURCES = new Set(["session", "cc-subagent", "cc-bg-agent"]);
 
 export function isBuildCard(task) {
+  // SAFETY: board rows may be null or scalar; reject them before reading card fields.
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof
   if (!task || typeof task !== "object") return false;
   const phase = String(task.phase || "").trim().toLowerCase();
   if (phase === "build") return true;
@@ -52,12 +42,8 @@ export function selectGenesisKickoff({ dir, tasks }) {
 
 async function readBoard(project) {
   const hub = resolveHub(project);
-  // Sign as the identity the orchestrator in this checkout will use (RELAY_SESSION when a runner
-  // set one, else host:project). On an enforce hub that identity may be brand new for a project
-  // `trantor new` made seconds ago, and TOFU is refused there — so enrol the way crew seats and
-  // genesis itself do: the operator's owner key mints a project-scoped invite and this identity
-  // spends it. A no-op when the hub already knows us; a soft failure when it does not, in which
-  // case the signed read below reports the refusal and the caller falls back.
+  // Enrol a new wake identity through the owner invite before reading the signed board.
+  // On failure, the read reports refusal and the caller falls back to a plain wake.
   const session = process.env.RELAY_SESSION
     || (process.env.RELAY_AGENT ? `${process.env.RELAY_AGENT}:${project}` : `${hostId()}:${project}`);
   const identity = loadIdentity(session);
@@ -89,4 +75,4 @@ async function main() {
   console.log(selectGenesisKickoff({ dir, tasks: board.tasks }));
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (isMain(import.meta.url)) await main();

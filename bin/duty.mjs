@@ -13,9 +13,10 @@
 // RELAY_DUTY_SESSION makes the hub DM this seat when mail sits undelivered or the overseer warns.
 // The SEAT only triages: relay, wake, annotate, human only for real decisions. It runs under the
 // same crew-runner as crew seats, with a triage doctrine instead of "work your card".
+import { isMain } from "../lib/is-main.mjs";
 import { spawn, execSync, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, rmSync, unlinkSync } from "node:fs";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadOrCreate } from "../lib/identity.mjs";
@@ -35,7 +36,7 @@ const DUTY_LABEL = "com.trantor.duty";
 const DUTY_PLIST = join(homedir(), "Library", "LaunchAgents", `${DUTY_LABEL}.plist`);
 
 const argv = process.argv.slice(2);
-const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const IS_MAIN = isMain(import.meta.url);
 const cmd = argv[0] || "status";
 const val = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? (argv[i + 1] || d) : d; };
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // trantor patrol — machine-wide crew/resource report. It never kills live processes.
+import { isMain } from "../lib/is-main.mjs";
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join, basename, dirname, resolve, sep } from "node:path";
 import { homedir } from "node:os";
@@ -237,7 +238,7 @@ export async function runPatrol({ args = [], resources = null, env = process.env
   return json ? `${JSON.stringify(report, null, 2)}\n` : formatHuman(report);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   runPatrol({ args: process.argv.slice(2) })
     .then(s => process.stdout.write(s))
     .catch(() => process.stdout.write(formatHuman(buildPatrolReport())));

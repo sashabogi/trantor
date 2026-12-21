@@ -4,13 +4,13 @@
 // transcript rows, herdr state, ledger files — never exit codes alone (unit-green/seams-red is the
 // lesson). --keep keeps the world; TRANTOR_DRILL_RESULT/_APP/_WORLD override result path, app, scratch.
 
+import { isMain } from "../lib/is-main.mjs";
 import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 
-import { pathToFileURL } from "node:url";
 import { DrillReport } from "./drill-report.mjs";
 import { sessionContext } from "../hooks/lib/api.mjs";
 import { runAppDrills, crewWorkspaceDrill, checkSocketHome } from "./drill-seams.mjs";
@@ -574,6 +574,6 @@ process.exitCode = fail === 0 ? report.exitCode() : 1;
 console.log(`\n${process.exitCode === 0 ? G + "DRILL GREEN" : Rd + "DRILL RED"}${R} — ${pass} passed, ${fail} failed, ${skip} skipped`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   await main();
 }

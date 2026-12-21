@@ -3,11 +3,11 @@
 // grants), wait for it, print its output, and always close the Terminal window it opened. Port of the
 // operator's ~/.agent-bus/bin/term-run: a temp .command file is opened with `open -g -a Terminal`,
 // output is captured to a file, the exit code lands in a done file, and the window is closed by tty.
+import { isMain } from "../lib/is-main.mjs";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export const USAGE = "usage: trantor term-run [--timeout N] -- <command...>";
 const DEFAULT_TIMEOUT = 900;
@@ -82,7 +82,7 @@ export async function main(args = process.argv.slice(2), env = process.env) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   main().then(code => { process.exitCode = code; })
     .catch(error => { console.error(`trantor term-run: ${error.message}`); process.exitCode = 1; });
 }

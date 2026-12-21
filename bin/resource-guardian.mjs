@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from "../lib/is-main.mjs";
 import { setTimeout as sleep } from 'node:timers/promises';
 import { busDir } from '../lib/project.mjs';
 import { createGuardianRuntime } from '../lib/guardian/runtime.mjs';
@@ -25,6 +24,6 @@ export async function main(args = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

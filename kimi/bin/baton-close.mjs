@@ -1,14 +1,9 @@
 #!/usr/bin/env node
-// trantor/kimi baton-close — the second half of the baton pass, Kimi Code port. Runs DETACHED,
-// armed by the handoff hook. Waits until the FRESH session has consumed the handoff (consumed:true
-// on the handoff file), THEN closes the ORIGINAL session's Terminal window.
-// NON-DESTRUCTIVE by contract (incident 2026-06-21): never force-kills; runs only for opt-in
-// auto-close or a manual baton; waits for the fresh session's first real turn (a loop event in its
-// wire.jsonl at/after the claim); re-validates the window's tty; ABORTS if the original is still
-// working (recent wire activity or live sub-agents). Args: <handoffFile> <originalWindowId> <originalTty>
+// Opt-in Kimi baton close waits for takeover, validates the tty, and aborts on original activity.
+// Never force-kill. Args: <handoffFile> <originalWindowId> <originalTty>.
+import { isMain } from "../../lib/is-main.mjs";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { subagentsActive } from "./lib/handoff.mjs";
 
 const [, , handoffFile, windowId, originalTty] = process.argv;
@@ -85,9 +80,9 @@ function closeWindow(id, tty) {
   try { execSync(`osascript -e ${JSON.stringify(`tell application "Terminal" to close (first window whose id is ${id})`)}`, { timeout: 3000 }); return true; } catch { return false; }
 }
 
-const isMain = (() => { try { return import.meta.url === pathToFileURL(process.argv[1]).href; } catch { return false; } })();
+const IS_MAIN = isMain(import.meta.url);
 
-if (isMain) (async () => {
+if (IS_MAIN) (async () => {
   if (!handoffFile || !windowId) process.exit(0);
   const deadline = Date.now() + TIMEOUT_MS;
   while (Date.now() < deadline) {

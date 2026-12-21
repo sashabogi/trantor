@@ -2,11 +2,11 @@
 // trantor seats — declare which project lives in which directory, see which ones are missing, and
 // put them back after a reboot that reopened every window in $HOME. Run with no arguments for the
 // full command list.
+import { isMain } from "../lib/is-main.mjs";
 import { existsSync, writeFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { busDir, devRootFor } from "../lib/project.mjs";
 import { programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import {
@@ -18,7 +18,7 @@ const args = process.argv.slice(2);
 const sub = args[0] || "status";
 const flag = (n) => args.includes(`--${n}`);
 const rest = args.slice(1).filter(a => !a.startsWith("--"));
-const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const IS_MAIN = isMain(import.meta.url);
 
 const G = "\x1b[32m", O = "\x1b[1;38;5;208m", D = "\x1b[2m", R = "\x1b[0m";
 const LABEL = "com.trantor.seats";

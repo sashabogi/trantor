@@ -2,8 +2,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../lib/is-main.mjs";
 import { stableNodeExec } from "../lib/launch-node.mjs";
 import { reloadLaunchAgent, programArgumentsXml, serviceLauncherPath, writeServiceLauncher } from "../lib/launchd.mjs";
 import { busDir, hostId, knownProjects, localProjectNames, readConfig, resolveHub, resolveProjectInfo } from "../lib/project.mjs";
@@ -405,6 +406,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+if (isMain(import.meta.url)) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

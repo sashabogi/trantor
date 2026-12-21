@@ -15,10 +15,11 @@
 // KeepAlive + RunAtLoad use a 30s crash throttle; installation never enrolls a new identity.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from "node:fs";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createConnection } from "node:net";
+import { isMain } from "../lib/is-main.mjs";
 import { load } from "../lib/identity.mjs";
 import { sfetchJson } from "../lib/signed-fetch.mjs";
 import { busDir, hostId, readConfig } from "../lib/project.mjs";
@@ -438,4 +439,4 @@ async function main() {
   } else throw new Error("usage: node bin/wake-nudge.mjs up|down|status|run|once [--hub URL]");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (isMain(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

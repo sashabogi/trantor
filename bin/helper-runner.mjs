@@ -1,8 +1,8 @@
 // #14264: keep a short exit summary in the registry, then retire only this helper pane.
+import { isMain } from "../lib/is-main.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { readRows, writeRows, dropState } from "./crew/state.mjs";
 import { closePane, herdrCall } from "./crew/herdr.mjs";
 import { herdrReportArgs } from "../lib/herdr-integration.mjs";
@@ -27,6 +27,6 @@ export async function runHelper(pane, command, env = process.env, retentionMs = 
   if (closePane(ctx, pane)) dropState(ctx, row.project, "helper", "", pane);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   await runHelper(process.argv[2], process.argv.slice(3));
 }

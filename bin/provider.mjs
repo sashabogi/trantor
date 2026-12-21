@@ -3,11 +3,12 @@
 // provider configured there (or declared here) becomes a seat with no code change (#6390).
 //   status [--json] · login <name> · verify <name> --key … (writes nothing) · add <name> [--key …]
 //   [--plan …] [--label …] [--base-url <url> [--models m1,m2]] · remove <name> [--credentials]
+import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, appendFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { execSync, spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { buildRoster, loadWorld } from "./advise.mjs";
 import { providerStatus, providerVerify, PROVIDERS } from "../lib/providers.mjs";
 import { backendFor, putSecret, dropSecret } from "../lib/secrets.mjs";
@@ -272,7 +273,7 @@ function loginProvider(name) {
   console.log(`\n${C.dim}re-check it live:${C.off} trantor provider status`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   const [, , sub, ...rest] = process.argv;
   const opts = {}; const pos = [];
   for (let i = 0; i < rest.length; i++) {

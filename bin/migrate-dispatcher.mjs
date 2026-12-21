@@ -1,6 +1,6 @@
 #!/usr/bin/env node
+import { isMain } from "../lib/is-main.mjs";
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
 import { PgStore } from '../lib/store-pg.mjs';
 import { DISPATCHER_MIGRATION_ID, DISPATCHER_MIGRATION_LOCK_SQL,
   DISPATCHER_SCHEMA_SQL, DISPATCHER_SCHEMA_VERSION } from '../lib/dispatcher/store.mjs';
@@ -45,6 +45,6 @@ async function main() {
   } finally { await pool.end(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main().catch(error => { process.stderr.write(`Dispatcher migration failed: ${error.message}\n`); process.exitCode = 1; });
 }

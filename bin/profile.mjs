@@ -1,21 +1,10 @@
 #!/usr/bin/env node
-// trantor quota profile — declare what plan each provider runs on, once.
-// The Advisor uses this to pick execution modes (plans can't be detected reliably).
-//
-//   node bin/profile.mjs                       # show current profile
-//   node bin/profile.mjs set claude=max codex=plus gemini=tier kimi=coding-plan deepseek=api
-//   node bin/profile.mjs set claude=pro        # update one provider
-//
-// Plan vocabulary (free-form, but these mean something to the Advisor):
-//   api          — pay per token (offload aggressively; every orchestrator token is money)
-//   pro | plus | tier | coding-plan — a capped subscription (~$20-ish: crew is the only path
-//                  for real builds; the plan's quota is a scarce budget)
-//   max | max-5x | max-20x | ultra — high-tier subscription (cost moot; context horizon decides)
-//   none         — provider not available on this machine
+// Declare provider plans for the Advisor: api, capped subscriptions, high tiers, or none.
+// Usage: node bin/profile.mjs [set claude=max codex=plus ...].
+import { isMain } from "../lib/is-main.mjs";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
-import { pathToFileURL } from "node:url";
 
 const FILE = join(homedir(), ".agent-bus", "profile.json");
 const KNOWN = ["claude", "codex", "gemini", "kimi", "deepseek", "opencode"];
@@ -36,8 +25,8 @@ const [, , cmd, ...args] = process.argv;
 // is-main guard: compare against a PROPERLY ENCODED file URL. A hand-built `file://${argv[1]}` is raw
 // text, but import.meta.url is percent-encoded — so any URL-reserved char in the install path (most
 // commonly a SPACE, e.g. ".../Application Support/...") made this false and silently skipped main (exit 0,
-// no write). pathToFileURL is the canonical Node idiom. See regression in test-handoff.mjs / test.mjs.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// no write). The shared guard also handles globally linked installs (#17516).
+if (isMain(import.meta.url)) {
   const prof = loadProfile();
   prof.providers ||= {};
   if (cmd === "set") {
