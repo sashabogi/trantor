@@ -15,7 +15,22 @@ import { fetchBalances, fmtBalance, kimiWeeklyWindow } from '../../lib/balances.
 const FIXTURES = new URL('./fixtures/', import.meta.url);
 const WEEKLY_WIRE = new URL('kimi-weekly-wire.jsonl', FIXTURES).pathname;
 const GENERIC_WIRE = new URL('kimi-generic-failure-wire.jsonl', FIXTURES).pathname;
-const USAGES = JSON.parse(readFileSync(new URL('kimi-usages-weekly.json', FIXTURES), 'utf8'));
+// #17509: the recorded answer is dated Dec 2026. Shift it relative to now so these assertions hold
+// whenever the suite runs — once the fixture's reset had really passed, fmtReset said "soon" for a
+// window that had already rolled over, and the suite went time-bombed instead of red.
+const RAW_USAGES = JSON.parse(readFileSync(new URL('kimi-usages-weekly.json', FIXTURES), 'utf8'));
+const SHIFT = Date.now() - Date.parse('2026-12-10T19:00:00Z');
+const shift = (iso) => new Date(Date.parse(iso) + SHIFT).toISOString();
+const USAGES = {
+  ...RAW_USAGES,
+  usage: { ...RAW_USAGES.usage, resetTime: shift(RAW_USAGES.usage.resetTime) },
+  limits: RAW_USAGES.limits.map((l) => ({ ...l, detail: { ...l.detail, resetTime: shift(l.detail.resetTime) } })),
+  usages: {
+    limit_5h: { ...RAW_USAGES.usages.limit_5h, reset_time: shift(RAW_USAGES.usages.limit_5h.reset_time) },
+    limit_7d: { ...RAW_USAGES.usages.limit_7d, reset_time: shift(RAW_USAGES.usages.limit_7d.reset_time) },
+  },
+};
+const WEEKLY_RESET = shift(RAW_USAGES.usage.resetTime);
 const BANNER = 'kimi version 2.7.2\nerror: failed to run prompt: Prompt turn ended with reason: failed\nSee log: /root/.kimi-code/logs/kimi-code.log';
 const T_END = 1796929185371;
 const SINCE = T_END - 4000, UNTIL = T_END + 1000;
@@ -97,7 +112,7 @@ test('a generic provider failure is not a weekly wall', t => {
 
 test('balances: the weekly window wins over a fresh 5h window', () => {
   const minutes = (l) => Number(l.window.duration);
-  assert.deepEqual(kimiWeeklyWindow(USAGES, minutes), { remainingPct: 0, resetTime: '2026-12-12T04:43:32.542640Z' });
+  assert.deepEqual(kimiWeeklyWindow(USAGES, minutes), { remainingPct: 0, resetTime: WEEKLY_RESET });
   const ratioOnly = { usages: { limit_7d: { used_ratio: 0.4, reset_time: 'r' } } };
   assert.deepEqual(kimiWeeklyWindow(ratioOnly, minutes), { remainingPct: 60, resetTime: 'r' });
   assert.equal(kimiWeeklyWindow({ usage: { resetTime: 'x' } }, minutes), null, 'no weekly figure: null, never a guess');
@@ -120,6 +135,5 @@ test('balances: the collector row reads the spent weekly window, and the park re
   assert.equal(row.detail, '0% left in 7-day window (5h window 100% left)');
   assert.match(fmtBalance(row), /: 0% left in 7-day window · resets /);
   assert.doesNotMatch(fmtBalance(row), /100% left/);
-  const now = Date.parse('2026-12-10T19:00:00Z');
-  assert.equal(quotaResetAt([row], now), Date.parse('2026-12-12T04:43:32.542640Z'));
+  assert.equal(quotaResetAt([row], Date.now()), Date.parse(WEEKLY_RESET));
 });

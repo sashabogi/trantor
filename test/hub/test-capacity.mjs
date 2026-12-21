@@ -216,5 +216,31 @@ try {
   await hub.stop();
 }
 
+// #17509 — the pure views. Kimi answers ISO reset strings, which a Number() read dropped to null
+// (the ledger never printed a Kimi reset); and a collector re-serving a dead last-good row published
+// ok:true over it, which read "2% left" for three days after the login died.
+{
+  const { providerBudgetState, budgetsView } = await import("../../lib/capacity.mjs");
+  const nowMs = Date.now();
+  const live = { provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 96, resetTime: new Date(nowMs + 5 * 86400e3).toISOString() };
+  const [row] = budgetsView({ state: { balancesByMachine: { netcup: { ts: nowMs, entries: [live] } } }, nowMs }).providers;
+  ok(row.resetTime === nowMs + 5 * 86400e3, "an ISO resetTime (Kimi's shape) reaches the ledger as epoch ms");
+  ok(providerBudgetState(row, { nowMs }).usable === true && row.low === false, "a live quota row is a budget");
+
+  const REJECTED = "Kimi Code token refresh rejected (HTTP 400 invalid_grant); log in to Kimi Code again";
+  const mac = { provider: "kimi", label: "Kimi Code", kind: "quota", ok: true, via: "oauth", remainingPct: 2,
+    resetTime: new Date(nowMs - 2 * 86400e3).toISOString(), stale: true, observedAt: nowMs - 3 * 86400e3, ageMs: 3 * 86400e3,
+    probeError: REJECTED, error: REJECTED };
+  const [macRow] = budgetsView({ state: { balancesByMachine: { MacBook: { ts: nowMs, entries: [mac] } } }, nowMs }).providers;
+  ok(macRow.probeError === REJECTED && macRow.observedAt === mac.observedAt, "the collector's last-good marker rides along to the ledger");
+  const dead = providerBudgetState(macRow, { nowMs });
+  ok(dead.usable === false && dead.state === "signed_out" && dead.detail.startsWith("Kimi Code token refresh rejected"),
+    `a kept row outlived by its window is the probe failure it carries — never "2% left" (got ${JSON.stringify(dead)})`);
+  const fresh = providerBudgetState({ ...mac, observedAt: nowMs - 60e3, resetTime: nowMs + 5 * 86400e3 }, { nowMs });
+  ok(fresh.usable === true, "a kept reading inside its horizon with its window still open remains a budget");
+  const expiredRow = { provider: "kimi", label: "Kimi Code", kind: "quota", ok: false, via: "oauth", reason: "token_expired", error: "Kimi Code login token expired; open Kimi Code to refresh" };
+  ok(providerBudgetState(expiredRow, { nowMs }).state === "signed_out", "an expired Kimi token reads signed out — no seat is routed there");
+}
+
 console.log(`\ntest-capacity: ${passed} passed`);
 process.exit(0);
