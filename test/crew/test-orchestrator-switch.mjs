@@ -291,7 +291,7 @@ test("a busy or unreadable boundary never fences or ends the predecessor", async
 test("serialization excludes a second process and releases after failures", async t => {
   const { runtime } = machine(t, { busy: true });
   const release = lockSwitch(runtime.lockDirectory, "demo");
-  await assert.rejects(switchOrchestrator({ project: "demo", agent: "codex" }, runtime), /already running/);
+  await assert.rejects(switchOrchestrator({ project: "demo", agent: "codex" }, runtime), /already switching/);
   release();
   await assert.rejects(switchOrchestrator({ project: "demo", agent: "codex" }, runtime), /deadline/);
   lockSwitch(runtime.lockDirectory, "demo")();
@@ -652,4 +652,27 @@ test("a turn started during handoff writing gets a fresh boundary snapshot", asy
   assert.equal((await switchOrchestrator({ project: "demo", agent: "codex" }, runtime)).ok, true);
   assert.equal(writes, 2);
   assert.deepEqual(calls.slice(0, 4), ["write", "write", "fence", "stop"]);
+});
+
+for (const [label, options] of [["landed", {}], ["rolled back", { failure: "no recap" }], ["failed", { busy: true }]]) {
+  test(`switch retains a timestamped record after ${label}`, async t => {
+    const { runtime } = machine(t, options);
+    await switchOrchestrator({ project: "demo", agent: "codex", runId: "record-test" }, runtime).catch(() => {});
+    const record = JSON.parse(readFileSync(join(runtime.lockDirectory, "demo-record-test.json"), "utf8"));
+    assert.equal(record.id, "record-test");
+    assert.equal(record.project, "demo");
+    assert.equal(record.agent, "codex");
+    assert.equal(record.previousAgent, "claude");
+    assert.equal(record.result.ok, label === "landed");
+    assert.equal(record.result.rolledBack === true, label === "rolled back");
+    assert.ok(Number.isFinite(record.finishedAt));
+    assert.ok(record.stages.every(s => Number.isFinite(s.ts) && s.runId === record.id));
+    assert.equal(record.stages.at(-1).stage, label === "landed" ? "recap confirmed" : label);
+    lockSwitch(runtime.lockDirectory, "demo")();
+  });
+}
+test("switch rejects a record id that could escape its directory", async t => {
+  const { runtime, calls } = machine(t);
+  await assert.rejects(switchOrchestrator({ project: "demo", agent: "codex", runId: "../other" }, runtime), /Invalid switch run id/);
+  assert.deepEqual(calls, []);
 });

@@ -2,6 +2,19 @@ import XCTest
 @testable import TrantorCore
 
 final class ChatDecodingTests: XCTestCase {
+    func testOrchestratorBrandFollowsAgentAndFallsBackForOlderMirrors() throws {
+        for agent in ["claude", "codex"] {
+            let data = try JSONSerialization.data(withJSONObject: ["agent": agent, "model": "old-model"])
+            let meta = try JSONDecoder().decode(ChatMeta.self, from: data)
+            XCTAssertEqual(meta.orchestratorIdentity, agent)
+            XCTAssertEqual(try JSONDecoder().decode(ChatMeta.self, from: JSONEncoder().encode(meta)), meta)
+        }
+        let old = try JSONDecoder().decode(ChatMeta.self, from: Data(#"{"model":"gpt-6.3-astra"}"#.utf8))
+        XCTAssertEqual(old.orchestratorIdentity, "gpt-6.3-astra")
+        let missing = try JSONDecoder().decode(ChatMeta.self, from: Data(#"{"agent":null}"#.utf8))
+        XCTAssertEqual(missing.orchestratorIdentity, "")
+    }
+
     func testDesktopMirrorFixtureToleratesExtraAndMissingFields() throws {
         let fixture = #"{"session":"s1","total":"2","host":"mac","updatedAt":"1234","meta":{"working":1,"model":"Claude","context":{"tokens":"42000","window":200000,"frac":0.21}},"turns":[{"idx":"0","role":"user","blocks":[{"kind":"text","text":"hello"}],"queued":true},{"idx":1,"role":"assistant","blocks":[{"kind":"tool","tool":"AskUserQuestion","ask":[{"question":"Which project?","options":[{"label":"Trantor","description":"Continue"}],"multiSelect":false}],"extra":"ignored"},42,{"kind":"text","text":"Ready"}]}],"unknown":true}"#
         let chat = try JSONDecoder().decode(ChatSnapshot.self, from: Data(fixture.utf8))

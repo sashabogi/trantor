@@ -1675,6 +1675,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       )}
 
       {!history && <ComposerView
+        orchestrator={seat === "orchestrator" && !machine}
         project={project}
         target={target}
         agent={binding?.agent}

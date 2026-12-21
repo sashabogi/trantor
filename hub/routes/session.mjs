@@ -254,6 +254,7 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       context: meta.context ?? null,
       controls: normalizeControls(meta.controls),
     };
+    if (meta.agent === "claude" || meta.agent === "codex") m.meta.agent = meta.agent;
     m.prompt = normalized.prompt;
     m.updatedAt = now();
     m.host = String(b.host || auth?.identity?.name || "").slice(0, 120);

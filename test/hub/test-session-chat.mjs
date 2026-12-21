@@ -97,6 +97,15 @@ try {
   r = await sFetch(base, phone, "GET", "/session/chat?project=projA");
   ok("mirror holds only the new session's turns", r.json.turns.length === 1 && r.json.turns[0].idx === 0 && r.json.session === "s2", JSON.stringify(r.json.turns?.map(t => t.idx)));
 
+  for (const agent of ["claude", "codex"]) {
+    await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: `agent-${agent}`, total: 0, turns: [], meta: { agent, model: "" } });
+    const mirrored = await sFetch(base, phone, "GET", "/session/chat?project=projA");
+    ok(`phone mirror follows ${agent} before its model arrives`, mirrored.json.meta?.agent === agent && mirrored.json.meta?.model === "", JSON.stringify(mirrored.json.meta));
+  }
+  await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [], meta: { model: "legacy-model" } });
+  const legacy = await sFetch(base, phone, "GET", "/session/chat?project=projA");
+  ok("older desktop metadata stays valid without retaining the previous agent", legacy.json.meta?.agent === undefined && legacy.json.meta?.model === "legacy-model", JSON.stringify(legacy.json.meta));
+
   // ---- a prompt that must survive the restart -------------------------------
   r = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "restart probe", _op: "op-restart-probe" });
   ok("prompt queued by phone approver", r.status === 200 && r.json.status === "queued" && r.json.id > 0, JSON.stringify(r.json));

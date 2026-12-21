@@ -304,6 +304,7 @@ fn is_repl_question(block: &Value) -> bool {
 #[derive(Default)]
 struct Mirror {
     session: String,
+    agent: String,
     path: PathBuf,
     tail: chat::TranscriptTail,
     size: Option<u64>,
@@ -476,6 +477,13 @@ impl Mirror {
         turns
     }
 
+    fn observe_agent(&mut self, session: &str, agent: &str) {
+        if self.session == session && self.agent != agent {
+            self.agent = agent.into();
+            self.dirty = true;
+        }
+    }
+
     fn payload(&self, project: &str, whole: bool) -> Value {
         let outgoing = self.outgoing();
         let mut turns = Vec::new();
@@ -492,7 +500,7 @@ impl Mirror {
         }
         json!({"project": project, "session": self.session, "total": self.total, "turns": turns,
             "prompt": self.prompt,
-            "meta": {"working": self.working, "blocked": self.blocked,
+            "meta": {"working": self.working, "blocked": self.blocked, "agent": self.agent,
                 "model": self.meta.model, "context": self.meta.context, "controls": self.controls}})
     }
 
@@ -1198,6 +1206,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
                                 eprintln!("{line}");
                             }
                         }
+                        mirror.observe_agent(&session, &binding.agent);
                         if epoch_millis().saturating_sub(mirror.controls_sampled) >= 15_000 {
                             let controls = controls::read(&seat);
                             if controls != mirror.controls { mirror.dirty = true; }

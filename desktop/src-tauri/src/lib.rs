@@ -23,6 +23,7 @@ mod project_model;
 mod ghost;
 mod handoff_drill;
 mod handoff_state;
+mod orchestrator_switch;
 mod unattended;
 mod identity_env;
 mod key_drill;

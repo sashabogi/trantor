@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type SwitchAgent = "claude" | "codex";
+export const agentName = (agent: string) => agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent;
+export type SwitchSettings = { enabled: boolean; ask: boolean; claude: string; codex: string };
+export const DEFAULT_SWITCH_SETTINGS: SwitchSettings = { enabled: true, ask: true, claude: "", codex: "" };
+export type SwitchStage = { stage: string; ts: number; rollback: boolean };
+export type SwitchRun = {
+  id: string; project: string; agent: SwitchAgent; model: string; previousAgent: string;
+  startedAt: number; finishedAt?: number; stages: SwitchStage[];
+  result: { ok: boolean; rolledBack: boolean; reason: string; restoredAgent: string } | null;
+};
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type -- SAFETY: These are the JSON decode boundaries for disk-backed switch records and Rust preferences. Every field copied into a domain value is validated here; malformed records never reach the UI. */
+export function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
+export function parseSettings(value: unknown): SwitchSettings {
+  if (!object(value) || typeof value.enabled !== "boolean" || typeof value.ask !== "boolean"
+    || typeof value.claude !== "string" || typeof value.codex !== "string") throw new Error("Switch settings were not returned");
+  return { enabled: value.enabled, ask: value.ask, claude: value.claude, codex: value.codex };
+}
+export function parseRuns(value: unknown, project: string): SwitchRun[] {
+  if (!Array.isArray(value)) throw new Error("Switch history was not returned");
+  return value.flatMap((r: unknown): SwitchRun[] => {
+    if (!object(r) || r.project !== project || typeof r.id !== "string" || !["claude", "codex"].includes(String(r.agent))
+      || typeof r.startedAt !== "number" || !Array.isArray(r.stages)) return [];
+    if (r.agent !== "claude" && r.agent !== "codex") return [];
+    const result = object(r.result) && typeof r.result.ok === "boolean" ? {
+      ok: r.result.ok, rolledBack: r.result.rolledBack === true,
+      reason: typeof r.result.reason === "string" ? r.result.reason : "",
+      restoredAgent: typeof r.result.restoredAgent === "string" ? r.result.restoredAgent : "",
+    } : null;
+    return [{ id: r.id, project, agent: r.agent, model: typeof r.model === "string" ? r.model : "",
+      previousAgent: typeof r.previousAgent === "string" ? r.previousAgent : "Previous agent",
+      startedAt: r.startedAt, finishedAt: typeof r.finishedAt === "number" ? r.finishedAt : undefined, result,
+      stages: r.stages.flatMap((s: unknown) => object(s) && typeof s.stage === "string" && typeof s.ts === "number"
+        ? [{ stage: s.stage, ts: s.ts, rollback: s.rollback === true }] : []),
+    }];
+  });
+}
+/* oxlint-enable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type */
+export function useSwitchSettings(project: string) {
+  const [state, setState] = useState<{ project: string; settings: SwitchSettings } | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const read = () => { void invoke<unknown>("orchestrator_switch_settings", { project }).then(parseSettings)
+      .then(settings => { if (alive) { setState({ project, settings }); setError(""); } })
+      .catch(e => { if (alive) setError(String(e)); }); };
+    read();
+    window.addEventListener("switch-settings-changed", read);
+    return () => { alive = false; window.removeEventListener("switch-settings-changed", read); };
+  }, [project]);
+  const save = async (settings: SwitchSettings) => {
+    setSaving(true);
+    try {
+      const saved = parseSettings(await invoke<unknown>("orchestrator_switch_settings", { project, settings }));
+      setState({ project, settings: saved }); setError("");
+      window.dispatchEvent(new Event("switch-settings-changed"));
+    } catch (e) { setError(String(e)); }
+    finally { setSaving(false); }
+  };
+  return { settings: state?.project === project ? state.settings : null, error, saving, save };
+}
+export function useSwitchRuns(project: string, enabled: boolean) {
+  const [state, setState] = useState<{ project: string; runs: SwitchRun[] } | null>(null);
+  const [error, setError] = useState("");
+  const generation = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++generation.current;
+    const runs = parseRuns(await invoke<unknown>("orchestrator_switch_records", { project }), project);
+    if (version === generation.current) { setState({ project, runs }); setError(""); }
+  }, [project]);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const read = () => { if (alive) void refresh().catch(e => { if (alive) setError(String(e)); }); };
+    read();
+    const timer = setInterval(read, 1000);
+    const off = listen<string>("orchestrator-switch-progress", e => { if (e.payload === project) read(); });
+    return () => { alive = false; clearInterval(timer); void off.then(f => f()); };
+  }, [project, enabled, refresh]);
+  const runs = state?.project === project ? state.runs : [];
+  return { runs, run: runs.find(r => !r.result) ?? runs[0] ?? null, error, refresh };
+}
+export type QueuedMessage = { id: string; runId: string; text: string };
+const key = (project: string) => `trantor:switch-queue:${project}`;
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- SAFETY: localStorage contains external JSON. This decoder validates all message fields before constructing QueuedMessage values. */
+export function readQueue(project: string): QueuedMessage[] {
+  const raw: unknown = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
+  if (!Array.isArray(raw)) throw new Error("Cannot read queued switch messages");
+  return raw.flatMap((r: unknown) => object(r) && typeof r.id === "string" && typeof r.runId === "string" && typeof r.text === "string"
+    ? [{ id: r.id, runId: r.runId, text: r.text }] : []);
+}
+/* oxlint-enable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof */
+export function writeQueue(project: string, messages: QueuedMessage[]) {
+  localStorage.setItem(key(project), JSON.stringify(messages));
+  window.dispatchEvent(new Event("switch-queue-changed"));
+}
+export function mayDeliver(run: SwitchRun | null, agent: string | undefined, live: boolean): boolean {
+  return !!run?.result?.ok && agent === run.agent && live;
+}

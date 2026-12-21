@@ -485,7 +485,7 @@ struct ChatTurnRow: View {
             VStack(alignment: mine ? .trailing : .leading, spacing: Space.sm) {
                 if !mine && !turn.blocks.allSatisfy(\.isQuestion) {
                     HStack(spacing: Space.xs) {
-                        SeatAstronaut(seat: store.snapshot.meta.model, state: .ready, size: .s24, decorative: true, showsStateMark: false)
+                        SeatAstronaut(seat: store.snapshot.meta.orchestratorIdentity, state: .ready, size: .s24, decorative: true, showsStateMark: false)
                         Text("Orchestrator").font(.subheadline.bold())
                     }
                 }

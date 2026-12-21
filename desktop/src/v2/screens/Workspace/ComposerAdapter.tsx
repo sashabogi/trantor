@@ -1,3 +1,4 @@
+import { useAgentSwitch } from "../../../features/chat/switch/useAgentSwitch";
 import { useControlError } from "../../../features/chat/useControlError";
 import { ReviewDraftContext, takeReviewDraft } from "./reviewDraft";
 // Composer2 standing in for the classic composer inside the classic Chat, through Chat's own
@@ -210,12 +211,37 @@ function SessionComposer(p: ClassicProps & {
   const line = (text: string) => invoke<PromptVerdict>("pane_send", { target: p.target, text })
     .then(d => d ?? { outcome: "stalled", error: "the desktop did not answer" },
       e => ({ outcome: "stalled", error: String(e) }));
+  const switching = useAgentSwitch(p.project, p.agent,
+    p.orchestrator !== false && (!input || input.seat === "orchestrator"), p.live && !!p.target && ready(), async text => {
+      if (!p.target || disabledReason || !ready()) throw new Error("The new agent is not ready for messages");
+      let accepted = false;
+      await sendEcho(text, p.project, p.target, p.userTexts, async () => {
+        const verdict = await line(text);
+        accepted = verdict.outcome === "sent" || verdict.outcome === "delivered";
+        return verdict;
+      }, undefined, p.working);
+      if (!accepted) throw new Error("The new agent did not accept the message");
+      p.onSent();
+    });
+  const queueing = useRef(false);
   const send = (raw: string) => {
     // #14488: the draft goes only to the project it was written for, refused here the classic way.
     if (!canSendDraft(current, slot)) { setNote("This draft belongs to another project — not sent"); return; }
     // #13984 drill: chips serialize at send and clear with the words, the classic order (serializeForSend, then normalize).
     const text = prepareChatText(attachments.serialize(raw));
-    if (!text || !p.target || disabledReason || !ready()) return;
+    if (!text || !ready()) return;
+    if (switching.switching) {
+      if (queueing.current) return;
+      queueing.current = true;
+      const sentChips = new Set(attachments.chips.map(chip => chip.id));
+      void switching.enqueue(text).then(() => {
+        setCurrent(c => ({ ...c, text: c.text === raw ? "" : c.text, chips: c.chips.filter(chip => !sentChips.has(chip.id)) }));
+        for (const id of sentChips) attachments.remove(id);
+        setNote(null);
+      }).catch(e => setNote(String(e))).finally(() => { queueing.current = false; });
+      return;
+    }
+    if (!p.target || disabledReason) return;
     void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(() => { p.onSent(); mode.read(); });
     setCurrent(emptyDraft(slot));
     attachments.clear();
@@ -234,10 +260,11 @@ function SessionComposer(p: ClassicProps & {
     if (!p.suggestion) { consumed.current = null; return; }
     if (consumed.current === p.suggestion) return;
     consumed.current = p.suggestion;
-    if (!p.target || disabledReason || !ready()) return;
+    if ((!switching.switching && (!p.target || disabledReason)) || !ready()) return;
     const text = prepareChatText(p.suggestion);
     if (!text) return;
-    void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
+    if (switching.switching) { void switching.enqueue(text).catch(e => setNote(String(e))); }
+    else if (p.target) void sendEcho(text, p.project, p.target, p.userTexts, () => line(text), undefined, p.working).then(p.onSent);
     p.onSuggestionHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.suggestion]);
@@ -279,19 +306,20 @@ function SessionComposer(p: ClassicProps & {
   } : {};
   return (
     <div ref={composerRoot} className="v2-composer-gutter">
+      {switching.panel}
       <div className="v2-composer-float flex flex-col gap-1.5">
         {shown && <div role="status" className="text-v2-body text-[var(--v2-warn)]">{shown}</div>}
-        <Composer2 fileSearch={fileSearch} onPickFile={attachments.addPath} busy={p.working} value={value} onChange={v => { setCurrent(c => ({ ...c, text: v })); if (note) setNote(null); mode.clearError(); }} onSend={send} {...modeProps}
+        <Composer2 switchChoices={switching.choices} onAgentSwitch={switching.pick} switchBusy={switching.switching} fileSearch={fileSearch} onPickFile={attachments.addPath} busy={p.working} value={value} onChange={v => { setCurrent(c => ({ ...c, text: v })); if (note) setNote(null); mode.clearError(); }} onSend={send} {...modeProps}
           permissionHeading={PERMISSION_HEADING}
-          label="Message the orchestrator" placeholder="Message the orchestrator (⇧⏎ new line)"
-          agent="orchestrator" model={{ id: p.model || "unknown", label: shownModel(p.model) }}
+          label="Message the orchestrator" placeholder={switching.switching ? "Messages wait for the new agent" : "Message the orchestrator (⇧⏎ new line)"}
+          agent="orchestrator" agentProvider={p.agent} model={{ id: p.model || "unknown", label: shownModel(p.model) }}
           modelChoices={claude ? MODEL_CHOICES : sessionModels.models} modelValue={claude ? modelChoiceOf(p.model || "") : p.model} onModelChange={pickModel}
           effort={claude ? effort : undefined} effortChoices={EFFORT_CHOICES} onEffortChange={pickEffort}
           permission={harness.auto && mode.supported && !liveAuto ? undefined : harness.permission}
           permissionChoices={PERMISSION_CHOICES} onPermissionChange={harness.permission ? pickPermission : undefined}
-          contextPct={frac == null ? null : Math.round(frac * 100)} attachments={attachments} disabledReason={disabledReason}
+          contextPct={frac == null ? null : Math.round(frac * 100)} attachments={attachments} disabledReason={switching.switching ? null : disabledReason}
           savedPrompts={savedPrompts} onRunSavedPrompt={prompt => send(prompt.text)}
-          onStop={stoppable ? stop : undefined} />
+          onStop={stoppable && !switching.switching ? stop : undefined} />
       </div>
     </div>
   );

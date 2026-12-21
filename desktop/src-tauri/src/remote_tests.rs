@@ -1384,3 +1384,19 @@ async fn session_control_uses_claimed_values_and_keeps_actual_mirror_state() {
     mirrored.controls = json!({"mode": "default", "models": [], "modes": [], "permissions": []});
     assert_eq!(mirrored.payload("trantor", true)["meta"]["controls"]["mode"], "default");
 }
+
+#[test]
+fn phone_brand_follows_the_current_binding_without_waiting_for_a_model() {
+    let mut mirror = mirror();
+    mirror.observe_agent("sid", "codex");
+    assert_eq!(mirror.payload("demo", true)["meta"]["agent"], "codex");
+    mirror.dirty = false;
+    mirror.observe_agent("sid", "claude");
+    assert!(mirror.dirty);
+    assert_eq!(mirror.payload("demo", true)["meta"]["agent"], "claude");
+    mirror.observe_agent("not-yet-readable", "codex");
+    assert_eq!(mirror.payload("demo", true)["meta"]["agent"], "claude");
+    mirror = Mirror { session: "successor".into(), ..Mirror::default() };
+    mirror.observe_agent("successor", "codex");
+    assert_eq!(mirror.payload("demo", true)["meta"]["agent"], "codex");
+}

@@ -107,15 +107,18 @@ public struct ChatMeta: Codable, Equatable, Sendable {
     /// The session's terminal is stopped at a prompt and takes no typed message (#15142).
     public var blocked: Bool
     public var model: String
+    public var agent: String
+    public var orchestratorIdentity: String { agent.isEmpty ? model : agent }
     public var context: ChatContext
     public var controls: SessionControls?
-    public init(working: Bool = false, blocked: Bool = false, model: String = "", context: ChatContext = .init(), controls: SessionControls? = nil) {
-        self.working = working; self.blocked = blocked; self.model = model; self.context = context; self.controls = controls
+    public init(working: Bool = false, blocked: Bool = false, model: String = "", agent: String = "", context: ChatContext = .init(), controls: SessionControls? = nil) {
+        self.working = working; self.blocked = blocked; self.model = model; self.agent = agent; self.context = context; self.controls = controls
     }
-    enum CodingKeys: String, CodingKey { case working, blocked, model, context, controls }
+    enum CodingKeys: String, CodingKey { case working, blocked, model, agent, context, controls }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         working = c.lenientBool(.working); blocked = c.lenientBool(.blocked); model = c.lenientString(.model)
+        agent = c.lenientString(.agent).trimmingCharacters(in: .whitespacesAndNewlines)
         context = c.lenient(ChatContext.self, .context) ?? .init()
         controls = c.lenient(SessionControls.self, .controls)
     }

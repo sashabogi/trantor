@@ -20,6 +20,9 @@ import { Menu, MenuItem } from "./Menu";
 export type { Choice } from "./ComposerMenu";
 
 export type Composer2Props = {
+  switchChoices?: readonly Choice[];
+  onAgentSwitch?: (agent: "claude" | "codex") => void;
+  switchBusy?: boolean;
   fileSearch?: (query: string) => Promise<string[]>;
   onPickFile?: (path: string) => void;
   busy?: boolean;
@@ -32,6 +35,7 @@ export type Composer2Props = {
   placeholder?: string;
   /** Who answers: a seat or session name ("orchestrator", "codex-8"). */
   agent: string;
+  agentProvider?: string;
   sendHint?: string;
   /** Model id ("claude-opus-5-5") and the name shown ("Opus 5.5"). */
   model: { id: string; label: string };
@@ -123,7 +127,7 @@ function AgentChip(p: Composer2Props & { compact: boolean }) {
     <ChipMenu group="agent" label={label} title={parts.length > 1 ? `${parts.join(" · ")}. Click to change.${hasMode && !modeNow && p.modeHint ? ` ${p.modeHint}` : ""}` : `Answers: ${who}`}
       menuLabel={hasMode ? "Mode and permission" : "Permission level"} className="py-0 pr-[6px] pl-[3px]" onOpen={p.onModeMenuOpen}
       chip={<>
-        <Avatar name={p.agent} llm={brandOfModel(p.model.id)} size={20} />
+        <Avatar name={p.agent} llm={p.agentProvider ?? brandOfModel(p.model.id)} size={20} />
         {p.compact && modeNow && <ChoiceIcon choice={modeNow} />}
         {!p.compact && hasMode && <span className={`ml-[5px] whitespace-nowrap ${modeNow ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{modeName}</span>}
         {current && !hasMode && <>
@@ -164,12 +168,13 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
   const effortName = at >= 0 ? efforts[at].label : "Effort";
   const canModel = !!p.modelChoices?.length && !!p.onModelChange;
   const canEffort = hasEffort && !!p.onEffortChange;
+  const canSwitch = !!p.switchChoices?.length && !!p.onAgentSwitch;
   const label = hasEffort ? `Model: ${p.model.label}, effort: ${at >= 0 ? effortName : "not set"}` : `Model: ${p.model.label}`;
   return (
     <ChipMenu group="model" label={label} title={`Model: ${p.model.id}${hasEffort ? ` · effort ${at >= 0 ? effortName : "not set"}` : ""}${canModel || canEffort ? ". Click to change." : ""}`}
       menuLabel="Model and effort" className="shrink py-0 pr-[7px] pl-[8px]"
       chip={<>
-        <BrandMark icon={brandOfModel(p.model.id)} size={14} />
+        <BrandMark icon={p.agentProvider ?? brandOfModel(p.model.id)} size={14} />
         {!p.compact && <span className="ml-[5px] truncate text-[var(--v2-text)]">{p.model.label}</span>}
         {hasEffort && <>
           <span aria-hidden className="px-[5px] text-[var(--v2-muted)]">·</span>
@@ -177,7 +182,7 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
           {!p.compact && <span className={`ml-[5px] flex-none whitespace-nowrap ${at >= 0 ? "text-[var(--v2-text-2)]" : "text-[var(--v2-muted)]"}`}>{effortName}</span>}
         </>}
       </>}>
-      {canModel || canEffort ? close => (<>
+      {canModel || canEffort || canSwitch ? close => (<>
         {canModel && <>
           <MenuHeading>Model</MenuHeading>
           {p.modelChoices?.map(c => (
@@ -185,6 +190,17 @@ function ModelChip(p: Composer2Props & { compact: boolean }) {
               leading={<BrandMark icon={brandOfModel(c.value)} size={14} />}
               onPick={() => { close(); p.onModelChange?.(c.value); }} />
           ))}
+        </>}
+        {canSwitch && <>
+          <MenuHeading>Switch orchestrator to</MenuHeading>
+          {p.switchChoices?.map(choice => <MenuItem key={choice.value} label={`Switch to ${choice.label}`} disabledReason={p.switchBusy ? "already switching" : undefined}
+            onSelect={() => { if (choice.value === "claude" || choice.value === "codex") { close(); p.onAgentSwitch?.(choice.value); } }}>
+            <span className="block font-medium">{choice.label}</span>
+            <span className="block text-v2-body text-[var(--v2-muted)]">{choice.description}</span>
+          </MenuItem>)}
+          {["Kimi", "GLM"].map(name => <MenuItem key={name} label={name} disabledReason="Not available as orchestrator yet">
+            <span className="block">{name}</span>
+          </MenuItem>)}
         </>}
         {canEffort && <>
           <MenuHeading>Effort{at < 0 ? " · not set from here yet" : ""}</MenuHeading>
@@ -330,8 +346,8 @@ export function Composer2(p: Composer2Props) {
       {att && <AttachmentRow chips={att.chips} onRemove={att.remove} onAnnotate={pinsEnabled && att.replaceImage ? setAnnotating : undefined} />}
       {att?.error && <div role="status" className="text-v2-small text-[var(--v2-warn)]">{att.error}</div>}
       <div ref={footer} className="relative flex min-w-0 flex-nowrap items-center gap-1.5">
-        <AgentChip {...p} compact={compact} />
         <ModelChip {...p} compact={compact} />
+        <AgentChip {...p} compact={compact} />
         <span className="min-w-0 flex-1" />
         {p.contextPct != null && <Ring pct={p.contextPct} />}
         {att && <input ref={picker} type="file" accept="image/*" multiple hidden aria-label="Choose images to attach"

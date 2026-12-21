@@ -1,3 +1,4 @@
+import { ChatPage } from "./ChatPage";
 import { SitesPage } from "./SitesPage";
 // SETTINGS (#13994): artboard nav, the Autonomy page in full and classic panes re-skinned elsewhere.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -104,6 +105,7 @@ type PageProps = {
 
 function Page({ id, props, data, query, onNavigate }: PageProps) {
   switch (id) {
+    case "chat": return <ChatPage project={props.project} projects={data.projects} />;
     case "sites": return <SitesPage project={props.project} projects={data.projects} />;
     case "general": return <GeneralPage query={query} />;
     case "notifications": return <NotificationsPage query={query} />;
