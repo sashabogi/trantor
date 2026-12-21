@@ -533,6 +533,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const history = Boolean(sessionId);
   const v2 = variant === "v2";
   const [chat, setChat] = useState<ChatState>(emptyChat);
+  const [switchHost, setSwitchHost] = useState<HTMLDivElement | null>(null);
   const [liveAsks, setLiveAsks] = useState<Record<string, OrchAsk>>({});
   const [revision, rebind] = useState(0);
   const scope = useMemo(() => ({ project, seat, machine, sessionId, revision }), [project, seat, machine, sessionId, revision]);
@@ -677,8 +678,9 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const observer = "ResizeObserver" in globalThis ? new ResizeObserver(restoreScroll) : null;
     observer?.observe(el);
     if (content.current) observer?.observe(content.current);
+    if (switchHost) observer?.observe(switchHost);
     return () => { window.removeEventListener("resize", restoreScroll); observer?.disconnect(); };
-  }, [chatVisible, restoreScroll]);
+  }, [chatVisible, restoreScroll, switchHost]);
   useLayoutEffect(() => {
     if (v2) restoreScroll();
   }, [v2, restoreScroll, scope, chat.turns.length, echoes.length]);
@@ -1590,6 +1592,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
         {showTerminal && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}
+        {!history && v2 && <div ref={setSwitchHost} className="px-4" data-switch-transcript />}
         <div ref={foot} />
       </div>
       {!pinned && v2 && (
@@ -1676,6 +1679,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
 
       {!history && <ComposerView
         orchestrator={seat === "orchestrator" && !machine}
+        switchHost={switchHost}
         project={project}
         target={target}
         agent={binding?.agent}

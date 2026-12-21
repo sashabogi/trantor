@@ -215,3 +215,15 @@ it("delivers queued messages in order and makes the finished run log readable", 
   expect(host.textContent).toContain("Switch history");
   await click("Show log"); expect(calls).toContain("orchestrator_switch_log");
 });
+
+it("renders switch cards in the chat transcript instead of the composer when hosted", async () => {
+  const transcript = document.createElement("div"); document.body.append(transcript);
+  try {
+    await mount({ switchHost: transcript }); await choose();
+    expect(transcript.querySelector('[aria-label="Confirm agent switch"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Confirm agent switch"]')).toBeNull();
+    const cancel = [...transcript.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Cancel");
+    await act(async () => cancel?.click());
+    expect(transcript.querySelector('[aria-label="Confirm agent switch"]')).toBeNull();
+  } finally { transcript.remove(); }
+});

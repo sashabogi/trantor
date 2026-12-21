@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useAgentSwitch } from "../../../features/chat/switch/useAgentSwitch";
 import { useControlError } from "../../../features/chat/useControlError";
 import { ReviewDraftContext, takeReviewDraft } from "./reviewDraft";
@@ -306,7 +307,7 @@ function SessionComposer(p: ClassicProps & {
   } : {};
   return (
     <div ref={composerRoot} className="v2-composer-gutter">
-      {switching.panel}
+      {p.switchHost ? createPortal(switching.panel, p.switchHost) : switching.panel}
       <div className="v2-composer-float flex flex-col gap-1.5">
         {shown && <div role="status" className="text-v2-body text-[var(--v2-warn)]">{shown}</div>}
         <Composer2 switchChoices={switching.choices} onAgentSwitch={switching.pick} switchBusy={switching.switching} fileSearch={fileSearch} onPickFile={attachments.addPath} busy={p.working} value={value} onChange={v => { setCurrent(c => ({ ...c, text: v })); if (note) setNote(null); mode.clearError(); }} onSend={send} {...modeProps}

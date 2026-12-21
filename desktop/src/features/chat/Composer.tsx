@@ -311,6 +311,7 @@ export function Composer({ project, target, agent = "claude", live, liveWhy, blo
   target: string | null;
   agent?: string;
   orchestrator?: boolean;
+  switchHost?: HTMLElement | null;
   /** Is there an agent behind the pane to talk to (#5477)? Drives every input, with `liveWhy`
    *  naming the reason when there is not — a pane row that exists while its agent exited is the
    *  dead surface this exists to catch. */

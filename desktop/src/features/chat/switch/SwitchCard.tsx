@@ -1,5 +1,5 @@
 import type { BalanceRow } from "../../fleet/balanceChips";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { HubClient } from "../../../shared/api/client";
 import { readBalances } from "../../../v2/shell/useBalances";
@@ -26,7 +26,9 @@ export function SwitchConfirm({ project, previous, agent, model, busy, onConfirm
   project: string; previous: string; agent: SwitchAgent; model: string; busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   const next = agentName(agent), old = agentName(previous);
-  return <section aria-label="Confirm agent switch" className={CARD}>
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => { card.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }, []);
+  return <section ref={card} aria-label="Confirm agent switch" className={CARD}>
     <strong>Switch {project} to {next}?</strong>
     <p>{old} finishes its current turn first. Then it writes a handoff, {next} starts, reads it and recaps.</p>
     <p>If {next} doesn’t recap, {old} comes back on its own.</p>
