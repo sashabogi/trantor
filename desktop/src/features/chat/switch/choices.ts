@@ -11,7 +11,7 @@ export type SwitchInventory = {
   capacity: SwitchCapacityReport | null; checkedAt: number; error: string;
 };
 const NATIVE = new Set(["claude", "codex", "kimi"]);
-const ADAPTERS = new Set(["claude", "codex", "glm", "deepseek"]);
+const ADAPTERS = new Set(["claude", "codex", "kimi", "glm", "deepseek"]);
 export const SWITCH_FRESH_MS = 10 * 60_000;
 const aliases = new Map([["claude", "anthropic"], ["kimi", "kimi-code"], ["glm", "zai-coding-plan"]]);
 const budgetAliases = new Map([["anthropic", "claude"], ["openai", "codex"], ["glm", "zai"], ["zai-coding-plan", "zai"], ["kimi-code", "kimi"]]);

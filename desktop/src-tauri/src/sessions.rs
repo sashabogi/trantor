@@ -13,7 +13,7 @@ use opencode::*;
 
 #[path = "sessions_chat.rs"]
 mod chat_rows;
-pub(crate) use chat_rows::chat_row;
+pub(crate) use chat_rows::{chat_row, chat_timestamp};
 
 static SESSION_INDEX: std::sync::Mutex<Option<HashMap<String, SessionRecord>>> =
     std::sync::Mutex::new(None);
@@ -328,30 +328,50 @@ fn branch_from_cwd(cwd: &str) -> String {
         .unwrap_or_default()
 }
 
+fn kimi_wire_identity(path: &Path) -> Option<(String, String)> {
+    if path.file_name()?.to_str()? != "wire.jsonl" { return None; }
+    let main = path.parent()?;
+    if main.file_name()?.to_str()? != "main" { return None; }
+    let agents = main.parent()?;
+    if agents.file_name()?.to_str()? != "agents" { return None; }
+    let session = agents.parent()?;
+    let id = session.file_name()?.to_str()?;
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(session.join("state.json")).ok()?).ok()?;
+    let cwd = state["cwd"].as_str()?;
+    if state["id"] != id || !Path::new(cwd).is_absolute() { return None; }
+    Some((id.to_string(), cwd.to_string()))
+}
+
 fn decode_kimi(path: &Path, cwd: String) -> Result<SessionRecord, String> {
-    let id = path
+    let wire = path.file_name().and_then(|s| s.to_str()) == Some("wire.jsonl");
+    let native = if wire { Some(kimi_wire_identity(path).ok_or("Invalid Kimi wire identity")?) } else { None };
+    let cwd = native.as_ref().map(|(_, cwd)| cwd.clone()).unwrap_or(cwd);
+    let id = native.map(|(id, _)| id).unwrap_or_else(|| path
         .parent()
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
         .unwrap_or_default()
-        .to_string();
+        .to_string());
     let mut first_user = String::new();
     let mut first_assistant = String::new();
     let mut last_message = String::new();
     let mut message_count = 0;
+    let mut model = String::new();
     for line in lines(path)? {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        let value = if wire { chat_row(value) } else { value };
+        if value["type"] == "provider_meta" { model = value["model"].as_str().unwrap_or_default().to_string(); }
         let role = value
-            .get("role")
+            .get(if wire { "type" } else { "role" })
             .and_then(Value::as_str)
             .unwrap_or_default();
         if role != "user" && role != "assistant" {
             continue;
         }
         message_count += 1;
-        let content = value.get("content").unwrap_or(&Value::Null);
+        let content = if wire { &value["message"]["content"] } else { value.get("content").unwrap_or(&Value::Null) };
         if let Some(text) = real_message_text(&value, role, content) {
             if role == "user" && first_user.is_empty() && !names_no_work(&text) {
                 first_user = text.clone();
@@ -369,7 +389,7 @@ fn decode_kimi(path: &Path, cwd: String) -> Result<SessionRecord, String> {
             title: row_title(first_user, &first_assistant, &last_message),
             last_message,
             message_count,
-            model: String::new(),
+            model,
             branch: branch_from_cwd(&cwd),
             updated_at: file_mtime_ms(path),
             cwd,
@@ -545,6 +565,11 @@ fn collect_file_sessions(project_scope: Option<(&str, &str)>) -> Vec<SessionReco
             .unwrap_or_default();
         decode_kimi(path, cwd_hashes.get(hash).cloned().unwrap_or_default()).ok()
     }));
+    paths.clear();
+    visit_files(&home.join(".kimi-code/sessions"), 6, &mut paths, |path| {
+        path.file_name().and_then(|s| s.to_str()) == Some("wire.jsonl")
+    });
+    records.extend(paths.iter().filter_map(|path| decode_kimi(path, String::new()).ok()));
     records
 }
 
@@ -753,6 +778,15 @@ fn matches_runner_worktree(cwd: &str, worktree: &Path) -> bool {
 // Verify the store's own identity before reading the conversation. A later Codex turn_context
 // can change cwd, so use session_meta here instead of the session browser's last directory.
 fn runner_file(home: &Path, worktree: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
+    let mut wires = Vec::new();
+    visit_files(&home.join(".kimi-code/sessions"), 6, &mut wires, |path| {
+        path.file_name().and_then(|name| name.to_str()) == Some("wire.jsonl")
+    });
+    let matches: Vec<_> = wires.into_iter().filter(|path| {
+        kimi_wire_identity(path).is_some_and(|(session, cwd)| session == id && matches_runner_worktree(&cwd, worktree))
+    }).collect();
+    if matches.len() > 1 { return None; }
+    if let Some(path) = matches.into_iter().next() { return Some((path, "kimi")); }
     let claude = home.join(".claude/projects").join(claude_cwd_slug(worktree)).join(format!("{id}.jsonl"));
     let hash = format!("{:x}", md5::compute(worktree.to_string_lossy().as_bytes()));
     let kimi = home.join(".kimi/sessions").join(hash).join(id).join("context.jsonl");
@@ -1064,6 +1098,28 @@ mod tests {
         assert_eq!(record.row.model, "gpt-5.5");
         assert_eq!(record.row.branch, "seat/codex");
         assert_eq!(record.row.message_count, 2);
+    }
+
+    #[test]
+    fn current_kimi_binding_checks_native_state_and_renders_messages() {
+        let root = std::env::temp_dir().join(format!("kimi-binding-{}", rand::random::<u64>()));
+        let project = root.join("project");
+        let session = root.join(".kimi-code/sessions/wd_fixture/kimi-id");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(session.join("agents/main")).unwrap();
+        let wire = session.join("agents/main/wire.jsonl");
+        std::fs::write(&wire, include_str!("../../../test/fixtures/handoff/kimi-wire.jsonl")).unwrap();
+        std::fs::write(session.join("state.json"), serde_json::json!({"id":"kimi-id", "cwd":project}).to_string()).unwrap();
+        assert_eq!(runner_file(&root, &project, "kimi-id"), Some((wire.clone(), "kimi")));
+        assert!(runner_file(&root, &root, "kimi-id").is_none());
+        let record = decode_kimi(&wire, String::new()).unwrap();
+        assert_eq!(record.row.id, "kimi-id");
+        assert_eq!(record.row.model, "configured-model");
+        assert_eq!(record.row.last_message, "[redacted]");
+        std::fs::write(session.join("state.json"), serde_json::json!({"id":"foreign", "cwd":project}).to_string()).unwrap();
+        assert!(runner_file(&root, &project, "kimi-id").is_none());
+        assert!(decode_kimi(&wire, String::new()).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

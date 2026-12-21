@@ -19,7 +19,7 @@ import { orchestratorAdapter, orchestratorIdentityEnv, orchestratorReadiness, pr
 const STRIP = [
   "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
   "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-  "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "TRANTOR_SEAT", "RELAY_AGENT", "CODEX_THREAD_ID", "KIMI_SESSION_ID", "TRANTOR_ORCH_BINDING",
+  "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "TRANTOR_SEAT", "RELAY_AGENT", "CODEX_THREAD_ID", "KIMI_SESSION_ID", "KIMI_CODE_SESSION_ID", "TRANTOR_ORCH_BINDING",
 ];
 
 function usage() {
@@ -153,7 +153,7 @@ export function orchestratorCommand(ctx, id) {
   const transcript = adapter.transcript(ctx, id);
   const resume = !!transcript && existsSync(transcript);
   let argv = resume ? adapter.resume(options) : adapter.launch(options);
-  if ((adapter.agent === "codex" && !resume) || isOpenCodeAgent(adapter.agent)) {
+  if ((adapter.agent === "codex" && !resume) || isOpenCodeAgent(adapter.agent) || adapter.agent === "kimi") {
     const recorder = { home: ctx.home, dir: ctx.dir, project: ctx.project, agent: ctx.agent, model: ctx.model, permissions: options.permissions, id: resume ? id : "",
       resumeArgv: orchestratorResumeArgv(ctx, "%SESSION%") };
     argv = [process.execPath, join(ctx.root, "lib/orchestrator-agents.mjs"), JSON.stringify(recorder), ...argv];
@@ -168,7 +168,7 @@ export function orchestratorCommand(ctx, id) {
 export function orchestratorResumeArgv(ctx, id) {
   const { adapter, env, options } = launchParts(ctx, id);
   if (!id) return [];
-  if (isOpenCodeAgent(adapter.agent)) {
+  if (isOpenCodeAgent(adapter.agent) || adapter.agent === "kimi") {
     const recorder = { home: ctx.home, dir: ctx.dir, project: ctx.project, agent: ctx.agent, model: ctx.model, permissions: options.permissions, id };
     return [...env, process.execPath, join(ctx.root, "lib/orchestrator-agents.mjs"), JSON.stringify(recorder), ...adapter.resume(options)];
   }
@@ -183,7 +183,7 @@ function paneAgent(ctx, pane) {
   const result = herdrCall(ctx, ["pane", "process-info", "--pane", pane]);
   if (!result.ok) return "";
   const info = parseJsonOutput(result.stdout)?.result?.process_info;
-  const native = ["claude", "codex"].find(agent => processHasOrchestrator(info, agent));
+  const native = ["claude", "codex", "kimi"].find(agent => processHasOrchestrator(info, agent));
   if (native) return native;
   if (processHasOrchestrator(info, "deepseek")) {
     const recorded = readOrchestratorSession(ctx);
@@ -207,7 +207,7 @@ function recordSession(ctx, id) {
   const previous = readOrchestratorSession(ctx);
   // Claude's startup hook owns handoff adoption; leave its old id until the claim succeeds.
   if (ctx.agent === "claude" && previous?.agent === "claude") return;
-  if (isOpenCodeAgent(ctx.agent) && !id) return;
+  if ((isOpenCodeAgent(ctx.agent) || ctx.agent === "kimi") && !id) return;
   if (ctx.agent === "codex" && !id && previous?.agent === "codex" && previous.id) return;
   writeOrchestratorSession(ctx, { id, agent: ctx.agent,
     transcriptPath: orchestratorAdapter(ctx.agent).transcript(ctx, id) });

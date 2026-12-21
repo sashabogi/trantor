@@ -106,7 +106,8 @@ it("shows concrete disabled preference, missing CLI, missing auth and adapter re
   expect(choice(inventory({ providers: [provider({ state: "not_logged_in", reason: "Configure a Z.ai key" })] })).disabledReason).toBe("Configure a Z.ai key");
   const rows = switchChoices(inventory({ agents: [agent("kimi"), agent("custom")] }), settings, now);
   expect(rows.map(row => row.value)).toEqual(["kimi", "custom"]);
-  for (const row of rows) expect(row.disabledReason).toContain("no orchestrator launch adapter");
+  expect(rows[0].disabledReason).toBeUndefined();
+  expect(rows[1].disabledReason).toContain("no orchestrator launch adapter");
 });
 it("migrates old Claude/Codex settings, preserves map precedence, and rejects malformed maps", () => {
   expect(parseSettings({ enabled: true, ask: false, claude: "legacy-claude", codex: "legacy-codex" })).toEqual({

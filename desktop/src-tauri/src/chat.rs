@@ -1065,7 +1065,7 @@ where
                                     path: None,
                                     facts: Default::default(),
                                 }],
-                                ts: crate::transcript_facts::row_ts(&v),
+                                ts: sessions::chat_timestamp(&v),
                                 queued: Some(true),
                             });
                         }
@@ -1214,7 +1214,7 @@ where
                             let input = b.get("input").unwrap_or(&empty);
                             let cwd = v.get("cwd").and_then(|c| c.as_str()).unwrap_or("");
                             if let Some(id) = b.get("id").and_then(|i| i.as_str()) {
-                                pending_calls.insert(id.to_string(), (name.to_string(), crate::transcript_facts::row_ts(&v)));
+                                pending_calls.insert(id.to_string(), (name.to_string(), sessions::chat_timestamp(&v)));
                             }
                             if name == "Poll" { continue; }
                             blocks.push(ChatBlock {
@@ -1261,7 +1261,7 @@ where
                                     Some((name, _)) if name == "Bash" => crate::transcript_facts::bash_exit_code(&preview, !ok),
                                     _ => None,
                                 };
-                                let duration_ms = match (call.and_then(|(_, t)| *t), crate::transcript_facts::row_ts(&v)) {
+                                let duration_ms = match (call.and_then(|(_, t)| *t), sessions::chat_timestamp(&v)) {
                                     (Some(start), Some(end)) if end >= start => Some(end - start),
                                     _ => None,
                                 };
@@ -1289,7 +1289,7 @@ where
         turns.push(ChatTurn {
             role: role.to_string(),
             blocks,
-            ts: crate::transcript_facts::row_ts(&v),
+            ts: sessions::chat_timestamp(&v),
             queued: None,
         });
     }

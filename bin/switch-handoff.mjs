@@ -5,7 +5,7 @@ import { readProviderTranscript } from "../lib/provider-transcripts.mjs";
 
 const { project, dir, previous, reason } = JSON.parse(process.argv[2]);
 let summary;
-if ((previous.agent === "codex" || isOpenCodeAgent(previous.agent)) && !freshAuthoredHandoff(project)) {
+if ((["codex", "kimi"].includes(previous.agent) || isOpenCodeAgent(previous.agent)) && !freshAuthoredHandoff(project)) {
   const transcript = readProviderTranscript(previous.transcriptPath, { agent: previous.agent, cwd: dir });
   if (transcript.id !== previous.id) throw new Error("Predecessor transcript identity does not match");
   summary = "Provider transcript fallback; continue from the exchange below.\n\n"
