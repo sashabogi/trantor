@@ -22,3 +22,5 @@ id_rsa*
 __pycache__/
 supabase/.temp/
 .DS_Store
+# archives and exports from iPhone builds
+/ios/build/

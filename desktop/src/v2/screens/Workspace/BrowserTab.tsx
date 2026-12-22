@@ -18,6 +18,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { addressToUrl, drivingLine, rectOf, type BrowserPreview } from "./browserModel";
 import { BrowserFailurePage } from "./BrowserFailurePage";
 import { BrowserToolbar } from "./BrowserToolbar";
+import { pageCovered } from "./browserCover";
 import { useBrowser } from "./useBrowser";
 import { browserHasPage } from "./tabState";
 
@@ -117,14 +118,25 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
     return () => { alive = false; ro.disconnect(); clearInterval(watch); if (frame) cancelAnimationFrame(frame); };
   }, [commands, project, read, state.popped_out, maximized, emptyPreview, serverDown]);
 
-  // Native pages paint above HTML; hide this tab's page while its popovers need the space.
-  const show = slotReady && state.url !== null && !state.popped_out && !overlayOpen && !sitesOpen && !failure && !serverDown;
+  // App dialogs, palettes and menus are portals elsewhere in the document, so look for them.
+  const [covered, setCovered] = useState(false);
+  useLayoutEffect(() => {
+    const el = regionRef.current;
+    if (!el || state.popped_out || emptyPreview) return;
+    const check = () => setCovered(pageCovered(el));
+    check();
+    const watch = setInterval(check, MOVE_CHECK_MS);
+    return () => clearInterval(watch);
+  }, [project, state.popped_out, emptyPreview]);
+
+  // Native pages paint above HTML; hide this tab's page while anything else needs the space.
+  const show = slotReady && state.url !== null && !state.popped_out && !overlayOpen && !covered && !sitesOpen && !failure && !serverDown;
   // Release the native page before React removes its region and chat fills the space.
   useLayoutEffect(() => () => commands.setVisible(false), [commands]);
   useEffect(() => {
-    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen}`);
+    traceBrowser(`setVisible(${show}) url=${state.url ?? "none"} popped=${state.popped_out} overlay=${overlayOpen} covered=${covered}`);
     commands.setVisible(show);
-  }, [commands, show, state.url, state.popped_out, overlayOpen]);
+  }, [commands, show, state.url, state.popped_out, overlayOpen, covered]);
 
   const toolbar = (designToggle?: ReactNode) => <BrowserToolbar onClose={onClose} designToggle={designToggle} onHome={() => setSitesOpen(open => !open)} focusAddress={focusAddress} browser={controls} narrow={sidePreview && !maximized} sidePreview={sidePreview} maximized={maximized} onMaximize={onMaximize}
     onScreenshot={onScreenshot} onPickElement={onPickElement} onOverlayChange={setOverlayOpen} />;

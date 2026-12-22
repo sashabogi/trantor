@@ -12,7 +12,7 @@ use objc2::runtime::NSObjectProtocol;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSDate, NSDictionary, NSError, NSString, NSUUID};
+use objc2_foundation::{NSDate, NSDictionary, NSError, NSString, NSUserDefaults, NSUUID};
 use objc2_web_kit::{WKFindConfiguration, WKFindResult, WKSnapshotConfiguration, WKWebView, WKWebsiteDataStore};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -35,6 +35,8 @@ const CLOSE_HOST: &str = "trantor-close.invalid";
 const ZOOM_HOST: &str = "trantor-zoom.invalid";
 const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':k.toLowerCase()==='l'?'address':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
 const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.href='https://trantor-close.invalid/'}catch(e){}};}catch(e){}})();";
+
+const INSPECTOR_STARTS_ATTACHED: &str = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached";
 
 #[derive(Clone)]
 struct PageWv {
@@ -967,7 +969,13 @@ impl Backend for MacBackend {
     }
 
     fn inspect(&self, project: &str, page: &str) -> BrowserResult<()> {
-        self.webview(project, page)?.open_devtools();
+        let webview = self.webview(project, page)?;
+        webview.with_webview(|_| {
+            // Docked, WebKit resizes the page to the whole window and covers the app (#17624).
+            // It reads this preference when the Inspector opens; its own window leaves the page alone.
+            NSUserDefaults::standardUserDefaults().setBool_forKey(false, &NSString::from_str(INSPECTOR_STARTS_ATTACHED));
+        }).map_err(tauri_err)?;
+        webview.open_devtools();
         Ok(())
     }
 

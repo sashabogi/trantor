@@ -244,6 +244,17 @@ async fn publish_changes(hub: &impl Publisher, mut body: Value) -> Result<u64, S
     body["sequence"].as_u64().ok_or_else(|| "missing changes sequence".into())
 }
 
+/// The hub keeps 32 views and its phone shows the projects at work, so those with a session on this
+/// Mac go first and the list stays under the limit. Sent alphabetically, the last ones never fit.
+const CHANGES_PROJECTS: usize = 24;
+fn changes_order(mut projects: Vec<String>, crew_rows: &str) -> Vec<String> {
+    let hosted: HashSet<String> = crate::local_sessions::parse_herdr_seats(crew_rows)
+        .into_iter().filter(|seat| seat.kind != "helper").map(|seat| seat.project).collect();
+    projects.sort_by_key(|project| !hosted.contains(project));
+    projects.truncate(CHANGES_PROJECTS);
+    projects
+}
+
 async fn changes_worker() {
     let mut sequence = now();
     let mut rejected: HashMap<String, Value> = HashMap::new();
@@ -252,8 +263,9 @@ async fn changes_worker() {
         let current_revision = SETTING_REVISION.load(Ordering::SeqCst);
         if revision != current_revision { rejected.clear(); revision = current_revision; }
         if ENABLED.load(Ordering::SeqCst) {
-            let projects = identity::known_projects();
-            for project in projects {
+            let rows = std::fs::read_to_string(crate::desktop_bus_dir().join("crew-windows.txt")).unwrap_or_default();
+            let checkouts = identity::known_projects().into_iter().filter(|p| crate::project_dir(p).is_some()).collect();
+            for project in changes_order(checkouts, &rows) {
                 if !ENABLED.load(Ordering::SeqCst) { break; }
                 sequence = sequence.saturating_add(1).max(now());
                 match changes::collect(&project, sequence).await {

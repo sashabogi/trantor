@@ -76,3 +76,14 @@ async fn snapshot_recovers_sequence_conflicts_without_restamping_old_bytes() {
     assert_eq!(calls[2].1["capturedAt"], 123);
     assert_eq!(calls[2].1["sequence"], 901);
 }
+
+#[test]
+fn projects_at_work_are_published_first_and_the_list_fits_the_hub() {
+    let projects: Vec<String> = (0..40).map(|n| format!("a{n:02}")).chain(["zebra".into(), "yak".into()]).collect();
+    let rows = "zebra\torch\t__orch__\tw1:p1\nyak\thelper\tlogs\tw2:p1\n";
+    let order = changes_order(projects, rows);
+    assert_eq!(order.len(), CHANGES_PROJECTS);
+    assert_eq!(order[0], "zebra");
+    assert_eq!(order[1], "a00");
+    assert!(!order.contains(&"yak".to_string()));
+}

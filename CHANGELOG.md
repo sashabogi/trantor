@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.143 (2026-12-22)
+
+- Windows like "What's new", search and menus are no longer hidden behind a page open in the Browser. The page steps aside until you close them, so the app can't look frozen.
+- The Web Inspector opens in its own window, so the page no longer covers the sidebar and Chat.
+- Phone previews and changes reach your phone even if you never gave this Mac a name. One file that can't be read no longer holds back the rest.
+
 ## Trantor 2.1.142 (2026-12-22)
 
 - When Claude Code stops to ask permission in the terminal, Chat shows the question with its real choices. Nothing is answered until you pick one.

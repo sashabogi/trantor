@@ -505,11 +505,38 @@ async fn machines_not_checked(local_label: &str) -> Vec<String> {
 pub(crate) fn local_machine_label() -> String {
     let raw = std::fs::read_to_string(crate::local_sessions::desktop_bus_dir().join("config.json"))
         .unwrap_or_default();
-    serde_json::from_str::<serde_json::Value>(&raw)
+    machine_label(&raw, &crate::watchers::machine_id())
+}
+
+/// The configured label, else this Mac's id in the form the hub takes (^[a-z0-9-]{1,24}$). Most
+/// installs never set a label, and an empty name made the hub refuse every phone upload (#17623).
+fn machine_label(config: &str, machine_id: &str) -> String {
+    let valid = |l: &str| !l.is_empty() && l.len() <= 24
+        && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    serde_json::from_str::<serde_json::Value>(config)
         .ok()
         .and_then(|v| v.get("machineLabel").and_then(|l| l.as_str()).map(str::to_string))
-        .filter(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && l.len() <= 24)
-        .unwrap_or_default()
+        .filter(|l| valid(l))
+        .unwrap_or_else(|| {
+            let id: String = machine_id.trim().to_ascii_lowercase().chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(24).collect();
+            id.trim_matches('-').to_string()
+        })
+}
+
+#[cfg(test)]
+mod machine_label_tests {
+    use super::machine_label;
+
+    #[test]
+    fn an_unset_or_invalid_label_falls_back_to_the_machine_id() {
+        assert_eq!(machine_label("{}", "Office-Laptop"), "office-laptop");
+        assert_eq!(machine_label("", "Office Laptop.local\n"), "office-laptop-local");
+        assert_eq!(machine_label(r#"{"machineLabel":"Office"}"#, "Studio"), "studio");
+        assert_eq!(machine_label(r#"{"machineLabel":"studio"}"#, "Office"), "studio");
+        assert_eq!(machine_label("{}", &"x".repeat(40)).len(), 24);
+        assert_eq!(machine_label("{}", ""), "");
+    }
 }
 
 /// The local sessions still running the claude binary they started with (#14030): enumerated at
