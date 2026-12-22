@@ -56,6 +56,11 @@ try { execFileSync(cargo, ['--version'], { stdio: 'ignore' }); } catch {
   console.log('SKIP startup-trust drill: cargo is not installed on this machine');
   process.exit(0);
 }
+// The release runner has cargo but no downloaded crates, and --offline cannot get them (#17583). A
+// machine that is really offline goes on with what it already has.
+try { execFileSync(cargo, ['fetch', '--manifest-path', resolve(out, 'Cargo.toml')], { stdio: 'inherit', timeout: 120_000 }); } catch {
+  console.log('startup-trust drill: could not fetch crates, using the local ones');
+}
 execFileSync(cargo, ['test', '--offline', '--manifest-path', resolve(out, 'Cargo.toml'), ...(retryBase ? ['wake_retry'] : []), '--', '--test-threads=1'],
   { cwd: root, stdio: 'inherit', timeout: 120000,
     env: { ...process.env, CARGO_TARGET_DIR: resolve(out, 'target') } });

@@ -10,7 +10,7 @@ The desktop app shows its own section in "What's new" after an update, and every
 - When a project has tickets and no session, Trantor opens one on your Mac and tells you once. It only asks you when it couldn't. The session uses the project's own Agent permissions setting, so check that one for projects that get tickets from outside.
 - The Browser opens local sites that use a name instead of a port, like `http://my-app.localhost:1355`. macOS was blocking them.
 
-## CLI 0.18.250 (2026-12-22)
+## CLI 0.18.251 (2026-12-22)
 
 - `trantor capture-handoff` reports "auto" for projects that approve tickets by default. It said "ask" for any project you hadn't set.
 - `trantor policy show --json` prints the policies for other programs to read, including which projects always ask before a ticket starts.
