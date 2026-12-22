@@ -49,3 +49,22 @@ test('swap ownership keeps every bit of a large inode', async () => {
     assert.equal(identity('fixture'), '1:' + inode);
   } finally { fs.lstatSync = original; syncBuiltinESMExports(); }
 });
+
+test('an older journal releases only its proven lock and its backup still extracts', async () => {
+  const {carryBackups} = await import('../../lib/carry.mjs');
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('README.txt', 'incoming'); await saved(a); const restored = ok(await b.restore(), 'restored');
+  const dir = restored.backup.dir, file = join(dir, 'journal.json');
+  const journal = JSON.parse(readFileSync(file));
+  delete journal.version; delete journal.staged; delete journal.preparedDir;
+  for (const entry of journal.originals) delete entry.aside;
+  writeFileSync(file, JSON.stringify(journal));
+  writeFileSync(join(b.bus, 'carry', PROJECT + '.active'), JSON.stringify({dir, root: b.dir}));
+  const marker = join(b.bus, 'carry', PROJECT + '.index-lock');
+  writeFileSync(marker, 'old carry lock'); linkSync(marker, b.at('.git/index.lock'));
+  ok(await b.status(), 'decision'); assert.equal(b.has('.git/index.lock'), false);
+  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: restored.backup.id}), 'restored');
+  assert.equal(readFileSync(join(recovered.dir, 'README.txt'), 'utf8'), 'hello\n');
+  writeFileSync(marker, 'ours'); b.put('.git/index.lock', 'foreign');
+  await b.status(); assert.equal(b.read('.git/index.lock'), 'foreign');
+});
