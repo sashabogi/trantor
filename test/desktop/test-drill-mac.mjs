@@ -361,6 +361,27 @@ test("the candidate and signed release stamp the same SHA before bundling", t =>
   }
 });
 
+test("both builds declare the microphone and camera and sign with those entitlements only (#17761)", t => {
+  const { run, calls, save } = releaseFixture(t);
+  run("candidate");
+  save(green());
+  run();
+  assert.equal(calls.length, 2);
+  for (const { args } of calls) {
+    const { macOS } = JSON.parse(args.at(-1)).bundle;
+    const info = readFileSync(macOS.infoPlist, "utf8");
+    for (const key of ["NSMicrophoneUsageDescription", "NSCameraUsageDescription"]) assert.match(info, new RegExp(`<key>${key}</key><string>[^<]+</string>`));
+    // the build's own config is merged over tauri.conf.json, so it must not name another file
+    assert.ok(!("entitlements" in macOS));
+  }
+  const tauri = join(import.meta.dirname, "../../desktop/src-tauri");
+  const { bundle } = JSON.parse(readFileSync(join(tauri, "tauri.conf.json"), "utf8"));
+  const file = readFileSync(join(tauri, bundle.macOS.entitlements), "utf8");
+  assert.deepEqual([...file.matchAll(/<key>([^<]+)<\/key>\s*<true\/>/g)].map(m => m[1]),
+    ["com.apple.security.device.audio-input", "com.apple.security.device.camera"]);
+  assert.equal(file.match(/<key>/g).length, 2);
+});
+
 test("emergency override records the bypassed failures in stderr and the audit file", t => {
   const { run, env, calls, messages, out } = releaseFixture(t);
   env.TRANTOR_MAC_DRILL_OVERRIDE = "1";

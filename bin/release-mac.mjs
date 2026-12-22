@@ -10,6 +10,10 @@ const MAX_AGE = 2 * 60 * 60 * 1000;
 // #17678: without this macOS lets pages load from localhost but blocks http://<name>.localhost, which
 // is what portless and similar proxies serve. Web content only; the app's own requests keep the rule.
 const WEB_CONTENT = "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/><key>NSAllowsLocalNetworking</key><true/></dict>";
+// #17761: without these WebKit hides the microphone and camera from every page. macOS shows the text
+// once, when it asks for the app; Trantor asks for each site itself. The entitlements that go with
+// them are in desktop/src-tauri/Entitlements.plist, named in tauri.conf.json for both builds.
+const CAPTURE = "<key>NSMicrophoneUsageDescription</key><string>Sites you allow in Trantor's browser can use the microphone.</string><key>NSCameraUsageDescription</key><string>Sites you allow in Trantor's browser can use the camera.</string>";
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 
 export function blockers(report, { version, sha }, now) {
@@ -73,7 +77,7 @@ export function buildMac(mode, args, {
   // Tauri merges the source identity into the bundle before signing. Both builds use the same stamp.
   const infoPlist = join(out, `mac-${candidate.sha}.plist`);
   writeFileSync(infoPlist, `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>TrantorGitSHA</key><string>${candidate.sha}</string>${WEB_CONTENT}</dict></plist>\n`);
+<plist version="1.0"><dict><key>TrantorGitSHA</key><string>${candidate.sha}</string>${WEB_CONTENT}${CAPTURE}</dict></plist>\n`);
   const config = JSON.stringify({ bundle: { macOS: { infoPlist } } });
   const bundle = mode === "candidate" ? ["--bundles", "app"] : [];
   const result = build("tauri", ["build", ...bundle, ...args, "--config", config], {
