@@ -17,6 +17,7 @@ fn main() {
         println!("browser_capture: skipped, set TRANTOR_CAPTURE_DRILL=1");
         return;
     }
+    if std::env::var_os("TRANTOR_CAPTURE_DRILL").is_some_and(|v| v == "quit") { return drill::quit(); }
     drill::run();
 }
 
@@ -190,6 +191,10 @@ mod drill {
         assert!(!unsafe { view.canGoBack() } && loads.borrow().iter().all(|u| u.starts_with("data:")));
 
         confirmation(&window);
+        endings(mtm);
+        let quit = std::process::Command::new(std::env::current_exe().unwrap()).env("TRANTOR_CAPTURE_DRILL", "quit").output().unwrap();
+        let out = String::from_utf8_lossy(&quit.stdout);
+        assert!(quit.status.success() && out.contains("quitting") && !out.contains("Once") && !out.contains("Site"), "quitting with the question up: {:?} {out}", quit.status);
         println!("browser_capture: passed");
     }
 
@@ -259,6 +264,107 @@ mod drill {
         capture::answer(102, None);
         spin(|| window.attachedSheet().is_none(), "the sheet closes with its question");
         assert_eq!(got.get(), Some(Consent::No));
+    }
+
+    fn plain_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
+        // SAFETY: an ordinary window; not released by close, since we hold it.
+        let window = unsafe {
+            let w = NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), CGRect::new(CGPoint::new(0., 0.), CGSize::new(60., 60.)), NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false);
+            w.setReleasedWhenClosed(false);
+            w
+        };
+        window.setAlphaValue(0.02);
+        window.setIgnoresMouseEvents(true);
+        window.orderFrontRegardless();
+        window
+    }
+
+    /// Every answer the question gives, so a second one shows too.
+    fn asked(window: &NSWindow, id: u64) -> (Rc<RefCell<Vec<Consent>>>, Retained<NSWindow>) {
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let to = got.clone();
+        capture::ask(window, id, "x wants to use your microphone", "drill", Duration::ZERO, move |c| to.borrow_mut().push(c));
+        let sheet = window.attachedSheet().expect("a sheet on the window");
+        sheet.setAlphaValue(0.02);
+        sheet.setIgnoresMouseEvents(true);
+        rest(300);
+        (got, sheet)
+    }
+
+    /// The question ends in every awkward moment: no hang, no crash and never a yes.
+    fn endings(mtm: MainThreadMarker) {
+        let window = plain_window(mtm);
+        let allow = |sheet: &NSWindow| buttons(&sheet.contentView().unwrap()).into_iter().find(|b| b.title().to_string() == "Allow Once").expect("button");
+        let only_no = |got: &Rc<RefCell<Vec<Consent>>>, what: &str| {
+            rest(500);
+            assert_eq!(*got.borrow(), [Consent::No], "{what}");
+        };
+
+        // the mouse goes down on Allow, the question ends, and the mouse comes up
+        for ends in [false, true] {
+            let (got, sheet) = asked(&window, 200);
+            let button = allow(&sheet);
+            let frame = button.convertRect_toView(button.bounds(), None);
+            let at = CGPoint::new(frame.origin.x + frame.size.width / 2., frame.origin.y + frame.size.height / 2.);
+            let mouse = |kind: NSEventType| sheet.sendEvent(&NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind, at, NSEventModifierFlags::empty(), 0., sheet.windowNumber(), None, 1, 1, 1.).unwrap());
+            mouse(NSEventType::LeftMouseDown);
+            rest(50);
+            if ends { capture::answer(200, None); }
+            mouse(NSEventType::LeftMouseUp);
+            rest(500);
+            assert_eq!(*got.borrow(), [if ends { Consent::No } else { Consent::Once }], "ended under the mouse: {ends}");
+        }
+
+        // the old sheet's button is pressed after its question ended, with another question up
+        let (old, sheet) = asked(&window, 201);
+        let stale = allow(&sheet);
+        capture::answer(201, None);
+        spin(|| window.attachedSheet().is_none(), "the first sheet closes");
+        let (new, _sheet) = asked(&window, 202);
+        // SAFETY: presses a button on the main thread.
+        unsafe { stale.performClick(None) };
+        rest(300);
+        assert!(new.borrow().is_empty() && window.attachedSheet().is_some(), "the next question is not answered by it");
+        capture::answer(202, None);
+        capture::answer(202, None);
+        only_no(&old, "a stale button");
+        only_no(&new, "ended twice");
+
+        // the project is switched away: the core ends the question, the window may be hidden by then
+        let (got, _sheet) = asked(&window, 203);
+        window.orderOut(None);
+        capture::answer(203, None);
+        only_no(&got, "a hidden window");
+        window.orderFrontRegardless();
+        let (got, _sheet) = asked(&window, 204);
+        capture::answer(204, None);
+        only_no(&got, "the window works again");
+
+        // the window goes away under the sheet
+        let (got, sheet) = asked(&window, 205);
+        window.close();
+        rest(300);
+        assert!(got.borrow().iter().all(|c| *c == Consent::No), "a closed window");
+        capture::answer(205, None);
+        rest(500);
+        assert!(got.borrow().iter().all(|c| *c == Consent::No) && got.borrow().len() <= 1 && !sheet.isVisible(), "a closed window");
+    }
+
+    /// Quits with the question up; the parent looks at how it ended.
+    pub fn quit() {
+        let mtm = MainThreadMarker::new().unwrap();
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        let window = plain_window(mtm);
+        capture::ask(&window, 300, "x", "x", Duration::ZERO, |c| println!("answered {c:?}"));
+        window.attachedSheet().expect("a sheet").setAlphaValue(0.02);
+        rest(300);
+        println!("quitting");
+        app.terminate(None);
+        rest(3000);
+        println!("still here");
+        std::process::exit(3);
     }
 
     struct Handle(*mut std::ffi::c_void);

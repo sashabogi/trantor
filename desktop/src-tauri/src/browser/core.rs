@@ -81,6 +81,11 @@ pub trait Backend: Send + Sync {
     fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()>;
     /// Closes one page; the frame comes back when it was the last page and a pop-out window went with it.
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>>;
+    /// #17761: closes the page only if `still` says so on the main thread, in the same step. False when
+    /// it said no. After an error nothing closes later.
+    fn close_page_if(&self, project: &str, page: &str, still: Confirm) -> BrowserResult<bool> {
+        if still() { self.close_page(project, page).map(|_| true) } else { Ok(false) }
+    }
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()>;
     fn find(&self, project: &str, page: &str, text: &str, backwards: bool) -> BrowserResult<bool>;
     fn find_clear(&self, project: &str, page: &str) -> BrowserResult<()>;

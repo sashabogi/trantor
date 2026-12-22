@@ -297,6 +297,20 @@ impl MacBackend {
         rx.recv_timeout(Duration::from_secs(2)).ok()
     }
 
+    /// Drops a closed page, and the pop-out window with the last one; its frame comes back.
+    fn forget(&self, project: &str, child: &PageWv) -> Option<Rect> {
+        let last = {
+            let mut g = lock(&self.projects);
+            let pp = g.get_mut(project)?;
+            pp.pages.retain(|p| !Arc::ptr_eq(&p.route.slot, &child.route.slot));
+            if pp.pages.is_empty() { g.remove(project) } else { None }
+        }?;
+        if let Some(bar) = last.bar { let _ = bar.close(); }
+        let frame = last.popout.as_ref().and_then(frame_of);
+        if let Some(win) = last.popout { let _ = win.destroy(); }
+        frame
+    }
+
     /// The window that shows the project's pages.
     fn shown_in(&self, project: &str) -> Option<Window<Wry>> {
         let popout = lock(&self.projects).get(project).and_then(|pp| pp.popout.clone());
@@ -973,19 +987,29 @@ impl Backend for MacBackend {
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         let Ok(child) = self.page(project, page) else { return Ok(None) };
         child.close()?;
-        let last = {
-            let mut g = lock(&self.projects);
-            let Some(pp) = g.get_mut(project) else { return Ok(None) };
-            pp.pages.retain(|p| !Arc::ptr_eq(&p.route.slot, &child.route.slot));
-            if pp.pages.is_empty() { g.remove(project) } else { None }
-        };
-        let Some(last) = last else { return Ok(None) };
-        if let Some(bar) = last.bar { let _ = bar.close(); }
-        let frame = last.popout.as_ref().and_then(frame_of);
-        if let Some(win) = last.popout { let _ = win.destroy(); }
-        Ok(frame)
+        Ok(self.forget(project, &child))
     }
 
+    fn close_page_if(&self, project: &str, page: &str, still: Confirm) -> BrowserResult<bool> {
+        let child = self.page(project, page)?;
+        let late = || BrowserError::new("timeout", "the page did not close in time");
+        // taken back when the main thread is too slow, so it cannot close anything afterwards
+        let ticket = Arc::new(Mutex::new(Some(still)));
+        let (tx, rx) = channel();
+        let (mine, closing) = (ticket.clone(), child.clone());
+        self.app.run_on_main_thread(move || {
+            let Some(still) = lock(&mine).take() else { return };
+            let _ = tx.send(if still() { closing.close().map(|()| true) } else { Ok(false) });
+        }).map_err(tauri_err)?;
+        let closed = match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(done) => done,
+            Err(_) if lock(&ticket).take().is_some() => Err(late()),
+            // it had just started
+            Err(_) => rx.recv().unwrap_or_else(|_| Err(late())),
+        }?;
+        if closed { self.forget(project, &child); }
+        Ok(closed)
+    }
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()> {
         self.webview(project, page)?.set_zoom(zoom).map_err(tauri_err)
     }

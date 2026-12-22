@@ -172,7 +172,10 @@ pub fn unwatch(web: &WKWebView) {
 pub fn answer(id: u64, yes: Option<Box<dyn FnOnce() -> bool + Send>>) {
     if let Some(alert) = SHEETS.with_borrow_mut(|s| s.remove(&id)) {
         let sheet = alert.window();
-        if let Some(parent) = sheet.sheetParent() { parent.endSheet_returnCode(&sheet, NSModalResponseAbort); }
+        match sheet.sheetParent() {
+            Some(parent) => parent.endSheet_returnCode(&sheet, NSModalResponseAbort),
+            None => sheet.orderOut(None),
+        }
     }
     let Some((_, reply)) = HELD.with_borrow_mut(|h| h.remove(&id)) else { return };
     let allow = yes.is_some_and(|still| still());
@@ -226,10 +229,13 @@ pub fn ask(window: &NSWindow, id: u64, title: &str, detail: &str, wait: Duration
 
         let answered = Cell::new(Some(answered));
         let done = RcBlock::new(move |button: NSModalResponse| {
-            SHEETS.with_borrow_mut(|s| s.remove(&id));
+            // gone from the list means its question ended first, even if a button was already down
+            let open = SHEETS.with_borrow_mut(|s| s.remove(&id)).is_some();
             let Some(answered) = answered.take() else { return };
-            answered(match button { 1001 => Consent::Once, 1002 => Consent::Site, _ => Consent::No });
+            answered(match button { _ if !open => Consent::No, 1001 => Consent::Once, 1002 => Consent::Site, _ => Consent::No });
         });
+        // an open sheet would keep the app from quitting
+        alert.window().setPreventsApplicationTerminationWhenModal(false);
         SHEETS.with_borrow_mut(|s| s.insert(id, alert.clone()));
         alert.beginSheetModalForWindow_completionHandler(window, Some(&done));
     }

@@ -494,6 +494,44 @@ fn a_stop_belongs_to_its_document_and_to_what_webkit_said_after_it() {
     assert!(r.fake.last("close_page").is_none() && using(&r).is_none(), "nor a page that did stop");
 }
 
+/// Third review: the page moves on between the decision to close it and the close.
+#[test]
+fn a_close_that_was_decided_never_hits_a_newer_page() {
+    let overdue = |meanwhile: fn(&Arc<BrowserCore>)| {
+        let r = quick(60_000, 60_000);
+        meet_wants(&r, 1, MIC);
+        say(&r, "once");
+        level(&r, MIC);
+        r.core.capture_stop("p", "pg1");
+        std::thread::sleep(Duration::from_millis(80));
+        let core = r.core.clone();
+        *lock(&r.fake.before_close) = Some(Box::new(move || meanwhile(&core)));
+        sample(&r);
+        assert!(lock(&r.fake.before_close).is_none(), "the close was decided");
+        r
+    };
+    let moved: [(&str, fn(&Arc<BrowserCore>)); 2] = [
+        ("a new document", |core| core.apply_page_event("p", "pg1", BackendEvent::LoadStarted("https://b.test/".into()))),
+        ("it stopped", |core| core.apply_page_event("p", "pg1", BackendEvent::Capturing { level: NONE, on_screen: true, at: Instant::now() })),
+    ];
+    for (what, meanwhile) in moved {
+        let r = overdue(meanwhile);
+        let page = r.core.state("p").pages[0].clone();
+        assert!(r.fake.last("close_page").is_none() && !page.restored && page.error.is_none(), "{what}");
+    }
+    // a person closes it at the same moment: closed once, and it does not come back
+    let r = overdue(|core| {
+        let core = core.clone();
+        std::thread::spawn(move || core.close_page("p", "pg1"));
+        std::thread::sleep(Duration::from_millis(30));
+    });
+    wait_for("the person's close", || r.core.state("p").pages.is_empty());
+    sample(&r);
+    level(&r, MIC);
+    assert!(r.core.state("p").pages.is_empty());
+    assert_eq!(r.fake.calls().iter().filter(|c| c.starts_with("close_page")).count(), 1);
+}
+
 /// Second review, item 3: closing needs the main thread too, so it is tried until it works.
 #[test]
 fn a_page_that_could_not_be_closed_stays_live_and_is_tried_again() {

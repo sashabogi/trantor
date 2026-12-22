@@ -409,19 +409,24 @@ impl BrowserCore {
         }
     }
 
-    /// Stop did not work in time: closes the page. Decided and marked closed under one lock, so a page
-    /// that just stopped, or that has another document by now, is left alone. True when it was due; if
-    /// closing fails the next look tries again.
+    /// Stop did not work in time: closes the page. True when it was closed; if closing fails the next
+    /// look tries again. The close carries the document and stop it is for (`changed`), and that is
+    /// checked again on the main thread in the step that closes. New documents arrive there too, so a
+    /// newer one, or a page that just stopped, is left alone.
     fn close_overdue(&self, project: &str, page: &str, now: Instant) -> bool {
         let Ok(_guard) = self.lifecycle.try_lock() else { return false };
-        let words = {
-            let mut g = lock(&self.projects);
-            let due = |r: &&mut PageRec| !r.restored && r.cap.stopping.as_ref().is_some_and(|s| s.overdue(now, self.stop_wait));
-            let Some(r) = g.get_mut(project).and_then(|p| p.page_mut(page)).filter(due) else { return false };
+        let wait = self.stop_wait;
+        let due = move |r: &PageRec| !r.restored && r.cap.stopping.as_ref().is_some_and(|s| s.overdue(now, wait));
+        let found = self.peek(project, |p| p.page(page).filter(|r| due(r)).map(|r| (r.cap.changed, r.cap.shown().unwrap_or_default().words()))).flatten();
+        let (Some((turn, words)), Some(core)) = (found, self.me.upgrade()) else { return false };
+        let (name, id) = (project.to_string(), page.to_string());
+        let closed = self.backend.close_page_if(project, page, Box::new(move || {
+            let mut g = lock(&core.projects);
+            let Some(r) = g.get_mut(&name).and_then(|p| p.page_mut(&id)).filter(|r| r.cap.changed == turn && due(r)) else { return false };
             r.restored = true;
-            r.cap.shown().unwrap_or_default().words()
-        };
-        let closed = self.backend.close_page(project, page);
+            true
+        }));
+        if let Ok(false) = closed { return false; }
         let _ = crate::changes::app_log(format!("browser capture {project} {page}: stop did not work, closed the page: {:?}", closed.as_ref().err()));
         self.update(project, |p| {
             let Some(r) = p.page_mut(page) else { return };

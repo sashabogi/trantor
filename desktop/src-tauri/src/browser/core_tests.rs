@@ -34,6 +34,8 @@ struct Fake {
     questions: Mutex<Vec<(Question, Answered)>>,
     stop_fails: std::sync::atomic::AtomicBool,
     close_fails: std::sync::atomic::AtomicBool,
+    /// #17761: happens after a close was decided and before the main thread gets to it.
+    before_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     unguarded: std::sync::atomic::AtomicBool,
     /// #17761: happens after the op was let in and before its input is sent.
     before_input: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -210,6 +212,11 @@ impl Backend for Fake {
     fn set_bar_height(&self, project: &str, height: f64) -> BrowserResult<()> {
         self.log(format!("bar {project} {height}"));
         Ok(())
+    }
+    fn close_page_if(&self, project: &str, page: &str, still: Confirm) -> BrowserResult<bool> {
+        let meanwhile = lock(&self.before_close).take();
+        if let Some(f) = meanwhile { f(); }
+        if still() { self.close_page(project, page).map(|_| true) } else { Ok(false) }
     }
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         self.log(format!("close_page {project} {page}"));
