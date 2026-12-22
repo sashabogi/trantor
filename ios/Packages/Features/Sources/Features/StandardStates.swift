@@ -23,6 +23,8 @@ struct StandardEmptyState: View {
 }
 
 struct StandardFailurePanel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let failure: StoreFailure
     var lastConfirmed: Date?
     /// The retry is in flight: the action waits, and the panel keeps its size.
@@ -31,10 +33,19 @@ struct StandardFailurePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            Label(failure.message, systemImage: "exclamationmark.triangle").font(.ui(15)).foregroundStyle(Palette.text)
+            Label(failure.message(forHub: model.settings.hubURL), systemImage: "exclamationmark.triangle").font(.ui(15)).foregroundStyle(Palette.text)
             if let lastConfirmed {
                 Text("Last confirmed \(lastConfirmed.formatted(date: .abbreviated, time: .standard))")
                     .font(.mono(13)).foregroundStyle(Palette.muted)
+            }
+            if failure.offersTailscale(forHub: model.settings.hubURL) {
+                StandardAction(title: "Open Tailscale") {
+                    openURL(URL(string: "tailscale://")!) { accepted in
+                        if !accepted {
+                            openURL(URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!)
+                        }
+                    }
+                }
             }
             StandardAction(title: failure.recovery.label) { recover(failure.recovery) }
                 .disabled(retrying).opacity(retrying ? 0.5 : 1)

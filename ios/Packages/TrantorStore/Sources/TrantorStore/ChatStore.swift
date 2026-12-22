@@ -83,6 +83,7 @@ public final class ChatStore {
     public private(set) var controlStatus: String?
     @ObservationIgnored public var mayControl: @MainActor () -> Bool = { false }
     public var sendError: String?
+    public var hubURL: URL?
     public var api: HubServing?
     @ObservationIgnored public var mayWrite: @MainActor () -> Bool = { false }
     private let cache: StoreCache
@@ -150,6 +151,9 @@ public final class ChatStore {
     public var turns: [ChatTurn] { snapshot.turns }
     public var disabledReason: String? {
         guard api != nil else { return "Pair with your hub to send a message." }
+        if let failure = freshness.failure ?? freshness.retryOf {
+            return failure.message(forHub: hubURL)
+        }
         guard mayWrite() else { return "Pair this device with write access to this project to send a message." }
         guard hasLiveSnapshot else { return "Connect to your hub to send a message." }
         guard !snapshot.host.isEmpty else { return "No Mac is relaying this project. Open Trantor on your Mac." }

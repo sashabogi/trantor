@@ -115,7 +115,7 @@ public final class AppModel {
         fleet.api = api
         cost.api = api
         usage.api = api
-        for chat in chats.values { chat.api = api }
+        for chat in chats.values { chat.api = api; chat.hubURL = settings.hubURL }
         for crew in crews.values { crew.api = api }
     }
 
@@ -134,6 +134,7 @@ public final class AppModel {
     public func chat(project: String) -> ChatStore {
         if let store = chats[project] { return store }
         let store = ChatStore(project: project, api: client, cache: cache, authenticator: authenticator)
+        store.hubURL = settings.hubURL
         store.requiresAuthentication = { [weak settings] in settings?.requireBiometrics ?? true }
         store.mayWrite = { [weak self] in
             guard let self else { return false }

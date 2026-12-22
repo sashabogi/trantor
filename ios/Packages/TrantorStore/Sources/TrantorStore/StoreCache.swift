@@ -60,13 +60,23 @@ public enum FailureRecovery: String, Equatable, Sendable {
 public struct StoreFailure: Equatable, Sendable {
     public let message: String
     public let recovery: FailureRecovery
+    private var hubError: HubError?
+
+    public func message(forHub hub: URL?) -> String {
+        hubError?.userMessage(forHub: hub) ?? message
+    }
+
+    public func offersTailscale(forHub hub: URL?) -> Bool {
+        hubError?.isConnectivity == true && HubNetwork.isTailnetHost(hub?.host)
+    }
 
     public init(message: String, recovery: FailureRecovery = .retry) {
         self.message = message; self.recovery = recovery
     }
 
     public init(_ error: Error) {
-        message = (error as? HubError)?.userMessage ?? error.localizedDescription
+        hubError = error as? HubError
+        message = hubError?.userMessage ?? error.localizedDescription
         switch error as? HubError {
         case .unauthorized: recovery = .pairAgain
         case .forbidden, .invalidURL: recovery = .openSettings
