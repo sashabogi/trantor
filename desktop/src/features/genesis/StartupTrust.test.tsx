@@ -85,6 +85,20 @@ const modelPrompt: TrustPrompt = { project: "alpha", folder: "", id: 9, title: "
   text: "Your next response will be slower and use more tokens", options: ["Switch", "Cancel"] };
 
 describe("Claude model confirmation", () => {
+  it("names each model choice independently of other Yes buttons", async () => {
+    await act(async () => root.render(<StartupTrust prompt={{ ...modelPrompt, options: ["Yes", "No"] }} invokeFn={mocks.invoke} />));
+    expect(buttons().map(b => b.getAttribute("aria-label"))).toEqual(["Switch model: Yes", "Switch model: No"]);
+  });
+
+  it("does not duplicate model choices in the startup banner", async () => {
+    mocks.invoke.mockResolvedValue(modelPrompt);
+    await act(async () => root.render(<>
+      <ChatTrust />
+      <WakeLine trustInvoke={mocks.invoke} trustListen={mocks.listen} project="alpha" state={undefined}
+        startedAt={undefined} hint={false} onRetry={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} />
+    </>));
+    expect(buttons()).toHaveLength(2);
+  });
   it.each([0, 1])("sends only the chosen option %s and waits for dismissal", async choice => {
     await act(async () => root.render(<StartupTrust prompt={modelPrompt} invokeFn={mocks.invoke} />));
     expect(host.textContent).toContain("Switch model?");

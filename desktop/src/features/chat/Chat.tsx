@@ -19,7 +19,7 @@ import { DEFAULT_TERMINAL_DEPS, revealTerminalPrompt, TerminalPane, type Termina
 import { bannerCountdown, type HandoffCountdown } from "./banner";
 import { clearQueuedEchoes, useChatInput, useLocalEchoes, type ChatBinding } from "./composerDraft";
 import { Composer, EchoConversation, type Provenance } from "./Composer";
-import { dialModel, projectModelApi, type ConfiguredModel } from "./projectModel";
+import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { OperatorAsk } from "./OperatorAsk";
 import { sidecarAskCovered } from "./operatorAsks";
@@ -631,7 +631,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     void projectModelApi.get(project, invokeFn).then(c => { if (alive) setConfiguredModel(c); });
     return () => { alive = false; };
   }, [project, pending, invokeFn]);
-  const dial = dialModel(pending, chat.meta.model, modelSource, configuredModel);
+  const liveModel = useLiveSessionModel(binding, history ? null : target);
+  const dial = dialModel(pending, chat.meta.model, modelSource, configuredModel, liveModel);
   const foot = useRef<HTMLDivElement | null>(null);
   const transcript = useRef<HTMLDivElement | null>(null);
   const content = useRef<HTMLDivElement | null>(null);

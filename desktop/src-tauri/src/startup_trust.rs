@@ -194,6 +194,12 @@ fn model_choice_accepted(label: &str) -> Result<bool, String> {
     Err("This model choice is not recognized. Nothing was sent.".into())
 }
 
+fn model_dialog_closed(screen: &str, status: Option<&str>, offered: bool) -> bool {
+    !screen.trim().is_empty()
+        && dialog(screen).is_none()
+        && (offered || (status == Some("idle") && !screen.contains("Switch model?")))
+}
+
 // The model command stays pending until the native dialog closes. Polling never sends a choice.
 pub(crate) async fn wait_model(app: &tauri::AppHandle, binding: &crate::chat::ChatBinding) -> Result<(), String> {
     let project = binding.project.as_str();
@@ -225,7 +231,7 @@ pub(crate) async fn wait_model(app: &tauri::AppHandle, binding: &crate::chat::Ch
                 .is_some_and(|p| p.text != d.text || p.options != d.options) {
                 return Err("The model question changed. Choose the model again.".into());
             }
-        } else if !screen.trim().is_empty() && status.as_deref() == Some("idle") && !screen.contains("Switch model?") {
+        } else if model_dialog_closed(&screen, status.as_deref(), offered) {
             idle_reads += 1;
             if idle_reads >= 4 {
                 return if !offered || answer == Some(true) { Ok(()) }
@@ -288,6 +294,18 @@ mod tests {
         assert_eq!(model_choice_accepted("Cancel"), Ok(false));
         assert_eq!(model_choice_accepted("No, keep current model"), Ok(false));
         assert!(model_choice_accepted("Something else").is_err());
+    }
+
+    #[test]
+    fn answered_dialog_closes_without_waiting_for_idle_or_erased_scrollback() {
+        for status in [Some("blocked"), Some("working"), Some("idle"), None] {
+            assert!(model_dialog_closed("Ready for your prompt", status, true));
+            assert!(model_dialog_closed(&format!("{MODEL}\nReady for your prompt"), status, true));
+            assert!(!model_dialog_closed(MODEL, status, true));
+            assert!(!model_dialog_closed("", status, true));
+        }
+        assert!(!model_dialog_closed("Ready", Some("working"), false));
+        assert!(model_dialog_closed("Ready", Some("idle"), false));
     }
 
 }

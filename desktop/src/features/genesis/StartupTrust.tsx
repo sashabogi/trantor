@@ -44,7 +44,7 @@ export function StartupTrust({ prompt, invokeFn = invoke }: { prompt: TrustPromp
   return <div role="group" aria-label={model ? "Model switch" : "Folder trust"} className="flex flex-wrap items-center gap-2 p-3 text-v2-body">
     <span>{prompt.title ?? "Trust this folder?"} {!model && <strong className="break-all">{prompt.folder}</strong>}</span>
     {model && <span>{prompt.text}</span>}
-    {model ? prompt.options?.map((label, choice) => <Button key={choice} onClick={() => void answer(true, choice)}
+    {model ? prompt.options?.map((label, choice) => <Button key={choice} aria-label={`Switch model: ${label}`} onClick={() => void answer(true, choice)}
       disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>{label}</Button>) : <>
     <Button onClick={() => void answer(true)} disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>Trust this folder</Button>
     <Button onClick={() => void answer(false)} disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>Don't trust</Button></>}

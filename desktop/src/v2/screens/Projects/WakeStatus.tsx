@@ -40,7 +40,7 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, 
     return () => clearInterval(timer);
   }, [flying, project, startedAt]);
   const line = wakeStatusLine(state, flying ? elapsed : undefined);
-  if (trust) return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
+  if (trust && trust.title !== "Switch model?") return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
   if (!line && !hint) return null;
   return (
     <div role="status" aria-label={`${project} start status`}

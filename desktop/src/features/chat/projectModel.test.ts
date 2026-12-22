@@ -5,6 +5,11 @@ describe("the model dial's value (#11657)", () => {
   const local = { model: "opus", source: "local" as const };
   const global = { model: "sonnet", source: "global" as const };
 
+  it("shows the live session model before another transcript response arrives", () => {
+    expect(dialModel("opus", "claude-opus-5-6", "reported", local, "claude-sonnet-5-6"))
+      .toEqual({ model: "claude-sonnet-5-6", source: "reported" });
+  });
+
   it("a dispatch outranks everything, then the session's report, then the project's setting", () => {
     expect(dialModel("fable", "claude-opus-4-1", "reported", local)).toEqual({ model: "fable", source: "dispatched" });
     expect(dialModel("", "claude-opus-4-1", "reported", local)).toEqual({ model: "claude-opus-4-1", source: "reported" });

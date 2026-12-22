@@ -4,6 +4,9 @@
 // local over global; this picks between what the session said, what we sent, and that setting.
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { Provenance } from "./Composer";
+import { useEffect, useState } from "react";
+import { HubClient, hubForProject } from "../../shared/api/client";
+import type { ChatBinding } from "./composerDraft";
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 
@@ -23,14 +26,53 @@ export const projectModelApi = {
 
 export type DialModel = { model: string; source: Provenance };
 
-/** What the dial shows: a dispatch not yet confirmed first, then what the session reported, then
- *  the project's configured model — the one a fresh session will start on. */
+type ModelPresence = Pick<HubClient, "peers" | "streamEvents">;
+const connectModelPresence = async (project: string): Promise<ModelPresence | null> => {
+  const base = await hubForProject(project);
+  return /^https?:\/\/\S+$/.test(base) ? new HubClient(base) : null;
+};
+
+// PostModelSwitch updates the live peer before another assistant message reaches the transcript.
+export function useLiveSessionModel(binding: ChatBinding | null | undefined, target: string | null,
+  connect: (project: string) => Promise<ModelPresence | null> = connectModelPresence) {
+  const [reported, setReported] = useState<{ target: string; model: string } | null>(null);
+  const project = binding?.project;
+  const peer = binding ? `${binding.seat === "orchestrator" ? binding.machine : binding.seat}:${binding.project}` : null;
+  useEffect(() => {
+    if (!project || !peer || !target?.startsWith("chat:")) return;
+    let alive = true;
+    let off: (() => void) | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let revision = 0;
+    void connect(project).then(client => {
+      if (!alive || !client) return;
+      const read = async () => {
+        const version = ++revision;
+        try {
+          const peers = await client.peers();
+          if (!alive || version !== revision) return;
+          const rows = peers.filter(row => row.session === peer && row.online !== false);
+          setReported({ target, model: rows.length === 1 ? rows[0].model ?? "" : "" });
+        } catch { /* A failed refresh cannot replace the last live report. */ }
+      };
+      void read();
+      off = client.streamEvents(event => { if (event.type?.startsWith("presence")) void read(); });
+      timer = setInterval(() => void read(), 2_000);
+    }).catch(() => {});
+    return () => { alive = false; off?.(); clearInterval(timer); };
+  }, [project, peer, target, connect]);
+  return target && reported?.target === target ? reported.model : "";
+}
+
+/** Live session reports lead; without one, use the pending pick, transcript, then launch setting. */
 export function dialModel(
   pending: string,
   reported: string,
   reportedSource: Provenance,
   configured: ConfiguredModel,
+  liveModel = "",
 ): DialModel {
+  if (liveModel) return { model: liveModel, source: "reported" };
   if (pending) return { model: pending, source: "dispatched" };
   if (reported) return { model: reported, source: reportedSource };
   if (configured) return { model: configured.model, source: "configured" };
