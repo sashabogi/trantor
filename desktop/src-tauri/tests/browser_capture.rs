@@ -64,6 +64,9 @@ mod drill {
         };
         window.setAlphaValue(0.02);
         window.setIgnoresMouseEvents(true);
+        // WebKit holds a request back while its page is covered
+        // SAFETY: NSFloatingWindowLevel on a live window.
+        let _: () = unsafe { msg_send![&*window, setLevel: 3isize] };
         window.orderFrontRegardless();
 
         let said = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -86,6 +89,9 @@ mod drill {
                 }
                 let no: Retained<AnyObject> = msg_send![objc2::class!(NSNumber), numberWithBool: false];
                 let _: () = msg_send![&*view, setValue: &*no, forKey: &*NSString::from_str("windowOcclusionDetectionEnabled")];
+                // makes WebKit look at its visibility again
+                let _: () = msg_send![&*view, setHidden: true];
+                let _: () = msg_send![&*view, setHidden: false];
                 let base: Retained<AnyObject> = msg_send![objc2::class!(NSURL), URLWithString: &*NSString::from_str(url)];
                 let html = NSString::from_str("<script>const say=m=>window.ipc.postMessage(m);async function ask(c){try{window.s=await navigator.mediaDevices.getUserMedia(c);say('ok')}catch(e){say(e.name)}};window.live=()=>say(String(!!window.s&&s.getTracks().some(t=>t.readyState==='live')));say('ready')</script>");
                 let _: Option<Retained<AnyObject>> = msg_send![&*view, loadHTMLString: &*html, baseURL: &*base];
