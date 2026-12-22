@@ -37,3 +37,15 @@ test('review2 status clears an owned swap lock offline after double kill and pre
   await a.status();
   assert.equal(readFileSync(index + '.lock', 'utf8'), 'foreign lock');
 });
+
+test('swap ownership keeps every bit of a large inode', async () => {
+  const fs = (await import('node:fs')).default;
+  const {syncBuiltinESMExports} = await import('node:module');
+  const {identity} = await import('../../lib/carry/index.mjs');
+  const original = fs.lstatSync, inode = 9007199254740993n;
+  try {
+    fs.lstatSync = (_path, options) => ({dev: 1, ino: options?.bigint ? inode : Number(inode)});
+    syncBuiltinESMExports();
+    assert.equal(identity('fixture'), '1:' + inode);
+  } finally { fs.lstatSync = original; syncBuiltinESMExports(); }
+});
