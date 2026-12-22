@@ -244,6 +244,24 @@ describe("Chat in the 2.0 shell", () => {
   });
 });
 
+describe("returning to the chat lands at the newest turn (#16418)", () => {
+  it("a scroll event for the app's own placement, after the content grew, is not a reader scrolling up", async () => {
+    const { deps } = makeDeps([], []);
+    await mount(deps);
+    const el = host.querySelector<HTMLDivElement>(".overflow-y-auto");
+    if (!el) throw new Error("transcript scroller missing");
+    Object.defineProperty(el, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(el, "clientHeight", { value: 300, configurable: true });
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(el.scrollTop).toBe(1000);
+    // Backfill lands before the browser delivers the scroll event for that placement.
+    Object.defineProperty(el, "scrollHeight", { value: 1600, configurable: true });
+    await act(async () => { el.dispatchEvent(new Event("scroll")); });
+    expect(host.querySelector('[data-testid="latest-pill"]')).toBeNull();
+    expect(localStorage.getItem("trantor.chat.scroll.p") ?? "").not.toMatch(/^\d+$/);
+  });
+});
+
 describe("the Latest pill in the 2.0 shell", () => {
   const rows = (after: number, n: number) => JSON.stringify({
     project: "p", generation: 1, sessionId: "s1", after, total: after + n, results: [], meta: meta(""),

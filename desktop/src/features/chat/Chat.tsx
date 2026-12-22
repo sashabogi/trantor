@@ -643,6 +643,10 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const [unseenCount, setUnseenCount] = useState(0);
   const spokenSeen = useRef(0);
   const restoring = useRef(false);
+  // The offset restoreScroll last wrote itself. The scroll event for that write arrives after the
+  // layout may have grown again (backfill, late content), and measured then it looks like the reader
+  // scrolled up: it saved a mid-chat position and showed Latest on every return.
+  const placed = useRef<number | null>(null);
   const [backfilled, setBackfilled] = useState<typeof scope | null>(null);
 
   useLayoutEffect(() => {
@@ -665,6 +669,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const el = transcript.current;
     if (!chatVisible || !el || el.closest("[inert]")) return;
     if (el.scrollLeft !== 0) el.scrollLeft = 0;
+    if (placed.current !== null) {
+      const ours = el.scrollTop === placed.current;
+      placed.current = null;
+      if (ours) return;
+    }
     if (!el.clientHeight || el.scrollHeight <= el.clientHeight) return;
     // While a backfill is still short, the browser clamps the requested offset to its current end.
     const top = readingTop.current;
@@ -677,7 +686,10 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // position on reveal and observe both boxes for late layout and backfill.
   const restoreScroll = useCallback(() => {
     const el = transcript.current;
-    if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) el.scrollTop = readingTop.current ?? el.scrollHeight;
+    if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) {
+      el.scrollTop = readingTop.current ?? el.scrollHeight;
+      placed.current = el.scrollTop;
+    }
   }, [chatVisible, v2]);
   useLayoutEffect(() => {
     const el = transcript.current;
