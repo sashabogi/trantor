@@ -7,6 +7,8 @@
     "desktop/src-tauri/src/identity.rs": ["ipv4=100.64.0.10"],
     "desktop/src-tauri/src/local_hub.rs": ["ipv4=100.64.0.1"],
     "desktop/src/features/settings/PairPhone.test.tsx": ["ipv4=100.64.0.10"],
+    "ios/Packages/HubClient/Tests/HubClientTests/TailnetErrorTests.swift": ["ipv4=100.64.0.10"],
+    "ios/Packages/TrantorStore/Tests/TrantorStoreTests/TailnetOfflineTests.swift": ["ipv4=100.64.0.10"],
     "desktop/src/shared/api/transport-errors.test.ts": ["ipv4=100.64.0.10"],
     "desktop/src/shared/codex.svg": ["ipv4=1.223.123.123"],
     "desktop/src/shared/linkify.test.ts": ["email=me@x.com"],

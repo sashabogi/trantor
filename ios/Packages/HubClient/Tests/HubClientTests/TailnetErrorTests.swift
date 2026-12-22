@@ -4,7 +4,7 @@ import XCTest
 
 final class TailnetErrorTests: XCTestCase {
     func testTailnetConnectivityMessages() {
-        let hub = URL(string: "http://100.100.10.20:7331")!
+        let hub = URL(string: "http://100.64.0.10:7331")!
         XCTAssertEqual(HubError.offline(op: nil).userMessage(forHub: hub),
                        "Can't reach the hub. Check that Tailscale is connected.")
         XCTAssertEqual(HubError.timeout(op: nil).userMessage(forHub: hub),
@@ -20,6 +20,6 @@ final class TailnetErrorTests: XCTestCase {
 
     func testNonConnectivityErrorKeepsItsMessage() {
         let error = HubError.forbidden("Write access required.")
-        XCTAssertEqual(error.userMessage(forHub: URL(string: "http://100.100.10.20")), error.userMessage)
+        XCTAssertEqual(error.userMessage(forHub: URL(string: "http://100.64.0.10")), error.userMessage)
     }
 }

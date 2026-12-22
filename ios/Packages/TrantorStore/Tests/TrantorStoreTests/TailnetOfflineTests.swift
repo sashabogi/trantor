@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class TailnetOfflineTests: XCTestCase {
-    private let tailnet = URL(string: "http://100.100.10.20:7331")!
+    private let tailnet = URL(string: "http://100.64.0.10:7331")!
 
     func testFailureKeepsContextThroughRetryAndClearsAfterSuccess() {
         var freshness = Freshness()
