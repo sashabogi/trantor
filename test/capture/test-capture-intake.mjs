@@ -373,6 +373,10 @@ try {
   assert.equal((await cli(["capture-handoff", "--unassigned", bundle("late", { project: null })])).code, 0);
   const lateFiled = await cli(["intake", "file", "demo"]);
   check("intake tickets filed into an AUTO project skip approval", () => { assert.equal(lateFiled.output.approval, "auto"); assert.equal(lateFiled.output.tickets[0].needs_approval, false); });
+  assert.equal((await call("/project", { project: "plain", brief: "plain" })).status, 200);
+  execFileSync("git", ["init", "-q", join(dev, "plain")]);
+  const plainHandoff = await cli(["capture-handoff", "plain", bundle("plain-direct", { project: "plain" })]);
+  check("a project nobody changed reports the hub's default", () => assert.equal(plainHandoff.output.approval, "auto", JSON.stringify(plainHandoff)));
   const askHandoff = await cli(["capture-handoff", "fresh", bundle("ask-direct", { project: "fresh" })]);
   check("a direct hand-off into an ASK project waits for approval", () => { assert.equal(askHandoff.code, 2); assert.equal(askHandoff.output.approval, "ask"); assert.match(askHandoff.output.errors[0], /No orchestrator registered/); });
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
