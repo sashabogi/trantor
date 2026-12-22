@@ -52,6 +52,7 @@ mod problems;
 mod chat;
 mod transcript_facts;
 mod link_exists;
+mod local_servers;
 mod preview_probe;
 mod watchers;
 mod panes;

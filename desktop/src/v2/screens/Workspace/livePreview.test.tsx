@@ -8,9 +8,9 @@ import { HubClient } from "../../../shared/api/client";
 import { setOpenIntent } from "../../shell/openIntent";
 import { resetOpenTabs } from "../Code/useTabs";
 import { DEFAULT_PANES, WorkspacePanesContext } from "./panes";
-import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, BROWSER_REVEAL_EVENT } from "./browserModel";
-import { saveAutoPreview } from "./chatColumnState";
-import { createPreviewStore, observePreviewOutput, previewStore } from "./previewStore";
+import { EMPTY_BROWSER_STATE, BROWSER_STATE_EVENT, BROWSER_REVEAL_EVENT, type BrowserFailure, type BrowserState } from "./browserModel";
+import { saveAutoPreview, saveFindServers } from "./chatColumnState";
+import { createPreviewStore, observePreviewOutput, previewStore, type ServerScan } from "./previewStore";
 import { WorkspaceScreen } from "./index";
 
 // SAFETY: React's test-only flag enables act warnings for the fixture.
@@ -21,7 +21,7 @@ let project: string;
 let n = 0;
 const first = "http://localhost:5174/pricing";
 const second = "http://127.0.0.1:5175/";
-const page = (url: string) => ({ ...EMPTY_BROWSER_STATE, project, url, active_page: "one",
+const page = (url: string): BrowserState => ({ ...EMPTY_BROWSER_STATE, project, url, active_page: "one",
   pages: [{ id: "one", url, title: "Pricing", driver: null, loading: false }] });
 const column = () => host.querySelector('aside[aria-label="Preview column"]');
 const click = async (query: string) => {
@@ -33,6 +33,9 @@ const detect = (seat: string, url: string) => act(async () => previewStore.detec
 const navigate = vi.fn();
 const announcements = vi.fn();
 const visible = vi.fn();
+let openPage: (url: string, error?: BrowserFailure) => Promise<void>;
+const servers = vi.fn<() => ServerScan | null>();
+const stoppedPages = vi.fn();
 const peers = () => ["codex-18", "kimi-14"].map(name => ({ session: name + ":" + project, project, online: true, kind: "agent", llm: name }));
 const client = new HubClient("http://hub.test", async ({ path }) => ({ status: 200,
   body: JSON.stringify(path.startsWith("/peers") ? { peers: peers() } : { tasks: [], holds: [], messages: [], entries: [] }) }));
@@ -43,10 +46,13 @@ beforeEach(() => {
   root = createRoot(host);
   navigate.mockClear();
   visible.mockClear();
+  servers.mockReset().mockReturnValue(null);
+  stoppedPages.mockReset().mockReturnValue(true);
   announcements.mockReset().mockReturnValue([]);
   const mem = new Map<string, string>([["trantor.browser.defaultMode", "column"]]);
   vi.stubGlobal("localStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => mem.set(k, v), removeItem: (k: string) => mem.delete(k) });
-  let current = { ...EMPTY_BROWSER_STATE, project };
+  let current: BrowserState = { ...EMPTY_BROWSER_STATE, project };
+  openPage = async (url, error) => { current = page(url); if (error) current.pages[0].error = error; };
   mockIPC(async (command, args) => {
     if (command === "browser_state") return current;
     if (command === "browser_set_visible") visible(args);
@@ -58,6 +64,8 @@ beforeEach(() => {
       await emit(BROWSER_STATE_EVENT, current);
     }
     if (command === "preview_announcements") return announcements(args);
+    if (command === "preview_servers") return servers();
+    if (command === "browser_server_stopped") return stoppedPages(args);
     if (command === "herdr_seats") return "[]";
     if (command === "preview_origin_alive") return true;
     if (command === "read_file") return JSON.stringify({ text: "hello", truncated: false, bytes: 5 });
@@ -177,7 +185,7 @@ it("replaces a dead page with its log and sends Restart only to the owner, then 
   expect(column()?.querySelector('[aria-label="The page"]')).toBeNull();
   expect(column()?.textContent).toContain("Server stopped");
   expect(column()?.textContent).toContain("codex-18 :5174");
-  expect(column()?.textContent).toContain("exited with code 7");
+  expect(column()?.textContent).toContain("The server at localhost:5174 was stopped. It exited with code 7.");
   await click('[aria-label="Server stopped"] [aria-expanded="false"]');
   expect(column()?.querySelector('[aria-label="Preview log"]')?.textContent).toContain("Compile failed");
   expect(send).not.toHaveBeenCalled();
@@ -190,13 +198,14 @@ it("replaces a dead page with its log and sends Restart only to the owner, then 
   expect(navigate).toHaveBeenCalledTimes(2);
 });
 
-it("reports unknown when another command exits and refuses restart after the seat moves", async () => {
+it("says plainly that the server stopped when no exit code is known and refuses restart after the seat moves", async () => {
   const send = vi.spyOn(client, "send").mockResolvedValue({ ok: true, id: 1 });
   await mount();
   await detect("codex-18", first);
   previewStore.append(project, "codex-18", "git exited with code 1");
   await stopServer();
-  expect(column()?.textContent).toContain("exit code unknown");
+  expect(column()?.textContent).toContain("The server at localhost:5174 was stopped.");
+  expect(column()?.textContent).not.toMatch(/exit code|exited/);
   vi.spyOn(client, "peers").mockResolvedValue(peers().map(p => ({ ...p, machine: "moved" })));
   await click('[aria-label="Server stopped"] [data-variant="primary"]');
   expect(send).not.toHaveBeenCalled();
@@ -241,4 +250,51 @@ it("restores a narrow preview drawer after a file closes and hides it when the l
   await act(async () => emit(BROWSER_STATE_EVENT, { ...EMPTY_BROWSER_STATE, project }));
   expect(drawer()).toBeNull();
   expect(host.querySelector('[aria-label="Preview rail"]')).toBeNull();
+});
+
+const local = { seat: "orchestrator", port: 4088, url: "http://localhost:4088/", tool: "dev server" };
+
+it("#17679: shows a background server no terminal printed", async () => {
+  servers.mockReturnValue({ servers: [local], waiting: [] });
+  await mount();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(local.url);
+  expect(column()?.textContent).toContain("main checkout:4088");
+});
+
+it("#17679: a server that was already running is listed but does not replace an open page", async () => {
+  servers.mockReturnValue({ servers: [local], waiting: [] });
+  await openPage("https://example.com/");
+  await mount();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(host.querySelector('select[aria-label="Running previews"]')?.textContent).toContain("main checkout :4088");
+});
+
+it("#17679: the setting stops the search and drops what only the search knew", async () => {
+  servers.mockReturnValue({ servers: [local], waiting: [] });
+  await mount();
+  expect(previewStore.read(project)).toHaveLength(1);
+  servers.mockClear();
+  await act(async () => saveFindServers(false));
+  expect(previewStore.read(project)).toEqual([]);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(servers).not.toHaveBeenCalled();
+});
+
+it("#17675: a stopped server's untouched page closes without a word", async () => {
+  await mount();
+  await detect("codex-18", first);
+  stoppedPages.mockReturnValue(false);
+  await stopServer();
+  expect(stoppedPages).toHaveBeenCalledExactlyOnceWith({ project, urls: [first] });
+  expect(host.textContent).not.toContain("Server stopped");
+  expect(previewStore.read(project)).toEqual([]);
+});
+
+it("#17675: a restored page of a dead server says so in place of an error, and can be tried again", async () => {
+  await openPage(first, { url: first, reason: "The server at localhost:5174 was stopped.", stopped: true });
+  await mount();
+  expect(host.querySelector('[aria-label="Server stopped"]')?.textContent).toContain("The server at localhost:5174 was stopped.");
+  expect(host.textContent).not.toContain("Can't find");
+  await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Try again")?.click());
+  expect(navigate).toHaveBeenLastCalledWith(first);
 });

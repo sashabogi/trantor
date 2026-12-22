@@ -1,9 +1,35 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { confirmAnnouncement, previewScanner } from "./previewStore";
+import { findServersEnabled, watchSessionPreferences } from "./chatColumnState";
+import { confirmAnnouncement, previewScanner, previewStore, type ServerScan } from "./previewStore";
 import type { SeatView } from "./seatModel";
 
 const READ_MS = 15_000;
+const SCAN_MS = 12_000;
+
+// #17679: ask the app which processes serve this project, whatever they printed and wherever.
+export function useLocalServers(project: string, enabled: boolean) {
+  const wanted = useSyncExternalStore(watchSessionPreferences, findServersEnabled);
+  useEffect(() => {
+    if (!wanted) { previewStore.dropFound(project); return; }
+    if (!enabled) return;
+    let disposed = false;
+    let busy = false;
+    const active = () => !disposed && !document.hidden;
+    const scan = async () => {
+      if (busy || !active()) return;
+      busy = true;
+      try {
+        const found = await invoke<ServerScan | null>("preview_servers", { project }).catch(() => null);
+        if (found && active()) previewStore.found(project, found);
+      } finally { busy = false; }
+    };
+    void scan();
+    const timer = setInterval(scan, SCAN_MS);
+    document.addEventListener("visibilitychange", scan);
+    return () => { disposed = true; clearInterval(timer); document.removeEventListener("visibilitychange", scan); };
+  }, [project, enabled, wanted]);
+}
 
 // No viewer is attached to a seat that hasn't been selected. A bounded read catches its announcement.
 export function usePreviewDiscovery(project: string, seats: SeatView[], enabled: boolean) {

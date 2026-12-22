@@ -41,7 +41,14 @@ unsafe extern "C-unwind" fn failed(_: &AnyObject, _: Sel, web: &WKWebView, navig
         .and_then(|value| value.downcast_ref::<NSString>().map(ToString::to_string));
     // The failing URL is carried by NSError, not the last successful WKWebView.URL.
     let url = url.unwrap_or_default();
-    route.send(BackendEvent::LoadFailed(NavigationFailure { url, reason: error.localizedDescription().to_string() }));
+    // -1004 is NSURLErrorCannotConnectToHost: on this Mac that means no server holds the port.
+    let stopped = error.domain().to_string() == "NSURLErrorDomain" && error.code() == -1004 && crate::preview_probe::local_url(&url);
+    let host = tauri::Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| u.port().map_or(h.to_string(), |p| format!("{h}:{p}"))));
+    let reason = match host.filter(|_| stopped) {
+        Some(host) => format!("No server is running at {host}."),
+        None => error.localizedDescription().to_string(),
+    };
+    route.send(BackendEvent::LoadFailed(NavigationFailure { url, reason, stopped }));
 }
 
 pub(super) fn install(web: &WKWebView, route: Route) {

@@ -65,7 +65,7 @@ pub fn init(app: &AppHandle<Wry>) {
         Arc::new(TauriEmitter(app.clone())),
         HostRules::load(data.join("hosts.json")),
         FrameStore::load(data.join("frames.json")),
-        CoreConfig { data_dir: Some(data.clone()), ..CoreConfig::new(bus.clone()) },
+        CoreConfig { data_dir: Some(data.clone()), server_alive: crate::preview_probe::url_answers, ..CoreConfig::new(bus.clone()) },
     );
     app.manage(BrowserHandle(core.clone()));
     match socket::serve(core.clone()) {

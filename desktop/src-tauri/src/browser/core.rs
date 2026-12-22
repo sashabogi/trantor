@@ -116,6 +116,8 @@ pub struct SavedPages {
 pub struct SavedPage {
     pub url: String,
     pub title: String,
+    #[serde(default)]
+    pub used: bool,
 }
 
 #[derive(Clone)]
@@ -127,6 +129,8 @@ struct PageRec {
     can_back: bool,
     can_forward: bool,
     popup: bool,
+    /// #17675: a person opened this page or did something in it, so it is never closed on its own.
+    used: bool,
     /// The page that opened this popup; closing the popup activates it again.
     opener: Option<String>,
     shown: bool,
@@ -175,6 +179,7 @@ impl Proj {
             rec.restored = true;
             rec.st.url = s.url.clone();
             rec.st.title = s.title.clone();
+            rec.used = s.used;
             rec.st.restored = true;
             p.pages.push(rec);
         }
@@ -187,7 +192,7 @@ impl Proj {
     fn saved(&self, prior_active: usize) -> SavedPages {
         let keep: Vec<&PageRec> = self.pages.iter().filter(|r| !r.popup && savable_url(&r.st.url)).collect();
         let active = keep.iter().position(|r| r.st.id == self.active).unwrap_or(prior_active.min(keep.len().saturating_sub(1)));
-        SavedPages { pages: keep.iter().map(|r| SavedPage { url: r.st.url.clone(), title: r.st.title.clone() }).collect(), active }
+        SavedPages { pages: keep.iter().map(|r| SavedPage { url: r.st.url.clone(), title: r.st.title.clone(), used: r.used }).collect(), active }
     }
 
     /// Rebuilds the published state: the page list, and the top-level fields from the active page.
@@ -215,6 +220,23 @@ impl Proj {
         let at = self.pages.iter().position(|r| r.st.id == id)?;
         let opener = self.pages[at].opener.as_deref().and_then(|o| self.page(o));
         opener.or_else(|| self.pages.get(if at == 0 { 1 } else { at - 1 })).map(|r| r.st.id.clone())
+    }
+
+    fn drop_page(&mut self, id: &str) {
+        if self.active == id {
+            self.active = self.after_close(id).unwrap_or_default();
+        }
+        self.pages.retain(|r| r.st.id != id);
+        if self.pages.is_empty() {
+            self.visible = false;
+            self.state.popped_out = false;
+        }
+    }
+
+    /// Used by a person, driven by an agent right now, or tied to a sign-in window.
+    fn leave_open(&self, id: &str) -> bool {
+        let linked = self.pages.iter().any(|r| r.opener.as_deref() == Some(id));
+        self.page(id).is_none_or(|r| r.used || r.popup || linked || r.st.driver.is_some())
     }
 
     fn page_mut(&mut self, id: &str) -> Option<&mut PageRec> {
@@ -251,6 +273,10 @@ impl Proj {
 }
 
 impl PageRec {
+    fn is_stopped(&self) -> bool {
+        self.st.error.as_ref().is_some_and(|e| e.stopped)
+    }
+
     fn blank(id: &str) -> Self {
         PageRec {
             st: PageState { id: id.to_string(), ..Default::default() },
@@ -259,6 +285,7 @@ impl PageRec {
             can_back: false,
             can_forward: false,
             popup: false,
+            used: false,
             opener: None,
             shown: false,
             awaiting: None,
@@ -293,6 +320,7 @@ pub struct BrowserCore {
     load_timeout: Duration,
     eval_timeout: Duration,
     settle: Duration,
+    server_alive: fn(&str) -> bool,
     me: Weak<BrowserCore>,
 }
 
@@ -305,6 +333,8 @@ pub struct CoreConfig {
     pub eval_timeout: Duration,
     /// After a navigation is issued, a sample saying "not loading" is stale for this long.
     pub settle: Duration,
+    /// Whether the server behind a page's address answers; only a page on this Mac can say no.
+    pub server_alive: fn(&str) -> bool,
 }
 
 impl CoreConfig {
@@ -316,6 +346,7 @@ impl CoreConfig {
             load_timeout: Duration::from_secs(15),
             eval_timeout: Duration::from_secs(10),
             settle: Duration::from_millis(1500),
+            server_alive: |_| true,
         }
     }
 }
@@ -429,6 +460,7 @@ impl BrowserCore {
             load_timeout: cfg.load_timeout,
             eval_timeout: cfg.eval_timeout,
             settle: cfg.settle,
+            server_alive: cfg.server_alive,
             me: me.clone(),
         });
         let weak = Arc::downgrade(&core);
@@ -752,6 +784,7 @@ impl BrowserCore {
             if now.saturating_duration_since(since) < Duration::from_secs(2) { return; }
             r.restored = true;
         }
+        self.note_use(project, page);
         if let Err(error) = self.backend.close_page(project, page) {
             self.update_quiet(project, |p| {
                 if let Some(r) = p.page_mut(page) { r.restored = false; }
@@ -773,7 +806,70 @@ impl BrowserCore {
         });
     }
 
+    pub fn mark_used(&self, project: &str, page: Option<&str>) {
+        self.update_quiet(project, |p| {
+            let id = page.map_or_else(|| p.active.clone(), str::to_string);
+            if let Some(r) = p.page_mut(&id) { r.used = true; }
+        });
+        if let Some(p) = lock(&self.projects).get(project) { self.persist(project, p); }
+    }
+
+    /// Asks a live page on this Mac whether a person did anything in it, while it can still answer.
+    /// No answer counts as used: a page is only closed when it is known to be untouched.
+    fn note_use(&self, project: &str, page: &str) {
+        let ask = self.peek(project, |p| p.page(page).is_some_and(|r| !r.used && crate::preview_probe::local_url(&r.st.url))).unwrap_or(false);
+        if ask && self.backend.eval(project, page, scripts::PERSON_USED, Duration::from_secs(1)).map_or(true, |v| v.trim() != "false") {
+            self.mark_used(project, Some(page));
+        }
+    }
+
+    /// #17675: the server behind these addresses stopped. Closes its pages nobody used and answers
+    /// whether any page was kept, so the tab knows if there is something to explain.
+    pub fn server_stopped(&self, project: &str, urls: &[String]) -> BrowserResult<bool> {
+        let keys: Vec<String> = urls.iter().filter(|u| crate::preview_probe::local_url(u)).filter_map(|u| crate::preview_probe::server_key(u)).collect();
+        let _ = self.find_page(project, None);
+        let mut pages = self.peek(project, |p| p.pages.iter()
+            .filter(|r| crate::preview_probe::server_key(&r.st.url).is_some_and(|key| keys.contains(&key)))
+            .map(|r| (r.st.id == p.active, r.st.id.clone(), r.restored)).collect::<Vec<_>>()).unwrap_or_default();
+        // The shown page goes last, so closing it never brings a sibling of the same server forward.
+        pages.sort();
+        let mut kept = false;
+        for (_, id, restored) in pages {
+            if !restored { self.note_use(project, &id); }
+            if self.peek(project, |p| p.leave_open(&id)).unwrap_or(true) { kept = true; } else { self.close_page(project, &id)?; }
+        }
+        Ok(kept)
+    }
+
+    /// #17675: coming back to a project must not load a page whose server is gone. An unused one is
+    /// dropped, a used one says its server was stopped.
+    fn settle_stopped_pages(&self, project: &str) {
+        let unloaded = self.peek(project, |p| p.pages.iter().filter(|r| r.restored && crate::preview_probe::local_url(&r.st.url))
+            .map(|r| (r.st.id.clone(), r.st.url.clone())).collect::<Vec<_>>()).unwrap_or_default();
+        let mut asked: HashMap<Option<String>, bool> = HashMap::new();
+        let judged: Vec<(String, String, bool)> = unloaded.into_iter().map(|(id, url)| {
+            let alive = *asked.entry(crate::preview_probe::server_key(&url)).or_insert_with(|| (self.server_alive)(&url));
+            (id, url, alive)
+        }).collect();
+        if judged.iter().all(|(_, _, alive)| *alive) && self.peek(project, |p| p.pages.iter().all(|r| !r.is_stopped())).unwrap_or(true) { return; }
+        self.update(project, |p| {
+            for (id, url, alive) in judged {
+                let leave = p.leave_open(&id);
+                if !alive && !leave { p.drop_page(&id); continue; }
+                let Some(r) = p.page_mut(&id) else { continue };
+                if alive {
+                    if r.is_stopped() { r.st.error = None; }
+                } else {
+                    let reason = format!("The server at {} was stopped.", url.split("://").last().and_then(|u| u.split('/').next()).unwrap_or_default());
+                    r.st.error = Some(NavigationFailure { url, reason, stopped: true });
+                }
+            }
+        });
+    }
+
     fn ensure_live(&self, project: &str, reveal: bool) -> BrowserResult<()> {
+        self.settle_stopped_pages(project);
+        if self.peek(project, |p| p.page(&p.active).is_some_and(|r| r.restored && r.is_stopped())).unwrap_or(false) { return Ok(()); }
         if let Some(id) = self.peek(project, |p| p.active.clone()).filter(|id| !id.is_empty()) {
             self.load_page(project, &id, reveal)?;
         }
@@ -798,6 +894,7 @@ impl BrowserCore {
             }
             r.restored = false;
             r.st.restored = false;
+            if r.is_stopped() { r.st.error = None; }
             r.st.loading = !r.st.url.is_empty();
             r.awaiting = r.st.loading.then(Instant::now);
             r.applied_zoom = zoom;
@@ -907,15 +1004,8 @@ impl BrowserCore {
         }
         let mut last = false;
         self.update(project, |p| {
-            if p.active == page {
-                p.active = p.after_close(page).unwrap_or_default();
-            }
-            p.pages.retain(|r| r.st.id != page);
-            if p.pages.is_empty() {
-                last = true;
-                p.visible = false;
-                p.state.popped_out = false;
-            }
+            p.drop_page(page);
+            last = p.pages.is_empty();
         });
         if last {
             lock(&self.hosts).end_visit(project);

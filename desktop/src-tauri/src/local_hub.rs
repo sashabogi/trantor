@@ -50,7 +50,7 @@ pub(crate) fn pinned_urls(config: &Value) -> Vec<String> {
     urls
 }
 
-fn read_pinned() -> Vec<String> {
+pub(crate) fn read_pinned() -> Vec<String> {
     std::fs::read_to_string(crate::desktop_bus_dir().join("config.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())

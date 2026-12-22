@@ -16,7 +16,7 @@ import { useActivePane } from "../../ui/useActivePane";
 // One host per seat survives layout changes and document switches within a project.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePreviewDock } from "./usePreviewDock";
-import { usePreviewDiscovery } from "./usePreviewDiscovery";
+import { useLocalServers, usePreviewDiscovery } from "./usePreviewDiscovery";
 import type { ScreenProps } from "../../routes";
 import { usePreviews } from "./usePreviews";
 import { CHECKOUT_SEAT, previewStore } from "./previewStore";
@@ -252,6 +252,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   });
   const preview = usePreviewDock(project, s.previews, revealPreview);
   usePreviewDiscovery(project, seats, sessionCenter || peek || browserMax);
+  useLocalServers(project, dev || sessionCenter || peek || browserMax);
   // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
   const { files: filesCol, chat: chatCol, narrow } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
     sessionCenter ? preview : session, sessionCenter ? "preview" : "chat");
@@ -561,7 +562,7 @@ function WorkspaceRight(s: WorkspaceModel) {
 
 function LiveBrowser(s: WorkspaceModel) {
   return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
-    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === s.preview.active?.seat)} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
+    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === (s.preview.active?.seat ?? CHECKOUT_SEAT))} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {

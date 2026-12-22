@@ -34,6 +34,9 @@ pub struct Driver {
 pub struct NavigationFailure {
     pub url: String,
     pub reason: String,
+    /// #17675: a page on this Mac whose server is not running, which is not a page error.
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 /// One entry of the page strip.

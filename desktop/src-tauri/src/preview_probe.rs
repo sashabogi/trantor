@@ -2,26 +2,68 @@
 // The webview CSP blocks fetch to arbitrary dev ports, so the probe is a TCP connect done here, and only
 // to loopback: the chip names a server on this Mac, and the command must not become a port scanner.
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(750);
 
-fn loopback_addrs(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
-    let host = host.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-    match host.as_str() {
-        "localhost" => Some(vec![SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0u16, 0, 0, 0, 0, 0, 0, 1], port))]),
-        "127.0.0.1" => Some(vec![SocketAddr::from(([127, 0, 0, 1], port))]),
-        "::1" => Some(vec![SocketAddr::from(([0u16, 0, 0, 0, 0, 0, 0, 1], port))]),
-        _ => None,
+fn bare(host: &str) -> String {
+    host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// Whether a host is a name or address for this Mac only. Names are resolved before any connect.
+pub(crate) fn loopback_host(host: &str) -> bool {
+    let host = bare(host);
+    host == "localhost" || host.ends_with(".localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified() || ip.to_canonical().is_loopback())
+}
+
+/// #17679: a *.localhost name is used only when every address it resolves to is loopback. A name
+/// that doesn't resolve has no addresses, so it never answers.
+pub(crate) fn loopback_addrs(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let host = bare(host);
+    if !loopback_host(&host) { return None; }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !ip.is_unspecified() { return Some(vec![SocketAddr::new(ip.to_canonical(), port)]); }
+    } else if host != "localhost" {
+        let found: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+        return found.iter().all(|addr| addr.ip().to_canonical().is_loopback()).then_some(found);
     }
+    Some(vec![SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0u16, 0, 0, 0, 0, 0, 0, 1], port))])
+}
+
+/// One key per server: the usual names for loopback share a port, any other host is its own.
+pub(crate) fn server_key(url: &str) -> Option<String> {
+    let url = tauri::Url::parse(url).ok()?;
+    let (host, port) = (bare(url.host_str()?), url.port_or_known_default()?);
+    Some(match host.as_str() {
+        "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "::" => format!(":{port}"),
+        _ => format!("{host}:{port}"),
+    })
+}
+
+pub(crate) fn any_answers(addrs: &[SocketAddr]) -> bool {
+    addrs.iter().any(|addr| TcpStream::connect_timeout(addr, CONNECT_TIMEOUT).is_ok())
 }
 
 fn origin_answers(host: &str, port: u16) -> Result<bool, String> {
     let addrs = loopback_addrs(host, port).ok_or_else(|| format!("{host} is not a loopback host"))?;
-    Ok(addrs.iter().any(|addr| TcpStream::connect_timeout(addr, CONNECT_TIMEOUT).is_ok()))
+    Ok(any_answers(&addrs))
+}
+
+/// False only for a page on this Mac whose port nobody answers.
+pub(crate) fn url_answers(url: &str) -> bool {
+    let Ok(url) = tauri::Url::parse(url) else { return true };
+    match (url.host_str(), url.port_or_known_default()) {
+        (Some(host), Some(port)) => origin_answers(host, port).unwrap_or(true),
+        _ => true,
+    }
+}
+
+pub(crate) fn local_url(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| url.host_str().is_some_and(loopback_host))
 }
 
 #[tauri::command]
@@ -77,7 +119,7 @@ fn announcements(output: &str) -> Vec<String> {
     });
     static URL: LazyLock<Result<regex::Regex, regex::Error>> = LazyLock::new(|| {
         regex::Regex::new(
-            r#"(?i)https?://(?:localhost|127\.0\.0\.1):([0-9]{1,5})(?:/[^\s\x1b<>"']*)?"#,
+            r#"(?i)https?://(?:(?:[a-z0-9-]+\.)*localhost|127(?:\.[0-9]{1,3}){3}|0\.0\.0\.0|\[::1?\])(?::([0-9]{1,5}))?(?:/[^\s\x1b<>"']*)?"#,
         )
     });
     let (Ok(prefix), Ok(url)) = (&*ANNOUNCED, &*URL) else {
@@ -89,19 +131,29 @@ fn announcements(output: &str) -> Vec<String> {
             let Some(found) = hit.get(0) else {
                 continue;
             };
-            if !prefix.is_match(&line[..found.start()]) || hit[1].parse::<u16>().is_err() {
+            if !prefix.is_match(&line[..found.start()]) || hit.get(1).is_some_and(|port| port.as_str().parse::<u16>().is_err()) {
                 continue;
             }
-            if line[found.end()..]
-                .starts_with(|c: char| !c.is_whitespace() && !"\x1b\">'),;".contains(c))
-            {
+            // A sentence may end right after the address, so its full stop is not part of a longer host.
+            let rest = line[found.end()..].strip_prefix('.').unwrap_or(&line[found.end()..]);
+            if rest.starts_with(|c: char| !c.is_whitespace() && !"\x1b\">'),;".contains(c)) {
                 continue;
             }
-            urls.push(found.as_str().to_owned());
+            // A wildcard bind is an address to listen on, not one to open.
+            urls.push(["0.0.0.0", "[::]"].iter().fold(found.as_str().trim_end_matches([')', ',', '.', ';']).to_owned(), |url, any| {
+                url.replacen(&format!("//{any}"), "//localhost", 1)
+            }));
         }
     }
     urls.reverse();
     urls
+}
+
+/// Discovery only runs for the project whose window can be seen.
+pub(crate) fn on_screen(window: &tauri::Window, project: &str) -> bool {
+    crate::project_window::owns(window.app_handle(), project, window)
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
 }
 
 #[tauri::command]
@@ -110,10 +162,7 @@ pub(crate) async fn preview_announcements(
     project: String,
     seat: String,
 ) -> Vec<String> {
-    if !crate::project_window::owns(window.app_handle(), &project, &window)
-        || !window.is_visible().unwrap_or(false)
-        || window.is_minimized().unwrap_or(true)
-    {
+    if !on_screen(&window, &project) {
         return vec![];
     }
     background_announcements(&project, &seat).await
@@ -205,6 +254,33 @@ mod tests {
         let reserved_port = reserved.local_addr().expect("reserved addr").port();
         assert_eq!(origin_answers("127.0.0.1", reserved_port), Ok(false));
         drop(reserved);
+    }
+
+    #[test]
+    fn every_loopback_form_is_announced_and_wildcards_become_openable() {
+        let raw = "Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...\nServing HTTP on :: port 8001 (http://[::]:8001/) ...\n\
+                   ready on http://my-shop.localhost:1355\nLocal: https://localhost\nlistening on http://127.0.0.2:9000 now\n\
+                   Local: http://[::1]:4321/\nServer running at http://localhost:3000.\nLocal: http://localhost.example.com:80/\nLocal: http://evil-localhost:80/";
+        assert_eq!(announcements(raw), ["http://localhost:8000/", "http://localhost:8001/", "http://my-shop.localhost:1355",
+            "https://localhost", "http://127.0.0.2:9000", "http://[::1]:4321/", "http://localhost:3000"]);
+    }
+
+    #[test]
+    fn local_names_must_resolve_to_loopback() {
+        assert!(loopback_host("my-shop.localhost") && loopback_host("[::1]") && loopback_host("127.9.9.9") && loopback_host("0.0.0.0"));
+        assert!(!loopback_host("localhost.example.com") && !loopback_host("192.168.1.4") && !loopback_host("203.0.113.7"));
+        assert!(loopback_addrs("anything.localhost", 80).is_some_and(|addrs| addrs.iter().all(|a| a.ip().is_loopback())));
+        assert_eq!(server_key("http://127.0.0.1:3000/a"), server_key("http://localhost:3000/"));
+        assert_ne!(server_key("http://a.localhost:1355/"), server_key("http://b.localhost:1355/"));
+        assert!(url_answers("https://example.com/"), "a page elsewhere is never judged");
+    }
+
+    #[test]
+    fn an_ipv6_only_server_answers_as_localhost() {
+        let listener = TcpListener::bind("[::1]:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        assert_eq!(origin_answers("localhost", port), Ok(true));
+        assert_eq!(origin_answers("[::1]", port), Ok(true));
     }
 
     #[test]

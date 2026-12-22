@@ -7,6 +7,7 @@ export const OPEN_KEY = "trantor.v2.workspace.chatOpen";
 export const FILES_OPEN_KEY = "trantor.v2.workspace.filesOpen";
 export const REVIEWS_RIGHT_KEY = "trantor.v2.workspace.reviewsRight";
 const AUTO_PREVIEW_KEY = "trantor.v2.workspace.autoPreview";
+const FIND_SERVERS_KEY = "trantor.v2.workspace.findServers";
 export const REVIEW_PREVIEWS_KEY = "trantor.v2.workspace.reviewPreviews";
 export const REMEMBER_PROJECT_KEY = "trantor.v2.workspace.rememberProject";
 
@@ -31,6 +32,8 @@ const preferenceListeners = new Set<() => void>();
 const notifyPreferences = () => preferenceListeners.forEach(listener => listener());
 export const autoPreviewEnabled = () => readBoolean(AUTO_PREVIEW_KEY);
 export function saveAutoPreview(enabled: boolean) { writeBoolean(AUTO_PREVIEW_KEY, enabled); notifyPreferences(); }
+export const findServersEnabled = () => readBoolean(FIND_SERVERS_KEY);
+export function saveFindServers(enabled: boolean) { writeBoolean(FIND_SERVERS_KEY, enabled); notifyPreferences(); }
 export const reviewTabsEnabled = () => readBoolean(REVIEWS_RIGHT_KEY);
 export const reviewPreviewsEnabled = () => readBoolean(REVIEW_PREVIEWS_KEY);
 export const rememberProjectEnabled = () => readBoolean(REMEMBER_PROJECT_KEY);

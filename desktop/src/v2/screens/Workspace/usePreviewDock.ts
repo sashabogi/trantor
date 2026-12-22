@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openInBrowserTab } from "../../shell/openInBrowserTab";
 import { BROWSER_REVEAL_EVENT, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
 import { autoPreviewEnabled, usePreviewColumn } from "./chatColumnState";
-import { originOf, previewStore, type SeatPreview } from "./previewStore";
+import { previewKey, previewStore, serverUrls, servesUrl, type SeatPreview } from "./previewStore";
 import { browserHasPage } from "./tabState";
 
 function pageUrl(state: BrowserState) {
@@ -57,23 +57,43 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
   }, [project, reveal]);
 
   const running = previews.filter(p => p.running && !p.machine);
-  const matching = (p: SeatPreview) => !p.machine && URL.canParse(url) && originOf(p.url) === originOf(url);
-  const active = running.find(matching) ?? previews.find(matching);
-  const choose = useCallback(async (preview: SeatPreview) => {
+  const matching = (p: SeatPreview) => URL.canParse(url) && servesUrl(p, url);
+  // #17675: the browser closes a stopped server's pages nobody used. Only a kept page is explained.
+  const asked = useRef(new Set<string>());
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    for (const p of previewStore.read(project)) {
+      const key = previewKey(p);
+      if (p.running || p.machine || asked.current.has(key)) continue;
+      asked.current.add(key);
+      void invoke<boolean | null>("browser_server_stopped", { project, urls: serverUrls(p) }).catch(() => true).then(keep => {
+        if (keep === false) previewStore.forget(project, p);
+        else setKept(held => new Set(held).add(key));
+      });
+    }
+  }, [project, previews]);
+  const active = running.find(matching) ?? previews.find(p => kept.has(previewKey(p)) && matching(p));
+  const choose = useCallback(async (preview: SeatPreview, auto = false) => {
     if (!preview.running || preview.machine) return;
     try {
-      await openInBrowserTab(project, preview.url);
+      await openInBrowserTab(project, preview.url, auto);
       previewStore.opened(project, preview.seat, preview.url);
     } catch {
       setHeld(h => h.project === project ? { ...h, error: "Could not open preview. Select the server to retry." } : h);
     }
   }, [project]);
-  const seen = useRef(new Set<SeatPreview>());
+  const seen = useRef(new Set<string>());
   useEffect(() => {
     const offered = previewStore.read(project).filter(p => p.running && p.offered && !p.machine);
-    const fresh = offered.filter(p => !seen.current.has(p));
-    seen.current = new Set(offered);
-    if (fresh.length && autoPreviewEnabled()) void choose(fresh[fresh.length - 1]);
+    const fresh = offered.filter(p => !seen.current.has(previewKey(p)));
+    seen.current = new Set(offered.map(previewKey));
+    if (!fresh.length || !autoPreviewEnabled()) return;
+    const started = fresh.filter(p => !p.already).pop();
+    if (started) { void choose(started, true); return; }
+    // A server that was already running is shown only when it would not replace an open page.
+    void invoke<BrowserState | null>("browser_state", { project }).catch(() => null).then(known => {
+      if (known && !browserHasPage(known)) void choose(fresh[fresh.length - 1], true);
+    });
   }, [project, previews, choose]);
   const follow = (seat: string) => {
     const target = running.filter(p => p.seat === seat).pop();

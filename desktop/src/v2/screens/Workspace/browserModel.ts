@@ -25,7 +25,7 @@ export type BrowserState = {
 /** One page of the strip (BrowserState.pages): url is "" while a page sits on nothing. */
 export type BrowserPage = { id: string; url: string; title: string; loading: boolean; driver: BrowserDriver | null; restored?: boolean; error?: BrowserFailure | null };
 
-export type BrowserFailure = { url: string; reason: string };
+export type BrowserFailure = { url: string; reason: string; /** The page is on this Mac and its server is not running (#17675). */ stopped?: boolean };
 
 /** The contract's Device { name, w, h, mobile }; emulation letterboxes the page at this size. */
 export type BrowserDevice = { name: string; w: number; h: number; mobile: boolean };
