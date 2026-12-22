@@ -30,7 +30,9 @@ function installHooks() {
 
 export function spawnRunner(args, options = {}) {
   installHooks();
-  const runner = spawn(process.execPath, args, { ...options, detached: true });
+  const monitor = new URL("./runner-parent.mjs", import.meta.url);
+  monitor.searchParams.set("parent", String(process.pid));
+  const runner = spawn(process.execPath, ["--import", monitor.href, ...args], { ...options, detached: true });
   runners.add(runner);
   runner.once("close", () => runners.delete(runner));
   runner.once("error", () => runners.delete(runner));
