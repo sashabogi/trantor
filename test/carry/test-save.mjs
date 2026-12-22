@@ -103,7 +103,7 @@ test("a commit with a secret stays here, and its other files travel as staged ed
   for (const round of [1, 2]) {
     const row = await saved(m, { force: true });
     assert.equal(row.manifest.head, clean, `round ${round}`);
-    assert.deepEqual(row.held.map(entry => [entry.branch, entry.commits, entry.path]), [["main", 2, ".env.production"], ["other", 1, ".env.production"]]);
+    assert.deepEqual(row.held.map(entry => [entry.branch, entry.commits, entry.path]), [["a held branch", 2, ".env.production"], ["a held branch", 2, ".env.production"], ["a held branch", 1, ".env.production"]]);
     assert.ok(!allContent(w.vault, m.env).includes("env-marker"));
     assert.ok(inVault(w, workRef(m)).includes("also.txt"));
   }

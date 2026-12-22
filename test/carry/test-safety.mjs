@@ -40,6 +40,8 @@ test("9 backup commands recover offline on success and error", async () => {
   const row = JSON.parse(run(b, ...backup.command.split(" ").slice(2), "--json")).projects[0];
   assert.equal(readFileSync(join(row.dir, "README.txt"), "utf8"), "hello\n");
   assert.equal(b.read("README.txt"), "new");
+  const removed = JSON.parse(run(b, "backups", PROJECT, "--remove", backup.id, "--json")).projects[0];
+  ok(removed, "ok"); assert.equal(existsSync(backup.dir), false);
 });
 
 test("10 clean filters never leak raw edits", async () => {
@@ -67,14 +69,14 @@ test("11 push all excludes parked edits", async () => {
   assert.equal(b.git("--git-dir", result.store, "show", result.branch + ":mine"), "private-marker");
 });
 
-test("12 ssh aliases and home relative remotes", () => {
+test("12 ssh aliases and home relative remotes", async () => {
   const { laptop: a } = started();
   a.env.CARRY_TEST_HOSTNAME = "box";
   const ctx = { env: a.env, deadline: Date.now() + 20000 };
   const remote = parseRemote("me@box:/srv/demo/repos/x.git", PROJECT);
   for (const url of ["me@box:repos/x.git", "ssh://me@box/~/repos/x.git", "alias:~/repos/x.git", "ssh://alias/srv/demo/repos/x.git"]) {
     a.git("remote", "set-url", "origin", url);
-    assert.throws(() => requireNotProjectRemote(ctx, { root: a.dir }, remote, "box"), /own remotes/, url);
+    await assert.rejects(() => requireNotProjectRemote(ctx, { root: a.dir }, remote, "box"), /own remotes/, url);
   }
 });
 

@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync, linkSync, readFileSync, writeFileSync } from 'node:fs';
-import { prepareIndex } from '../../lib/carry/index.mjs';
 
 test('review2 interrupted push is adopted and remote A B A stays writable', async () => {
   const w = started(), a = w.laptop;
@@ -18,6 +17,7 @@ test('review2 interrupted push is adopted and remote A B A stays writable', asyn
 });
 
 test('review2 status clears an owned swap lock offline after double kill and preserves foreign locks', async () => {
+  const { prepareIndex } = await import('../../lib/carry/index.mjs');
   const { laptop: a } = cloned(started());
   await saved(a);
   const index = a.at('.git/index'), before = readFileSync(index);

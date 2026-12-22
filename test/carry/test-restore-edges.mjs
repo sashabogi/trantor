@@ -31,7 +31,7 @@ test("empty repos, detached commits, shallow clones and submodules come back", a
   const row = ok(await m.desk.restore(), "restored"); assert.match(row.notes.join(), /1 submodule recorded/); assert.equal(m.desk.git("ls-files", "-s", "lib/sub"), m.laptop.git("ls-files", "-s", "lib/sub"));
 });
 
-test("Git LFS pointers travel as pointers and no filter runs", async () => {
+test("Git LFS working files stay here and no filter runs", async () => {
   const w = started(), a = w.laptop, b = w.desk;
   const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"0".repeat(64)}\nsize 12\n`;
   a.put(".gitattributes", "*.psd filter=lfs diff=lfs merge=lfs -text\n"); a.put("art.psd", pointer); a.git("add", "-A"); a.git("commit", "-qm", "art");
@@ -39,7 +39,7 @@ test("Git LFS pointers travel as pointers and no filter runs", async () => {
   execFileSync("git", ["config", "--global", "filter.lfs.smudge", `touch ${join(w.root, "smudged")}; cat`], { env: b.env });
   await saved(a);
   const row = ok(await b.restore(), "restored");
-  assert.equal(b.read("art.psd"), pointer); assert.match(row.notes.join(), /git lfs pull/); assert.ok(!existsSync(join(w.root, "smudged")));
+  assert.equal(b.has("art.psd"), false); assert.match(row.notes.join(), /filter/); assert.ok(!existsSync(join(w.root, "smudged")));
 });
 
 test("names that differ only in case are never merged on a disk that ignores case", async () => {

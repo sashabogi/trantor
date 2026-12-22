@@ -1,0 +1,177 @@
+import { PROJECT, FAKE_SECRET, allContent, cloned, ok, saved, started } from './_world.mjs';
+import { fault } from './_fault.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { carryBackups } from '../../lib/carry.mjs';
+import { requireNotProjectRemote, parseRemote } from '../../lib/carry/remote.mjs';
+
+test('review2 filters and encoding stay local in existing and fresh checkouts', async () => {
+  for (const fresh of [false, true]) {
+    const w = started(), a = w.laptop, b = w.desk;
+    a.put('.gitattributes', '*.box filter=private\n*.wide working-tree-encoding=UTF-16\n');
+    a.git('config', 'filter.private.clean', "sed 's/.*/encoded/'");
+    a.put('file.box', 'plaintext'); a.put('file.wide', Buffer.from('\ufeffwide', 'utf16le'));
+    a.git('add', '-A'); a.git('commit', '-qm', 'attributes'); a.git('push', '-q');
+    if (!fresh) { cloned(w); b.put('file.box', 'owner form'); }
+    a.put('file.box', 'changed plaintext'); a.put('ordinary', 'travels');
+    const savedRow = await saved(a); assert.match(JSON.stringify(savedRow.skipped), /filter/);
+    const row = ok(await b.restore(), 'restored');
+    assert.equal(b.read('ordinary'), 'travels');
+    assert.equal(b.has('file.box'), !fresh);
+    if (!fresh) assert.equal(b.read('file.box'), 'owner form');
+    assert.match(row.notes.join(), /filter/);
+    assert.doesNotMatch(allContent(w.vault, a.env), /changed plaintext/);
+  }
+});
+
+test('review2 eol conversion works in both directions and verified matches git', async () => {
+  const w = cloned(started()), a = w.laptop, b = w.desk;
+  a.put('.gitattributes', '*.txt text eol=crlf\n');
+  a.put('README.txt', 'incoming\r\n'); a.git('add', '-A'); a.git('commit', '-qm', 'crlf');
+  await saved(a); const first = ok(await b.restore(), 'restored'); assert.equal(first.verified, true);
+  assert.equal(b.read('README.txt'), 'incoming\r\n');
+  assert.equal(b.git('status', '--porcelain'), '');
+  b.put('README.txt', 'returned\r\n'); await saved(b);
+  ok(await a.restore(), 'restored'); assert.equal(a.read('README.txt'), 'returned\r\n');
+});
+
+test('review2 tracked secrets keep skip-worktree and stay absent from git status', async () => {
+  const w = started(), a = w.laptop, b = w.desk;
+  a.put('.env', 'placeholder\n'); a.git('add', '.env'); a.git('commit', '-qm', 'template'); a.git('push', '-q'); cloned(w);
+  b.git('update-index', '--skip-worktree', '.env'); b.put('.env', FAKE_SECRET);
+  a.put('extra', 'ordinary'); await saved(a); ok(await b.restore(), 'restored');
+  assert.equal(b.read('.env'), FAKE_SECRET); assert.match(b.git('ls-files', '-v', '.env'), /^S /);
+  assert.doesNotMatch(b.git('status', '--porcelain'), /\.env/);
+});
+
+test('review2 held branch names credentials and password values never reach the vault', async () => {
+  const { laptop: a, vault } = started();
+  a.git('checkout', '-qb', 'private-held-name'); a.put('.env', 'never'); a.git('add', '-A'); a.git('commit', '-qm', 'local');
+  for (const path of ['.pypirc', '.kube/config', 'demo.tfvars']) a.put(path, 'private-file-marker');
+  a.put('settings', ['DB_', 'PASSWORD=not-for-sharing'].join(''));
+  const row = await saved(a), content = allContent(vault, a.env);
+  assert.doesNotMatch(content, /private-held-name|private-file-marker|not-for-sharing/);
+  assert.equal(row.manifest.branch, null);
+});
+
+test('review2 push mirror cannot publish private incoming work', async () => {
+  const { laptop: a, desk: b, origin } = cloned(started());
+  a.put('draft', 'private-incoming-marker'); await saved(a); b.put('draft', 'local');
+  const row = ok(await b.restore(), 'decision');
+  b.git('push', '-q', '--mirror', 'origin');
+  assert.doesNotMatch(allContent(origin, b.env), /private-incoming-marker/);
+  assert.equal(b.git('--git-dir', row.store, 'show', row.branch + ':draft'), 'private-incoming-marker');
+});
+
+test('review2 small backups preserve permissions and require explicit removal', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  for (const [name, mode] of [['README.txt', 0o600], ['src/app.js', 0o444]]) chmodSync(b.at(name), mode);
+  a.put('README.txt', 'incoming'); a.put('src/app.js', 'incoming'); await saved(a);
+  const result = ok(await b.restore(), 'restored');
+  const listing = ok(await carryBackups({ project: PROJECT, env: b.env }), 'ok');
+  const backup = listing.backups[0]; assert.ok(backup.bytes < 100000);
+  assert.equal(existsSync(join(backup.dir, 'snapshot.pack')), false);
+  const restored = await carryBackups({ project: PROJECT, env: b.env, id: backup.id });
+  assert.equal(statSync(join(restored.dir, 'README.txt')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(restored.dir, 'src/app.js')).mode & 0o777, 0o444);
+  assert.equal(b.read('README.txt'), 'incoming');
+  const sparse = join(backup.dir, 'size-fixture'); writeFileSync(sparse, ''); truncateSync(sparse, 1024 ** 3 + 1);
+  assert.match((await carryBackups({project: PROJECT, env: b.env})).message, /exceed 1 GB/);
+  ok(await carryBackups({ project: PROJECT, env: b.env, remove: backup.id }), 'ok');
+  assert.equal(existsSync(backup.dir), false); assert.ok(result.backup.command);
+});
+
+test('review2 a reused pid does not own a stale carry lock', async () => {
+  const { laptop: a } = started(); await saved(a);
+  const file = join(a.bus, 'carry', PROJECT + '.lock');
+  writeFileSync(file, String(process.pid));
+  ok(await a.save(), 'unchanged');
+});
+
+test('review2 hostname and IP forms of the same destination are refused', async () => {
+  const { laptop: a } = started();
+  a.git('remote', 'set-url', 'origin', 'ssh://10.0.0.8/srv/demo.git');
+  const ctx = { env: a.env, deadline: Date.now() + 20000 };
+  await assert.rejects(() => requireNotProjectRemote(ctx, { root: a.dir }, parseRemote('vault:/srv/demo.git', PROJECT), 'vault', async () => [{ address: '10.0.0.8' }]), /own remotes/);
+});
+
+test('review2 pushed deletions restore into a clean older checkout', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.git('rm', 'README.txt'); a.git('commit', '-qm', 'remove'); a.git('push', '-q');
+  await saved(a); ok(await b.restore(), 'restored'); assert.equal(b.has('README.txt'), false);
+});
+
+test('review2 two thousand changed files restore below fifteen seconds', { timeout: 60000 }, async t => {
+  const { laptop: a, desk: b } = cloned(started());
+  for (let i = 0; i < 2000; i++) a.put('batch/file-' + i, 'file-' + i + '\n');
+  a.git('add', '-A'); await saved(a);
+  const start = performance.now();
+  const row = ok(await fault(b, { setup: `
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (path, ...args) => {
+      if (/\\/(?:before|next)-/.test(String(path)) && fs.existsSync(root + '/.git/index.lock')) throw new Error('index locked during copying');
+      return write(path, ...args);
+    };
+  ` }), 'restored');
+  const elapsed = performance.now() - start;
+  t.diagnostic('2,000 file restore: ' + elapsed.toFixed(0) + ' ms');
+  assert.ok(elapsed < 15000, String(elapsed)); assert.equal(row.verified, true);
+  for (let i = 0; i < 2000; i++) assert.equal(b.read('batch/file-' + i), 'file-' + i + '\n');
+});
+
+test('review2 sixty thousand deletions fit in a saved manifest', { timeout: 60000 }, async () => {
+  const { laptop: a } = started(); await saved(a);
+  const file = join(a.bus, 'carry', PROJECT + '.json');
+  const state = JSON.parse(readFileSync(file));
+  state.deleted = Array.from({ length: 60000 }, (_, n) => 'gone/'.repeat(30) + 'file-' + n);
+  writeFileSync(file, JSON.stringify(state));
+  a.put('new', 'new'); const row = await saved(a);
+  assert.equal(row.manifest.deleted.length, 60000);
+  assert.ok(Buffer.byteLength(JSON.stringify(row.manifest)) > 8 * 1024 * 1024);
+});
+
+test('review2 backups and checkout may be on different filesystems', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('README.txt', 'incoming'); await saved(a);
+  const row = await fault(b, { setup: `
+    for (const method of ['linkSync', 'renameSync']) {
+      const original = fs[method];
+      fs[method] = (src, dst, ...args) => {
+        if (String(src).startsWith(root + '/') !== String(dst).startsWith(root + '/')) {
+          const error = new Error('different filesystems'); error.code = 'EXDEV'; throw error;
+        }
+        return original(src, dst, ...args);
+      };
+    }
+  ` });
+  ok(row, 'restored'); assert.equal(b.read('README.txt'), 'incoming');
+});
+
+test('review2 retired stores are listed sized and removed only by their explicit id', async () => {
+  const { laptop: a } = started(); await saved(a);
+  const { renameSync } = await import('node:fs');
+  renameSync(a.dir, a.dir + '-moved');
+  ok(await a.save({dir: a.dir + '-moved', force: true}), 'saved');
+  const listing = await carryBackups({project: PROJECT, env: a.env});
+  const retired = listing.backups.find(entry => entry.kind === 'retired-store');
+  assert.ok(retired?.bytes > 0);
+  ok(await carryBackups({project: PROJECT, env: a.env, id: retired.id}), 'ok');
+  assert.ok(existsSync(retired.dir));
+  ok(await carryBackups({project: PROJECT, env: a.env, remove: retired.id}), 'ok');
+  assert.equal(existsSync(retired.dir), false);
+});
+
+test('review2 unstaged attributes also hold filtered working files', async () => {
+  const { laptop: a, desk: b } = started();
+  a.put('.gitattributes', '*.txt filter=private\n');
+  a.git('config', 'filter.private.clean', "sed 's/.*/encoded/'");
+  a.put('README.txt', 'local plaintext');
+  a.put('normal', 'carried'); await saved(a);
+  const row = ok(await b.restore(), 'restored');
+  assert.equal(b.has('README.txt'), false);
+  assert.equal(b.read('normal'), 'carried');
+  assert.match(row.notes.join(), /filter/);
+});

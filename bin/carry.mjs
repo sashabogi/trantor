@@ -3,16 +3,17 @@
 import { carryBackups, carryProjects, carryStatus, hasCheckout, restoreCarry, saveCarry } from "../lib/carry.mjs";
 import { resolveProject } from "../lib/project.mjs";
 
-const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] | backups [<project>] [--restore <id>] | status [<project>]  [--json]";
+const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] | backups [<project>] [--restore <id> | --remove <id>] | status [<project>]  [--json]";
 const stop = message => { console.error(message); process.exit(2); };
 
 const [action, ...rest] = process.argv.slice(2);
-const options = { json: false, all: false, id: "", from: "", cards: [], names: [] };
+const options = { json: false, all: false, id: "", remove: "", from: "", cards: [], names: [] };
 for (let i = 0; i < rest.length; i++) {
   const arg = rest[i];
   if (arg === "--json") options.json = true;
   else if (arg === "--all") options.all = true;
   else if (arg === "--restore" && action === "backups") options.id = rest[++i] || stop(USAGE);
+  else if (arg === "--remove" && action === "backups") options.remove = rest[++i] || stop(USAGE);
   else if (arg === "--from") options.from = rest[++i] ?? stop(USAGE);
   else if (arg === "--card") {
     const card = Number(rest[++i]);
@@ -21,6 +22,7 @@ for (let i = 0; i < rest.length; i++) {
   } else if (arg.startsWith("-")) stop(`trantor carry: unknown flag '${arg}'\n${USAGE}`);
   else options.names.push(arg);
 }
+if (options.id && options.remove) stop(USAGE);
 if (!["save", "restore", "backups", "status"].includes(action) || options.names.length > 1 || (options.all && (action !== "save" || options.names.length))) stop(USAGE);
 
 // File and branch names can come from another machine: no control characters reach the terminal.
@@ -34,7 +36,7 @@ function print(row) {
     for (const other of row.others ?? []) console.log(`  ${other.machine}: ${other.restorable ? `saved ${when(other.savedAt)} on ${clean(other.branch ?? "a detached commit")}` : clean(other.problem)}`);
     return;
   }
-  for (const entry of row.backups ?? []) console.log(`  ${when(entry.time)}  ${clean(entry.dir)}   ${entry.problem ?? entry.command}`);
+  for (const entry of row.backups ?? []) console.log(`  ${when(entry.time)}  ${clean(entry.dir)}  ${entry.bytes ?? "?"} bytes  ${entry.problem ?? entry.command}`);
   for (const line of row.decisions ?? []) console.log(`  needs you: ${clean(line)}`);
   for (const line of row.notes ?? []) console.log(`  note: ${clean(line)}`);
   for (const entry of row.held ?? []) console.log(`  stays on the saving machine: ${entry.commits ? `${entry.commits} commit(s) on ` : ""}${clean(entry.branch)}, because of ${clean(entry.path)}: ${clean(entry.reason)}`);
@@ -47,7 +49,7 @@ const projects = options.all ? carryProjects().filter(name => hasCheckout(name))
 const results = [];
 for (const project of projects) {
   const row = action === "save" ? await saveCarry({ project, cards: options.cards })
-    : action === "backups" ? await carryBackups({ project, id: options.id })
+    : action === "backups" ? await carryBackups({ project, id: options.id, remove: options.remove })
     : action === "restore" ? await restoreCarry({ project, from: options.from }) : await carryStatus({ project });
   results.push(row);
   if (!options.json) print(row);

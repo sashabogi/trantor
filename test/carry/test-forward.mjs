@@ -18,10 +18,11 @@ async function fixture() {
 }
 const usable = m => { assert.equal(m.has('.git/index.lock'), false); m.git('status', '--porcelain'); m.git('add', '--dry-run', 'README.txt'); };
 
-test('review2 double kill advances offline with deleted folders and newer owner edits', async () => {
-  for (const change of ['none', 'folder', 'edit', 'index', 'head', 'move']) {
+for (const change of ['none', 'folder', 'edit', 'index', 'head', 'move']) {
+  test('review2 double kill recovery after ' + change, async () => {
     const w = await fixture(), b = w.desk;
-    assert.equal((await fault(b, { match: displace })).killed, true);
+    const point = change === 'folder' ? "name === 'linkSync' && String(args[1]) === root + '/newdir/file'" : displace;
+    assert.equal((await fault(b, { match: point })).killed, true);
     usable(b);
     if (change === 'folder') rmSync(b.at('newdir'), { recursive: true, force: true });
     if (change === 'edit') b.put('README.txt', 'owner typing');
@@ -31,7 +32,7 @@ test('review2 double kill advances offline with deleted folders and newer owner 
     if (change === 'move') { moved = b.dir + '-moved'; renameSync(b.dir, moved); }
     rmSync(w.vault, { recursive: true });
     if (['none', 'folder'].includes(change)) {
-      assert.equal((await fault(b, { match: install })).killed, true);
+      assert.equal((await fault(b, { match: change === 'folder' ? point : install })).killed, true);
       usable(b);
     }
     const row = await b.restore(moved ? { dir: moved } : {});
@@ -42,8 +43,8 @@ test('review2 double kill advances offline with deleted folders and newer owner 
     assert.equal(existsSync(join(b.bus, 'carry', PROJECT + '.active')), false);
     const next = await carryBackups({ project: PROJECT, env: b.env });
     ok(next, 'ok'); assert.equal(next.backups.length, 1);
-  }
-});
+  });
+}
 
 test('review2 kill in index swap is repaired by status and foreign content stays', async () => {
   const { desk: b } = await fixture();
@@ -67,4 +68,20 @@ test('review2 ENOSPC never leaves a persistent restore or git lock', async () =>
     assert.ok(['decision', 'restored', 'already'].includes(next.status), next.message);
     usable(b);
   }
+});
+
+test('review2 a Finder file created after a kill does not trigger rollback or lose originals', async () => {
+  const w = cloned(started()), a = w.laptop, b = w.desk;
+  rmSync(a.at('README.txt')); a.put('README.txt/inside', 'incoming'); await saved(a);
+  const ignore = join(b.home, 'ignore'); writeFileSync(ignore, '.DS_Store\n'); b.git('config', 'core.excludesfile', ignore);
+  const match = "name === 'linkSync' && String(args[1]) === root + '/README.txt/inside'";
+  assert.equal((await fault(b, { match })).killed, true);
+  b.put('README.txt/.DS_Store', 'finder bytes');
+  const row = await b.restore();
+  ok(row, 'restored');
+  assert.equal(b.read('README.txt/.DS_Store'), 'finder bytes');
+  assert.equal(b.has('.git/index.lock'), false);
+  const backups = await carryBackups({ project: PROJECT, env: b.env });
+  const recovered = await carryBackups({ project: PROJECT, env: b.env, id: backups.backups[0].id });
+  assert.equal(readFileSync(join(recovered.dir, 'README.txt'), 'utf8'), 'hello\n');
 });

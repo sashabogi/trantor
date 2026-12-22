@@ -9,26 +9,31 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
     import { syncBuiltinESMExports } from 'node:module';
     import * as carry from ${JSON.stringify(new URL('../../lib/carry.mjs', import.meta.url).href)};
     const root = process.env.ROOT;
-    let count = 0;
+    let count = 0; const trace = [];
     ${setup}
     for (const [object, names] of [[fs, ['writeFileSync','renameSync','linkSync','rmSync','mkdirSync','rmdirSync','symlinkSync','fsyncSync']], [cp, ['spawnSync']]]) {
       for (const name of names) {
         const original = object[name];
         object[name] = (...args) => {
-          const hit = (${match}) && ++count === ${occurrence};
+          const selected = (${match});
+          if (selected) trace.push([name, String(args[0]), name === "spawnSync" ? args[1] : String(args[1])]);
+          const hit = selected && ++count === ${occurrence};
           const act = () => {
+            if (${JSON.stringify(effect)} === 'trace') return;
             if (${JSON.stringify(effect)} === 'kill') process.kill(process.pid, 'SIGKILL');
             const error = new Error('simulated ENOSPC'); error.code = 'ENOSPC'; throw error;
           };
           if (hit && !${after}) act();
-          const result = original(...args);
+          let result;
+          try { result = original(...args); } catch (error) { if (hit && ${after}) act(); throw error; }
           if (hit && ${after}) act();
           return result;
         };
       }
     }
     syncBuiltinESMExports();
-    console.log(JSON.stringify(await carry[${JSON.stringify(action)}]({ project: process.env.PROJECT, env: process.env, ...${JSON.stringify(options)} })));
+    const result = await carry[${JSON.stringify(action)}]({ project: process.env.PROJECT, env: process.env, ...${JSON.stringify(options)} });
+    console.log(JSON.stringify(${JSON.stringify(effect)} === "trace" ? { ...result, trace } : result));
   `;
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', source], { env: { ...m.env, ROOT: m.dir, PROJECT }, timeout: 90000 });

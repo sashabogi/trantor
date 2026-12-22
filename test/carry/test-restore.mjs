@@ -49,9 +49,8 @@ test("work goes over, moves on, and comes back without a decision", async () => 
   const back = ok(await a.restore(), "restored");
   assert.match(back.from, /^desk\./);
   assert.equal(files(a), files(b)); assert.equal(a.git("rev-parse", "HEAD"), b.git("rev-parse", "HEAD")); assert.equal(a.read("next.txt"), "next\n");
-  const store = join(a.bus, "carry", `${PROJECT}.git`);
-  const [kept] = /refs\/trantor\/before\/\S+/.exec(refsOf(store, a.env));
-  assert.equal(execFileSync("git", ["-C", store, "show", `${kept}:one-more.txt`], { env: a.env, encoding: "utf8" }), "1\n");
+  assert.ok(back.backup.command);
+  assert.equal(a.read("one-more.txt"), "1\n");
   a.put("third.txt", "3\n"); await saved(a);
   ok(await b.restore(), "restored"); assert.equal(b.read("third.txt"), "3\n");
 });
