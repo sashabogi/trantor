@@ -624,7 +624,7 @@ fn open_command_is_idempotent_and_back_forward_reload_run_scripts() {
 fn closing_the_slot_hides_even_a_failed_page_with_a_late_native_show() {
     let r = rig_at("https://example.com/");
     r.core.apply_event("p", BackendEvent::LoadFailed(NavigationFailure {
-        url: "https://example.com/".into(), reason: "Offline".into(),
+        url: "https://example.com/".into(), reason: "Offline".into(), stopped: false,
     }));
     assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
     // A queued AppKit show can land after the failure callback hid the page.
@@ -1487,7 +1487,7 @@ fn only_http_pages_are_saved_and_restored() {
     drop(a);
     // an old list written before this fix, with the srcdoc page active
     Store::<SavedPages>::load(dir.join("data").join("pages.json")).set("q", SavedPages {
-        pages: vec![SavedPage { url: "https://example.com/".into(), title: "Example".into() }, SavedPage { url: "about:srcdoc".into(), title: "Canvas".into() }],
+        pages: vec![SavedPage { url: "https://example.com/".into(), title: "Example".into(), used: false }, SavedPage { url: "about:srcdoc".into(), title: "Canvas".into(), used: false }],
         active: 1,
     });
     let b = rig_on(&dir);
@@ -1644,7 +1644,7 @@ fn failed_navigation_survives_native_samples_and_reload_retries_failed_url() {
     r.fake.mute_loads.store(true, std::sync::atomic::Ordering::SeqCst);
     let url = "https://missing.invalid/";
     r.core.navigate("p", url, None).unwrap();
-    r.core.apply_event("p", BackendEvent::LoadFailed(NavigationFailure { url: url.into(), reason: "Host not found".into() }));
+    r.core.apply_event("p", BackendEvent::LoadFailed(NavigationFailure { url: url.into(), reason: "Host not found".into(), stopped: false }));
     r.core.apply_event("p", BackendEvent::Observed { url: Some("https://example.com/".into()), title: None, loading: false, can_back: None, can_forward: None });
     r.core.apply_event("p", BackendEvent::LoadFinished("https://example.com/".into()));
     let state = r.core.state("p");
@@ -1713,4 +1713,107 @@ fn design_start_waits_for_the_restored_page_slot_and_targets_the_selected_tab() 
     assert!(b.core.design_mode("p", "pg1", "capture").is_err());
     assert_eq!(b.fake.last("eval ").as_deref(), Some("eval p pg2"));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---- stopped local servers (#17675) --------------------------------------------------------------
+
+/// Two pages on :3000 and one on :4000 are saved, then relaunched while only :4000 answers.
+fn relaunched_after_a_stop(name: &str, use_first: bool) -> Rig {
+    let dir = tmp(name);
+    let a = rig_on(&dir);
+    for url in ["http://localhost:3000/a", "http://localhost:3000/b", "http://localhost:4000/"] {
+        a.core.create_page("p", Some(url), false, true).expect("page");
+    }
+    if use_first { a.core.mark_used("p", Some("pg1")); }
+    a.core.select_page("p", "pg1").expect("select");
+    drop(a);
+    let mut cfg = CoreConfig::new(dir.join("bus"));
+    cfg.data_dir = Some(dir.join("data"));
+    cfg.server_alive = |url| !url.contains(":3000");
+    let (fake, rec) = (Arc::new(Fake::default()), Arc::new(Rec::default()));
+    let core = BrowserCore::new(fake.clone(), rec.clone(), HostRules::in_memory(), FrameStore::in_memory(), cfg);
+    Rig { core, fake, rec, bus: dir }
+}
+
+#[test]
+fn coming_back_drops_unused_pages_of_a_dead_server_without_loading_them() {
+    let r = relaunched_after_a_stop("stopped-unused", false);
+    let st = r.core.open("p", None, R).expect("open");
+    assert_eq!(st.pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["http://localhost:4000/"]);
+    assert!(st.pages[0].error.is_none());
+    assert!(!r.fake.calls().iter().any(|c| c.starts_with("open ") && c.contains(":3000")));
+}
+
+#[test]
+fn coming_back_to_a_used_page_says_its_server_was_stopped() {
+    let r = relaunched_after_a_stop("stopped-used", true);
+    let st = r.core.open("p", None, R).expect("open");
+    assert_eq!(st.pages.len(), 2, "only the unused sibling goes");
+    let error = st.pages[0].error.as_ref().expect("explained");
+    assert!(error.stopped);
+    assert_eq!(error.reason, "The server at localhost:3000 was stopped.");
+    assert_eq!(opens(&r), 0);
+    r.core.navigate("p", "http://localhost:3000/a", None).expect("try again");
+    assert!(r.core.state("p").pages[0].error.is_none());
+}
+
+#[test]
+fn a_stop_closes_untouched_pages_and_keeps_the_ones_a_person_used() {
+    let r = rig_at("http://localhost:3000/");
+    r.core.create_page("p", Some("https://example.com/"), false, true).expect("other");
+    set_eval(&r, |_| "false".into());
+    let urls = ["http://localhost:3000/".to_string()];
+    assert_eq!(r.core.server_stopped("p", &urls), Ok(false));
+    assert_eq!(r.core.state("p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["https://example.com/"]);
+    let r = rig_at("http://localhost:3000/");
+    set_eval(&r, |_| "true".into());
+    assert_eq!(r.core.server_stopped("p", &urls), Ok(true));
+    assert_eq!(r.core.state("p").pages.len(), 1);
+    assert_eq!(r.core.server_stopped("p", &["https://example.com/".to_string()]), Ok(false), "only this Mac's servers");
+}
+
+#[test]
+fn a_stop_leaves_a_page_an_agent_is_driving() {
+    let r = rig_at("http://localhost:3000/");
+    set_eval(&r, |_| "false".into());
+    r.core.with_driver("p", "pg1", ("session", "agent"), "reading".into(), |_| {
+        assert_eq!(r.core.server_stopped("p", &["http://localhost:3000/".to_string()]), Ok(true));
+        Ok(json!({}))
+    }).expect("driven");
+    assert_eq!(r.core.state("p").pages.len(), 1);
+}
+
+#[test]
+fn a_persons_use_is_saved_when_it_happens_and_old_lists_count_as_used() {
+    let dir = tmp("person");
+    let r = rig_on(&dir);
+    r.core.create_page("p", Some("http://localhost:3000/"), false, true).expect("page");
+    assert!(!saved(&dir, "p").pages[0].used);
+    r.core.apply_event("p", BackendEvent::PersonUsed);
+    // Nothing else ran: no hibernation, no quit.
+    assert!(saved(&dir, "p").pages[0].used);
+    let old: SavedPages = serde_json::from_str(r#"{"pages":[{"url":"http://localhost:3000/","title":"Shop"}],"active":0}"#).expect("old list");
+    assert!(old.pages[0].used);
+}
+
+#[test]
+fn a_found_server_opens_only_in_an_empty_browser() {
+    let r = rig();
+    assert_eq!(r.core.open_if_empty("p", "http://localhost:3000/"), Ok(true));
+    assert_eq!(r.core.open_if_empty("p", "http://localhost:4000/"), Ok(false));
+    let st = r.core.state("p");
+    assert_eq!((st.pages.len(), st.url.as_str()), (1, "http://localhost:3000/"));
+    // Saved pages count too, before the tab has loaded them.
+    let (_dir, b) = relaunched("found");
+    assert_eq!(b.core.open_if_empty("p", "http://localhost:4000/"), Ok(false));
+    assert_eq!(opens(&b), 0);
+}
+
+#[test]
+fn a_stop_on_one_loopback_address_leaves_the_other_programs_page() {
+    let r = rig_at("http://[::1]:3000/");
+    r.core.create_page("p", Some("http://127.0.0.1:3000/"), false, true).expect("four");
+    set_eval(&r, |_| "false".into());
+    assert_eq!(r.core.server_stopped("p", &["http://127.0.0.1:3000/".to_string()]), Ok(false));
+    assert_eq!(r.core.state("p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["http://[::1]:3000/"]);
 }

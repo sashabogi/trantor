@@ -9,3 +9,14 @@ export async function openInBrowserTab(project: string, url: string): Promise<vo
   await invoke(state.pages.length ? "browser_navigate" : "browser_new_page", { project, url });
   await emit(BROWSER_REVEAL_EVENT, { project });
 }
+
+/** #17679: opens a server Trantor found, only when the browser has no page. Only its front page: an
+ *  announced path or query can be a one-time link. Resolves to whether it opened. */
+export async function openFoundServer(project: string, url: string): Promise<boolean> {
+  const front = new URL("/", url);
+  // A certificate made on this Mac would show an error page, so https waits for a click.
+  if (front.protocol !== "http:") return false;
+  const opened = await invoke<boolean | null>("browser_open_found", { project, url: front.href });
+  if (opened) await emit(BROWSER_REVEAL_EVENT, { project });
+  return opened === true;
+}

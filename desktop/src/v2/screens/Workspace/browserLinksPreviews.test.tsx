@@ -83,6 +83,16 @@ describe("B4 terminal previews", () => {
     expect(found).toEqual(["vite:http://localhost:5173/", "vite:http://127.0.0.1:3000/"]);
   });
 
+  it("#17679: announces every loopback form, rewrites wildcard binds and keeps other hosts out", () => {
+    const found: string[] = [];
+    const scan = previewScanner(url => found.push(url));
+    scan("Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...\nServing HTTP on :: port 8001 (http://[::]:8001/) ...\n");
+    scan("ready on http://my-shop.localhost:1355\nLocal: https://localhost\nLocal: http://[::1]:4321/\nServer running at http://localhost:3000.\n");
+    scan("Local: http://localhost.example.com:80/\nLocal: http://evil-localhost:80/\nready on http://192.168.1.4:3000/\n");
+    expect(found).toEqual(["http://localhost:8000/", "http://localhost:8001/", "http://my-shop.localhost:1355/", "https://localhost/",
+      "http://[::1]:4321/", "http://localhost:3000/"]);
+  });
+
   it("#14687: loopback URLs a seat merely mentions are not previews; one chip per server, named for it", () => {
     const store = createPreviewStore();
     const scan = previewScanner((url, tool) => store.detect("p", "glm-5", "glm-5", url, tool));
@@ -106,7 +116,7 @@ describe("B4 terminal previews", () => {
     const bytes = new TextEncoder().encode("VITE\nLocal: http://localhost:5173/\n");
     terminal.emitBytes(bytes);
     expect(received).toEqual(Array.from(bytes));
-    expect(store.read("p")).toHaveLength(1);
+    await vi.waitFor(() => expect(store.read("p")).toHaveLength(1));
     expect(previewNote(store.read("p")[0])).toContain("vite, started by codex-8");
     expect(store.read("other")).toEqual([]);
     store.detect("p", "glm-5", "glm-5", "http://localhost:3000/", "next");

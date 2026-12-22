@@ -21,21 +21,35 @@ pub(crate) struct Preview {
     pub seat: String,
     pub url: String,
     pub title: String,
+    /// #17679: the port behind a named address, when discovery knows it.
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+/// One target per server, whichever address each source has for it.
+fn same_server(a: &Preview, b: &Preview) -> bool {
+    let keys = |p: &Preview| [preview_probe::server_key(&p.url), p.port.map(|port| format!(":{port}"))];
+    keys(a).iter().flatten().any(|key| keys(b).iter().flatten().any(|other| other == key))
+}
+
+fn to_front_page(p: &mut Preview) {
+    if let Some(url) = preview_probe::front_page(&p.url) { p.url = url; }
 }
 
 fn valid_preview(p: &Preview) -> bool {
     tauri::Url::parse(&p.url).is_ok_and(|u| {
         matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none()
-            && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+            && u.host_str().is_some_and(preview_probe::loopback_host)
             && u.port_or_known_default().is_some() && !p.seat.is_empty() && !p.title.is_empty()
     })
 }
 
 #[tauri::command]
-pub(crate) fn phone_preview_targets(project: String, targets: Vec<Preview>) -> Result<(), String> {
+pub(crate) fn phone_preview_targets(project: String, mut targets: Vec<Preview>) -> Result<(), String> {
     if project.is_empty() || targets.len() > 128 || targets.iter().any(|p| !valid_preview(p)) {
         return Err("invalid local preview targets".into());
     }
+    for target in &mut targets { to_front_page(target); }
     crate::lock_or_recover(&INPUTS).insert(project, targets);
     Ok(())
 }
@@ -301,11 +315,13 @@ async fn discovery_worker() {
             for seat in crate::local_sessions::parse_herdr_seats(&rows).into_iter().filter(|s| s.kind != "helper") {
                 if !ENABLED.load(Ordering::SeqCst) { break; }
                 for url in preview_probe::background_announcements(&seat.project, &seat.agent).await {
-                    let p = Preview { seat: seat.agent.clone(), url, title: format!("{}: dev server", seat.agent) };
-                    if !valid_preview(&p) { continue; }
+                    let mut p = Preview { seat: seat.agent.clone(), url, title: format!("{}: dev server", seat.agent), port: None };
+                    to_front_page(&mut p);
+                    let known = crate::lock_or_recover(&INPUTS).get(&seat.project).is_some_and(|all| all.iter().any(|old| same_server(old, &p)));
+                    if known || !valid_preview(&p) || crate::local_servers::own_address(&p.url) { continue; }
                     let mut inputs = crate::lock_or_recover(&INPUTS);
                     let previews = inputs.entry(seat.project.clone()).or_default();
-                    if previews.len() < 128 && !previews.iter().any(|old| old.seat == p.seat && old.url == p.url) { previews.push(p); }
+                    if previews.len() < 128 && !previews.iter().any(|old| same_server(old, &p)) { previews.push(p); }
                 }
             }
         }

@@ -28,6 +28,7 @@ it.each([
   ["review", "Use review tabs for changes and commits", REVIEWS_RIGHT_KEY],
   ["preview", "Open reviews as a preview tab", REVIEW_PREVIEWS_KEY],
   ["memory", "Remember per project", REMEMBER_PROJECT_KEY],
+  ["local servers", "Find local servers automatically", "trantor.v2.workspace.findServers"],
 ])("shows and saves the %s session preference", async (query, label, key) => {
   await render(query);
   const toggle = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;

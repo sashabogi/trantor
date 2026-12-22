@@ -32,26 +32,45 @@ pub async fn browser_set_visible(window: tauri::Window, h: State<'_, BrowserHand
 
 #[tauri::command]
 pub async fn browser_navigate(h: State<'_, BrowserHandle>, project: String, url: String, page: Option<String>) -> Res<()> {
-    msg(h.0.navigate(&project, &url, page.as_deref()))
+    msg(h.0.navigate(&project, &url, page.as_deref()))?;
+    h.0.mark_used(&project, page.as_deref());
+    Ok(())
+}
+
+/// #17679: opens a server Trantor found, unless the browser already has a page. It stays unused
+/// until a person does something in it.
+#[tauri::command]
+pub async fn browser_open_found(h: State<'_, BrowserHandle>, project: String, url: String) -> Res<bool> {
+    msg(h.0.open_if_empty(&project, &url))
+}
+
+/// #17675: true when a page of the stopped server was kept because a person used it.
+#[tauri::command]
+pub async fn browser_server_stopped(h: State<'_, BrowserHandle>, project: String, urls: Vec<String>) -> Res<bool> {
+    msg(h.0.server_stopped(&project, &urls))
 }
 
 #[tauri::command]
 pub async fn browser_back(h: State<'_, BrowserHandle>, project: String, page: Option<String>) -> Res<()> {
+    h.0.mark_used(&project, page.as_deref());
     msg(h.0.back(&project, page.as_deref()))
 }
 
 #[tauri::command]
 pub async fn browser_forward(h: State<'_, BrowserHandle>, project: String, page: Option<String>) -> Res<()> {
+    h.0.mark_used(&project, page.as_deref());
     msg(h.0.forward(&project, page.as_deref()))
 }
 
 #[tauri::command]
 pub async fn browser_reload(h: State<'_, BrowserHandle>, project: String, page: Option<String>) -> Res<()> {
+    h.0.mark_used(&project, page.as_deref());
     msg(h.0.reload(&project, page.as_deref()))
 }
 
 #[tauri::command]
 pub async fn browser_pop_out(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
+    h.0.mark_used(&project, None);
     msg(h.0.pop_out(&project))
 }
 
@@ -99,7 +118,9 @@ pub async fn browser_steps(h: State<'_, BrowserHandle>, project: String) -> Res<
 /// Makes a page and activates it; returns its id.
 #[tauri::command]
 pub async fn browser_new_page(h: State<'_, BrowserHandle>, project: String, url: Option<String>) -> Res<String> {
-    msg(h.0.create_page(&project, url.as_deref(), false, true))
+    let page = msg(h.0.create_page(&project, url.as_deref(), false, true))?;
+    h.0.mark_used(&project, Some(&page));
+    Ok(page)
 }
 
 #[tauri::command]
@@ -130,6 +151,7 @@ pub async fn browser_find_clear(h: State<'_, BrowserHandle>, project: String, pa
 
 #[tauri::command]
 pub async fn browser_inspect(h: State<'_, BrowserHandle>, project: String, page: Option<String>) -> Res<()> {
+    h.0.mark_used(&project, page.as_deref());
     msg(h.0.inspect(&project, page.as_deref()))
 }
 

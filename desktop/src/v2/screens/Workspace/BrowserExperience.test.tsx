@@ -68,12 +68,13 @@ beforeEach(() => {
     }
     if (command === "browser_design_mode") design(args);
     if (command === "browser_set_visible") visible(args);
-    if (command === "browser_new_page" || command === "browser_navigate") {
+    if (command === "browser_new_page" || command === "browser_navigate" || command === "browser_open_found") {
       // SAFETY: these two native commands have a URL argument in this fixture.
       const { url } = args as { url: string };
       navigate(url);
       current = page(url);
       await emit(BROWSER_STATE_EVENT, current);
+      return true;
     }
     if (command === "preview_announcements") return announcements(args);
     if (command === "herdr_seats") return "[]";
@@ -108,7 +109,7 @@ it("opens a labelled browser, focuses Cmd-L, restores columns and retains the lo
   expect(host.querySelector('[aria-label="Source control"]')).toBeNull();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
   await detect("codex-18", first);
-  expect(navigate).toHaveBeenCalledExactlyOnceWith(first);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(new URL("/", first).href);
   await click('[aria-label="Browser"]');
   expect(host.querySelector('[data-browser-chat]')).toBeNull();
   expect(host.querySelector('[aria-label="Source control"]')?.getAttribute("style")).toBe(before);

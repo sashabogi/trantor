@@ -16,10 +16,11 @@ import { useActivePane } from "../../ui/useActivePane";
 // One host per seat survives layout changes and document switches within a project.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePreviewDock } from "./usePreviewDock";
-import { usePreviewDiscovery } from "./usePreviewDiscovery";
+import { useLocalServers, usePreviewDiscovery } from "./usePreviewDiscovery";
 import type { ScreenProps } from "../../routes";
 import { usePreviews } from "./usePreviews";
-import { CHECKOUT_SEAT, previewStore } from "./previewStore";
+import { CHECKOUT_SEAT, previewKey, previewStore } from "./previewStore";
+import { PreviewChip } from "./PreviewChip";
 import { FoldedPreview } from "./FoldedPreview";
 import { BrowserTab } from "./BrowserTab";
 import { ChatLinks } from "../../chat/LinkContext";
@@ -252,6 +253,7 @@ function useWorkspaceDocuments(s: ReturnType<typeof useWorkspaceSeats>) {
   });
   const preview = usePreviewDock(project, s.previews, revealPreview);
   usePreviewDiscovery(project, seats, sessionCenter || peek || browserMax);
+  useLocalServers(project, dev || sessionCenter || peek || browserMax);
   // #14618: one allocator sizes both columns per project and layout; narrow windows turn them into drawers.
   const { files: filesCol, chat: chatCol, narrow } = useWorkspaceColumns(project, s.workspaceRef, useFilesColumn(),
     sessionCenter ? preview : session, sessionCenter ? "preview" : "chat");
@@ -532,6 +534,9 @@ function SessionNavigation(s: WorkspaceModel) {
         </div>
       )}
       <CrewNotice crew={crew} />
+      {s.preview.offers.length > 0 && <div role="group" aria-label="Local servers" className="flex flex-wrap items-center gap-1 border-b border-[var(--v2-edge)] px-2 py-1">
+        {s.preview.offers.map(p => <PreviewChip key={previewKey(p)} project={project} preview={p} />)}
+      </div>}
       {s.designResult?.project === project && <div role="status" className="border-b border-[var(--v2-edge)] p-3 text-v2-body">
         <button type="button" className="v2-hover border-0 bg-transparent text-[var(--v2-accent-text)]" onClick={() => { if (s.designResult) openCardSheet(project, s.designResult.id); }}>Card #{s.designResult.id} filed</button> · {s.designResult.title}. Screenshot and element attached.
       </div>}
@@ -561,7 +566,7 @@ function WorkspaceRight(s: WorkspaceModel) {
 
 function LiveBrowser(s: WorkspaceModel) {
   return <BrowserTab key={s.project} sidePreview client={s.client} project={s.project} previews={s.preview.running}
-    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === s.preview.active?.seat)} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
+    focusAddress={s.browserFocus} onDesignMode={() => s.setBrowserMax(true)} onDesignDraft={s.designDraft} onCardCreated={s.designCardCreated} onSites={() => { openSettingsAt("sites"); s.onNavigate("settings"); }} dock={s.preview} owner={s.seats.find(seat => seat.agent === (s.preview.active?.seat ?? CHECKOUT_SEAT))} maximized={s.browserFull} onMaximize={s.setBrowserMax} onClose={s.closeBrowser} />;
 }
 
 function WorkspaceCenter(s: WorkspaceModel) {

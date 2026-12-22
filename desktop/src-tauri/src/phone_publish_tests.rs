@@ -13,7 +13,7 @@ impl Publisher for Mock {
         Ok((self.replies.lock().unwrap().pop_front().unwrap_or(200), json!({"sequence":900,"snapshot":{"sequence":900}})))
     }
 }
-fn preview() -> Preview { Preview { seat: "codex-14".into(), url: "http://localhost:3000/".into(), title: "App".into() } }
+fn preview() -> Preview { Preview { seat: "codex-14".into(), url: "http://localhost:3000/".into(), title: "App".into(), port: None } }
 #[test]
 fn targets_are_local_and_keep_the_source() {
     let p = preview();
@@ -21,6 +21,15 @@ fn targets_are_local_and_keep_the_source() {
     for url in ["https://example.com/", "file:///etc/passwd", "http://user:pass@localhost:3000/"] {
         assert!(!valid_preview(&Preview { url: url.into(), ..preview() }));
     }
+    for url in ["http://my-shop.localhost:1355/", "http://[::1]:3000/", "https://127.0.0.2:3000/"] {
+        assert!(valid_preview(&Preview { url: url.into(), ..preview() }), "{url}");
+    }
+    // The desktop sends the named address with its port; a terminal announces the plain one.
+    let named: Preview = serde_json::from_value(json!({"seat":"orchestrator","url":"http://my-shop.localhost:1355/","title":"App","port":3000})).unwrap();
+    assert!(same_server(&named, &p));
+    assert!(!same_server(&named, &Preview { url: "http://localhost:3001/".into(), ..preview() }));
+    phone_preview_targets("front-page-test".into(), vec![Preview { url: "http://localhost:3000/login?token=once#x".into(), ..preview() }]).unwrap();
+    assert_eq!(crate::lock_or_recover(&INPUTS).remove("front-page-test").unwrap()[0].url, "http://localhost:3000/", "a one-time link is never captured");
     let body = target_body("demo", "phone-1", &p, "Mac").unwrap();
     assert_eq!(body["port"], 3000);
     assert_eq!(body["seat"], "codex-14");

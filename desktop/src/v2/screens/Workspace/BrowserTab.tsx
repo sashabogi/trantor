@@ -2,6 +2,7 @@ import type { DesignCapture } from "./browserDesign";
 import { BrowserStart } from "./BrowserStart";
 import type { HubClient } from "../../../shared/api/client";
 import { StoppedPreview } from "./StoppedPreview";
+import { CHECKOUT_SEAT, type SeatPreview } from "./previewStore";
 import type { SeatView } from "./seatModel";
 import { PreviewHeader } from "./PreviewHeader";
 import type { PreviewDock } from "./usePreviewDock";
@@ -31,6 +32,10 @@ const SETTLED_FRAMES = 12;
 
 const LINE_BUTTON = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border border-[var(--v2-edge-2)] bg-transparent px-2 text-v2-small font-medium text-[var(--v2-text)]";
 const LINE_BUTTON_QUIET = "v2-hover inline-flex h-[22px] shrink-0 items-center rounded-md border-0 bg-transparent px-2 text-v2-small text-[var(--v2-muted)]";
+
+/** A page whose server discovery never saw run: only the main session can be asked to start it. */
+const unownedPreview = (url: string): SeatPreview =>
+  ({ url, seat: CHECKOUT_SEAT, label: "main checkout", tool: "dev server", started: 0, note: "", running: false, offered: false });
 
 export function BrowserTab({ client, project, maximized = false, onMaximize, previews = [], onScreenshot, onPickElement, onLoadingChange, dock, owner, sidePreview = false, focusAddress, onDesignMode, onDesignDraft, onCardCreated, onSites, onClose }: {
   onClose?: () => void;
@@ -185,6 +190,8 @@ export function BrowserTab({ client, project, maximized = false, onMaximize, pre
             <div className="text-v2-base text-[var(--v2-muted)]">Open in its own window</div>
             <button type="button" className={LINE_BUTTON} onClick={commands.popOut}>Show</button>
           </div>
+        ) : failure?.stopped && client ? (
+          <StoppedPreview key={failure.url} project={project} client={client} preview={unownedPreview(failure.url)} message={failure.reason} owner={owner} onRetry={() => commands.navigate(failure.url)} />
         ) : failure ? (
           <BrowserFailurePage failure={failure} onRetry={() => commands.navigate(failure.url)} />
         ) : state.url === null || sitesOpen ? (
