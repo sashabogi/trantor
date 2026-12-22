@@ -216,9 +216,14 @@ mod live {
     fn gets(dir: &Path) -> usize { std::fs::read_to_string(dir.join("start.log")).unwrap().matches("\"GET /").count() }
     fn urls(scan: &Scan) -> Vec<String> { scan.servers.iter().map(|s| s.url.clone()).collect() }
 
+    /// http.server looks up its own host name between bind and listen. On a machine
+    /// with slow DNS (CI) that outlasts the wait below, so the lookup is stubbed.
     fn python(dir: &Path, args: &[&str]) -> Running {
         let log = std::fs::File::create(dir.join("start.log")).unwrap();
-        Running(Command::new("python3").args(args).current_dir(dir).stdin(Stdio::null())
+        let quick = dir.join(".quick");
+        std::fs::create_dir_all(&quick).unwrap();
+        std::fs::write(quick.join("sitecustomize.py"), "import socket\nsocket.getfqdn = lambda name='': name or 'localhost'\n").unwrap();
+        Running(Command::new("python3").args(args).current_dir(dir).env("PYTHONPATH", &quick).stdin(Stdio::null())
             .stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap())
     }
 
@@ -231,7 +236,7 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()";
             if ports.iter().all(|port| all.iter().any(|l| l.port == *port)) { return all; }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("servers did not start");
+        panic!("servers did not start on {ports:?}");
     }
 
     #[tokio::test]

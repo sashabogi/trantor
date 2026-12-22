@@ -27,8 +27,8 @@ async function rawFetch(base, method, path, bodyStr) {
   let json = {}; try { json = await r.json(); } catch {}
   return { status: r.status, json };
 }
-async function openStream(base, id, session) {
-  const path = `/stream?session=${encodeURIComponent(session)}&events=1`;
+async function openStream(base, id, session, audience = "") {
+  const path = `/stream?session=${encodeURIComponent(session)}&events=1${audience}`;
   const ac = new AbortController();
   const r = await fetch(base + path, { headers: signRequest({ pubkey: id.pubkey, privkey: id.privkey }, { method: "GET", path }), signal: ac.signal });
   const s = { status: r.status, buf: "", close: () => ac.abort() };
@@ -354,7 +354,7 @@ try {
   await sleep(150);
   await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s9", total: 1, turns: [turn(0, "stream probe A")] });
   await sFetch(base, owner, "POST", "/session/chat", { project: "projB", session: "s9", total: 1, turns: [turn(0, "stream probe B")] });
-  await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
+  const streamPrompt = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
   await sleep(400);
   ok("owner stream sees chat.updated for both projects",
     ownerStream.buf.includes('"chat.updated"') && ownerStream.buf.includes('"projA"') && ownerStream.buf.includes('"projB"'));
@@ -375,25 +375,47 @@ try {
   ok("cancellation is audited as chat.prompt.failed with outcome cancelled",
     (r.json.events || []).some(e => e.type === "chat.prompt.failed" && e.promptId === cancelledId && e.outcome === "cancelled"));
 
-  // ---- expiry: an unclaimed prompt expires with the relay reason --------------
+  // ---- offline: an unclaimed message waits for the next relay --------------
   await sleep(1300);   // persist the held probe before restarting with a short queued TTL
   const storedProbe = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8")).sessionPrompts.find(p => p.id === probeId);
   ok("blank public held fields do not erase the stored blocked outcome and error",
     storedProbe?.outcome === "blocked" && storedProbe.error === "pane busy" && storedProbe.heldCount === 0, JSON.stringify(storedProbe));
   await hub.stop();
-  hub = await startTestHub({ dir, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300" } });
+  hub = await startTestHub({ dir, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300", RELAY_PERSIST_RETRY_BASE_MS: "100" } });
   base = hub.base;
+  const phoneStream = await openStream(base, phone, "phone", "&audience=person");
   r = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "nobody home", _op: "op-expire" });
   const expId = r.json.id;
-  ok("doomed prompt queued", r.status === 200 && expId > 0, JSON.stringify(r.json));
+  ok("offline message queued", r.status === 200 && expId > 0, JSON.stringify(r.json));
   await sleep(1300);   // past the 800ms TTL; the sweep (300ms) does the lazy read's work
+  phoneStream.close();
+  ok("the phone stream gets the held signal before any receipt poll",
+    phoneStream.buf.split("\n").some(line => line.includes('"chat.prompt.held"') && line.includes(`"promptId":${expId},`)));
   r = await sFetch(base, phone, "GET", `/session/prompt?id=${expId}`);
-  ok("unclaimed prompt expires with the No-Mac reason",
-    r.json.status === "expired" && r.json.error === "No Mac is relaying this project. Is the Trantor app open?", JSON.stringify(r.json));
+  ok("unclaimed message becomes held with the offline reason",
+    r.json.status === "queued" && r.json.held && /offline/.test(r.json.heldReason) && !r.json.error, JSON.stringify(r.json));
+  r = await sFetch(base, owner, "GET", "/events?project=projA&type=chat.prompt.held&limit=2000");
+  ok("one held event tells the phone to refresh the receipt",
+    r.json.events.filter(e => e.promptId === expId && /offline/.test(e.heldReason)).length === 1);
+  await hub.stop();
+  hub = await startTestHub({ dir, env });
+  base = hub.base;
+  r = await sFetch(base, phone, "GET", `/session/prompt?id=${expId}`);
+  ok("the offline message is still held after restart", r.json.held && /offline/.test(r.json.heldReason));
   r = await sFetch(base, phone, "GET", `/session/prompt?id=${probeId}`);
   ok("a held prompt is exempt from the 120s queued expiry", r.json.status === "queued" && r.json.held === true, JSON.stringify(r.json));
   r = await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [], prompt: null, meta: { blocked: false } });
   ok("the first unblocked mirror post after a hub restart is accepted", r.status === 200, JSON.stringify(r.json));
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "second-mac" });
+  ok("the newer message waits behind the earlier stream prompt", r.status === 409 && r.json.status === "held", JSON.stringify(r.json));
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: streamPrompt.json.id, host: "mac" });
+  ok("the older offline message releases first", r.json.prompt?.text === "stream prompt", JSON.stringify(r.json));
+  await sFetch(base, owner, "POST", "/session/prompt/ack", { id: streamPrompt.json.id, host: "mac", outcome: "delivered" });
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "mac" });
+  ok("the returning Mac claims the offline text for its first session", r.json.prompt?.session === "s2" && r.json.prompt.text === "nobody home");
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "second-mac" });
+  ok("another Mac cannot claim the same offline message", r.status === 409);
+  await sFetch(base, owner, "POST", "/session/prompt/ack", { id: expId, host: "mac", outcome: "delivered" });
   r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: probeId, host: "mac" });
   ok("a persisted held row is claimable after the first post-restart unblocked mirror", r.status === 200, JSON.stringify(r.json));
   r = await sFetch(base, owner, "POST", "/session/prompt/ack", { id: probeId, host: "mac", outcome: "delivered" });
@@ -401,7 +423,7 @@ try {
   r = await sFetch(base, owner, "GET", "/events?project=projA&type=chat.prompt.queued&limit=2000");
   ok("a release is not audited a second time as queued", !(r.json.events || []).some(e => e.promptId === probeId && e.released === true), JSON.stringify(r.json.events));
   r = await sFetch(base, owner, "GET", "/events?project=projA&type=chat.prompt.failed&limit=2000");
-  ok("expiry is audit-appended as chat.prompt.failed", (r.json.events || []).some(e => e.promptId === expId && e.outcome === "expired"), JSON.stringify(r.json.events?.map(e => e.promptId)));
+  ok("the offline hold emits no failure", !(r.json.events || []).some(e => e.promptId === expId), JSON.stringify(r.json.events?.map(e => e.promptId)));
 } finally {
   await hub.stop();
 }
@@ -847,7 +869,7 @@ console.log("# ask push wiring on the chat mirror");
   ok("an unrelated held row still reads queued to old phones", oldPhone.value.status === "queued" && oldPhone.value.held === true, JSON.stringify(oldPhone));
   const expired = await call("/session/prompt", { id: 4 }, "GET");
   ok("a held row has its own 24 hour expiry", expired.value.status === "expired" && expired.value.outcome === "expired"
-    && expired.value.error === "The prompt was never answered.", JSON.stringify(expired));
+    && /never delivered.*send.*again/i.test(expired.value.error), JSON.stringify(expired));
 }
 // A relay that keeps acking blocked is retried with per-row exponential gaps, not on every post.
 {
