@@ -323,6 +323,7 @@ struct Mirror {
     working: Option<bool>,
     controls: Value,
     controls_sampled: u64,
+    last_mode: Option<(std::time::Instant, &'static str)>,
     /// herdr's blocked bit for the seat's pane, sampled every tick (#15166).
     blocked: bool,
     /// The pending prompt the phone is shown while blocked; None while the session takes input.
@@ -1280,9 +1281,7 @@ pub(crate) fn start(app: tauri::AppHandle) {
                         }
                         mirror.observe_agent(&session, &binding.agent);
                         if epoch_millis().saturating_sub(mirror.controls_sampled) >= 15_000 {
-                            let controls = controls::read(&seat);
-                            if controls != mirror.controls { mirror.dirty = true; }
-                            mirror.controls = controls;
+                            mirror.read_controls(&binding);
                             mirror.controls_sampled = epoch_millis();
                         }
                         let map = statuses.get_or_insert_with(herdr::agent_statuses);

@@ -1,0 +1,10 @@
+✻ Metamorphosing… (Capture this session's visible footer +1 more · 16s · ↓ 930 tokens · thought for 1s)
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── sandbox · Carry unfinished work between machines: sav… ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 3 background tasks · esc to interrupt · ← 1 agent · ↓ to manage                                                                           /rc
+
+  ⏺ main
+  ◯ media-demo      Finish browser mic and camera                                                                                                17m 22s · ↓ 534.2k tokens
+  ◯ mobile-preview  Finish iPhone redesign                                                                                                       18m 39s · ↓ 427.1k tokens

@@ -1,0 +1,5 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 3 background tasks · ← 1 agent · ↓ to manage                                                                                              /rc
+  ⏺ main
+  ◯ media-demo      Finish browser mic and camera                                                                                                                     idle
+  ◯ mobile-preview  Finish iPhone redesign                                                                                                       19m 31s · ↓ 427.1k tokens
