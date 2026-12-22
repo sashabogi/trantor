@@ -117,3 +117,20 @@ test('review2 conflicting plans do not import objects into the checkout', async 
   assert.deepEqual(objects(), before);
   assert.equal(b.read('README.txt'), 'owner edits');
 });
+
+test('displaced file directories are synced before incoming bytes are installed', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('README.txt', 'incoming'); await saved(a);
+  const row = await fault(b, {setup: `
+    const paths = new Map(), open = fs.openSync, close = fs.closeSync, sync = fs.fsyncSync, link = fs.linkSync;
+    let durable = false;
+    fs.openSync = (path, ...args) => { const fd = open(path, ...args); paths.set(fd, String(path)); return fd; };
+    fs.closeSync = fd => { paths.delete(fd); return close(fd); };
+    fs.fsyncSync = fd => { const result = sync(fd); if (paths.get(fd) === root + '/.git/carry-displaced') durable = true; return result; };
+    fs.linkSync = (src, dst, ...args) => {
+      if (String(dst) === root + '/README.txt' && !durable) throw new Error('displaced directory was not synced');
+      return link(src, dst, ...args);
+    };
+  `});
+  ok(row, 'restored'); assert.equal(b.read('README.txt'), 'incoming');
+});
