@@ -175,3 +175,13 @@ test('review2 unstaged attributes also hold filtered working files', async () =>
   assert.equal(b.read('normal'), 'carried');
   assert.match(row.notes.join(), /filter/);
 });
+
+test('backup metadata never collides with the owners carry-named files', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) a.put(name, 'original-' + name);
+  await saved(a); ok(await b.restore(), 'restored');
+  for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) a.put(name, 'new-' + name);
+  await saved(a); const row = ok(await b.restore(), 'restored');
+  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: row.backup.id}), 'restored');
+  for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) assert.equal(readFileSync(join(recovered.dir, name), 'utf8'), 'original-' + name);
+});
