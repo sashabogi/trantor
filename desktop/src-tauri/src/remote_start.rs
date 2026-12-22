@@ -50,7 +50,13 @@ fn arguments(prompt: &Value, machine: &str, root: &Path) -> Result<(Vec<String>,
         return Err("Existing project starts do not accept brief or source".into());
     }
     if existing {
-        return Ok((vec!["open".into(), project.into(), "--permissions".into(), "ask".into()], String::new()));
+        // #17663: only the hub's own starts carry ownPermissions; without the flag open reads the saved level.
+        let args = if prompt["ownPermissions"] == true {
+            vec!["open".into(), project.into()]
+        } else {
+            vec!["open".into(), project.into(), "--permissions".into(), "ask".into()]
+        };
+        return Ok((args, String::new()));
     }
     if prompt.get("brief").is_some() && prompt.get("source").is_some() {
         return Err("Brief and source are mutually exclusive".into());

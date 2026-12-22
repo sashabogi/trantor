@@ -78,7 +78,13 @@ async function fixture(t, { config, session = true } = {}) {
     note: `capture:session-1/${n}\nThe button does nothing.\n\nBundle: /tmp/bundle\nDrill: Reproduce the steps.` })).task.id;
   const events = async type => (await api(`/events?type=${type}&project=demo&limit=2000`)).events;
   const starts = async () => (await api("/session/prompts?project=demo")).prompts.filter(p => p.action === "start");
-  const queued = () => until(async () => (await starts()).find(p => p.status === "queued"), "a queued start");
+  // Time keeps passing on a real Mac. A busy machine can miss the ticks inside a pass and see the
+  // absence late, so the settle time must still be able to run out while this waits.
+  let polls = 0;
+  const queued = () => until(async () => {
+    if (++polls % 10 === 0) { offset += MINUTE; setClock(); await beat("other"); }
+    return (await starts()).find(p => p.status === "queued");
+  }, "a queued start");
   const claim = row => api("/session/prompt/claim", { id: row.id, host: "sam", machine: LABEL });
   const ack = (row, outcome, error = null) => api("/session/prompt/ack", { outcome, output: error ?? "herdr:w1/p1", error, id: row.id, host: "sam" });
   const requests = async () => (await api("/requests")).requests.filter(row => row.project === "demo");
@@ -107,6 +113,7 @@ test("a missing session is started, announced once, and handed its tickets", asy
   const row = await hub.queued();
   assert.deepEqual({ machine: row.machine, by: row.by, existing: row.existing, permissions: row.permissions, kind: row.kind, text: row.text },
     { machine: LABEL, by: "hub:capture", existing: true, permissions: "ask", kind: "crew", text: "open demo" });
+  assert.equal(row.ownPermissions, true, "the project's saved permission level applies");
   await hub.claim(row);
   await hub.ack(row, "done");
   assert.equal((await hub.events("capture.session_started")).length, 0, "an open window is not yet a session");
@@ -126,7 +133,8 @@ test("a missing session is started, announced once, and handed its tickets", asy
   assert.equal((await hub.events("capture.session_needed")).length, 0);
   // Later it is started again, and that is announced as well.
   await hub.pass(25, ["other"]);
-  assert.equal((await hub.starts()).length, 2);
+  // Nobody claims it here, so a retry of the same start may already be on the list.
+  assert.ok((await hub.starts()).length >= 2);
 });
 
 test("a sleeping Mac gets no start, and its own session coming back needs none", async t => {

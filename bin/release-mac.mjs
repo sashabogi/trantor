@@ -7,6 +7,9 @@ import { reportPath, validSha } from "./drill-mac-report.mjs";
 
 const ROOT = dirname(import.meta.dirname);
 const MAX_AGE = 2 * 60 * 60 * 1000;
+// #17678: without this macOS lets pages load from localhost but blocks http://<name>.localhost, which
+// is what portless and similar proxies serve. Web content only; the app's own requests keep the rule.
+const WEB_CONTENT = "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/><key>NSAllowsLocalNetworking</key><true/></dict>";
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 
 export function blockers(report, { version, sha }, now) {
@@ -70,7 +73,7 @@ export function buildMac(mode, args, {
   // Tauri merges the source identity into the bundle before signing. Both builds use the same stamp.
   const infoPlist = join(out, `mac-${candidate.sha}.plist`);
   writeFileSync(infoPlist, `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>TrantorGitSHA</key><string>${candidate.sha}</string></dict></plist>\n`);
+<plist version="1.0"><dict><key>TrantorGitSHA</key><string>${candidate.sha}</string>${WEB_CONTENT}</dict></plist>\n`);
   const config = JSON.stringify({ bundle: { macOS: { infoPlist } } });
   const bundle = mode === "candidate" ? ["--bundles", "app"] : [];
   const result = build("tauri", ["build", ...bundle, ...args, "--config", config], {

@@ -356,6 +356,7 @@ test("the candidate and signed release stamp the same SHA before bundling", t =>
     assert.equal(cmd, "tauri");
     const { infoPlist } = JSON.parse(args.at(-1)).bundle.macOS;
     assert.ok(readFileSync(infoPlist, "utf8").includes(`<key>TrantorGitSHA</key><string>${sha}</string>`));
+    assert.ok(readFileSync(infoPlist, "utf8").includes("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>"), "the Browser can open http pages on named local addresses");
     assert.equal(opts.env.APPLE_SIGNING_IDENTITY, "test-signing-identity");
   }
 });

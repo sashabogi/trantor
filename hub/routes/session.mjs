@@ -163,13 +163,16 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
   }
   // A start asked for by the phone, or by the hub for waiting Capture tickets (#17663). Null when
   // the queue is full.
-  function queueProjectStart({ project, machine, by, existing = false, brief, source, adopt }) {
+  // ownPermissions (#17663) opens it at the project's saved level. The phone route never passes it,
+  // and a Mac that doesn't know the field asks first.
+  function queueProjectStart({ project, machine, by, existing = false, ownPermissions = false, brief, source, adopt }) {
     expireQueued();
     if (queueFull()) return null;
     state.sessionPromptSeq += 1;
     const p = { id: state.sessionPromptSeq, project, kind: "crew", action: "start", seats: [],
       text: `${existing ? "open" : "start"} ${project}`, machine, permissions: "ask", by, ts: now(), status: "queued" };
     if (existing) p.existing = true;
+    if (existing && ownPermissions) p.ownPermissions = true;
     if (brief !== undefined) p.brief = brief;
     if (source !== undefined) p.source = source;
     if (adopt !== undefined) p.adopt = adopt;
@@ -722,6 +725,7 @@ function pruneMachinesHealth() {
         if (p.action === "start") {
           view.permissions = p.permissions;
           if (p.existing === true) view.existing = true;
+          if (p.ownPermissions === true) view.ownPermissions = true;
           if (p.brief !== undefined) view.brief = p.brief;
           if (p.source !== undefined) view.source = p.source;
           if (p.adopt !== undefined) view.adopt = p.adopt;

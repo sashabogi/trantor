@@ -195,6 +195,9 @@ try {
   assert.throws(() => projectStartArgv({ project: "fresh", machine: "remotehost", permissions: "ask", source: "--bad" }, "/projects"), /Invalid project source/);
   assert.deepEqual(projectStartArgv({ project: "existing", machine: "remotehost", permissions: "ask", existing: true }, "/projects").args,
     ["open", "existing", "--permissions", "ask"]);
+  const own = { project: "existing", machine: "remotehost", permissions: "ask", ownPermissions: true };
+  assert.deepEqual(projectStartArgv({ ...own, existing: true }, "/projects").args, ["open", "existing"]);
+  assert.ok(projectStartArgv(own, "/projects").args.includes("ask"), "a new project still asks");
   assert.throws(() => projectStartArgv({ project: "existing", machine: "remotehost", permissions: "ask", existing: true, brief: "no" }, "/projects"), /do not accept brief or source/);
   assert.throws(() => projectStartArgv({ project: "existing", machine: "remotehost", permissions: "bypass", existing: true }, "/projects"), /ask permissions/);
   ok("project start argv revalidates the phone payload and always uses the local projects root");

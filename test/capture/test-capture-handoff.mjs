@@ -152,6 +152,8 @@ try {
     assert.throws(() => validateCapture({ ...heartbeatSession, unknown_field: true }, "session"));
   });
   hub = await startTestHub({ dir: join(dir, "hub"), env: { RELAY_PERSIST_RETRY_BASE_MS: "10" } });
+  const asks = await fetch(`${hub.base}/policy`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ capture: { demo: "ask" } }) });
+  assert.equal(asks.status, 200);
   await api("/register", { session: "orch:demo", project: "demo", kind: "orch" });
   const version = await cli(["--version"]);
   check("CLI version advertises supported schemas", () => { assert.equal(version.code, 0); assert.deepEqual(version.output.bundle_schemas, [1]); assert.deepEqual(version.output.ticket_schemas, [1]); });

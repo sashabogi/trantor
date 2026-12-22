@@ -4,6 +4,16 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.145 (2026-12-22)
+
+- Settings has a Tickets page. Choose for each project whether new tickets are approved automatically or stop and ask you. They're approved automatically unless you change it.
+- When a project has tickets and no session, Trantor opens one on your Mac and tells you once. It only asks you when it couldn't. The session uses the project's own Agent permissions setting, so check that one for projects that get tickets from outside.
+- The Browser opens local sites that use a name instead of a port, like `http://my-app.localhost:1355`. macOS was blocking them.
+
+## CLI 0.18.249 (2026-12-22)
+
+- `trantor policy show --json` prints the policies for other programs to read, including which projects always ask before a ticket starts.
+
 ## Trantor 2.1.144 (2026-12-22)
 
 - When an orchestrator hands off, the next session opens even if the old one has already closed. If opening it fails, Trantor tries again. Before this, a project could be left with nobody running it until you noticed.

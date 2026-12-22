@@ -141,14 +141,15 @@ try {
   ok("flag-like source is 400", r.status === 400, `status ${r.status}`);
   r = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", brief: "x".repeat(2 * 1024 * 1024 + 1) });
   ok("a brief over 2 MiB is 400", r.status === 400, `status ${r.status}`);
-  r = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", brief: "Build the phone project", adopt: false, _op: "op-start" });
+  r = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", brief: "Build the phone project", adopt: false, ownPermissions: true, _op: "op-start" });
   const startId = r.json.id;
   ok("approver queues an ask-only project start", r.status === 200 && r.json.status === "queued" && r.json.project === "projA" && startId > 0, JSON.stringify(r.json));
-  const startDup = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", brief: "Build the phone project", adopt: false, _op: "op-start" });
+  const startDup = await sFetch(base, phone, "POST", "/project/start", { project: "projA", machine: "remotehost", permissions: "ask", brief: "Build the phone project", adopt: false, ownPermissions: true, _op: "op-start" });
   ok("project start _op replay returns the same id", startDup.json.id === startId, JSON.stringify(startDup.json));
   r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: startId, host: "mac", machine: "elsewhere" });
   ok("project start is claimable only by its target machine", r.status === 409, `status ${r.status}`);
   r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: startId, host: "mac", machine: "remotehost" });
+  ok("a phone cannot ask for the project's own permission level", !("ownPermissions" in r.json.prompt), JSON.stringify(r.json));
   ok("project start claim carries the validated genesis payload",
     r.status === 200 && r.json.prompt?.kind === "crew" && r.json.prompt.action === "start"
     && r.json.prompt.permissions === "ask" && r.json.prompt.brief === "Build the phone project"

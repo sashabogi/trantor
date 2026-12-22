@@ -163,7 +163,7 @@ function advance(ctx, project, episode, machines) {
   }
   if (time - seen >= ctx.ONLINE_MS || time - Math.max(episode.since, episode.backAt) < SETTLE_MS) return;
   if (time < Math.max(episode.holdUntil, episode.retryAt, episode.restUntil)) return;
-  const row = ctx.queueProjectStart({ project, machine, by: BY, existing: true });
+  const row = ctx.queueProjectStart({ project, machine, by: BY, existing: true, ownPermissions: true });
   if (!row) return;
   episode.start = { id: row.id, machine };
   ctx.markDirty();

@@ -211,3 +211,19 @@ async fn unhosted_non_start_or_other_machine_is_not_claimed() {
         assert_eq!(hub.paths.lock().unwrap().len(), 1);
     }
 }
+
+// #17663: the hub's own starts open at the project's saved level; nothing a phone sends can.
+#[test]
+fn only_an_existing_project_with_the_hub_flag_opens_at_its_own_level() {
+    let root = Path::new("/projects");
+    let args = |prompt: &Value| arguments(prompt, prompt["machine"].as_str().unwrap(), root).unwrap().0;
+    let mut prompt = existing_prompt();
+    assert!(args(&prompt).ends_with(&["--permissions".to_string(), "ask".to_string()]));
+    prompt["ownPermissions"] = json!("true");
+    assert!(args(&prompt).contains(&"ask".to_string()));
+    prompt["ownPermissions"] = json!(true);
+    assert_eq!(args(&prompt)[0], "open");
+    assert_eq!(args(&prompt).len(), 2);
+    prompt["existing"] = json!(false);
+    assert!(args(&prompt).contains(&"ask".to_string()));
+}
