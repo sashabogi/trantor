@@ -996,10 +996,17 @@ fn numbered_option(row: &str) -> Option<(usize, &str)> {
     Some((index, label.trim_start_matches(picker_layout).trim_start_matches(['☐', '☑', '◯', '○'])))
 }
 
+/// The screen's rows, without the session-name rule Claude Code draws under a dialog.
+pub(crate) fn dialog_rows(screen: &str) -> Vec<&str> {
+    let mut rows: Vec<_> = screen.lines().map(str::trim_end).filter(|row| !row.is_empty()).collect();
+    while rows.last().is_some_and(|row| row.starts_with("────")) { rows.pop(); }
+    rows
+}
+
 // PermissionRequest supplies identity and command, but Claude chooses the rows at render time.
 // Read only the final, numbered dialog. Never interpret transcript lines as permission choices.
 pub(crate) fn permission_rows(screen: &str) -> Option<(serde_json::Value, usize)> {
-    let rows: Vec<_> = screen.lines().map(str::trim_end).filter(|row| !row.is_empty()).collect();
+    let rows = dialog_rows(screen);
     let footer = rows.iter().rposition(|row| row.to_ascii_lowercase().contains("esc to cancel"))?;
     if footer + 1 != rows.len() { return None; }
     let first = rows[..footer].iter().rposition(|row| matches!(numbered_option(row), Some((1, _))))?;

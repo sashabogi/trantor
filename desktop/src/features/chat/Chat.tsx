@@ -28,7 +28,7 @@ import { MultiAskCard } from "./MultiAskCard";
 import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
 import { askLeadIn, CC_LEAD_IN, declaredFromQuestion, selectChips, trimAsk, type DeclaredAsk } from "./suggestions";
 import { SuggestionChips } from "./SuggestionChips";
-import { isPinned } from "./scrollPin";
+import { isPinned, READER_INPUT_MS } from "./scrollPin";
 import { LatestPill } from "../../v2/chat/LatestPill";
 import { ChatHeader, type ChatHeaderState } from "../../v2/screens/Workspace/ChatHeader";
 import { sessionHeaderTitle } from "../../v2/screens/Workspace/sessionTitle";
@@ -647,6 +647,11 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // layout may have grown again (backfill, late content), and measured then it looks like the reader
   // scrolled up: it saved a mid-chat position and showed Latest on every return.
   const placed = useRef<number | null>(null);
+  // Late layout above the view moves scrollTop more than once with no write of ours to match, and
+  // each move comes with a new content height. Only a reader's own input makes it a reading spot.
+  const laidOut = useRef(0);
+  const readerInput = useRef(-Infinity);
+  const noteReaderInput = useCallback(() => { readerInput.current = performance.now(); }, []);
   const [backfilled, setBackfilled] = useState<typeof scope | null>(null);
 
   useLayoutEffect(() => {
@@ -665,6 +670,17 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     setPinned(top === null);
     if (top === null) { setUnseen(false); setUnseenCount(0); }
   }, [memoryProject]);
+  // The session portal can be parked or hidden behind Terminal when the backfill arrives.
+  // A face flip can return to the same box size without a resize notification. Reapply the
+  // position on reveal and observe both boxes for late layout and backfill.
+  const restoreScroll = useCallback(() => {
+    const el = transcript.current;
+    if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) {
+      el.scrollTop = readingTop.current ?? el.scrollHeight;
+      placed.current = el.scrollTop;
+      laidOut.current = el.scrollHeight;
+    }
+  }, [chatVisible, v2]);
   const onTranscriptScroll = useCallback(() => {
     const el = transcript.current;
     if (!chatVisible || !el || el.closest("[inert]")) return;
@@ -675,22 +691,14 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       if (ours) return;
     }
     if (!el.clientHeight || el.scrollHeight <= el.clientHeight) return;
+    const relaid = laidOut.current > 0 && el.scrollHeight !== laidOut.current;
+    laidOut.current = el.scrollHeight;
+    if (relaid && performance.now() - readerInput.current > READER_INPUT_MS) { restoreScroll(); return; }
     // While a backfill is still short, the browser clamps the requested offset to its current end.
     const top = readingTop.current;
     if (top !== null && el.scrollTop === Math.min(top, el.scrollHeight - el.clientHeight)) return;
     remember(isPinned(el) ? null : Math.max(0, el.scrollTop));
-  }, [chatVisible, remember]);
-
-  // The session portal can be parked or hidden behind Terminal when the backfill arrives.
-  // A face flip can return to the same box size without a resize notification. Reapply the
-  // position on reveal and observe both boxes for late layout and backfill.
-  const restoreScroll = useCallback(() => {
-    const el = transcript.current;
-    if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) {
-      el.scrollTop = readingTop.current ?? el.scrollHeight;
-      placed.current = el.scrollTop;
-    }
-  }, [chatVisible, v2]);
+  }, [chatVisible, remember, restoreScroll]);
   useLayoutEffect(() => {
     const el = transcript.current;
     if (!chatVisible || !el) return;
@@ -1533,7 +1541,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       {!history && <HandoffRecapStatus project={project} divider error={handoffError} busy={handoffBusy} />}
 
       <div className="relative min-h-0 min-w-0 flex-1">
-      <div ref={transcript} onScroll={onTranscriptScroll} className={`h-full min-w-0 overflow-x-hidden overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
+      <div ref={transcript} onScroll={onTranscriptScroll} onWheel={noteReaderInput} onTouchMove={noteReaderInput}
+        onPointerDown={noteReaderInput} onKeyDown={noteReaderInput} className={`h-full min-w-0 overflow-x-hidden overflow-y-auto ${v2 ? "" : "px-3 pb-2"}`}>
         {!switching && !target && surface === null && <div className={v2 ? "px-4 pt-3" : undefined}>{emptyAction ?? (
           <div className="tr-card-ghost px-4 py-3 text-[length:calc(12px*var(--chat-scale,1))] leading-relaxed">
             No orchestrator session is hosted for this project yet. Open one from the Workspace lens

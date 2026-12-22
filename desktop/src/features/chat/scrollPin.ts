@@ -6,6 +6,9 @@
  *  short, and the operator nudging the wheel a hair must not silently unpin them. */
 export const PIN_THRESHOLD_PX = 40;
 
+/** A scroll this soon after the reader's wheel, touch, key or pointer is theirs, even mid-layout. */
+export const READER_INPUT_MS = 250;
+
 export type ScrollMetrics = { scrollHeight: number; scrollTop: number; clientHeight: number };
 
 /** True when the viewport sits within the threshold of the foot — content shorter than the

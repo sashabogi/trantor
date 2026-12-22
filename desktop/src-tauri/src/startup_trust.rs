@@ -28,7 +28,8 @@ fn prompts() -> &'static Mutex<HashMap<String, TrustPrompt>> {
 #[derive(Debug, PartialEq)]
 struct Dialog { folder: String, selected: usize, yes: usize, title: String, text: String, options: Vec<String> }
 
-const PERMISSION: &str = "Do you want to proceed?";
+/// "Do you want to proceed?" for commands, "Do you want to create notes.txt?" and the like for files.
+const PERMISSION: &str = "Do you want to ";
 
 /// Claude Code's tool permission prompt: the tool detail above the question, then numbered choices.
 /// The rows come from the same reader the hook-backed prompts use, so both agree on every label.
@@ -36,17 +37,21 @@ fn permission_dialog(screen: &str) -> Option<Dialog> {
     let (rows, selected) = crate::asks::permission_rows(screen)?;
     let options: Vec<String> = rows.as_array()?.iter().filter_map(|r| r["label"].as_str().map(str::to_owned)).collect();
     let lines: Vec<&str> = screen.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
-    let q = lines.iter().rposition(|s| *s == PERMISSION)?;
-    if !lines.get(q + 1)?.trim_start_matches(['❯', '›', '>']).trim_start().starts_with("1.") { return None; }
-    let mut detail: Vec<&str> = lines[..q].iter().rev().take(12).take_while(|s| !s.starts_with("────")).copied().collect();
+    let first = lines.iter().rposition(|s| s.trim_start_matches(['❯', '›', '>']).trim_start().starts_with("1."))?;
+    let q = lines[..first].iter().rposition(|s| s.starts_with(PERMISSION))?;
+    // a long file name can fold the question onto a second or third row
+    if first - q > 3 { return None; }
+    let title = crate::panes::bound_text(&lines[q..first].join(" "));
+    let mut detail: Vec<&str> = lines[..q].iter().rev().take(12).take_while(|s| !s.starts_with("────"))
+        .filter(|s| !s.starts_with("╌╌╌╌")).copied().collect();
     detail.reverse();
-    Some(Dialog { folder: String::new(), selected, yes: 0, title: PERMISSION.into(),
+    Some(Dialog { folder: String::new(), selected, yes: 0, title,
         text: crate::panes::screen_lines(&detail.join("\n")), options })
 }
 
 fn dialog(screen: &str) -> Option<Dialog> {
     if let Some(d) = permission_dialog(screen) { return Some(d); }
-    let rows: Vec<_> = screen.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    let rows: Vec<_> = crate::asks::dialog_rows(screen).into_iter().map(str::trim).filter(|s| !s.is_empty()).collect();
     let title = rows.iter().rposition(|s| matches!(*s, "Trust this folder?" | "Switch model?"))?;
     let model = rows[title] == "Switch model?";
     let tail = &rows[title + 1..];
@@ -104,7 +109,7 @@ pub(crate) async fn startup_trust_answer(project: String, id: u64, trust: Option
         }
         let (data, accepted) = if p.binding.is_some() {
             let index = choice.filter(|i| *i < current.options.len()).ok_or("Choose an offered option.")?;
-            (choice_keys(&current, index), current.title == PERMISSION || model_choice_accepted(&current.options[index])?)
+            (choice_keys(&current, index), current.title.starts_with(PERMISSION) || model_choice_accepted(&current.options[index])?)
         } else {
             let trust = trust.ok_or("Choose whether to trust this folder.")?;
             (keys(&current, trust), trust)
@@ -372,6 +377,29 @@ mod tests {
         assert!(!gone_twice(true, &mut gone));
         assert!(!gone_twice(false, &mut gone));
         assert!(gone_twice(false, &mut gone));
+    }
+    // Claude Code 2.1.354 draws the session's name in a rule under every dialog.
+    const NAMED_RULE: &str = "────────────────────────────────── demo-project ─";
+    #[test]
+    fn dialogs_are_read_above_the_session_name_rule() {
+        let d = dialog(&format!("{PERMISSION_SCREEN}\n{NAMED_RULE}")).unwrap();
+        assert_eq!(d.options.len(), 3);
+        assert_eq!(dialog(&format!("{MODEL}\n{NAMED_RULE}")).unwrap().title, "Switch model?");
+        assert_eq!(dialog(&format!("{SCREEN}\n{NAMED_RULE}")).unwrap().title, "Trust this folder?");
+        assert!(!model_dialog_closed(&format!("{MODEL}\n{NAMED_RULE}"), Some("blocked"), true));
+        // an answered dialog left above the message box is history
+        assert!(dialog(&format!("{PERMISSION_SCREEN}\n{NAMED_RULE}\n❯ \n────────────")).is_none());
+    }
+    #[test]
+    fn file_permission_prompts_keep_their_own_question() {
+        let screen = format!("────────────\n Create file\n hello.txt\n\n╌╌╌╌╌╌╌╌\n  1 hi\n╌╌╌╌╌╌╌╌\n\n Do you want to create hello.txt?\n ❯ 1. Yes\n   2. Yes, and switch to accept edits (auto-approve file edits\n      and common file commands) for this session (shift+tab)\n   3. No\n\n tab to amend · esc to cancel\n{NAMED_RULE}");
+        let d = dialog(&screen).unwrap();
+        assert_eq!(d.title, "Do you want to create hello.txt?");
+        assert_eq!(d.text, "Create file\nhello.txt\n1 hi");
+        assert_eq!(d.options[2], "No");
+        assert_eq!(choice_keys(&d, 2), "\x1b[B\x1b[B\r");
+        let wrapped = screen.replace("create hello.txt?", "create a/much/longer/path/to\n hello.txt?");
+        assert_eq!(dialog(&wrapped).unwrap().title, "Do you want to create a/much/longer/path/to hello.txt?");
     }
     #[test]
     fn model_cancel_is_not_reported_as_a_successful_switch() {

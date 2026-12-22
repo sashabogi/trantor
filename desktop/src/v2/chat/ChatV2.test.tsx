@@ -262,6 +262,50 @@ describe("returning to the chat lands at the newest turn (#16418)", () => {
   });
 });
 
+describe("late layout never becomes a reading position (#16418)", () => {
+  const size = (el: HTMLElement, height: number) => {
+    Object.defineProperty(el, "scrollHeight", { value: height, configurable: true });
+    Object.defineProperty(el, "clientHeight", { value: 826, configurable: true });
+  };
+  const open = async () => {
+    const { deps } = makeDeps([], []);
+    await mount(deps);
+    const el = host.querySelector<HTMLDivElement>(".overflow-y-auto");
+    if (!el) throw new Error("transcript scroller missing");
+    size(el, 4009);
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    await act(async () => { el.dispatchEvent(new Event("scroll")); });
+    return el;
+  };
+  const scrollTo = async (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    await act(async () => { el.dispatchEvent(new Event("scroll")); });
+  };
+  const pill = () => host.querySelector('[data-testid="latest-pill"]');
+
+  // The heights and offsets the built app logged on a return to a long chat.
+  it("returns to the newest turn when rows above the view settle in several steps", async () => {
+    const el = await open();
+    size(el, 4025);
+    await scrollTo(el, 3060);
+    expect(pill()).toBeNull();
+    size(el, 4348);
+    await scrollTo(el, 1057);
+    expect(pill()).toBeNull();
+    expect(el.scrollTop).toBe(4348);
+    expect(localStorage.getItem("trantor.chat.scroll.p") ?? "").not.toMatch(/^\d+$/);
+  });
+
+  it("still lets the reader scroll up while the reply is growing", async () => {
+    const el = await open();
+    size(el, 4100);
+    await act(async () => { el.dispatchEvent(new Event("wheel", { bubbles: true })); });
+    await scrollTo(el, 2000);
+    expect(pill()).not.toBeNull();
+    expect(el.scrollTop).toBe(2000);
+  });
+});
+
 describe("the Latest pill in the 2.0 shell", () => {
   const rows = (after: number, n: number) => JSON.stringify({
     project: "p", generation: 1, sessionId: "s1", after, total: after + n, results: [], meta: meta(""),
