@@ -36,8 +36,6 @@ type BrowserCommands = {
   findClear: () => void;
   permissionRevoke: (row: BrowserPermission) => Promise<boolean>;
   // #17761: the microphone and camera.
-  answerDevice: (id: string, choice: BrowserAskChoice) => void;
-  deviceShown: (id: string) => void;
   captureStop: (page: string) => void;
   deviceSettings: (device: "microphone" | "camera") => void;
   deviceDismiss: () => void;
@@ -77,7 +75,6 @@ const normalize = (s: BrowserState): BrowserState => ({
   zoom: s.zoom ?? 1,
   user_agent: s.user_agent ?? "Safari",
   emulation: s.emulation ?? null,
-  device_ask: s.device_ask ?? null,
   device_denied: s.device_denied ?? null,
 });
 
@@ -146,9 +143,6 @@ export function useBrowser(project: string): BrowserView {
     permissionRevoke: ({ host, device, page_host }) => (device
       ? invoke("browser_device_revoke", { project, host, pageHost: page_host ?? null, device })
       : invoke("browser_permission_revoke", { project, host })).then(() => true).catch(() => false),
-    // not `answer`: that also clears an agent's question, which can be open at the same time
-    answerDevice: (id, choice) => send("browser_answer", { id, choice }),
-    deviceShown: id => { void invoke("browser_device_shown", { id }).catch(() => {}); },
     captureStop: page => send("browser_capture_stop", { page }),
     deviceSettings: device => { void invoke("browser_device_settings", { device }).catch(() => {}); },
     deviceDismiss: () => send("browser_device_dismiss", {}),

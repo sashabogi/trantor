@@ -98,10 +98,6 @@ pub struct BrowserState {
     pub zoom: f64,
     pub user_agent: String,
     pub emulation: Option<Device>,
-    /// #17761: the active page's open question about the microphone or camera. In the state, not an
-    /// event, so a tab or pop-out that mounts late still shows it.
-    #[serde(default)]
-    pub device_ask: Option<Ask>,
     /// #17761: macOS keeps Trantor from these, so no page can have them.
     #[serde(default)]
     pub device_denied: Option<Devices>,
@@ -124,7 +120,6 @@ impl Default for BrowserState {
             zoom: 1.0,
             user_agent: DEFAULT_UA.to_string(),
             emulation: None,
-            device_ask: None,
             device_denied: None,
         }
     }
@@ -163,13 +158,9 @@ pub struct Ask {
     pub session: String,
     pub label: String,
     pub host: String,
-    /// "evaluate" when the ask is for running a script; "microphone", "camera" or "camera_microphone"
-    /// when the site itself asks (#17761); absent for a plain host ask.
+    /// "evaluate" when the ask is for running a script; absent for a plain host ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// #17761: the page around an embedded frame that asks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page_host: Option<String>,
 }
 
 /// One line of the Steps list.
@@ -225,7 +216,7 @@ pub enum BackendEvent {
     /// #17761: WebKit waits for an answer about the microphone or camera.
     CaptureRequested(CaptureRequest),
     /// #17761: what the page holds now, sampled with `Observed`.
-    Capturing { level: Devices, on_screen: bool },
+    Capturing { level: Devices, on_screen: bool, at: std::time::Instant },
     /// #17761: the page did not answer the look this time. Its limits still run.
     Unread,
     /// #17761: macOS itself refused the page.

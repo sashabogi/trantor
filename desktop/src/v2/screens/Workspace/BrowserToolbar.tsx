@@ -8,7 +8,7 @@ import { IconButton } from "../../ui/IconButton";
 import { useEscape } from "../../ui/useEscape";
 import { addressToUrl, hostOf, zoomStep } from "./browserModel";
 import { useContainerWidth } from "./layoutState";
-import { CaptureBars, CaptureStop, capturingPage } from "./BrowserCapture";
+import { CaptureDenied, CaptureStop, capturingPage } from "./BrowserCapture";
 import { BrowserDeviceControl } from "./BrowserDeviceControl";
 import { BrowserDeviceBar } from "./BrowserDeviceBar";
 import { BrowserFindBar } from "./BrowserFindBar";
@@ -168,7 +168,7 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
         </span>
       </div>
 
-      <CaptureBars state={state} commands={commands} />
+      <CaptureDenied denied={state.device_denied} commands={commands} />
 
       {notice !== null && (
         <div className="flex min-h-[30px] shrink-0 items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1" role="alert">

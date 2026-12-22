@@ -18,9 +18,8 @@ fn wants(r: &Rig, id: u64, devices: Devices, top: WebOrigin, frame: WebOrigin) {
 }
 fn meet_wants(r: &Rig, id: u64, devices: Devices) { wants(r, id, devices, meet(), meet()); }
 fn level(r: &Rig, now: Devices) { look(r, now, true); }
-fn look(r: &Rig, level: Devices, on_screen: bool) { r.core.apply_page_event("p", "pg1", BackendEvent::Capturing { level, on_screen }); }
+fn look(r: &Rig, level: Devices, on_screen: bool) { r.core.apply_page_event("p", "pg1", BackendEvent::Capturing { level, on_screen, at: Instant::now() }); }
 fn unread(r: &Rig) { r.core.apply_page_event("p", "pg1", BackendEvent::Unread); }
-fn press(r: &Rig) { *lock(&r.fake.press) = Some(Instant::now()); }
 fn hold(r: &Rig) { r.fake.hold_yes.store(true, std::sync::atomic::Ordering::SeqCst); }
 /// The main thread gets to the queued yes.
 fn main_thread(r: &Rig) {
@@ -29,14 +28,13 @@ fn main_thread(r: &Rig) {
 }
 fn answers(r: &Rig) -> Vec<String> { r.fake.calls().into_iter().filter(|c| c.starts_with("capture ")).collect() }
 fn stops(r: &Rig) -> usize { r.fake.calls().iter().filter(|c| *c == "capture_stop p pg1").count() }
-fn asked(r: &Rig) -> Option<Ask> { r.core.state("p").device_ask }
+/// The confirmation on screen.
+fn asked(r: &Rig) -> Option<Question> { lock(&r.fake.questions).last().map(|(q, _)| q.clone()) }
 fn using(r: &Rig) -> Option<Devices> { r.core.state("p").pages[0].capture }
-/// The window draws the question and a person clicks.
+/// A person presses a button of the confirmation, which closes it.
 fn say(r: &Rig, choice: &str) {
-    let id = asked(r).expect("a question").id;
-    r.core.device_shown(&id);
-    press(r);
-    r.core.answer(&id, choice).expect("answer");
+    let (_, answered) = lock(&r.fake.questions).pop().expect("a question");
+    answered(Choice::parse(choice).expect("choice"));
 }
 fn commit(r: &Rig, url: &str) { r.core.apply_page_event("p", "pg1", BackendEvent::LoadStarted(url.into())); }
 fn used(r: &Rig) { r.core.apply_page_event("p", "pg1", BackendEvent::PersonUsed); }
@@ -70,7 +68,8 @@ fn a_page_waits_for_the_operator_and_once_lasts_for_the_document() {
     let r = at(MEET);
     meet_wants(&r, 1, MIC);
     let ask = asked(&r).expect("asked");
-    assert_eq!((ask.host.as_str(), ask.kind.as_deref(), ask.page_host), ("meet.example.com", Some("microphone"), None));
+    assert_eq!(ask.title(), "\u{201c}meet.example.com\u{201d} wants to use your microphone");
+    assert_eq!((ask.page_host, ask.wait), (None, Duration::from_secs(1)));
     assert!(answers(&r).is_empty() && lock(&r.rec.asks).is_empty(), "nothing is decided, and agents' asks are not involved");
     say(&r, "once");
     assert_eq!((answers(&r), asked(&r), using(&r)), (vec!["capture 1 true".to_string()], None, Some(MIC)));
@@ -85,16 +84,12 @@ fn a_page_waits_for_the_operator_and_once_lasts_for_the_document() {
 }
 
 #[test]
-fn a_no_is_a_no_and_an_unknown_choice_decides_nothing() {
+fn a_no_is_a_no() {
     let r = at(MEET);
     meet_wants(&r, 1, BOTH);
-    let ask = asked(&r).expect("asked");
-    assert_eq!(ask.kind.as_deref(), Some("camera_microphone"));
-    assert!(r.core.answer(&ask.id, "always").is_err());
-    assert!(answers(&r).is_empty());
+    assert!(asked(&r).expect("asked").title().ends_with("wants to use your camera and microphone"));
     say(&r, "deny");
     assert_eq!((answers(&r), using(&r)), (vec!["capture 1 false".to_string()], None));
-    assert!(r.core.answer(&ask.id, "once").is_err(), "an old question cannot be answered late");
 }
 
 #[test]
@@ -106,7 +101,7 @@ fn a_site_choice_is_kept_per_device_and_page_and_can_be_taken_back() {
     meet_wants(&r, 2, MIC);
     assert_eq!(answers(&r).last().map(String::as_str), Some("capture 2 true"));
     meet_wants(&r, 3, BOTH);
-    assert_eq!(asked(&r).and_then(|a| a.kind).as_deref(), Some("camera"), "only the missing device is asked for");
+    assert_eq!(asked(&r).map(|a| a.devices), Some(CAM), "only the missing device is asked for");
     say(&r, "deny");
     // another port is another site
     wants(&r, 4, MIC, origin("https", "meet.example.com", 8443), origin("https", "meet.example.com", 8443));
@@ -157,6 +152,7 @@ fn an_embedded_site_is_named_with_its_page_and_its_yes_stays_there() {
     wants(&r, 1, MIC, top.clone(), frame.clone());
     let ask = asked(&r).expect("asked");
     assert_eq!((ask.host.as_str(), ask.page_host.as_deref()), ("127.0.0.1:18762", Some("localhost:18761")));
+    assert!(ask.detail().starts_with("It is embedded in a page from localhost:18761."));
     say(&r, "site");
     wants(&r, 2, MIC, top.clone(), top);
     assert!(asked(&r).is_some(), "the page itself was never allowed");
@@ -329,7 +325,7 @@ fn agents_stay_out_while_the_operator_is_heard_and_cannot_answer() {
     let r = at("http://localhost:3000/");
     let here = || origin("http", "localhost", 3000);
     wants(&r, 1, MIC, here(), here());
-    let id = asked(&r).expect("asked").id;
+    let id = asked(&r).expect("asked").id.to_string();
     for op in ["app_click", "app_type", "app_key", "app_navigate"] {
         let v = r.core.handle_request(&req(op, json!({ "window": "main", "name": "Allow once", "text": "x", "chord": "Enter", "screen": "board" })));
         assert_eq!(v["error"], "held_by_user", "{op}");
@@ -356,7 +352,6 @@ fn a_remembered_yes_is_silent_only_where_a_person_acted() {
     level(&r, NONE);
     // an agent works the app's own UI, which opens the site
     let _ = r.core.handle_request(&req("app_key", json!({ "window": "main", "chord": "Enter" })));
-    press(&r);
     let page = r.core.create_page("p", Some(MEET.into()), false, true).expect("page");
     r.core.mark_used("p", Some(&page));
     let ask = |id| r.core.apply_page_event("p", &page, BackendEvent::CaptureRequested(CaptureRequest { id, devices: MIC, top: meet(), frame: meet() }));
@@ -406,7 +401,6 @@ fn a_click_that_is_tried_again_stops_when_the_question_is_up() {
     let r = at(MEET);
     let core = r.core.clone();
     *lock(&r.fake.app_eval) = Some(Box::new(move |_| {
-        if core.state("p").device_ask.is_some() { return json!({ "ok": true, "name": "Allow once" }).to_string(); }
         core.apply_page_event("p", "pg1", BackendEvent::CaptureRequested(CaptureRequest { id: 1, devices: MIC, top: meet(), frame: meet() }));
         json!({ "ok": false, "error": "not_found", "message": "no element" }).to_string()
     }));
@@ -415,41 +409,142 @@ fn a_click_that_is_tried_again_stops_when_the_question_is_up() {
     assert_eq!(r.fake.calls().iter().filter(|c| c.starts_with("app_eval")).count(), 1);
 }
 
-/// Item 1: a script can call the command, so the command alone is not a yes.
+/// Second review, item 1: the answer comes from the confirmation. No command or op takes a yes.
 #[test]
-fn a_yes_needs_a_real_press_after_the_question_was_drawn() {
+fn only_the_confirmation_can_say_yes() {
     let r = at(MEET);
     meet_wants(&r, 1, MIC);
-    let id = asked(&r).expect("asked").id;
-    assert!(r.core.answer(&id, "once").is_err(), "never drawn, never pressed");
-    press(&r);
-    assert!(r.core.answer(&id, "once").is_err(), "pressed, but nothing was drawn yet");
-    r.core.device_shown(&id);
-    assert!(r.core.answer(&id, "site").is_err(), "the press was before the question");
-    r.core.device_shown(&id);
-    assert!(answers(&r).is_empty() && asked(&r).is_some() && r.core.permissions("p").is_empty(), "the question stays open");
-    press(&r);
-    r.core.answer(&id, "once").expect("a person");
+    let id = asked(&r).expect("asked").id.to_string();
+    for choice in ["once", "site", "deny"] { assert!(r.core.answer(&id, choice).is_err()); }
+    assert!(lock(&r.rec.asks).is_empty(), "the web UI is never told an id to answer");
+    assert!(answers(&r).is_empty() && r.core.permissions("p").is_empty());
+    say(&r, "once");
     assert_eq!(answers(&r), ["capture 1 true"]);
-    meet_wants(&r, 2, CAM);
-    let id = asked(&r).expect("asked").id;
-    r.core.device_shown(&id);
-    r.core.answer(&id, "deny").expect("a no needs no proof");
 }
 
-/// Item 1: opening a site from the app's UI counts as a person's doing only with a press.
+/// Second review, item 1: Allow stays off while a press could still be an agent's, and does nothing
+/// if it is pressed anyway.
 #[test]
-fn a_command_without_a_press_does_not_make_a_page_a_persons() {
+fn a_yes_right_after_an_agent_used_the_app_does_not_count() {
     let r = at(MEET);
+    let _ = r.core.handle_request(&req("app_key", json!({ "window": "main", "chord": "Enter" })));
     meet_wants(&r, 1, MIC);
+    assert!(asked(&r).expect("asked").wait > Duration::from_secs(8));
     say(&r, "site");
-    level(&r, MIC);
+    assert_eq!((answers(&r), using(&r)), (vec!["capture 1 false".to_string()], None));
+    assert!(r.core.permissions("p").is_empty());
+}
+
+/// Second review, item 1: the question ends, so the confirmation closes with it.
+#[test]
+fn the_confirmation_closes_with_its_question() {
+    let end: [(&str, fn(&Rig)); 7] = [
+        ("navigation", |r| commit(r, "")),
+        ("stop", |r| r.core.capture_stop("p", "pg1")),
+        ("close", |r| r.core.close_page("p", "pg1").expect("close")),
+        ("hidden", |r| r.core.set_visible("p", false).expect("hide")),
+        ("another page", |r| { r.core.create_page("p", Some("https://b.test"), false, true).expect("page"); }),
+        ("another window", |r| r.core.pop_out("p").expect("pop out")),
+        ("revoke", |r| r.core.device_revoke("p", "meet.example.com", None, "microphone")),
+    ];
+    for (what, end) in end {
+        let r = at(MEET);
+        meet_wants(&r, 1, MIC);
+        assert!(asked(&r).is_some());
+        end(&r);
+        assert!(asked(&r).is_none(), "{what}");
+        assert_eq!(answers(&r), ["capture 1 false"], "{what}");
+    }
+}
+
+/// Second review, item 2: the main thread got to the yes too late.
+#[test]
+fn a_yes_that_ran_out_on_its_way_is_a_no() {
+    let r = quick(60, 60_000);
+    hold(&r);
+    meet_wants(&r, 1, MIC);
+    say(&r, "once");
+    std::thread::sleep(Duration::from_millis(80));
+    main_thread(&r);
+    assert_eq!((answers(&r), using(&r)), (vec!["capture 1 false".to_string()], None));
+    meet_wants(&r, 2, MIC);
+    main_thread(&r);
+    std::thread::sleep(Duration::from_millis(80));
+    if asked(&r).is_some() { say(&r, "once"); main_thread(&r); }
+    assert_ne!(answers(&r).last().map(String::as_str), Some("capture 2 true"), "pressed after the time was up");
+}
+
+/// Second review, item 3: only this stop closes the page, and only when it did not work.
+#[test]
+fn a_stop_belongs_to_its_document_and_to_what_webkit_said_after_it() {
+    let r = quick(60_000, 60_000);
+    let start = |id| { meet_wants(&r, id, MIC); say(&r, "once"); level(&r, MIC); };
+    start(1);
+    let before = Instant::now();
+    r.core.capture_stop("p", "pg1");
+    r.core.apply_page_event("p", "pg1", BackendEvent::Capturing { level: NONE, on_screen: true, at: before });
+    assert_eq!(using(&r), Some(MIC), "a look from before the stop proves nothing");
+    std::thread::sleep(Duration::from_millis(80));
+    commit(&r, "https://b.test/");
+    sample(&r);
+    assert!(r.fake.last("close_page").is_none(), "the next document is not closed for the last one's stop");
     level(&r, NONE);
-    *lock(&r.fake.press) = None;
-    let page = r.core.create_page("p", Some(MEET.into()), false, true).expect("page");
-    r.core.mark_used("p", Some(&page));
-    r.core.apply_page_event("p", &page, BackendEvent::CaptureRequested(CaptureRequest { id: 2, devices: MIC, top: meet(), frame: meet() }));
-    assert!(asked(&r).is_some());
+    std::thread::sleep(Duration::from_millis(80));
+    sample(&r);
+    assert!(r.fake.last("close_page").is_none() && using(&r).is_none(), "nor a page that did stop");
+}
+
+/// Second review, item 3: closing needs the main thread too, so it is tried until it works.
+#[test]
+fn a_page_that_could_not_be_closed_stays_live_and_is_tried_again() {
+    let r = quick(60_000, 60_000);
+    meet_wants(&r, 1, MIC);
+    say(&r, "once");
+    level(&r, MIC);
+    r.fake.close_fails.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.fake.stop_fails.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.core.capture_stop("p", "pg1");
+    unread(&r);
+    assert_eq!((using(&r), r.core.state("p").pages[0].restored), (Some(MIC), false));
+    r.fake.close_fails.store(false, std::sync::atomic::Ordering::SeqCst);
+    unread(&r);
+    assert_eq!((using(&r), r.core.state("p").pages[0].restored), (None, true));
+}
+
+/// Second review, item 4: whichever comes last wins, whole.
+#[test]
+fn a_saved_yes_and_a_revoke_never_mix() {
+    for _ in 0..200 {
+        let r = at(MEET);
+        meet_wants(&r, 1, MIC);
+        let (_, answered) = lock(&r.fake.questions).pop().expect("a question");
+        std::thread::scope(|s| {
+            s.spawn(|| answered(Choice::Site));
+            s.spawn(|| r.core.device_revoke("p", "meet.example.com", None, "microphone"));
+        });
+        let live = r.core.capture_gate("p").is_err();
+        let stopped = stops(&r) > 0;
+        assert!(!r.core.permissions("p").is_empty() || !live || stopped, "revoked, yet still going");
+        assert!(r.core.permissions("p").is_empty() || !stopped, "saved again after the revoke stopped it");
+    }
+}
+
+/// Second review, item 6: work goes on in another app over the browser, and the call goes on too.
+#[test]
+fn a_covered_window_keeps_its_call_but_starts_no_new_one() {
+    let r = quick(60_000, 60);
+    meet_wants(&r, 1, MIC);
+    say(&r, "once");
+    level(&r, MIC);
+    r.fake.no_window.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..3 {
+        look(&r, MIC, true);
+        sample(&r);
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!((stops(&r), using(&r)), (0, Some(MIC)));
+    meet_wants(&r, 2, CAM);
+    assert_eq!((answers(&r).last().map(String::as_str), asked(&r)), (Some("capture 2 false"), None));
 }
 
 /// Item 2.
@@ -539,7 +634,7 @@ fn time_runs_out_for_a_page_that_cannot_be_read() {
     assert_eq!((stops(&r), using(&r)), (1, Some(MIC)));
     std::thread::sleep(Duration::from_millis(80));
     unread(&r);
-    assert_eq!(r.fake.last("capture_kill").as_deref(), Some("capture_kill p pg1"), "and nobody can say it stopped");
+    assert_eq!(r.fake.last("close_page").as_deref(), Some("close_page p pg1"), "and nobody can say it stopped");
 }
 
 /// Item 6.
@@ -556,12 +651,12 @@ fn a_stop_that_does_not_work_stays_visible_and_closes_the_page() {
         assert_eq!(using(&r), Some(MIC));
         if !fails {
             sample(&r);
-            assert!(r.fake.last("capture_kill").is_none(), "it gets a moment");
+            assert!(r.fake.last("close_page").is_none(), "it gets a moment");
             std::thread::sleep(Duration::from_millis(80));
         }
         sample(&r);
         let page = r.core.state("p").pages[0].clone();
-        assert_eq!((r.fake.last("capture_kill").as_deref(), page.capture, page.restored), (Some("capture_kill p pg1"), None, true), "fails={fails}");
+        assert_eq!((r.fake.last("close_page").as_deref(), page.capture, page.restored), (Some("close_page p pg1"), None, true), "fails={fails}");
         assert!(page.error.is_some_and(|e| e.reason.contains("could not stop the microphone")));
     }
 }
@@ -576,7 +671,7 @@ fn a_yes_is_worked_out_again_when_it_is_given() {
     commit(&r, MEET);
     level(&r, NONE);
     meet_wants(&r, 2, BOTH);
-    assert_eq!(asked(&r).and_then(|a| a.kind).as_deref(), Some("camera"));
+    assert_eq!(asked(&r).map(|a| a.devices), Some(CAM));
     r.core.device_revoke("p", "meet.example.com", None, "microphone");
     assert_eq!((answers(&r).last().map(String::as_str), asked(&r)), (Some("capture 2 false"), None), "revoking refuses what is still being asked");
     meet_wants(&r, 3, MIC);
@@ -634,7 +729,7 @@ fn an_agents_resize_makes_the_reloaded_page_its_own() {
 
 /// Item 10.
 #[test]
-fn a_minimised_or_covered_window_is_not_on_screen() {
+fn a_minimised_or_hidden_window_is_not_on_screen() {
     let r = quick(60_000, 60);
     r.core.pop_out("p").expect("pop out");
     meet_wants(&r, 1, MIC);

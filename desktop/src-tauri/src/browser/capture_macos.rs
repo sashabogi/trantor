@@ -5,6 +5,7 @@ use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{NSAlert, NSApplication, NSButton, NSModalResponse, NSModalResponseAbort, NSWindow, NSWindowOcclusionState};
 use objc2_foundation::NSString;
 use objc2_web_kit::{
     WKFrameInfo, WKMediaCaptureState, WKMediaCaptureType, WKPermissionDecision, WKScriptMessage, WKScriptMessageHandler, WKSecurityOrigin,
@@ -13,6 +14,7 @@ use objc2_web_kit::{
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// An origin as WebKit gives it: port 0 is the scheme's default.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,8 +38,13 @@ type Reply = RcBlock<dyn Fn(WKPermissionDecision)>;
 thread_local! {
     static PAGES: RefCell<HashMap<usize, Listener>> = RefCell::default();
     static HELD: RefCell<HashMap<u64, (usize, Reply)>> = RefCell::default();
+    static SHEETS: RefCell<HashMap<u64, Retained<NSAlert>>> = RefCell::default();
     static NEXT: Cell<u64> = const { Cell::new(1) };
 }
+
+/// A page is built on this address, which every navigation check refuses: nothing loads, and nothing
+/// lands in its history, until its own delegate was checked.
+pub const START_HOST: &str = "trantor-start.invalid";
 
 const CHANNEL: &str = "trantorCapture";
 
@@ -90,8 +97,8 @@ pub fn verified(web: &WKWebView) -> bool {
     object.class().instance_method(decides()).is_some_and(|m| m.implementation() as usize == ours() as usize)
 }
 
-/// Takes the decision away from wry for every webview of the app: they share one delegate class.
-/// False when that did not work, and then no page may be opened.
+/// Takes the decision away from wry for this webview's delegate class. False when that did not work,
+/// and then the page may not load.
 pub fn guard(web: &WKWebView) -> bool {
     // SAFETY: main thread; the replacement has the same signature and encoding as wry's method.
     unsafe {
@@ -160,8 +167,13 @@ pub fn unwatch(web: &WKWebView) {
 }
 
 /// WebKit throws if a request is dropped unanswered, so each id is answered once and then forgotten.
-/// A yes is asked for again here, on the main thread, with nothing left between it and WebKit.
+/// A yes is asked for again here, on the main thread, with nothing left between it and WebKit. Its
+/// confirmation closes too, if it is still open.
 pub fn answer(id: u64, yes: Option<Box<dyn FnOnce() -> bool + Send>>) {
+    if let Some(alert) = SHEETS.with_borrow_mut(|s| s.remove(&id)) {
+        let sheet = alert.window();
+        if let Some(parent) = sheet.sheetParent() { parent.endSheet_returnCode(&sheet, NSModalResponseAbort); }
+    }
     let Some((_, reply)) = HELD.with_borrow_mut(|h| h.remove(&id)) else { return };
     let allow = yes.is_some_and(|still| still());
     reply.call((if allow { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
@@ -179,12 +191,58 @@ pub fn stop(web: &WKWebView) {
     }
 }
 
-/// Ends the page's own process. Private, so it is only used where it exists; closing the page follows.
-pub fn kill(web: &WKWebView) {
-    let sel = objc2::sel!(_killWebContentProcessAndResetState);
-    if !web.respondsToSelector(sel) { return; }
-    // SAFETY: main thread, no arguments and no result.
-    let _: () = unsafe { msg_send![web, _killWebContentProcessAndResetState] };
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Consent { No, Once, Site }
+
+/// The one place a person can say yes: a sheet on the window that shows the page. Return and Escape
+/// mean no. The Allow buttons have no key and stay off for `wait`. Not blocking.
+pub fn ask(window: &NSWindow, id: u64, title: &str, detail: &str, wait: Duration, answered: impl FnOnce(Consent) + 'static) {
+    let Some(mtm) = MainThreadMarker::new().filter(|_| window.attachedSheet().is_none()) else { return answered(Consent::No) };
+    let text = NSString::from_str;
+    // SAFETY: ordinary AppKit calls on the main thread; the target of the Escape button is in the same
+    // sheet, and the blocks only hold this sheet's own objects.
+    unsafe {
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&text(title));
+        alert.setInformativeText(&text(detail));
+        let no = alert.addButtonWithTitle(&text("Don't Allow"));
+        no.setKeyEquivalent(&text("\r"));
+        let allow = ["Allow Once", "Allow This Site"].map(|t| alert.addButtonWithTitle(&text(t)));
+        for button in &allow {
+            button.setKeyEquivalent(&text(""));
+            button.setEnabled(false);
+        }
+        // a button has one key, so Escape gets an empty one that presses Don't Allow
+        let escape = NSButton::buttonWithTitle_target_action(&text(""), Some(&no), Some(objc2::sel!(performClick:)), mtm);
+        escape.setKeyEquivalent(&text("\u{1b}"));
+        escape.setBordered(false);
+        escape.setRefusesFirstResponder(true);
+        let _: () = msg_send![&*escape, setAccessibilityElement: false];
+        escape.setFrameSize(objc2_core_foundation::CGSize::new(0.0, 0.0));
+        alert.setAccessoryView(Some(&escape));
+
+        let on = RcBlock::new(move |_: *mut AnyObject| for button in &allow { button.setEnabled(true); });
+        let _: Option<Retained<AnyObject>> = msg_send![objc2::class!(NSTimer), scheduledTimerWithTimeInterval: wait.as_secs_f64(), repeats: false, block: &*on];
+
+        let answered = Cell::new(Some(answered));
+        let done = RcBlock::new(move |button: NSModalResponse| {
+            SHEETS.with_borrow_mut(|s| s.remove(&id));
+            let Some(answered) = answered.take() else { return };
+            answered(match button { 1001 => Consent::Once, 1002 => Consent::Site, _ => Consent::No });
+        });
+        SHEETS.with_borrow_mut(|s| s.insert(id, alert.clone()));
+        alert.beginSheetModalForWindow_completionHandler(window, Some(&done));
+    }
+}
+
+/// Open and not minimised, in an app that is not hidden. Other windows may cover it.
+pub fn up(window: &NSWindow) -> bool {
+    window.isVisible() && !window.isMiniaturized() && MainThreadMarker::new().is_some_and(|mtm| !NSApplication::sharedApplication(mtm).isHidden())
+}
+
+/// Some of it can be seen, so a question can.
+pub fn in_sight(window: &NSWindow) -> bool {
+    up(window) && window.occlusionState().contains(NSWindowOcclusionState::Visible)
 }
 
 /// (microphone, camera). A muted device is still held by the page, so it counts.

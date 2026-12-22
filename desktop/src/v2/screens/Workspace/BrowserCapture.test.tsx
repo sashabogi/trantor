@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// #17761: the microphone and camera question, the live Stop, macOS's own no and the remembered sites.
+// #17761: the live Stop, macOS's own no and the remembered sites.
 // The states have the field names the Rust core serializes (types.rs).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -19,8 +19,6 @@ const page = (over: Partial<BrowserPage>): BrowserPage =>
   ({ id: "pg1", url: "https://meet.example.com/room", title: "Room", loading: false, driver: null, ...over });
 const state = (over: Partial<BrowserState>): BrowserState =>
   ({ ...EMPTY_BROWSER_STATE, project: "trantor", url: "https://meet.example.com/room", pages: [page({})], active_page: "pg1", ...over });
-const ASK = { project: "trantor", id: "d1", session: "", label: "", host: "meet.example.com", kind: "microphone" as const };
-
 let host: HTMLDivElement;
 let root: Root;
 let sent: { command: string; args: unknown }[];
@@ -52,62 +50,14 @@ const press = (name: string) => act(async () => {
   if (!found) throw new Error(`no button ${name}`);
   found.click();
 });
-/** A person's click: only the browser itself can mark an event as trusted. */
-const pressTrusted = (name: string) => act(async () => {
-  const found = [...host.querySelectorAll("button")].find(b => b.textContent === name);
-  if (!found) throw new Error(`no button ${name}`);
-  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "isTrusted", { value: true });
-  found.dispatchEvent(event);
-});
 const args = (command: string) => sent.filter(c => c.command === command).map(c => c.args);
 const label = (name: string) => host.querySelector(`[aria-label="${name}"]`);
 
-it.each([["Allow once", "once"], ["Allow this site", "site"], ["Not now", "deny"]])("%s answers the site's question", async (name, choice) => {
-  await mount(state({ device_ask: ASK }));
-  expect(host.textContent).toContain("meet.example.com wants to use your microphone");
-  await pressTrusted(name);
-  expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice }]);
-  await change(state({}));
-  expect(host.textContent).not.toContain("wants to use");
-});
-
-it("a scripted click cannot allow anything, only refuse", async () => {
-  await mount(state({ device_ask: ASK }));
-  await press("Allow once");
-  await press("Allow this site");
-  expect(args("browser_answer")).toEqual([]);
-  await press("Not now");
-  expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice: "deny" }]);
-});
-
-it("reports each question once, after it was drawn", async () => {
-  const frames: FrameRequestCallback[] = [];
-  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(f => frames.push(f));
-  const draw = () => act(async () => { for (const f of frames.splice(0)) f(0); });
-  await mount(state({ device_ask: ASK }));
-  await draw();
-  expect(args("browser_device_shown")).toEqual([]);
-  await draw();
-  await change(state({ device_ask: { ...ASK }, title: "again" }));
-  await draw(); await draw();
-  expect(args("browser_device_shown")).toEqual([{ id: "d1" }]);
-});
-
-it("names the devices, and an embedded site together with its page", async () => {
-  await mount(state({ device_ask: { ...ASK, kind: "camera", host: "calls.test", page_host: "meet.example.com" } }));
-  expect(host.textContent).toContain("calls.test inside meet.example.com wants to use your camera");
-  await change(state({ device_ask: { ...ASK, kind: "camera_microphone" } }));
-  expect(host.textContent).toContain("meet.example.com wants to use your camera and microphone");
-});
-
-it("keeps an agent's question open when the site's is answered", async () => {
-  await mount(state({ device_ask: ASK }));
-  await act(async () => { await emit("browser://ask", { project: "trantor", id: "a1", session: "s1", label: "codex-8", host: "b.test" }); });
-  await press("Not now");
-  expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice: "deny" }]);
-  await change(state({}));
-  expect(host.textContent).toContain("codex-8 wants to open b.test");
+it("never offers a yes in the web UI, where a script could press it", async () => {
+  // an older core's question is ignored too
+  // SAFETY: the extra field is what an older core sent; the UI must not read it.
+  await mount({ ...state({}), device_ask: { id: "d1", host: "meet.example.com", kind: "microphone" } } as BrowserState);
+  expect(host.textContent).not.toMatch(/Allow|wants to use/);
 });
 
 it("shows what is listening in the toolbar and its tab, and Stop ends that page", async () => {
@@ -157,12 +107,10 @@ it("lists a site's devices next to the agents' hosts and takes back only the one
   expect(args("browser_permission_revoke")).toEqual([]);
 });
 
-it("the pop-out window asks and stops too", async () => {
+it("the pop-out window stops too", async () => {
   mockWindows("browser-project");
-  cur = state({ popped_out: true, device_ask: ASK, pages: [page({ capture: { microphone: false, camera: true } })] });
+  cur = state({ popped_out: true, pages: [page({ capture: { microphone: false, camera: true } })] });
   await act(async () => { root.render(<BrowserBar project="trantor" />); });
-  await pressTrusted("Allow once");
   await press("Stop the camera");
-  expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice: "once" }]);
   expect(args("browser_capture_stop")).toEqual([{ project: "trantor", page: "pg1" }]);
 });

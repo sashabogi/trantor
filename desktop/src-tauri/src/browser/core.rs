@@ -15,10 +15,13 @@ use std::time::{Duration, Instant};
 
 #[path = "capture_rules.rs"]
 mod capture_rules;
+pub use capture_rules::Question;
 use capture_rules::{DeviceGrant, PageCapture};
 
 /// #17761: looked at on the main thread in the same step as what it guards.
 pub type Confirm = Box<dyn FnOnce() -> bool + Send>;
+/// #17761: what the person pressed in the confirmation.
+pub type Answered = Box<dyn FnOnce(Choice) + Send>;
 pub type Gate = Arc<dyn Fn() -> BrowserResult<()> + Send + Sync>;
 
 /// Events carry the project and the page they came from ("" for the project's pop-out window).
@@ -85,16 +88,14 @@ pub trait Backend: Send + Sync {
     fn set_user_agent(&self, project: &str, page: &str, ua: &str) -> BrowserResult<()>;
     /// #17761: whether the window with this project's browser can be seen: open, not minimised and not fully covered.
     fn can_ask(&self, _project: &str) -> bool { true }
-    /// #17761: when a person last clicked or pressed Enter or Space in Trantor's own UI in this
-    /// project's windows. From the input system only, never from a script.
-    fn person_press(&self, _project: &str) -> Option<Instant> { None }
+    /// #17761: asks with a native confirmation on the window that shows the page. Its buttons are the
+    /// only way to a yes. It closes when `capture_answer` answers the same id.
+    fn ask_device(&self, _project: &str, _question: Question, _answered: Answered) {}
     /// #17761: answers one held request; an id that is already answered or gone is ignored. A yes is
     /// asked for once more on the main thread, right before WebKit hears it.
     fn capture_answer(&self, _id: u64, _yes: Option<Confirm>) {}
     /// #17761: ends the page's capture and makes WebKit ask again before the next one.
     fn capture_stop(&self, _project: &str, _page: &str) -> BrowserResult<()> { Ok(()) }
-    /// #17761: ends the page's web process and closes it, for a page that keeps capturing after a stop.
-    fn capture_kill(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> { self.close_page(project, page) }
     /// Removes cookies, storage and cache of the project's data store.
     fn clear_storage(&self, project: &str) -> BrowserResult<()>;
 }
@@ -236,7 +237,6 @@ impl Proj {
         self.state.zoom = self.prefs.zoom;
         self.state.user_agent = self.prefs.user_agent.clone();
         self.state.emulation = self.prefs.emulation.clone();
-        self.state.device_ask = a.cap.ask();
         self.state.device_denied = a.cap.system_denied();
     }
 
@@ -664,7 +664,7 @@ impl BrowserCore {
         // before the check below: WebKit must get an answer even for a page we no longer know
         match ev {
             BackendEvent::CaptureRequested(request) => return self.capture_requested(project, page, request),
-            BackendEvent::Capturing { level, on_screen } => return self.capture_level(project, page, level, on_screen),
+            BackendEvent::Capturing { level, on_screen, at } => return self.capture_level(project, page, level, on_screen, at),
             BackendEvent::Unread => return self.capture_tick(project, page, Instant::now(), false),
             _ => {}
         }
@@ -886,7 +886,7 @@ impl BrowserCore {
     }
 
     pub fn mark_used(&self, project: &str, page: Option<&str>) {
-        let person = self.person_in_ui(project);
+        let person = self.agent_ui_left().is_zero();
         self.update_quiet(project, |p| {
             let id = page.map_or_else(|| p.active.clone(), str::to_string);
             if let Some(r) = p.page_mut(&id) {
@@ -1118,6 +1118,9 @@ impl BrowserCore {
     }
 
     fn sync_visibility(&self, project: &str, force_hide: bool) {
+        // #17761: a question about a page nobody sees is closed with it
+        let unseen: Vec<String> = self.peek(project, |p| p.pages.iter().filter(|r| r.cap.pending() && !p.wants_shown(r)).map(|r| r.st.id.clone()).collect()).unwrap_or_default();
+        for page in unseen { self.refuse_ask(project, &page); }
         let plan: Vec<(String, bool)> = {
             let mut g = lock(&self.projects);
             let Some(p) = g.get_mut(project) else { return };
@@ -1346,6 +1349,7 @@ impl BrowserCore {
     pub fn pop_out(&self, project: &str) -> BrowserResult<()> {
         self.resolve_page(project, None)?;
         let frame = lock(&self.frames).get(project);
+        self.refuse_all_asks(project);
         self.backend.pop_out(project, frame)?;
         self.update(project, |p| {
             p.state.popped_out = true;
@@ -1381,6 +1385,7 @@ impl BrowserCore {
         if !self.peek(project, |p| p.state.popped_out).unwrap_or(false) {
             return Ok(());
         }
+        self.refuse_all_asks(project);
         let frame = self.backend.put_back(project, rect)?;
         if let Some(frame) = frame {
             lock(&self.frames).set(project, frame);
@@ -1413,7 +1418,6 @@ impl BrowserCore {
 
     pub fn answer(&self, id: &str, choice: &str) -> Result<(), String> {
         let choice = Choice::parse(choice).ok_or_else(|| format!("choice must be once, site or deny, not {choice}"))?;
-        if let Some(done) = self.answer_device(id, choice) { return done; }
         lock(&self.hosts).answer(id, choice)?;
         self.changed.notify_all();
         Ok(())
@@ -1518,9 +1522,7 @@ impl BrowserCore {
                     self.gate_app_input()?;
                     let me = self.clone();
                     let gate: Gate = Arc::new(move || me.gate_app_input());
-                    let done = super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout, &gate);
-                    *lock(&self.agent_ui) = Some(Instant::now());
-                    return done;
+                    return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout, &gate);
                 }
                 "app_read" => {
                     return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout, &(Arc::new(|| Ok(())) as Gate))

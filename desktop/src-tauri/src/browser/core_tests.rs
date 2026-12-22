@@ -30,9 +30,10 @@ struct Fake {
     /// #17761: a yes waits here, like one queued for the main thread.
     hold_yes: std::sync::atomic::AtomicBool,
     held_yes: Mutex<Vec<(u64, Confirm)>>,
-    /// #17761: the last real press in the app's own UI.
-    press: Mutex<Option<Instant>>,
+    /// #17761: the open confirmations.
+    questions: Mutex<Vec<(Question, Answered)>>,
     stop_fails: std::sync::atomic::AtomicBool,
+    close_fails: std::sync::atomic::AtomicBool,
     unguarded: std::sync::atomic::AtomicBool,
     /// #17761: happens after the op was let in and before its input is sent.
     before_input: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -70,8 +71,11 @@ impl Fake {
 
 impl Backend for Fake {
     fn can_ask(&self, _: &str) -> bool { !self.no_window.load(std::sync::atomic::Ordering::SeqCst) }
-    fn person_press(&self, _: &str) -> Option<Instant> { *lock(&self.press) }
+    fn ask_device(&self, _: &str, question: Question, answered: Answered) { lock(&self.questions).push((question, answered)); }
     fn capture_answer(&self, id: u64, yes: Option<Confirm>) {
+        let closed = { let mut q = lock(&self.questions); q.iter().position(|(q, _)| q.id == id).map(|i| q.remove(i)) };
+        // the native sheet reports a no when it is closed
+        if let Some((_, answered)) = closed { answered(Choice::Deny); }
         match yes {
             Some(yes) if self.hold_yes.load(std::sync::atomic::Ordering::SeqCst) => lock(&self.held_yes).push((id, yes)),
             yes => {
@@ -84,10 +88,6 @@ impl Backend for Fake {
         self.log(format!("capture_stop {project} {page}"));
         if self.stop_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(BrowserError::new("timeout", "no answer")); }
         Ok(())
-    }
-    fn capture_kill(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
-        self.log(format!("capture_kill {project} {page}"));
-        self.close_page(project, page)
     }
     fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
         self.log(format!("claim {project}"));
@@ -213,6 +213,7 @@ impl Backend for Fake {
     }
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         self.log(format!("close_page {project} {page}"));
+        if self.close_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(BrowserError::new("timeout", "no main thread")); }
         lock(&self.pages).retain(|(p, g)| !(p == project && g == page));
         Ok(None)
     }

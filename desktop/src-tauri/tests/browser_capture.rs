@@ -25,15 +25,15 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 mod drill {
-    use super::capture_macos::{self as capture, Origin, Signal};
+    use super::capture_macos::{self as capture, Consent, Origin, Signal};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow, NSWindowStyleMask};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowStyleMask};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{NSDate, NSString};
     use objc2_web_kit::WKWebView;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::time::{Duration, Instant};
     use wry::{WebViewBuilder, WebViewExtMacOS};
@@ -162,20 +162,6 @@ mod drill {
         capture::unwatch(&view);
         hear("NotAllowedError");
 
-        // a page still capturing after a stop loses its process
-        let (last, view) = make("https://last.example.com/");
-        let list = asked.clone();
-        assert!(capture::watch(&view, move |s| list.borrow_mut().push(s)));
-        hear("ready");
-        last.evaluate_script("ask({audio:true})").unwrap();
-        spin(|| !asked.borrow().is_empty(), "the delegate");
-        let held = asked.borrow_mut().remove(0);
-        capture::answer(id_of(&held), Some(Box::new(|| true)));
-        hear("ok");
-        spin(|| capture::levels(&view) == (true, false), "the microphone level");
-        capture::kill(&view);
-        spin(|| capture::levels(&view) == (false, false), "the level after the process ended");
-
         // another method in ours place is noticed
         // SAFETY: a method that is never called, on wry's delegate class in this test process.
         unsafe {
@@ -185,7 +171,94 @@ mod drill {
             objc2::ffi::class_replaceMethod(object.class() as *const _ as *mut _, objc2::sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:), other, c"v@:@@@q@?".as_ptr());
         }
         assert!(!capture::verified(&view));
+
+        // the address a page is built on: refused, so no load, no url and nothing to go back to
+        let loads = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = loads.clone();
+        let handle = Handle(Retained::as_ptr(&window.contentView().unwrap()) as *mut _);
+        let start = WebViewBuilder::new()
+            .with_url(format!("https://{}/", capture::START_HOST))
+            .with_navigation_handler(|url| !url.contains(capture::START_HOST))
+            .with_on_page_load_handler(move |_, url| seen.borrow_mut().push(url))
+            .build_as_child(&handle).expect("webview");
+        rest(600);
+        let view: Retained<WKWebView> = start.webview().into_super();
+        assert!(loads.borrow().is_empty());
+        start.load_url("data:text/html,<p>first</p>").unwrap();
+        spin(|| loads.borrow().len() == 2, "the first real load");
+        // SAFETY: main thread property reads.
+        assert!(!unsafe { view.canGoBack() } && loads.borrow().iter().all(|u| u.starts_with("data:")));
+
+        confirmation(&window);
         println!("browser_capture: passed");
+    }
+
+    fn buttons(view: &NSView) -> Vec<Retained<NSButton>> {
+        let mut found = Vec::new();
+        for v in view.subviews() {
+            found.extend(buttons(&v));
+            if let Ok(b) = v.downcast::<NSButton>() { found.push(b); }
+        }
+        found
+    }
+
+    /// The native question, pressed the way AppKit does it.
+    fn confirmation(window: &NSWindow) {
+        let ask = |id: u64| {
+            let got = Rc::new(Cell::new(None));
+            let to = got.clone();
+            capture::ask(window, id, "\u{201c}meet.example.com\u{201d} wants to use your microphone", "drill", Duration::from_millis(500), move |c| to.set(Some(c)));
+            let sheet = window.attachedSheet().expect("a sheet on the window");
+            sheet.setAlphaValue(0.02);
+            sheet.setIgnoresMouseEvents(true);
+            (got, sheet)
+        };
+        let named = |sheet: &NSWindow, title: &str| buttons(&sheet.contentView().unwrap()).into_iter().find(|b| b.title().to_string() == title).expect("button");
+        let key = |sheet: &NSWindow, c: &str, code: u16| {
+            let c = NSString::from_str(c);
+            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                NSEventType::KeyDown, CGPoint::new(0., 0.), NSEventModifierFlags::empty(), 0., sheet.windowNumber(), None, &c, &c, false, code).unwrap();
+            sheet.sendEvent(&event);
+        };
+
+        for (title, consent) in [("Allow Once", Consent::Once), ("Allow This Site", Consent::Site)] {
+            let (got, sheet) = ask(100);
+            let button = named(&sheet, title);
+            assert!(!button.isEnabled() && button.keyEquivalent().is_empty(), "{title} starts off and has no key");
+            // SAFETY: presses a button on the main thread.
+            unsafe { button.performClick(None) };
+            rest(200);
+            assert_eq!(got.get(), None, "{title} is off at first");
+            spin(|| button.isEnabled(), "the button comes on");
+            unsafe { button.performClick(None) };
+            spin(|| got.get().is_some(), title);
+            assert_eq!(got.get(), Some(consent));
+            spin(|| window.attachedSheet().is_none(), "the sheet closes");
+        }
+        // the drill never takes the keyboard from the person at the Mac, so AppKit is told it has it
+        unsafe extern "C-unwind" fn yes(_: &AnyObject, _: objc2::runtime::Sel) -> objc2::runtime::Bool { objc2::runtime::Bool::YES }
+        // SAFETY: a getter with the same signature, only in this test process.
+        unsafe {
+            let yes: unsafe extern "C-unwind" fn(&AnyObject, objc2::runtime::Sel) -> objc2::runtime::Bool = yes;
+            objc2::ffi::class_replaceMethod(objc2::class!(NSWindow) as *const _ as *mut _, objc2::sel!(isKeyWindow), std::mem::transmute::<_, objc2::runtime::Imp>(yes), c"B@:".as_ptr());
+        }
+        for (what, c, code) in [("Return", "\r", 36), ("Escape", "\u{1b}", 53)] {
+            let (got, sheet) = ask(101);
+            rest(700);
+            key(&sheet, c, code);
+            spin(|| got.get().is_some(), what);
+            assert_eq!(got.get(), Some(Consent::No), "{what}");
+            spin(|| window.attachedSheet().is_none(), "the sheet closes");
+        }
+        // a second question does not queue behind the first, and the end of the first closes it
+        let (got, _sheet) = ask(102);
+        let second = Rc::new(Cell::new(None));
+        let to = second.clone();
+        capture::ask(window, 103, "x", "x", Duration::ZERO, move |c| to.set(Some(c)));
+        assert_eq!(second.get(), Some(Consent::No));
+        capture::answer(102, None);
+        spin(|| window.attachedSheet().is_none(), "the sheet closes with its question");
+        assert_eq!(got.get(), Some(Consent::No));
     }
 
     struct Handle(*mut std::ffi::c_void);

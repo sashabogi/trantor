@@ -109,13 +109,6 @@ pub async fn browser_answer(h: State<'_, BrowserHandle>, id: String, choice: Str
     h.0.answer(&id, &choice)
 }
 
-/// #17761: the window drew the microphone or camera question; only presses after this can allow it.
-#[tauri::command]
-pub async fn browser_device_shown(h: State<'_, BrowserHandle>, id: String) -> Res<()> {
-    h.0.device_shown(&id);
-    Ok(())
-}
-
 /// The Steps list: what agents did in this project's browser, oldest first.
 #[tauri::command]
 pub async fn browser_steps(h: State<'_, BrowserHandle>, project: String) -> Res<Vec<Step>> {

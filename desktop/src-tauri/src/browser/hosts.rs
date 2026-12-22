@@ -90,7 +90,7 @@ impl HostRules {
         if self.pending.iter().any(|a| a.project == project && a.host == host && a.kind.is_none()) {
             return Decision::Waiting;
         }
-        let ask = Ask { project: project.into(), id: new_id(), session: session.into(), label: label.into(), host, kind: None, page_host: None };
+        let ask = Ask { project: project.into(), id: new_id(), session: session.into(), label: label.into(), host, kind: None };
         self.pending.push(ask.clone());
         Decision::Ask(ask)
     }
@@ -113,7 +113,7 @@ impl HostRules {
         if self.pending.iter().any(|a| a.project == project && a.host == host && a.kind.is_some()) {
             return Decision::Waiting;
         }
-        let ask = Ask { project: project.into(), id: new_id(), session: session.into(), label: label.into(), host, kind: Some("evaluate".into()), page_host: None };
+        let ask = Ask { project: project.into(), id: new_id(), session: session.into(), label: label.into(), host, kind: Some("evaluate".into()) };
         self.pending.push(ask.clone());
         Decision::Ask(ask)
     }

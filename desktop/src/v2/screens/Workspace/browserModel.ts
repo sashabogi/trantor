@@ -20,16 +20,11 @@ export type BrowserState = {
   zoom: number;
   user_agent: string;
   emulation: BrowserDevice | null;
-  /** #17761: the shown page asks for the microphone or camera; only a person can answer. */
-  device_ask?: BrowserDeviceAsk | null;
   /** #17761: macOS keeps Trantor from these. */
   device_denied?: CaptureDevices | null;
 };
 
 export type CaptureDevices = { microphone: boolean; camera: boolean };
-
-export type BrowserDeviceAsk = { id: string; host: string; kind: "microphone" | "camera" | "camera_microphone"; /** The page around an embedded site. */ page_host?: string };
-
 /** One page of the strip (BrowserState.pages): url is "" while a page sits on nothing. */
 export type BrowserPage = { id: string; url: string; title: string; loading: boolean; driver: BrowserDriver | null; restored?: boolean; error?: BrowserFailure | null; /** #17761: what the page is using now. */ capture?: CaptureDevices | null };
 
@@ -85,7 +80,7 @@ export const BROWSER_REVEAL_EVENT = "browser://reveal";
 export const EMPTY_BROWSER_STATE: BrowserState = {
   project: "", url: null, title: "", loading: false, can_back: false, can_forward: false,
   popped_out: false, driver: null, held_by_user: false,
-  pages: [], active_page: "", zoom: 1, user_agent: "Safari", emulation: null, device_ask: null, device_denied: null,
+  pages: [], active_page: "", zoom: 1, user_agent: "Safari", emulation: null, device_denied: null,
 };
 
 /** The user agent list the More menu offers (artboard F1); the name goes to browser_set_user_agent. */
