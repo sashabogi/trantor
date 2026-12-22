@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "./test-hub.mjs";
 
@@ -22,14 +25,25 @@ test("standalone test isolation strips policy for children using process.env", (
 });
 
 test("test hub boots with authentication off under an inherited live policy", async () => {
-  process.env.TRANTOR_ORCHESTRATION_FILE = policy;
+  const dir = mkdtempSync(join(tmpdir(), "policy-hub-"));
+  const fixture = join(dir, "orchestration.json");
+  writeFileSync(fixture, JSON.stringify({ projects: { demo: {
+    enabled: true, hub: "http://127.0.0.1", mode: "ask", concurrency: 1,
+    hosts: ["primary", "standby"].map((machine, i) => ({ machine, session: `${machine}:demo`,
+      pubkey: String(i).repeat(64), checkout: dir, agent: "codex" })),
+  } } }));
+  process.env.TRANTOR_ORCHESTRATION_FILE = fixture;
   let hub;
   try {
-    hub = await startTestHub();
+    // A deliberate policy must still reach the hub and reproduce the original refusal.
+    await assert.rejects(startTestHub({ dir, env: { TRANTOR_ORCHESTRATION_FILE: fixture } }),
+      /Orchestrator leases require enforced authentication/);
+    hub = await startTestHub({ dir });
     assert.equal((await fetch(`${hub.base}/health`)).status, 200);
     assert.doesNotMatch(hub.stderr, /Orchestrator leases require enforced authentication/);
   } finally {
     delete process.env.TRANTOR_ORCHESTRATION_FILE;
     await hub?.stop();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
