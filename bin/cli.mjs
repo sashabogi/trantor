@@ -35,7 +35,7 @@ const WRITERS = {
   review: "trantor review publish [--json]",
   harvest: "trantor harvest <seat-sha> <main-sha> [--card N] [--seat <agent>] [--project P] [--no-note]",
   sync: "trantor sync [<seat>] [--project P] [--dry-run] [--no-fetch]",
-  carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] | backups [<project>] [--restore <id> | --remove <id>] | status [<project>]  [--json]",
+  carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",
   down: "trantor down [<agent>…] [--all] [--yes] [--json]",
   swap: "trantor swap <old> <new[:provider[/model]]> [--task K] [--difficulty D] [--provider P] [--model M] [--json]",
@@ -89,7 +89,7 @@ if (usage) {
     console.log(`usage: ${usage}`);
     process.exit(0);
   }
-  const flags = { integrate: ["--dry-run"], release: [], carry: ["--json", "--all", "--card", "--from", "--restore", "--remove"] }[command];
+  const flags = { integrate: ["--dry-run"], release: [], carry: ["--quiet", "--json", "--all", "--card", "--from", "--restore", "--remove"] }[command];
   const unknown = flags && optionArgs.find(arg => /^--?[A-Za-z]/.test(arg) && !flags.includes(arg));
   if (unknown) {
     console.error(`trantor ${cmd}: unknown flag '${unknown}'\nusage: ${usage}`);
@@ -416,7 +416,7 @@ switch (cmd) {
   trantor review publish   publish each seat's diff to the hub for per-hunk review (Mixed mode)
   trantor harvest     receipt for a seat commit you landed on main by hand: harvest <seat-sha> <main-sha> [--card N]
   trantor sync        realign a seat branch with main from the receipts: sync [<seat>] [--dry-run] — refuses and names unharvested commits
-  trantor carry       keep unfinished work safe across machines: save [<project> | --all] | restore [<project>] [--from <machine>] | backups [<project>] [--restore <id> | --remove <id>] | status, [--json]
+  trantor carry       keep unfinished work safe across machines: save [<project> | --all] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status, [--json]
   trantor down        tear the crew down (kills processes, closes windows, no dialogs)
   trantor prune       drop dead crew-window tracking rows (ghost workspaces/panes) without spawning anything
   trantor restore     after a reboot, reopen only the orchestrators you opted in: restore [--dry-run] · restore enable|disable <project>

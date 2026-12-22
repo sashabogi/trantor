@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // trantor carry (#17754): save a project's unfinished work to a private remote, and restore it elsewhere.
-import { carryBackups, carryProjects, carryStatus, hasCheckout, restoreCarry, saveCarry } from "../lib/carry.mjs";
+import { carryBackups, carryProjects, carryStatus, hasCheckout, restoreCarry, saveCarry, recoverCarry } from "../lib/carry.mjs";
 import { resolveProject } from "../lib/project.mjs";
 
-const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] | backups [<project>] [--restore <id> | --remove <id>] | status [<project>]  [--json]";
+const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]";
 const stop = message => { console.error(message); process.exit(2); };
 
 const [action, ...rest] = process.argv.slice(2);
-const options = { json: false, all: false, id: "", remove: "", from: "", cards: [], names: [] };
+const options = { json: false, quiet: false, all: false, id: "", remove: "", from: "", cards: [], names: [] };
 for (let i = 0; i < rest.length; i++) {
   const arg = rest[i];
-  if (arg === "--json") options.json = true;
+  if (arg === "--quiet") options.quiet = true;
+  else if (arg === "--json") options.json = true;
   else if (arg === "--all") options.all = true;
   else if (arg === "--restore" && action === "backups") options.id = rest[++i] || stop(USAGE);
   else if (arg === "--remove" && action === "backups") options.remove = rest[++i] || stop(USAGE);
@@ -23,7 +24,7 @@ for (let i = 0; i < rest.length; i++) {
   else options.names.push(arg);
 }
 if (options.id && options.remove) stop(USAGE);
-if (!["save", "restore", "backups", "status"].includes(action) || options.names.length > 1 || (options.all && (action !== "save" || options.names.length))) stop(USAGE);
+if (!["save", "restore", "backups", "status", "recover"].includes(action) || options.names.length > 1 || (options.all && (action !== "save" || options.names.length))) stop(USAGE);
 
 // File and branch names can come from another machine: no control characters reach the terminal.
 const clean = text => String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, char => (char === "\n" ? "\\n" : "?"));
@@ -50,7 +51,8 @@ const results = [];
 for (const project of projects) {
   const row = action === "save" ? await saveCarry({ project, cards: options.cards })
     : action === "backups" ? await carryBackups({ project, id: options.id, remove: options.remove })
-    : action === "restore" ? await restoreCarry({ project, from: options.from }) : await carryStatus({ project });
+    : action === "recover" ? await recoverCarry({ project })
+    : action === "restore" ? await restoreCarry({ project, from: options.from, quiet: options.quiet }) : await carryStatus({ project });
   results.push(row);
   if (!options.json) print(row);
 }

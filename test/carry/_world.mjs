@@ -48,7 +48,7 @@ export function world({ remote } = {}) {
     const put = (path, data, mode) => { mkdirSync(dirname(at(path)), { recursive: true }); writeFileSync(at(path), data); if (mode) chmodSync(at(path), mode); };
     return { name, home, bus, dir, env, git, put, at, read: path => readFileSync(at(path), "utf8"), has: path => existsSync(at(path)),
       save: (options = {}) => saveCarry({ project: PROJECT, env, ...options }),
-      restore: (options = {}) => restoreCarry({ project: PROJECT, env, ...options }),
+      restore: (options = {}) => restoreCarry({ project: PROJECT, env, quiet: true, ...options }),
       status: () => carryStatus({ project: PROJECT, env }),
       config: change => writeFileSync(join(bus, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(bus, "config.json"), "utf8")), ...change })) };
   };

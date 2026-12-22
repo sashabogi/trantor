@@ -32,7 +32,7 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
       }
     }
     syncBuiltinESMExports();
-    const result = await carry[${JSON.stringify(action)}]({ project: process.env.PROJECT, env: process.env, ...${JSON.stringify(options)} });
+    const result = await carry[${JSON.stringify(action)}]({ project: process.env.PROJECT, env: process.env, quiet: true, ...${JSON.stringify(options)} });
     console.log(JSON.stringify(${JSON.stringify(effect)} === "trace" ? { ...result, trace } : result));
   `;
   return new Promise((resolve, reject) => {
