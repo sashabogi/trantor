@@ -1,8 +1,9 @@
 import { PROJECT, FAKE_SECRET, allContent, cloned, ok, saved, started } from './_world.mjs';
 import { fault } from './_fault.mjs';
+import { interrupt } from './_interrupt.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { carryBackups } from '../../lib/carry.mjs';
@@ -184,4 +185,19 @@ test('backup metadata never collides with the owners carry-named files', async (
   await saved(a); const row = ok(await b.restore(), 'restored');
   const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: row.backup.id}), 'restored');
   for (const name of ['.carry-index', '.carry-staged', 'displaced-0']) assert.equal(readFileSync(join(recovered.dir, name), 'utf8'), 'original-' + name);
+});
+
+test('review2 the backup command extracts late editor bytes', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('README.txt', 'incoming'); await saved(a);
+  const changed = await interrupt(b, 'late-editor-marker');
+  assert.ok(changed.backup);
+  b.put('README.txt', 'later work');
+  const recovered = ok(await carryBackups({project: PROJECT, env: b.env, id: changed.backup.id}), 'restored');
+  const contents = dir => readdirSync(dir, {withFileTypes: true}).flatMap(entry => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? contents(path) : entry.isFile() ? [readFileSync(path, 'utf8')] : [];
+  });
+  assert.ok(contents(recovered.dir).includes('late-editor-marker'));
+  assert.equal(b.read('README.txt'), 'later work');
 });
