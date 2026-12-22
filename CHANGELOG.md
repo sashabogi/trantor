@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.144 (2026-12-22)
+
+- When an orchestrator hands off, the next session opens even if the old one has already closed. If opening it fails, Trantor tries again. Before this, a project could be left with nobody running it until you noticed.
+- If no session comes back within 10 minutes of a handoff, your phone gets a notification.
+- A message you send from your phone while no session is running waits for the next one, for up to 24 hours, instead of failing.
+- You can answer an orchestrator's question from Chat or your Inbox again. On some projects the answer was refused.
+
 ## Trantor 2.1.143 (2026-12-22)
 
 - Windows like "What's new", search and menus are no longer hidden behind a page open in the Browser. The page steps aside until you close them, so the app can't look frozen.
