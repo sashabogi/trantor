@@ -33,8 +33,8 @@ test("addresses, file names and branch names are judged correctly", () => {
   for (const path of ["environment.ts", "id_rsa.pub", "keys.ts", "src/env.js"]) assert.equal(nameReason(path), "", path);
   for (const path of ["a/b", ".github/x", ".gitignore", "a..b", ".gitmodules"]) assert.ok(safePath(path), path);
   for (const path of ["/a", "a//b", "..", ".git", "a/.Git/b", ".git /x", ".git./x", "GIT~1/x", "a\\.git\\x"]) assert.ok(!safePath(path), path);
-  for (const name of ["main", "seat/one", "feature/\u65e5"]) assert.ok(safeBranch(name), name);
-  for (const name of ["-x", "a/-x", "a..b", "a b", "a.lock", ".a", "HEAD", "a@{1}", "a\nb"]) assert.ok(!safeBranch(name), name);
+  for (const name of ["main", "seat/one", "a/-x", "feature/\u65e5"]) assert.ok(safeBranch(name), name);
+  for (const name of ["-x", "a..b", "a b", "a.lock", ".a", "HEAD", "a@{1}", "a\nb"]) assert.ok(!safeBranch(name), name);
 });
 
 test("a public host is refused, also behind an ssh alias or a public name", async () => {

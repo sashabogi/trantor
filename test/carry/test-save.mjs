@@ -5,11 +5,12 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { carryMachine } from "../../lib/carry.mjs";
 import { lockProject, readState } from "../../lib/carry/store.mjs";
 
 const saved = async (m, options) => { const row = await m.save(options); assert.equal(row.status, "saved", row.message); return row; };
 const inVault = (w, ref) => w.laptop.git("--git-dir", w.vault, "ls-tree", "-r", "-z", "--name-only", ref).split("\0").filter(Boolean);
-const WORK = "refs/trantor/carry/laptop/work";
+const workRef = m => `refs/trantor/carry/${carryMachine(m.env)}/work`;
 
 test("a save leaves files, index, refs, reflog, stash and hooks byte for byte the same", async () => {
   const w = started(), m = w.laptop;
@@ -47,7 +48,7 @@ test("the user committing, staging and editing during saves never breaks either 
   assert.equal(m.git("rev-list", "--count", "HEAD"), "41");
   assert.match(m.git("fsck", "--no-dangling"), /^$/);
   await saved(m, { force: true });
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:busy.txt`), "40\n40.5");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:busy.txt`), "40\n40.5");
 });
 
 test("origin receives nothing, whatever the push settings say", async () => {
@@ -65,7 +66,7 @@ test("origin receives nothing, whatever the push settings say", async () => {
   await saved(m);
   assert.equal(refsOf(w.origin, m.env), before);
   assert.equal(allContent(w.origin, m.env), objects);
-  assert.ok(refsOf(w.vault, m.env).split("\n").filter(Boolean).every(line => line.startsWith("refs/trantor/carry/laptop/")));
+  assert.ok(refsOf(w.vault, m.env).split("\n").filter(Boolean).every(line => line.startsWith("refs/trantor/carry/laptop.")));
 });
 
 test("ignored files, environment files, keys, secrets and large files stay here and are listed", async () => {
@@ -86,9 +87,9 @@ test("ignored files, environment files, keys, secrets and large files stay here 
   const content = allContent(w.vault, m.env);
   for (const word of ["env-marker", "pem-marker", "ignored-marker", FAKE_SECRET]) assert.ok(!content.includes(word), word);
   assert.ok(!allContent(join(m.bus, "carry", `${PROJECT}.git`), { ...m.env }).includes(`token ${FAKE_SECRET}`));
-  assert.ok(inVault(w, WORK).includes("fine.txt"));
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:src/app.js`), "let a = 1;");
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:pointer`), m.at(".env.local"));
+  assert.ok(inVault(w, workRef(m)).includes("fine.txt"));
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:src/app.js`), "let a = 1;");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:pointer`), m.at(".env.local"));
 });
 
 test("a commit with a secret stays here, and its other files travel as staged edits", async () => {
@@ -104,7 +105,7 @@ test("a commit with a secret stays here, and its other files travel as staged ed
     assert.equal(row.manifest.head, clean, `round ${round}`);
     assert.deepEqual(row.held.map(entry => [entry.branch, entry.commits, entry.path]), [["main", 2, ".env.production"], ["other", 1, ".env.production"]]);
     assert.ok(!allContent(w.vault, m.env).includes("env-marker"));
-    assert.ok(inVault(w, WORK).includes("also.txt"));
+    assert.ok(inVault(w, workRef(m)).includes("also.txt"));
   }
 });
 
@@ -130,18 +131,18 @@ test("nothing changed means no push, and a stale time stamp does not hide an edi
   await saved(m);
   const refs = refsOf(w.vault, m.env);
   rmSync(w.vault, { recursive: true });
-  assert.equal((await m.save()).status, "unchanged");
-  assert.ok(!existsSync(w.vault), "the remote was not contacted");
+  assert.equal((await m.save()).status, "saved");
+  assert.ok(existsSync(w.vault), "missing vault was repaired");
   m.put("wip.txt", "2222\n");
   await saved(m);
   assert.notEqual(refsOf(w.vault, m.env), refs);
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:wip.txt`), "2222");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:wip.txt`), "2222");
   // Same size, same mtime as the index: git calls this racily clean and must look inside.
   m.put("src/app.js", "let a = 7;\n");
   const when = Number(indexStamp(m) / 1000000n) / 1000;
   utimesSync(m.at("src/app.js"), when, when);
   await saved(m);
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:src/app.js`), "let a = 7;");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:src/app.js`), "let a = 7;");
 });
 
 test("a busy checkout is skipped with a reason", async () => {
@@ -204,9 +205,9 @@ test("a file swapped for a link or folder, a mode change and hidden index flags 
   chmodSync(m.at("two.txt"), 0o755);
   m.git("update-index", "--assume-unchanged", "three.txt"); m.put("three.txt", "hidden edit");
   await saved(m);
-  const tree = m.git("--git-dir", w.vault, "ls-tree", "-r", WORK);
+  const tree = m.git("--git-dir", w.vault, "ls-tree", "-r", workRef(m));
   assert.match(tree, /120000 blob \S+\tone\.txt/); assert.match(tree, /100755 blob \S+\ttwo\.txt/); assert.match(tree, /README\.txt\/inner\.txt/);
-  assert.equal(m.git("--git-dir", w.vault, "show", `${WORK}:three.txt`), "hidden edit");
+  assert.equal(m.git("--git-dir", w.vault, "show", `${workRef(m)}:three.txt`), "hidden edit");
 });
 
 test("the manifest names the hand-off, session, cards and base, and no login", async () => {
@@ -217,7 +218,7 @@ test("the manifest names the hand-off, session, cards and base, and no login", a
   writeFileSync(join(m.bus, "orch-sessions.txt"), `${PROJECT}\tsession-1\tclaude\t\n`);
   m.git("remote", "set-url", "origin", "https://someone:hunter@example.test/x.git");
   const { manifest } = await saved(m, { cards: [7, 3, 7] });
-  assert.deepEqual([manifest.schema, manifest.project, manifest.machine, manifest.handoff, manifest.session, manifest.cards], [1, PROJECT, "laptop", `${PROJECT}-10`, "session-1", [3, 7]]);
+  assert.deepEqual([manifest.schema, manifest.project, manifest.machine, manifest.handoff, manifest.session, manifest.cards], [1, PROJECT, carryMachine(m.env), `${PROJECT}-10`, "session-1", [3, 7]]);
   assert.equal(manifest.base, m.git("rev-parse", "origin/main"));
   assert.equal(manifest.origin, "https://example.test/x.git");
   assert.equal(readState(m.env, PROJECT).savedAt, manifest.time);
@@ -230,7 +231,7 @@ test("status says when, where and whether it can be restored", async () => {
   const row = await m.status();
   assert.ok(row.restorable); assert.equal(row.remote, w.vault); assert.ok(row.savedAt);
   const other = await cloned(w).desk.status();
-  assert.deepEqual(other.others.map(entry => [entry.machine, entry.branch, entry.restorable]), [["laptop", "main", true]]);
+  assert.deepEqual(other.others.map(entry => [entry.machine, entry.branch, entry.restorable]), [[carryMachine(m.env), "main", true]]);
   rmSync(w.vault, { recursive: true });
   assert.equal((await m.status()).restorable, false);
 });

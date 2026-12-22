@@ -47,7 +47,7 @@ test("work goes over, moves on, and comes back without a decision", async () => 
   b.git("add", "-A"); b.git("commit", "-qm", "finished on the desk"); b.put("next.txt", "next\n");
   await saved(b);
   const back = ok(await a.restore(), "restored");
-  assert.equal(back.from, "desk");
+  assert.match(back.from, /^desk\./);
   assert.equal(files(a), files(b)); assert.equal(a.git("rev-parse", "HEAD"), b.git("rev-parse", "HEAD")); assert.equal(a.read("next.txt"), "next\n");
   const store = join(a.bus, "carry", `${PROJECT}.git`);
   const [kept] = /refs\/trantor\/before\/\S+/.exec(refsOf(store, a.env));
@@ -69,7 +69,7 @@ test("a checkout with other work is left alone and the incoming work gets a bran
     await saved(a);
     change(b);
     const row = ok(await untouched(b, () => b.restore()), "decision");
-    assert.match(row.decisions[0], new RegExp(reason)); assert.match(row.branch, /^carry\/laptop\/\d{8}-\d{6}-/);
+    assert.match(row.decisions[0], new RegExp(reason)); assert.match(row.branch, /^carry\/laptop\.[a-f0-9]+\/\d{8}-\d{6}-/);
     assert.equal(b.git("show", `${row.branch}:src/app.js`), "theirs");
     const again = ok(await untouched(b, () => b.restore()), "decision");
     assert.equal(again.branch, row.branch);

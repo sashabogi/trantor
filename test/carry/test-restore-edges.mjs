@@ -1,5 +1,6 @@
 // #17754: unusual repositories, and snapshots that try to write where they should not.
 import { cloned, files, ok, saved, started, untouched, world } from "./_world.mjs";
+import { carryMachine } from "../../lib/carry.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
@@ -57,7 +58,7 @@ test("a hostile snapshot cannot write outside the checkout, into git's folder or
     const w = cloned(started()), a = w.laptop;
     a.put("x.txt", "x\n"); await saved(a);
     const vault = (args, input) => execFileSync("git", ["--git-dir", w.vault, ...args], { env: a.env, input, encoding: "utf8" }).trim();
-    const ref = "refs/trantor/carry/laptop", manifest = JSON.parse(vault(["show", `${ref}/manifest:manifest.json`]));
+    const ref = "refs/trantor/carry/" + carryMachine(a.env), manifest = JSON.parse(vault(["show", `${ref}/manifest:manifest.json`]));
     const blob = vault(["hash-object", "-w", "--stdin"], "owned\n"), link = vault(["hash-object", "-w", "--stdin"], w.root);
     const tree = path => {
       const [name, ...rest] = path.split("/");
