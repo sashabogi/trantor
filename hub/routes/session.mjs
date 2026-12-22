@@ -482,7 +482,8 @@ function pruneMachinesHealth() {
       let text = String(b.text || "");
       if (!project || !text.trim()) return json(res, 400, { error: "project and non-empty text required" });
       const live = mirrors.get(project);
-      const saved = live ? undefined : savedHost(project);
+      // A sessionless sender with no live mirror still targets the first returning relay.
+      const saved = !live && b.session !== undefined ? savedHost(project) : undefined;
       const targetSession = live?.session || saved?.session || "";
       if (b.session !== undefined && (!targetSession || b.session !== targetSession)) {
         return json(res, 409, { error: "The session changed; refresh before sending." });
