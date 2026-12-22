@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Chat, type ChatDeps } from "./Chat";
-import { ANSWERED_NOTE_MS } from "./operatorAsks";
+import { ANSWERED_NOTE_MS, DISMISSED_TEXT } from "./operatorAsks";
 import type { Turn } from "./streaming";
 import { openAsksFor } from "../inbox/openAsks";
 import type { Message } from "../../shared/api/client";
@@ -19,7 +19,7 @@ import { takeInboxItem } from "../../v2/shell/inboxIntent";
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ORCH = "MacBook-Pro-M1:trantor";
+const ORCH = "MacBook-Pro:trantor";
 const QUESTION = "Push main to GitHub now?";
 
 /** What #17578 delivers: the ask keeps its stored addressee and carries the hub's open state. */
@@ -210,6 +210,50 @@ describe("OperatorAsk in Chat", () => {
     // With the ask answered, the id in the prose is a plain card id again.
     expect(proseLink()?.getAttribute("data-link-kind")).toBe("card");
     expect(host.querySelector('[data-markdown] a')?.getAttribute("title")).toBe("Open card #52924");
+  });
+
+  const wrote = (id: number, ts: number): Turn[] => [...prose(id), { role: "user", blocks: [{ kind: "text", text: "No, put it back" }], ts }];
+
+  // #17760: a settled question kept "Yes, delete the two records" one click away for half an hour.
+  it("folds once the operator has written in the chat, with no answer left to press by mistake", async () => {
+    fakeHub([ask(52931)]);
+    await mount(wrote(52931, Date.now()));
+    expect(card()?.hasAttribute("data-folded")).toBe(true);
+    expect(card()?.textContent).toContain(`Asked before your last message: ${QUESTION}`);
+    expect(button("Push now")).toBeNull();
+    expect(host.querySelector('[data-testid="operator-ask"] input')).toBeNull();
+    await click(button("Show"));
+    expect(button("Push now")).not.toBeNull();
+  });
+
+  it("stays open for a question asked after the operator's last message", async () => {
+    fakeHub([ask(52932)]);
+    await mount(wrote(52932, Date.now() - 120_000));
+    expect(card()?.hasAttribute("data-folded")).toBe(false);
+    expect(button("Push now")).not.toBeNull();
+  });
+
+  it("X dismisses it everywhere, says it is no answer, and does not wake the asker", async () => {
+    const hub = fakeHub([ask(52933)]);
+    await mount(prose(52933));
+    await click(host.querySelector('button[aria-label="Dismiss question"]'));
+    await settle();
+    expect(hub.sent).toEqual([{ from: "sasha@mac", to: ORCH, text: DISMISSED_TEXT, project: "p", re: 52933, wake: false }]);
+    expect(DISMISSED_TEXT).toContain("neither a yes nor a no");
+    expect(card()).toBeNull();
+    expect(openAsksFor("p")).toEqual([]);
+    expect(hasAnswered(52933)).toBe(true);
+    expect(host.querySelector('[data-testid="operator-ask-answered"]')).toBeNull();
+  });
+
+  it("keeps the question and says why when dismissing fails", async () => {
+    const hub = fakeHub([ask(52934)]);
+    hub.refuseSend = true;
+    await mount(prose(52934));
+    await click(host.querySelector('button[aria-label="Dismiss question"]'));
+    await settle();
+    expect(card()?.querySelector('[role="alert"]')?.textContent).toContain("Could not dismiss");
+    expect(button("Push now")).not.toBeNull();
   });
 
   it("the Answered line stays only long enough to confirm the click", async () => {

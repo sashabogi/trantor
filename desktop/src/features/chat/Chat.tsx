@@ -22,7 +22,7 @@ import { Composer, EchoConversation, type Provenance } from "./Composer";
 import { dialModel, projectModelApi, useLiveSessionModel, type ConfiguredModel } from "./projectModel";
 import { MarkdownText } from "./MarkdownText";
 import { OperatorAsk } from "./OperatorAsk";
-import { sidecarAskCovered } from "./operatorAsks";
+import { mayBeSettled, sidecarAskCovered } from "./operatorAsks";
 import { useOpenAsks } from "../inbox/openAsks";
 import { MultiAskCard } from "./MultiAskCard";
 import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
@@ -1109,6 +1109,9 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // #17577: the operator's open asks ride the bus, and the card that answers them replaces the
   // sidecar's bare copy of the same question rather than printing beside it.
   const openAsks = useOpenAsks(project);
+  // #17760: an answer typed in the chat folds the questions asked before it.
+  const wroteAt = useMemo(() => [...chat.turns].reverse().find(t => t.role === "user" && t.ts !== undefined)?.ts ?? null, [chat.turns]);
+  const askWaits = seat === "orchestrator" && !machine && openAsks.some(ask => !mayBeSettled(ask.ts, wroteAt));
   const bareAsk = busAsk ? activeLiveAsk?.questions[0]?.question : undefined;
   const sidecarCovered = bareAsk !== undefined && sidecarAskCovered(openAsks, bareAsk);
   const permission = blocked && live?.dialog?.kind === "permission" ? live : null;
@@ -1203,7 +1206,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   const chipsVisible =
     (!locked || (activeLiveAsk?.visible && !busAsk)) && !hasSeveralQuestions(openAsk) &&
     !history && !!target && !working && suggestions.length > 0 &&
-    (turnAsked || ccChip !== null) && !composerDraft.trim() && !chipsDismissed;
+    // The question card carries its own answers; a second row of the same ones reads as another question.
+    !askWaits && (turnAsked || ccChip !== null) && !composerDraft.trim() && !chipsDismissed;
   useEffect(() => { setChipsDismissed(false); }, [orchestratorTexts, ccChip]);
   // #5993: whenever the chip row should show but is hidden, one line traces the first gate
   // input (in gate order) that failed, deduped on reason plus turn tail. #7776: the
@@ -1219,7 +1223,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       !chipTarget ? "no target" :
       working ? "working" :
       suggestions.length === 0 ? (declared ? "declared without options" : "suggestions.length===0") :
-      composerDraft.trim() ? "composerDraft non-empty" : "chipsDismissed";
+      askWaits ? "question card" : composerDraft.trim() ? "composerDraft non-empty" : "chipsDismissed";
     const line = `chat chips ${project}: hidden by ${blocker}${blocker === "suggestions.length===0" ? ` (last turn ends: "${chipTail}")` : ""}`;
     if (chipTraceRef.current === line) return;
     chipTraceRef.current = line;
@@ -1230,7 +1234,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     chipTally.current.empty += 1;
     const tally = chipTally.current;
     invokeFn("app_log", { line: `${line} tally rendered=${tally.rendered} empty=${tally.empty}` }).catch(() => {});
-  }, [history, chipsVisible, turnAsked, chipTarget, working, suggestions, declared, composerDraft, chipTail, project, invokeFn]);
+  }, [history, chipsVisible, turnAsked, chipTarget, working, suggestions, declared, askWaits, composerDraft, chipTail, project, invokeFn]);
   const chipSource = chosen.source;
   const chipSet = chipsVisible ? `${chipSource}:${suggestions.map(s => s.text).join("\u0000")}` : "";
   useEffect(() => {
@@ -1644,7 +1648,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
               : <LiveAskCard ask={activeLiveAsk} onAnswer={answerAsk} invokeFn={invokeFn} />}
           </div>
         )}
-        <OperatorAsk project={project} enabled={!history && seat === "orchestrator" && !machine} className={v2 ? "px-4" : ""} />
+        <OperatorAsk project={project} enabled={!history && seat === "orchestrator" && !machine} className={v2 ? "px-4" : ""} wroteAt={wroteAt} />
         {showTerminal && !(seat === "orchestrator" && !machine && startupTrust) && <TerminalPrompt key={dialog ? JSON.stringify([live?.ts, dialog]) : "terminal"}
           dialog={dialog} preview={unknown ? preview : ""} open={onOpenTerminal ?? (() => openWorkspaceSeat(project, seat))}
           choose={dialog && offered?.visible && offered.target === binding?.pane ? choice => answerAsk(offered, { choice }) : undefined} />}

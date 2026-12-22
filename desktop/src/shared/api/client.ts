@@ -533,8 +533,8 @@ export class HubClient {
    * The hub requires `from` and rejects unless it matches the request signer:
    *   if (!b.from || !text.trim()) return 400 "from and non-empty text required"
    */
-  async send(to: string, text: string, project?: string, re?: number): Promise<{ ok: boolean; id: number }> {
-    return this.request("POST", "/send", { from: await this.me(), to, text, project, re });
+  async send(to: string, text: string, project?: string, re?: number, wake?: false): Promise<{ ok: boolean; id: number }> {
+    return this.request("POST", "/send", { from: await this.me(), to, text, project, re, ...(wake === false && { wake }) });
   }
 
   private stream(onData: (data: string) => void, onOpen?: () => void) {

@@ -3,17 +3,18 @@
 // This is that question inside the conversation: its quick answers or a reply, sent exactly as the
 // Inbox sends it (a reply with `re` set to the ask), so the hub, the Inbox and the phone see one answer.
 import { useEffect, useMemo, useState } from "react";
-import { Check, MessageCircleQuestion } from "lucide-react";
+import { Check, MessageCircleQuestion, X } from "lucide-react";
 import { HubClient, hubForProject, type Message } from "../../shared/api/client";
 import { useTasks } from "../../shared/tasks";
 import { ago } from "../../shared/time";
 import { markAnswered, markSeen, onSeenChange } from "../../shared/seen";
 import type { MessageItem } from "../inbox/needsYou";
 import { publishOpenAsks } from "../inbox/openAsks";
-import { ANSWERED_NOTE_MS, asksWaitingIn } from "./operatorAsks";
+import { ANSWERED_NOTE_MS, asksWaitingIn, DISMISSED_TEXT, mayBeSettled } from "./operatorAsks";
 import { Linked } from "../../v2/chat/Linked";
 import { Button } from "../../v2/ui/Button";
 import { Icon as UIIcon } from "../../v2/ui/Icon";
+import { IconButton } from "../../v2/ui/IconButton";
 import { seatLabel } from "../../v2/ui/identity";
 import { useInboxData } from "../../v2/screens/Inbox/useInboxData";
 
@@ -30,7 +31,11 @@ function useProjectClient(project: string | null): HubClient | null {
   return project && resolved?.project === project ? resolved.client : null;
 }
 
-function AskCard({ item, onAnswer }: { item: MessageItem; onAnswer: (text: string) => Promise<void> }) {
+function AskCard({ item, settled, onAnswer, onDismiss }: {
+  item: MessageItem; settled: boolean; onAnswer: (text: string) => Promise<void>; onDismiss: () => Promise<void>;
+}) {
+  // #17760: folded, an old question keeps no answer button to press by mistake.
+  const [unfolded, setUnfolded] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
@@ -45,6 +50,26 @@ function AskCard({ item, onAnswer }: { item: MessageItem; onAnswer: (text: strin
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); setSending(null); }
   };
+  const dismiss = async () => {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await onDismiss(); }
+    catch (reason) { setError(`Could not dismiss: ${reason instanceof Error ? reason.message : String(reason)}`); }
+    finally { setBusy(false); }
+  };
+  const close = <IconButton label="Dismiss question" title="Dismiss without answering. It leaves the Inbox and your phone too." size={22}
+    onClick={() => void dismiss()}><UIIcon icon={X} size={14} aria-hidden /></IconButton>;
+  if (settled && !unfolded) return (
+    <section data-testid="operator-ask" data-ask-id={message.id} data-folded aria-label={`Earlier question from ${who}`} className="flex flex-col gap-1">
+      <div className="flex items-center gap-2 text-v2-small text-[var(--v2-muted)]">
+        <UIIcon icon={MessageCircleQuestion} size={14} aria-hidden className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate" title={message.text}>Asked before your last message: {message.text.replace(/^❓\s*ask on #\d+:\s*/, "")}</span>
+        <Button size="sm" variant="quiet" onClick={() => setUnfolded(true)}>Show</Button>
+        {close}
+      </div>
+      {error && <div role="alert" className="text-v2-small text-[var(--v2-bad)]">{error}</div>}
+    </section>
+  );
   return (
     <section data-testid="operator-ask" data-ask-id={message.id} aria-label={`Question from ${who}`}
       className="flex flex-col gap-2 rounded-xl border border-[var(--v2-warn-edge)] bg-[var(--v2-panel)] px-3 py-2.5">
@@ -54,6 +79,7 @@ function AskCard({ item, onAnswer }: { item: MessageItem; onAnswer: (text: strin
         <span className="flex-1" />
         <span className="v2-mono shrink-0">ask #{message.id}</span>
         <span className="shrink-0">{ago(item.ts)}</span>
+        {close}
       </div>
       <div className="whitespace-pre-wrap text-v2-base leading-[1.55] text-[var(--v2-text)] [overflow-wrap:anywhere]"><Linked text={message.text} /></div>
       {!!message.options?.length && (
@@ -75,7 +101,7 @@ function AskCard({ item, onAnswer }: { item: MessageItem; onAnswer: (text: strin
   );
 }
 
-function OpenAsks({ project, client, className }: { project: string; client: HubClient; className: string }) {
+function OpenAsks({ project, client, className, wroteAt }: { project: string; client: HubClient; className: string; wroteAt: number | null }) {
   const data = useInboxData(client);
   const cards = useTasks(client);
   // An answer recorded anywhere (the Inbox, another window) drops the ask here at once.
@@ -100,11 +126,19 @@ function OpenAsks({ project, client, className }: { project: string; client: Hub
     void client.delivered(message.id);
     setReceipt({ project, message, text });
   };
+  // The hub closes it, so the Inbox and the phone drop it too. It never wakes the asker.
+  const dismiss = async (message: Message) => {
+    await client.send(message.from, DISMISSED_TEXT, message.project, message.id, false);
+    markSeen(message.id);
+    markAnswered(message.id);
+    void client.delivered(message.id);
+  };
   const shown = receipt?.project === project ? receipt : null;
   if (asks.length === 0 && !shown) return null;
   return (
     <div data-operator-asks className={`flex flex-col gap-2 ${className}`}>
-      {asks.map(item => <AskCard key={item.key} item={item} onAnswer={text => reply(item.message, text)} />)}
+      {asks.map(item => <AskCard key={item.key} item={item} settled={mayBeSettled(item.ts, wroteAt)}
+        onAnswer={text => reply(item.message, text)} onDismiss={() => dismiss(item.message)} />)}
       {shown && (
         <div role="status" data-testid="operator-ask-answered" className="flex items-start gap-2 text-v2-small text-[var(--v2-muted)]">
           <UIIcon icon={Check} size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--v2-ok)]" />
@@ -117,8 +151,10 @@ function OpenAsks({ project, client, className }: { project: string; client: Hub
 
 /** The project's open operator asks, answerable where the operator reads them. `enabled` is false for
  *  a session history or a seat's chat; `className` carries the host's horizontal padding. */
-export function OperatorAsk({ project, enabled = true, className = "" }: { project: string; enabled?: boolean; className?: string }) {
+export function OperatorAsk({ project, enabled = true, className = "", wroteAt = null }: {
+  project: string; enabled?: boolean; className?: string; /** When the operator last wrote in this chat. */ wroteAt?: number | null;
+}) {
   const client = useProjectClient(enabled ? project : null);
   if (!client) return null;
-  return <OpenAsks project={project} client={client} className={className} />;
+  return <OpenAsks project={project} client={client} className={className} wroteAt={wroteAt} />;
 }
