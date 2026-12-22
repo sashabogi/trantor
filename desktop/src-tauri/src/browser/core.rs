@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 mod capture_rules;
 use capture_rules::{DeviceGrant, PageCapture};
 
+/// #17761: looked at on the main thread in the same step as what it guards.
+pub type Confirm = Box<dyn FnOnce() -> bool + Send>;
+pub type Gate = Arc<dyn Fn() -> BrowserResult<()> + Send + Sync>;
+
 /// Events carry the project and the page they came from ("" for the project's pop-out window).
 pub type Sink = Arc<dyn Fn(&str, &str, BackendEvent) + Send + Sync>;
 
@@ -57,12 +61,13 @@ pub trait Backend: Send + Sync {
     }
     /// #14584: tells the shell to show a screen (and project) through the app event the front
     /// end already uses for navigation.
-    fn app_navigate(&self, _screen: &str, _project: &str) -> BrowserResult<()> {
+    /// The gate runs on the main thread right before the event goes out.
+    fn app_navigate(&self, _screen: &str, _project: &str, _gate: &Gate) -> BrowserResult<()> {
         Err(BrowserError::new("unsupported", "app navigation is only available on macOS"))
     }
     /// #14584: runs a script in the window's main webview (the shell, or a pop-out's toolbar)
-    /// and waits for its JSON result.
-    fn app_eval(&self, _window: &str, _project: &str, _js: &str, _timeout: Duration) -> BrowserResult<String> {
+    /// and waits for its JSON result. The gate runs on the main thread right before the script is sent.
+    fn app_eval(&self, _window: &str, _project: &str, _js: &str, _timeout: Duration, _gate: &Gate) -> BrowserResult<String> {
         Err(BrowserError::new("unsupported", "app control is only available on macOS"))
     }
     /// Moves every page of the project into its own window.
@@ -78,12 +83,18 @@ pub trait Backend: Send + Sync {
     fn find_clear(&self, project: &str, page: &str) -> BrowserResult<()>;
     fn inspect(&self, project: &str, page: &str) -> BrowserResult<()>;
     fn set_user_agent(&self, project: &str, page: &str, ua: &str) -> BrowserResult<()>;
-    /// #17761: whether a window that can show a question for this project is on screen.
+    /// #17761: whether the window with this project's browser can be seen: open, not minimised and not fully covered.
     fn can_ask(&self, _project: &str) -> bool { true }
-    /// #17761: answers one held request; an id that is already answered or gone is ignored.
-    fn capture_answer(&self, _id: u64, _allow: bool) {}
+    /// #17761: when a person last clicked or pressed Enter or Space in Trantor's own UI in this
+    /// project's windows. From the input system only, never from a script.
+    fn person_press(&self, _project: &str) -> Option<Instant> { None }
+    /// #17761: answers one held request; an id that is already answered or gone is ignored. A yes is
+    /// asked for once more on the main thread, right before WebKit hears it.
+    fn capture_answer(&self, _id: u64, _yes: Option<Confirm>) {}
     /// #17761: ends the page's capture and makes WebKit ask again before the next one.
     fn capture_stop(&self, _project: &str, _page: &str) -> BrowserResult<()> { Ok(()) }
+    /// #17761: ends the page's web process and closes it, for a page that keeps capturing after a stop.
+    fn capture_kill(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> { self.close_page(project, page) }
     /// Removes cookies, storage and cache of the project's data store.
     fn clear_storage(&self, project: &str) -> BrowserResult<()>;
 }
@@ -294,6 +305,27 @@ impl PageRec {
         self.st.error.as_ref().is_some_and(|e| e.stopped)
     }
 
+    /// Its webview is gone; the page stays listed.
+    fn unloaded(&mut self) {
+        self.cap.unload();
+        self.st.capture = None;
+        self.restored = true;
+        self.st.restored = true;
+        self.st.loading = false;
+        self.shown = false;
+        self.awaiting = None;
+        self.settled_url = None;
+        self.applied_rect = None;
+        self.can_back = false;
+        self.can_forward = false;
+    }
+
+    /// #17761: the backend would not open it because it cannot refuse the microphone and camera.
+    fn unguarded(&mut self, e: &BrowserError) {
+        self.unloaded();
+        self.st.error = Some(NavigationFailure { url: self.st.url.clone(), reason: e.message.clone(), stopped: false });
+    }
+
     fn blank(id: &str) -> Self {
         PageRec {
             st: PageState { id: id.to_string(), ..Default::default() },
@@ -343,6 +375,7 @@ pub struct BrowserCore {
     server_alive: fn(&str) -> bool,
     ask_timeout: Duration,
     capture_grace: Duration,
+    stop_wait: Duration,
     me: Weak<BrowserCore>,
 }
 
@@ -362,6 +395,8 @@ pub struct CoreConfig {
     /// #17761: how long a page may keep listening once it is off screen. Long enough to open a menu
     /// over it, short enough that a switched-away project does not keep the microphone.
     pub capture_grace: Duration,
+    /// #17761: a page still capturing this long after a stop is closed.
+    pub stop_wait: Duration,
 }
 
 impl CoreConfig {
@@ -376,6 +411,7 @@ impl CoreConfig {
             server_alive: |_| true,
             ask_timeout: Duration::from_secs(60),
             capture_grace: Duration::from_secs(5),
+            stop_wait: Duration::from_secs(3),
         }
     }
 }
@@ -495,6 +531,7 @@ impl BrowserCore {
             agent_ui: Mutex::new(None),
             ask_timeout: cfg.ask_timeout,
             capture_grace: cfg.capture_grace,
+            stop_wait: cfg.stop_wait,
             me: me.clone(),
         });
         let weak = Arc::downgrade(&core);
@@ -627,7 +664,8 @@ impl BrowserCore {
         // before the check below: WebKit must get an answer even for a page we no longer know
         match ev {
             BackendEvent::CaptureRequested(request) => return self.capture_requested(project, page, request),
-            BackendEvent::Capturing(level) => return self.capture_level(project, page, level),
+            BackendEvent::Capturing { level, on_screen } => return self.capture_level(project, page, level, on_screen),
+            BackendEvent::Unread => return self.capture_tick(project, page, Instant::now(), false),
             _ => {}
         }
         if self.peek(project, |p| p.page(page).is_none_or(|r| r.restored)).unwrap_or(true) {
@@ -650,8 +688,9 @@ impl BrowserCore {
                 });
             }
             BackendEvent::LoadStarted(url) => {
-                // empty at the provisional start, when the old document is still there (a download never replaces it)
-                if real_url(&url) { self.capture_new_document(project, page); }
+                // #17761: empty at the provisional start. The old document is still there, so what it uses
+                // stays shown, but its question ends: the page is already on its way out.
+                if url.is_empty() { self.refuse_ask(project, page); } else { self.capture_new_document(project, page); }
                 self.update(project, |p| {
                     if let Some(r) = p.page_mut(page) {
                         if real_url(&url) {
@@ -723,7 +762,7 @@ impl BrowserCore {
                         }
                     }
                 }
-                self.capture_tick(project, page, now);
+                self.capture_tick(project, page, now, true);
                 self.release_if_hidden(project, page, now);
             }
             BackendEvent::CaptureSystemRefused(devices) => return self.capture_system_refused(project, page, devices),
@@ -739,7 +778,7 @@ impl BrowserCore {
                 if self.peek(project, |p| p.page(page).is_some_and(|r| !r.used)).unwrap_or(false) { self.mark_used(project, Some(page)); }
                 return;
             }
-            BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } | BackendEvent::CaptureRequested(_) | BackendEvent::Capturing(_) => {}
+            BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } | BackendEvent::CaptureRequested(_) | BackendEvent::Capturing { .. } | BackendEvent::Unread => {}
         }
         self.apply_visibility(project);
     }
@@ -843,29 +882,16 @@ impl BrowserCore {
             let _ = crate::changes::app_log(format!("browser release {project} {page}: {error}"));
             return;
         }
-        self.update(project, |p| {
-            if let Some(r) = p.page_mut(page) {
-                r.cap.unload();
-                r.st.capture = None;
-                r.st.restored = true;
-                r.st.loading = false;
-                r.shown = false;
-                r.awaiting = None;
-                r.settled_url = None;
-                r.applied_rect = None;
-                r.can_back = false;
-                r.can_forward = false;
-            }
-        });
+        self.update(project, |p| if let Some(r) = p.page_mut(page) { r.unloaded(); });
     }
 
     pub fn mark_used(&self, project: &str, page: Option<&str>) {
-        let agent = self.agent_in_ui();
+        let person = self.person_in_ui(project);
         self.update_quiet(project, |p| {
             let id = page.map_or_else(|| p.active.clone(), str::to_string);
             if let Some(r) = p.page_mut(&id) {
                 r.used = true;
-                if !agent { r.cap.person_used(); }
+                if person { r.cap.person_used(); }
             }
         });
         if let Some(p) = lock(&self.projects).get(project) { self.persist(project, p); }
@@ -961,6 +987,7 @@ impl BrowserCore {
                     r.st.restored = true;
                     r.st.loading = false;
                     r.shown = false;
+                    if e.code == "unguarded" { r.unguarded(&e); }
                 }
             });
             return Err(e);
@@ -1034,6 +1061,7 @@ impl BrowserCore {
         self.update(project, |_| {});
         if let Err(e) = self.backend.open_page(project, &id, url.as_deref().unwrap_or("about:blank"), spec) {
             self.update(project, |p| {
+                if let Some(r) = p.page_mut(&id).filter(|_| e.code == "unguarded") { return r.unguarded(&e); }
                 p.pages.retain(|r| r.st.id != id);
                 if p.active == id {
                     p.active = p.pages.last().map(|r| r.st.id.clone()).unwrap_or_default();
@@ -1385,7 +1413,7 @@ impl BrowserCore {
 
     pub fn answer(&self, id: &str, choice: &str) -> Result<(), String> {
         let choice = Choice::parse(choice).ok_or_else(|| format!("choice must be once, site or deny, not {choice}"))?;
-        if self.answer_device(id, choice).is_some() { return Ok(()); }
+        if let Some(done) = self.answer_device(id, choice) { return done; }
         lock(&self.hosts).answer(id, choice)?;
         self.changed.notify_all();
         Ok(())
@@ -1486,14 +1514,16 @@ impl BrowserCore {
         if let Some(op) = s("op").as_deref() {
             match op {
                 "app_screenshot" => return super::app_screenshot::capture(self.backend.as_ref(), &self.bus_dir, req),
-                "app_navigate" | "app_click" | "app_type" | "app_key" => {
+                "app_navigate" | "app_click" | "app_type" | "app_key" | "app_window" => {
                     self.gate_app_input()?;
-                    let done = super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout);
+                    let me = self.clone();
+                    let gate: Gate = Arc::new(move || me.gate_app_input());
+                    let done = super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout, &gate);
                     *lock(&self.agent_ui) = Some(Instant::now());
                     return done;
                 }
-                "app_window" | "app_read" => {
-                    return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout)
+                "app_read" => {
+                    return super::app_screenshot::control(self.backend.as_ref(), op, req, self.eval_timeout, &(Arc::new(|| Ok(())) as Gate))
                 }
                 _ => {}
             }
@@ -1513,6 +1543,12 @@ impl BrowserCore {
         let who = (session.as_str(), label.as_str());
         let page_arg = s("page");
         let page_arg = page_arg.as_deref();
+        // #17761: resolve_page below loads an unloaded page, which is already the agent's doing
+        if !matches!(op.as_str(), "pages" | "new_page" | "close_page" | "resize") {
+            if let Some(id) = self.find_page(&project, page_arg).ok().filter(|id| self.peek(&project, |p| p.page(id).is_some_and(|r| r.restored)).unwrap_or(false)) {
+                self.agent_takes(&project, |p| p == id)?;
+            }
+        }
         match op.as_str() {
             "pages" => {
                 let st = self.state(&project);
@@ -1536,13 +1572,13 @@ impl BrowserCore {
             }
             "close_page" => {
                 let id = s("page").ok_or_else(|| BrowserError::new("bad_request", "page is required"))?;
-                if let Some(next) = self.peek(&project, |p| p.after_close(&id)).flatten() { self.agent_touched(&project, &next); }
+                if let Some(next) = self.peek(&project, |p| p.after_close(&id)).flatten() { self.agent_takes(&project, |p| p == next)?; }
                 self.close_page(&project, &id)?;
                 Ok(json!({}))
             }
             "select_page" => {
                 let id = s("page").ok_or_else(|| BrowserError::new("bad_request", "page is required"))?;
-                self.agent_touched(&project, &id);
+                self.agent_takes(&project, |p| p == id)?;
                 self.select_page(&project, &id)?;
                 Ok(json!({}))
             }
@@ -1644,6 +1680,9 @@ impl BrowserCore {
                 _ => return Err(BrowserError::new("bad_request", "give both w and h")),
             },
         };
+        if let Some(d) = &device { d.validate()?; }
+        // #17761: another size can mean another user agent, which reloads every page
+        self.agent_takes(project, |_| true)?;
         self.emulate(project, device)?;
         Ok(json!({ "emulation": self.state(project).emulation }))
     }
@@ -1825,21 +1864,11 @@ impl BrowserCore {
 
     /// Shows the agent as the page's driver while `f` runs and for the linger after, and logs the step.
     fn with_driver<T>(self: &Arc<Self>, project: &str, page: &str, (session, label): (&str, &str), action: String, f: impl FnOnce(&Arc<Self>) -> BrowserResult<T>) -> BrowserResult<T> {
-        let token = {
-            let mut g = lock(&self.projects);
-            let p = self.entry(&mut g, project);
-            // #17761: it may have started listening since the op was let in
-            if p.pages.iter().any(|r| r.cap.using()) { None } else {
-                Some(p.page_mut(page).map(|r| {
-                    r.driver_gen += 1;
-                    r.cap.block();
-                    r.driver_gen
-                }))
-            }
-        };
-        let Some(token) = token else { self.capture_gate(project)?; return f(self) };
+        // #17761: it may have started listening since the op was let in
+        self.agent_takes(project, |p| p == page)?;
+        let mut token = None;
+        self.update_quiet(project, |p| token = p.page_mut(page).map(|r| { r.driver_gen += 1; r.driver_gen }));
         let Some(token) = token else { return f(self) };
-        self.refuse_ask(project, page);
         self.update(project, |p| {
             if let Some(r) = p.page_mut(page) {
                 r.st.driver = Some(Driver { session: session.into(), label: label.into(), action: action.clone(), since: now_ms() });

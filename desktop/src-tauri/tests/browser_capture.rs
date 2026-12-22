@@ -105,7 +105,8 @@ mod drill {
 
         // the app's own UI: nobody watches it, so it is refused
         let (ui, ui_view) = make("https://ui.example.com/");
-        assert!(capture::guard(&ui_view), "wry's delegate is there to guard");
+        assert!(!capture::verified(&ui_view), "wry's own method would say yes");
+        assert!(capture::guard(&ui_view) && capture::verified(&ui_view), "wry's delegate is there to guard");
         hear("ready");
         ui.evaluate_script("ask({audio:true})").unwrap();
         hear("NotAllowedError");
@@ -114,7 +115,7 @@ mod drill {
         let asked = Rc::new(RefCell::new(Vec::<Signal>::new()));
         let (page, view) = make("https://meet.example.com/room");
         let list = asked.clone();
-        capture::watch(&view, move |s| list.borrow_mut().push(s));
+        assert!(capture::watch(&view, move |s| list.borrow_mut().push(s)));
         hear("ready");
         let ask = |script: &str| {
             page.evaluate_script(script).unwrap();
@@ -131,7 +132,10 @@ mod drill {
         rest(400);
         assert!(said.borrow().is_empty(), "WebKit waits for the answer");
         assert_eq!(capture::levels(&view), (false, false));
-        capture::answer(id_of(&first), true);
+        capture::answer(id_of(&first), Some(Box::new(|| false)));
+        hear("NotAllowedError");
+        let again = ask("ask({audio:true})");
+        capture::answer(id_of(&again), Some(Box::new(|| true)));
         hear("ok");
         spin(|| capture::levels(&view) == (true, false), "the microphone level");
 
@@ -142,7 +146,7 @@ mod drill {
         spin(|| capture::levels(&view) == (false, false), "the level after stop");
         let second = ask("ask({audio:true,video:true})");
         assert_eq!(second, Signal::Requested { id: id_of(&second), microphone: true, camera: true, top: site.clone(), frame: site });
-        capture::answer(id_of(&second), true);
+        capture::answer(id_of(&second), Some(Box::new(|| true)));
         hear("ok");
         spin(|| capture::levels(&view) == (true, true), "granting unmutes");
 
@@ -151,12 +155,36 @@ mod drill {
         spin(|| { capture::stop(&view); capture::levels(&view) == (false, false) }, "the level after the page stopped");
         let third = ask("ask({video:true})");
         assert!(matches!(third, Signal::Requested { microphone: false, camera: true, .. }));
-        capture::answer(id_of(&third), false);
+        capture::answer(id_of(&third), None);
         hear("NotAllowedError");
 
         let _last = ask("ask({audio:true})");
         capture::unwatch(&view);
         hear("NotAllowedError");
+
+        // a page still capturing after a stop loses its process
+        let (last, view) = make("https://last.example.com/");
+        let list = asked.clone();
+        assert!(capture::watch(&view, move |s| list.borrow_mut().push(s)));
+        hear("ready");
+        last.evaluate_script("ask({audio:true})").unwrap();
+        spin(|| !asked.borrow().is_empty(), "the delegate");
+        let held = asked.borrow_mut().remove(0);
+        capture::answer(id_of(&held), Some(Box::new(|| true)));
+        hear("ok");
+        spin(|| capture::levels(&view) == (true, false), "the microphone level");
+        capture::kill(&view);
+        spin(|| capture::levels(&view) == (false, false), "the level after the process ended");
+
+        // another method in ours place is noticed
+        // SAFETY: a method that is never called, on wry's delegate class in this test process.
+        unsafe {
+            let delegate = view.UIDelegate().expect("delegate");
+            let object: &AnyObject = (*delegate).as_ref();
+            let other: objc2::runtime::Imp = object.class().instance_method(objc2::sel!(description)).unwrap().implementation();
+            objc2::ffi::class_replaceMethod(object.class() as *const _ as *mut _, objc2::sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:), other, c"v@:@@@q@?".as_ptr());
+        }
+        assert!(!capture::verified(&view));
         println!("browser_capture: passed");
     }
 

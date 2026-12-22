@@ -71,23 +71,36 @@ unsafe extern "C-unwind" fn requested(
     listener(Signal::Requested { id, microphone, camera, top: origin(top), frame: origin(&frame.securityOrigin()) });
 }
 
+fn ours() -> Imp {
+    let ours: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, &WKSecurityOrigin, &WKFrameInfo, WKMediaCaptureType, &Block<dyn Fn(WKPermissionDecision)>) = requested;
+    // SAFETY: Imp is the untyped form of a method's function pointer.
+    unsafe { std::mem::transmute(ours) }
+}
+
+fn decides() -> Sel {
+    objc2::sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)
+}
+
+/// Whether this webview's delegate really answers with our method. Read back from the runtime, so a
+/// replacement that did not take, or another delegate, is noticed.
+pub fn verified(web: &WKWebView) -> bool {
+    // SAFETY: a main thread property read.
+    let Some(delegate) = (unsafe { web.UIDelegate() }) else { return false };
+    let object: &AnyObject = (*delegate).as_ref();
+    object.class().instance_method(decides()).is_some_and(|m| m.implementation() as usize == ours() as usize)
+}
+
 /// Takes the decision away from wry for every webview of the app: they share one delegate class.
+/// False when that did not work, and then no page may be opened.
 pub fn guard(web: &WKWebView) -> bool {
     // SAFETY: main thread; the replacement has the same signature and encoding as wry's method.
     unsafe {
         let Some(delegate) = web.UIDelegate() else { return false };
         let object: &AnyObject = (*delegate).as_ref();
         let class = object.class() as *const AnyClass as *mut AnyClass;
-        let ours: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, &WKSecurityOrigin, &WKFrameInfo, WKMediaCaptureType, &Block<dyn Fn(WKPermissionDecision)>) = requested;
-        let ours: Imp = std::mem::transmute(ours);
-        objc2::ffi::class_replaceMethod(
-            class,
-            objc2::sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
-            ours,
-            c"v@:@@@q@?".as_ptr(),
-        );
-        true
+        objc2::ffi::class_replaceMethod(class, decides(), ours(), c"v@:@@@q@?".as_ptr());
     }
+    verified(web)
 }
 
 define_class!(
@@ -123,10 +136,11 @@ fn system_denied(media: &str) -> bool {
     status == 1 || status == 2
 }
 
-pub fn watch(web: &WKWebView, listener: impl Fn(Signal) + 'static) {
-    guard(web);
+/// False when the page is not guarded; it must not stay open then.
+pub fn watch(web: &WKWebView, listener: impl Fn(Signal) + 'static) -> bool {
+    if !guard(web) { return false; }
     PAGES.with_borrow_mut(|p| p.insert(key(web), Rc::new(listener)));
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new() else { return false };
     // SAFETY: main thread. A popup shares its opener's controller, and adding a name twice throws.
     unsafe {
         let controller = web.configuration().userContentController();
@@ -135,20 +149,22 @@ pub fn watch(web: &WKWebView, listener: impl Fn(Signal) + 'static) {
         controller.removeScriptMessageHandlerForName(&name);
         controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*handler), &name);
     }
+    true
 }
 
 /// The page is going away: whatever it still waits for is refused.
 pub fn unwatch(web: &WKWebView) {
     PAGES.with_borrow_mut(|p| p.remove(&key(web)));
     let left: Vec<u64> = HELD.with_borrow(|h| h.iter().filter(|(_, (w, _))| *w == key(web)).map(|(id, _)| *id).collect());
-    for id in left { answer(id, false); }
+    for id in left { answer(id, None); }
 }
 
 /// WebKit throws if a request is dropped unanswered, so each id is answered once and then forgotten.
-pub fn answer(id: u64, allow: bool) {
-    if let Some((_, reply)) = HELD.with_borrow_mut(|h| h.remove(&id)) {
-        reply.call((if allow { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
-    }
+/// A yes is asked for again here, on the main thread, with nothing left between it and WebKit.
+pub fn answer(id: u64, yes: Option<Box<dyn FnOnce() -> bool + Send>>) {
+    let Some((_, reply)) = HELD.with_borrow_mut(|h| h.remove(&id)) else { return };
+    let allow = yes.is_some_and(|still| still());
+    reply.call((if allow { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
 }
 
 /// Ends capture. Muting afterwards matters: WebKit remembers a grant for the document and would start
@@ -161,6 +177,14 @@ pub fn stop(web: &WKWebView) {
             web.setCameraCaptureState_completionHandler(state, None);
         }
     }
+}
+
+/// Ends the page's own process. Private, so it is only used where it exists; closing the page follows.
+pub fn kill(web: &WKWebView) {
+    let sel = objc2::sel!(_killWebContentProcessAndResetState);
+    if !web.respondsToSelector(sel) { return; }
+    // SAFETY: main thread, no arguments and no result.
+    let _: () = unsafe { msg_send![web, _killWebContentProcessAndResetState] };
 }
 
 /// (microphone, camera). A muted device is still held by the page, so it counts.

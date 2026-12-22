@@ -77,7 +77,7 @@ pub fn init(app: &AppHandle<Wry>) {
             let _ = view.with_webview(|pw| {
                 // SAFETY: Tauri supplies the live WKWebView on its main thread.
                 if !capture_macos::guard(unsafe { &*pw.inner().cast() }) {
-                    let _ = crate::changes::app_log("browser capture: no delegate to guard".into());
+                    let _ = crate::changes::app_log("browser capture: the guard is not in place, so no page will open".into());
                 }
             });
         }

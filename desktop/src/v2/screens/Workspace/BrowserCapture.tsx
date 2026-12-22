@@ -1,5 +1,6 @@
 // #17761: a page's use of the microphone and camera: the question, the live Stop and macOS's own no.
 // The toolbar renders all three, so the tab and the pop-out window show the same thing.
+import { useEffect, type MouseEvent } from "react";
 import { Camera, Mic } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { Icon as UIIcon } from "../../ui/Icon";
@@ -31,6 +32,16 @@ export function CaptureStop({ page, onStop }: { page: BrowserPage; onStop: (page
 
 export function CaptureBars({ state, commands }: Pick<BrowserView, "state" | "commands">) {
   const { device_ask: ask, device_denied: denied } = state;
+  const id = ask?.id;
+  const { deviceShown } = commands;
+  // a yes only counts for a press after this, so it waits for the frame that draws the question
+  useEffect(() => {
+    if (!id) return;
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => deviceShown(id)); });
+    return () => cancelAnimationFrame(frame);
+  }, [id, deviceShown]);
+  // scripted clicks are not trusted; the backend checks for a real press as well
+  const allow = (event: MouseEvent, choice: "once" | "site") => { if (id && event.nativeEvent.isTrusted) commands.answerDevice(id, choice); };
   const wanted = ask && deviceWords({ microphone: ask.kind !== "camera", camera: ask.kind !== "microphone" });
   return <>
     {ask && <div role="group" aria-label={`${ask.host} wants to use your ${wanted}`} className={BAR}>
@@ -39,8 +50,8 @@ export function CaptureBars({ state, commands }: Pick<BrowserView, "state" | "co
         <span className="v2-mono break-all text-[var(--v2-text)]">{ask.host}</span>
         {ask.page_host && <> inside <span className="v2-mono break-all text-[var(--v2-text)]">{ask.page_host}</span></>} wants to use your {wanted}
       </span>
-      <Button size="sm" onClick={() => commands.answerDevice(ask.id, "once")}>Allow once</Button>
-      <Button size="sm" onClick={() => commands.answerDevice(ask.id, "site")}>Allow this site</Button>
+      <Button size="sm" onClick={e => allow(e, "once")}>Allow once</Button>
+      <Button size="sm" onClick={e => allow(e, "site")}>Allow this site</Button>
       <Button size="sm" onClick={() => commands.answerDevice(ask.id, "deny")}>Not now</Button>
     </div>}
     {denied && (denied.microphone || denied.camera) && <div role="alert" className={BAR}>

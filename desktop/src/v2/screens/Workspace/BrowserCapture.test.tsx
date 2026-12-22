@@ -52,16 +52,46 @@ const press = (name: string) => act(async () => {
   if (!found) throw new Error(`no button ${name}`);
   found.click();
 });
+/** A person's click: only the browser itself can mark an event as trusted. */
+const pressTrusted = (name: string) => act(async () => {
+  const found = [...host.querySelectorAll("button")].find(b => b.textContent === name);
+  if (!found) throw new Error(`no button ${name}`);
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "isTrusted", { value: true });
+  found.dispatchEvent(event);
+});
 const args = (command: string) => sent.filter(c => c.command === command).map(c => c.args);
 const label = (name: string) => host.querySelector(`[aria-label="${name}"]`);
 
 it.each([["Allow once", "once"], ["Allow this site", "site"], ["Not now", "deny"]])("%s answers the site's question", async (name, choice) => {
   await mount(state({ device_ask: ASK }));
   expect(host.textContent).toContain("meet.example.com wants to use your microphone");
-  await press(name);
+  await pressTrusted(name);
   expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice }]);
   await change(state({}));
   expect(host.textContent).not.toContain("wants to use");
+});
+
+it("a scripted click cannot allow anything, only refuse", async () => {
+  await mount(state({ device_ask: ASK }));
+  await press("Allow once");
+  await press("Allow this site");
+  expect(args("browser_answer")).toEqual([]);
+  await press("Not now");
+  expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice: "deny" }]);
+});
+
+it("reports each question once, after it was drawn", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(f => frames.push(f));
+  const draw = () => act(async () => { for (const f of frames.splice(0)) f(0); });
+  await mount(state({ device_ask: ASK }));
+  await draw();
+  expect(args("browser_device_shown")).toEqual([]);
+  await draw();
+  await change(state({ device_ask: { ...ASK }, title: "again" }));
+  await draw(); await draw();
+  expect(args("browser_device_shown")).toEqual([{ id: "d1" }]);
 });
 
 it("names the devices, and an embedded site together with its page", async () => {
@@ -131,7 +161,7 @@ it("the pop-out window asks and stops too", async () => {
   mockWindows("browser-project");
   cur = state({ popped_out: true, device_ask: ASK, pages: [page({ capture: { microphone: false, camera: true } })] });
   await act(async () => { root.render(<BrowserBar project="trantor" />); });
-  await press("Allow once");
+  await pressTrusted("Allow once");
   await press("Stop the camera");
   expect(args("browser_answer")).toEqual([{ project: "trantor", id: "d1", choice: "once" }]);
   expect(args("browser_capture_stop")).toEqual([{ project: "trantor", page: "pg1" }]);

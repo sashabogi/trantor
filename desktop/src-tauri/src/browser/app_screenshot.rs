@@ -1,4 +1,4 @@
-use super::core::Backend;
+use super::core::{Backend, Gate};
 use super::scripts;
 use super::types::{BrowserError, BrowserResult};
 use serde_json::{json, Value};
@@ -71,7 +71,7 @@ pub fn capture(backend: &dyn Backend, bus: &Path, req: &Value) -> BrowserResult<
 /// #14584: the in-app control verbs — `app_window`, `app_navigate`, `app_click`, `app_read`.
 /// They drive the app's own chrome and UI, so they need no project state, host gating or driver
 /// line, exactly like `app_screenshot`.
-pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Duration) -> BrowserResult<Value> {
+pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Duration, gate: &Gate) -> BrowserResult<Value> {
     match op {
         "app_window" => {
             let (window, project) = window_of(req)?;
@@ -103,7 +103,7 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
                 .ok_or_else(|| BrowserError::new("bad_request", format!("screen must be one of {}", SCREENS.join(", "))))?
                 .to_string();
             let project = req.get("project").and_then(Value::as_str).unwrap_or("").trim().to_string();
-            backend.app_navigate(&screen, &project)?;
+            backend.app_navigate(&screen, &project, gate)?;
             Ok(json!({ "screen": screen, "project": project }))
         }
         "app_click" => {
@@ -117,7 +117,7 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
             // a navigate just before this click may still be rendering; retry while it settles
             let deadline = Instant::now() + CLICK_RETRY;
             let v = loop {
-                let raw = backend.app_eval(&window, &project, &scripts::app_click(&target), eval_timeout)?;
+                let raw = backend.app_eval(&window, &project, &scripts::app_click(&target), eval_timeout, gate)?;
                 match script_result(&raw) {
                     Ok(v) => break v,
                     Err(e) if e.code == "not_found" && Instant::now() < deadline => {
@@ -139,14 +139,14 @@ pub fn control(backend: &dyn Backend, op: &str, req: &Value, eval_timeout: Durat
                 }
             }
             let args = json!({ "op": op, "value": value, "selector": req.get("selector") });
-            let raw = backend.app_eval(&window, &project, &scripts::app_input(&args), eval_timeout)?;
+            let raw = backend.app_eval(&window, &project, &scripts::app_input(&args), eval_timeout, gate)?;
             script_result(&raw)
         }
         "app_read" => {
             let (window, project) = window_of(req)?;
             let selector = req.get("selector").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
             let max = req.get("max_chars").and_then(Value::as_u64).unwrap_or(20_000) as usize;
-            let raw = backend.app_eval(&window, &project, &scripts::app_read(selector, max), eval_timeout)?;
+            let raw = backend.app_eval(&window, &project, &scripts::app_read(selector, max), eval_timeout, gate)?;
             let v = script_result(&raw)?;
             Ok(json!({ "screen": v["screen"], "text": v["text"] }))
         }

@@ -1,11 +1,14 @@
 //! #17761: the rules for a page that wants the microphone or camera. Refused unless a person is
-//! looking at the page and says yes, or said yes to this site before.
+//! looking at the page and says yes, or said yes to this site before. Any doubt on the way, up to the
+//! moment WebKit is told, is a no.
 
 use super::*;
 use crate::browser::hosts::is_local;
 
 /// WebKit delays the start a little after a yes; past this the page never used it.
 const START_WAIT: Duration = Duration::from_secs(5);
+/// A press older than this did not make the answer that just came in.
+const PRESS_FRESH: Duration = Duration::from_secs(3);
 /// A click made this soon after an agent worked the app's own UI may be the agent's.
 const AGENT_UI: Duration = Duration::from_secs(10);
 
@@ -23,7 +26,8 @@ impl WebOrigin {
 }
 
 impl Devices {
-    fn any(self) -> bool { self.microphone || self.camera }
+    pub fn any(self) -> bool { self.microphone || self.camera }
+    fn or(self, other: Devices) -> Self { Devices { microphone: self.microphone || other.microphone, camera: self.camera || other.camera } }
     fn has(self, device: &str) -> bool { if device == "camera" { self.camera } else { self.microphone } }
     fn from(f: impl Fn(&str) -> bool) -> Self { Devices { microphone: f("microphone"), camera: f("camera") } }
     fn kind(self) -> &'static str {
@@ -43,21 +47,51 @@ pub struct DeviceGrant {
     device: String,
 }
 
+impl CaptureRequest {
+    fn grant(&self, device: &str) -> DeviceGrant {
+        DeviceGrant { top: self.top.clone(), frame: self.frame.clone(), device: device.into() }
+    }
+
+    fn grants(&self) -> impl Iterator<Item = DeviceGrant> + '_ {
+        BOTH.into_iter().filter(|d| self.devices.has(d)).map(|d| self.grant(d))
+    }
+}
+
 #[derive(Clone)]
 struct Pending {
     request: CaptureRequest,
     missing: Devices,
     since: Instant,
+    /// When a window really drew the question. A yes needs a press after this.
+    shown_at: Option<Instant>,
     ask: Ask,
+}
+
+/// Capture we ended, until WebKit says it is over.
+#[derive(Clone)]
+struct Stopping {
+    since: Instant,
+    devices: Devices,
+    failed: bool,
 }
 
 /// One page's side of it.
 #[derive(Clone, Default)]
 pub struct PageCapture {
     ask: Option<Pending>,
+    /// A yes on its way to WebKit. The main thread looks here again right before it says so, and
+    /// whatever took it away in between wins.
+    granting: Option<(CaptureRequest, Instant)>,
     allowed: Devices,
+    /// Whose yes the page is using now.
+    in_use: Vec<DeviceGrant>,
     granted_at: Option<Instant>,
     seen: bool,
+    /// What WebKit last said the page holds.
+    level: Devices,
+    stopping: Option<Stopping>,
+    /// Its window was hidden, minimised or fully covered at the last look.
+    covered: bool,
     /// Yes for this document only.
     once: Vec<DeviceGrant>,
     hidden_since: Option<Instant>,
@@ -66,6 +100,8 @@ pub struct PageCapture {
     blocked: bool,
     /// The document an agent touched or Stop was pressed in: a remembered yes is asked again.
     tainted: bool,
+    /// The touch may still load another document, which is then the agent's too.
+    taint_next: bool,
     /// A person opened or used the page since an agent last did.
     person: bool,
 }
@@ -74,9 +110,11 @@ impl PageCapture {
     pub fn block(&mut self) {
         self.blocked = true;
         self.tainted = true;
+        self.taint_next = true;
         self.person = false;
         self.once.clear();
         self.system_denied = None;
+        self.granting = None;
     }
 
     pub fn person_used(&mut self) {
@@ -88,37 +126,59 @@ impl PageCapture {
     pub fn inherit(&mut self, opener: &PageCapture, driven: bool) {
         self.blocked = opener.blocked || driven;
         self.tainted = opener.tainted || driven;
+        self.taint_next = opener.taint_next || driven;
         self.person = opener.person && !driven;
     }
 
-    pub fn using(&self) -> bool { self.allowed.any() }
-    pub fn busy(&self) -> bool { self.using() || self.ask.is_some() }
+    /// Listening or watching, about to, or not proven to have stopped.
+    pub fn live(&self) -> bool { self.allowed.any() || self.level.any() || self.granting.is_some() || self.stopping.is_some() }
+    pub fn busy(&self) -> bool { self.live() || self.ask.is_some() }
     pub fn ask(&self) -> Option<Ask> { self.ask.as_ref().map(|a| a.ask.clone()) }
     pub fn system_denied(&self) -> Option<Devices> { self.system_denied }
 
     /// The native page is gone: nothing it held survives, what we know about its trust does.
     pub fn unload(&mut self) {
-        *self = PageCapture { blocked: self.blocked, tainted: self.tainted, person: self.person, ..Default::default() };
+        *self = PageCapture { blocked: self.blocked, tainted: self.tainted, taint_next: self.taint_next, person: self.person, ..Default::default() };
     }
 
-    fn refuse_ask(&mut self) -> Option<u64> { self.ask.take().map(|a| a.request.id) }
+    /// Takes back a question and a yes that WebKit has not heard yet.
+    fn drop_pending(&mut self) -> Option<u64> {
+        self.granting = None;
+        self.ask.take().map(|a| a.request.id)
+    }
 
-    fn end(&mut self) {
+    /// What the page is shown to use: WebKit's word, and ours for what is starting or stopping.
+    pub fn shown(&self) -> Option<Devices> {
+        let mut now = self.level;
+        if !self.seen { now = now.or(self.allowed); }
+        if let Some(s) = &self.stopping { now = now.or(s.devices); }
+        now.any().then_some(now)
+    }
+
+    fn start(&mut self, request: &CaptureRequest, now: Instant) {
+        self.allowed = self.allowed.or(request.devices);
+        for grant in request.grants() { if !self.in_use.contains(&grant) { self.in_use.push(grant); } }
+        self.granted_at = Some(now);
+        self.seen = false;
+        self.stopping = None;
+        self.system_denied = None;
+        // the window was in sight a moment ago
+        self.hidden_since = None;
+    }
+
+    fn end(&mut self, now: Instant) {
+        if let Some(devices) = self.shown() {
+            if self.stopping.is_none() { self.stopping = Some(Stopping { since: now, devices, failed: false }); }
+        }
+        self.granting = None;
         self.allowed = Devices::default();
+        self.in_use.clear();
         self.granted_at = None;
         self.seen = false;
     }
-}
 
-impl PageRec {
-    fn grant_capture(&mut self, wanted: Devices, now: Instant) {
-        let had = self.cap.allowed;
-        self.cap.allowed = Devices::from(|d| had.has(d) || wanted.has(d));
-        self.cap.granted_at = Some(now);
-        self.cap.seen = false;
-        self.cap.system_denied = None;
-        let shown = self.st.capture.unwrap_or_default();
-        self.st.capture = Some(Devices::from(|d| shown.has(d) || wanted.has(d)));
+    fn uses(&self, matches: &impl Fn(&DeviceGrant) -> bool) -> bool {
+        self.in_use.iter().any(matches) || self.granting.as_ref().is_some_and(|(r, _)| r.grants().any(|g| matches(&g)))
     }
 }
 
@@ -129,67 +189,120 @@ impl Proj {
     }
 }
 
+fn held() -> BrowserError {
+    BrowserError::new("held_by_user", "a page here is using the operator's microphone or camera; wait until it stops")
+}
+
 impl BrowserCore {
-    fn answer_all(&self, ids: impl IntoIterator<Item = u64>, allow: bool) {
-        for id in ids { self.backend.capture_answer(id, allow); }
+    fn answer_no(&self, ids: impl IntoIterator<Item = u64>) {
+        for id in ids { self.backend.capture_answer(id, None); }
+    }
+
+    /// Sends a yes that is checked once more on the main thread, in the same step that tells WebKit.
+    fn send_yes(&self, project: &str, page: &str, id: u64) {
+        let Some(core) = self.me.upgrade() else { return self.answer_no([id]) };
+        let (project, page) = (project.to_string(), page.to_string());
+        self.backend.capture_answer(id, Some(Box::new(move || core.confirm_grant(&project, &page, id))));
+    }
+
+    fn confirm_grant(&self, project: &str, page: &str, id: u64) -> bool {
+        let on_screen = self.backend.can_ask(project);
+        if self.peek(project, |p| p.page(page).is_none()).unwrap_or(true) { return false; }
+        let mut yes = false;
+        self.update(project, |p| {
+            let may = on_screen && p.may_capture(page);
+            let Some(r) = p.page_mut(page) else { return };
+            let Some((request, _)) = r.cap.granting.take_if(|(g, _)| g.id == id) else { return };
+            if !may || self.missing(project, &r.cap, &request).any() { return; }
+            yes = true;
+            r.cap.start(&request, Instant::now());
+            r.st.capture = r.cap.shown();
+        });
+        yes
+    }
+
+    /// The devices of the request nobody has said yes to. Call with the projects lock held: the
+    /// grants lock is only ever taken after it or alone.
+    fn missing(&self, project: &str, cap: &PageCapture, request: &CaptureRequest) -> Devices {
+        let saved = if cap.person && !cap.tainted { lock(&self.grants).get(project) } else { Vec::new() };
+        Devices::from(|d| {
+            let grant = request.grant(d);
+            request.devices.has(d) && !cap.once.contains(&grant) && !saved.contains(&grant)
+        })
     }
 
     pub(super) fn capture_requested(&self, project: &str, page: &str, request: CaptureRequest) {
         let id = request.id;
         let known = self.peek(project, |p| p.page(page).is_some_and(|r| !r.restored) && p.may_capture(page)).unwrap_or(false);
-        let wanted = request.devices;
-        if !known || !wanted.any() || !request.top.secure() || !request.frame.secure() {
-            return self.answer_all([id], false);
+        if !known || !request.devices.any() || !request.top.secure() || !request.frame.secure() || !self.backend.can_ask(project) {
+            return self.answer_no([id]);
         }
-        let can_ask = self.backend.can_ask(project);
-        let saved = lock(&self.grants).get(project);
-        let (mut yes, mut no) = (None, Vec::new());
+        let (mut yes, mut no) = (false, Vec::new());
         self.update(project, |p| {
             let allowed = p.may_capture(page);
             let Some(r) = p.page_mut(page).filter(|_| allowed) else { return no.push(id) };
-            no.extend(r.cap.refuse_ask());
-            let silent = r.cap.person && !r.cap.tainted;
-            let missing = Devices::from(|d| {
-                let grant = DeviceGrant { top: request.top.clone(), frame: request.frame.clone(), device: d.into() };
-                wanted.has(d) && !r.cap.once.contains(&grant) && !(silent && saved.contains(&grant))
-            });
+            no.extend(r.cap.drop_pending());
+            let missing = self.missing(project, &r.cap, &request);
             if !missing.any() {
-                r.grant_capture(wanted, Instant::now());
-                yes = Some(id);
-            } else if can_ask {
-                let embedded = request.frame != request.top;
-                let ask = Ask {
-                    project: project.into(), id: format!("{:016x}", rand::random::<u64>()), session: String::new(), label: String::new(),
-                    host: request.frame.name(), kind: Some(missing.kind().into()), page_host: embedded.then(|| request.top.name()),
-                };
-                r.cap.ask = Some(Pending { request, missing, since: Instant::now(), ask });
-            } else {
-                no.push(id);
+                r.cap.granting = Some((request, Instant::now()));
+                yes = true;
+                return;
             }
+            let embedded = request.frame != request.top;
+            let ask = Ask {
+                project: project.into(), id: format!("{:016x}", rand::random::<u64>()), session: String::new(), label: String::new(),
+                host: request.frame.name(), kind: Some(missing.kind().into()), page_host: embedded.then(|| request.top.name()),
+            };
+            r.cap.hidden_since = None;
+            r.cap.ask = Some(Pending { request, missing, since: Instant::now(), shown_at: None, ask });
         });
-        self.answer_all(no, false);
-        self.answer_all(yes, true);
+        self.answer_no(no);
+        if yes { self.send_yes(project, page, id); }
     }
 
-    /// None when the id is not a device question, so the host asks can look at it.
-    pub(super) fn answer_device(&self, id: &str, choice: Choice) -> Option<()> {
-        let (project, page) = lock(&self.projects).iter().find_map(|(name, p)| {
-            p.pages.iter().find(|r| r.cap.ask.as_ref().is_some_and(|a| a.ask.id == id)).map(|r| (name.clone(), r.st.id.clone()))
-        })?;
-        let mut outcome = None;
+    fn page_asking(&self, id: &str) -> Option<(String, String, Option<Instant>)> {
+        lock(&self.projects).iter().find_map(|(name, p)| p.pages.iter()
+            .find_map(|r| r.cap.ask.as_ref().filter(|a| a.ask.id == id).map(|a| (name.clone(), r.st.id.clone(), a.shown_at))))
+    }
+
+    /// A window drew the question. Presses before this were about something else.
+    pub fn device_shown(&self, id: &str) {
+        let Some((project, page, None)) = self.page_asking(id) else { return };
+        if !self.backend.can_ask(&project) { return; }
+        self.update_quiet(&project, |p| {
+            if let Some(a) = p.page_mut(&page).and_then(|r| r.cap.ask.as_mut()).filter(|a| a.ask.id == id) { a.shown_at.get_or_insert_with(Instant::now); }
+        });
+    }
+
+    /// None when the id is not a device question, so the host asks can look at it. A yes counts only
+    /// with a real press in Trantor after the question was drawn: a script can call this too.
+    pub(super) fn answer_device(&self, id: &str, choice: Choice) -> Option<Result<(), String>> {
+        let (project, page, shown_at) = self.page_asking(id)?;
+        if choice != Choice::Deny {
+            let press = self.backend.person_press(&project);
+            if !shown_at.zip(press).is_some_and(|(shown, press)| press > shown && press.elapsed() < PRESS_FRESH) {
+                let _ = crate::changes::app_log(format!("browser capture {project} {page}: a yes without a person's click was refused"));
+                return Some(Err("only a click or key press in Trantor can allow this".into()));
+            }
+        }
+        let (mut no, mut yes) = (None, None);
         let mut remember = Vec::new();
         self.update(&project, |p| {
             let allowed = p.may_capture(&page) && choice != Choice::Deny;
             let Some(r) = p.page_mut(&page) else { return };
             let Some(pending) = r.cap.ask.take_if(|a| a.ask.id == id) else { return };
-            outcome = Some((pending.request.id, allowed));
-            if !allowed { return; }
-            for device in BOTH.into_iter().filter(|d| pending.missing.has(d)) {
-                let grant = DeviceGrant { top: pending.request.top.clone(), frame: pending.request.frame.clone(), device: device.into() };
+            // a yes that was there when we asked may have been taken back since
+            let missing = self.missing(&project, &r.cap, &pending.request);
+            if !allowed || BOTH.iter().any(|d| missing.has(d) && !pending.missing.has(d)) {
+                no = Some(pending.request.id);
+                return;
+            }
+            for grant in BOTH.into_iter().filter(|d| pending.missing.has(d)).map(|d| pending.request.grant(d)) {
                 if choice == Choice::Site { remember.push(grant.clone()); }
                 r.cap.once.push(grant);
             }
-            r.grant_capture(pending.request.devices, Instant::now());
+            yes = Some(pending.request.id);
+            r.cap.granting = Some((pending.request, Instant::now()));
         });
         if !remember.is_empty() {
             let mut grants = lock(&self.grants);
@@ -197,88 +310,118 @@ impl BrowserCore {
             for grant in remember { if !list.contains(&grant) { list.push(grant); } }
             grants.set(&project, list);
         }
-        if let Some((id, allow)) = outcome { self.answer_all([id], allow); }
-        Some(())
+        self.answer_no(no);
+        if let Some(id) = yes { self.send_yes(&project, &page, id); }
+        Some(Ok(()))
     }
 
-    /// What WebKit says the page holds right now.
-    pub(super) fn capture_level(&self, project: &str, page: &str, level: Devices) {
-        enum Next { Nothing, Show, End }
-        let next = self.peek(project, |p| p.page(page).filter(|r| !r.restored).map(|r| {
-            let cap = &r.cap;
-            // WebKit started something nobody allowed.
-            if BOTH.iter().any(|d| level.has(d) && !cap.allowed.has(d)) { return Next::End; }
-            if !cap.using() { return Next::Nothing; }
-            if level.any() { return if cap.seen && r.st.capture == Some(level) { Next::Nothing } else { Next::Show }; }
-            if cap.seen || cap.granted_at.is_none_or(|at| at.elapsed() >= START_WAIT) { Next::End } else { Next::Nothing }
-        })).flatten().unwrap_or(Next::Nothing);
-        match next {
-            Next::Nothing => {}
-            Next::Show => {
-                self.update(project, |p| {
-                    if let Some(r) = p.page_mut(page).filter(|r| r.cap.using()) {
-                        r.cap.seen = true;
-                        r.st.capture = Some(level);
-                    }
-                });
+    /// What WebKit says the page holds right now, and whether its window can be seen.
+    pub(super) fn capture_level(&self, project: &str, page: &str, level: Devices, on_screen: bool) {
+        let (mut stop, mut changed) = (false, false);
+        {
+            let mut g = lock(&self.projects);
+            let Some(r) = g.get_mut(project).and_then(|p| p.page_mut(page)).filter(|r| !r.restored) else { return };
+            let (cap, now) = (&mut r.cap, Instant::now());
+            cap.level = level;
+            cap.covered = !on_screen;
+            if BOTH.iter().any(|d| level.has(d) && !cap.allowed.has(d)) {
+                // started without a yes, or not over yet after we ended it
+                cap.end(now);
+                stop = true;
+            } else if cap.allowed.any() {
+                if level.any() {
+                    cap.seen = true;
+                } else if cap.seen || cap.granted_at.is_none_or(|at| at.elapsed() >= START_WAIT) {
+                    cap.end(now);
+                    stop = true;
+                }
             }
-            Next::End => self.end_capture(project, page, |_| {}),
+            if !level.any() { cap.stopping = None; } else if let Some(s) = &mut cap.stopping { s.devices = level; }
+            if r.st.capture != r.cap.shown() { changed = true; }
         }
+        if changed { self.update(project, |p| if let Some(r) = p.page_mut(page) { r.st.capture = r.cap.shown(); }); }
+        if stop { self.native_stop(project, page); }
     }
 
+    fn native_stop(&self, project: &str, page: &str) {
+        let Err(e) = self.backend.capture_stop(project, page) else { return };
+        let _ = crate::changes::app_log(format!("browser capture {project} {page}: {}", e.message));
+        self.update_quiet(project, |p| if let Some(s) = p.page_mut(page).and_then(|r| r.cap.stopping.as_mut()) { s.failed = true; });
+    }
+
+    /// The page stays shown as live until WebKit reports that it is not (capture_level).
     fn end_capture(&self, project: &str, page: &str, also: impl FnOnce(&mut PageCapture)) {
         self.update(project, |p| {
             if let Some(r) = p.page_mut(page) {
-                r.cap.end();
-                r.st.capture = None;
+                r.cap.end(Instant::now());
                 also(&mut r.cap);
+                r.st.capture = r.cap.shown();
             }
         });
-        if let Err(e) = self.backend.capture_stop(project, page) {
-            let _ = crate::changes::app_log(format!("browser capture {project} {page}: {}", e.message));
-        }
+        self.native_stop(project, page);
     }
 
     /// The operator's Stop. The page may not ask again until a person uses it.
     pub fn capture_stop(&self, project: &str, page: &str) {
+        self.refuse_ask(project, page);
         self.end_capture(project, page, PageCapture::block);
     }
 
-    /// Runs with every sample of the page: unanswered questions and hidden pages run out here.
-    pub(super) fn capture_tick(&self, project: &str, page: &str, now: Instant) {
-        let (late, over) = {
+    /// Runs with every look at the page, also when it could not be read: unanswered questions, hidden
+    /// pages and stops that did not work run out here.
+    pub(super) fn capture_tick(&self, project: &str, page: &str, now: Instant, readable: bool) {
+        let (late, over, kill) = {
             let mut g = lock(&self.projects);
             let Some(p) = g.get_mut(project) else { return };
-            let shown = p.page(page).is_some_and(|r| p.wants_shown(r));
-            let Some(r) = p.page_mut(page).filter(|r| r.cap.busy()) else { return };
-            let late = r.cap.ask.as_ref().is_some_and(|a| now.saturating_duration_since(a.since) >= self.ask_timeout);
+            let shown = readable && p.page(page).is_some_and(|r| p.wants_shown(r) && !r.cap.covered);
+            let Some(r) = p.page_mut(page).filter(|r| !r.restored && r.cap.busy()) else { return };
+            let past = |since: Instant, limit: Duration| now.saturating_duration_since(since) >= limit;
+            let late = r.cap.ask.as_ref().is_some_and(|a| past(a.since, self.ask_timeout)) || r.cap.granting.as_ref().is_some_and(|(_, since)| past(*since, START_WAIT));
             if shown { r.cap.hidden_since = None; }
-            let over = !shown && now.saturating_duration_since(*r.cap.hidden_since.get_or_insert(now)) >= self.capture_grace;
-            (late, over)
+            let over = !shown && past(*r.cap.hidden_since.get_or_insert(now), self.capture_grace);
+            (late, over, r.cap.stopping.as_ref().is_some_and(|s| s.failed || past(s.since, self.stop_wait)))
         };
+        if kill { return self.close_capturing(project, page); }
         if late || over { self.refuse_ask(project, page); }
-        if over && self.peek(project, |p| p.page(page).is_some_and(|r| r.cap.using())).unwrap_or(false) {
+        if over && self.peek(project, |p| p.page(page).is_some_and(|r| r.cap.allowed.any())).unwrap_or(false) {
             self.end_capture(project, page, |cap| { cap.once.clear(); cap.hidden_since = None; });
         }
     }
 
-    pub(super) fn refuse_ask(&self, project: &str, page: &str) {
-        if !self.peek(project, |p| p.page(page).is_some_and(|r| r.cap.ask.is_some())).unwrap_or(false) { return; }
-        let mut id = None;
-        self.update(project, |p| id = p.page_mut(page).and_then(|r| r.cap.refuse_ask()));
-        self.answer_all(id, false);
+    /// Stop did not work: end the page's own process, so nothing is left that can listen.
+    fn close_capturing(&self, project: &str, page: &str) {
+        let Ok(_guard) = self.lifecycle.try_lock() else { return };
+        self.update_quiet(project, |p| if let Some(r) = p.page_mut(page) { r.restored = true; });
+        let closed = self.backend.capture_kill(project, page);
+        let _ = crate::changes::app_log(format!("browser capture {project} {page}: stop did not work, closed the page: {:?}", closed.as_ref().err()));
+        self.update(project, |p| {
+            let Some(r) = p.page_mut(page) else { return };
+            if closed.is_err() { r.restored = false; return; }
+            let words = if r.cap.shown().is_some_and(|d| d.camera) { "camera" } else { "microphone" };
+            r.unloaded();
+            r.st.error = Some(NavigationFailure { url: r.st.url.clone(), reason: format!("Trantor could not stop the {words} here, so it closed this page."), stopped: false });
+            if p.pages.iter().all(|r| r.restored) { p.state.popped_out = false; }
+        });
     }
 
-    /// A new document is in the page: the old one's question, capture and "once" went with it.
+    pub(super) fn refuse_ask(&self, project: &str, page: &str) {
+        if !self.peek(project, |p| p.page(page).is_some_and(|r| r.cap.ask.is_some() || r.cap.granting.is_some())).unwrap_or(false) { return; }
+        let mut id = None;
+        self.update(project, |p| id = p.page_mut(page).and_then(|r| r.cap.drop_pending()));
+        self.answer_no(id);
+    }
+
+    /// A new document is in the page: the old one's question, yes and "once" went with it.
     pub(super) fn capture_new_document(&self, project: &str, page: &str) {
         self.refuse_ask(project, page);
         self.update_quiet(project, |p| {
             if let Some(r) = p.page_mut(page) {
-                r.cap.end();
-                r.st.capture = None;
+                r.cap.end(Instant::now());
+                r.st.capture = r.cap.shown();
                 r.cap.once.clear();
                 r.cap.system_denied = None;
-                if !r.cap.blocked { r.cap.tainted = false; }
+                r.cap.tainted = r.cap.blocked || r.cap.taint_next || r.st.driver.is_some();
+                r.cap.taint_next = false;
             }
         });
     }
@@ -296,28 +439,41 @@ impl BrowserCore {
 
     /// An agent stays out while the operator's page listens or watches.
     pub(super) fn capture_gate(&self, project: &str) -> BrowserResult<()> {
-        if self.peek(project, |p| p.pages.iter().any(|r| r.cap.using())).unwrap_or(false) {
-            return Err(BrowserError::new("held_by_user", "a page here is using the operator's microphone or camera; wait until it stops"));
+        if self.peek(project, |p| p.pages.iter().any(|r| r.cap.live())).unwrap_or(false) { Err(held()) } else { Ok(()) }
+    }
+
+    /// An agent is about to load, change or bring forward these pages. Nothing in the project may be
+    /// listening, checked in the same step.
+    pub(super) fn agent_takes(&self, project: &str, takes: impl Fn(&str) -> bool) -> BrowserResult<()> {
+        let mut no = Vec::new();
+        {
+            let mut g = lock(&self.projects);
+            let p = self.entry(&mut g, project);
+            if p.pages.iter().any(|r| r.cap.live()) { return Err(held()); }
+            for r in p.pages.iter_mut().filter(|r| takes(&r.st.id)) {
+                no.extend(r.cap.drop_pending());
+                r.cap.block();
+            }
+            p.sync();
+            if !no.is_empty() { self.emitter.state(&p.state); }
         }
+        self.answer_no(no);
         Ok(())
     }
 
-    pub(super) fn agent_touched(&self, project: &str, page: &str) {
-        self.refuse_ask(project, page);
-        self.update_quiet(project, |p| if let Some(r) = p.page_mut(page) { r.cap.block(); });
-    }
-
-    /// Agents can click the app's own UI, so not while it shows a device question.
+    /// Agents can click the app's own UI, so not while it shows a device question. Runs on the main
+    /// thread in the step that sends the input: questions arrive there too, so none can slip between.
     pub(super) fn gate_app_input(&self) -> BrowserResult<()> {
         *lock(&self.agent_ui) = Some(Instant::now());
-        if lock(&self.projects).values().any(|p| p.pages.iter().any(|r| r.cap.ask.is_some())) {
+        if lock(&self.projects).values().any(|p| p.pages.iter().any(|r| r.cap.ask.is_some() || r.cap.granting.is_some())) {
             return Err(BrowserError::new("held_by_user", "the operator is being asked about the microphone or camera; only they can answer"));
         }
         Ok(())
     }
 
-    pub(super) fn agent_in_ui(&self) -> bool {
-        lock(&self.agent_ui).is_some_and(|at| at.elapsed() < AGENT_UI)
+    /// Whether what just happened in the app's own UI was a person's doing.
+    pub(super) fn person_in_ui(&self, project: &str) -> bool {
+        !lock(&self.agent_ui).is_some_and(|at| at.elapsed() < AGENT_UI) && self.backend.person_press(project).is_some_and(|at| at.elapsed() < PRESS_FRESH)
     }
 
     // ---- remembered sites --------------------------------------------------------------------
@@ -328,7 +484,8 @@ impl BrowserCore {
         }).collect()
     }
 
-    /// Forgets the site and stops it if it is using the device now.
+    /// Forgets the site and stops every page that uses or is about to use this yes, found by the
+    /// origin it was given to: the address shown may already be the next page's.
     pub fn device_revoke(&self, project: &str, host: &str, page_host: Option<&str>, device: &str) {
         let matches = |g: &DeviceGrant| g.device == device && g.frame.name() == host && g.top.name() == page_host.unwrap_or(host);
         {
@@ -337,10 +494,13 @@ impl BrowserCore {
             list.retain(|g| !matches(g));
             grants.set(project, list);
         }
-        let pages = self.peek(project, |p| p.pages.iter()
-            .filter(|r| r.cap.using() && host_of(&r.st.url) == host_of(page_host.unwrap_or(host)))
-            .map(|r| r.st.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
-        self.update_quiet(project, |p| for r in &mut p.pages { r.cap.once.retain(|g| !matches(g)); });
-        for page in pages { self.capture_stop(project, &page); }
+        let (mut stop, mut refuse) = (Vec::new(), Vec::new());
+        self.update_quiet(project, |p| for r in &mut p.pages {
+            r.cap.once.retain(|g| !matches(g));
+            if r.cap.uses(&matches) { stop.push(r.st.id.clone()); }
+            else if r.cap.ask.as_ref().is_some_and(|a| a.request.grants().any(|g| matches(&g))) { refuse.push(r.st.id.clone()); }
+        });
+        for page in stop { self.capture_stop(project, &page); }
+        for page in refuse { self.refuse_ask(project, &page); }
     }
 }

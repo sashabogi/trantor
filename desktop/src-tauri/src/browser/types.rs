@@ -225,7 +225,9 @@ pub enum BackendEvent {
     /// #17761: WebKit waits for an answer about the microphone or camera.
     CaptureRequested(CaptureRequest),
     /// #17761: what the page holds now, sampled with `Observed`.
-    Capturing(Devices),
+    Capturing { level: Devices, on_screen: bool },
+    /// #17761: the page did not answer the look this time. Its limits still run.
+    Unread,
     /// #17761: macOS itself refused the page.
     CaptureSystemRefused(Devices),
     /// #14598: Cmd+plus (1), Cmd+minus (-1) or Cmd+0 (0) pressed while the page had focus.

@@ -37,6 +37,7 @@ type BrowserCommands = {
   permissionRevoke: (row: BrowserPermission) => Promise<boolean>;
   // #17761: the microphone and camera.
   answerDevice: (id: string, choice: BrowserAskChoice) => void;
+  deviceShown: (id: string) => void;
   captureStop: (page: string) => void;
   deviceSettings: (device: "microphone" | "camera") => void;
   deviceDismiss: () => void;
@@ -147,6 +148,7 @@ export function useBrowser(project: string): BrowserView {
       : invoke("browser_permission_revoke", { project, host })).then(() => true).catch(() => false),
     // not `answer`: that also clears an agent's question, which can be open at the same time
     answerDevice: (id, choice) => send("browser_answer", { id, choice }),
+    deviceShown: id => { void invoke("browser_device_shown", { id }).catch(() => {}); },
     captureStop: page => send("browser_capture_stop", { page }),
     deviceSettings: device => { void invoke("browser_device_settings", { device }).catch(() => {}); },
     deviceDismiss: () => send("browser_device_dismiss", {}),
