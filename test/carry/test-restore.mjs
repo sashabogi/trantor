@@ -19,7 +19,7 @@ for (const existing of [true, false]) {
     assert.equal(b.git("rev-parse", "HEAD"), a.git("rev-parse", "HEAD"));
     assert.equal(b.git("symbolic-ref", "HEAD"), "refs/heads/feature/one");
     assert.equal(b.git("write-tree"), a.git("write-tree"));
-    assert.equal(b.git("rev-parse", "extra"), a.git("rev-parse", "extra"));
+    assert.equal(b.git("rev-parse", row.created.find(ref => ref.from === "extra").branch), a.git("rev-parse", "extra"));
     for (const path of ["staged.txt", "src/app.js", "src/two.js", "a name with spaces.txt", "line\nbreak.txt", "caf\u00e9/\u65e5\u672c.txt"]) assert.equal(b.read(path), a.read(path), path);
     assert.equal(readlinkSync(b.at("link")), "/nowhere/secret-place");
     assert.ok(statSync(b.at("run.sh")).mode & 0o100); assert.ok(!(statSync(b.at("staged.txt")).mode & 0o100));
@@ -56,7 +56,7 @@ test("work goes over, moves on, and comes back without a decision", async () => 
   ok(await b.restore(), "restored"); assert.equal(b.read("third.txt"), "3\n");
 });
 
-test("a checkout with other work is left alone and the incoming work gets a branch", async () => {
+test("a checkout with other work is left alone and the incoming work gets a private ref", async () => {
   const changes = {
     "its own uncommitted changes": m => m.put("src/app.js", "mine\n"),
     "different commits": m => { m.put("mine.txt", "mine\n"); m.git("add", "-A"); m.git("commit", "-qm", "mine"); },
@@ -69,15 +69,15 @@ test("a checkout with other work is left alone and the incoming work gets a bran
     await saved(a);
     change(b);
     const row = ok(await untouched(b, () => b.restore()), "decision");
-    assert.match(row.decisions[0], new RegExp(reason)); assert.match(row.branch, /^carry\/laptop\.[a-f0-9]+\/\d{8}-\d{6}-/);
+    assert.match(row.decisions[0], new RegExp(reason)); assert.match(row.branch, /^refs\/trantor\/carry\/laptop\.[a-f0-9]+\/\d{8}-\d{6}-/);
     assert.equal(b.git("show", `${row.branch}:src/app.js`), "theirs");
     const again = ok(await untouched(b, () => b.restore()), "decision");
     assert.equal(again.branch, row.branch);
-    assert.equal(b.git("for-each-ref", "refs/heads/carry").split("\n").length, 1);
+    assert.equal(b.git("for-each-ref", "refs/trantor/carry").split("\n").length, 1);
   }
 });
 
-test("branches that differ are kept apart and seat edits get their own branch", async () => {
+test("branches that differ are kept apart and seat edits get a private ref", async () => {
   const w = started(), a = w.laptop, b = w.desk;
   a.git("push", "-q", "origin", "main:shared"); cloned(w);
   a.git("checkout", "-qb", "shared"); a.git("commit", "-q", "--allow-empty", "-m", "theirs"); a.git("checkout", "-q", "main");
@@ -87,8 +87,8 @@ test("branches that differ are kept apart and seat edits get their own branch", 
   const mine = b.git("rev-parse", "shared"), row = ok(await b.restore(), "decision");
   assert.equal(b.git("rev-parse", "shared"), mine);
   assert.match(row.decisions[0], /branch shared is different/);
-  assert.equal(b.git("rev-parse", "seat/one"), a.git("rev-parse", "seat/one"));
-  const edits = b.git("for-each-ref", "--format=%(refname:short)", "refs/heads/carry").split("\n").find(name => name.includes("edits"));
+  assert.equal(b.git("rev-parse", row.created.find(ref => ref.from === "seat/one").branch), a.git("rev-parse", "seat/one"));
+  const edits = b.git("for-each-ref", "--format=%(refname:short)", "refs/trantor/carry").split("\n").find(name => name.includes("edits"));
   assert.equal(b.git("show", `${edits}:seat.txt`), "seat");
 });
 

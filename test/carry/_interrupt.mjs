@@ -16,10 +16,15 @@ export async function interrupt(m, edit = "", at = 1) {
       fs.writeSync(1, "interrupted");
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
     };
-    const rename = fs.renameSync, run = cp.spawnSync;
+    const rename = fs.renameSync, run = cp.spawnSync, link = fs.linkSync;
+    fs.linkSync = (src, dst) => {
+      link(src, dst);
+      if (process.env.AT === "install" && String(dst) === root + "/README.txt") stop();
+    };
     fs.renameSync = (src, dst) => {
       const target = String(src).startsWith(root + "/") && !String(src).startsWith(root + "/.git/");
       if (target && edit && --count === 0) fs.writeFileSync(src, edit);
+      if (process.env.AT === "index" && String(dst) === root + "/.git/index") stop();
       rename(src, dst);
       if (target && !edit && --count === 0) stop();
     };

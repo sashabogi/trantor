@@ -125,7 +125,7 @@ export const untouched = async (m, act) => {
   const after = visible(m);
   // A new branch and its objects are the only additions allowed.
   for (const [path, value] of Object.entries(before)) if (value !== "dir" && !path.startsWith(".git/worktrees")) assert.deepEqual(after[path], value, path);
-  assert.deepEqual(Object.keys(after).filter(path => !(path in before) && !/^\.git\/(?:objects|refs\/heads|logs\/refs\/heads)(?:\/|$)/.test(path)), []);
+  assert.deepEqual(Object.keys(after).filter(path => !(path in before) && !/^\.git\/(?:objects|refs\/(?:heads|trantor)|logs\/refs\/(?:heads|trantor))(?:\/|$)/.test(path)), []);
   assert.equal(plainStatus(m), status); assert.equal(m.git("reflog"), log);
   return row;
 };
