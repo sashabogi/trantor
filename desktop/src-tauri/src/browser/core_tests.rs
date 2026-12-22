@@ -2,6 +2,9 @@ use super::super::hosts::{FrameStore, HostRules};
 use super::*;
 use std::sync::OnceLock;
 
+#[path = "capture_tests.rs"]
+mod capture;
+
 type EvalHook = Box<dyn Fn(&str) -> String + Send + Sync>;
 
 #[derive(Default)]
@@ -22,6 +25,8 @@ struct Fake {
     /// #14549: how long building a webview takes (the real one took ~60 ms in the field).
     open_delay_ms: std::sync::atomic::AtomicU64,
     release_closes_pages: std::sync::atomic::AtomicBool,
+    /// #17761: no window of the project can show a question.
+    no_window: std::sync::atomic::AtomicBool,
 }
 
 impl Fake {
@@ -55,6 +60,14 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    fn can_ask(&self, _: &str) -> bool { !self.no_window.load(std::sync::atomic::Ordering::SeqCst) }
+    fn capture_answer(&self, id: u64, allow: bool) {
+        self.log(format!("capture {id} {allow}"));
+    }
+    fn capture_stop(&self, project: &str, page: &str) -> BrowserResult<()> {
+        self.log(format!("capture_stop {project} {page}"));
+        Ok(())
+    }
     fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
         self.log(format!("claim {project}"));
         Ok(())
@@ -953,7 +966,7 @@ fn permissions_list_the_allowed_hosts_and_revoke_asks_again() {
     r.core.handle_request(&req("read", json!({})));
     let id = lock(&r.rec.asks)[0].id.clone();
     r.core.answer(&id, "site").expect("answer");
-    assert_eq!(r.core.permissions("p"), vec![Permission { host: "example.com".into(), rule: "site".into() }]);
+    assert_eq!(r.core.permissions("p"), vec![Permission { host: "example.com".into(), rule: "site".into(), device: None, page_host: None }]);
     assert_eq!(r.core.handle_request(&req("read", json!({})))["ok"], true);
     r.core.permission_revoke("p", "Example.com");
     assert!(r.core.permissions("p").is_empty());

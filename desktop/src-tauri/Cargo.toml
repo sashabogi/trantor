@@ -60,12 +60,16 @@ core-graphics = "0.25"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSGeometry", "NSObject", "NSProcessInfo", "NSString", "NSThread", "NSData", "NSDictionary", "NSURL", "NSUUID", "NSUserDefaults", "NSDate", "NSSet", "NSArray"] }
 # #14504: the in-app browser reads WKWebView history flags and takes snapshots.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKNavigationDelegate", "WKSnapshotConfiguration", "WKFindConfiguration", "WKFindResult", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKNavigationDelegate", "WKSnapshotConfiguration", "WKFindConfiguration", "WKFindResult", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKUIDelegate", "WKSecurityOrigin", "WKFrameInfo", "WKUserContentController", "WKScriptMessage", "WKScriptMessageHandler"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
 # #14177: native notifications through UNUserNotificationCenter (the plugin's NSUserNotificationCenter shows nothing on current macOS).
 objc2 = { version = "=0.6.4", default-features = false, features = ["std", "exception"] }
 block2 = { version = "=0.6.2", default-features = false, features = ["std"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# #17761: tests/browser_capture.rs needs wry's real delegate, the one Tauri uses.
+wry = { version = "=0.55.1", default-features = false, features = ["os-webview"] }
 
 [patch.crates-io]
 # #6317: tao 0.35.3's macOS NSView key/IME handlers `.unwrap()` a weak `ns_window` ref that is
@@ -79,4 +83,8 @@ tao = { path = "vendor/tao-0.35.3" }
 # AppKit requires the process main thread, which libtest reserves for its runner.
 [[test]]
 name = "browser_drop"
+harness = false
+
+[[test]]
+name = "browser_capture"
 harness = false

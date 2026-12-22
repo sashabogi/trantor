@@ -469,6 +469,10 @@ pub fn run() {
         browser::commands::browser_favorite_toggle,
         browser::commands::browser_permissions,
         browser::commands::browser_permission_revoke,
+        browser::commands::browser_device_revoke,
+        browser::commands::browser_capture_stop,
+        browser::commands::browser_device_dismiss,
+        browser::commands::browser_device_settings,
         browser::commands::browser_clear_storage,
             native_notify::notify_permission,
             native_notify::notify_send

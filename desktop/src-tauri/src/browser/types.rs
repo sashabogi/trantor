@@ -52,6 +52,33 @@ pub struct PageState {
     pub restored: bool,
     #[serde(default)]
     pub error: Option<NavigationFailure>,
+    /// #17761: what the page is listening or watching with right now.
+    #[serde(default)]
+    pub capture: Option<Devices>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Devices {
+    pub microphone: bool,
+    pub camera: bool,
+}
+
+/// An origin as WebKit gives it: port 0 is the scheme's default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebOrigin {
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+}
+
+/// #17761: a page's request, held by WebKit until the backend is told the answer for `id`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureRequest {
+    pub id: u64,
+    pub devices: Devices,
+    /// The page in the tab, and the frame in it that asked (the same for the page itself).
+    pub top: WebOrigin,
+    pub frame: WebOrigin,
 }
 
 /// The top-level url, title, loading, driver and history flags describe the active page.
@@ -71,6 +98,13 @@ pub struct BrowserState {
     pub zoom: f64,
     pub user_agent: String,
     pub emulation: Option<Device>,
+    /// #17761: the active page's open question about the microphone or camera. In the state, not an
+    /// event, so a tab or pop-out that mounts late still shows it.
+    #[serde(default)]
+    pub device_ask: Option<Ask>,
+    /// #17761: macOS keeps Trantor from these, so no page can have them.
+    #[serde(default)]
+    pub device_denied: Option<Devices>,
 }
 
 impl Default for BrowserState {
@@ -90,6 +124,8 @@ impl Default for BrowserState {
             zoom: 1.0,
             user_agent: DEFAULT_UA.to_string(),
             emulation: None,
+            device_ask: None,
+            device_denied: None,
         }
     }
 }
@@ -111,6 +147,12 @@ pub struct Favorite {
 pub struct Permission {
     pub host: String,
     pub rule: String,
+    /// #17761: "microphone" or "camera" for a site's own permission; absent for agents opening a host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The page an embedded site was allowed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_host: Option<String>,
 }
 
 /// Payload of `browser://ask`.
@@ -121,9 +163,13 @@ pub struct Ask {
     pub session: String,
     pub label: String,
     pub host: String,
-    /// "evaluate" when the ask is for running a script; absent for a plain host ask.
+    /// "evaluate" when the ask is for running a script; "microphone", "camera" or "camera_microphone"
+    /// when the site itself asks (#17761); absent for a plain host ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// #17761: the page around an embedded frame that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_host: Option<String>,
 }
 
 /// One line of the Steps list.
@@ -176,6 +222,12 @@ pub enum BackendEvent {
     PopoutClosed,
     /// #17675: a person clicked, typed or scrolled in the page.
     PersonUsed,
+    /// #17761: WebKit waits for an answer about the microphone or camera.
+    CaptureRequested(CaptureRequest),
+    /// #17761: what the page holds now, sampled with `Observed`.
+    Capturing(Devices),
+    /// #17761: macOS itself refused the page.
+    CaptureSystemRefused(Devices),
     /// #14598: Cmd+plus (1), Cmd+minus (-1) or Cmd+0 (0) pressed while the page had focus.
     ZoomKey(i8),
     /// #14561: the pop-out window's content size changed (sampled by the poller, since its

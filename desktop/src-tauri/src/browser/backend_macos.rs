@@ -224,7 +224,8 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
         .focused(false)
         .user_agent(&ua)
         .initialization_script(CLOSE_HOOK)
-        .initialization_script(ZOOM_HOOK);
+        .initialization_script(ZOOM_HOOK)
+        .initialization_script_for_all_frames(super::capture_macos::REFUSAL_HOOK);
     let builder = wire!(builder, shared, route);
     let Ok(window) = builder.build() else { return NewWindowResponse::Deny };
     let failure_route = route.clone();
@@ -343,7 +344,7 @@ impl MacBackend {
                 let list: Vec<PageWv> = lock(&projects).values().flat_map(|pp| pp.pages.iter().cloned()).collect();
                 last.retain(|k, _| list.iter().any(|p| p.route.project == k.0 && p.id == k.1));
                 for page in list {
-                    let Some((url, title, loading, back, fwd)) = sample(&page.webview) else { continue };
+                    let Some((url, title, loading, back, fwd, capture)) = sample(&page.webview) else { continue };
                     let prev = last.entry((page.route.project.clone(), page.id.clone())).or_default();
                     let now = Last { url: url.clone(), title: title.clone(), back, fwd };
                     let ev = BackendEvent::Observed {
@@ -354,6 +355,7 @@ impl MacBackend {
                         can_forward: (prev.fwd != fwd).then_some(fwd),
                     };
                     *prev = now;
+                    page.route.send(BackendEvent::Capturing(capture));
                     page.route.send(ev);
                 }
             }
@@ -361,15 +363,16 @@ impl MacBackend {
     }
 }
 
-/// (url, title, isLoading, canGoBack, canGoForward) read on the main thread.
-fn sample(wv: &Webview<Wry>) -> Option<(Option<String>, String, bool, bool, bool)> {
+/// (url, title, isLoading, canGoBack, canGoForward, capture) read on the main thread.
+fn sample(wv: &Webview<Wry>) -> Option<(Option<String>, String, bool, bool, bool, Devices)> {
     let (tx, rx) = channel();
     wv.with_webview(move |pw| {
         // SAFETY: on macOS `inner()` is the WKWebView this webview wraps, valid on this thread.
         let web: &WKWebView = unsafe { &*pw.inner().cast() };
         let url = unsafe { web.URL() }.and_then(|u| u.absoluteString()).map(|s| s.to_string());
         let title = unsafe { web.title() }.map(|s| s.to_string()).unwrap_or_default();
-        let _ = tx.send(unsafe { (url, title, web.isLoading(), web.canGoBack(), web.canGoForward()) });
+        let (microphone, camera) = super::capture_macos::levels(web);
+        let _ = tx.send(unsafe { (url, title, web.isLoading(), web.canGoBack(), web.canGoForward(), Devices { microphone, camera }) });
     })
     .ok()?;
     rx.recv_timeout(Duration::from_millis(500)).ok()
@@ -630,7 +633,8 @@ impl Backend for MacBackend {
             let mut builder = WebviewBuilder::new(format!("bv-{}-{}", slug(project), page), WebviewUrl::External(parsed))
                 .user_agent(&spec.ua)
                 .data_store_identifier(store_id(project))
-                .initialization_script(ZOOM_HOOK);
+                .initialization_script(ZOOM_HOOK)
+                .initialization_script_for_all_frames(super::capture_macos::REFUSAL_HOOK);
             if spec.popup {
                 builder = builder.initialization_script(CLOSE_HOOK);
             }
@@ -989,6 +993,23 @@ impl Backend for MacBackend {
                 unsafe { web.setCustomUserAgent(Some(&NSString::from_str(&ua))) };
             })
             .map_err(tauri_err)
+    }
+
+    fn can_ask(&self, project: &str) -> bool {
+        let popout = lock(&self.projects).get(project).and_then(|pp| pp.popout.clone());
+        popout.or_else(|| crate::project_window::owner(&self.app, project))
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
+    }
+
+    fn capture_answer(&self, id: u64, allow: bool) {
+        let _ = self.app.run_on_main_thread(move || super::capture_macos::answer(id, allow));
+    }
+
+    fn capture_stop(&self, project: &str, page: &str) -> BrowserResult<()> {
+        self.webview(project, page)?.with_webview(|pw| {
+            // SAFETY: as in `sample`; these closures run on the main thread.
+            super::capture_macos::stop(unsafe { &*pw.inner().cast() });
+        }).map_err(tauri_err)
     }
 
     fn clear_storage(&self, project: &str) -> BrowserResult<()> {

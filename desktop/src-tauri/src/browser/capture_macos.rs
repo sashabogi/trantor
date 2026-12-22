@@ -1,0 +1,170 @@
+//! #17761: who may use the microphone and camera. Pinned wry 0.55.1 answers Grant to every page, so
+//! its delegate method is replaced: a page Trantor watches is put to the core, any other webview
+//! (the app's own UI, the pop-out toolbar) is refused. Everything here runs on the main thread.
+use block2::{Block, RcBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+use objc2_foundation::NSString;
+use objc2_web_kit::{
+    WKFrameInfo, WKMediaCaptureState, WKMediaCaptureType, WKPermissionDecision, WKScriptMessage, WKScriptMessageHandler, WKSecurityOrigin,
+    WKUserContentController, WKWebView,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// An origin as WebKit gives it: port 0 is the scheme's default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Origin {
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Signal {
+    /// WebKit waits until `answer` is called with this id.
+    Requested { id: u64, microphone: bool, camera: bool, top: Origin, frame: Origin },
+    /// macOS keeps Trantor from the device, so WebKit refused without asking us.
+    SystemRefused { microphone: bool, camera: bool },
+}
+
+type Listener = Rc<dyn Fn(Signal)>;
+type Reply = RcBlock<dyn Fn(WKPermissionDecision)>;
+
+thread_local! {
+    static PAGES: RefCell<HashMap<usize, Listener>> = RefCell::default();
+    static HELD: RefCell<HashMap<u64, (usize, Reply)>> = RefCell::default();
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+}
+
+const CHANNEL: &str = "trantorCapture";
+
+/// WebKit never calls the delegate when macOS denied the app, so the page's own refusal is the only
+/// sign. A page can fake the message, but it only counts while macOS really denies Trantor.
+pub const REFUSAL_HOOK: &str = "(function(){try{var m=window.MediaDevices&&MediaDevices.prototype,g=m&&m.getUserMedia;if(!g)return;m.getUserMedia=function(c){var p=g.apply(this,arguments);p.catch(function(e){if(e&&e.name==='NotAllowedError'){try{window.webkit.messageHandlers.trantorCapture.postMessage((c&&c.audio?'a':'')+(c&&c.video?'v':''))}catch(x){}}});return p};}catch(e){}})();";
+
+fn key(web: &WKWebView) -> usize {
+    web as *const WKWebView as usize
+}
+
+fn origin(o: &WKSecurityOrigin) -> Origin {
+    // SAFETY: plain property reads on the main thread.
+    let (scheme, host, port) = unsafe { (o.protocol(), o.host(), o.port()) };
+    Origin { scheme: scheme.to_string(), host: host.to_string(), port: u16::try_from(port).unwrap_or(0) }
+}
+
+// SAFETY: the signature matches WKUIDelegate's method. WebKit calls it on the main thread with live
+// objects; `top` is the page's own origin and the frame carries the asking frame's.
+unsafe extern "C-unwind" fn requested(
+    _: &AnyObject, _: Sel, web: &WKWebView, top: &WKSecurityOrigin, frame: &WKFrameInfo, kind: WKMediaCaptureType, reply: &Block<dyn Fn(WKPermissionDecision)>,
+) {
+    let Some(listener) = PAGES.with_borrow(|p| p.get(&key(web)).cloned()) else {
+        reply.call((WKPermissionDecision::Deny,));
+        return;
+    };
+    let both = kind == WKMediaCaptureType::CameraAndMicrophone;
+    let (microphone, camera) = (both || kind == WKMediaCaptureType::Microphone, both || kind == WKMediaCaptureType::Camera);
+    let id = NEXT.replace(NEXT.get() + 1);
+    HELD.with_borrow_mut(|h| h.insert(id, (key(web), reply.copy())));
+    listener(Signal::Requested { id, microphone, camera, top: origin(top), frame: origin(&frame.securityOrigin()) });
+}
+
+/// Takes the decision away from wry for every webview of the app: they share one delegate class.
+pub fn guard(web: &WKWebView) -> bool {
+    // SAFETY: main thread; the replacement has the same signature and encoding as wry's method.
+    unsafe {
+        let Some(delegate) = web.UIDelegate() else { return false };
+        let object: &AnyObject = (*delegate).as_ref();
+        let class = object.class() as *const AnyClass as *mut AnyClass;
+        let ours: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, &WKSecurityOrigin, &WKFrameInfo, WKMediaCaptureType, &Block<dyn Fn(WKPermissionDecision)>) = requested;
+        let ours: Imp = std::mem::transmute(ours);
+        objc2::ffi::class_replaceMethod(
+            class,
+            objc2::sel!(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:),
+            ours,
+            c"v@:@@@q@?".as_ptr(),
+        );
+        true
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    struct RefusalHandler;
+
+    unsafe impl NSObjectProtocol for RefusalHandler {}
+
+    unsafe impl WKScriptMessageHandler for RefusalHandler {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn received(&self, _: &WKUserContentController, message: &WKScriptMessage) {
+            // SAFETY: main thread, live message.
+            let (web, body) = unsafe { (message.webView(), message.body()) };
+            let (Some(web), Some(wanted)) = (web, body.downcast_ref::<NSString>().map(ToString::to_string)) else { return };
+            let microphone = wanted.contains('a') && system_denied("soun");
+            let camera = wanted.contains('v') && system_denied("vide");
+            if !microphone && !camera { return; }
+            if let Some(listener) = PAGES.with_borrow(|p| p.get(&key(&web)).cloned()) {
+                listener(Signal::SystemRefused { microphone, camera });
+            }
+        }
+    }
+);
+
+/// Reads macOS's answer for the app and never asks for one. Restricted (1) and denied (2) are both no.
+fn system_denied(media: &str) -> bool {
+    // WebKit loads AVFoundation before any page can be refused.
+    let Some(device) = AnyClass::get(c"AVCaptureDevice") else { return false };
+    let media = NSString::from_str(media);
+    // SAFETY: a class method taking an AVMediaType string and returning an NSInteger.
+    let status: isize = unsafe { msg_send![device, authorizationStatusForMediaType: &*media] };
+    status == 1 || status == 2
+}
+
+pub fn watch(web: &WKWebView, listener: impl Fn(Signal) + 'static) {
+    guard(web);
+    PAGES.with_borrow_mut(|p| p.insert(key(web), Rc::new(listener)));
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // SAFETY: main thread. A popup shares its opener's controller, and adding a name twice throws.
+    unsafe {
+        let controller = web.configuration().userContentController();
+        let handler: Retained<RefusalHandler> = msg_send![RefusalHandler::alloc(mtm), init];
+        let name = NSString::from_str(CHANNEL);
+        controller.removeScriptMessageHandlerForName(&name);
+        controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*handler), &name);
+    }
+}
+
+/// The page is going away: whatever it still waits for is refused.
+pub fn unwatch(web: &WKWebView) {
+    PAGES.with_borrow_mut(|p| p.remove(&key(web)));
+    let left: Vec<u64> = HELD.with_borrow(|h| h.iter().filter(|(_, (w, _))| *w == key(web)).map(|(id, _)| *id).collect());
+    for id in left { answer(id, false); }
+}
+
+/// WebKit throws if a request is dropped unanswered, so each id is answered once and then forgotten.
+pub fn answer(id: u64, allow: bool) {
+    if let Some((_, reply)) = HELD.with_borrow_mut(|h| h.remove(&id)) {
+        reply.call((if allow { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
+    }
+}
+
+/// Ends capture. Muting afterwards matters: WebKit remembers a grant for the document and would start
+/// the next capture without asking, but it asks again for a muted page. Granting unmutes.
+pub fn stop(web: &WKWebView) {
+    // SAFETY: main thread, no completion needed.
+    unsafe {
+        for state in [WKMediaCaptureState::None, WKMediaCaptureState::Muted] {
+            web.setMicrophoneCaptureState_completionHandler(state, None);
+            web.setCameraCaptureState_completionHandler(state, None);
+        }
+    }
+}
+
+/// (microphone, camera). A muted device is still held by the page, so it counts.
+pub fn levels(web: &WKWebView) -> (bool, bool) {
+    // SAFETY: main thread property reads.
+    unsafe { (web.microphoneCaptureState() != WKMediaCaptureState::None, web.cameraCaptureState() != WKMediaCaptureState::None) }
+}

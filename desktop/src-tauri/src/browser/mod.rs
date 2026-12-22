@@ -18,6 +18,8 @@ mod types;
 mod backend_macos;
 #[cfg(target_os = "macos")]
 mod backend_failure_macos;
+#[cfg(target_os = "macos")]
+mod capture_macos;
 #[cfg(not(target_os = "macos"))]
 mod backend_stub;
 
@@ -68,7 +70,18 @@ pub fn init(app: &AppHandle<Wry>) {
         CoreConfig { data_dir: Some(data.clone()), server_alive: crate::preview_probe::url_answers, ..CoreConfig::new(bus.clone()) },
     );
     #[cfg(target_os = "macos")]
-    backend_failure_macos::watch_people();
+    {
+        backend_failure_macos::watch_people();
+        // #17761: before any page exists, so wry never gets to say yes, not even to the app's own UI
+        for view in app.webviews().into_values() {
+            let _ = view.with_webview(|pw| {
+                // SAFETY: Tauri supplies the live WKWebView on its main thread.
+                if !capture_macos::guard(unsafe { &*pw.inner().cast() }) {
+                    let _ = crate::changes::app_log("browser capture: no delegate to guard".into());
+                }
+            });
+        }
+    }
     app.manage(BrowserHandle(core.clone()));
     match socket::serve(core.clone()) {
         Ok(path) => {

@@ -1,7 +1,8 @@
 //! Add the optional WebKit failure callbacks missing from pinned wry 0.55.1.
 //! Existing delegate methods (policy, downloads, commit and finish) are never replaced.
 use super::backend_macos::Route;
-use super::types::{lock, BackendEvent, NavigationFailure};
+use super::capture_macos::{Origin, Signal};
+use super::types::{lock, BackendEvent, CaptureRequest, Devices, NavigationFailure, WebOrigin};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::MainThreadMarker;
@@ -69,6 +70,8 @@ pub(super) fn install(web: &WKWebView, route: Route) {
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didStartProvisionalNavigation:), start_imp, c"v@:@@".as_ptr());
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailProvisionalNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
+        let asks = route.clone();
+        super::capture_macos::watch(web, move |signal| asks.send(capture_event(signal)));
         lock(watching()).insert(web as *const WKWebView as usize, Watching { route, navigation: 0 });
         // WebKit caches optional delegate capabilities when the delegate is assigned.
         web.setNavigationDelegate(None);
@@ -108,6 +111,16 @@ fn page_under(event: &NSEvent) -> Option<Route> {
     }
 }
 
+fn capture_event(signal: Signal) -> BackendEvent {
+    let origin = |o: Origin| WebOrigin { scheme: o.scheme, host: o.host, port: o.port };
+    match signal {
+        Signal::Requested { id, microphone, camera, top, frame } =>
+            BackendEvent::CaptureRequested(CaptureRequest { id, devices: Devices { microphone, camera }, top: origin(top), frame: origin(frame) }),
+        Signal::SystemRefused { microphone, camera } => BackendEvent::CaptureSystemRefused(Devices { microphone, camera }),
+    }
+}
+
 pub(super) fn remove(web: &WKWebView) {
+    super::capture_macos::unwatch(web);
     lock(watching()).remove(&(web as *const WKWebView as usize));
 }
