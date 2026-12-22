@@ -28,7 +28,24 @@ fn prompts() -> &'static Mutex<HashMap<String, TrustPrompt>> {
 #[derive(Debug, PartialEq)]
 struct Dialog { folder: String, selected: usize, yes: usize, title: String, text: String, options: Vec<String> }
 
+const PERMISSION: &str = "Do you want to proceed?";
+
+/// Claude Code's tool permission prompt: the tool detail above the question, then numbered choices.
+/// The rows come from the same reader the hook-backed prompts use, so both agree on every label.
+fn permission_dialog(screen: &str) -> Option<Dialog> {
+    let (rows, selected) = crate::asks::permission_rows(screen)?;
+    let options: Vec<String> = rows.as_array()?.iter().filter_map(|r| r["label"].as_str().map(str::to_owned)).collect();
+    let lines: Vec<&str> = screen.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    let q = lines.iter().rposition(|s| *s == PERMISSION)?;
+    if !lines.get(q + 1)?.trim_start_matches(['❯', '›', '>']).trim_start().starts_with("1.") { return None; }
+    let mut detail: Vec<&str> = lines[..q].iter().rev().take(12).take_while(|s| !s.starts_with("────")).copied().collect();
+    detail.reverse();
+    Some(Dialog { folder: String::new(), selected, yes: 0, title: PERMISSION.into(),
+        text: crate::panes::screen_lines(&detail.join("\n")), options })
+}
+
 fn dialog(screen: &str) -> Option<Dialog> {
+    if let Some(d) = permission_dialog(screen) { return Some(d); }
     let rows: Vec<_> = screen.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
     let title = rows.iter().rposition(|s| matches!(*s, "Trust this folder?" | "Switch model?"))?;
     let model = rows[title] == "Switch model?";
@@ -63,11 +80,8 @@ fn keys(d: &Dialog, trust: bool) -> String {
 }
 
 fn choice_keys(d: &Dialog, target: usize) -> String {
-    match target.cmp(&d.selected) {
-        std::cmp::Ordering::Less => "\x1b[A\r",
-        std::cmp::Ordering::Greater => "\x1b[B\r",
-        std::cmp::Ordering::Equal => "\r",
-    }.into()
+    let (key, steps) = if target < d.selected { ("\x1b[A", d.selected - target) } else { ("\x1b[B", target - d.selected) };
+    format!("{}\r", key.repeat(steps))
 }
 
 #[tauri::command]
@@ -90,7 +104,7 @@ pub(crate) async fn startup_trust_answer(project: String, id: u64, trust: Option
         }
         let (data, accepted) = if p.binding.is_some() {
             let index = choice.filter(|i| *i < current.options.len()).ok_or("Choose an offered option.")?;
-            (choice_keys(&current, index), model_choice_accepted(&current.options[index])?)
+            (choice_keys(&current, index), current.title == PERMISSION || model_choice_accepted(&current.options[index])?)
         } else {
             let trust = trust.ok_or("Choose whether to trust this folder.")?;
             (keys(&current, trust), trust)
@@ -185,6 +199,61 @@ pub(crate) async fn wait(app: &tauri::AppHandle, project: &str, pane: &str) -> R
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+fn gone_twice(visible: bool, gone: &mut u8) -> bool {
+    if visible { *gone = 0; return false; }
+    *gone += 1;
+    *gone >= 2
+}
+
+/// A permission prompt that lives only in the terminal (#16346). Chat offers its real choices;
+/// nothing is sent until the operator picks one, and the card leaves with the native dialog.
+#[tauri::command]
+pub(crate) async fn chat_terminal_dialog(app: tauri::AppHandle, generation: u64, session_id: String) -> Result<(), String> {
+    let (binding, d) = tokio::task::spawn_blocking(move || {
+        let binding = crate::watchers::live_chat_binding(generation)?;
+        if binding.session_id != session_id || binding.seat != "orchestrator" || binding.agent != "claude" {
+            return Err("No Claude orchestrator prompt for this session.".to_string());
+        }
+        if crate::herdr::agent_status(&binding.pane).as_deref() != Some("blocked") {
+            return Err("The session is not waiting for input.".to_string());
+        }
+        let d = permission_dialog(&crate::panes::visible_screen_checked(&binding.pane)?)
+            .ok_or("No tool permission prompt is visible.")?;
+        if !binding.current() { return Err("Chat session changed.".to_string()); }
+        Ok((binding, d))
+    }).await.map_err(|e| e.to_string())??;
+    let project = binding.project.clone();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 33);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    {
+        let mut pending = crate::lock_or_recover(prompts());
+        if pending.contains_key(&project) { return Ok(()); }
+        let p = TrustPrompt { project: project.clone(), folder: String::new(), pane: binding.pane.clone(), id, answer: None,
+            title: d.title, text: d.text, options: d.options, binding: Some(binding.clone()) };
+        pending.insert(project.clone(), p.clone());
+        emit(&app, &project, Some(p));
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut gone = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let bound = binding.clone();
+            let seen = tokio::task::spawn_blocking(move || {
+                if !bound.current() { return None; }
+                Some(crate::panes::visible_screen_checked(&bound.pane).map(|s| permission_dialog(&s).is_some()).unwrap_or(true))
+            }).await.ok().flatten();
+            if seen.is_some_and(|visible| !gone_twice(visible, &mut gone)) { continue; }
+            let mut pending = crate::lock_or_recover(prompts());
+            if pending.get(&project).is_some_and(|p| p.id == id) {
+                pending.remove(&project);
+                emit(&app, &project, None);
+            }
+            return;
+        }
+    });
+    Ok(())
 }
 
 fn model_choice_accepted(label: &str) -> Result<bool, String> {
@@ -286,6 +355,23 @@ mod tests {
         assert!(dialog(&MODEL.replace("Switch model?", "Allow Bash?")).is_none());
         let d = dialog("Switch model?\n❯ Switch\nCancel\nEnter to confirm · Esc to cancel").unwrap();
         assert_eq!(d.options, ["Switch", "Cancel"]);
+    }
+    const PERMISSION_SCREEN: &str = "────────────\n Bash command\n   touch scratch-marker.txt\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for touch commands\n   3. No\n Esc to cancel · Tab to amend";
+    #[test]
+    fn terminal_only_permission_prompt_is_read_with_its_real_choices() {
+        let d = dialog(PERMISSION_SCREEN).unwrap();
+        assert_eq!(d.title, "Do you want to proceed?");
+        assert!(d.text.contains("touch scratch-marker.txt"));
+        assert_eq!(d.options, ["Yes", "Yes, and don't ask again for touch commands", "No"]);
+        assert_eq!(choice_keys(&d, 0), "\r");
+        assert_eq!(choice_keys(&d, 2), "\x1b[B\x1b[B\r");
+        assert!(dialog(&format!("{PERMISSION_SCREEN}\nReady for your prompt")).is_none());
+        assert!(dialog(&PERMISSION_SCREEN.replace('❯', " ")).is_none());
+        let mut gone = 0;
+        assert!(!gone_twice(false, &mut gone));
+        assert!(!gone_twice(true, &mut gone));
+        assert!(!gone_twice(false, &mut gone));
+        assert!(gone_twice(false, &mut gone));
     }
     #[test]
     fn model_cancel_is_not_reported_as_a_successful_switch() {

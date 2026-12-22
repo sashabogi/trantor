@@ -99,6 +99,21 @@ describe("Claude model confirmation", () => {
     </>));
     expect(buttons()).toHaveLength(2);
   });
+  it("shows a terminal-only tool permission prompt with its real choices and never answers on its own", async () => {
+    const permission: TrustPrompt = { project: "alpha", folder: "", id: 11, title: "Do you want to proceed?",
+      text: "Bash command\ntouch scratch-marker.txt", options: ["Yes", "Yes, and don't ask again", "No"] };
+    mocks.invoke.mockResolvedValue(permission);
+    await act(async () => root.render(<><ChatTrust />
+      <WakeLine trustInvoke={mocks.invoke} trustListen={mocks.listen} project="alpha" state={undefined}
+        startedAt={undefined} hint={false} onRetry={() => {}} onDismiss={() => {}} onDismissHint={() => {}} onNavigate={() => {}} /></>));
+    expect(host.textContent).toContain("touch scratch-marker.txt");
+    expect(buttons().map(b => b.getAttribute("aria-label"))).toEqual(
+      ["Permission: Yes", "Permission: Yes, and don't ask again", "Permission: No"]);
+    expect(mocks.invoke).not.toHaveBeenCalledWith("startup_trust_answer", expect.anything());
+    await act(async () => buttons()[2].click());
+    expect(mocks.invoke).toHaveBeenCalledWith("startup_trust_answer", { project: "alpha", id: 11, choice: 2 });
+  });
+
   it.each([0, 1])("sends only the chosen option %s and waits for dismissal", async choice => {
     await act(async () => root.render(<StartupTrust prompt={modelPrompt} invokeFn={mocks.invoke} />));
     expect(host.textContent).toContain("Switch model?");

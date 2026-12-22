@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { StartupTrust, useStartupTrust, type TrustListen } from "../../../features/genesis/StartupTrust";
+import { StartupTrust, isChoiceDialog, useStartupTrust, type TrustListen } from "../../../features/genesis/StartupTrust";
 import { Icon as UIIcon } from "../../ui/Icon";
 // The wake, said plainly: a Workspace status line and a one-line shell notice (#13984).
 import { useEffect, useState } from "react";
@@ -40,7 +40,7 @@ export function WakeLine({ project, state, startedAt, hint, onRetry, onDismiss, 
     return () => clearInterval(timer);
   }, [flying, project, startedAt]);
   const line = wakeStatusLine(state, flying ? elapsed : undefined);
-  if (trust && trust.title !== "Switch model?") return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
+  if (trust && !isChoiceDialog(trust)) return <div role="status" aria-label={`${project} start status`}><StartupTrust key={trust.id} prompt={trust} invokeFn={trustInvoke} /></div>;
   if (!line && !hint) return null;
   return (
     <div role="status" aria-label={`${project} start status`}

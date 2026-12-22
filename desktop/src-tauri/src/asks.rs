@@ -998,7 +998,7 @@ fn numbered_option(row: &str) -> Option<(usize, &str)> {
 
 // PermissionRequest supplies identity and command, but Claude chooses the rows at render time.
 // Read only the final, numbered dialog. Never interpret transcript lines as permission choices.
-fn permission_rows(screen: &str) -> Option<(serde_json::Value, usize)> {
+pub(crate) fn permission_rows(screen: &str) -> Option<(serde_json::Value, usize)> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).filter(|row| !row.is_empty()).collect();
     let footer = rows.iter().rposition(|row| row.to_ascii_lowercase().contains("esc to cancel"))?;
     if footer + 1 != rows.len() { return None; }

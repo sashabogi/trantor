@@ -1116,6 +1116,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     setPreview("");
     if (!unknown || !active || !binding) return;
     let reading = true;
+    // A Claude permission prompt that lives only in the terminal is offered with its real choices (#16346).
+    invokeFn("chat_terminal_dialog", { generation: active.generation, sessionId: binding.sessionId }).catch(() => {});
     invokeFn<string>("chat_prompt_screen", { generation: active.generation, sessionId: binding.sessionId })
       .then(text => { if (reading) setPreview(text); })
       .catch(() => { /* Open Terminal remains available if the read fails. */ });

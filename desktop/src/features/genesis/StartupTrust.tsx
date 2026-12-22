@@ -8,6 +8,9 @@ type TrustEvent = { project: string; prompt: TrustPrompt | null };
 
 export type TrustListen = <T>(event: string, callback: (event: { payload: T }) => void) => Promise<() => void>;
 
+/** Folder trust is the startup question; every other Claude Code dialog carries its own choices. */
+export const isChoiceDialog = (prompt: TrustPrompt) => !!prompt.title && prompt.title !== "Trust this folder?";
+
 export function useStartupTrust(project: string, invokeFn = invoke, listenFn: TrustListen = listen) {
   const [prompt, setPrompt] = useState<TrustPrompt | null>(null);
   useEffect(() => {
@@ -30,7 +33,8 @@ export function StartupTrust({ prompt, invokeFn = invoke }: { prompt: TrustPromp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [answered, setAnswered] = useState<boolean | null>(null);
-  const model = prompt.title === "Switch model?";
+  const model = isChoiceDialog(prompt);
+  const kind = prompt.title === "Switch model?" ? "Switch model" : "Permission";
   async function answer(trust: boolean, choice?: number) {
     if (busy || answered !== null) return;
     setBusy(true);
@@ -41,10 +45,10 @@ export function StartupTrust({ prompt, invokeFn = invoke }: { prompt: TrustPromp
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
-  return <div role="group" aria-label={model ? "Model switch" : "Folder trust"} className="flex flex-wrap items-center gap-2 p-3 text-v2-body">
+  return <div role="group" aria-label={!model ? "Folder trust" : kind === "Permission" ? "Tool permission" : "Model switch"} className="flex flex-wrap items-center gap-2 p-3 text-v2-body">
     <span>{prompt.title ?? "Trust this folder?"} {!model && <strong className="break-all">{prompt.folder}</strong>}</span>
-    {model && <span>{prompt.text}</span>}
-    {model ? prompt.options?.map((label, choice) => <Button key={choice} aria-label={`Switch model: ${label}`} onClick={() => void answer(true, choice)}
+    {model && prompt.text && <pre className="m-0 w-full whitespace-pre-wrap break-words text-v2-small">{prompt.text}</pre>}
+    {model ? prompt.options?.map((label, choice) => <Button key={choice} aria-label={`${kind}: ${label}`} onClick={() => void answer(true, choice)}
       disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>{label}</Button>) : <>
     <Button onClick={() => void answer(true)} disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>Trust this folder</Button>
     <Button onClick={() => void answer(false)} disabledReason={busy || answered !== null ? "Waiting for Claude Code" : null}>Don't trust</Button></>}
