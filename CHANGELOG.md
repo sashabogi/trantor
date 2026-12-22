@@ -4,6 +4,10 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.141 (2026-12-22)
+
+- Messages you send from your phone reach the orchestrator again. Your Mac now tells the hub which session it is relaying as soon as it reattaches, so a message can't be refused as "the session changed".
+
 ## Trantor 2.1.140 (2026-12-21)
 
 - When Claude Code asks whether to trust a project's folder, Trantor shows the question with Trust and Don't trust buttons instead of timing out. Try again no longer reopens Claude Code over a question that's still waiting for you.
