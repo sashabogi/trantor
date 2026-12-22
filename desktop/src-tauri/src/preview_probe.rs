@@ -34,14 +34,29 @@ pub(crate) fn loopback_addrs(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
     Some(vec![SocketAddr::from(([127, 0, 0, 1], port)), SocketAddr::from(([0u16, 0, 0, 0, 0, 0, 0, 1], port))])
 }
 
+pub(crate) fn plain_host(host: &str) -> bool {
+    matches!(bare(host).as_str(), "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "::")
+}
+
+/// Whether a page's address is on the server at `url`. "localhost" is every loopback address, but
+/// 127.0.0.1 and ::1 can be two programs on one port (#17679).
+pub(crate) fn served_by(page: &str, url: &str) -> bool {
+    let host = |raw: &str| tauri::Url::parse(raw).ok().and_then(|u| u.host_str().map(bare)).unwrap_or_default();
+    let (page_host, url_host) = (host(page), host(url));
+    server_key(page).is_some_and(|key| server_key(url) == Some(key)) && (url_host == "localhost" || page_host == url_host)
+}
+
+/// The front page of an address. Trantor opens and captures only this on its own, never an announced
+/// path or query, which may be a one-time link (#17679).
+pub(crate) fn front_page(url: &str) -> Option<String> {
+    tauri::Url::parse(url).ok()?.join("/").ok().map(String::from)
+}
+
 /// One key per server: the usual names for loopback share a port, any other host is its own.
 pub(crate) fn server_key(url: &str) -> Option<String> {
     let url = tauri::Url::parse(url).ok()?;
     let (host, port) = (bare(url.host_str()?), url.port_or_known_default()?);
-    Some(match host.as_str() {
-        "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "::" => format!(":{port}"),
-        _ => format!("{host}:{port}"),
-    })
+    Some(if plain_host(&host) { format!(":{port}") } else { format!("{host}:{port}") })
 }
 
 pub(crate) fn any_answers(addrs: &[SocketAddr]) -> bool {

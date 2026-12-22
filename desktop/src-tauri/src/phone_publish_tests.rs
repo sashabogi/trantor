@@ -28,6 +28,8 @@ fn targets_are_local_and_keep_the_source() {
     let named: Preview = serde_json::from_value(json!({"seat":"orchestrator","url":"http://my-shop.localhost:1355/","title":"App","port":3000})).unwrap();
     assert!(same_server(&named, &p));
     assert!(!same_server(&named, &Preview { url: "http://localhost:3001/".into(), ..preview() }));
+    phone_preview_targets("front-page-test".into(), vec![Preview { url: "http://localhost:3000/login?token=once#x".into(), ..preview() }]).unwrap();
+    assert_eq!(crate::lock_or_recover(&INPUTS).remove("front-page-test").unwrap()[0].url, "http://localhost:3000/", "a one-time link is never captured");
     let body = target_body("demo", "phone-1", &p, "Mac").unwrap();
     assert_eq!(body["port"], 3000);
     assert_eq!(body["seat"], "codex-14");

@@ -1762,7 +1762,7 @@ fn a_stop_closes_untouched_pages_and_keeps_the_ones_a_person_used() {
     let r = rig_at("http://localhost:3000/");
     r.core.create_page("p", Some("https://example.com/"), false, true).expect("other");
     set_eval(&r, |_| "false".into());
-    let urls = ["http://127.0.0.1:3000/".to_string()];
+    let urls = ["http://localhost:3000/".to_string()];
     assert_eq!(r.core.server_stopped("p", &urls), Ok(false));
     assert_eq!(r.core.state("p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["https://example.com/"]);
     let r = rig_at("http://localhost:3000/");
@@ -1781,4 +1781,39 @@ fn a_stop_leaves_a_page_an_agent_is_driving() {
         Ok(json!({}))
     }).expect("driven");
     assert_eq!(r.core.state("p").pages.len(), 1);
+}
+
+#[test]
+fn a_persons_use_is_saved_when_it_happens_and_old_lists_count_as_used() {
+    let dir = tmp("person");
+    let r = rig_on(&dir);
+    r.core.create_page("p", Some("http://localhost:3000/"), false, true).expect("page");
+    assert!(!saved(&dir, "p").pages[0].used);
+    r.core.apply_event("p", BackendEvent::PersonUsed);
+    // Nothing else ran: no hibernation, no quit.
+    assert!(saved(&dir, "p").pages[0].used);
+    let old: SavedPages = serde_json::from_str(r#"{"pages":[{"url":"http://localhost:3000/","title":"Shop"}],"active":0}"#).expect("old list");
+    assert!(old.pages[0].used);
+}
+
+#[test]
+fn a_found_server_opens_only_in_an_empty_browser() {
+    let r = rig();
+    assert_eq!(r.core.open_if_empty("p", "http://localhost:3000/"), Ok(true));
+    assert_eq!(r.core.open_if_empty("p", "http://localhost:4000/"), Ok(false));
+    let st = r.core.state("p");
+    assert_eq!((st.pages.len(), st.url.as_str()), (1, "http://localhost:3000/"));
+    // Saved pages count too, before the tab has loaded them.
+    let (_dir, b) = relaunched("found");
+    assert_eq!(b.core.open_if_empty("p", "http://localhost:4000/"), Ok(false));
+    assert_eq!(opens(&b), 0);
+}
+
+#[test]
+fn a_stop_on_one_loopback_address_leaves_the_other_programs_page() {
+    let r = rig_at("http://[::1]:3000/");
+    r.core.create_page("p", Some("http://127.0.0.1:3000/"), false, true).expect("four");
+    set_eval(&r, |_| "false".into());
+    assert_eq!(r.core.server_stopped("p", &["http://127.0.0.1:3000/".to_string()]), Ok(false));
+    assert_eq!(r.core.state("p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["http://[::1]:3000/"]);
 }

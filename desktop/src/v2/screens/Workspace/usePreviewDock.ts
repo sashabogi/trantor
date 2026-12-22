@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openInBrowserTab } from "../../shell/openInBrowserTab";
+import { openFoundServer, openInBrowserTab } from "../../shell/openInBrowserTab";
 import { BROWSER_REVEAL_EVENT, BROWSER_STATE_EVENT, type BrowserState } from "./browserModel";
 import { autoPreviewEnabled, usePreviewColumn } from "./chatColumnState";
 import { previewKey, previewStore, serverUrls, servesUrl, type SeatPreview } from "./previewStore";
@@ -73,10 +73,12 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
     }
   }, [project, previews]);
   const active = running.find(matching) ?? previews.find(p => kept.has(previewKey(p)) && matching(p));
-  const choose = useCallback(async (preview: SeatPreview, auto = false) => {
+  // The page the operator typed or opened is a server they vouch for.
+  useEffect(() => { if (URL.canParse(url)) previewStore.trust(project, url); }, [project, url]);
+  const choose = useCallback(async (preview: SeatPreview) => {
     if (!preview.running || preview.machine) return;
     try {
-      await openInBrowserTab(project, preview.url, auto);
+      await openInBrowserTab(project, preview.url);
       previewStore.opened(project, preview.seat, preview.url);
     } catch {
       setHeld(h => h.project === project ? { ...h, error: "Could not open preview. Select the server to retry." } : h);
@@ -88,20 +90,20 @@ export function usePreviewDock(project: string, previews: SeatPreview[], onRevea
     const fresh = offered.filter(p => !seen.current.has(previewKey(p)));
     seen.current = new Set(offered.map(previewKey));
     if (!fresh.length || !autoPreviewEnabled()) return;
-    const started = fresh.filter(p => !p.already).pop();
-    if (started) { void choose(started, true); return; }
-    // A server that was already running is shown only when it would not replace an open page.
-    void invoke<BrowserState | null>("browser_state", { project }).catch(() => null).then(known => {
-      if (known && !browserHasPage(known)) void choose(fresh[fresh.length - 1], true);
-    });
-  }, [project, previews, choose]);
+    const found = fresh[fresh.length - 1];
+    // It never navigates or covers a page that exists. The offer stays until the operator takes it.
+    void openFoundServer(project, found.url).then(opened => {
+      if (opened) previewStore.opened(project, found.seat, found.url);
+    }).catch(() => {});
+  }, [project, previews]);
+  const offers = running.filter(p => p.offered && (p !== active || p.returned)).slice(-3);
   const follow = (seat: string) => {
     const target = running.filter(p => p.seat === seat).pop();
     if (!target) return;
     if (active === target) reveal();
     else void choose(target);
   };
-  return { open, setOpen, present, running, active, choose, follow, error: current ? held.error : "" };
+  return { open, setOpen, present, running, offers, active, choose, follow, error: current ? held.error : "" };
 }
 
 export type PreviewDock = ReturnType<typeof usePreviewDock>;

@@ -61,6 +61,73 @@ fn two_programs_on_one_port_get_their_own_addresses() {
     assert_eq!(reach(&workers[1], &workers).unwrap().1, "localhost");
 }
 
+#[tokio::test]
+async fn worktrees_outside_the_checkout_belong_to_the_project() {
+    let t = Temp::new("trees");
+    let repo = t.dir("dev/shop");
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success());
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&["worktree", "add", "-q", "../../elsewhere/fix"]);
+    let mut places = Places::at("shop", Some(repo.clone()), t.0.join("wt/shop"), &t.0.join("dev"));
+    let web = t.0.join("elsewhere/fix/web");
+    assert_eq!(places.seat_of(&web), None);
+    places.trees = worktrees(&repo).await;
+    assert_eq!(places.seat_of(&web).as_deref(), Some("orchestrator"));
+    assert_eq!(places.seat_of(&t.0.join("elsewhere/fixture")), None);
+    // A project that is a folder of a larger repository doesn't claim the rest of it.
+    assert!(worktrees(&t.dir("dev/shop/packages/a")).await.is_empty());
+}
+
+fn how(args: &[&str], env: &[&str]) -> Started {
+    Started { args: args.iter().map(|a| a.to_string()).collect(), debug_env: env.iter().map(|e| e.to_string()).collect() }
+}
+
+#[test]
+fn debuggers_and_login_callbacks_are_left_alone() {
+    let at = |command: &str, port: u16| Listener { command: command.into(), ..row(1, "127.0.0.1", port) };
+    let plain = how(&["node", "server.js"], &[]);
+    assert!(!leave_alone(&at("node", 3000), &plain));
+    assert!(leave_alone(&at("node", 9229), &plain) && leave_alone(&at("bun", 6499), &plain) && leave_alone(&at("Electron", 9222), &plain));
+    // The debug port is left alone, and the page the same program serves is not.
+    for how in [how(&["node", "--inspect=127.0.0.1:4555", "server.js"], &[]), how(&["next-server"], &["NODE_OPTIONS=--max-old-space-size=4096 --inspect-brk=4555"]),
+        how(&["bun", "x.ts"], &["BUN_INSPECT=ws://localhost:4555/abc"]), how(&["python3", "-m", "debugpy", "--listen", "127.0.0.1:4555", "manage.py"], &[]),
+        how(&["Electron", "--remote-debugging-port=4555", "."], &[]), how(&["java", "-agentlib:jdwp=transport=dt_socket,server=y,address=*:4555"], &[])] {
+        assert!(leave_alone(&at("node", 4555), &how), "{how:?}");
+        assert!(!leave_alone(&at("node", 3000), &how), "{how:?}");
+    }
+    assert!(leave_alone(&at("node", 3000), &how(&["node", "--inspect=0", "server.js"], &[])), "any port could be the debugger's");
+    assert!(leave_alone(&at("Python", 3000), &how(&["python3", "/x/debugpy/adapter", "--port", "1"], &[])));
+    assert!(leave_alone(&at("node", 8976), &how(&["node", "/x/bin/wrangler", "login"], &[])));
+    assert!(leave_alone(&at("node", 3334), &how(&["node", "/x/bin/mcp-remote", "https://example.com"], &[])));
+    assert!(!leave_alone(&at("node", 3000), &how(&["node", "/x/apps/login/server.js"], &[])));
+}
+
+#[test]
+fn process_arguments_are_read_from_the_kernel_layout() {
+    let mut raw = 2i32.to_ne_bytes().to_vec();
+    raw.extend_from_slice(b"/opt/bin/node\0\0\0\0node\0server.js\0HOME=/x\0TOKEN=secret\0NODE_OPTIONS=--inspect=4555\0\0junk");
+    assert_eq!(parse_procargs(&raw), Some(how(&["node", "server.js"], &["NODE_OPTIONS=--inspect=4555"])));
+    assert_eq!(parse_procargs(&[1, 0]), None);
+}
+
+#[test]
+fn a_refusal_is_asked_again_at_one_three_and_ten_minutes_then_never() {
+    let start = Instant::now();
+    let minutes = |n: u64| start + Duration::from_secs(n * 60);
+    let mut check = Check::default();
+    assert!(check.due(start) && check.undecided());
+    check.record(Answer::NotPage, start);
+    assert!(!check.due(start + Duration::from_secs(59)) && check.due(minutes(1)) && !check.undecided());
+    check.record(Answer::Silent, minutes(1));
+    assert!(!check.due(minutes(3)) && check.due(minutes(4)) && check.undecided());
+    check.record(Answer::NotPage, minutes(4));
+    assert!(!check.due(minutes(13)) && check.due(minutes(14)));
+    check.record(Answer::Silent, minutes(14));
+    assert!(!check.due(minutes(100_000)) && !check.undecided());
+}
+
 #[test]
 fn a_server_belongs_to_the_checkout_or_worktree_it_runs_in() {
     let t = Temp::new("places");
@@ -127,9 +194,27 @@ mod live {
         fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
     }
 
+    /// Below the range macOS hands out for "any port", which discovery leaves alone.
     fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        loop {
+            let port = rand::random_range(20_000..40_000);
+            if ["127.0.0.1", "::1", "0.0.0.0"].iter().all(|ip| std::net::TcpListener::bind((*ip, port)).is_ok()) { return port; }
+        }
     }
+
+    /// Scans as the app does, at pretend times.
+    struct Looking { finder: Finder, places: Places, names: Names, own: Vec<u16>, trusted: Vec<u16>, start: Instant }
+    impl Looking {
+        fn at(places: Places) -> Self {
+            Looking { finder: Finder::default(), places, names: Names::default(), own: vec![], trusted: vec![], start: Instant::now() }
+        }
+        async fn after(&mut self, seconds: u64, all: &[Listener]) -> Scan {
+            let around = Around { places: &self.places, names: &self.names, own: &self.own, trusted: &self.trusted };
+            self.finder.scan(all, &around, self.start + Duration::from_secs(seconds), platform::cwd, platform::started).await
+        }
+    }
+    fn gets(dir: &Path) -> usize { std::fs::read_to_string(dir.join("start.log")).unwrap().matches("\"GET /").count() }
+    fn urls(scan: &Scan) -> Vec<String> { scan.servers.iter().map(|s| s.url.clone()).collect() }
 
     fn python(dir: &Path, args: &[&str]) -> Running {
         let log = std::fs::File::create(dir.join("start.log")).unwrap();
@@ -161,28 +246,29 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()";
         let _api = python(&checkout, &["-c", API, &text[2], "application/json", "{}"]);
         let _other = python(&elsewhere, &["-m", "http.server", &text[3]]);
         let all = listening(&ports).await;
-        let mut finder = Finder::default();
-        let mut scan = Scan::default();
-        for _ in 0..3 {
-            scan = finder.scan(&all, &places, &Names::default(), &[], platform::cwd).await;
-            if scan.waiting.is_empty() { break; }
-        }
+        let mut looking = Looking::at(places);
+        // One look proves nothing: a login callback may be gone by the next one.
+        let first = looking.after(0, &all).await;
+        assert!(first.servers.is_empty() && first.waiting.contains(&ports[0]));
+        looking.after(1, &all).await;
+        assert_eq!(gets(&checkout), 0);
+        let scan = looking.after(12, &all).await;
         let mut found: Vec<_> = scan.servers.iter().map(|s| (s.port, s.seat.as_str(), s.url.clone())).collect();
         found.sort();
         let mut wanted = vec![(ports[0], "orchestrator", format!("http://localhost:{}/", ports[0])), (ports[1], "codex-8", format!("http://localhost:{}/", ports[1]))];
         wanted.sort();
         assert_eq!(found, wanted);
         // One GET per process and port: a second scan asks nothing, and a stop is seen at once.
-        let asked = std::fs::read_to_string(checkout.join("start.log")).unwrap().matches("GET /").count();
-        finder.scan(&all, &places, &Names::default(), &[], platform::cwd).await;
-        assert_eq!(std::fs::read_to_string(checkout.join("start.log")).unwrap().matches("GET /").count(), asked);
+        looking.after(24, &all).await;
+        assert_eq!(gets(&elsewhere), 0);
+        assert_eq!(gets(&seat), 1);
         drop(web);
         let after = platform::listeners().await.unwrap();
-        let scan = finder.scan(&after, &places, &Names::default(), &[], platform::cwd).await;
+        let scan = looking.after(36, &after).await;
         assert!(!scan.servers.iter().any(|s| s.port == ports[0]) && !scan.waiting.contains(&ports[0]));
         // The hub's port is never offered, even from inside the checkout.
-        let own = finder.scan(&after, &places, &Names::default(), &[ports[1]], platform::cwd).await;
-        assert!(own.servers.is_empty());
+        looking.own = vec![ports[1]];
+        assert!(looking.after(48, &after).await.servers.is_empty());
     }
 
     #[tokio::test]
@@ -194,24 +280,92 @@ http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()";
         let _web = python(&checkout, &["-m", "http.server", &port.to_string()]);
         let front = python(&t.dir("proxy"), &["-c", API, &proxy.to_string(), "text/html", "<html>"]);
         let all = listening(&[port, proxy]).await;
-        let names = Names { proxy: Some(proxy), by_port: HashMap::from([(port, "shop.localhost".to_owned())]) };
-        let mut finder = Finder::default();
-        let named = finder.scan(&all, &places, &names, &[], platform::cwd).await;
-        assert_eq!(named.servers.iter().map(|s| s.url.clone()).collect::<Vec<_>>(), [format!("http://shop.localhost:{proxy}/")]);
+        let mut looking = Looking::at(places);
+        looking.names = Names { proxy: Some(proxy), by_port: HashMap::from([(port, "shop.localhost".to_owned())]) };
+        looking.after(0, &all).await;
+        assert_eq!(urls(&looking.after(12, &all).await), [format!("http://shop.localhost:{proxy}/")]);
         drop(front);
-        let plain = finder.scan(&all, &places, &names, &[], platform::cwd).await;
-        assert_eq!(plain.servers.iter().map(|s| s.url.clone()).collect::<Vec<_>>(), [format!("http://localhost:{port}/")]);
+        assert_eq!(urls(&looking.after(24, &all).await), [format!("http://localhost:{port}/")]);
+    }
+
+    fn shop(t: &Temp) -> (PathBuf, Looking) {
+        let checkout = t.dir("dev/shop");
+        let places = Places::at("shop", Some(checkout.clone()), t.0.join("wt/shop"), &t.0.join("dev"));
+        (checkout, Looking::at(places))
     }
 
     #[tokio::test]
-    async fn an_announced_api_is_refused_and_a_page_is_not() {
-        let t = Temp::new("announced");
-        let (api, web) = (free_port(), free_port());
-        let _api = python(&t.dir("a"), &["-c", API, &api.to_string(), "application/json", "{}"]);
-        let _web = python(&t.dir("b"), &["-m", "http.server", &web.to_string()]);
-        listening(&[api, web]).await;
-        assert!(!announced_page(&format!("http://localhost:{api}/")).await);
-        assert!(announced_page(&format!("http://127.0.0.1:{web}/")).await);
-        assert!(!announced_page("http://example.com/").await);
+    async fn an_early_refusal_is_not_final_and_an_announcement_needs_no_question() {
+        let t = Temp::new("again");
+        let (checkout, mut looking) = shop(&t);
+        // Starts as an API and turns into a page once the file exists.
+        let port = free_port();
+        let code = API.replace("sys.argv[2]", "('text/html' if __import__('os').path.exists('ready') else 'application/json')");
+        let _web = python(&checkout, &["-c", &code, &port.to_string(), "", "{}"]);
+        let all = listening(&[port]).await;
+        looking.after(0, &all).await;
+        assert!(looking.after(12, &all).await.servers.is_empty());
+        looking.trusted = vec![port];
+        assert_eq!(urls(&looking.after(24, &all).await), [format!("http://localhost:{port}/")]);
+        assert_eq!(gets(&checkout), 1, "an announced address is never fetched");
+        looking.trusted = vec![];
+        std::fs::write(checkout.join("ready"), "").unwrap();
+        assert!(looking.after(36, &all).await.servers.is_empty());
+        assert_eq!(urls(&looking.after(73, &all).await), [format!("http://localhost:{port}/")]);
+        assert_eq!(gets(&checkout), 2);
+    }
+
+    #[tokio::test]
+    async fn a_live_inspector_and_an_any_port_listener_are_never_connected_to() {
+        let t = Temp::new("debug");
+        let (checkout, mut looking) = shop(&t);
+        // This listener would record a connection, as a one-shot login callback would.
+        let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let debug = free_port();
+        let _web = python(&checkout, &["-c", &format!("{API}\n"), &debug.to_string(), "text/html", "<html>", &format!("--inspect-port={debug}")]);
+        let mut all = listening(&[debug]).await;
+        let pid = all.iter().find(|l| l.port == debug).unwrap().pid;
+        all.push(Listener { pid, command: "Python".into(), bind: V4, port: trap.local_addr().unwrap().port() });
+        for seconds in [0, 12, 100, 1000] {
+            let scan = looking.after(seconds, &all).await;
+            assert!(scan.servers.is_empty() && scan.waiting.is_empty());
+        }
+        assert_eq!(gets(&checkout), 0);
+        assert!(trap.accept().is_err(), "nobody connected");
+    }
+
+    #[tokio::test]
+    async fn one_port_held_by_two_programs_is_two_servers() {
+        let t = Temp::new("two");
+        let (checkout, mut looking) = shop(&t);
+        let port = free_port();
+        let _four = python(&checkout, &["-m", "http.server", &port.to_string(), "--bind", "127.0.0.1"]);
+        let _six = python(&t.dir("dev/shop/six"), &["-m", "http.server", &port.to_string(), "--bind", "::1"]);
+        let mut all = listening(&[port]).await;
+        for _ in 0..100 {
+            if all.iter().filter(|l| l.port == port).count() == 2 { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            all = listening(&[port]).await;
+        }
+        looking.after(0, &all).await;
+        let scan = looking.after(12, &all).await;
+        let mut found: Vec<_> = scan.servers.iter().map(|s| (s.url.as_str(), s.address.as_str(), s.shared)).collect();
+        found.sort();
+        assert_eq!(found, [(format!("http://127.0.0.1:{port}/").as_str(), "127.0.0.1", true), (format!("http://[::1]:{port}/").as_str(), "::1", true)]);
+    }
+
+    #[tokio::test]
+    async fn an_https_server_is_not_offered_until_it_is_announced() {
+        let t = Temp::new("tls");
+        let (checkout, mut looking) = shop(&t);
+        assert!(Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-days", "2", "-subj", "/CN=localhost"])
+            .current_dir(&checkout).output().unwrap().status.success());
+        let port = free_port();
+        let _web = python(&checkout, &["-c", "import http.server,ssl,sys\ns=http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),http.server.SimpleHTTPRequestHandler)\n\
+c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain('c.pem','k.pem')\ns.socket=c.wrap_socket(s.socket,server_side=True);s.serve_forever()", &port.to_string()]);
+        let all = listening(&[port]).await;
+        looking.after(0, &all).await;
+        assert!(looking.after(12, &all).await.servers.is_empty());
     }
 }

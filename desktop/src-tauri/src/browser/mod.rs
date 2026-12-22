@@ -67,6 +67,8 @@ pub fn init(app: &AppHandle<Wry>) {
         FrameStore::load(data.join("frames.json")),
         CoreConfig { data_dir: Some(data.clone()), server_alive: crate::preview_probe::url_answers, ..CoreConfig::new(bus.clone()) },
     );
+    #[cfg(target_os = "macos")]
+    backend_failure_macos::watch_people();
     app.manage(BrowserHandle(core.clone()));
     match socket::serve(core.clone()) {
         Ok(path) => {

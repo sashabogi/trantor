@@ -7,9 +7,12 @@ export type SeatPreview = BrowserPreview & { seat: string; label: string; tool: 
   port?: number;
   /** A terminal printed this address, so it stays when finding servers by process is turned off. */
   announced?: boolean;
-  /** It was running before this project was first looked at, so it never takes over an open page. */
-  already?: boolean };
-export type LocalServer = { seat: string; port: number; url: string; tool: string };
+  /** The loopback address it answers on, and whether another program has the same port on another. */
+  address?: string;
+  shared?: boolean;
+  /** It came back after a stop, so its open page may be out of date. */
+  returned?: boolean };
+export type LocalServer = { seat: string; port: number; url: string; tool: string; address: string; shared: boolean };
 /** One native scan: the pages found, and ports that listen but have not answered yet. */
 export type ServerScan = { servers: LocalServer[]; waiting: number[] };
 const EMPTY: SeatPreview[] = [];
@@ -31,18 +34,32 @@ const serverKey = (url: string) => {
   const parsed = new URL(url);
   return `${plainHost(url) ? "" : parsed.hostname}:${portOf(parsed)}`;
 };
+const literalHost = (address: string) => address.includes(":") ? `[${address}]` : address;
+/** The server's own address, never a proxy's name for it. */
+const ownUrl = (p: SeatPreview) => `http://${p.shared && p.address ? literalHost(p.address) : "localhost"}:${p.port}/`;
 /** Whether an address is this preview's server, by its own address or by the port behind it. */
 export const servesUrl = (p: SeatPreview, url: string) => {
   const key = serverKey(url);
+  const host = new URL(url).hostname;
+  // 127.0.0.1 and ::1 can be two programs on one port.
+  if (p.shared && p.address && plainHost(url) && host !== "localhost" && host !== literalHost(p.address)) return false;
   return !p.machine && (serverKey(p.url) === key || (p.port !== undefined && key === `:${p.port}`));
 };
 /** The addresses a page of this server may be open on. */
-export const serverUrls = (p: SeatPreview) => p.port === undefined ? [p.url] : [p.url, `http://localhost:${p.port}/`];
+export const serverUrls = (p: SeatPreview) => p.port === undefined ? [p.url] : [p.url, ownUrl(p)];
+const isServer = (p: SeatPreview, server: LocalServer) => {
+  if (p.machine) return false;
+  if (p.port !== undefined) return p.port === server.port && (p.address === server.address || (!p.shared && !server.shared));
+  if (server.shared && plainHost(p.url)) {
+    return portOf(new URL(p.url)) === server.port && ["localhost", literalHost(server.address)].includes(new URL(p.url).hostname);
+  }
+  return servesUrl(p, server.url) || servesUrl(p, `http://localhost:${server.port}/`);
+};
 /** Stable while a server runs, new after it restarts. */
-export const previewKey = (p: SeatPreview) => `${p.started} ${serverKey(p.url)}`;
+export const previewKey = (p: SeatPreview) => `${p.started} ${serverKey(p.url)} ${p.address ?? ""}`;
 export const originOf = (url: string) => new URL(url).origin;
 // A proxy can answer for a server that is gone, so a named address is checked at its own port.
-const probeOrigin = (p: SeatPreview) => p.port !== undefined && !plainHost(p.url) ? `http://localhost:${p.port}` : originOf(p.url);
+const probeOrigin = (p: SeatPreview) => p.port !== undefined && !plainHost(p.url) ? originOf(ownUrl(p)) : originOf(p.url);
 // The preview keeps its liveness check after its chip is consumed. Only local loopback is reachable.
 const probed = (p: SeatPreview) => p.running && !p.machine;
 export const previewNeedsProbe = (items: SeatPreview[]) => items.some(probed);
@@ -53,8 +70,8 @@ export function createPreviewStore() {
   const misses = new Map<string, number>();
   const inFlight = new Set<string>();
   const output = new Map<string, string>();
-  // Ports seen on a project's first scan, including ones still waiting for their first answer.
-  const early = new Map<string, Set<number>>();
+  // Ports a terminal announced or the operator opened, which discovery takes at their word.
+  const trusted = new Map<string, Set<number>>();
   const unseen = new Map<string, number>();
   const logKey = (project: string, seat: string) => project + "\n" + seat;
   const stopped = (project: string, p: SeatPreview): SeatPreview => {
@@ -69,8 +86,14 @@ export function createPreviewStore() {
     projects.set(project, items);
     for (const notify of listeners) notify();
   };
+  const trust = (project: string, url: string) => {
+    const address = new URL(url);
+    if (address.protocol === "http:" && plainHost(url)) trusted.set(project, (trusted.get(project) ?? new Set<number>()).add(portOf(address)));
+  };
   return {
     read,
+    trust,
+    trusted: (project: string) => [...trusted.get(project) ?? []],
     projects: () => [...projects.keys()],
     subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
     append(project: string, seat: string, text: string) {
@@ -81,6 +104,7 @@ export function createPreviewStore() {
     detect(project: string, seat: string, label: string, url: string, tool: string, machine?: string) {
       // One offer per server: two paths on the same origin are one dev server.
       const origin = originOf(url);
+      if (!machine) trust(project, url);
       const same = (p: SeatPreview) => (p.seat === seat && originOf(p.url) === origin)
         || (!machine && (p.seat === seat || p.port !== undefined) && servesUrl(p, url));
       const known = read(project).find(p => same(p) && p.running);
@@ -90,38 +114,38 @@ export function createPreviewStore() {
       }
       output.delete(logKey(project, seat));
       misses.delete(project + "\n" + origin);
-      publish(project, [...read(project).filter(p => !same(p)), { url, seat, label, tool, machine, started: Date.now(), note: "", running: true, offered: true, announced: true }]);
+      publish(project, [...read(project).filter(p => !same(p)), { url, seat, label, tool, machine, started: Date.now(), note: "", running: true, offered: true, announced: true, returned: read(project).some(same) }]);
     },
     // #17679: what the processes say. A server already known keeps its entry, address and open page.
     found(project: string, scan: ServerScan) {
-      const first = !early.has(project);
-      const known = early.get(project) ?? new Set([...scan.servers.map(s => s.port), ...scan.waiting]);
-      early.set(project, known);
       const before = read(project);
       let items = before;
       for (const server of scan.servers) {
-        unseen.delete(`${project}\n${server.port}`);
-        const same = (p: SeatPreview) => servesUrl(p, server.url) || servesUrl(p, `http://localhost:${server.port}/`);
+        unseen.delete(`${project}\n${server.port}\n${server.address}`);
+        const same = (p: SeatPreview) => isServer(p, server);
         const label = server.seat === CHECKOUT_SEAT ? "main checkout" : server.seat;
         const running = items.find(p => p.running && same(p));
         if (!running) {
-          items = [...items.filter(p => !same(p)), { ...server, label, started: Date.now(), note: "", running: true, offered: true,
-            already: first || known.has(server.port) }];
+          items = [...items.filter(p => !same(p)), { ...server, label, started: Date.now(), note: "", running: true, offered: true, returned: items.some(same) }];
           misses.delete(`${project}\n${probeOrigin(items[items.length - 1])}`);
           continue;
         }
         // The proxy that named it went away; the server did not.
-        const url = !plainHost(running.url) && plainHost(server.url) ? server.url : running.url;
-        const settled = running.port === server.port && running.seat === server.seat && running.url === url
+        let url = !plainHost(running.url) && plainHost(server.url) ? server.url : running.url;
+        if (server.shared && plainHost(url)) {
+          const literal = new URL(url);
+          literal.hostname = literalHost(server.address);
+          url = literal.href;
+        }
+        const settled = running.port === server.port && running.address === server.address && running.shared === server.shared && running.seat === server.seat && running.url === url
           && items.filter(same).length === 1;
         if (!settled) items = items.filter(p => p === running || !same(p))
-          .map(p => p === running ? { ...p, url, seat: server.seat, label, port: server.port } : p);
+          .map(p => p === running ? { ...p, url, seat: server.seat, label, port: server.port, address: server.address, shared: server.shared } : p);
       }
-      for (const port of [...known]) if (!scan.waiting.includes(port)) known.delete(port);
       // The port may now belong to another project, which a connect alone can't tell.
       items = items.map(p => {
-        if (!p.running || p.port === undefined || scan.waiting.includes(p.port) || scan.servers.some(s => s.port === p.port)) return p;
-        const key = `${project}\n${p.port}`;
+        if (!p.running || p.port === undefined || scan.waiting.includes(p.port) || scan.servers.some(s => isServer(p, s))) return p;
+        const key = `${project}\n${p.port}\n${p.address}`;
         const missed = (unseen.get(key) ?? 0) + 1;
         if (missed < PREVIEW_PROBE_MISSES) { unseen.set(key, missed); return p; }
         unseen.delete(key);
@@ -131,9 +155,8 @@ export function createPreviewStore() {
     },
     /** Finding servers by process was turned off: only what a terminal announced stays. */
     dropFound(project: string) {
-      early.delete(project);
       if (!read(project).some(p => p.port !== undefined)) return;
-      publish(project, read(project).filter(p => p.port === undefined || p.announced).map(p => ({ ...p, port: undefined })));
+      publish(project, read(project).filter(p => p.port === undefined || p.announced).map(p => ({ ...p, port: undefined, address: undefined, shared: undefined })));
     },
     forget(project: string, preview: SeatPreview) {
       const key = previewKey(preview);
@@ -227,8 +250,8 @@ export const previewPort = (p: SeatPreview) => {
   return url.port || (url.protocol === "https:" ? "443" : "80");
 };
 
-// #17679: an API announces its address too. Only a clear "not a page" from the app withholds it.
-const announcesPage = (url: string) => invoke<boolean | null>("preview_is_page", { url }).then(page => page !== false, () => true);
+// #17679: an announced address is taken at its word and never fetched. Only Trantor's own hub is left out.
+const announcesPage = (url: string) => invoke<boolean | null>("preview_own_address", { url }).then(own => own !== true, () => true);
 
 // A snapshot or reattached PTY may replay an old launch line. Confirm before reviving a stopped server.
 export async function confirmAnnouncement(project: string, seat: string, url: string, tool: string, current: () => boolean,

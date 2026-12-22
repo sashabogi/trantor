@@ -34,9 +34,6 @@ const CLOSE_HOST: &str = "trantor-close.invalid";
 /// navigation it fires no beforeunload); `open_popup` swallows it and reports `ZoomKey`.
 const ZOOM_HOST: &str = "trantor-zoom.invalid";
 const ZOOM_HOOK: &str = "(function(){try{if(window.top!==window)return;var o=window.open;document.addEventListener('keydown',function(e){if(!e.metaKey||e.ctrlKey||e.altKey)return;var k=e.key,s=(k==='='||k==='+')?'in':k==='-'?'out':k==='0'?'reset':k.toLowerCase()==='l'?'address':null;if(!s)return;e.preventDefault();e.stopPropagation();try{o.call(window,'https://trantor-zoom.invalid/'+s,'_blank')}catch(x){}},true);}catch(e){}})();";
-/// #17675: remembers, inside a page on this Mac, that a person clicked, typed or scrolled in it. It
-/// survives the page's own reloads; `scripts::PERSON_USED` reads it when the server stops.
-const USED_HOOK: &str = "(function(){try{if(window.top!==window||!/(^|\\.)localhost$|^127\\.|^\\[::1\\]$/.test(location.hostname))return;var u=function(e){if(e.isTrusted)try{sessionStorage.setItem('__trantor_used','1')}catch(x){}};['pointerdown','keydown','wheel'].forEach(function(t){document.addEventListener(t,u,{capture:true,passive:true})})}catch(e){}})();";
 const CLOSE_HOOK: &str = "(function(){try{window.close=function(){try{location.href='https://trantor-close.invalid/'}catch(e){}};}catch(e){}})();";
 
 const INSPECTOR_STARTS_ATTACHED: &str = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached";
@@ -633,8 +630,7 @@ impl Backend for MacBackend {
             let mut builder = WebviewBuilder::new(format!("bv-{}-{}", slug(project), page), WebviewUrl::External(parsed))
                 .user_agent(&spec.ua)
                 .data_store_identifier(store_id(project))
-                .initialization_script(ZOOM_HOOK)
-                .initialization_script(USED_HOOK);
+                .initialization_script(ZOOM_HOOK);
             if spec.popup {
                 builder = builder.initialization_script(CLOSE_HOOK);
             }

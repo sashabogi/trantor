@@ -174,6 +174,8 @@ pub enum BackendEvent {
     /// level, the rest are set only when they changed since the last sample.
     Observed { url: Option<String>, title: Option<String>, loading: bool, can_back: Option<bool>, can_forward: Option<bool> },
     PopoutClosed,
+    /// #17675: a person clicked, typed or scrolled in the page.
+    PersonUsed,
     /// #14598: Cmd+plus (1), Cmd+minus (-1) or Cmd+0 (0) pressed while the page had focus.
     ZoomKey(i8),
     /// #14561: the pop-out window's content size changed (sampled by the poller, since its

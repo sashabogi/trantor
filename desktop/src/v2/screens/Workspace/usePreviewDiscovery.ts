@@ -20,7 +20,7 @@ export function useLocalServers(project: string, enabled: boolean) {
       if (busy || !active()) return;
       busy = true;
       try {
-        const found = await invoke<ServerScan | null>("preview_servers", { project }).catch(() => null);
+        const found = await invoke<ServerScan | null>("preview_servers", { project, trusted: previewStore.trusted(project) }).catch(() => null);
         if (found && active()) previewStore.found(project, found);
       } finally { busy = false; }
     };

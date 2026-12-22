@@ -3,8 +3,8 @@
 
 use serde_json::Value;
 
-/// #17675: whether a person did anything in the page: the backend's hook, or WebKit's own record.
-pub const PERSON_USED: &str = "(function(){try{return !!(sessionStorage.getItem('__trantor_used')||(navigator.userActivation&&navigator.userActivation.hasBeenActive))}catch(e){return true}})()";
+/// #17675: whether a person did anything in the page: WebKit's own record, in case no event was seen.
+pub const PERSON_USED: &str = "(function(){try{return !!(navigator.userActivation&&navigator.userActivation.hasBeenActive)}catch(e){return true}})()";
 
 const FIND: &str = r#"
 function find(a){

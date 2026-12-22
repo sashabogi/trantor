@@ -2,10 +2,14 @@
 //! Existing delegate methods (policy, downloads, commit and finish) are never replaced.
 use super::backend_macos::Route;
 use super::types::{lock, BackendEvent, NavigationFailure};
+use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView};
 use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::WKWebView;
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
 struct Watching {
@@ -69,6 +73,38 @@ pub(super) fn install(web: &WKWebView, route: Route) {
         // WebKit caches optional delegate capabilities when the delegate is assigned.
         web.setNavigationDelegate(None);
         web.setNavigationDelegate(Some(&delegate));
+    }
+}
+
+/// #17675: reports a person's clicks, keys and scrolling in a page as they happen. AppKit only shows
+/// these for real input, so an agent's scripted click never counts.
+pub(super) fn watch_people() {
+    let seen = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit passes a live event on the main thread for the length of this call.
+        if let Some(route) = page_under(unsafe { event.as_ref() }) { route.send(BackendEvent::PersonUsed); }
+        event.as_ptr()
+    });
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::KeyDown | NSEventMask::ScrollWheel;
+    // SAFETY: the block returns the event it was given. The monitor lives as long as the app.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &seen) };
+    std::mem::forget(monitor);
+}
+
+/// The page an event is for: the focused view for a key, else the view under the pointer.
+fn page_under(event: &NSEvent) -> Option<Route> {
+    let window = event.window(MainThreadMarker::new()?)?;
+    let mut view = if event.r#type() == NSEventType::KeyDown {
+        window.firstResponder()?.downcast::<NSView>().ok()?
+    } else {
+        let content = window.contentView()?;
+        // SAFETY: hitTest wants a point in the superview's coordinates.
+        let frame = unsafe { content.superview() }?;
+        content.hitTest(frame.convertPoint_fromView(event.locationInWindow(), None))?
+    };
+    loop {
+        if let Some(entry) = lock(watching()).get(&(Retained::as_ptr(&view) as usize)) { return Some(entry.route.clone()); }
+        // SAFETY: walking up a live view tree on the main thread.
+        view = unsafe { view.superview() }?;
     }
 }
 

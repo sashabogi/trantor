@@ -31,11 +31,17 @@ pub async fn browser_set_visible(window: tauri::Window, h: State<'_, BrowserHand
 }
 
 #[tauri::command]
-pub async fn browser_navigate(h: State<'_, BrowserHandle>, project: String, url: String, page: Option<String>, auto: Option<bool>) -> Res<()> {
+pub async fn browser_navigate(h: State<'_, BrowserHandle>, project: String, url: String, page: Option<String>) -> Res<()> {
     msg(h.0.navigate(&project, &url, page.as_deref()))?;
-    // #17675: a page Trantor opened by itself stays unused until a person does something in it.
-    if auto != Some(true) { h.0.mark_used(&project, page.as_deref()); }
+    h.0.mark_used(&project, page.as_deref());
     Ok(())
+}
+
+/// #17679: opens a server Trantor found, unless the browser already has a page. It stays unused
+/// until a person does something in it.
+#[tauri::command]
+pub async fn browser_open_found(h: State<'_, BrowserHandle>, project: String, url: String) -> Res<bool> {
+    msg(h.0.open_if_empty(&project, &url))
 }
 
 /// #17675: true when a page of the stopped server was kept because a person used it.
@@ -111,9 +117,9 @@ pub async fn browser_steps(h: State<'_, BrowserHandle>, project: String) -> Res<
 
 /// Makes a page and activates it; returns its id.
 #[tauri::command]
-pub async fn browser_new_page(h: State<'_, BrowserHandle>, project: String, url: Option<String>, auto: Option<bool>) -> Res<String> {
+pub async fn browser_new_page(h: State<'_, BrowserHandle>, project: String, url: Option<String>) -> Res<String> {
     let page = msg(h.0.create_page(&project, url.as_deref(), false, true))?;
-    if auto != Some(true) { h.0.mark_used(&project, Some(&page)); }
+    h.0.mark_used(&project, Some(&page));
     Ok(page)
 }
 

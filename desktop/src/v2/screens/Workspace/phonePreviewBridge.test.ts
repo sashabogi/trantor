@@ -14,7 +14,7 @@ it("publishes checkout and seat targets, excludes remote machines, and clears st
     { seat: "codex-14", url: "http://localhost:4000/", title: "codex-14: next" },
   ]);
   // #17679: a server found by its process is sent with its port, so a named address stays one target.
-  previewStore.found(project, { servers: [{ seat: "orchestrator", port: 3100, url: "http://shop.localhost:1355/", tool: "dev server" }], waiting: [3000, 4000] });
+  previewStore.found(project, { servers: [{ seat: "orchestrator", port: 3100, url: "http://shop.localhost:1355/", tool: "dev server", address: "127.0.0.1", shared: false }], waiting: [3000, 4000] });
   expect(send.mock.calls[send.mock.calls.length - 1][1]).toContainEqual({ seat: "orchestrator", url: "http://shop.localhost:1355/", title: "main checkout: dev server", port: 3100 });
   previewStore.dropFound(project);
   previewStore.opened(project, "orchestrator", "http://localhost:3000/");

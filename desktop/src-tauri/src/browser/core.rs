@@ -116,9 +116,12 @@ pub struct SavedPages {
 pub struct SavedPage {
     pub url: String,
     pub title: String,
-    #[serde(default)]
+    /// A list saved before this was recorded can't say, so its pages count as used.
+    #[serde(default = "unknown_use")]
     pub used: bool,
 }
+
+fn unknown_use() -> bool { true }
 
 #[derive(Clone)]
 struct PageRec {
@@ -689,6 +692,11 @@ impl BrowserCore {
                 let next = if step == 0 { 1.0 } else { ((now + 0.1 * f64::from(step.signum())) * 10.0).round() / 10.0 };
                 let _ = core.zoom(&project_s, Some(next));
             })),
+            // Saved at once, so quitting the app keeps it.
+            BackendEvent::PersonUsed => {
+                if self.peek(project, |p| p.page(page).is_some_and(|r| !r.used)).unwrap_or(false) { self.mark_used(project, Some(page)); }
+                return;
+            }
             BackendEvent::PopoutClosed | BackendEvent::PopoutResized { .. } => {}
         }
         self.apply_visibility(project);
@@ -826,10 +834,10 @@ impl BrowserCore {
     /// #17675: the server behind these addresses stopped. Closes its pages nobody used and answers
     /// whether any page was kept, so the tab knows if there is something to explain.
     pub fn server_stopped(&self, project: &str, urls: &[String]) -> BrowserResult<bool> {
-        let keys: Vec<String> = urls.iter().filter(|u| crate::preview_probe::local_url(u)).filter_map(|u| crate::preview_probe::server_key(u)).collect();
+        let urls: Vec<&String> = urls.iter().filter(|u| crate::preview_probe::local_url(u)).collect();
         let _ = self.find_page(project, None);
         let mut pages = self.peek(project, |p| p.pages.iter()
-            .filter(|r| crate::preview_probe::server_key(&r.st.url).is_some_and(|key| keys.contains(&key)))
+            .filter(|r| urls.iter().any(|url| crate::preview_probe::served_by(&r.st.url, url)))
             .map(|r| (r.st.id == p.active, r.st.id.clone(), r.restored)).collect::<Vec<_>>()).unwrap_or_default();
         // The shown page goes last, so closing it never brings a sibling of the same server forward.
         pages.sort();
@@ -924,6 +932,15 @@ impl BrowserCore {
         self.apply_visibility(project);
         self.changed.notify_all();
         Ok(())
+    }
+
+    /// Opens a server Trantor found, and only into an empty browser: a page that exists is never
+    /// replaced or covered. Answers whether it opened.
+    pub fn open_if_empty(&self, project: &str, url: &str) -> BrowserResult<bool> {
+        static OPENING: Mutex<()> = Mutex::new(());
+        let _one = lock(&OPENING);
+        if !self.state(project).pages.is_empty() { return Ok(false); }
+        self.create_page(project, Some(url), false, true).map(|_| true)
     }
 
     /// Makes a page and activates it. `user` is true for the operator's own actions (the tab is
