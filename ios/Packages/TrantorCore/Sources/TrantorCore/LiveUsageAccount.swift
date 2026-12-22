@@ -16,14 +16,42 @@ public struct LiveUsageAccount: Identifiable, Sendable {
     public var seatNames: [String] {
         Array(Set(seats.map { String($0.peer.session.split(separator: ":").first ?? "") })).sorted()
     }
-    public var mainWindow: BalanceWindow? {
-        entry?.windows.first { $0.name.lowercased() == "7d" } ??
-            entry?.windows.first { !$0.name.lowercased().contains("fable") }
+    public func mainWindow(now: Date) -> BalanceWindow? {
+        let active = entry?.windows.filter { $0.usedPct != nil && !expired($0, now: now) } ?? []
+        return active.first { $0.name.lowercased() == "7d" } ??
+            active.first { !$0.name.lowercased().contains("fable") } ?? active.first
+    }
+
+    public func expired(_ window: BalanceWindow, now: Date) -> Bool {
+        (window.resetsAt ?? .greatestFiniteMagnitude) <= now.timeIntervalSince1970 * 1000
+    }
+
+    public func ageLabel(window: BalanceWindow? = nil, now: Date) -> String {
+        let age = window?.observedAt.map { now.timeIntervalSince1970 * 1000 - $0 } ?? window?.ageMs
+        let snapshotAge = snapshot.flatMap { $0.ts > 0 ? now.timeIntervalSince1970 * 1000 - $0.ts : nil }
+        guard let millis = age ?? snapshotAge, millis.isFinite else { return "age unknown" }
+        let seconds = max(0, Int(millis / 1000))
+        let span = seconds < 60 ? "\(seconds)s" : seconds < 3600 ? "\(seconds / 60)m" : "\(seconds / 3600)h"
+        let prefix = age == nil ? "snapshot " : ""
+        let stale = isStale(window: window, now: now) ? " · stale" : ""
+        return "\(prefix)\(span) ago\(stale)"
+    }
+
+    public func isStale(window: BalanceWindow? = nil, now: Date) -> Bool {
+        if let observed = window?.observedAt { return now.timeIntervalSince1970 * 1000 - observed > 30 * 60_000 }
+        if let age = window?.ageMs { return window?.stale == true || age > 30 * 60_000 }
+        return window?.stale == true || snapshot?.stale == true ||
+            snapshot.map { $0.ts > 0 && now.timeIntervalSince1970 * 1000 - $0.ts > 30 * 60_000 } == true
+    }
+
+    public func pillIsStale(now: Date) -> Bool {
+        guard usedPercent(now: now) != nil else { return false }
+        return isStale(window: mainWindow(now: now), now: now)
     }
 
     public func usedPercent(now: Date) -> Double? {
         guard let entry, entry.ok else { return nil }
-        if let window = mainWindow {
+        if let window = mainWindow(now: now) {
             guard (window.resetsAt ?? .greatestFiniteMagnitude) > now.timeIntervalSince1970 * 1000 else { return nil }
             return window.usedPct
         }
@@ -32,11 +60,11 @@ public struct LiveUsageAccount: Identifiable, Sendable {
 
     public func pill(now: Date) -> String {
         guard let used = usedPercent(now: now) else { return "Usage —" }
-        var text = "\(Int(used.rounded()))%"
+        var text = "\(Int(used.rounded()))% · \(ageLabel(window: mainWindow(now: now), now: now))"
         if let fable = entry?.windows.first(where: { $0.name.lowercased().contains("fable") }),
            (fable.resetsAt ?? .greatestFiniteMagnitude) > now.timeIntervalSince1970 * 1000,
            let used = fable.usedPct {
-            text += " · F \(Int(used.rounded()))%"
+            text += " · F \(Int(used.rounded()))% · \(ageLabel(window: fable, now: now))"
         }
         return text
     }

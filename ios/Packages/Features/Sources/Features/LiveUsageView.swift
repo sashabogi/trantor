@@ -55,13 +55,13 @@ struct ProjectUsagePill: View {
             let seats = LiveUsageSeat.ordered(peers: model.fleet.peers, projects: model.projects.projects,
                                              project: project, now: tick.date).filter(\.orchestrator)
             let account = LiveUsageAccount.grouped(seats: seats, snapshots: model.usage.machineBalances).first
-            let stale = account?.staleSuffix(now: tick.date) != nil
+            let stale = account?.pillIsStale(now: tick.date) == true
             Button { model.selection = .cost } label: {
                 HStack(spacing: 4) {
                     Circle().fill(stale || account?.usedPercent(now: tick.date) == nil ? Palette.muted : Palette.working)
                         .frame(width: 5, height: 5)
                     Text(account?.pill(now: tick.date) ?? "Usage —")
-                        .font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                        .font(.system(size: 11, design: .monospaced)).lineLimit(2)
                 }
                 .foregroundStyle(Palette.text2).padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
                 .background(Palette.panel2, in: Capsule())
@@ -88,29 +88,32 @@ private struct LiveUsageAccountCard: View {
             if let entry = account.entry {
                 if !entry.ok {
                     Text("Provider usage unavailable").foregroundStyle(Palette.warnText)
-                } else if account.mainWindow == nil, let balance = entry.remaining {
+                } else if account.mainWindow(now: now) == nil, let balance = entry.remaining {
                     Text("\(balance.formatted(.currency(code: entry.currency.isEmpty ? "USD" : entry.currency))) remaining")
                         .foregroundStyle(entry.low ? Palette.warnText : Palette.text2)
+                    Text(account.ageLabel(now: now)).foregroundStyle(Palette.muted)
                 } else if let used = account.usedPercent(now: now) {
                     let low = entry.low || used >= 90
+                    let stale = account.isStale(window: account.mainWindow(now: now), now: now)
                     HStack {
-                        Text(account.mainWindow?.name ?? "Quota")
+                        Text(account.mainWindow(now: now)?.name ?? "Quota")
                         Spacer()
                         Text(entry.low && entry.remainingPct != nil
                              ? "\(Int((entry.remainingPct ?? 0).rounded()))% left" : "\(Int(used.rounded()))% used")
                     }
-                    .foregroundStyle(low ? Palette.warnText : Palette.text2)
-                    MeterBar(fraction: min(1, max(0, used / 100)), tone: low ? .warning : .normal)
+                    .foregroundStyle(stale ? Palette.muted : low ? Palette.warnText : Palette.text2)
+                    Text(account.ageLabel(window: account.mainWindow(now: now), now: now)).foregroundStyle(Palette.muted)
+                    MeterBar(fraction: min(1, max(0, used / 100)), tone: stale ? .stale : low ? .warning : .normal)
                 } else {
                     Text("Usage unavailable").foregroundStyle(Palette.muted)
                 }
-                if let reset = account.mainWindow?.resetsAt ?? entry.resetTime {
+                if let reset = account.mainWindow(now: now)?.resetsAt ?? entry.resetTime {
                     Text("Resets \(Date(timeIntervalSince1970: reset / 1000).formatted(date: .abbreviated, time: .shortened))")
                         .foregroundStyle(Palette.muted)
                 }
-                ForEach(Array(entry.windows.filter { $0 != account.mainWindow }.enumerated()), id: \.offset) { _, window in
-                    let expired = (window.resetsAt ?? .greatestFiniteMagnitude) <= now.timeIntervalSince1970 * 1000
-                    Text("\(window.name) · \(expired ? "awaiting update" : window.usedPct.map { "\(Int($0.rounded()))% used" } ?? "unavailable")")
+                ForEach(Array(entry.windows.filter { $0 != account.mainWindow(now: now) }.enumerated()), id: \.offset) { _, window in
+                    let expired = account.expired(window, now: now)
+                    Text("\(window.name) · \(expired ? "awaiting update" : window.usedPct.map { "\(Int($0.rounded()))% used" } ?? "unavailable") · \(account.ageLabel(window: window, now: now))")
                         .foregroundStyle(Palette.muted)
                 }
             } else {

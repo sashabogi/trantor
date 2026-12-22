@@ -30,7 +30,7 @@ final class LiveUsageAccountTests: XCTestCase {
                                 BalanceWindow(name: "7d", usedPct: 51, resetsAt: 900_000),
                                 BalanceWindow(name: "Fable", usedPct: 78, resetsAt: 900_000)])])
         let row = try XCTUnwrap(rows.first)
-        XCTAssertEqual(row.pill(now: now), "51% · F 78%")
+        XCTAssertEqual(row.pill(now: now), "51% · snapshot 1s ago · F 78% · snapshot 1s ago")
         XCTAssertEqual(row.entry?.windows.count, 3)
         XCTAssertNil(row.staleSuffix(now: now))
         XCTAssertEqual(row.pill(now: Date(timeIntervalSince1970: 1000)), "Usage —")
@@ -42,6 +42,39 @@ final class LiveUsageAccountTests: XCTestCase {
             entries: [BalanceEntry(provider: "claude", windows: [
                 BalanceWindow(name: "7d", usedPct: 51), BalanceWindow(name: "Fable", usedPct: 78, ageMs: 2_100_000, stale: true)])]).first)
         XCTAssertEqual(row.staleSuffix(now: now), "stale · 35m old")
+    }
+
+    func testEachFigureKeepsItsObservationAge() throws {
+        let row = try XCTUnwrap(accounts([Peer(session: "claude:x", online: true, llm: "claude", kind: "agent", machine: "mac")],
+            entries: [BalanceEntry(provider: "claude", windows: [
+                BalanceWindow(name: "7d", usedPct: 49, observedAt: 98_000),
+                BalanceWindow(name: "Fable", usedPct: 40, ageMs: 2_100_000, stale: true)])]).first)
+        XCTAssertEqual(row.ageLabel(window: row.mainWindow(now: now), now: now), "2s ago")
+        XCTAssertEqual(row.ageLabel(window: row.entry?.windows.last, now: now), "35m ago · stale")
+        XCTAssertEqual(row.pill(now: now), "49% · 2s ago · F 40% · 35m ago · stale")
+        XCTAssertFalse(row.pillIsStale(now: now))
+        XCTAssertEqual(row.ageLabel(window: row.mainWindow(now: now), now: now.addingTimeInterval(120)), "2m ago")
+    }
+
+    func testExpiredWeeklyDoesNotHideFreshSessionInHeader() throws {
+        let row = try XCTUnwrap(accounts([Peer(session: "claude:x", online: true, llm: "claude", kind: "agent", machine: "mac")],
+            entries: [BalanceEntry(provider: "claude", windows: [
+                BalanceWindow(name: "7d", usedPct: 99, resetsAt: 90_000, stale: true),
+                BalanceWindow(name: "5h", usedPct: 12, resetsAt: 200_000, observedAt: 99_000)])]).first)
+        XCTAssertEqual(row.mainWindow(now: now)?.name, "5h")
+        XCTAssertEqual(row.pill(now: now), "12% · 1s ago")
+        XCTAssertFalse(row.pillIsStale(now: now))
+        XCTAssertEqual(row.pill(now: now.addingTimeInterval(200)), "Usage —")
+    }
+
+    func testUnknownAgeIsExplicitAndFreshWindowOverridesOldSnapshot() throws {
+        let peer = Peer(session: "claude:x", online: true, llm: "claude", kind: "agent", machine: "mac")
+        let unknown = try XCTUnwrap(accounts([peer], entries: [BalanceEntry(provider: "claude", remainingPct: 50)], ts: 0).first)
+        XCTAssertEqual(unknown.ageLabel(now: now), "age unknown")
+        let row = try XCTUnwrap(accounts([peer], entries: [BalanceEntry(provider: "claude", windows: [
+            BalanceWindow(name: "7d", usedPct: 49, observedAt: 98_000, stale: true)])], ts: 1).first)
+        XCTAssertEqual(row.ageLabel(window: row.mainWindow(now: now), now: now), "2s ago")
+        XCTAssertFalse(row.pillIsStale(now: now))
     }
 
     func testMissingFailedAndPrepaidAccountsDoNotInventUsagePercent() throws {
