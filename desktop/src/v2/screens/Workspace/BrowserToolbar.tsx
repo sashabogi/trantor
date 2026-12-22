@@ -8,6 +8,7 @@ import { IconButton } from "../../ui/IconButton";
 import { useEscape } from "../../ui/useEscape";
 import { addressToUrl, hostOf, zoomStep } from "./browserModel";
 import { useContainerWidth } from "./layoutState";
+import { CaptureBars, CaptureStop, capturingPage } from "./BrowserCapture";
 import { BrowserDeviceControl } from "./BrowserDeviceControl";
 import { BrowserDeviceBar } from "./BrowserDeviceBar";
 import { BrowserFindBar } from "./BrowserFindBar";
@@ -36,6 +37,9 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
   const toolbar = useRef<HTMLDivElement>(null);
   const toolbarWidth = useContainerWidth(toolbar);
   const compact = narrow || toolbarWidth < 900;
+  const capturing = capturingPage(state);
+  // Stop has to fit a narrow column, so the address gives up the room
+  const tight = compact && capturing !== undefined;
   const address = useRef<HTMLInputElement>(null);
   useEffect(() => { if (focusAddress) { address.current?.focus(); address.current?.select(); } }, [focusAddress]);
   const [findOpen, setFindOpen] = useState(false);
@@ -120,9 +124,10 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
         {!compact && <IconButton label="Forward" title={state.can_forward ? "Go forward one page" : "Nothing to go forward to"} size={28} disabled={!state.can_forward} onClick={commands.forward}><UIIcon icon={ArrowRight} size={14} aria-hidden /></IconButton>}
         <IconButton label="Reload" title="Reload the page" size={28} onClick={commands.reload}><UIIcon icon={RotateCw} size={14} aria-hidden /></IconButton>
         {onHome && !compact && <IconButton label="Project sites and recent pages" title="Sites" size={28} onClick={onHome}><UIIcon icon={Globe} size={14} aria-hidden /></IconButton>}
-        <label style={{ minWidth: 202 }} className="flex h-7 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
+        {capturing && <CaptureStop page={capturing} onStop={commands.captureStop} />}
+        <label style={{ minWidth: tight ? 132 : 202 }} className="flex h-7 flex-1 items-center gap-2 rounded-md border border-[var(--v2-edge)] bg-[var(--v2-side)] px-2.5">
           {state.url !== null && <UIIcon icon={Lock} size={12} aria-hidden className="shrink-0 text-[var(--v2-ok)]" />}
-          <input ref={address} style={{ minWidth: 160 }} aria-label="Address" placeholder="Type an address or search" value={compact && !focused && draft === null ? hostOf(state.url ?? "") : shown}
+          <input ref={address} style={{ minWidth: tight ? 90 : 160 }} aria-label="Address" placeholder="Type an address or search" value={compact && !focused && draft === null ? hostOf(state.url ?? "") : shown}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             className="v2-mono min-w-0 flex-1 border-0 bg-transparent text-v2-small text-[var(--v2-text-2)] outline-none"
             onChange={e => setDraft(e.target.value)}
@@ -162,6 +167,8 @@ export function BrowserToolbar({ browser, maximized = false, onMaximize = () => 
             onFit={() => commands.emulate(null)} onClose={() => setSettingsOpen(false)} />}
         </span>
       </div>
+
+      <CaptureBars state={state} commands={commands} />
 
       {notice !== null && (
         <div className="flex min-h-[30px] shrink-0 items-center gap-2 border-b border-[var(--v2-warn-edge)] bg-[var(--v2-warn-panel)] px-2.5 py-1" role="alert">
