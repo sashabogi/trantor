@@ -85,3 +85,35 @@ test('review2 a Finder file created after a kill does not trigger rollback or lo
   const recovered = await carryBackups({ project: PROJECT, env: b.env, id: backups.backups[0].id });
   assert.equal(readFileSync(join(recovered.dir, 'README.txt'), 'utf8'), 'hello\n');
 });
+
+test('review2 an index staged after planning stays staged', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('README.txt', 'incoming'); await saved(a);
+  const row = await fault(b, { setup: `
+    const mkdir = fs.mkdirSync; let edited = false;
+    fs.mkdirSync = (path, ...args) => {
+      const result = mkdir(path, ...args);
+      if (!edited && String(path).includes('/demo-app.backups/')) {
+        edited = true;
+        const oid = cp.spawnSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], {input: 'owner staged bytes', encoding: 'utf8'}).stdout.trim();
+        cp.spawnSync('git', ['-C', root, 'update-index', '--cacheinfo', '100644,' + oid + ',README.txt']);
+      }
+      return result;
+    };
+  ` });
+  ok(row, 'decision');
+  assert.equal(b.git('show', ':README.txt'), 'owner staged bytes');
+  assert.equal(b.read('README.txt'), 'hello\n');
+  assert.equal(b.has('.git/index.lock'), false);
+});
+
+test('review2 conflicting plans do not import objects into the checkout', async () => {
+  const { laptop: a, desk: b } = cloned(started());
+  a.put('new-commit', 'incoming'); a.git('add', '-A'); a.git('commit', '-qm', 'incoming'); await saved(a);
+  b.put('README.txt', 'owner edits');
+  const objects = () => b.git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split('\n').sort();
+  const before = objects();
+  ok(await b.restore(), 'decision');
+  assert.deepEqual(objects(), before);
+  assert.equal(b.read('README.txt'), 'owner edits');
+});
