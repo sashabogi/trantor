@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // trantor policy — the autonomy ladder's admin surface (PRD §6):
-//   show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
+//   show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | open <project> on|off | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
 // `check` exits 0 ("yes") when two projects are linked or identical, else 1 ("no"): bin/crew.mjs's
 // cross-project guard (#6228) shells out to it before it refuses `trantor up`.
 import { readFileSync } from "node:fs";
@@ -30,7 +30,7 @@ const post = async (hub, payload) => {
 
 const legend = { 1: "1 observe", 2: "2 warn", 3: "3 gate", 4: "4 auto" };
 function usage() {
-  console.log('usage: trantor policy show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
+  console.log('usage: trantor policy show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | open <project> on|off | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
   process.exit(1);
 }
 
@@ -57,6 +57,7 @@ if (cmd === "show" || !cmd) {
       for (const [proj, level] of Object.entries(data.autonomy || {})) console.log(`    ${proj}: ${legend[level] || level}`);
       console.log("  capture tickets:");
       for (const [proj, mode] of Object.entries(data.capture || {})) console.log(`    ${proj}: ${mode}`);
+      if (data.open?.length) console.log(`  open to messages from every project: ${data.open.join(", ")}`);
       console.log("  links:");
       for (const l of data.links || []) console.log(`    ${l.projects.join(" ↔ ")} — ${l.reason} (by ${l.declaredBy})`);
       if (!(data.links || []).length) console.log("    (none)");
@@ -79,6 +80,16 @@ if (cmd === "capture") {
   if (!arg1 || !["ask", "auto", "roster"].includes(arg2)) usage();
   for (const hub of hubs) {
     try { await post(hub, { capture: { [arg1]: arg2 } }); console.log(`✓ ${arg1} → capture ${arg2} on ${hub}`); }
+    catch (err) { console.warn(`⚠ ${hub}: ${err.message}`); }
+  }
+  process.exit(0);
+}
+
+// Open: every agent may message this project, and it may message them, without a link.
+if (cmd === "open") {
+  if (!arg1 || !["on", "off"].includes(arg2)) usage();
+  for (const hub of hubs) {
+    try { await post(hub, { open: { [arg1]: arg2 === "on" } }); console.log(`✓ ${arg1} → ${arg2 === "on" ? "open to messages from every project" : "messages need a link again"} on ${hub}`); }
     catch (err) { console.warn(`⚠ ${hub}: ${err.message}`); }
   }
   process.exit(0);
