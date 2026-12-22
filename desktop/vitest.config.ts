@@ -14,6 +14,8 @@ export default defineConfig({
   // #14809: vite.config.ts bakes CHANGELOG.md in; tests pass their own notes instead.
   define: { __TRANTOR_CHANGELOG__: JSON.stringify("") },
   test: {
+    // the CI Mac runs a whole screen test in several seconds
+    testTimeout: process.env.CI ? 20_000 : 5_000,
     environment: "node",
     setupFiles: [fileURLToPath(new URL("./src/testSetup.ts", import.meta.url))],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
