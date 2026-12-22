@@ -1356,18 +1356,24 @@ fn expire_hidden(r: &Rig, page: &str) {
 }
 
 #[test]
-fn a_hidden_browser_releases_the_view_and_show_reloads_its_url_at_the_new_bounds() {
+fn a_hidden_active_browser_keeps_its_document_across_screen_switches() {
     let r = rig_at("https://example.com/preview");
-    r.core.set_visible("p", false).unwrap();
-    expire_hidden(&r, "pg1");
-    assert!(!r.fake.exists("p"));
-    assert!(r.core.state("p").pages[0].restored);
-    r.core.apply_event("p", BackendEvent::LoadFinished("https://stale/".into()));
-    r.core.set_rect("p", Rect { w: 640.0, ..R }).unwrap();
-    r.core.set_visible("p", true).unwrap();
-    assert!(r.fake.last("open ").unwrap().starts_with("open p pg1 https://example.com/preview 640 visible=true"));
-    assert_eq!(r.core.state("p").pages.len(), 1);
-    assert!(!r.core.state("p").pages[0].restored);
+    for remount in [false, true, true] {
+        r.core.set_visible("p", false).unwrap();
+        expire_hidden(&r, "pg1");
+        assert!(r.fake.exists("p"));
+        assert!(!r.core.state("p").pages[0].restored);
+        assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 false"));
+        let rect = Rect { w: 640.0, ..R };
+        r.core.set_rect("p", rect).unwrap();
+        if remount { r.core.open("p", None, rect).unwrap(); }
+        r.core.set_visible("p", true).unwrap();
+        assert_eq!(opens(&r), 1);
+        assert!(r.fake.last("close_page").is_none());
+        assert!(r.fake.last("navigate").is_none());
+        assert_eq!(r.fake.last("visible p pg1").as_deref(), Some("visible p pg1 true"));
+        assert_eq!(r.core.state("p").pages.len(), 1);
+    }
 }
 
 #[test]
@@ -1403,15 +1409,16 @@ fn closing_an_active_tab_recreates_its_unloaded_neighbor_before_native_close() {
 #[test]
 fn a_hidden_page_stays_live_while_an_agent_uses_it() {
     let r = rig_at("https://example.com/");
+    r.core.create_page("p", Some("https://example.com/two"), false, true).unwrap();
     r.core.set_visible("p", false).unwrap();
     r.core.with_driver("p", "pg1", ("session", "agent"), "reading".into(), |_| {
         expire_hidden(&r, "pg1");
-        assert!(r.fake.exists("p"));
+        assert!(lock(&r.fake.pages).iter().any(|(p, id)| p == "p" && id == "pg1"));
         Ok(())
     }).unwrap();
-    wait_for("driver finished", || r.core.state("p").driver.is_none());
+    wait_for("driver finished", || r.core.state("p").pages[0].driver.is_none());
     expire_hidden(&r, "pg1");
-    assert!(!r.fake.exists("p"));
+    assert_eq!(r.fake.last("close_page").as_deref(), Some("close_page p pg1"));
 }
 
 #[test]
@@ -1423,7 +1430,11 @@ fn an_active_sign_in_popup_keeps_its_opener_until_the_popup_closes() {
     r.core.close_page("p", "pg2").unwrap();
     r.core.set_visible("p", false).unwrap();
     expire_hidden(&r, "pg1");
-    assert!(!r.fake.exists("p"));
+    assert!(r.fake.exists("p"));
+    assert!(!r.core.state("p").pages[0].restored);
+    r.core.create_page("p", Some("https://example.com/two"), false, true).unwrap();
+    expire_hidden(&r, "pg1");
+    assert_eq!(r.fake.last("close_page").as_deref(), Some("close_page p pg1"));
 }
 
 #[test]
