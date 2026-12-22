@@ -164,11 +164,21 @@ function systemSend(ctx, auth, input, project) {
     (input.to === "all" || input.to === auth.identity.name) && ctx.scopeAllows(auth.identity, project, "owner");
 }
 
+// #17631: a person's answer to a question addressed to them is not orchestration. It goes only to
+// the session that asked, and only on the project it asked about.
+function ownerAnswer(ctx, auth, input, project) {
+  if (!auth.trusted || auth.superseded || !auth.pubkey || auth.identity?.kind !== "human" || !input.re ||
+      (input.kind && input.kind !== "delivery") || hasContractText(input.text)) return false;
+  const ask = ctx.state.messages.find(m => m.id === Number(input.re));
+  return ask?.kind === "ask" && ask.project === project && ask.from === input.to &&
+    (ask.to === "owner" || ask.to.startsWith("person:")) && ctx.scopeAllows(auth.identity, project, "owner");
+}
+
 export async function withLease({ ctx, auth, path, input, project, res, attempt }, run) {
   const leases = ctx.leases;
   const hosts = leases?.policies.get(project);
   if (!hosts || !paths.has(path)) return run();
-  if (path === "/send" && systemSend(ctx, auth, input, project)) return run();
+  if (path === "/send" && (systemSend(ctx, auth, input, project) || ownerAnswer(ctx, auth, input, project))) return run();
   const configured = hosts.some(host => host.pubkey === auth.pubkey || host.session === auth.identity?.name);
   if (!configured && path === "/send" && auth.trusted && !auth.superseded && auth.identity?.kind === "human" &&
       input.kind === "delivery" && !input.re && captureKey(input.key) && !hasContractText(input.text) &&

@@ -516,3 +516,48 @@ fn targeted_handoff_uses_shared_switch_with_optional_model() {
     assert!(trantor_switch_args("demo", None, None, Some("chosen")).is_err());
     assert!(trantor_switch_args("demo", None, Some("unknown"), None).is_err());
 }
+
+// #17631: the predecessor exited just as its deadline passed, KILL failed on a pid that was already
+// gone, and the chain stopped before opening the successor.
+#[tokio::test]
+async fn a_kill_that_finds_the_process_already_gone_is_a_finished_exit() {
+    let refused = || Err("kill KILL 78282 failed".to_string());
+    assert_eq!(end_after_deadline(78282, refused(), |_| false).await, Ok(()));
+    assert_eq!(end_after_deadline(78282, refused(), |_| true).await, refused());
+    assert!(end_after_deadline(78282, Ok(()), |_| true).await.is_err());
+}
+
+#[tokio::test]
+async fn ending_a_process_that_already_exited_succeeds() {
+    let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("spawn");
+    let pid = child.id();
+    child.wait().expect("reap");
+    assert_eq!(end_process_gracefully(pid).await, Ok(()));
+}
+
+#[test]
+fn a_session_that_left_before_the_kill_step_still_gets_a_successor() {
+    assert_eq!(predecessor_to_end(None, false), Ok(None));
+    assert_eq!(predecessor_to_end(None, true), Err(()));
+    assert_eq!(predecessor_to_end(Some(7), true), Ok(Some(7)));
+    assert_eq!(predecessor_to_end(Some(7), false), Ok(Some(7)));
+}
+
+#[tokio::test]
+async fn a_failed_reopen_is_tried_again_and_the_last_error_is_kept() {
+    let waits = [Duration::ZERO, Duration::ZERO];
+    let calls = std::cell::Cell::new(0);
+    let opened = with_retries(&waits, || {
+        calls.set(calls.get() + 1);
+        let n = calls.get();
+        async move { if n < 3 { Err(format!("open {n}")) } else { Ok(n) } }
+    }).await;
+    assert_eq!((opened, calls.get()), (Ok(3), 3));
+    calls.set(0);
+    let failed: Result<(), String> = with_retries(&waits, || {
+        calls.set(calls.get() + 1);
+        let n = calls.get();
+        async move { Err(format!("open {n}")) }
+    }).await;
+    assert_eq!((failed, calls.get()), (Err("open 3".into()), 3));
+}

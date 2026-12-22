@@ -24,6 +24,7 @@ export function notificationTarget(row, ctx) {
     case "capture.done": target = state.tasks.find(card => card.id === row.id && card.source === "capture"); break;
     case "capture.approved": target = state.tasks.find(card => card.id === row.id && card.approvedBy); break;
     case "capture.session_needed":
+    case "handoff.stranded":
     case "intake.pending":
     case "intake.filed": target = state.events.find(event => event.id === row.id && event.type === row.kind); break;
     case "hold": target = ctx.overseer.listHolds().find(item => item.id === row.id); break;

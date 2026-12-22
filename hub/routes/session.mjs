@@ -194,7 +194,13 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       const backoff = Math.min(2 ** count * 1000, 60000);
       return now() - (p.heldAt || p.ts || 0) >= backoff;
     }).sort((a, b) => (a.heldAt || a.ts || 0) - (b.heldAt || b.ts || 0) || a.id - b.id);
+    const mirror = mirrors.get(project);
     for (const p of held) {
+      // The successor takes over a message its predecessor never received. A different agent does not:
+      // the phone asks before sending there (#17610).
+      // One queued before any session was known was meant for whoever answers.
+      if (p.awaitsSession && mirror?.session && (!p.session || (p.agent && p.agent === mirror.meta?.agent))) p.session = mirror.session;
+      delete p.awaitsSession;
       p.status = "queued";
       p.ts = now();
       delete p.heldAt;
@@ -644,7 +650,8 @@ function pruneMachinesHealth() {
         return json(res, 413, { error: "project live attachments exceed 64 MiB" });
       }
       state.sessionPromptSeq += 1;
-      const p = { id: state.sessionPromptSeq, project, session: targetSession, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued" };
+      const p = { id: state.sessionPromptSeq, project, session: targetSession, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued",
+        agent: mirrors.get(project)?.meta?.agent || "" };
       if (diffComment) p.diffComment = diffComment;
       try {
         p.attachments = storeAttachments(p.id, parsed.attachments);
@@ -787,11 +794,14 @@ function pruneMachinesHealth() {
         // for claiming (never re-claimed, never re-typed); phones keep it queued until the
         // transcript itself shows the turn.
         p.status = "sent";
-      } else if (outcome === "blocked" && p.kind !== "answer" && p.kind !== "crew" && p.kind !== "control") {
+      } else if ((outcome === "blocked" || outcome === "no_agent") && p.kind !== "answer" && p.kind !== "crew" && p.kind !== "control") {
         p.status = "held";
         p.heldAt = now();
         p.heldCount = Number(p.heldCount ?? -1) + 1;
-        p.heldReason = String(mirrors.get(p.project)?.prompt?.title || error).slice(0, 300);
+        // #17631: nothing was running to receive it, so the next session may.
+        p.awaitsSession = outcome === "no_agent";
+        p.heldReason = p.awaitsSession ? "Waiting for the orchestrator to come back"
+          : String(mirrors.get(p.project)?.prompt?.title || error).slice(0, 300);
       } else {
         p.status = "failed";
       }

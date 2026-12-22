@@ -177,7 +177,9 @@ pub(crate) fn process_alive(pid: u32) -> bool {
 }
 
 pub(crate) async fn end_process_gracefully(pid: u32) -> Result<(), String> {
-    signal_process(pid, "TERM")?;
+    if let Err(error) = signal_process(pid, "TERM") {
+        return if process_alive(pid) { Err(error) } else { Ok(()) };
+    }
     let deadline = Instant::now() + HANDOFF_EXIT_TIMEOUT;
     while Instant::now() < deadline {
         if !process_alive(pid) {
@@ -185,8 +187,48 @@ pub(crate) async fn end_process_gracefully(pid: u32) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    signal_process(pid, "KILL")?;
-    Ok(())
+    end_after_deadline(pid, signal_process(pid, "KILL"), process_alive).await
+}
+
+/// #17631: a session can exit in the instant between the last liveness check and KILL, and kill(1)
+/// then fails because there is nothing left to end. Only a process that is still alive afterwards
+/// is a failure; anything else must go on to open the successor.
+pub(crate) async fn end_after_deadline(
+    pid: u32,
+    killed: Result<(), String>,
+    alive: impl Fn(u32) -> bool,
+) -> Result<(), String> {
+    for _ in 0..20 {
+        if !alive(pid) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    killed.and_then(|()| Err(format!("pid {pid} is still running after KILL")))
+}
+
+/// What is left to end once the idle gate opens (#17631). No pid and no agent means the session left
+/// by itself, so the chain goes on to reopen. No pid with an agent still there is unreadable: stop.
+pub(crate) fn predecessor_to_end(pid: Option<u32>, agent_present: bool) -> Result<Option<u32>, ()> {
+    if pid.is_none() && agent_present { Err(()) } else { Ok(pid) }
+}
+
+/// Waits before reopening again (#17631): by now the predecessor is gone, so one failed open would
+/// leave the project with no orchestrator.
+pub(crate) const REOPEN_RETRIES: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(10)];
+
+pub(crate) async fn with_retries<T, F, Fut>(waits: &[Duration], mut attempt: F) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    for wait in waits {
+        if let Ok(value) = attempt().await {
+            return Ok(value);
+        }
+        tokio::time::sleep(*wait).await;
+    }
+    attempt().await
 }
 
 /// Why a handoff was fired. A fixed list on purpose: the reason lands in the handoff record's
@@ -421,13 +463,23 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
     info.args(["pane", "process-info", "--pane", &pane])
         .env("PATH", terminal_path());
     let (process_info, _) = run_command_output(info, "herdr pane process-info").await?;
-    let pid = foreground_pid_from_process_info(&process_info)
-        .ok_or_else(|| format!("no foreground process for orchestrator pane {pane}"))?;
-    app_trace(&format!("handoff[{project}]: ending foreground pid {pid} in pane {pane}"));
+    let pid = foreground_pid_from_process_info(&process_info);
+    let agent_present = {
+        let pane = pane.clone();
+        tokio::task::spawn_blocking(move || herdr::agent_status(&pane).is_some()).await.unwrap_or(true)
+    };
+    let pid = predecessor_to_end(pid, agent_present)
+        .map_err(|()| format!("no foreground process for orchestrator pane {pane}"))?;
+    app_trace(&match pid {
+        Some(pid) => format!("handoff[{project}]: ending foreground pid {pid} in pane {pane}"),
+        None => format!("handoff[{project}]: the old session already left pane {pane}"),
+    });
     let post_kill = async {
-        end_process_gracefully(pid).await?;
+        if let Some(pid) = pid {
+            end_process_gracefully(pid).await?;
+            app_trace(&format!("handoff[{project}]: foreground pid {pid} ended"));
+        }
         crate::handoff_state::chain_stage(&project, "ENDED", None);
-        app_trace(&format!("handoff[{project}]: foreground pid {pid} ended"));
 
         // herdr retires an ended agent asynchronously. Reopening while its registry still names
         // the predecessor makes `trantor open` reattach to nobody, so hold this seam until the
@@ -455,35 +507,39 @@ async fn run_handoff(project: String, reason: Option<String>) -> Result<String, 
             drop_started.elapsed().as_millis()
         ));
 
-        let mut reopen = reopen_command(&project, &dir);
-        app_trace(&format!("handoff[{project}]: trantor open starting"));
-        let reopened = reopen
-            .output()
-            .await
-            .map_err(|e| format!("trantor open could not start: {e}"))?;
-        let reopen_stdout = String::from_utf8_lossy(&reopened.stdout).trim().to_string();
-        let reopen_stderr = String::from_utf8_lossy(&reopened.stderr).trim().to_string();
-        app_trace(&format!(
-            "handoff[{project}]: trantor open status={} stdout={} stderr={}",
-            reopened
-                .status
-                .code()
-                .map_or_else(|| "signal".to_string(), |code| code.to_string()),
-            trace_summary(&reopen_stdout),
-            trace_summary(&reopen_stderr)
-        ));
-        if !reopened.status.success() {
-            let detail = if reopen_stderr.is_empty() {
-                &reopen_stdout
-            } else {
-                &reopen_stderr
-            };
-            return Err(if detail.is_empty() {
-                "trantor open failed".to_string()
-            } else {
-                format!("trantor open failed: {detail}")
-            });
-        }
+        with_retries(&REOPEN_RETRIES, || async {
+            let mut reopen = reopen_command(&project, &dir);
+            app_trace(&format!("handoff[{project}]: trantor open starting"));
+            let reopened = reopen
+                .output()
+                .await
+                .map_err(|e| format!("trantor open could not start: {e}"))?;
+            let reopen_stdout = String::from_utf8_lossy(&reopened.stdout).trim().to_string();
+            let reopen_stderr = String::from_utf8_lossy(&reopened.stderr).trim().to_string();
+            app_trace(&format!(
+                "handoff[{project}]: trantor open status={} stdout={} stderr={}",
+                reopened
+                    .status
+                    .code()
+                    .map_or_else(|| "signal".to_string(), |code| code.to_string()),
+                trace_summary(&reopen_stdout),
+                trace_summary(&reopen_stderr)
+            ));
+            if !reopened.status.success() {
+                let detail = if reopen_stderr.is_empty() {
+                    &reopen_stdout
+                } else {
+                    &reopen_stderr
+                };
+                return Err(if detail.is_empty() {
+                    "trantor open failed".to_string()
+                } else {
+                    format!("trantor open failed: {detail}")
+                });
+            }
+            Ok(())
+        })
+        .await?;
 
         crate::handoff_state::chain_stage(&project, "OPENED", None);
 

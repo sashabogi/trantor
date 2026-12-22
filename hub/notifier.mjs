@@ -79,6 +79,10 @@ function alertFor(event, state) {
     return { ...base, kind: event.type, id: event.id, ownerOnly: true,
       title: "Project needs a session", body: event.text };
   }
+  if (event.type === "handoff.stranded" && Number(event.id)) {
+    return { ...base, kind: event.type, id: Number(event.id), ownerOnly: true,
+      title: "Orchestrator did not restart", body: event.text };
+  }
   if (event.type === "intake.pending" && Number(event.id)) {
     return { ...base, kind: event.type, id: Number(event.id), category: "INTAKE_PENDING",
       title: "New ticket from Trantor Tickets", body: captureBody(event, "No project attached. Start a new project?") };

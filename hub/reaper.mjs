@@ -1,4 +1,5 @@
 import { remindStaleTesting } from "./testing-reminder.mjs";
+import { watchHandoffs } from "./handoff-watch.mjs";
 import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createReaper({
@@ -176,6 +177,7 @@ function reapStaleCards() {
   if (changed) markDirty();
 }
 setInterval(reapStaleCards, REAP_INTERVAL_MS).unref?.();
+setInterval(() => { if (watchHandoffs({ state, now, ONLINE_MS, appendEvent })) markDirty(); }, 60000).unref?.();
 
 // ---- the contract ledger: ONE derivation shared by GET /contracts and the reaper below ---------
 // A contract is a DIRECT message from `session` to one peer, closed when that peer answers:

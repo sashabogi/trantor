@@ -857,6 +857,12 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
             .filter(|b| b.matches_request(&bound_seat.project, &bound_seat.surface, Some(&expected)))
     }).await.ok().flatten();
     let Some(binding) = binding else {
+        // #17631: with nothing running there is no other session to protect, so the hub can hold it.
+        let pane = seat.surface.clone();
+        let running = tokio::task::spawn_blocking(move || herdr::agent_status(&pane).is_some()).await.unwrap_or(true);
+        if !running {
+            return prompt_result(panes::prompt_delivery(Ok(herdr::PromptOutcome::NoAgent)));
+        }
         return json!({"outcome":"not_ready", "error":"The session changed; refresh before sending."});
     };
     if prompt["kind"] == "answer" {
@@ -914,6 +920,12 @@ async fn deliver_claimed(prompt: Value, seat: local_sessions::HerdrSeat, base: S
                     return panes::PromptDelivery {
                         outcome: "not_ready",
                         error: Some("Phone relay is off; nothing was typed.".into()),
+                    };
+                }
+                if !binding.current() && herdr::agent_status(&surface).is_some() {
+                    return panes::PromptDelivery {
+                        outcome: "not_ready",
+                        error: Some("The session changed; refresh before sending.".into()),
                     };
                 }
                 if binding.current() && still_hosted_surface(&surface) {
