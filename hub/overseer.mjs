@@ -25,6 +25,7 @@ function overseerPolicy() {
   return {
     autonomy: { "*": 2, ...(p.autonomy || {}) },
     links: Array.isArray(p.links) ? p.links : [],
+    open: Array.isArray(p.open) ? p.open : [],
   };
 }
 function sendNotice(session, text, project) {

@@ -179,6 +179,16 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         const key = b.unlink.projects.slice(0, 4).map(x => canon(String(x).slice(0, 80))).sort().join(" ");
         p.links = (p.links || []).filter(l => (l.projects || []).slice().sort().join(" ") !== key);
       }
+      // #17737: { open: { <project>: true | false } }
+      if (b.open && typeof b.open === "object") {
+        const open = new Set(Array.isArray(p.open) ? p.open : []);
+        for (const [proj, on] of Object.entries(b.open)) {
+          const k = canon(String(proj).slice(0, 80));
+          if (!k || k === "*" || (on !== true && on !== false)) return json(res, 400, { error: "open takes a project name and true or false" });
+          if (on) open.add(k); else open.delete(k);
+        }
+        p.open = [...open];
+      }
       if (b.capture && typeof b.capture === "object") {
         p.capture = { ...(p.capture || {}) };
         for (const [proj, mode] of Object.entries(b.capture)) {

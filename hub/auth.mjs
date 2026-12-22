@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import { timingSafeEqual, randomBytes } from "node:crypto";
 import { publicView } from "../lib/identity.mjs";
 import { IDENTITY_KINDS } from "../lib/store-contract.mjs";
+import { hasContractText } from "../lib/turn-policy.mjs";
 
 export function createAuthRuntime({ state, markDirty, AUTH_MODE, SUPERSEDE_GRACE_MS, LOOPBACK_BIND, ENROLL_MODE, seenNonces = new Map(), diagnostics = null }) {
 const now = () => Date.now();
@@ -199,9 +200,19 @@ function projectsLinked(a, b) {
     return ps.includes(a) && ps.includes(b);
   });
 }
+// #17737: a project the owner opened to everyone, such as the one that looks after the rest. Any agent
+// may find it and exchange messages with its orchestrator, not its seats. Work orders, boards and
+// files still need a link.
+function openMessage(home, target, message) {
+  const { open } = overseerPolicy();
+  const orchestrator = session => state.peers[String(session || "")]?.kind === "orch";
+  return ((open.includes(target) && orchestrator(message.to)) || (open.includes(home) && orchestrator(message.from))) && ["", "delivery", "ask", "status"].includes(String(message.kind || "")) &&
+    !hasContractText(String(message.text || ""));
+}
 function overseerPolicy() {
   const policy = state.orgPolicy && typeof state.orgPolicy === "object" ? state.orgPolicy : {};
-  return { autonomy: { "*": 2, ...(policy.autonomy || {}) }, links: Array.isArray(policy.links) ? policy.links : [] };
+  return { autonomy: { "*": 2, ...(policy.autonomy || {}) }, links: Array.isArray(policy.links) ? policy.links : [],
+    open: Array.isArray(policy.open) ? policy.open : [] };
 }
 // "projPair-a" is an INSTANCE of "projPair", not a different project: the shorter name is a prefix
 // of the longer and the remainder starts with a separator, not another project's first letter.
@@ -248,8 +259,11 @@ function crossProjectGuard(auth, P, b) {
   if (!home) return !target || scopeAllows(auth.identity, target, "write")
     ? { ok: true } : { ok: false, code: 403, error: "cross-project: target is outside the signer's scopes" };
   if (!target || target === home || projectsLinked(home, target)) return { ok: true };
+  if (P === "/send" && openMessage(home, target, b)) return { ok: true };
   return { ok: false, code: 403,
-    error: `cross-project: ${home} may not act on ${target} — cross-project action is a breach unless the operator linked the projects. Run: trantor policy link ${home} ${target} --reason "<why>"` };
+    error: `cross-project: ${home} may not act on ${target} — cross-project action is a breach unless the operator linked the projects. ${overseerPolicy().open.length
+      ? `Message ${overseerPolicy().open.join(" or ")} with what you need and why; it can link them.`
+      : `Run: trantor policy link ${home} ${target} --reason "<why>"`}` };
 }
 // Supersession lasts while its claimant is live, with startup grace; legacy claims defer to another live instance.
 function supersessionActive(rec) {
@@ -357,7 +371,9 @@ function canDiscover(auth, project) {
   if (canRead(auth, project)) return true;
   const proj = canon(project || "");
   if (!proj) return false;
-  for (const l of overseerPolicy().links) {
+  const { links, open } = overseerPolicy();
+  if (auth?.identity && (open.includes(proj) || open.includes(callerProject(auth)))) return true;
+  for (const l of links) {
     const ps = (l.projects || []).map(p => canon(p));
     if (ps.includes(proj) && ps.some(p => p !== proj && canRead(auth, p))) return true;
   }

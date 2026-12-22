@@ -746,7 +746,7 @@ server.registerTool("relay_board", {
 });
 
 server.registerTool("relay_peers", {
-  description: "Find who you can talk to: the live agent sessions on the relay (online in last 5 min), including sessions in projects linked to yours. Call this BEFORE concluding you have no way to reach someone — the session ids it returns are what relay_send takes.",
+  description: "Find who you can talk to: the live agent sessions on the relay (online in last 5 min), including sessions in projects linked to yours and in projects open to everyone. Sessions of other projects are hidden, not offline: never report one as unavailable, say the projects are not linked and message an open project, which can link them. Call this BEFORE concluding you have no way to reach someone — the session ids it returns are what relay_send takes.",
   inputSchema: {},
   outputSchema: {
     peers: z.array(z.object({ session: z.string(), online: z.boolean(), status: z.string(), health: z.string(), project: z.string() })),
@@ -763,7 +763,8 @@ server.registerTool("relay_peers", {
     const note = (p.health === "errored" || p.health === "down") && p.status ? ` — ${p.status}` : "";
     return `${icon} ${p.session}${p.session === SESSION ? " (you)" : ""}${note}`;
   });
-  return { content: [{ type: "text", text: lines.join("\n") || "no peers yet" }],
+  lines.push("Only this project, linked projects and open projects are listed. Anyone else is hidden, not offline.");
+  return { content: [{ type: "text", text: lines.join("\n") }],
     structuredContent: { peers: peers.map(p => ({ session: p.session, online: !!p.online, status: p.status || "", health: p.health || "unknown", project: p.project || "" })) } };
 });
 
