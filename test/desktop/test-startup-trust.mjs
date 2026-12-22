@@ -17,6 +17,7 @@ function slice(text, start, end) {
   return text.slice(from, to);
 }
 const panes = read('desktop/src-tauri/src/panes.rs');
+const asks = read('desktop/src-tauri/src/asks.rs');
 const genesis = retryBase
   ? execFileSync('git', ['show', '4767f2bf:desktop/src-tauri/src/genesis.rs'], { cwd: root, encoding: 'utf8' })
   : read('desktop/src-tauri/src/genesis.rs');
@@ -27,7 +28,11 @@ const trust = read('desktop/src-tauri/src/startup_trust.rs')
   .replaceAll('tauri::', 'crate::tauri::');
 const source = readFileSync(resolve(root, 'test/desktop/startup-trust-harness.rs'), 'utf8')
   .replace('// PANES_SOURCE', slice(panes, 'pub(crate) fn orch_pane_from_rows', '// Only the latest')
+    + slice(panes, 'const PROMPT_TEXT_MAX', '/// Credential shapes')
+    + slice(panes, 'pub(crate) fn screen_lines(', '/// The visible screen of')
     + slice(panes, 'pub(crate) fn visible_screen(', '/// Is this seat writing'))
+  .replace('// ASKS_SOURCE', slice(asks, 'fn picker_layout(', 'fn compact(')
+    + slice(asks, 'fn numbered_option(', 'fn permission_screen('))
   .replace('// GENESIS_SOURCE', slice(genesis, 'enum PaneAgentState', '/// The refusal for a folder')
     + slice(succession, 'pub(crate) fn pane_process_info_readable', '/// The pid the graceful')
     + slice(genesis, 'async fn project_wake_run(', '// Ordinary genesis'))

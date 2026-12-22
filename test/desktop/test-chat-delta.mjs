@@ -35,18 +35,32 @@ tokio = { version = "1", features = ["rt", "macros"] }
 `);
 writeFileSync(join(dir, "src/lib.rs"), `#![allow(dead_code, unused_imports)]
 use serde_json::{json, Value};
-use std::{collections::VecDeque, path::PathBuf, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
+use std::{collections::VecDeque, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 mod reqwest { pub use url::Url; }
 mod chat {
-    #[derive(Default)] pub struct TranscriptTail;
     #[derive(Default)] pub struct ChatMeta { pub model: Option<String>, pub context: Option<serde_json::Value> }
+    #[derive(Default)] pub struct TranscriptTail { pub byte_offset: u64 }
+    impl TranscriptTail {
+        pub fn read_new_lines(&mut self, _: &std::path::Path) -> std::io::Result<((), Vec<String>, usize)> { Ok(((), vec![], 0)) }
+    }
+    pub struct ToolResult { pub tool_id: String, pub preview: String }
+    pub struct Snapshot { pub meta: ChatMeta, pub turns: Vec<serde_json::Value>, pub results: Vec<ToolResult> }
+    pub fn read_context_window() -> Option<u64> { None }
+    pub fn decode_chat_lines_with_context_window(_: Vec<String>, _: usize, _: Option<u64>) -> Snapshot {
+        Snapshot { meta: ChatMeta::default(), turns: vec![], results: vec![] }
+    }
+    pub fn merge_chat_meta(_: &mut ChatMeta, _: ChatMeta) {}
 }
+${section("const WINDOW:", ";\n")};
+${section("fn epoch_millis()", "fn pane_blocked(")}
 ${section("const PUBLISH_BYTES:", "const CLAIM_RENEW_INTERVAL:")}
 ${section("trait Hub {", "struct LiveHub")}
 ${section("fn require_ok(", "// #12161:")}
 ${section("#[derive(Default)]\nstruct Mirror", "impl Mirror {")}
 impl Mirror {
 ${section("    fn reconnected(", "    fn read(")}
+${section("    fn read(", "\n    }\n")}
+    }
 ${section("    fn outgoing(", "#[derive(Debug)]\nenum RelayEvent")}
 #[cfg(test)]
 #[path = ${JSON.stringify(join(root, "desktop/src-tauri/src/remote_delta_tests.rs"))}]

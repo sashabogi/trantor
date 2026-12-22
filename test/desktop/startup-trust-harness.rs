@@ -37,11 +37,18 @@ mod trantor_cli {
 mod changes { pub fn trace(line: String) { crate::TRACE.lock().unwrap().push(line); } }
 mod chat {
     #[derive(Clone)]
-    pub struct ChatBinding { pub project: String, pub pane: String }
+    pub struct ChatBinding { pub project: String, pub pane: String, pub session_id: String, pub seat: String, pub agent: String }
     impl ChatBinding { pub fn current(&self) -> bool { true } }
+}
+mod watchers {
+    pub fn live_chat_binding(_: u64) -> Result<crate::chat::ChatBinding, String> { Err("no chat in this drill".into()) }
+}
+mod asks {
+    // ASKS_SOURCE
 }
 mod panes {
     use crate::{identity_env, terminal_path};
+    fn redact(text: &str) -> String { text.into() }
     pub fn bound_text(text: &str) -> String { text.trim().chars().take(2000).collect() }
     // PANES_SOURCE
 }
