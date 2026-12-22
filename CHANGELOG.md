@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.142 (2026-12-22)
+
+- When Claude Code stops to ask permission in the terminal, Chat shows the question with its real choices. Nothing is answered until you pick one.
+- The "Switch model?" question goes away once it's answered, and Chat shows the model the session is actually running. Each choice is listed once.
+- Coming back to a project's chat, or flipping from Terminal to Chat, lands on the newest message again.
+
 ## Trantor 2.1.141 (2026-12-22)
 
 - Messages you send from your phone reach the orchestrator again. Your Mac now tells the hub which session it is relaying as soon as it reattaches, so a message can't be refused as "the session changed".
