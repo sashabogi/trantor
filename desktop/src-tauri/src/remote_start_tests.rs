@@ -4,13 +4,15 @@ struct Fake {
     calls: Mutex<Vec<(Vec<String>, Option<PathBuf>)>>,
     replies: Mutex<VecDeque<Result<CommandOutput, String>>>,
     briefs: Mutex<Vec<PathBuf>>,
+    begun: Mutex<Vec<(String, String)>>,
 }
 impl Fake {
     fn new(replies: Vec<Result<CommandOutput, String>>) -> Self {
-        Self { calls: Mutex::new(vec![]), replies: Mutex::new(replies.into()), briefs: Mutex::new(vec![]) }
+        Self { calls: Mutex::new(vec![]), replies: Mutex::new(replies.into()), briefs: Mutex::new(vec![]), begun: Mutex::new(vec![]) }
     }
 }
 impl ProjectRunner for Fake {
+    fn begin(&self, project: &str, pane: &str) { self.begun.lock().unwrap().push((project.into(), pane.into())); }
     fn machine(&self) -> String { "mac-a".into() }
     fn root(&self) -> PathBuf { PathBuf::from("/local projects") }
     fn checkout(&self, project: &str) -> Option<PathBuf> {
@@ -226,4 +228,21 @@ fn only_an_existing_project_with_the_hub_flag_opens_at_its_own_level() {
     assert_eq!(args(&prompt).len(), 2);
     prompt["existing"] = json!(false);
     assert!(args(&prompt).contains(&"ask".to_string()));
+}
+
+// #17663: without a first message the session opened, held its tickets and sat idle.
+#[tokio::test]
+async fn a_session_opened_for_tickets_is_told_to_begin_and_a_phone_start_is_not() {
+    let opened = || Ok(CommandOutput { success: true, stdout: "herdr:w4A/w4A:p1\n".into(), stderr: "note".into() });
+    for (own, expected) in [(true, vec![("garden".to_string(), "w4A:p1".to_string())]), (false, vec![])] {
+        let mut prompt = existing_prompt();
+        prompt["project"] = json!("garden");
+        prompt["ownPermissions"] = json!(own);
+        let runner = Fake::new(vec![opened()]);
+        let result = start_project(&prompt, &AtomicBool::new(true), &runner, &ClaimExecution::default()).await;
+        assert_eq!(result["outcome"], "done");
+        assert_eq!(*runner.begun.lock().unwrap(), expected);
+    }
+    assert_eq!(opened_pane("herdr:w4A/--bad"), None);
+    assert_eq!(opened_pane("surface:3"), None);
 }
