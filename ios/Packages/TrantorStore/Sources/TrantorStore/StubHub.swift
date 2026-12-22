@@ -155,6 +155,12 @@ public final class StubHub: HubServing, @unchecked Sendable {
         snapshot.turns = Array(snapshot.turns.filter { $0.idx > after }.sorted { $0.idx < $1.idx }.prefix(200))
         return snapshot
     }
+    private var _promptSessions: [String] = []
+    public var promptSessions: [String] { locked { _promptSessions } }
+    public func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
+        locked { _promptSessions.append(session) }
+        return try await sendPrompt(project: project, text: text, attachments: attachments)
+    }
     public func sendPrompt(project: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
         // the attachment count only joins the call name when photos ride along, so the existing
         // "prompt:<project>:<text>" assertions stay exact

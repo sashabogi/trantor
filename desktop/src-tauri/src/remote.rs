@@ -364,13 +364,18 @@ impl Mirror {
     }
 
     fn read(&mut self, session: &str, path: &Path) -> Result<bool, String> {
-        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-        if self.session != session || self.path != path || self.size.is_some_and(|old| size < old) {
+        // Publish the new binding even while its transcript has not been created yet.
+        if self.session != session || self.path != path {
             *self = Self {
-                session: session.into(),
-                path: path.into(),
-                connection: self.connection,
-                ..Self::default()
+                session: session.into(), path: path.into(), connection: self.connection,
+                dirty: true, ..Self::default()
+            };
+        }
+        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        if self.size.is_some_and(|old| size < old) {
+            *self = Self {
+                session: session.into(), path: path.into(), connection: self.connection,
+                dirty: true, ..Self::default()
             };
         }
         if self.size == Some(size) {

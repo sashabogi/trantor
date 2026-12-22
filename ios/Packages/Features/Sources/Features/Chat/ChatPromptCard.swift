@@ -135,6 +135,17 @@ struct ChatOutgoingRow: View {
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("chat.outgoing.status")
+                if case .confirmAgent = prompt.delivery {
+                    HStack {
+                        Button("Cancel") { store.cancelAgentChange(prompt.id) }
+                        Button("Send to this agent") {
+                            Task { await store.confirmAgentChange(prompt.id) }
+                        }
+                        .disabled(store.sending || store.disabledReason != nil)
+                    }
+                    .buttonStyle(AuroraButtonStyle())
+                    .accessibilityIdentifier("chat.outgoing.confirmAgent")
+                }
                 if prompt.delivery.isHeld {
                     Button(store.cancelling.contains(prompt.id) ? "Cancelling…" : "Cancel") {
                         Task { await store.cancel(prompt.id) }

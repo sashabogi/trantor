@@ -113,3 +113,24 @@ async fn one_oversized_turn_still_makes_progress() {
     assert!(!m.dirty);
     assert_eq!(hub.calls.lock().unwrap()[1].1.as_ref().unwrap()["turns"], json!([turn(1, "small")]));
 }
+
+#[tokio::test]
+async fn rebind_publishes_new_session_before_transcript_exists() {
+    let hub = TestHub::new(vec![json!({"have":3}), json!({"have":0})]);
+    let mut m = mirror();
+    m.publish("demo", &hub, &AtomicBool::new(true)).await.unwrap();
+    let missing = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.agent-bus-out")
+        .join(format!("missing-transcript-{}-{}", std::process::id(), epoch_millis()));
+    assert!(!missing.exists());
+    assert!(m.read("next-session", &missing).is_err());
+    m.observe_agent("next-session", "codex");
+    m.publish("demo", &hub, &AtomicBool::new(true)).await.unwrap();
+    let calls = hub.calls.lock().unwrap();
+    let payload = calls[1].1.as_ref().unwrap();
+    assert_eq!(payload["session"], "next-session");
+    assert_eq!(payload["meta"]["agent"], "codex");
+    assert_eq!(payload["turns"], json!([]));
+    assert_eq!(payload["total"], 0);
+    assert!(m.published.is_empty());
+}

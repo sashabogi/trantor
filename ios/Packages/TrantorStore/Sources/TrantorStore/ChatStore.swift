@@ -9,12 +9,14 @@ public enum PromptDelivery: Equatable, Sendable {
     /// prompt is answered (#15142). The associated value is what the session is asking.
     case held(String)
     case cancelled
+    case confirmAgent(String)
     public var label: String {
         switch self {
         case .sending: "Sending…"
         case .queued: "Queued"
         case .held: "Held until the prompt is answered"
         case .cancelled: "Cancelled"
+        case .confirmAgent(let agent): "The orchestrator changed to \(agent). Send this message to it?"
         case .delivered: "Delivered"
         case .seen: "Seen"
         case .failed(let reason): reason
@@ -35,6 +37,11 @@ public struct OutgoingPrompt: Identifiable, Equatable, Sendable {
     var session: String
     var firstEligibleIndex: Int
     var sentAt = Date()
+    var agent = ""
+    var attachments: [PromptAttachment] = []
+    var retried = false
+    var confirmationSession: String?
+
 }
 
 public enum AnswerDelivery: Equatable, Sendable {
@@ -242,19 +249,30 @@ public final class ChatStore {
         if let reason = disabledReason { sendError = reason; return false }
         guard let api else { return false }
         sending = true; sendError = nil
-        let currentGeneration = generation
         let localID = UUID()
         outgoing.append(OutgoingPrompt(id: localID, text: text, delivery: .sending, session: snapshot.session,
-                                       firstEligibleIndex: snapshot.total, sentAt: clock()))
+                                       firstEligibleIndex: snapshot.total, sentAt: clock(), agent: snapshot.meta.agent, attachments: attachments))
         if outgoing.count > 200 { outgoing.removeFirst(outgoing.count - 200) }
         defer { sending = false }
+        return await deliver(localID, api: api)
+    }
+
+    private static let changedSession = "The session changed; refresh before sending."
+
+    private func deliver(_ localID: UUID, api: HubServing) async -> Bool {
+        guard let row = outgoing.first(where: { $0.id == localID }) else { return false }
+        let currentGeneration = generation
         do {
-            let receipt = try await api.sendPrompt(project: project, text: text, attachments: attachments)
+            let receipt = try await api.sendPrompt(project: project, session: row.session, text: row.text, attachments: row.attachments)
             guard generation == currentGeneration else { return false }
             try accept(receipt, localID: localID)
             markSeen()
             return true
+        } catch HubError.conflict(let reason) where reason == Self.changedSession {
+            guard generation == currentGeneration else { return false }
+            return await recoverSession(localID, api: api)
         } catch let error as HubError where error.isConnectivity {
+            guard generation == currentGeneration else { return false }
             let op: String?
             switch error { case .offline(let id), .timeout(let id): op = id; default: op = nil }
             if let op, let result = try? await api.reconcile(op: op), generation == currentGeneration {
@@ -276,6 +294,73 @@ public final class ChatStore {
             fail(localID, reason: DecisionsStore.describe(error))
         }
         return false
+    }
+
+    /// Only a definite pre-delivery refusal may resend; timeouts still use operation reconciliation.
+    private func recoverSession(_ localID: UUID, api: HubServing) async -> Bool {
+        guard let index = outgoing.firstIndex(where: { $0.id == localID }), !outgoing[index].retried else {
+            fail(localID, reason: Self.changedSession)
+            return false
+        }
+        outgoing[index].retried = true
+        outgoing[index].delivery = .sending
+        let originalAgent = outgoing[index].agent
+        let currentGeneration = generation
+        do {
+            // refresh() may coalesce or swallow a failed read; a retry requires this fresh response.
+            let incoming = try await api.chat(project: project, after: -1)
+            guard generation == currentGeneration else { return false }
+            guard !Task.isCancelled else { fail(localID, reason: "Sending was cancelled."); return false }
+            guard mayWrite(), !incoming.host.isEmpty, !incoming.session.isEmpty,
+                  !originalAgent.isEmpty, !incoming.meta.agent.isEmpty else {
+                fail(localID, reason: "Could not confirm the current orchestrator. Check the conversation before sending again.")
+                return false
+            }
+            merge(incoming)
+            guard let index = outgoing.firstIndex(where: { $0.id == localID }) else { return false }
+            if incoming.meta.agent != originalAgent {
+                outgoing[index].confirmationSession = incoming.session
+                outgoing[index].delivery = .confirmAgent(incoming.meta.agent)
+                return true
+            }
+            return await resend(localID, api: api)
+        } catch {
+            guard generation == currentGeneration else { return false }
+            fail(localID, reason: DecisionsStore.describe(error))
+            return false
+        }
+    }
+
+    private func resend(_ localID: UUID, api: HubServing) async -> Bool {
+        guard let index = outgoing.firstIndex(where: { $0.id == localID }), disabledReason == nil else { return false }
+        outgoing[index].session = snapshot.session
+        outgoing[index].agent = snapshot.meta.agent
+        outgoing[index].firstEligibleIndex = snapshot.total
+        outgoing[index].seenIndex = nil
+        outgoing[index].promptID = nil
+        outgoing[index].confirmationSession = nil
+        outgoing[index].delivery = .sending
+        return await deliver(localID, api: api)
+    }
+
+    public func confirmAgentChange(_ localID: UUID) async {
+        guard !sending, let api, let row = outgoing.first(where: { $0.id == localID }),
+              case .confirmAgent(let agent) = row.delivery else { return }
+        guard disabledReason == nil, row.confirmationSession == snapshot.session, agent == snapshot.meta.agent else {
+            fail(localID, reason: "The orchestrator changed again. Check the conversation before sending again.")
+            return
+        }
+        sending = true
+        defer { sending = false }
+        _ = await resend(localID, api: api)
+    }
+
+    public func cancelAgentChange(_ localID: UUID) {
+        guard let index = outgoing.firstIndex(where: { $0.id == localID }),
+              case .confirmAgent = outgoing[index].delivery else { return }
+        outgoing[index].delivery = .cancelled
+        outgoing[index].attachments = []
+        outgoing[index].confirmationSession = nil
     }
 
     public func answer(toolId: String, answers entries: [QuestionAnswer]) async {
@@ -415,9 +500,15 @@ public final class ChatStore {
             if receipt.held {
                 if current == .sending || current == .queued || current.isHeld { outgoing[index].delivery = .held(receipt.heldReason) }
             } else if current == .sending || current.isHeld { outgoing[index].delivery = .queued }
-        case "delivered": outgoing[index].delivery = .delivered
-        case "cancelled": outgoing[index].delivery = .cancelled
-        case "failed", "expired": outgoing[index].delivery = .failed(receipt.failureReason)
+        case "delivered":
+            outgoing[index].delivery = .delivered
+            outgoing[index].attachments = []
+        case "cancelled":
+            outgoing[index].delivery = .cancelled
+            outgoing[index].attachments = []
+        case "failed", "expired":
+            outgoing[index].delivery = .failed(receipt.failureReason)
+            outgoing[index].attachments = []
         default: outgoing[index].delivery = .failed("The hub returned an unknown prompt status: \(receipt.status)")
         }
     }
@@ -481,8 +572,14 @@ public final class ChatStore {
             return
         }
         guard generation == currentGeneration, !Task.isCancelled else { return }
-        for id in rows.compactMap(\.promptID) {
-            apply(statuses[id] ?? PromptStatus(id: id, status: "failed", error: "This prompt receipt is no longer available. Check the conversation on your Mac."))
+        for row in rows {
+            guard let id = row.promptID else { continue }
+            let receipt = statuses[id] ?? PromptStatus(id: id, status: "failed", error: "This prompt receipt is no longer available. Check the conversation on your Mac.")
+            if receipt.status == "failed", receipt.outcome == "not_ready", receipt.error == Self.changedSession,
+               !row.retried {
+                _ = await recoverSession(row.id, api: api)
+                guard generation == currentGeneration else { return }
+            } else { apply(receipt) }
         }
         for (toolId, id) in pendingAnswers {
             if let receipt = statuses[id] { applyAnswer(receipt, toolId: toolId); continue }
@@ -517,6 +614,7 @@ public final class ChatStore {
         var matches: [UUID: Int] = [:]
         // A cancelled message was never typed, so a later turn with the same words is not its echo.
         for prompt in outgoing where prompt.session == snapshot.session && prompt.delivery != .cancelled {
+            if case .confirmAgent = prompt.delivery { continue }
             if let seenIndex = prompt.seenIndex {
                 used[seenIndex, default: 0] += 1; matches[prompt.id] = seenIndex
                 continue
@@ -555,6 +653,7 @@ public final class ChatStore {
                   let turn = turns.first(where: { $0.idx == matched }), !turn.queued else { continue }
             outgoing[index].delivery = .seen
             outgoing[index].seenIndex = matched
+            outgoing[index].attachments = []
         }
         if outgoing.last?.delivery == .seen { sendError = nil }
     }
@@ -585,6 +684,7 @@ public final class ChatStore {
     private func fail(_ id: UUID, reason: String) {
         guard let index = outgoing.firstIndex(where: { $0.id == id }) else { return }
         outgoing[index].delivery = .failed(reason)
+        outgoing[index].attachments = []
         sendError = reason
     }
 

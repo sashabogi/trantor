@@ -50,6 +50,7 @@ public protocol HubServing: Sendable {
     func createCard(project: String, title: String, drill: String, assignee: String?, difficulty: String?, note: String?) async throws -> Card
     func chat(project: String, after: Int) async throws -> ChatSnapshot
     func sendPrompt(project: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus
+    func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus
     func answer(project: String, session: String, toolId: String, answers: [QuestionAnswer]) async throws -> PromptStatus
     func answer(project: String, session: String, promptId: String, choice: String) async throws -> PromptStatus
     func cancelPrompt(id: String) async throws -> PromptStatus
@@ -186,7 +187,16 @@ public final class HubAPI: HubServing, @unchecked Sendable {
     }
 
     public func sendPrompt(project: String, text: String, attachments: [PromptAttachment] = []) async throws -> PromptStatus {
+        try await postPrompt(project: project, session: nil, text: text, attachments: attachments)
+    }
+
+    public func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
+        try await postPrompt(project: project, session: session, text: text, attachments: attachments)
+    }
+
+    private func postPrompt(project: String, session: String?, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
         var fields: [String: JSONValue] = ["project": .string(project), "text": .string(text)]
+        if let session { fields["session"] = .string(session) }
         if !attachments.isEmpty {
             fields["attachments"] = .array(attachments.map {
                 .object(["name": .string($0.name), "data": .string($0.dataBase64)])
@@ -533,6 +543,10 @@ public extension HubServing {
 
     func createCard(project: String, title: String, drill: String, assignee: String?, difficulty: String?, note: String?) async throws -> Card {
         throw HubError.server(code: 501, message: "card creation is not implemented by this hub stub")
+    }
+
+    func sendPrompt(project: String, session: String, text: String, attachments: [PromptAttachment]) async throws -> PromptStatus {
+        throw HubError.badRequest("This client cannot send to a specific session.")
     }
 
     /// Text-only prompt: every caller without photos goes through here.

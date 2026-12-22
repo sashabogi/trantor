@@ -617,6 +617,10 @@ function pruneMachinesHealth() {
       const project = canon(String(b.project || "").slice(0, 80));
       let text = String(b.text || "");
       if (!project || !text.trim()) return json(res, 400, { error: "project and non-empty text required" });
+      const targetSession = mirrors.get(project)?.session || "";
+      if (b.session !== undefined && (!targetSession || b.session !== targetSession)) {
+        return json(res, 409, { error: "The session changed; refresh before sending." });
+      }
       let diffComment;
       if (b.diffComment !== undefined) {
         res.setHeader("Cache-Control", "no-store");
@@ -640,7 +644,7 @@ function pruneMachinesHealth() {
         return json(res, 413, { error: "project live attachments exceed 64 MiB" });
       }
       state.sessionPromptSeq += 1;
-      const p = { id: state.sessionPromptSeq, project, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued" };
+      const p = { id: state.sessionPromptSeq, project, session: targetSession, text, by: String(auth?.identity?.name || "").slice(0, 120), ts: now(), status: "queued" };
       if (diffComment) p.diffComment = diffComment;
       try {
         p.attachments = storeAttachments(p.id, parsed.attachments);
@@ -663,6 +667,7 @@ function pruneMachinesHealth() {
     // the bytes go to the claimer through GET /session/attachment.
     const promptView = (p) => {
       const view = { id: p.id, project: p.project, text: p.text, by: p.by, ts: p.ts, status: p.status, kind: p.kind || "prompt" };
+      if (!p.kind || p.kind === "prompt") view.session = p.session || "";
       if (p.diffComment) view.diffComment = p.diffComment;
       if (p.attachments?.length) view.attachments = p.attachments.map(({ name, size }) => ({ name, size }));
       if (p.kind === "control") { view.session = p.session; view.dial = p.dial; view.value = p.value; }

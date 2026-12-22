@@ -4,6 +4,29 @@ import TrantorCore
 @testable import HubClient
 
 final class ChatTransportTests: XCTestCase {
+    func testTargetedPromptKeepsSessionAndUsesANewOperationForResend() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api: any HubServing = HubAPI(baseURL: URL(string: "https://hub.example")!, signer: Signer(privateKey: Curve25519.Signing.PrivateKey()), session: session)
+        ChatURLProtocol.reset()
+        let photo = PromptAttachment(name: "photo.jpg", jpegData: Data([1, 2, 3]))
+        _ = try await api.sendPrompt(project: "demo", session: "s1", text: "Continue", attachments: [photo])
+        _ = try await api.sendPrompt(project: "demo", session: "s2", text: "Continue", attachments: [photo])
+        let bodies = try ChatURLProtocol.requests.map { request in
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.1)) as? [String: Any])
+        }
+        XCTAssertEqual(bodies.count, 2)
+        XCTAssertEqual(bodies[0]["session"] as? String, "s1")
+        XCTAssertEqual(bodies[1]["session"] as? String, "s2")
+        XCTAssertEqual(bodies[1]["project"] as? String, "demo")
+        XCTAssertEqual(bodies[1]["text"] as? String, "Continue")
+        XCTAssertNotEqual(bodies[0]["_op"] as? String, bodies[1]["_op"] as? String)
+        let attachments = try XCTUnwrap(bodies[1]["attachments"] as? [[String: String]])
+        XCTAssertEqual(attachments.first?["data"], photo.dataBase64)
+    }
+
     func testControlRequestNamesSessionAndDial() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ChatURLProtocol.self]
