@@ -203,13 +203,15 @@ console.log("sessionPrompts: a held phone message survives a hub restart on Post
   ok(kvInserts.length === 1 && kvInserts[0].vals[1] === "sessionPrompts", "saveDelta writes sessionPrompts when a row changes");
   ok(JSON.parse(kvInserts[0].vals[2] || "[]")[0]?.heldReason === "Allow Bash?", "…carrying the held row with its reason and count");
 
+  const chatHosts = { demo: { host: "mac", session: "s", agent: "codex" } };
   const { log: seqLog, pool: seqPool } = mockPool();
-  await new PgStore({ pool: seqPool }).saveDelta("local", baseState({ sessionPromptSeq: 6 }), baseState({ sessionPromptSeq: 7 }), { src: "test-hub" });
+  await new PgStore({ pool: seqPool }).saveDelta("local", baseState({ sessionPromptSeq: 6 }), baseState({ sessionPromptSeq: 7, chatHosts }), { src: "test-hub" });
   const metaRow = seqLog.find(l => l.sql.includes("INSERT INTO kv") && l.vals[1] === "meta");
+  ok(JSON.parse(metaRow?.vals[2] || "{}").chatHosts?.demo?.host === "mac", "saveDelta persists chat destinations");
   ok(JSON.parse(metaRow?.vals[2] || "{}").sessionPromptSeq === 7, "the prompt id counter is saved, so an id is never minted twice after a restart");
 
   const rows = { tasks: [], peers: [], events: [], messages: [], identities: [],
-    kv: [{ key: "sessionPrompts", value: held }, { key: "meta", value: { sessionPromptSeq: 9 } }] };
+    kv: [{ key: "sessionPrompts", value: held }, { key: "meta", value: { sessionPromptSeq: 9, chatHosts } }] };
   const client = {
     query: async (sql) => ({ rows: rows[String(sql).match(/FROM (\w+)/)?.[1] || ""] || [], rowCount: 0 }),
     release: () => {}, on: () => client, once: () => client,
@@ -217,6 +219,7 @@ console.log("sessionPrompts: a held phone message survives a hub restart on Post
   const snap = await new PgStore({ pool: { query: client.query, connect: async () => client } }).loadSnapshot("local");
   ok(snap.sessionPrompts?.[0]?.status === "held" && snap.sessionPrompts[0].heldCount === 1 && snap.sessionPrompts[0].attachments?.[0]?.name === "a.jpg",
     "loadSnapshot rehydrates the held row, its count and its attachment list");
+  ok(snap.chatHosts?.demo?.session === "s", "loadSnapshot restores chat destinations");
   ok(snap.sessionPromptSeq === 9, "loadSnapshot rehydrates the prompt id counter");
   const empty = await new PgStore({ pool: { query: async () => ({ rows: [], rowCount: 0 }), connect: async () => client } }).loadSnapshot("local");
   ok(Array.isArray(empty.sessionPrompts) && empty.sessionPrompts.length === 0, "a store with no row yet loads an empty queue");

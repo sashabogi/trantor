@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createSessionRuntime } from "../../hub/routes/session.mjs";
 
+import { createStoreRuntime } from "../../hub/store.mjs";
+import { routeCards } from "../../hub/routes/cards.mjs";
+
 const scratch = new URL("../../.agent-bus-out/", import.meta.url).pathname;
 const day = 86400000;
-function fixture(state = {}, attachmentsDir) {
+function fixture(state = {}, attachmentsDir, markDirty = () => {}) {
   const events = [], pushed = [];
-  const runtime = createSessionRuntime({ state, attachmentsDir, markDirty() {},
+  const runtime = createSessionRuntime({ state, attachmentsDir, markDirty,
     appendEvent: (type, project, by, fields) => events.push({ type, project, by, ...fields }),
     pushEventToStreams: event => pushed.push(event) });
   async function post(path, data, expected = 200) {
@@ -20,7 +23,13 @@ function fixture(state = {}, attachmentsDir) {
   }
   const mirror = (session, agent = "codex", project = "demo") =>
     post("chat", { project, session, total: 0, turns: [], meta: { agent } });
-  return { state, events, pushed, post, mirror, sweep: runtime.expireQueued };
+  async function chat(project, query = {}) {
+    let result;
+    await runtime.route({ req: { method: "GET" }, res: {}, P: "/session/chat", q: { project, ...query },
+      ctx: { canon: x => x, json: (_, code, value) => { assert.equal(code, 200); result = value; } } });
+    return result;
+  }
+  return { state, events, pushed, post, mirror, chat, forgetChat: runtime.forgetChat, sweep: runtime.expireQueued };
 }
 
 test("offline photos survive restart, release in order once, and respect cancellation", async t => {
@@ -131,4 +140,48 @@ test("a brief reconnection cannot renew the 24 hour deadline", async () => {
   assert.equal(row.status, "expired");
   assert.match(row.error, /never delivered.*send.*again/i);
   await hub.post("prompt/claim", { id: 1, host: "a" }, 409);
+});
+
+test("a phone can address the last Mac after a file-store restart without restoring chat content", async t => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "chat-host-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const DATA = join(dir, "bus.json");
+  const store = await createStoreRuntime({ DATA });
+  const hub = fixture(store.state, undefined, store.markDirty);
+  await hub.mirror("first");
+  await hub.post("chat", { project: "demo", host: "laptop", session: "second", total: 1,
+    meta: { agent: "claude", blocked: true }, turns: [{ idx: 0, blocks: [{ text: "private turn" }] }] });
+  await store.flush();
+  assert.ok(!readFileSync(DATA, "utf8").includes("private turn"));
+  const restart = await createStoreRuntime({ DATA });
+  const phone = fixture(restart.state, undefined, restart.markDirty);
+  assert.deepEqual(await phone.chat("demo"), { host: "laptop", session: "second", meta: { agent: "claude" },
+    total: 0, turns: [], updatedAt: 0, prompt: null });
+  assert.deepEqual(await phone.chat("demo", { cursor: "1" }), { session: "", have: 0 });
+  assert.equal((await phone.chat("other")).host, "");
+  await phone.post("prompt", { project: "demo", session: "first", text: "stale" }, 409);
+  await phone.post("prompt", { project: "demo", session: "second", text: "send" });
+  const row = phone.state.sessionPrompts[0];
+  assert.equal(row.agent, "claude");
+  assert.equal(row.status, "queued");
+  row.ts -= 121000;
+  phone.sweep();
+  assert.equal(row.status, "held");
+  await phone.mirror("third", "claude");
+  assert.equal(row.status, "queued");
+  assert.equal(row.session, "third");
+});
+
+test("project deletion forgets both the running and saved chat destination", async () => {
+  const hub = fixture({ tasks: [], peers: {}, messages: [], projectMeta: {}, events: [] });
+  await hub.mirror("one");
+  await hub.mirror("two", "codex", "other");
+  await routeCards({ req: { method: "POST" }, P: "/project/delete", ctx: {
+    state: hub.state, forgetChat: hub.forgetChat, body: async () => ({ project: "demo" }),
+    markDirty() {}, json: (_, code) => assert.equal(code, 200) } });
+  assert.equal((await hub.chat("demo")).host, "");
+  const restarted = fixture(structuredClone(hub.state));
+  assert.equal((await restarted.chat("demo")).host, "");
+  assert.equal((await restarted.chat("other")).session, "two");
 });
