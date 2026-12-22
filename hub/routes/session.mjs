@@ -4,38 +4,20 @@ import { orchestratorPresence } from "../orchestrator.mjs";
 // #12129: the hub is the meeting point between the desktop relay and the phone. The chat mirror
 // is MEMORY-ONLY (a restart answers have:0, the desktop resends its window); the prompt queue
 // lives in state so a restart never strands a queued prompt. Live frames ride pushEventToStreams
-// (scope-filtered, never logged); only chat.prompt.queued/.delivered/.failed are audit-appended.
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { setInterval } from "node:timers";
+// (scope-filtered, never logged); prompt status changes are audit-appended.
+import { readFileSync } from "node:fs";
+import { createPromptQueue } from "./session-prompts.mjs";
 
 const CHAT_CAP = 400;            // turns kept per project, highest idx wins
 const CHAT_PAGE = 200;           // max turns per GET
-const PROMPT_CAP = 200;
 const PROMPT_TEXT_MAX = 8000;
 const EVENT_TEXT_MAX = 500;
-const PROMPT_TTL_MS = Number(process.env.RELAY_PROMPT_TTL_MS || 120000);
-const HELD_PROMPT_TTL_MS = Number(process.env.RELAY_HELD_PROMPT_TTL_MS || 24 * 60 * 60 * 1000);
-// Claims cover the desktop's 240s crew timeout plus ack slack; heartbeats cover lock waits.
-const CLAIM_TTL_MS = 300000;
-const PROMPT_SWEEP_MS = Number(process.env.RELAY_PROMPT_SWEEP_MS || 30000);
-const EXPIRED_REASON = "No Mac is relaying this project. Is the Trantor app open?";
-const CLAIMED_EXPIRED_REASON = "The Mac claimed this prompt but never delivered it. Try sending it again.";
-const HELD_EXPIRED_REASON = "The prompt was never answered.";
 const ACK_OUTCOMES = new Set(["delivered", "sent", "blocked", "not_ready", "stalled", "no_agent", "stale"]);
 const ANSWER_PICKS_MAX = 10;
 const ANSWER_OTHER_MAX = 2000;
 const ANSWER_ENTRIES_MAX = 4;    // CC's question limit per ask (#12912)
-// #12161: photo attachments ride POST /session/prompt as base64 JPEGs. The phone downscales to
-// the byte cap; the hub stores the bytes on disk next to its state (never in bus.json) and hands
-// metadata to the claiming desktop, which downloads them through GET /session/attachment.
-const ATTACHMENTS_MAX = 4;
 const PROJECT_ATTACHMENT_BYTES_MAX = 64 * 1024 * 1024;
-const ATTACHMENT_BYTES_MAX = 2 * 1024 * 1024;
-const ATTACHMENT_B64_MAX = Math.ceil(ATTACHMENT_BYTES_MAX / 3) * 4;
-const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
-// #12140: crew commands from the phone. The hub validates and queues; the desktop relay runs the
-// trantor CLI and acks done|failed with the output tail. A seat spec is "agent[:project]".
+// #12140: A crew command seat spec is "agent[:project]".
 const CREW_SPEC = /^[a-z][a-z0-9-]{0,30}(:[A-Za-z0-9._/-]{1,80})?$/;
 const CREW_SEATS_MAX = 6;
 const CREW_OUTPUT_MAX = 2000;   // the CLI's LAST 2000 chars, ANSI stripped
@@ -61,143 +43,9 @@ function normalizeControls(raw) {
 export function createSessionRuntime({ state, markDirty, appendEvent, pushEventToStreams, notifier, attachmentsDir }) {
   const now = () => Date.now();
   const mirrors = new Map();     // project -> { session, total, turns: Map(idx->turn), have, meta, updatedAt, host }
-  state.sessionPrompts ||= [];
-  state.sessionPromptSeq = Number(state.sessionPromptSeq || 0);
-
-  const findPrompt = (id) => state.sessionPrompts.find(p => p.id === Number(id));
-  // what a phone may see of a row: a held row reads as queued with held set (#15142)
-  function phonePromptView(p) {
-    const held = p.status === "held";
-    const view = { id: p.id, status: held ? "queued" : p.status,
-      outcome: held ? "" : p.outcome || "", output: p.output || "", error: held ? "" : p.error || "" };
-    if (held) { view.held = true; view.heldReason = p.heldReason || ""; }
-    return view;
-  }
-  const isLivePrompt = (p) => p.status === "queued" || p.status === "claimed" || p.status === "held";
-
-  // ---- attachments (#12161): bytes live on disk as <id>-<n>.jpg; the row keeps metadata ----
-  function attachmentPath(file) { return join(attachmentsDir, file); }
-  function unlinkAttachments(p) {
-    if (!attachmentsDir) return;
-    for (const a of p.attachments || []) { try { unlinkSync(attachmentPath(a.file)); } catch {} }
-  }
-  // Startup/sweep GC: remove files no live row references (evicted rows, restarts,
-  // lost races). Cheap: a directory listing every sweep.
-  function sweepAttachments() {
-    if (!attachmentsDir) return;
-    let live;
-    try { live = new Set(state.sessionPrompts.filter(isLivePrompt)
-      .flatMap(p => (p.attachments || []).map(a => a.file))); } catch { return; }
-    let entries;
-    try { entries = readdirSync(attachmentsDir); } catch { return; }
-    for (const name of entries) {
-      if (!live.has(name)) { try { unlinkSync(attachmentPath(name)); } catch {} }
-    }
-  }
-  try { mkdirSync(attachmentsDir, { recursive: true }); } catch {}
-  sweepAttachments();
-  // Validate and decode the wire shape: [{name, data(base64 JPEG)}]. Returns rows for the prompt
-  // (files not yet written) or { error }.
-  function parseAttachments(raw) {
-    if (raw == null) return { attachments: [] };
-    if (!Array.isArray(raw) || raw.length > ATTACHMENTS_MAX) return { error: `at most ${ATTACHMENTS_MAX} attachments` };
-    const attachments = [];
-    for (const a of raw) {
-      const name = String(a?.name || "photo.jpg").slice(0, 120);
-      // Coerce, then judge the value: any non-base64 or non-JPEG bytes dies at the magic check,
-      // so the wire shape never needs a runtime type probe.
-      const data = String(a?.data ?? "");
-      if (!data.length || data.length > ATTACHMENT_B64_MAX || !/^[A-Za-z0-9+/=\s]+$/.test(data)) {
-        return { error: "attachment must be base64 JPEG of 2 MB or less" };
-      }
-      const bytes = Buffer.from(data, "base64");
-      if (!bytes.length || bytes.length > ATTACHMENT_BYTES_MAX || !bytes.subarray(0, 3).equals(JPEG_MAGIC)) {
-        return { error: "attachment must be a JPEG of 2 MB or less" };
-      }
-      attachments.push({ name, size: bytes.length, bytes });
-    }
-    return { attachments };
-  }
-  function storeAttachments(id, attachments) {
-    if (!attachmentsDir) {
-      if (attachments.length) throw new Error("attachment storage is not configured");
-      return [];
-    }
-    mkdirSync(attachmentsDir, { recursive: true });
-    return attachments.map((a, n) => {
-      const file = `${id}-${n}.jpg`;
-      writeFileSync(attachmentPath(file), a.bytes);
-      return { name: a.name, size: a.size, file };
-    });
-  }
-
-  // Queued work expires quickly; held work waits up to 24h for the session to accept input.
-  function expireQueued() {
-    let changed = false;
-    for (const p of state.sessionPrompts) {
-      const claimed = p.status === "claimed";
-      const held = p.status === "held";
-      const from = p.status === "queued" ? p.ts : claimed ? (p.renewedAt || p.claimedAt) : held ? p.heldAt : 0;
-      const ttl = claimed ? CLAIM_TTL_MS : held ? HELD_PROMPT_TTL_MS : PROMPT_TTL_MS;
-      if (!from || now() - from <= ttl) continue;
-      p.status = "expired"; p.outcome = "expired";
-      p.error = claimed ? CLAIMED_EXPIRED_REASON : held ? HELD_EXPIRED_REASON : EXPIRED_REASON;
-      unlinkAttachments(p);
-      appendEvent("chat.prompt.failed", p.project, p.by, { promptId: p.id, outcome: "expired", error: p.error });
-      changed = true;
-    }
-    if (changed) markDirty();
-    return changed;
-  }
-  // Only terminal rows can be discarded; live work keeps its queue slot and attachment bytes.
-  function trimPrompts() {
-    while (state.sessionPrompts.length > PROMPT_CAP) {
-      const ti = state.sessionPrompts.findIndex(x => !isLivePrompt(x));
-      if (ti < 0) break;
-      const [evicted] = state.sessionPrompts.splice(ti, 1);
-      unlinkAttachments(evicted);
-    }
-  }
-  function queueFull() {
-    return state.sessionPrompts.filter(isLivePrompt).length >= PROMPT_CAP;
-  }
-  // A start asked for by the phone, or by the hub for waiting Capture tickets (#17663). Null when
-  // the queue is full.
-  // ownPermissions (#17663) opens it at the project's saved level. The phone route never passes it,
-  // and a Mac that doesn't know the field asks first.
-  function queueProjectStart({ project, machine, by, existing = false, ownPermissions = false, brief, source, adopt }) {
-    expireQueued();
-    if (queueFull()) return null;
-    state.sessionPromptSeq += 1;
-    const p = { id: state.sessionPromptSeq, project, kind: "crew", action: "start", seats: [],
-      text: `${existing ? "open" : "start"} ${project}`, machine, permissions: "ask", by, ts: now(), status: "queued" };
-    if (existing) p.existing = true;
-    if (existing && ownPermissions) p.ownPermissions = true;
-    if (brief !== undefined) p.brief = brief;
-    if (source !== undefined) p.source = source;
-    if (adopt !== undefined) p.adopt = adopt;
-    state.sessionPrompts.push(p);
-    trimPrompts();
-    markDirty();
-    appendEvent("chat.prompt.queued", project, p.by, { promptId: p.id, kind: "crew", action: "start", text: p.text });
-    const event = { ts: p.ts, type: "chat.prompt", id: p.id, project, kind: "crew", action: "start" };
-    if (existing) event.existing = true;
-    pushEventToStreams(event);
-    return p;
-  }
-  function cancelPrompt(p, by) {
-    p.status = "cancelled";
-    p.outcome = "cancelled";
-    p.cancelledAt = now();
-    unlinkAttachments(p);
-    markDirty();
-    appendEvent("chat.prompt.failed", p.project, by, { promptId: p.id, outcome: "cancelled" });
-  }
-  const sweep = setInterval(() => {
-    sweepAttachments();
-    if (state.sessionPrompts.some(isLivePrompt)) expireQueued();
-  }, PROMPT_SWEEP_MS);
-  sweep.unref?.();
+  const { findPrompt, phonePromptView, isLivePrompt, attachmentPath, unlinkAttachments,
+    parseAttachments, storeAttachments, expireQueued, trimPrompts, queueFull, queueProjectStart,
+    cancelPrompt, releaseHeld, releaseNextOffline } = createPromptQueue({ state, markDirty, appendEvent, pushEventToStreams, attachmentsDir, mirrors });
 
   function normalizePrompt(raw) {
     if (raw == null) return { prompt: null };
@@ -216,37 +64,6 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
       answerable: !!raw.answerable,
       since: Number.isFinite(since) ? since : 0,
     } };
-  }
-
-  function releaseHeld(project) {
-    expireQueued();
-    const held = state.sessionPrompts.filter(p => {
-      if (p.project !== project || p.status !== "held") return false;
-      const count = Number(p.heldCount || 0);
-      const backoff = Math.min(2 ** count * 1000, 60000);
-      return now() - (p.heldAt || p.ts || 0) >= backoff;
-    }).sort((a, b) => (a.heldAt || a.ts || 0) - (b.heldAt || b.ts || 0) || a.id - b.id);
-    const mirror = mirrors.get(project);
-    for (const p of held) {
-      // The successor takes over a message its predecessor never received. A different agent does not:
-      // the phone asks before sending there (#17610).
-      // One queued before any session was known was meant for whoever answers.
-      if (p.awaitsSession && mirror?.session && (!p.session || (p.agent && p.agent === mirror.meta?.agent))) p.session = mirror.session;
-      delete p.awaitsSession;
-      p.status = "queued";
-      p.ts = now();
-      delete p.heldAt;
-      delete p.heldReason;
-      delete p.host;
-      delete p.claimedAt;
-      delete p.renewedAt;
-      delete p.ackedAt;
-      delete p.outcome;
-      delete p.error;
-      // retries are not audited: a session blocked for hours would push real history out of the log (#15142)
-      pushEventToStreams({ ts: p.ts, type: "chat.prompt", id: p.id, project });
-    }
-    if (held.length) markDirty();
   }
 
   function mergeChat(b, auth) {
@@ -828,6 +645,7 @@ function pruneMachinesHealth() {
       const eventType = p.status === "held" ? "chat.prompt.held" : p.status === "failed" ? "chat.prompt.failed" : "chat.prompt.delivered";
       // only the first hold of a row is audited; later re-holds are the same episode (#15142)
       if (p.status !== "held" || p.heldCount === 0) appendEvent(eventType, p.project, String(auth?.identity?.name || ""), extra);
+      if (p.offlineUntil && p.status !== "held") releaseNextOffline(p.project);
       return json(res, 200, { ok: true, status: p.status });
     }
 
