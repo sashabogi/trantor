@@ -9,6 +9,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SessionHeader } from "../screens/Workspace/SessionHeader";
 import type { HandoffState } from "../../features/workspace/handoffState";
 import { Chat, type ChatDeps } from "../../features/chat/Chat";
+import { READER_JUMP_EVENT } from "../../features/chat/scrollPin";
 import type { Block, ToolResult, Turn } from "../../features/chat/streaming";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -289,6 +290,8 @@ describe("late layout never becomes a reading position (#16418)", () => {
     size(el, 4025);
     await scrollTo(el, 3060);
     expect(pill()).toBeNull();
+    await scrollTo(el, 2900); // same height: the built app logged this one too
+    expect(pill()).toBeNull();
     size(el, 4348);
     await scrollTo(el, 1057);
     expect(pill()).toBeNull();
@@ -296,10 +299,10 @@ describe("late layout never becomes a reading position (#16418)", () => {
     expect(localStorage.getItem("trantor.chat.scroll.p") ?? "").not.toMatch(/^\d+$/);
   });
 
-  it("still lets the reader scroll up while the reply is growing", async () => {
+  it.each(["wheel", READER_JUMP_EVENT])("still moves up on the reader's %s while the reply is growing", async input => {
     const el = await open();
     size(el, 4100);
-    await act(async () => { el.dispatchEvent(new Event("wheel", { bubbles: true })); });
+    await act(async () => { el.dispatchEvent(new Event(input, { bubbles: true })); });
     await scrollTo(el, 2000);
     expect(pill()).not.toBeNull();
     expect(el.scrollTop).toBe(2000);

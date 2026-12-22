@@ -239,6 +239,7 @@ describe("orchestrator reading position (#16418)", () => {
     return el;
   };
   const scroll = (top: number) => act(() => {
+    if (!viewport().closest("[inert]")) viewport().dispatchEvent(new Event("wheel", { bubbles: true }));
     viewport().scrollTop = top;
     viewport().dispatchEvent(new Event("scroll"));
   });

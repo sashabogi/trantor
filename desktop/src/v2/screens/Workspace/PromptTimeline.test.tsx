@@ -6,6 +6,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PromptTimeline } from "./PromptTimeline";
+import { READER_JUMP_EVENT } from "../../../features/chat/scrollPin";
 import { activeIndex, readPrompts, samePrompts, showsTimeline, tickLabel, tickWidth, workedText, type PromptItem } from "./promptTicks";
 
 // SAFETY: React's test-only flag enables act warnings for this DOM fixture.
@@ -117,7 +118,11 @@ describe("PromptTimeline", () => {
     const target = scroller.children[1] as HTMLElement;
     const spy = vi.fn();
     target.scrollIntoView = spy;
+    // the chat keeps its place unless the scroll is announced as the reader's
+    const announced = vi.fn();
+    scroller.addEventListener(READER_JUMP_EVENT, announced);
     await act(async () => { buttons()[1].click(); });
+    expect(announced).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledTimes(1);
   });
   it("shows the place, the prompt and its age; only the parts that exist", async () => {

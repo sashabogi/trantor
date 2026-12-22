@@ -353,7 +353,11 @@ it("keeps the real chat reading position across keyboard flips (#16418)", async 
   const viewport = transcript?.parentElement;
   expect(transcript?.textContent).toContain("published message 79");
   if (!viewport) throw new Error("Missing chat viewport");
-  act(() => { viewport.scrollTop = 372; viewport.dispatchEvent(new Event("scroll")); });
+  act(() => {
+    viewport.dispatchEvent(new Event("wheel", { bubbles: true }));
+    viewport.scrollTop = 372;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
   for (let round = 0; round < 3; round++) {
     press({ key: "J", metaKey: true, shiftKey: true });
     expect(viewport.closest("[inert]")).not.toBeNull();

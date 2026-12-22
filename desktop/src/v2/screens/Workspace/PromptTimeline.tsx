@@ -1,5 +1,6 @@
 // Prompt ticks follow the transcript centre on the right edge; cards open toward the chat.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { READER_JUMP_EVENT } from "../../../features/chat/scrollPin";
 import { ago } from "../../../shared/time";
 import { activeIndex, readPrompts, samePrompts, showsTimeline, tickLabel, tickWidth, workedText, type PromptItem } from "./promptTicks";
 
@@ -67,7 +68,9 @@ function useTimeline(root: RefObject<HTMLElement | null>) {
   }, [root, sync]);
   const jump = useCallback((id: string) => {
     const els = Array.from(root.current?.querySelectorAll<HTMLElement>(SELECTOR) ?? []);
-    els.find(e => e.getAttribute("data-prompt-id") === id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    const turn = els.find(e => e.getAttribute("data-prompt-id") === id);
+    turn?.dispatchEvent(new Event(READER_JUMP_EVENT, { bubbles: true }));
+    turn?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   }, [root]);
   return { prompts, active, onScreen, jump, bounds };
 }

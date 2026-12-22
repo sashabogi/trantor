@@ -6,8 +6,14 @@
  *  short, and the operator nudging the wheel a hair must not silently unpin them. */
 export const PIN_THRESHOLD_PX = 40;
 
-/** A scroll this soon after the reader's wheel, touch, key or pointer is theirs, even mid-layout. */
-export const READER_INPUT_MS = 250;
+/** A scroll this soon after the reader's wheel, touch or key is theirs, even mid-layout. */
+export const READER_INPUT_MS = 500;
+/** A scrollbar drag sends one pointerdown and then only scrolls. */
+export const READER_DRAG_MS = 5000;
+/** Bubbles from a turn the reader asked to be taken to, e.g. a click in the prompt timeline. */
+export const READER_JUMP_EVENT = "trantor:reader-jump";
+/** How long after the app places the view the browser can still move it for late layout. */
+export const LAYOUT_SETTLE_MS = 1000;
 
 export type ScrollMetrics = { scrollHeight: number; scrollTop: number; clientHeight: number };
 

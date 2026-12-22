@@ -28,7 +28,7 @@ import { MultiAskCard } from "./MultiAskCard";
 import { hasSeveralQuestions, type AskAnswerOut } from "./askPicks";
 import { askLeadIn, CC_LEAD_IN, declaredFromQuestion, selectChips, trimAsk, type DeclaredAsk } from "./suggestions";
 import { SuggestionChips } from "./SuggestionChips";
-import { isPinned, READER_INPUT_MS } from "./scrollPin";
+import { isPinned, LAYOUT_SETTLE_MS, READER_DRAG_MS, READER_INPUT_MS, READER_JUMP_EVENT } from "./scrollPin";
 import { LatestPill } from "../../v2/chat/LatestPill";
 import { ChatHeader, type ChatHeaderState } from "../../v2/screens/Workspace/ChatHeader";
 import { sessionHeaderTitle } from "../../v2/screens/Workspace/sessionTitle";
@@ -647,11 +647,14 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
   // layout may have grown again (backfill, late content), and measured then it looks like the reader
   // scrolled up: it saved a mid-chat position and showed Latest on every return.
   const placed = useRef<number | null>(null);
-  // Late layout above the view moves scrollTop more than once with no write of ours to match, and
-  // each move comes with a new content height. Only a reader's own input makes it a reading spot.
-  const laidOut = useRef(0);
-  const readerInput = useRef(-Infinity);
-  const noteReaderInput = useCallback(() => { readerInput.current = performance.now(); }, []);
+  // Late layout above the view makes WebKit move scrollTop on its own, several times and sometimes
+  // with no height change. Until layout settles, only a scroll after the reader's input is theirs.
+  const placedAt = useRef(-Infinity);
+  const readerUntil = useRef(-Infinity);
+  const noteReaderInput = useCallback((e: { type: string }) => {
+    readerUntil.current = performance.now()
+      + (e.type === "pointerdown" || e.type === READER_JUMP_EVENT ? READER_DRAG_MS : READER_INPUT_MS);
+  }, []);
   const [backfilled, setBackfilled] = useState<typeof scope | null>(null);
 
   useLayoutEffect(() => {
@@ -678,7 +681,7 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     if (chatVisible && el?.clientHeight && (v2 || readingTop.current === null)) {
       el.scrollTop = readingTop.current ?? el.scrollHeight;
       placed.current = el.scrollTop;
-      laidOut.current = el.scrollHeight;
+      placedAt.current = performance.now();
     }
   }, [chatVisible, v2]);
   const onTranscriptScroll = useCallback(() => {
@@ -691,9 +694,8 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
       if (ours) return;
     }
     if (!el.clientHeight || el.scrollHeight <= el.clientHeight) return;
-    const relaid = laidOut.current > 0 && el.scrollHeight !== laidOut.current;
-    laidOut.current = el.scrollHeight;
-    if (relaid && performance.now() - readerInput.current > READER_INPUT_MS) { restoreScroll(); return; }
+    const now = performance.now();
+    if (now > readerUntil.current && now - placedAt.current < LAYOUT_SETTLE_MS) { restoreScroll(); return; }
     // While a backfill is still short, the browser clamps the requested offset to its current end.
     const top = readingTop.current;
     if (top !== null && el.scrollTop === Math.min(top, el.scrollHeight - el.clientHeight)) return;
@@ -703,12 +705,17 @@ export function Chat({ project, chatVisible = true, onOpenTerminal, seat = "orch
     const el = transcript.current;
     if (!chatVisible || !el) return;
     window.addEventListener("resize", restoreScroll);
+    el.addEventListener(READER_JUMP_EVENT, noteReaderInput);
     const observer = "ResizeObserver" in globalThis ? new ResizeObserver(restoreScroll) : null;
     observer?.observe(el);
     if (content.current) observer?.observe(content.current);
     if (switchHost) observer?.observe(switchHost);
-    return () => { window.removeEventListener("resize", restoreScroll); observer?.disconnect(); };
-  }, [chatVisible, restoreScroll, switchHost]);
+    return () => {
+      window.removeEventListener("resize", restoreScroll);
+      el.removeEventListener(READER_JUMP_EVENT, noteReaderInput);
+      observer?.disconnect();
+    };
+  }, [chatVisible, noteReaderInput, restoreScroll, switchHost]);
   useLayoutEffect(() => {
     if (v2) restoreScroll();
   }, [v2, restoreScroll, scope, chat.turns.length, echoes.length]);
