@@ -354,7 +354,7 @@ try {
   await sleep(150);
   await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s9", total: 1, turns: [turn(0, "stream probe A")] });
   await sFetch(base, owner, "POST", "/session/chat", { project: "projB", session: "s9", total: 1, turns: [turn(0, "stream probe B")] });
-  await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
+  const streamPrompt = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
   await sleep(400);
   ok("owner stream sees chat.updated for both projects",
     ownerStream.buf.includes('"chat.updated"') && ownerStream.buf.includes('"projA"') && ownerStream.buf.includes('"projB"'));
@@ -406,6 +406,11 @@ try {
   ok("a held prompt is exempt from the 120s queued expiry", r.json.status === "queued" && r.json.held === true, JSON.stringify(r.json));
   r = await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [], prompt: null, meta: { blocked: false } });
   ok("the first unblocked mirror post after a hub restart is accepted", r.status === 200, JSON.stringify(r.json));
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "second-mac" });
+  ok("the newer message waits behind the earlier stream prompt", r.status === 409 && r.json.status === "held", JSON.stringify(r.json));
+  r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: streamPrompt.json.id, host: "mac" });
+  ok("the older offline message releases first", r.json.prompt?.text === "stream prompt", JSON.stringify(r.json));
+  await sFetch(base, owner, "POST", "/session/prompt/ack", { id: streamPrompt.json.id, host: "mac", outcome: "delivered" });
   r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "mac" });
   ok("the returning Mac claims the offline text for its first session", r.json.prompt?.session === "s2" && r.json.prompt.text === "nobody home");
   r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: expId, host: "second-mac" });
