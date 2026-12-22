@@ -98,7 +98,7 @@ export function SourceControlPage({ client, project, query }: { client: SourceCo
           <Section key={mode} title={`${MODE_LABEL[mode]} mode`} flush sub={`Effective policy for ${project}.`}>
             {rows.map(({ row, label, why, values }) => {
               const overridden = isOverride(policy.overrides, row, mode);
-              const effective = effectivePolicy(policy, mode)[row];
+              const effective = effectivePolicy({ overrides: policy.overrides, source: policy.source }, mode)[row];
               return (
                 <DialRow key={row} label={`${MODE_LABEL[mode]}: ${label}`} why={why}
                   choices={[{ value: "default", label: "Default", title: `Use the ${MODE_LABEL[mode]} default: ${POLICY_VALUE_LABEL[POLICY_DEFAULTS[mode][row]]}` },

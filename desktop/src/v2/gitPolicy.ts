@@ -35,11 +35,15 @@ export const STRICT_POLICY: GitPolicyState = {
   mode: "developer", overrides: {}, effective: { ...POLICY_DEFAULTS.developer }, source: "defaults", revision: 0,
 };
 
+/** #17722: revision 0 is a project nobody set. The hub guards its git as Developer, which is not a choice of layout. */
+export const modeWasChosen = (state: Pick<GitPolicyState, "source" | "revision">): boolean => state.source === "hub" && state.revision > 0;
+
 export const isOverride = (overrides: PolicyOverrides, row: PolicyRow, mode: Mode): boolean =>
   overrides[mode]?.[row] !== undefined;
 
-export function effectivePolicy(state: Pick<GitPolicyState, "overrides" | "source">, mode: Mode) {
-  if (state.source === "defaults") return { ...POLICY_DEFAULTS.developer };
+export function effectivePolicy(state: Pick<GitPolicyState, "overrides" | "source"> & { revision?: number }, mode: Mode) {
+  // The mode on screen can differ from what the hub enforces until someone picks one; show what is enforced.
+  if (state.source === "defaults" || state.revision === 0) return { ...POLICY_DEFAULTS.developer };
   return { ...POLICY_DEFAULTS[mode], ...state.overrides[mode] };
 }
 

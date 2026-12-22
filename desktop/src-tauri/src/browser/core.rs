@@ -792,7 +792,6 @@ impl BrowserCore {
             if now.saturating_duration_since(since) < Duration::from_secs(2) { return; }
             r.restored = true;
         }
-        self.note_use(project, page);
         if let Err(error) = self.backend.close_page(project, page) {
             self.update_quiet(project, |p| {
                 if let Some(r) = p.page_mut(page) { r.restored = false; }
@@ -822,28 +821,19 @@ impl BrowserCore {
         if let Some(p) = lock(&self.projects).get(project) { self.persist(project, p); }
     }
 
-    /// Asks a live page on this Mac whether a person did anything in it, while it can still answer.
-    /// No answer counts as used: a page is only closed when it is known to be untouched.
-    fn note_use(&self, project: &str, page: &str) {
-        let ask = self.peek(project, |p| p.page(page).is_some_and(|r| !r.used && crate::preview_probe::local_url(&r.st.url))).unwrap_or(false);
-        if ask && self.backend.eval(project, page, scripts::PERSON_USED, Duration::from_secs(1)).map_or(true, |v| v.trim() != "false") {
-            self.mark_used(project, Some(page));
-        }
-    }
-
     /// #17675: the server behind these addresses stopped. Closes its pages nobody used and answers
-    /// whether any page was kept, so the tab knows if there is something to explain.
+    /// whether any was kept. "Used" comes only from real input (PersonUsed): WebKit runs app scripts
+    /// as a user gesture, so asking the page always says yes.
     pub fn server_stopped(&self, project: &str, urls: &[String]) -> BrowserResult<bool> {
         let urls: Vec<&String> = urls.iter().filter(|u| crate::preview_probe::local_url(u)).collect();
         let _ = self.find_page(project, None);
         let mut pages = self.peek(project, |p| p.pages.iter()
             .filter(|r| urls.iter().any(|url| crate::preview_probe::served_by(&r.st.url, url)))
-            .map(|r| (r.st.id == p.active, r.st.id.clone(), r.restored)).collect::<Vec<_>>()).unwrap_or_default();
+            .map(|r| (r.st.id == p.active, r.st.id.clone())).collect::<Vec<_>>()).unwrap_or_default();
         // The shown page goes last, so closing it never brings a sibling of the same server forward.
         pages.sort();
         let mut kept = false;
-        for (_, id, restored) in pages {
-            if !restored { self.note_use(project, &id); }
+        for (_, id) in pages {
             if self.peek(project, |p| p.leave_open(&id)).unwrap_or(true) { kept = true; } else { self.close_page(project, &id)?; }
         }
         Ok(kept)

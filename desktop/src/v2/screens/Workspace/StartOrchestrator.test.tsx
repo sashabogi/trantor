@@ -78,6 +78,20 @@ const startButton = () => [...host.querySelectorAll("button")].find(b => b.textC
 const hoverStarts = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Start "]')].map(b => b.getAttribute("aria-label"));
 
 describe("chat panel empty state", () => {
+  // #17722: between "opened" and the session appearing, a second Start button read as a failed start.
+  it("offers no second Start while the opened session is still appearing, and offers it again if it never does", async () => {
+    await mount();
+    vi.useFakeTimers();
+    await click(startButton());
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    await act(async () => { progress({ project: "alpha", phase: "kickoff_landed", detail: "kickoff: prompt delivered · 1 attempt(s), 3s" }); });
+    expect(wakeCalls).toHaveLength(1);
+    expect(startButton()).toBeNull();
+    expect(host.textContent).toContain("The orchestrator is open. Loading its chat…");
+    await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+    expect(startButton()).not.toBeNull();
+  });
+
   it.each(["idle", "working"])("keeps a live pane's dialog notice until the pane becomes %s", async answeredStatus => {
     await mount();
     await click(startButton());

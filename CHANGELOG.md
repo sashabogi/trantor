@@ -4,6 +4,13 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.146 (2026-12-22)
+
+- Trantor finds the local sites your project is running, whichever tools you use and however they were started. If the Browser is empty it opens the site. If you're on a page, it offers a button and leaves your page alone.
+- When a local site stops, a page you never touched closes quietly. One you used says plainly that it stopped, with a Restart button.
+- "Find local servers automatically" in Settings, under Sessions and handoffs, turns this off.
+- Starting a project now switches it to Orchestrator mode and starts the orchestrator with one press. It no longer opens in Developer mode or shows a second Start button.
+
 ## Trantor 2.1.145 (2026-12-22)
 
 - Settings has a Tickets page. Choose for each project whether new tickets are approved automatically or stop and ask you. They're approved automatically unless you change it.

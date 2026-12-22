@@ -9,7 +9,7 @@ import { ONBOARDING_REOPENED, onboardingApi } from "../features/onboarding/onboa
 import { ONBOARDING_FLOW_VERSION, shouldShowOnboarding, type OnboardingState } from "../features/onboarding/onboardingState";
 import { openSettingsAt } from "./shell/settingsIntent";
 import { useLocalHub } from "./shell/useLocalHub";
-import { putGitPolicyMode, useGitPolicy } from "./gitPolicy";
+import { modeWasChosen, putGitPolicyMode, useGitPolicy } from "./gitPolicy";
 import "./shell/shellAppearance.css";
 import "./theme.css";
 import { mountAppearance } from "./ui/appearance";
@@ -33,7 +33,7 @@ import { AgentCliBanner } from "./shell/AgentCliBanner";
 import { AppUpdateBanner, updatePending } from "./shell/AppUpdateBanner";
 import { WhatsNewOnUpdate } from "./shell/WhatsNew";
 import { Rail } from "./shell/Rail";
-import { hubForProject } from "../shared/api/client";
+import { HubClient, hubForProject } from "../shared/api/client";
 import { BottomBar } from "./shell/BottomBar";
 import { CardSheet } from "./shell/CardSheet";
 import { JumpPalette } from "./shell/JumpPalette";
@@ -184,9 +184,13 @@ export function ShellV2({ startDeps, recovery }: {
   const projectControls = isLensScreen(screen) || !adaptTopBar;
   const localMode = useShellMode();
   const gitPolicy = useGitPolicy(data.active, data.client);
-  const mode = data.active ? gitPolicy.mode : localMode;
+  // #17722: the strict policy used until the hub answers is Developer's. It guards git, and must not
+  // pick the layout: a project being opened or started keeps the mode already on screen.
+  const [startingProject, setStartingProject] = useState<string | null>(null);
+  const mode = data.active && data.active === startingProject ? "orchestrator"
+    : data.active && modeWasChosen(gitPolicy) ? gitPolicy.mode : localMode;
   useEffect(() => {
-    if (data.active && gitPolicy.source === "hub") saveMode(gitPolicy.mode);
+    if (data.active && modeWasChosen(gitPolicy)) saveMode(gitPolicy.mode);
   }, [data.active, gitPolicy]);
   const landing = MODE_CONFIG[mode].landing;
   const [palette, setPalette] = useState<PaletteScope | null>(null);
@@ -217,8 +221,9 @@ export function ShellV2({ startDeps, recovery }: {
   const onMode = (next: Mode) => {
     if (MODE_CONFIG[next].unavailable) return;
     // Re-read even a selected choice: another client may have changed the hub since our last refresh.
+    // A project the hub does not know keeps no mode there, so this Mac's choice has to change.
+    if (!data.active || !modeWasChosen(gitPolicy)) saveMode(next);
     if (data.active) void putGitPolicyMode(data.client, data.active, next);
-    else saveMode(next);
   };
   const { close: closeOnboardingGate } = onboarding;
   const closeOnboarding = useCallback((targetProject?: string) => {
@@ -244,7 +249,15 @@ export function ShellV2({ startDeps, recovery }: {
   const start = useStartProject({ addProject: data.addProject, onNavigate, deps: startDeps });
   // #14271: one wake path for the Start buttons and the chat panel; it also makes the project active and opens its Workspace.
   useCaptureEvents(data.client, data.addProject, pinnedProject ? undefined : start.retry, setWindowError);
-  const wakeProject = useCallback((project: string) => { void start.retry(project); onNavigate("workspace", project); }, [start, onNavigate]);
+  // #17722: starting shows the orchestrator, so it also switches the project to Orchestrator mode.
+  const wakeProject = useCallback((project: string) => {
+    void start.retry(project);
+    setStartingProject(project);
+    saveMode("orchestrator");
+    onNavigate("workspace", project);
+    void hubForProject(project).then(hub => putGitPolicyMode(new HubClient(hub), project, "orchestrator"))
+      .catch(() => {}).finally(() => setStartingProject(current => current === project ? null : current));
+  }, [start, onNavigate]);
   const wake = { wakes: start.wakes, start: wakeProject };
   const props: ScreenProps = { client: data.client, project: data.active, onNavigate, onStartProject: start.startProject, wake, orchestratorLive: data.live.includes(data.active) };
   const notice = data.active ? (

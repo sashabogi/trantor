@@ -3,9 +3,6 @@
 
 use serde_json::Value;
 
-/// #17675: whether a person did anything in the page: WebKit's own record, in case no event was seen.
-pub const PERSON_USED: &str = "(function(){try{return !!(navigator.userActivation&&navigator.userActivation.hasBeenActive)}catch(e){return true}})()";
-
 const FIND: &str = r#"
 function find(a){
   if(a.ref){return document.querySelector('[data-trantor-ref="'+String(a.ref).replace(/"/g,'')+'"]');}

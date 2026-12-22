@@ -24,8 +24,10 @@ let host: HTMLDivElement;
 let root: Root;
 let mem: Map<string, string>;
 let hubMode: Mode;
+let policyStatus = 200;
 let revision = 0;
 beforeEach(() => {
+  policyStatus = 200;
   hubMode = "orchestrator"; revision += 100;
   overrides.clear(); calls.length = 0; ipc.length = 0;
   // #14589: the rail lists the open projects; these tests open both known ones.
@@ -52,6 +54,7 @@ beforeEach(() => {
         hubMode = JSON.parse(String(args.body)).mode;
         revision++;
       }
+      if (policyStatus !== 200) return { status: policyStatus, body: JSON.stringify({ error: "unknown project" }) };
       return { status: 200, body: JSON.stringify({ mode: hubMode, overrides: {}, revision, effective: POLICY_DEFAULTS[hubMode] }) };
     }
     if (command === "hub_request") return { status: 200, body: EMPTY };
@@ -70,6 +73,27 @@ const click = (sel: string) => act(async () => { host.querySelector<HTMLElement>
 const heading = () => host.querySelector("main h1")?.textContent;
 
 describe("ShellV2", () => {
+  // First: the confirmed policies other tests leave cached would answer for the hub.
+  // #17722: the strict policy that guards git until the hub answers is Developer's; it must not pick the layout.
+  it("keeps the current layout for a project the hub cannot answer for", async () => {
+    policyStatus = 404;
+    await mount();
+    await click('nav button[aria-label="example-project-c"]');
+    const selected = () => host.querySelector('[aria-label="Mode"] button[aria-pressed="true"]')?.textContent;
+    expect(selected()).toBe("Orchestrator");
+    const mixed = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Mode"] button')].find(b => b.textContent === "Mixed");
+    await act(async () => { mixed?.click(); });
+    expect(selected()).toBe("Mixed");
+  });
+
+  it("a project nobody set keeps the layout on screen and shows the guard the hub enforces", async () => {
+    hubMode = "developer"; revision = 0;
+    await mount();
+    await click('nav button[aria-label="trantor"]');
+    expect(host.querySelector('[data-effective-policy]')?.getAttribute("aria-label")).toContain("push: Your click");
+    expect(host.querySelector('[aria-label="Mode"] button[aria-pressed="true"]')?.textContent).toBe("Orchestrator");
+  });
+
   it("uses the hub mode over local state and refreshes on focus", async () => {
     mockWindows("main");
     hubMode = "developer";
@@ -94,6 +118,19 @@ describe("ShellV2", () => {
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Mode"] button')].find(b => b.textContent === "Orchestrator")!.click(); });
     expect(hubMode).toBe("orchestrator");
     expect(revision).toBe(before + 1);
+  });
+
+  it("starting a project switches it to Orchestrator mode, once", async () => {
+    hubMode = "developer";
+    await mount();
+    await click('nav button[aria-label="example-project-c"]');
+    const selected = () => host.querySelector('[aria-label="Mode"] button[aria-pressed="true"]')?.textContent;
+    expect(selected()).toBe("Developer");
+    await click('button[aria-label="Start example-project-c"]');
+    expect(selected()).toBe("Orchestrator");
+    expect(host.querySelector('[data-layout="orchestrator"]')).not.toBeNull();
+    expect(hubMode).toBe("orchestrator");
+    expect(calls.filter(command => command === "project_wake")).toHaveLength(1);
   });
 
   it("opens on the dashboard with the full rail and the plans bar", async () => {

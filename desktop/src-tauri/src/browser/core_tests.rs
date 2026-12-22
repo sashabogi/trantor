@@ -1761,12 +1761,13 @@ fn coming_back_to_a_used_page_says_its_server_was_stopped() {
 fn a_stop_closes_untouched_pages_and_keeps_the_ones_a_person_used() {
     let r = rig_at("http://localhost:3000/");
     r.core.create_page("p", Some("https://example.com/"), false, true).expect("other");
-    set_eval(&r, |_| "false".into());
+    // In the real WebKit every script counts as a gesture, so whatever the page answers must not matter.
+    set_eval(&r, |_| "true".into());
     let urls = ["http://localhost:3000/".to_string()];
     assert_eq!(r.core.server_stopped("p", &urls), Ok(false));
     assert_eq!(r.core.state("p").pages.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(), ["https://example.com/"]);
     let r = rig_at("http://localhost:3000/");
-    set_eval(&r, |_| "true".into());
+    r.core.apply_event("p", BackendEvent::PersonUsed);
     assert_eq!(r.core.server_stopped("p", &urls), Ok(true));
     assert_eq!(r.core.state("p").pages.len(), 1);
     assert_eq!(r.core.server_stopped("p", &["https://example.com/".to_string()]), Ok(false), "only this Mac's servers");

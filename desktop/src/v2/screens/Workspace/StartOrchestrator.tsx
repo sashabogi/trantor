@@ -2,6 +2,7 @@ import { useSwitchRuns } from "../../../features/chat/switch/state";
 import { useWorkspaceProvider } from "./liveProvider";
 import { Icon as UIIcon } from "../../ui/Icon";
 // #14271: the chat panel's empty state when no orchestrator runs: one primary button on the shared wake.
+import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { CheckoutRecovery } from "../../ui/CheckoutRecovery";
 import type { Navigate, WakeApi } from "../../routes";
@@ -9,6 +10,7 @@ import { Button } from "../../ui/Button";
 import { wakeInFlight, wakeStatusLine } from "../Projects/wakeModel";
 import { OpenWakeTerminal } from "../Projects/WakeStatus";
 
+const APPEAR_MS = 20_000;
 const TONE = { muted: "text-[var(--v2-muted)]", ok: "text-[var(--v2-ok)]", danger: "text-[var(--v2-bad)]" } as const;
 
 export function StartOrchestrator({ project, wake, onNavigate }: { project: string; wake: WakeApi; onNavigate: Navigate }) {
@@ -17,7 +19,18 @@ export function StartOrchestrator({ project, wake, onNavigate }: { project: stri
   const state = wake.wakes.get(project);
   const flying = wakeInFlight(state);
   const line = flying ? { text: "Starting…", tone: "muted" as const } : wakeStatusLine(state);
+  const opened = state?.phase === "outcome" && (state.kind === "sent" || state.kind === "woken");
+  const [waited, setWaited] = useState(false);
+  // #17722: the session takes a moment to appear after it opened, and a second Start button in that
+  // gap reads as a failed start. The button returns if it never appears.
+  useEffect(() => {
+    setWaited(false);
+    if (!opened) return;
+    const timer = setTimeout(() => setWaited(true), APPEAR_MS);
+    return () => clearTimeout(timer);
+  }, [opened, state]);
   if (switching || provider || state?.phase === "trust") return null;
+  if (opened && !waited) return <p role="status" className="m-0 text-v2-body text-[var(--v2-muted)]">The orchestrator is open. Loading its chat…</p>;
   if (state?.phase === "outcome" && state.kind === "blocked") return (
     <div role="alert" className="flex flex-wrap items-center gap-2 text-v2-body text-[var(--v2-bad)]">
       <span>{line?.text}</span><OpenWakeTerminal project={project} onNavigate={onNavigate} />
