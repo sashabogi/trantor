@@ -43,9 +43,10 @@ test("waiting states track changes, not notes or reads, and link operator reques
 });
 
 for (const owners of [0, 1, 2]) {
-  test(`${owners} roster owners: one absence episode survives retries and restart, resets on presence`, async () => {
+  test(`${owners} roster owners: an unstartable project asks once, across retries, restart and a flap`, async () => {
     const dir = mkdtempSync(root + "capture-waiting-");
-    let hub = await startTestHub({ dir });
+    const env = { RELAY_CAPTURE_SETTLE_MS: "0", RELAY_CAPTURE_TICK_MS: "50" };
+    let hub = await startTestHub({ dir, env });
     const api = async (path, payload) => {
       const response = await fetch(hub.base + path, payload === undefined ? {} : {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
@@ -70,6 +71,7 @@ for (const owners of [0, 1, 2]) {
       await api("/capture/approve", { id: first.id, by: "operator" });
       assert.equal((await notices()).length, 1);
       const event = (await notices())[0];
+      assert.match(event.text, new RegExp(`^Could not start demo for Capture #${first.id}: no machine is known for this project\\.`));
       if (owners === 1) {
         assert.ok(event.request);
         const request = (await api(`/requests?card=${event.request}`)).requests[0];
@@ -99,7 +101,7 @@ for (const owners of [0, 1, 2]) {
       }
       assert.ok(JSON.parse(readFileSync(dir + "/bus.json", "utf8")).projectMeta.demo.captureSession.active);
       await hub.stop();
-      hub = await startTestHub({ dir });
+      hub = await startTestHub({ dir, env });
       await api("/policy", { capture: { demo: "auto" } });
       assert.equal((await notices()).length, 1);
       if (owners === 1) {
@@ -109,13 +111,13 @@ for (const owners of [0, 1, 2]) {
         assert.equal((await cardStatus(first.id)).waiting_request, null);
         assert.equal((await notices()).length, 1, "answering never repeats the absence notice");
       }
-      await api("/register", { session: "orch:demo", project: "demo", kind: "orch" });
+      await api("/register", { session: "Office-Mac:demo", project: "demo", kind: "orch" });
       assert.equal((await cardStatus(first.id)).waiting_on, "orchestrator");
       if (owners === 1) assert.equal((await api(`/requests?card=${event.request}`)).requests[0].status, "done");
-      await api("/unregister", { session: "orch:demo", project: "demo" });
-      assert.equal((await notices()).length, 2);
+      await api("/unregister", { session: "Office-Mac:demo", project: "demo" });
       await api("/policy", { capture: { demo: "auto" } });
-      assert.equal((await notices()).length, 2);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal((await notices()).length, 1, "the project's Mac is known now, so the hub waits for it");
     } finally { await hub.stop(); rmSync(dir, { recursive: true, force: true }); }
   });
 }

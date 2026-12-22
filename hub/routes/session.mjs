@@ -161,6 +161,35 @@ export function createSessionRuntime({ state, markDirty, appendEvent, pushEventT
   function queueFull() {
     return state.sessionPrompts.filter(isLivePrompt).length >= PROMPT_CAP;
   }
+  // A start asked for by the phone, or by the hub for waiting Capture tickets (#17663). Null when
+  // the queue is full.
+  function queueProjectStart({ project, machine, by, existing = false, brief, source, adopt }) {
+    expireQueued();
+    if (queueFull()) return null;
+    state.sessionPromptSeq += 1;
+    const p = { id: state.sessionPromptSeq, project, kind: "crew", action: "start", seats: [],
+      text: `${existing ? "open" : "start"} ${project}`, machine, permissions: "ask", by, ts: now(), status: "queued" };
+    if (existing) p.existing = true;
+    if (brief !== undefined) p.brief = brief;
+    if (source !== undefined) p.source = source;
+    if (adopt !== undefined) p.adopt = adopt;
+    state.sessionPrompts.push(p);
+    trimPrompts();
+    markDirty();
+    appendEvent("chat.prompt.queued", project, p.by, { promptId: p.id, kind: "crew", action: "start", text: p.text });
+    const event = { ts: p.ts, type: "chat.prompt", id: p.id, project, kind: "crew", action: "start" };
+    if (existing) event.existing = true;
+    pushEventToStreams(event);
+    return p;
+  }
+  function cancelPrompt(p, by) {
+    p.status = "cancelled";
+    p.outcome = "cancelled";
+    p.cancelledAt = now();
+    unlinkAttachments(p);
+    markDirty();
+    appendEvent("chat.prompt.failed", p.project, by, { promptId: p.id, outcome: "cancelled" });
+  }
   const sweep = setInterval(() => {
     sweepAttachments();
     if (state.sessionPrompts.some(isLivePrompt)) expireQueued();
@@ -466,23 +495,9 @@ function pruneMachinesHealth() {
         return json(res, 400, { error: "source must be non-empty and must not start with a flag" });
       }
       if (b.adopt !== undefined && b.adopt !== true && b.adopt !== false) return json(res, 400, { error: "adopt must be boolean" });
-      expireQueued();
-      if (queueFull()) return json(res, 429, { error: "prompt queue full; try again after pending work finishes" });
-      state.sessionPromptSeq += 1;
-      const p = { id: state.sessionPromptSeq, project, kind: "crew", action: "start", seats: [],
-        text: `${existing ? "open" : "start"} ${project}`, machine, permissions, by: String(auth?.identity?.name || "").slice(0, 120),
-        ts: now(), status: "queued" };
-      if (existing) p.existing = true;
-      if (b.brief != null) p.brief = brief;
-      if (b.source != null) p.source = source;
-      if (b.adopt !== undefined) p.adopt = b.adopt;
-      state.sessionPrompts.push(p);
-      trimPrompts();
-      markDirty();
-      appendEvent("chat.prompt.queued", project, p.by, { promptId: p.id, kind: "crew", action: "start", text: p.text });
-      const event = { ts: p.ts, type: "chat.prompt", id: p.id, project, kind: "crew", action: "start" };
-      if (existing) event.existing = true;
-      pushEventToStreams(event);
+      const p = queueProjectStart({ project, machine, by: String(auth?.identity?.name || "").slice(0, 120), existing,
+        brief: b.brief == null ? undefined : brief, source: b.source == null ? undefined : source, adopt: b.adopt });
+      if (!p) return json(res, 429, { error: "prompt queue full; try again after pending work finishes" });
       return json(res, 200, { id: p.id, status: "queued", project });
     }
 
@@ -732,12 +747,7 @@ function pruneMachinesHealth() {
       if (p.status !== "held" && p.status !== "queued") {
         return json(res, 409, { error: `prompt is ${p.status}; only held or queued prompts can be cancelled`, status: p.status });
       }
-      p.status = "cancelled";
-      p.outcome = "cancelled";
-      p.cancelledAt = now();
-      unlinkAttachments(p);
-      markDirty();
-      appendEvent("chat.prompt.failed", p.project, String(auth?.identity?.name || ""), { promptId: p.id, outcome: "cancelled" });
+      cancelPrompt(p, String(auth?.identity?.name || ""));
       return json(res, 200, { ok: true, id: p.id, status: p.status });
     }
 
@@ -894,5 +904,11 @@ function pruneMachinesHealth() {
     return [...rows.values()];
   }
 
-  return { route, expireQueued, findNotificationAsk, listNotificationAsks };
+  // When each machine last showed it was awake, and the projects its relay says it can open (#17663).
+  function machineReports() {
+    return [...[...roster.values()].map(row => ({ machine: row.machine, seen: row.updatedAt, projects: row.projects })),
+      ...[...machinesHealth.values()].map(row => ({ machine: row.machine, seen: row.ts }))];
+  }
+
+  return { route, expireQueued, queueProjectStart, cancelPrompt, machineReports, findNotificationAsk, listNotificationAsks };
 }

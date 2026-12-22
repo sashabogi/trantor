@@ -193,6 +193,13 @@ const sessionChat = createSessionRuntime({
   attachmentsDir: join(DATA_DIR, "attachments"),
 });
 context.findNotificationAsk = (project, toolId) => sessionChat.findNotificationAsk(project, toolId);
+context.queueProjectStart = sessionChat.queueProjectStart;
+context.cancelPrompt = sessionChat.cancelPrompt;
+context.machineReports = sessionChat.machineReports;
+setInterval(() => {
+  try { reconcileCaptureAvailability(context); }
+  catch (error) { console.error(`[trantor] Capture session check failed, retrying: ${error.message}`); }
+}, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
 const liveActivities = createLiveActivities({ state: store.state, markDirty: store.markDirty,
   canRead: authRuntime.canRead, notifier, listHolds: () => overseer.listHolds(),
   listAsks: () => sessionChat.listNotificationAsks() });

@@ -75,9 +75,9 @@ function alertFor(event, state) {
   const base = { project: text(event.project, 80), silent: false, direct: false, category: "" };
   // Use event IDs for hand-offs (one event can file several cards). Resolve the
   // opaque device reference after authentication instead of pushing ticket text.
-  if (event.type === "capture.session_needed") {
+  if (event.type === "capture.session_needed" || event.type === "capture.session_started") {
     return { ...base, kind: event.type, id: event.id, ownerOnly: true,
-      title: "Project needs a session", body: event.text };
+      title: event.type === "capture.session_started" ? "Project started" : "Project did not start", body: event.text };
   }
   if (event.type === "handoff.stranded" && Number(event.id)) {
     return { ...base, kind: event.type, id: Number(event.id), ownerOnly: true,

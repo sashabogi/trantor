@@ -84,21 +84,37 @@ for (const event of [pending, filed, approved]) {
   });
 }
 
-test("missing-session notice reaches only owner devices and resolves to the episode decision", async () => {
+test("a failed start reaches only owner devices and resolves to the episode decision", async () => {
   const { requests, resolve, notifier, state } = fixture();
   state.identities.reader = { scopes: [{ project: "demo", role: "read" }] };
   state.devices.push({ pubkey: "reader", apns_token: "reader", preview_mode: "project", muted_projects: [] });
   const event = { id: 101, type: "capture.session_needed", project: "demo", cards: [18], request: null, proposal: 3,
-    text: "Project demo needs a session. no owner on the roster for demo." };
+    text: "Could not start demo for Capture #18: spawn failed. no owner on the roster for demo." };
   state.events.push(event);
   await notifier.notify(event);
   assert.deepEqual(requests.map(request => request.path.split("/").pop()), ["owner", "local"]);
   const local = JSON.parse(requests[1].body);
-  assert.match(local.aps.alert.body, /no owner on the roster for demo/);
+  assert.equal(local.aps.alert.title, "Project did not start");
+  assert.match(local.aps.alert.body, /spawn failed\. no owner on the roster for demo/);
   const owner = JSON.parse(requests[0].body);
   assert.equal(owner.aps.alert.body, "Open Trantor");
   assert.deepEqual((await resolve(owner.ref)).body, { kind: "capture.session_needed", id: 101, project: "demo",
     cards: [18], request: null, proposal: 3 });
   await notifier.notify({ type: "proposal.filed", project: "demo", proposalId: 3, captureNotice: true });
   assert.equal(requests.length, 2, "the Inbox decision does not send a second push");
+});
+
+test("a started project is told to owner devices only and opens its tickets", async () => {
+  const { requests, resolve, notifier, state } = fixture();
+  state.identities.reader = { scopes: [{ project: "demo", role: "read" }] };
+  state.devices.push({ pubkey: "reader", apns_token: "reader", preview_mode: "project", muted_projects: [] });
+  const event = { id: 102, type: "capture.session_started", project: "demo", by: "hub:capture", cards: [18],
+    machine: "office-mac", text: "Started demo for Capture #18." };
+  state.events.push(event);
+  await notifier.notify(event);
+  assert.deepEqual(requests.map(request => request.path.split("/").pop()), ["owner", "local"]);
+  const { alert } = JSON.parse(requests[1].body).aps;
+  assert.deepEqual(alert, { title: "Project started", body: "Started demo for Capture #18." });
+  assert.deepEqual((await resolve(JSON.parse(requests[0].body).ref)).body,
+    { kind: "capture.session_started", id: 102, project: "demo", cards: [18] });
 });
