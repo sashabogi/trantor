@@ -24,6 +24,7 @@ export function notificationTarget(row, ctx) {
     case "capture.done": target = state.tasks.find(card => card.id === row.id && card.source === "capture"); break;
     case "capture.approved": target = state.tasks.find(card => card.id === row.id && card.approvedBy); break;
     case "capture.session_needed":
+    case "capture.session_started":
     case "handoff.stranded":
     case "intake.pending":
     case "intake.filed": target = state.events.find(event => event.id === row.id && event.type === row.kind); break;
@@ -42,6 +43,8 @@ export function notificationTarget(row, ctx) {
   if (row.toolId) result.toolId = row.toolId;
   if (row.kind === "capture.session_needed") {
     result.cards = target.cards; result.request = target.request; result.proposal = target.proposal;
+  } else if (row.kind === "capture.session_started") {
+    result.cards = target.cards;
   } else if (row.kind === "intake.pending") {
     result.session = target.session.id;
     result.intakeIds = target.tickets.map(ticket => ticket.intake_id);

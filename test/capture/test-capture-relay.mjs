@@ -12,6 +12,7 @@ import { createCaptureRelayHub } from "../../hub/capture-relay-hub.mjs";
 import { createStoreRuntime } from "../../hub/store.mjs";
 import { createAuthRuntime } from "../../hub/auth.mjs";
 import { createEventRuntime } from "../../hub/events.mjs";
+import { createSessionRuntime } from "../../hub/routes/session.mjs";
 import { routeIntake } from "../../hub/routes/intake.mjs";
 import { validateConfigValue } from "../../lib/config-schema.mjs";
 import { sendMessage, sendCaptureMessage, captureMessageInput } from "../../hub/send-message.mjs";
@@ -121,7 +122,10 @@ async function context(dir) {
     ENROLL_MODE: "invite", seenNonces: new Map(), SUPERSEDE_GRACE_MS: 60_000 });
   const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", ONLINE_MS: 300_000,
     canon: auth.canon, notifier: { notify: async () => {} } });
-  const ctx = { ...store, ...auth, ...events, ONLINE_MS: 300_000, assertNoSecrets: () => ({ ok: true }), hubSend: () => {} };
+  const { queueProjectStart, cancelPrompt, machineReports } = createSessionRuntime({ state: store.state, markDirty: store.markDirty,
+    appendEvent: events.appendEvent, pushEventToStreams: events.pushEventToStreams, attachmentsDir: join(dir, "attachments") });
+  const ctx = { ...store, ...auth, ...events, queueProjectStart, cancelPrompt, machineReports,
+    ONLINE_MS: 300_000, assertNoSecrets: () => ({ ok: true }), hubSend: () => {} };
   return ctx;
 }
 
