@@ -62,6 +62,7 @@ for (const owners of [0, 1, 2]) {
         { id: "elsewhere", name: "Other owner", roles: ["owner"], projects: ["other"], about: "" },
         { id: "member", name: "Member", roles: ["engineering"], projects: ["demo"], about: "" },
       ]) });
+      await api("/policy", { capture: { demo: "ask" } });
       await api("/task", { project: "demo", title: "Source label alone", source: "capture" });
       assert.equal((await notices()).length, 0, "a source label alone is not a verified Capture ticket");
       const first = (await api("/task", { project: "demo", title: "Waiting", source: "capture", note: "capture:waiting/1" })).task;

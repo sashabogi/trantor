@@ -105,7 +105,7 @@ export function fileCard(ctx, b, { project, status, ts, capture, signer = b.by }
     t.machine = String(b.machine || "").slice(0, 64);
   }
   // A Capture ticket in an ASK project waits for the owner; whoever filed it cannot pre-assign it.
-  const waits = isCapture && captureNeedsApproval(state, project, t.recorded_by);
+  const waits = isCapture && captureNeedsApproval(state, project, t.recorded_by, ctx.leases);
   if (waits) { t.needsApproval = true; t.assignee = ""; }
   appendTaskNote(t, b, ts);
   rememberCapture(state, project, "card", capture, t.id, now());

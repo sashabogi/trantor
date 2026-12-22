@@ -17,6 +17,7 @@ import { SavedPromptsPage } from "./SavedPromptsPage";
 import { MachinesPage } from "./MachinesPage";
 import { SeatsPage } from "./SeatsPage";
 import { SessionsPage } from "./SessionsPage";
+import { TicketsPage } from "./TicketsPage";
 import { SettingsNav } from "./SettingsNav";
 import { SourceControlPage } from "./SourceControlPage";
 import { SECTIONS, SettingsSchemaContext, filterSections, rowMatches, type SectionId } from "./sections";
@@ -115,6 +116,7 @@ function Page({ id, props, data, query, onNavigate }: PageProps) {
     case "prompts": return <SavedPromptsPage />;
     case "agents": return <AgentsPage />;
     case "autonomy": return <AutonomyPage client={props.client} project={props.project} query={query} />;
+    case "tickets": return <TicketsPage client={props.client} project={props.project} projects={data.projects} />;
     case "seats": return <SeatsPage project={props.project} projects={data.projects} query={query} />;
     case "sessions": return <SessionsPage project={props.project} projects={data.projects} query={query} />;
     case "source": return <SourceControlPage client={props.client} project={props.project} query={query} />;

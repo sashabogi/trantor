@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // trantor policy — the autonomy ladder's admin surface (PRD §6):
-//   show | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
+//   show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>
 // `check` exits 0 ("yes") when two projects are linked or identical, else 1 ("no"): bin/crew.mjs's
 // cross-project guard (#6228) shells out to it before it refuses `trantor up`.
 import { readFileSync } from "node:fs";
@@ -30,13 +30,25 @@ const post = async (hub, payload) => {
 
 const legend = { 1: "1 observe", 2: "2 warn", 3: "3 gate", 4: "4 auto" };
 function usage() {
-  console.log('usage: trantor policy show | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
+  console.log('usage: trantor policy show [--json] | set <project> <1-4> | capture <project> ask|auto|roster | link <a> <b> --reason "<why>" | unlink <a> <b> | check <a> <b>');
   process.exit(1);
 }
 
 const [,, cmd, arg1, arg2] = process.argv;
 
 if (cmd === "show" || !cmd) {
+  // #17662: the Tickets app reads this. A hub that cannot answer is reported, never left out.
+  if (process.argv.includes("--json")) {
+    const rows = [];
+    for (const hub of hubs) {
+      try {
+        const data = await get(hub);
+        rows.push(data.error ? { hub, error: String(data.error) } : { hub, ...data });
+      } catch (err) { rows.push({ hub, error: err.message }); }
+    }
+    console.log(JSON.stringify({ hubs: rows }));
+    process.exit(rows.every(row => row.error) ? 1 : 0);
+  }
   for (const hub of hubs) {
     try {
       const data = await get(hub);

@@ -198,6 +198,7 @@ try {
   check("filing into a project the hub does not know is refused", () => { assert.equal(unknown.code, 1); assert.match(unknown.output.errors[0], /unknown project nope/); });
   assert.equal((await api("/intake")).tickets.length, 5);
 
+  assert.equal((await call("/policy", { capture: { demo: "ask", fresh: "ask" } })).status, 200);
   const filedOne = await cli(["intake", "file", "demo", "--only", "3"]);
   check("intake file puts the chosen ticket on the project board", () => {
     assert.equal(filedOne.code, 0, JSON.stringify(filedOne));
@@ -287,13 +288,13 @@ try {
   const bad = await cli(["intake", "launch", "x"]);
   check("an unknown intake command prints usage", () => { assert.equal(bad.code, 1); assert.match(bad.output.errors[0], /^Usage: trantor intake/); });
 
-  check("Capture tickets wait for approval by default", () => {
+  check("Capture tickets wait for approval in projects that ask", () => {
     assert.equal(started.output.approval, "ask"); assert.equal(rest.output.approval, "ask");
     assert.ok([...started.output.tickets, ...rest.output.tickets, ...filedOne.output.tickets].every(ticket => ticket.needs_approval === true));
     assert.equal(legacyCard.needsApproval, true); assert.equal(legacyCard.assignee, "");
   });
   const defaults = await api("/policy");
-  check("the hub policy reports ask as the Capture default", () => assert.deepEqual(defaults.capture, { "*": "ask" }));
+  check("the hub policy reports auto as the Capture default", () => assert.deepEqual(defaults.capture, { "*": "auto", demo: "ask", fresh: "ask" }));
   const created = (await api("/events?type=created&project=demo")).events.find(event => event.taskId === legacyCard.id);
   check("the card event tells the app the ticket needs approval", () => assert.equal(created.needsApproval, true));
   const assign = await call("/task/update", { id: legacyCard.id, assignee: "seat:demo", reassign: true, by: "orch:demo" });
@@ -350,7 +351,16 @@ try {
   let policyOut = ""; policySet.stdout.on("data", chunk => { policyOut += chunk; });
   await once(policySet, "exit");
   check("trantor policy capture sets a project to auto", () => assert.equal(policyOut.trim(), `✓ demo → capture auto on ${hub.base}`));
-  assert.deepEqual((await api("/policy")).capture, { "*": "ask", demo: "auto" });
+  const policyShow = spawn(process.execPath, [join(root, "bin/cli.mjs"), "policy", "show", "--json"], { cwd: root, env: { ...env, AGENT_BUS_DIR: busDir }, stdio: ["ignore", "pipe", "pipe"] });
+  let showOut = ""; policyShow.stdout.on("data", chunk => { showOut += chunk; });
+  await once(policyShow, "exit");
+  check("trantor policy show --json reports each hub's Capture modes", () => {
+    const [row] = JSON.parse(showOut).hubs;
+    assert.equal(row.hub, hub.base);
+    assert.deepEqual(row.capture, { "*": "auto", demo: "auto", fresh: "ask" });
+    assert.deepEqual(row.captureLocked, []);
+  });
+  assert.deepEqual((await api("/policy")).capture, { "*": "auto", demo: "auto", fresh: "ask" });
   const autoHandoff = await cli(["capture-handoff", "demo", bundle("auto-direct", { project: "demo", recorded_by: sam })]);
   const autoCard = (await api(`/card?id=${autoHandoff.output.cards[0].card}`)).task;
   check("direct handoff keeps the signer separate from the recorder", () => {
@@ -390,7 +400,7 @@ try {
     assert.equal(afterTrim.output.thread.at(-1).re, heldAsk.id);
   });
   check("policy and waiting tickets survive a hub restart", () => assert.ok(hub.base));
-  assert.deepEqual((await api("/policy")).capture, { "*": "ask", demo: "auto" });
+  assert.deepEqual((await api("/policy")).capture, { "*": "auto", demo: "auto", fresh: "ask" });
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
 
   const authHub = await startTestHub({ dir: join(dir, "auth-hub"), env: { RELAY_AUTH: "enforce" } });
@@ -405,6 +415,7 @@ try {
       const seat = loadOrCreate("seat:demo", "agent");
       const joined = await sign(seat, "/enroll", { name: seat.name, kind: "agent", invite: invite.token || invite.invite });
       if (!joined.ok) throw new Error(await joined.text());
+      await sign(owner, "/policy", { capture: { demo: "ask" } });
       const refused = await sign(seat, "/intake", { ticket: "s/1", title: "t", text: "b", session: { id: "s", title: "" } });
       const filed = await (await sign(seat, "/task", { project: "demo", title: "ticket", source: "capture", assignee: "seat:demo", note: "capture:s/9\\nbody" })).json();
       const seatApprove = await sign(seat, "/capture/approve", { id: filed.task.id });

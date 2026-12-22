@@ -122,7 +122,7 @@ export async function routeLease({ req, res, q, P, auth, ctx }) {
   if (!leases?.policies.has(project)) return ctx.json(res, 404, { error: "orchestration disabled" });
   if (req.method === "GET") return ctx.json(res, 200, await leases.view(project));
   if (req.method !== "POST") return ctx.json(res, 405, { error: "method not allowed" });
-  if (captureApproval(ctx.state, project) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
+  if (captureApproval(ctx.state, project, leases) !== "ask") return ctx.json(res, 409, { error: "ask policy required" });
   const result = await leases.acquire(project, auth, input);
   if (result.status !== 200 && input.generation !== undefined) {
     ctx.appendEvent?.("orchestrator.lease_lost", project, auth.identity?.name || "", {
@@ -197,7 +197,7 @@ export async function withLease({ ctx, auth, path, input, project, res, attempt 
   delete input.orchestratorGeneration;
   return leases.store.locked(project, row => {
     const valid = () => hosts.some(host => matches(host, auth)) && owns(row, auth, leases.now())
-      && row.generation === generation && captureApproval(ctx.state, project) === "ask";
+      && row.generation === generation && captureApproval(ctx.state, project, leases) === "ask";
     if (!valid()) return ctx.json(res, 409, stale);
     const standby = hosts[0].pubkey !== auth.pubkey;
     if (standby) auth.standby = true;

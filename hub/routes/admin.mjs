@@ -152,7 +152,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
       const policy = overseerPolicy();
       const links = policy.links.filter(link => !auth?.identity ||
         (link.projects || []).some(project => scopeAllows(auth.identity, project, "read")));
-      return json(res, 200, { ...policy, links, capture: capturePolicy(state) });
+      return json(res, 200, { ...policy, links, capture: capturePolicy(state), captureLocked: [...(ctx.leases?.policies.keys() || [])] });
     }
     if (req.method === "POST" && P === "/policy") {
       const b = await body(req);
@@ -184,6 +184,7 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         for (const [proj, mode] of Object.entries(b.capture)) {
           const k = canon(String(proj).slice(0, 80));
           if (!k || k === "*" || !CAPTURE_MODES.includes(mode)) return json(res, 400, { error: "capture policy takes a project name and ask, auto or roster" });
+          if (mode !== "ask" && ctx.leases?.policies.has(k)) return json(res, 409, { error: `${k} has a stand-in orchestrator, which only works tickets you approve. It stays on ask.` });
           p.capture[k] = mode;
         }
       }

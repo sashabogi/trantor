@@ -58,7 +58,7 @@ function fileIntake(ctx, b, by) {
   state.captureIntake = markFiled(state.captureIntake, filed, project, now());
   appendEvent("intake.filed", project, by, { ...attribution(rows), started: b.started === true, tickets: tickets.map(ticket => ({ intake_id: ticket.intake_id, card: ticket.card })) });
   markDirty();
-  return { code: 200, ok: true, project, started: b.started === true, approval: captureApproval(state, project), tickets };
+  return { code: 200, ok: true, project, started: b.started === true, approval: captureApproval(state, project, ctx.leases), tickets };
 }
 
 // Approval releases the ticket: from here it is an ordinary card anyone may assign.

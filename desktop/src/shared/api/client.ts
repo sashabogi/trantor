@@ -266,6 +266,8 @@ export type GitPolicyOverrides = Partial<Record<"orchestrator" | "mixed" | "deve
   push?: "autonomy" | "click";
 }>>;
 
+export type CaptureMode = "ask" | "auto" | "roster";
+
 export class HubClient {
   private taskSnapshots = new Map<string, { rev?: string; tasks: Card[] }>();
   private taskReads = new Map<string, Promise<Card[]>>();
@@ -426,7 +428,12 @@ export class HubClient {
 
   /** The autonomy ladder (PRD §6): levels per project + declared codependency links. */
   policy() {
-    return this.request<{ autonomy: Record<string, number>; links: { projects: string[]; reason: string }[] }>("GET", "/policy");
+    return this.request<{ autonomy: Record<string, number>; links: { projects: string[]; reason: string }[];
+      capture?: Record<string, CaptureMode>; captureLocked?: string[] }>("GET", "/policy");
+  }
+  /** #17662: whether a project's new Capture tickets wait for the operator. */
+  setCaptureMode(project: string, mode: CaptureMode) {
+    return this.request("POST", "/policy", { capture: { [project]: mode } });
   }
   /** #14731: the complete revisioned write required by the hub's git-policy schema; reads use gitPolicy() below. */
   gitPolicyPut(project: string, patch: { mode: "orchestrator" | "mixed" | "developer"; overrides: GitPolicyOverrides; revision: number }) {

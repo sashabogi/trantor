@@ -6,7 +6,7 @@ import type { ConfigMetadata } from "../../../shared/api/config";
 
 export type SectionId =
   | "chat" | "general" | "notifications" | "keyboard" | "accounts" | "phone" | "prompts"
-  | "sites" | "agents" | "autonomy" | "seats" | "sessions"
+  | "sites" | "agents" | "autonomy" | "tickets" | "seats" | "sessions"
   | "machines" | "source" | "extensions" | "hub" | "identity" | "privacy" | "guardian" | "about";
 
 export type SectionDef = {
@@ -33,6 +33,7 @@ export const SECTIONS: readonly SectionDef[] = [
   { id: "prompts", group: "You", label: "Saved prompts", desc: "named prompts for the composer and Cmd-J", rows: ["quick commands", "run", "reuse"] },
   { id: "agents", group: "Crew", label: "Agents and harnesses", desc: "installed CLIs, launch commands", rows: ["installed", "default agent", "launch command", "codex", "claude code", "agent clis", "versions", "compatibility"] },
   { id: "autonomy", group: "Crew", label: "Autonomy and permissions", desc: "what runs without asking", rows: ["commit", "push", "handoff mode", "baton", "automatic", "dials", "overseer", "your session", "agent permissions", "ask before acting", "act without asking", "harness", "scope"] },
+  { id: "tickets", group: "Crew", label: "Tickets", desc: "approve new tickets automatically, or stop and ask you", rows: ["capture tickets approval approve automatically stop and ask me per project recorder people"] },
   { id: "seats", group: "Crew", label: "Seats", desc: "retirement, commit authors, environment and limits", rows: ["seatRetirement.idleHours seatRetirement.keep idle hours", "commitAuthor name email git", "per-seat env files", "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS"] },
   { id: "sessions", group: "Crew", label: "Sessions and handoffs", desc: "restore, context and handoff behavior", rows: ["terminal prompts in chat questions permissions elicitations", "use review tabs for changes and commits center preview history file diff", "remember per project session face chat terminal review target restore memory", "show system messages all compact hide chat envelopes harness raw", "hide seats idle longer than seat tabs strip overflow off 30m 1h 2h 4h", "resumeOnRestore reboot frozenProjects", "idle orchestrator panes paneRetireHours off unattended sweep", "contextWarnFrac threshold percent warning", "contextWindow tokens auto", "autoHandoffPrompt handoffPromptTimeout timeout seconds", "batonSpawn successor batonClose predecessor autoCloseOriginal window", "operatorNames list", "probes commands per project file path"] },
   { id: "sites", group: "Code and git", label: "Sites", desc: "Project settings · browser addresses and default mode", rows: ["projects sites production staging local dev browser wide column"] },

@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { startTestHub } from "../lib/test-hub.mjs";
 import { wakeApprovedCapture } from "../../hub/capture-handoff.mjs";
-import { captureNeedsApproval } from "../../hub/capture-approval.mjs";
+import { captureApproval, captureNeedsApproval } from "../../hub/capture-approval.mjs";
+
+test("tickets skip approval unless the project asks or has a stand-in orchestrator", () => {
+  const leases = { policies: new Map([["covered", []]]) };
+  assert.equal(captureApproval({}, "demo", leases), "auto");
+  assert.equal(captureApproval({}, "covered", leases), "ask");
+  assert.equal(captureNeedsApproval({}, "covered", { name: "Sam" }, leases), true);
+  const state = { orgPolicy: { capture: { demo: "ask" } } };
+  assert.equal(captureNeedsApproval(state, "demo", { name: "Sam" }, leases), true);
+  assert.equal(captureNeedsApproval(state, "other", { name: "Sam" }, leases), false);
+});
 
 test("roster approval requires one matching recorder in the project roster", () => {
   const state = { orgPolicy: { capture: { demo: "roster" } }, capturePeople: [
@@ -33,6 +43,8 @@ test("auto releases only the project's waiting tickets, records approval and sur
   })).task;
   try {
     await request("/register", { session: "orch:demo", project: "demo", kind: "orch" });
+    assert.equal((await file("fresh", 9)).needsApproval, undefined);
+    await request("/policy", { capture: { demo: "ask", other: "ask" } });
     const waiting = await file("demo", 1);
     const waiting2 = await file("demo", 5);
     const other = await file("other", 2);

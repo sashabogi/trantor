@@ -1,19 +1,20 @@
-// Per-project approval policy for Capture tickets (#16685). ASK is the default: a ticket lands on
-// the board but nothing may assign or move it until the owner approves. AUTO files a plain card.
+// Per-project approval policy for Capture tickets (#16685). AUTO is the default (#17662): the ticket
+// is a plain card and goes straight to the orchestrator. ASK holds it until the owner approves.
 import { asRecord } from "../lib/decode.mjs";
 
 export const CAPTURE_MODES = ["ask", "auto", "roster"];
 
 export function capturePolicy(state) {
-  return { "*": "ask", ...asRecord(asRecord(state.orgPolicy)?.capture) };
+  return { ...asRecord(asRecord(state.orgPolicy)?.capture), "*": "auto" };
 }
 
-export function captureApproval(state, project) {
-  return capturePolicy(state)[project] ?? "ask";
+// A stand-in orchestrator only works approved tickets, so a project that has one always asks.
+export function captureApproval(state, project, leases) {
+  return capturePolicy(state)[project] ?? (leases?.policies.has(project) ? "ask" : "auto");
 }
 
-export function captureNeedsApproval(state, project, recordedBy) {
-  const mode = captureApproval(state, project);
+export function captureNeedsApproval(state, project, recordedBy, leases) {
+  const mode = captureApproval(state, project, leases);
   if (mode === "auto") return false;
   if (mode !== "roster") return true;
   const name = recordedBy?.name?.trim().toLowerCase();
