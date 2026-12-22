@@ -1,0 +1,70 @@
+import { PROJECT, cloned, ok, saved, started } from './_world.mjs';
+import { fault } from './_fault.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { carryBackups } from '../../lib/carry.mjs';
+
+const displace = "name === 'renameSync' && String(args[0]) === root + '/README.txt'";
+const swap = "name === 'linkSync' && String(args[1]) === root + '/.git/index.lock'";
+const install = "name === 'linkSync' && String(args[1]) === root + '/README.txt'";
+async function fixture() {
+  const w = cloned(started());
+  w.laptop.put('README.txt', 'incoming');
+  w.laptop.put('newdir/file', 'new file');
+  w.laptop.git('add', '-A'); await saved(w.laptop);
+  return w;
+}
+const usable = m => { assert.equal(m.has('.git/index.lock'), false); m.git('status', '--porcelain'); m.git('add', '--dry-run', 'README.txt'); };
+
+test('review2 double kill advances offline with deleted folders and newer owner edits', async () => {
+  for (const change of ['none', 'folder', 'edit', 'index', 'head', 'move']) {
+    const w = await fixture(), b = w.desk;
+    assert.equal((await fault(b, { match: displace })).killed, true);
+    usable(b);
+    if (change === 'folder') rmSync(b.at('newdir'), { recursive: true, force: true });
+    if (change === 'edit') b.put('README.txt', 'owner typing');
+    if (change === 'index') { b.put('owner', 'staged'); b.git('add', 'owner'); }
+    if (change === 'head') b.git('checkout', '-qb', 'owner');
+    let moved = '';
+    if (change === 'move') { moved = b.dir + '-moved'; renameSync(b.dir, moved); }
+    rmSync(w.vault, { recursive: true });
+    if (['none', 'folder'].includes(change)) {
+      assert.equal((await fault(b, { match: install })).killed, true);
+      usable(b);
+    }
+    const row = await b.restore(moved ? { dir: moved } : {});
+    assert.ok(['restored', 'decision'].includes(row.status), row.message);
+    assert.match(row.message, /backup/i);
+    if (change === 'edit') assert.equal(b.read('README.txt'), 'owner typing');
+    if (!moved) usable(b);
+    assert.equal(existsSync(join(b.bus, 'carry', PROJECT + '.active')), false);
+    const next = await carryBackups({ project: PROJECT, env: b.env });
+    ok(next, 'ok'); assert.equal(next.backups.length, 1);
+  }
+});
+
+test('review2 kill in index swap is repaired by status and foreign content stays', async () => {
+  const { desk: b } = await fixture();
+  assert.equal((await fault(b, { match: swap })).killed, true);
+  assert.equal(b.has('.git/index.lock'), true);
+  await b.status(); usable(b);
+  const w = await fixture(), c = w.desk;
+  assert.equal((await fault(c, { match: swap })).killed, true);
+  rmSync(c.at('.git/index.lock')); writeFileSync(c.at('.git/index.lock'), 'foreign');
+  await c.status();
+  assert.equal(c.read('.git/index.lock'), 'foreign');
+});
+
+test('review2 ENOSPC never leaves a persistent restore or git lock', async () => {
+  for (const match of [displace, install, "name === 'writeFileSync' && String(args[0]).includes('next-')", "name === 'writeFileSync' && String(args[0]).includes('carry-index-')"]) {
+    const { desk: b } = await fixture();
+    const row = await fault(b, { match, effect: 'space', after: false });
+    assert.ok(['decision', 'error'].includes(row.status), row.message);
+    usable(b);
+    const next = await b.restore();
+    assert.ok(['decision', 'restored', 'already'].includes(next.status), next.message);
+    usable(b);
+  }
+});

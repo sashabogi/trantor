@@ -49,7 +49,7 @@ test("4 killed restore retries without recycling backups", async () => {
   assert.match(result.notes.join(), /interrupted/);
   assert.equal(b.read("README.txt"), "new");
   const refs = refsOf(join(b.bus, "carry", PROJECT + ".git"), b.env);
-  assert.equal(refs.match(/refs\/trantor\/before\//g)?.length, 2);
+  assert.equal(refs.match(/refs\/trantor\/before\//g)?.length, 1);
   assert.ok(!b.has(".git/index.lock"));
 });
 

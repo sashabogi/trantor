@@ -64,7 +64,7 @@ test("11 push all excludes parked edits", async () => {
   b.git("push", "-q", "--all", "origin");
   assert.doesNotMatch(allContent(origin, b.env), /private-marker/);
   assert.match(result.branch, /^refs\/trantor\//);
-  assert.equal(b.git("show", result.branch + ":mine"), "private-marker");
+  assert.equal(b.git("--git-dir", result.store, "show", result.branch + ":mine"), "private-marker");
 });
 
 test("12 ssh aliases and home relative remotes", () => {
