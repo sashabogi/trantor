@@ -80,12 +80,21 @@ public struct LiveUsageAccount: Identifiable, Sendable {
         return ages.max().map { "stale · \(max(0, Int($0 / 60_000)))m old" } ?? "stale"
     }
 
+    /// A seat's own machine first; a machine that reports no row for its provider (a hub-hosted seat, or a
+    /// seat with no machine) reads the freshest row any machine reports, as the desktop footer does.
+    private static func snapshot(for seat: LiveUsageSeat, in snapshots: [String: BalancesResponse]) -> BalancesResponse? {
+        if let own = snapshots[seat.peer.machine], seat.entry(in: own) != nil { return own }
+        let others = snapshots.values.filter { seat.entry(in: $0) != nil }
+        return others.max { $0.ts < $1.ts } ?? snapshots[seat.peer.machine]
+    }
+
     public static func grouped(seats: [LiveUsageSeat], snapshots: [String: BalancesResponse]) -> [Self] {
         let groups = Dictionary(grouping: seats) { $0.peer.machine + "/" + $0.providerID }
         return groups.values.compactMap { seats in
             guard let seat = seats.first else { return nil }
             return Self(machine: seat.peer.machine, provider: seat.providerID,
-                        seats: seats.sorted { $0.id < $1.id }, snapshot: snapshots[seat.peer.machine])
+                        seats: seats.sorted { $0.id < $1.id },
+                        snapshot: snapshot(for: seat, in: snapshots))
         }.sorted {
             let left = $0.seats.contains(where: \.orchestrator) ? 0 : 1
             let right = $1.seats.contains(where: \.orchestrator) ? 0 : 1

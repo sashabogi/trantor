@@ -19,7 +19,10 @@ final class LiveUsageAccountTests: XCTestCase {
         XCTAssertEqual(rows[0].seatNames, ["glm", "glm-2"])
         XCTAssertEqual(rows[0].seats.count, 3)
         XCTAssertEqual(rows[0].usedPercent(now: now), 32)
-        XCTAssertNil(rows[1].entry)
+        // #17400/#17410: the hub-hosted seat has no snapshot of its own but shares the Z.ai account.
+        XCTAssertEqual(rows[1].usedPercent(now: now), 32)
+        XCTAssertEqual(accounts([Peer(session: "glm:d", online: true, project: "d", llm: "glm", kind: "agent")],
+                                entries: [BalanceEntry(provider: "zai", remainingPct: 68)]).first?.usedPercent(now: now), 32)
         XCTAssertEqual(rows.map(\.id), accounts(peers.reversed(), entries: []).map(\.id))
     }
 
