@@ -95,13 +95,12 @@ public final class DecisionsStore {
 
     // MARK: Merge
 
-    /// One queue from four sources. Only open items count (pending hold, open gate, pending proposal,
-    /// ask nobody has answered). Order: holds, gates, proposals, asks; oldest first within a kind.
+    /// Needs you matches the desktop: pending holds/proposals and open operator questions.
+    /// Verify gates remain review context, never an operator approval in this queue.
     public static func merge(holds: [Hold], proposals: [Proposal], gates: [VerifyGate], asks: [BusMessage],
                              answeredAsks: Set<Int>) -> [DecisionItem] {
         var out: [DecisionItem] = []
         out += holds.filter(\.isPending).map { DecisionItem(kind: .hold($0)) }
-        out += gates.filter { $0.status == "open" && $0.stale == nil }.map { DecisionItem(kind: .gate($0)) }
         out += proposals.filter { $0.status == "pending" }.map { DecisionItem(kind: .proposal($0)) }
         out += asks.filter { $0.waitsOnOperator && !answeredAsks.contains($0.id) }.map { DecisionItem(kind: .ask($0)) }
         return out.sorted { a, b in
@@ -144,7 +143,8 @@ public final class DecisionsStore {
             var inboxFailure: StoreFailure?
             do {
                 let inbox = try await api.inbox(session: identity, since: 0).messages
-                asks = inbox.filter { $0.isOperatorQuestion && $0.to == identity }
+                // The hub scopes this mailbox; routed asks retain owner/person addressees.
+                asks = inbox.filter(\.isOperatorQuestion)
                 staleQuestions = asks.filter { $0.inboxQuestion?.state == "stale" }
                 answered = Set(inbox.filter { $0.re > 0 && $0.from == identity }.map(\.re))
             } catch {

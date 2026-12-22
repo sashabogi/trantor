@@ -40,9 +40,9 @@ final class WidgetSnapshotTests: XCTestCase {
             asks: [BusMessage(id: 4, ts: 60, from: "codex", to: "owner", text: "ship it?", kind: "ask")],
             answeredAsks: [])
         let snap = WidgetSnapshot.derive(from: items)
-        XCTAssertEqual(snap.count, 5)
+        XCTAssertEqual(snap.count, 4)
         XCTAssertEqual(snap.holds, 2)
-        XCTAssertEqual(snap.gates, 1)
+        XCTAssertEqual(snap.gates, 0)
         XCTAssertEqual(snap.proposals, 1)
         XCTAssertEqual(snap.asks, 1)
     }
@@ -65,8 +65,8 @@ final class WidgetSnapshotTests: XCTestCase {
     func testDeriveTopTitlesPerKind() {
         let gate = WidgetSnapshot.derive(from: DecisionsStore.merge(
             holds: [], proposals: [], gates: [VerifyGate(id: 1, claim: "a claim", ts: 1)], asks: [], answeredAsks: []))
-        XCTAssertEqual(gate.top?.kind, "gate")
-        XCTAssertEqual(gate.top?.title, "a claim")
+        XCTAssertEqual(gate.count, 0)
+        XCTAssertNil(gate.top)
 
         let proposal = WidgetSnapshot.derive(from: DecisionsStore.merge(
             holds: [], proposals: [Proposal(id: 1, scope: "some scope", ts: 1)], gates: [], asks: [], answeredAsks: []))

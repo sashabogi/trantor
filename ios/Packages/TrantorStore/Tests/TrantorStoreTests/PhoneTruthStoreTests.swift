@@ -5,15 +5,15 @@ import TrantorCore
 
 @MainActor
 final class PhoneTruthStoreTests: XCTestCase {
-    func testStaleGatesAreVisibleSeparatelyAndReturnWhenHubClearsReason() async {
+    func testGatesStayOutsideNeedsYouWhenHubClearsStaleReason() async {
         let hub = StubHub()
         hub.gatesData = [VerifyGate(id: 1, project: "demo"),
                          VerifyGate(id: 2, project: "paused-demo", stale: GateStaleness(reason: "project paused")),
                          VerifyGate(id: 3, status: "verified", stale: GateStaleness(reason: "card closed"))]
         let store = DecisionsStore(api: hub)
         await store.refresh()
-        XCTAssertEqual(store.items.map(\.id), ["gate-1"])
-        XCTAssertEqual(store.pendingCount, 1)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.pendingCount, 0)
         XCTAssertEqual(store.staleGates.map(\.id), [2])
         XCTAssertEqual(hub.gatesData[1].status, "open")
         hub.readError = .offline(op: nil)
@@ -22,7 +22,7 @@ final class PhoneTruthStoreTests: XCTestCase {
         hub.readError = nil
         hub.gatesData = [VerifyGate(id: 2, project: "paused-demo")]
         await store.refresh()
-        XCTAssertEqual(store.items.map(\.id), ["gate-2"])
+        XCTAssertTrue(store.items.isEmpty)
         XCTAssertTrue(store.staleGates.isEmpty)
         XCTAssertEqual(store.confirmedWriteCount, 0)
     }

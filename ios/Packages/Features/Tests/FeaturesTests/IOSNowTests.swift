@@ -15,28 +15,27 @@ final class IOSNowTests: XCTestCase {
                     Hold(id: 1, project: "trantor", file: "first.swift", session: "codex-15", other: "claude-5", ts: 10)],
             proposals: [Proposal(id: 4, session: "kimi-4", project: "trantor", scope: "Deploy the preview", condition: "Tests pass", exclusions: "Production", ts: 1)],
             gates: [VerifyGate(id: 3, project: "trantor", claim: "Verify the result", why: "A regression", howToVerify: "Run the drill", by: "claude-5", ts: 1)],
-            asks: [BusMessage(id: 5, ts: 1, from: "codex-10", text: "Which release?", project: "trantor", kind: "ask")], answeredAsks: [])
+            asks: [BusMessage(id: 5, ts: 1, from: "codex-10", to: "owner", text: "Which release?", project: "trantor", kind: "ask")], answeredAsks: [])
     }
 
     func testQueueKeepsStoreOrderAndDomainVerbs() {
-        XCTAssertEqual(items.map(\.id), ["hold-1", "hold-2", "gate-3", "proposal-4", "ask-5"])
-        let summaries = [items[0], items[2], items[3], items[4]].map(NowDecisionSummary.init)
-        XCTAssertEqual(summaries.map(\.kind), ["File hold", "Verify gate", "Proposal", "Question"])
+        XCTAssertEqual(items.map(\.id), ["hold-1", "hold-2", "proposal-4", "ask-5"])
+        let summaries = [items[0], items[2], items[3]].map(NowDecisionSummary.init)
+        XCTAssertEqual(summaries.map(\.kind), ["File hold", "Proposal", "Question"])
         XCTAssertEqual(summaries.map { $0.actions(authentication: "Face ID").orderedLabels }, [
             ["Open", "No-go", "Go with Face ID"],
-            ["Open", "Failed", "Verified with Face ID"],
             ["Open in project", "Decline", "Approve with Face ID"],
             ["Open in project", "Send reply"]
         ])
-        XCTAssertEqual(summaries[2].actions(authentication: "passcode").affirm, "Approve with passcode")
-        XCTAssertEqual(summaries[2].actions(authentication: nil).affirm, "Approve")
+        XCTAssertEqual(summaries[1].actions(authentication: "passcode").affirm, "Approve with passcode")
+        XCTAssertEqual(summaries[1].actions(authentication: nil).affirm, "Approve")
     }
 
     func testSelectionIsExplicitSingleAndNeverFallsThroughToAnotherTitle() {
         var selection = NowSelection()
         XCTAssertNil(selection.current(id: nil, in: items))
-        selection.select("gate-3", in: items)
-        XCTAssertEqual(selection.current(id: "gate-3", in: items)?.id, "gate-3")
+        selection.select("ask-5", in: items)
+        XCTAssertEqual(selection.current(id: "ask-5", in: items)?.id, "ask-5")
         selection.select("proposal-4", in: items)
         XCTAssertEqual(selection.item?.id, "proposal-4")
         XCTAssertNil(selection.current(id: "missing", in: items))
@@ -101,7 +100,7 @@ final class IOSNowTests: XCTestCase {
         model.decisions.authenticationMethod = { "Face ID" }
         for scheme in [ColorScheme.light, .dark] {
             for width: CGFloat in [320, 466, 669] {
-                for item in [items[0], items[2], items[3], items[4]] {
+                for item in [items[0], items[2], items[3]] {
                     let card = DecisionItemCard(item: item, state: nil, note: .constant("A retained draft"), onOpen: {})
                         .environment(model).environment(\.colorScheme, scheme)
                         .environment(\.trantorCalmMotion, true)
@@ -124,7 +123,7 @@ final class IOSNowTests: XCTestCase {
         let model = AppModel(stub: hub, demo: true)
         model.decisions.requiresAuthentication = { false }
         hub.writeError = .forbidden("No permission")
-        let ask = BusMessage(id: 5, from: "codex-10", text: "Which release?", project: "trantor", kind: "ask")
+        let ask = BusMessage(id: 5, from: "codex-10", to: "owner", text: "Which release?", project: "trantor", kind: "ask")
         let draft = Draft()
         let item = DecisionItem(kind: .ask(ask))
         let host = UIHostingController(rootView: DecisionItemCard(item: item, state: nil,
@@ -191,7 +190,7 @@ final class IOSNowTests: XCTestCase {
 
     func testModelSelectionAndDraftSurviveViewRecreation() async {
         let hub = StubHub()
-        hub.inboxData = [BusMessage(id: 5, text: "Which release?", project: "trantor", kind: "ask")]
+        hub.inboxData = [BusMessage(id: 5, to: "owner", text: "Which release?", project: "trantor", kind: "ask")]
         let model = AppModel(stub: hub, demo: true)
         await model.decisions.refresh()
         model.open(.decision("ask-5"))

@@ -140,16 +140,80 @@ final class DecisionsStoreTests: XCTestCase {
             gates: [VerifyGate(id: 9, status: "open", ts: 10), VerifyGate(id: 8, status: "waived", ts: 5)],
             asks: [BusMessage(id: 30, ts: 300, to: "owner", kind: "ask"), BusMessage(id: 31, ts: 310, to: "owner", kind: "ask"), BusMessage(id: 32, ts: 1, kind: "")],
             answeredAsks: [31])
-        XCTAssertEqual(items.map(\.id), ["hold-1", "hold-2", "gate-9", "proposal-4", "ask-30"])
+        XCTAssertEqual(items.map(\.id), ["hold-1", "hold-2", "proposal-4", "ask-30"])
     }
 
-    func testRefreshBuildsOneQueueFromAllFourSources() async {
+    func testRefreshBuildsOnlyOperatorNeedsYouQueue() async {
         let store = DecisionsStore(api: seededHub(), identity: "person:operator", authenticator: StubAuthenticator())
         await store.refresh()
-        XCTAssertEqual(store.items.map(\.id), ["hold-1", "hold-2", "gate-9", "proposal-4", "ask-30"])
-        XCTAssertEqual(store.pendingCount, 5)
+        XCTAssertEqual(store.items.map(\.id), ["hold-1", "hold-2", "proposal-4", "ask-30"])
+        XCTAssertEqual(store.pendingCount, 4)
         XCTAssertNotNil(store.freshness.lastUpdated)
         XCTAssertFalse(store.freshness.isStale)
+    }
+
+    func testPhoneDrillKeepsRoutedQuestionsAndProposalWithoutVerifyGates() async {
+        let hub = StubHub()
+        hub.gatesData = (1...4).map { VerifyGate(id: $0, project: "trantor", status: "open") }
+        hub.proposalsData = [Proposal(id: 5, project: "trantor", status: "pending")]
+        hub.inboxData = [
+            BusMessage(id: 6, from: "seat:trantor", to: "owner", text: "Which release?", kind: "ask",
+                       options: ["Preview", "Production"], inboxQuestion: InboxQuestionState(state: "open")),
+            BusMessage(id: 7, to: "person:operator", text: "Which project?", kind: "ask",
+                       inboxQuestion: InboxQuestionState(state: "open")),
+            BusMessage(id: 8, to: "orch:trantor", text: "Review?", kind: "ask"),
+            BusMessage(id: 9, to: "owner", text: "HOLLOW: evidence?", kind: "alert"),
+            BusMessage(id: 10, to: "owner", text: "Checked", kind: "delivery"),
+            BusMessage(id: 11, to: "all", text: "Choose?", kind: "ask"),
+        ]
+        let store = DecisionsStore(api: hub, identity: "iphone:operator", authenticator: StubAuthenticator())
+        await store.refresh()
+        XCTAssertEqual(store.items.map(\.id), ["proposal-5", "ask-6", "ask-7"])
+        XCTAssertEqual(store.pendingCount, 3)
+        let questions = store.items.compactMap { item -> BusMessage? in
+            if case .ask(let message) = item.kind { return message }
+            return nil
+        }
+        XCTAssertEqual(questions.first?.options, ["Preview", "Production"])
+        XCTAssertNil(questions.last?.options)
+        XCTAssertFalse(store.freshness.isStale)
+
+        await store.reply(to: hub.inboxData[0], text: "Preview")
+        XCTAssertTrue(hub.calls.contains("send:seat:trantor:re=6:Preview"))
+    }
+
+    func testHubLifecycleClearsRoutedQuestionsAndSeparatesStale() async {
+        let hub = StubHub()
+        hub.inboxData = (1...3).map {
+            BusMessage(id: $0, to: "owner", kind: "ask", inboxQuestion: InboxQuestionState(state: "open"))
+        }
+        let store = DecisionsStore(api: hub, identity: "iphone:operator")
+        await store.refresh()
+        XCTAssertEqual(store.pendingCount, 3)
+        hub.inboxData[0].inboxQuestion = InboxQuestionState(state: "resolved", reason: "Card moved")
+        hub.inboxData[1].inboxQuestion = InboxQuestionState(state: "stale", reason: "No answerable subject")
+        hub.inboxData[2].inboxQuestion = InboxQuestionState(state: "excluded")
+        await store.refresh()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.staleQuestions.map(\.id), [2])
+        hub.inboxData = []
+        await store.refresh()
+        XCTAssertTrue(store.staleQuestions.isEmpty)
+    }
+
+    func testLegacyCachedVerifyGatesNeverEnterNeedsYou() throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent(".agent-bus-out/17386/cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = StoreCache(directory: directory)
+        let rows = [DecisionItem(kind: .gate(VerifyGate(id: 1, status: "open"))),
+                    DecisionItem(kind: .proposal(Proposal(id: 2, status: "pending"))),
+                    DecisionItem(kind: .ask(BusMessage(id: 3, to: "owner", kind: "ask")))]
+        cache.save(rows.map(DecisionCacheRow.init), name: "decisions")
+        let store = DecisionsStore(identity: "iphone:operator", cache: cache)
+        XCTAssertEqual(store.items.map(\.id), ["proposal-2", "ask-3"])
+        XCTAssertTrue(store.freshness.isStale)
     }
 
     func testAnsweredAskLeavesTheQueue() async {
