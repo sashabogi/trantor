@@ -112,6 +112,9 @@ test('review4 medium: quiet refusal exits four and help names mode limits', () =
   const cli = new URL('../../bin/carry.mjs', import.meta.url).pathname;
   const row = spawnSync(process.execPath, [cli, 'restore', PROJECT, '--json'], {env: b.env, encoding: 'utf8'});
   assert.equal(row.status, 4, row.stdout + row.stderr);
+  b.config({carryRemote: 'not a repository'});
+  const error = spawnSync(process.execPath, [cli, 'restore', PROJECT, '--quiet', '--json'], {env: b.env, encoding: 'utf8'});
+  assert.equal(error.status, 1, error.stdout + error.stderr);
   const help = spawnSync(process.execPath, [cli, '--help'], {env: b.env, encoding: 'utf8'});
   assert.match(help.stdout + help.stderr, /600.*444|444.*600/);
 });
