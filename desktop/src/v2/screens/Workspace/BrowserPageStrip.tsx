@@ -3,6 +3,7 @@ import { Icon as UIIcon } from "../../ui/Icon";
 // drives names its driver; the last page closing leaves Nothing open. close -> browser_close_page,
 // select -> browser_select_page, + -> browser_new_page.
 import { Plus, X } from "lucide-react";
+import { CaptureIcons } from "./BrowserCapture";
 import { IconButton } from "../../ui/IconButton";
 import { pageLabel, type BrowserPage } from "./browserModel";
 
@@ -24,6 +25,7 @@ export function BrowserPageStrip({ pages, activePage, onSelect, onClose, onNew }
             <button type="button" role="tab" aria-selected={on} title={p.title || p.url || label}
               onClick={() => onSelect(p.id)}
               className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent px-2.5 text-left text-v2-small">
+              {p.capture && <CaptureIcons devices={p.capture} />}
               <span className={`truncate ${on ? "text-[var(--v2-text)]" : "text-[var(--v2-muted)]"}`}>{label}</span>
               {p.driver && <span className="truncate text-[var(--v2-accent)]">· {p.driver.label}</span>}
             </button>

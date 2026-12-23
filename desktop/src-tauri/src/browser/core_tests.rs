@@ -2,6 +2,9 @@ use super::super::hosts::{FrameStore, HostRules};
 use super::*;
 use std::sync::OnceLock;
 
+#[path = "capture_tests.rs"]
+mod capture;
+
 type EvalHook = Box<dyn Fn(&str) -> String + Send + Sync>;
 
 #[derive(Default)]
@@ -22,6 +25,20 @@ struct Fake {
     /// #14549: how long building a webview takes (the real one took ~60 ms in the field).
     open_delay_ms: std::sync::atomic::AtomicU64,
     release_closes_pages: std::sync::atomic::AtomicBool,
+    /// #17761: no window of the project can show a question.
+    no_window: std::sync::atomic::AtomicBool,
+    /// #17761: a yes waits here, like one queued for the main thread.
+    hold_yes: std::sync::atomic::AtomicBool,
+    held_yes: Mutex<Vec<(u64, Confirm)>>,
+    /// #17761: the open confirmations.
+    questions: Mutex<Vec<(Question, Answered)>>,
+    stop_fails: std::sync::atomic::AtomicBool,
+    close_fails: std::sync::atomic::AtomicBool,
+    /// #17761: happens after a close was decided and before the main thread gets to it.
+    before_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    unguarded: std::sync::atomic::AtomicBool,
+    /// #17761: happens after the op was let in and before its input is sent.
+    before_input: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Fake {
@@ -55,6 +72,25 @@ impl Fake {
 }
 
 impl Backend for Fake {
+    fn can_ask(&self, _: &str) -> bool { !self.no_window.load(std::sync::atomic::Ordering::SeqCst) }
+    fn ask_device(&self, _: &str, question: Question, answered: Answered) { lock(&self.questions).push((question, answered)); }
+    fn capture_answer(&self, id: u64, yes: Option<Confirm>) {
+        let closed = { let mut q = lock(&self.questions); q.iter().position(|(q, _)| q.id == id).map(|i| q.remove(i)) };
+        // the native sheet reports a no when it is closed
+        if let Some((_, answered)) = closed { answered(Choice::Deny); }
+        match yes {
+            Some(yes) if self.hold_yes.load(std::sync::atomic::Ordering::SeqCst) => lock(&self.held_yes).push((id, yes)),
+            yes => {
+                let allow = yes.is_some_and(|still| still());
+                self.log(format!("capture {id} {allow}"));
+            }
+        }
+    }
+    fn capture_stop(&self, project: &str, page: &str) -> BrowserResult<()> {
+        self.log(format!("capture_stop {project} {page}"));
+        if self.stop_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(BrowserError::new("timeout", "no answer")); }
+        Ok(())
+    }
     fn claim_workspace(&self, project: &str) -> BrowserResult<()> {
         self.log(format!("claim {project}"));
         Ok(())
@@ -71,6 +107,7 @@ impl Backend for Fake {
     }
     fn open_page(&self, project: &str, page: &str, url: &str, spec: PageSpec) -> BrowserResult<()> {
         self.log(format!("open {project} {page} {url} {} visible={} popup={} zoom={}", spec.rect.w, spec.visible, spec.popup, spec.zoom));
+        if self.unguarded.load(std::sync::atomic::Ordering::SeqCst) { return Err(BrowserError::new("unguarded", "not opened")); }
         let delay = self.open_delay_ms.load(std::sync::atomic::Ordering::SeqCst);
         if delay > 0 {
             std::thread::sleep(Duration::from_millis(delay));
@@ -139,11 +176,15 @@ impl Backend for Fake {
         }
         Ok(json!({ "window": window, "size": size }))
     }
-    fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
+    fn app_navigate(&self, screen: &str, project: &str, gate: &Gate) -> BrowserResult<()> {
+        if let Some(f) = lock(&self.before_input).as_ref() { f(); }
+        gate()?;
         self.log(format!("app_navigate {screen} {project}"));
         Ok(())
     }
-    fn app_eval(&self, window: &str, project: &str, js: &str, _: Duration) -> BrowserResult<String> {
+    fn app_eval(&self, window: &str, project: &str, js: &str, _: Duration, gate: &Gate) -> BrowserResult<String> {
+        if let Some(f) = lock(&self.before_input).as_ref() { f(); }
+        gate()?;
         self.log(format!("app_eval {window} {project} {js}"));
         if window == "popout" && project != "p" {
             return Err(BrowserError::new("window_not_open", format!("popout window is not open for project {project}")));
@@ -172,8 +213,14 @@ impl Backend for Fake {
         self.log(format!("bar {project} {height}"));
         Ok(())
     }
+    fn close_page_if(&self, project: &str, page: &str, still: Confirm) -> BrowserResult<bool> {
+        let meanwhile = lock(&self.before_close).take();
+        if let Some(f) = meanwhile { f(); }
+        if still() { self.close_page(project, page).map(|_| true) } else { Ok(false) }
+    }
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         self.log(format!("close_page {project} {page}"));
+        if self.close_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(BrowserError::new("timeout", "no main thread")); }
         lock(&self.pages).retain(|(p, g)| !(p == project && g == page));
         Ok(None)
     }
@@ -953,7 +1000,7 @@ fn permissions_list_the_allowed_hosts_and_revoke_asks_again() {
     r.core.handle_request(&req("read", json!({})));
     let id = lock(&r.rec.asks)[0].id.clone();
     r.core.answer(&id, "site").expect("answer");
-    assert_eq!(r.core.permissions("p"), vec![Permission { host: "example.com".into(), rule: "site".into() }]);
+    assert_eq!(r.core.permissions("p"), vec![Permission { host: "example.com".into(), rule: "site".into(), device: None, page_host: None }]);
     assert_eq!(r.core.handle_request(&req("read", json!({})))["ok"], true);
     r.core.permission_revoke("p", "Example.com");
     assert!(r.core.permissions("p").is_empty());

@@ -34,7 +34,11 @@ type BrowserCommands = {
   setUserAgent: (preset: string | null) => Promise<string | null>;
   emulate: (device: BrowserDevice | null) => void;
   findClear: () => void;
-  permissionRevoke: (host: string) => Promise<boolean>;
+  permissionRevoke: (row: BrowserPermission) => Promise<boolean>;
+  // #17761: the microphone and camera.
+  captureStop: (page: string) => void;
+  deviceSettings: (device: "microphone" | "camera") => void;
+  deviceDismiss: () => void;
   clearStorage: () => Promise<string | null>;
   /** Runs the Inspector; resolves to its error's words, or null when it opened. */
   inspect: () => Promise<string | null>;
@@ -71,6 +75,7 @@ const normalize = (s: BrowserState): BrowserState => ({
   zoom: s.zoom ?? 1,
   user_agent: s.user_agent ?? "Safari",
   emulation: s.emulation ?? null,
+  device_denied: s.device_denied ?? null,
 });
 
 export function useBrowser(project: string): BrowserView {
@@ -135,7 +140,12 @@ export function useBrowser(project: string): BrowserView {
     setUserAgent: preset => perform("browser_set_user_agent", { preset }),
     emulate: device => { resizeBrowserColumn(project, device); rememberDevice(project, device); send("browser_emulate", { device }); },
     findClear: () => send("browser_find_clear", {}),
-    permissionRevoke: host => invoke("browser_permission_revoke", { project, host }).then(() => true).catch(() => false),
+    permissionRevoke: ({ host, device, page_host }) => (device
+      ? invoke("browser_device_revoke", { project, host, pageHost: page_host ?? null, device })
+      : invoke("browser_permission_revoke", { project, host })).then(() => true).catch(() => false),
+    captureStop: page => send("browser_capture_stop", { page }),
+    deviceSettings: device => { void invoke("browser_device_settings", { device }).catch(() => {}); },
+    deviceDismiss: () => send("browser_device_dismiss", {}),
     clearStorage: () => perform("browser_clear_storage", {}),
     inspect: () => perform("browser_inspect", {}),
     find: (text, backwards) => call<{ found: boolean }>("browser_find", { text, backwards }).then(r => r?.found ?? null),

@@ -1,7 +1,8 @@
 //! Add the optional WebKit failure callbacks missing from pinned wry 0.55.1.
 //! Existing delegate methods (policy, downloads, commit and finish) are never replaced.
 use super::backend_macos::Route;
-use super::types::{lock, BackendEvent, NavigationFailure};
+use super::capture_macos::{Origin, Signal};
+use super::types::{lock, BackendEvent, CaptureRequest, Devices, NavigationFailure, WebOrigin};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::MainThreadMarker;
@@ -45,6 +46,7 @@ unsafe extern "C-unwind" fn failed(_: &AnyObject, _: Sel, web: &WKWebView, navig
         .and_then(|value| value.downcast_ref::<NSString>().map(ToString::to_string));
     // The failing URL is carried by NSError, not the last successful WKWebView.URL.
     let url = url.unwrap_or_default();
+    if url.contains(super::capture_macos::START_HOST) { return; }
     // -1004 is NSURLErrorCannotConnectToHost: on this Mac that means no server holds the port.
     let stopped = error.domain().to_string() == "NSURLErrorDomain" && error.code() == -1004 && crate::preview_probe::local_url(&url);
     let host = tauri::Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| u.port().map_or(h.to_string(), |p| format!("{h}:{p}"))));
@@ -55,11 +57,12 @@ unsafe extern "C-unwind" fn failed(_: &AnyObject, _: Sel, web: &WKWebView, navig
     route.send(BackendEvent::LoadFailed(NavigationFailure { url, reason, stopped }));
 }
 
-pub(super) fn install(web: &WKWebView, route: Route) {
+/// False when the page's microphone and camera requests would not come to us (#17761).
+pub(super) fn install(web: &WKWebView, route: Route) -> bool {
     // SAFETY: with_webview runs on the main thread. Adding optional methods preserves wry's
     // existing delegate and its retained lifetime. class_addMethod never overwrites a method.
     unsafe {
-        let Some(delegate) = web.navigationDelegate() else { return };
+        let Some(delegate) = web.navigationDelegate() else { return false };
         let object: &AnyObject = (*delegate).as_ref();
         let class = object.class() as *const AnyClass as *mut AnyClass;
         let start: unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, *mut AnyObject) = started;
@@ -69,11 +72,14 @@ pub(super) fn install(web: &WKWebView, route: Route) {
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didStartProvisionalNavigation:), start_imp, c"v@:@@".as_ptr());
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailProvisionalNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
         objc2::ffi::class_addMethod(class, objc2::sel!(webView:didFailNavigation:withError:), failure_imp, c"v@:@@@".as_ptr());
+        let asks = route.clone();
+        if !super::capture_macos::watch(web, move |signal| asks.send(capture_event(signal))) { return false; }
         lock(watching()).insert(web as *const WKWebView as usize, Watching { route, navigation: 0 });
         // WebKit caches optional delegate capabilities when the delegate is assigned.
         web.setNavigationDelegate(None);
         web.setNavigationDelegate(Some(&delegate));
     }
+    true
 }
 
 /// #17675: reports a person's clicks, keys and scrolling in a page as they happen. AppKit only shows
@@ -108,6 +114,16 @@ fn page_under(event: &NSEvent) -> Option<Route> {
     }
 }
 
+fn capture_event(signal: Signal) -> BackendEvent {
+    let origin = |o: Origin| WebOrigin { scheme: o.scheme, host: o.host, port: o.port };
+    match signal {
+        Signal::Requested { id, microphone, camera, top, frame } =>
+            BackendEvent::CaptureRequested(CaptureRequest { id, devices: Devices { microphone, camera }, top: origin(top), frame: origin(frame) }),
+        Signal::SystemRefused { microphone, camera } => BackendEvent::CaptureSystemRefused(Devices { microphone, camera }),
+    }
+}
+
 pub(super) fn remove(web: &WKWebView) {
+    super::capture_macos::unwatch(web);
     lock(watching()).remove(&(web as *const WKWebView as usize));
 }

@@ -4,6 +4,12 @@ What changed in each release, written for the people using Trantor. "Trantor" is
 
 The desktop app shows its own section in "What's new" after an update, and every GitHub release uses its section here as the release notes. To print one section, run `node bin/changelog-section.mjs <version or tag>`.
 
+## Trantor 2.1.148 (2026-12-22)
+
+- Pages in Trantor's browser can use your microphone and camera, so voice agents and video calls work there. Trantor asks you for each site first, in its own window, and macOS asks once for Trantor.
+- While a page is listening or watching you'll see it in the browser bar, with a Stop button. It ends by itself about 5 seconds after you minimize Trantor or switch to another tab or project.
+- You can allow a site once or always, and take it back under Site permissions. Agents can't answer the question for you.
+
 ## Trantor 2.1.147 (2026-12-22)
 
 - You can dismiss a question card with X. It goes away in Chat, in your Inbox and on your phone, and the agent is told it was neither a yes nor a no.

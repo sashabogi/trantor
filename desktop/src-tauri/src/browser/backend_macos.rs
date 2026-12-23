@@ -4,7 +4,9 @@
 #[path = "page_visibility.rs"]
 mod page_visibility;
 use page_visibility::PageVisibility;
-use super::core::{Backend, PageSpec, Sink};
+use super::capture_macos::{Consent, START_HOST};
+use super::hosts::Choice;
+use super::core::{Answered, Backend, Confirm, Gate, PageSpec, Question, Sink};
 use super::types::*;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -182,7 +184,7 @@ macro_rules! wire {
                 r3.send(BackendEvent::CloseRequested);
                 return false;
             }
-            let ok = matches!(url.scheme(), "http" | "https" | "about");
+            let ok = matches!(url.scheme(), "http" | "https" | "about") && url.host_str() != Some(START_HOST);
             if ok {
                 r3.send(BackendEvent::Navigated(url.to_string()));
             }
@@ -224,14 +226,21 @@ fn open_popup(shared: &Shared, opener: &Route, url: tauri::Url, features: NewWin
         .focused(false)
         .user_agent(&ua)
         .initialization_script(CLOSE_HOOK)
-        .initialization_script(ZOOM_HOOK);
+        .initialization_script(ZOOM_HOOK)
+        .initialization_script_for_all_frames(super::capture_macos::REFUSAL_HOOK);
     let builder = wire!(builder, shared, route);
     let Ok(window) = builder.build() else { return NewWindowResponse::Deny };
     let failure_route = route.clone();
+    // WebKit asks for popups on the main thread, where with_webview runs at once
+    let (tx, rx) = channel();
     let _ = window.with_webview(move |pw| {
         // SAFETY: Tauri supplies the live WKWebView on its main thread.
-        super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, failure_route);
+        let _ = tx.send(super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, failure_route));
     });
+    if rx.try_recv() != Ok(true) {
+        let _ = window.destroy();
+        return NewWindowResponse::Deny;
+    }
     let mut q = lock(&shared.pending);
     let queue = q.entry(project).or_default();
     let oldest = if queue.len() >= 4 { queue.pop_front() } else { None };
@@ -278,6 +287,34 @@ pub struct MacBackend {
 impl MacBackend {
     pub fn new(app: AppHandle<Wry>) -> Self {
         MacBackend { app, saved_frames: Default::default(), sink: Arc::new(Mutex::new(None)), pending: Default::default(), uas: Default::default(), projects: Arc::new(Mutex::new(HashMap::new())), polling: AtomicBool::new(false) }
+    }
+
+    /// Runs on the main thread, at once when already there. None when it did not answer in time.
+    fn on_main<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        if MainThreadMarker::new().is_some() { return Some(f()); }
+        let (tx, rx) = channel();
+        self.app.run_on_main_thread(move || { let _ = tx.send(f()); }).ok()?;
+        rx.recv_timeout(Duration::from_secs(2)).ok()
+    }
+
+    /// Drops a closed page, and the pop-out window with the last one; its frame comes back.
+    fn forget(&self, project: &str, child: &PageWv) -> Option<Rect> {
+        let last = {
+            let mut g = lock(&self.projects);
+            let pp = g.get_mut(project)?;
+            pp.pages.retain(|p| !Arc::ptr_eq(&p.route.slot, &child.route.slot));
+            if pp.pages.is_empty() { g.remove(project) } else { None }
+        }?;
+        if let Some(bar) = last.bar { let _ = bar.close(); }
+        let frame = last.popout.as_ref().and_then(frame_of);
+        if let Some(win) = last.popout { let _ = win.destroy(); }
+        frame
+    }
+
+    /// The window that shows the project's pages.
+    fn shown_in(&self, project: &str) -> Option<Window<Wry>> {
+        let popout = lock(&self.projects).get(project).and_then(|pp| pp.popout.clone());
+        popout.or_else(|| crate::project_window::owner(&self.app, project))
     }
 
     fn webview(&self, project: &str, page: &str) -> BrowserResult<Webview<Wry>> {
@@ -343,7 +380,11 @@ impl MacBackend {
                 let list: Vec<PageWv> = lock(&projects).values().flat_map(|pp| pp.pages.iter().cloned()).collect();
                 last.retain(|k, _| list.iter().any(|p| p.route.project == k.0 && p.id == k.1));
                 for page in list {
-                    let Some((url, title, loading, back, fwd)) = sample(&page.webview) else { continue };
+                    // #17761: a page that cannot be read still runs out of time
+                    let Some((url, title, loading, back, fwd, level, on_screen, at)) = sample(&page.webview) else {
+                        page.route.send(BackendEvent::Unread);
+                        continue;
+                    };
                     let prev = last.entry((page.route.project.clone(), page.id.clone())).or_default();
                     let now = Last { url: url.clone(), title: title.clone(), back, fwd };
                     let ev = BackendEvent::Observed {
@@ -354,6 +395,7 @@ impl MacBackend {
                         can_forward: (prev.fwd != fwd).then_some(fwd),
                     };
                     *prev = now;
+                    page.route.send(BackendEvent::Capturing { level, on_screen, at });
                     page.route.send(ev);
                 }
             }
@@ -361,15 +403,17 @@ impl MacBackend {
     }
 }
 
-/// (url, title, isLoading, canGoBack, canGoForward) read on the main thread.
-fn sample(wv: &Webview<Wry>) -> Option<(Option<String>, String, bool, bool, bool)> {
+/// (url, title, isLoading, canGoBack, canGoForward, capture, window up, when) read on the main thread.
+#[allow(clippy::type_complexity)]
+fn sample(wv: &Webview<Wry>) -> Option<(Option<String>, String, bool, bool, bool, Devices, bool, Instant)> {
     let (tx, rx) = channel();
     wv.with_webview(move |pw| {
         // SAFETY: on macOS `inner()` is the WKWebView this webview wraps, valid on this thread.
         let web: &WKWebView = unsafe { &*pw.inner().cast() };
         let url = unsafe { web.URL() }.and_then(|u| u.absoluteString()).map(|s| s.to_string());
         let title = unsafe { web.title() }.map(|s| s.to_string()).unwrap_or_default();
-        let _ = tx.send(unsafe { (url, title, web.isLoading(), web.canGoBack(), web.canGoForward()) });
+        let (microphone, camera) = super::capture_macos::levels(web);
+        let _ = tx.send(unsafe { (url, title, web.isLoading(), web.canGoBack(), web.canGoForward(), Devices { microphone, camera }, web.window().is_some_and(|w| super::capture_macos::up(&w)) && !web.isHiddenOrHasHiddenAncestor(), Instant::now()) });
     })
     .ok()?;
     rx.recv_timeout(Duration::from_millis(500)).ok()
@@ -388,6 +432,11 @@ fn store_id(project: &str) -> [u8; 16] {
     let mut id = [0u8; 16];
     id.copy_from_slice(&digest[..16]);
     id
+}
+
+fn unguarded() -> BrowserError {
+    let _ = crate::changes::app_log("browser capture: the guard is not in place, no page opened".into());
+    BrowserError::new("unguarded", "Trantor could not make sure that this page has to ask for your microphone and camera, so it did not open it. Restart Trantor to try again.")
 }
 
 fn tauri_err(e: tauri::Error) -> BrowserError {
@@ -627,20 +676,29 @@ impl Backend for MacBackend {
         } else {
             let parsed = tauri::Url::parse(url).map_err(|e| BrowserError::new("bad_request", e.to_string()))?;
             let route = Route::new(project, Some(page), self.sink.clone());
-            let mut builder = WebviewBuilder::new(format!("bv-{}-{}", slug(project), page), WebviewUrl::External(parsed))
+            let start = tauri::Url::parse(&format!("https://{START_HOST}/")).map_err(|e| BrowserError::new("bad_request", e.to_string()))?;
+            let mut builder = WebviewBuilder::new(format!("bv-{}-{}", slug(project), page), WebviewUrl::External(start))
                 .user_agent(&spec.ua)
                 .data_store_identifier(store_id(project))
-                .initialization_script(ZOOM_HOOK);
+                .initialization_script(ZOOM_HOOK)
+                .initialization_script_for_all_frames(super::capture_macos::REFUSAL_HOOK);
             if spec.popup {
                 builder = builder.initialization_script(CLOSE_HOOK);
             }
             let builder = wire!(builder, shared, route);
             let webview = window.add_child(builder, LogicalPosition::new(r.x, r.y), LogicalSize::new(r.w, r.h)).map_err(tauri_err)?;
             let failure_route = route.clone();
+            let (tx, rx) = channel();
+            // #17761: this webview's own delegate is checked before its first real load
             let _ = webview.with_webview(move |pw| {
                 // SAFETY: Tauri supplies the live WKWebView on its main thread.
-                super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, failure_route);
+                let _ = tx.send(super::backend_failure_macos::install(unsafe { &*pw.inner().cast() }, failure_route));
             });
+            let opened = if rx.recv_timeout(Duration::from_secs(5)) == Ok(true) { webview.navigate(parsed).map_err(tauri_err) } else { Err(unguarded()) };
+            if let Err(e) = opened {
+                let _ = webview.close();
+                return Err(e);
+            }
             (webview, false, route)
         };
         let child = PageWv { route, id: page.to_string(), webview, adopted, visibility: Default::default() };
@@ -785,14 +843,17 @@ impl Backend for MacBackend {
         Ok(json!({ "window": window, "action": "size", "width": target.width, "height": target.height }))
     }
 
-    fn app_navigate(&self, screen: &str, project: &str) -> BrowserResult<()> {
+    fn app_navigate(&self, screen: &str, project: &str, gate: &Gate) -> BrowserResult<()> {
+        let label = crate::project_window::owner(&self.app, project).map(|w| w.label().to_string()).unwrap_or_else(|| "main".into());
+        let (app, gate, body) = (self.app.clone(), gate.clone(), json!({ "screen": screen, "project": project }));
         // the front end's ShellV2 listens for this event and navigates as if the operator clicked
-        self.app
-            .emit_to(crate::project_window::owner(&self.app, project).map(|w| w.label().to_string()).unwrap_or_else(|| "main".into()), "app://navigate", json!({ "screen": screen, "project": project }))
-            .map_err(|e| BrowserError::new("window_failed", e.to_string()))
+        self.on_main(move || {
+            gate()?;
+            app.emit_to(label, "app://navigate", body).map_err(|e| BrowserError::new("window_failed", e.to_string()))
+        }).unwrap_or_else(|| Err(BrowserError::new("timeout", "the app window did not answer in time")))
     }
 
-    fn app_eval(&self, window: &str, project: &str, js: &str, timeout: Duration) -> BrowserResult<String> {
+    fn app_eval(&self, window: &str, project: &str, js: &str, timeout: Duration, gate: &Gate) -> BrowserResult<String> {
         // #14565: the projects lock is released before the eval, which waits on the main thread.
         let wv = if window == "main" {
             crate::project_window::owner(&self.app, project).and_then(|w| self.app.get_webview(w.label())).ok_or_else(|| BrowserError::new("not_found", "the main window is not open"))?
@@ -802,11 +863,14 @@ impl Backend for MacBackend {
                 .ok_or_else(|| BrowserError::new("window_not_open", format!("popout window is not open for project {project}")))?
         };
         let (tx, rx) = channel();
-        wv.eval_with_callback(js, move |s| {
-            let _ = tx.send(s);
-        })
-        .map_err(tauri_err)?;
-        rx.recv_timeout(timeout).map_err(|_| BrowserError::new("timeout", "the app window did not answer in time"))
+        let (js, gate) = (js.to_string(), gate.clone());
+        // #17761: gate and script in one main thread step; a question can only be drawn after both
+        self.app.run_on_main_thread(move || {
+            let failed = tx.clone();
+            let sent = gate().and_then(|()| wv.eval_with_callback(js, move |s| { let _ = tx.send(Ok(s)); }).map_err(tauri_err));
+            if let Err(e) = sent { let _ = failed.send(Err(e)); }
+        }).map_err(tauri_err)?;
+        rx.recv_timeout(timeout).map_err(|_| BrowserError::new("timeout", "the app window did not answer in time"))?
     }
 
     fn snapshot(&self, project: &str, page: &str, clip: Option<Rect>) -> BrowserResult<Vec<u8>> {
@@ -923,19 +987,29 @@ impl Backend for MacBackend {
     fn close_page(&self, project: &str, page: &str) -> BrowserResult<Option<Rect>> {
         let Ok(child) = self.page(project, page) else { return Ok(None) };
         child.close()?;
-        let last = {
-            let mut g = lock(&self.projects);
-            let Some(pp) = g.get_mut(project) else { return Ok(None) };
-            pp.pages.retain(|p| !Arc::ptr_eq(&p.route.slot, &child.route.slot));
-            if pp.pages.is_empty() { g.remove(project) } else { None }
-        };
-        let Some(last) = last else { return Ok(None) };
-        if let Some(bar) = last.bar { let _ = bar.close(); }
-        let frame = last.popout.as_ref().and_then(frame_of);
-        if let Some(win) = last.popout { let _ = win.destroy(); }
-        Ok(frame)
+        Ok(self.forget(project, &child))
     }
 
+    fn close_page_if(&self, project: &str, page: &str, still: Confirm) -> BrowserResult<bool> {
+        let child = self.page(project, page)?;
+        let late = || BrowserError::new("timeout", "the page did not close in time");
+        // taken back when the main thread is too slow, so it cannot close anything afterwards
+        let ticket = Arc::new(Mutex::new(Some(still)));
+        let (tx, rx) = channel();
+        let (mine, closing) = (ticket.clone(), child.clone());
+        self.app.run_on_main_thread(move || {
+            let Some(still) = lock(&mine).take() else { return };
+            let _ = tx.send(if still() { closing.close().map(|()| true) } else { Ok(false) });
+        }).map_err(tauri_err)?;
+        let closed = match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(done) => done,
+            Err(_) if lock(&ticket).take().is_some() => Err(late()),
+            // it had just started
+            Err(_) => rx.recv().unwrap_or_else(|_| Err(late())),
+        }?;
+        if closed { self.forget(project, &child); }
+        Ok(closed)
+    }
     fn set_zoom(&self, project: &str, page: &str, zoom: f64) -> BrowserResult<()> {
         self.webview(project, page)?.set_zoom(zoom).map_err(tauri_err)
     }
@@ -989,6 +1063,38 @@ impl Backend for MacBackend {
                 unsafe { web.setCustomUserAgent(Some(&NSString::from_str(&ua))) };
             })
             .map_err(tauri_err)
+    }
+
+    fn can_ask(&self, project: &str) -> bool {
+        let Some(window) = self.shown_in(project) else { return false };
+        // SAFETY: ns_window is this window's live NSWindow, read on the main thread.
+        self.on_main(move || window.ns_window().is_ok_and(|w| super::capture_macos::in_sight(unsafe { &*w.cast() }))).unwrap_or(false)
+    }
+
+    fn ask_device(&self, project: &str, q: Question, answered: Answered) {
+        let Some(window) = self.shown_in(project) else { return answered(Choice::Deny) };
+        // if the main thread never gets here the question runs out by itself
+        let _ = self.on_main(move || {
+            let Ok(ns) = window.ns_window() else { return answered(Choice::Deny) };
+            // SAFETY: as in `can_ask`.
+            let ns: &objc2_app_kit::NSWindow = unsafe { &*ns.cast() };
+            super::capture_macos::ask(ns, q.id, &q.title(), &q.detail(), q.wait, move |consent| answered(match consent {
+                Consent::No => Choice::Deny,
+                Consent::Once => Choice::Once,
+                Consent::Site => Choice::Site,
+            }));
+        });
+    }
+
+    fn capture_answer(&self, id: u64, yes: Option<Confirm>) {
+        let _ = self.app.run_on_main_thread(move || super::capture_macos::answer(id, yes));
+    }
+
+    fn capture_stop(&self, project: &str, page: &str) -> BrowserResult<()> {
+        self.webview(project, page)?.with_webview(|pw| {
+            // SAFETY: as in `sample`; these closures run on the main thread.
+            super::capture_macos::stop(unsafe { &*pw.inner().cast() });
+        }).map_err(tauri_err)
     }
 
     fn clear_storage(&self, project: &str) -> BrowserResult<()> {

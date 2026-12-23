@@ -191,6 +191,33 @@ pub async fn browser_permission_revoke(h: State<'_, BrowserHandle>, project: Str
     Ok(())
 }
 
+/// #17761: takes back a site's microphone or camera; `page_host` names the page around an embedded site.
+#[tauri::command]
+pub async fn browser_device_revoke(h: State<'_, BrowserHandle>, project: String, host: String, page_host: Option<String>, device: String) -> Res<()> {
+    h.0.device_revoke(&project, &host, page_host.as_deref(), &device);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn browser_capture_stop(h: State<'_, BrowserHandle>, project: String, page: String) -> Res<()> {
+    h.0.capture_stop(&project, &page);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn browser_device_dismiss(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
+    h.0.dismiss_system_denied(&project);
+    Ok(())
+}
+
+/// #17761: shows the pane where only the operator can change macOS's answer.
+#[tauri::command]
+pub async fn browser_device_settings(device: String) -> Res<()> {
+    let pane = if device == "camera" { "Privacy_Camera" } else { "Privacy_Microphone" };
+    std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
+        .status().map_err(|e| e.to_string()).map(|_| ())
+}
+
 #[tauri::command]
 pub async fn browser_clear_storage(h: State<'_, BrowserHandle>, project: String) -> Res<()> {
     msg(h.0.clear_storage(&project))

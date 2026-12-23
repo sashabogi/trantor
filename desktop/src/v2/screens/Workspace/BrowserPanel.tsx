@@ -25,12 +25,15 @@ const ROW = "v2-control flex w-full items-center gap-2.5 rounded-md border-0 bg-
 const EMPTY = "px-2.5 py-2 text-v2-body text-[var(--v2-muted)]";
 const NOTE = "border-t border-[var(--v2-edge)] px-3.5 py-2 text-v2-small leading-relaxed text-[var(--v2-muted)]";
 
+/** A site can be here for agents, for the microphone and for the camera at once. */
+const rowKey = (row: BrowserPermission): string => [row.host, row.device ?? "", row.page_host ?? ""].join(" ");
+
 export function BrowserPanel({ tab, onTab, load, onNavigate, onRevoke, onClose }: {
   tab: BrowserPanelTab;
   onTab: (tab: BrowserPanelTab) => void;
   load: BrowserLoad;
   onNavigate: (url: string) => void;
-  onRevoke: (host: string) => Promise<boolean>;
+  onRevoke: (row: BrowserPermission) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [history, setHistory] = useState<readonly BrowserHistoryEntry[] | null>();
@@ -50,10 +53,10 @@ export function BrowserPanel({ tab, onTab, load, onNavigate, onRevoke, onClose }
     return () => { alive = false; };
   }, [load, retry]);
 
-  const revoke = async (host: string): Promise<void> => {
-    setRevoking(host);
+  const revoke = async (row: BrowserPermission): Promise<void> => {
+    setRevoking(rowKey(row));
     setRevokeError(false);
-    if (await onRevoke(host)) setPermissions(await load.permissions());
+    if (await onRevoke(row)) setPermissions(await load.permissions());
     else setRevokeError(true);
     setRevoking(null);
   };
@@ -94,12 +97,12 @@ export function BrowserPanel({ tab, onTab, load, onNavigate, onRevoke, onClose }
           </button>
         )) : <div className={EMPTY}>No favorite sites yet. Add the open page from the More menu.</div>)}
         {tab === "permissions" && permissions && (permissions.length > 0 ? permissions.map(row => (
-          <div key={row.host} className="flex items-center gap-2.5 px-2.5 py-1.5">
-            <span className="v2-mono min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text)]">{row.host}</span>
-            <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">allowed for agents</span>
-            <Button variant="danger" size="sm" disabled={revoking !== null} onClick={() => void revoke(row.host)}>{revoking === row.host ? "Revoking…" : "Revoke"}</Button>
+          <div key={rowKey(row)} className="flex items-center gap-2.5 px-2.5 py-1.5">
+            <span className="v2-mono min-w-0 flex-1 truncate text-v2-body text-[var(--v2-text)]">{row.host}{row.page_host ? ` inside ${row.page_host}` : ""}</span>
+            <span className="shrink-0 text-v2-small text-[var(--v2-muted)]">{row.device ? `may use your ${row.device}` : "allowed for agents"}</span>
+            <Button variant="danger" size="sm" disabled={revoking !== null} onClick={() => void revoke(row)}>{revoking === rowKey(row) ? "Revoking…" : "Revoke"}</Button>
           </div>
-        )) : <div className={EMPTY}>No site permissions yet. Allowing a new site for agents adds one.</div>)}
+        )) : <div className={EMPTY}>No site permissions yet. Allowing a site for agents, or a site to use your microphone or camera, adds one.</div>)}
       </div>
       <div className={NOTE}>Per project, like sign-ins. Clear browsing data asks first, then signs this project's browser out of everything.</div>
     </div>
