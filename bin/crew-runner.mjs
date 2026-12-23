@@ -78,6 +78,7 @@ import { createWorktreeStatusReporter } from "../lib/worktree-status.mjs";
 import { awaitSwapRelease } from "./crew/stage.mjs";
 import { installedVersion, newerVersion } from "../lib/release-restart.mjs";
 import { openSeatState } from "../lib/seat-state.mjs";
+import { RESUME_MARK, releaseStateFrom, saveForRelease } from "../lib/seat-resume.mjs";
 import { startLine } from "../lib/seat-wait.mjs";
 import { OWED_TTL_MS, cancelledOwedIds, owedDropNote, pruneOwedWake } from "../lib/owed-queue.mjs";
 import { resolveOrchestratorTarget } from "../lib/orchestrator-target.mjs";
@@ -91,11 +92,10 @@ const runnerOption = (name, fallback = "") => {
   return at >= 0 ? (RUNNER_ARGV[at + 1] || fallback) : fallback;
 };
 
-const releaseState = process.env.CREW_RELEASE_STATE ? JSON.parse(process.env.CREW_RELEASE_STATE) : null;
+const passedState = process.env.CREW_RELEASE_STATE ? JSON.parse(process.env.CREW_RELEASE_STATE) : null;
 delete process.env.CREW_RELEASE_STATE;
 const bootVersion = installedVersion();
-const attemptedVersions = new Set(releaseState?.attempted || []);
-if (!releaseState) await awaitSwapRelease();
+if (!passedState) await awaitSwapRelease();
 const AGENT = process.env.CREW_SWAP_AGENT || process.env.CREW_AGENT || runnerOption("agent") || RUNNER_ARGV[0];
 const PERSONA = runnerPersona({ ...process.env, CREW_PERSONA: process.env.CREW_PERSONA || runnerOption("persona") }, AGENT);
 // Load before resolving project/worktree/data paths: the seat may select another CLI data home.
@@ -163,6 +163,10 @@ function ocSid(dir) {
 // seat but must live on the bus under its own name (claude-orch:proj), or it would collide with a
 // plain claude crew seat on the same project.
 const SESSION = process.env.RUNNER_SESSION || `${PERSONA}:${PROJ}`;
+// #17932: the queue, the position on the bus, an open question and a park live in the seat's one record.
+const seatState = openSeatState(join(homedir(), ".agent-bus"), PERSONA, PROJ, { agent: AGENT, session: SESSION });
+const releaseState = releaseStateFrom(passedState, seatState.state);
+const attemptedVersions = new Set(releaseState?.attempted || []);
 // #17851: the hub remembers which keys do the work and which hand it out. Only this process knows.
 const ROLE = process.env.RUNNER_SESSION ? "orchestrator" : "seat";
 // One keypair per seat, so `deepseek:example-project-a` and `deepseek:trantor` are genuinely different
@@ -453,8 +457,6 @@ function startDutyNudgeWatcher(plan, sinceMs) {
 // ---- undelivered wake messages (the runner owns delivery, not the hub) ----
 // The hub hands a message out exactly once, so a turn that died took its wake with it. Here a
 // message is consumed only when a turn exits 0; the queue lives on disk and retries on backoff.
-// #17932: the queue, the position on the bus, an open question and a park live in the seat's one record.
-const seatState = openSeatState(join(homedir(), ".agent-bus"), PERSONA, PROJ, { agent: AGENT, session: SESSION });
 function saveSeat(patch) {
   try { seatState.update(patch); } catch (error) { log(`seat record not saved: ${error.message}`); }
 }
@@ -1951,7 +1953,7 @@ async function resolveWakeCard(messages, { session }) {
   const restored = seatState.state;
   // The record owns the position, also when nothing is queued: only a seat without one starts at the hub's newest message.
   let cursor = 0, positioned = true;
-  if (releaseState) cursor = releaseState.cursor;
+  if (releaseState?.cursor != null) cursor = releaseState.cursor;
   else if (process.env.CREW_SWAP_STAGE) cursor = JSON.parse(readFileSync(`${process.env.CREW_SWAP_STAGE}.release`, "utf8")).cursor;
   else if (restored.cursor != null) cursor = restored.cursor;
   else try { const r = await api(`/inbox?session=${encodeURIComponent(SESSION)}&since=0`); cursor = r.cursor || 0; } catch { positioned = false; }
@@ -1973,7 +1975,7 @@ async function resolveWakeCard(messages, { session }) {
   if (!parkState?.trial) await answerParkedContracts(owedWake, owedWake);
   // Before the first line about this seat: what it says and what `trantor duty status` reads must agree.
   // #7914: a park belongs to the runner that made it, so a cold start drops the one before it.
-  saveSeat({ park: parkState });
+  saveSeat({ park: parkState, resume: null });
   savePending(pendingWake, pendingBcast);
   // Announce runner-side, signed as THIS seat: the runner process is per-seat by construction, so
   // its signature cannot be borrowed the way a shared opencode MCP daemon once borrowed identities.
@@ -2159,13 +2161,12 @@ async function resolveWakeCard(messages, { session }) {
     }
     try {
       // Persist before exec: a held contract and a released ask both survive the boundary.
-      seatState.update({ cursor: positioned ? cursor : null, wake: pendingWake, bcast: pendingBcast, seen: seenLedger, ask: awaitingAsk, park: parkState });
-      const state = { cursor, turn: TURN, sid, sessionCard, retryAt, deliveryFails,
-        noDeliveryRetry, askReleased, lastTurnAt, lastTurnStartedAt, turnlessAlertKey, attempted: [...attemptedVersions], bootTs: BOOT_TS,
-        cardTokens, cardCommits, cardStartedAt, budgetStop, budgetRetryAt,
-        capHandoffs, capLogged, capArmed, capFreshTurn, parkState };
+      saveForRelease(seatState, { cursor: positioned ? cursor : null, wake: pendingWake, bcast: pendingBcast, seen: seenLedger, ask: awaitingAsk,
+        park: parkState, card: sessionCard, sid, attempts: { fails: deliveryFails, retryAt, noDelivery: noDeliveryRetry },
+        turn: TURN, askReleased, lastTurnAt, lastTurnStartedAt, turnlessAlertKey, attempted: [...attemptedVersions], bootTs: BOOT_TS,
+        cardTokens, cardCommits, cardStartedAt, budgetStop, budgetRetryAt, capHandoffs, capLogged, capArmed, capFreshTurn });
       process.execve(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)],
-        { ...process.env, CREW_RELEASE_STATE: JSON.stringify(state) });
+        { ...process.env, CREW_RELEASE_STATE: RESUME_MARK });
     } catch (error) { log(`runner restart failed: ${error.message}`); }
   }
   if (PULSE_MS) log(`pulse armed — mission re-read every ${Math.round(PULSE_MS / 1000)}s (${MISSION_FILE})`);

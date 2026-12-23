@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join, resolve } from "node:path";
 import { heldMail, listSeatStates, openSeatState, readSeatState, seatStatePath } from "../../lib/seat-state.mjs";
 import { holdLine, seatWait, startLine } from "../../lib/seat-wait.mjs";
+import { releaseStateFrom, saveForRelease, RESUME_MARK } from "../../lib/seat-resume.mjs";
 import { parkedSeat } from "../../lib/seat-revival.mjs";
 import { seatWhy } from "../../lib/seat-why.mjs";
 
@@ -97,6 +98,17 @@ try {
     openSeatState(bus, "codex", "demo").update({ cursor: 1 });
     assert.deepEqual(listSeatStates(bus).map(row => [row.seat, row.files.sort()]).sort(),
       [["codex-demo", ["seat-state-codex-demo.json"]], ["kimi-2-demo", ["park-kimi-2-demo.json", "pending-kimi-2-demo.json"]]]);
+  });
+  check("a release restart continues from the record, a cold start does not", ({ bus }) => {
+    const park = { reason: "exhausted", until, ts: 1, bounded: false }, attempts = { fails: 1, retryAt: until, noDelivery: true };
+    saveForRelease(openSeatState(bus, "codex", "demo"), { cursor: 8, wake: [{ id: 8 }], bcast: [], seen: [], ask: null, park, card: 12, sid: "s-1",
+      attempts, turn: 4, attempted: ["2.0.0"], cardTokens: 900, budgetStop: { card: 12, tokens: 900 } });
+    const state = openSeatState(bus, "codex", "demo").state;
+    assert.deepEqual(releaseStateFrom(JSON.parse(RESUME_MARK), state), { cursor: 8, parkState: park, sessionCard: 12, sid: "s-1", retryAt: until,
+      deliveryFails: 1, noDeliveryRetry: true, turn: 4, attempted: ["2.0.0"], cardTokens: 900, budgetStop: { card: 12, tokens: 900 } });
+    assert.equal(releaseStateFrom(null, state), null);
+    assert.equal(releaseStateFrom(JSON.parse(RESUME_MARK), { ...state, resume: null }), null);
+    assert.deepEqual(releaseStateFrom({ cursor: 3, turn: 2 }, state), { cursor: 3, turn: 2 });
   });
   check("the wait and every line about it come from the record", ({ bus }) => {
     const seat = openSeatState(bus, "codex", "demo", { agent: "codex" });
