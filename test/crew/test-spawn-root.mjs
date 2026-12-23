@@ -5,7 +5,7 @@
 // Hermetic (#7771): mock hub + fake opencode (leaving the DB rows the real CLI would) + a node:sqlite shim in for the sqlite3 CLI — asserts the argv the runner BUILDS, not the machine's installs.
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";

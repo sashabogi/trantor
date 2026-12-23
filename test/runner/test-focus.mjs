@@ -17,7 +17,7 @@ console.log("# trantor session-focus card tests");
 
 const post0 = (base, p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
 const get = (p) => fetch(base + p).then(r => r.json());
-const focus = (session, title, cc) => post("/focus", { session, project: PROJ, title, by: session, ...(cc ? { cc } : {}) });
+const focus = (session, title, cc) => post("/focus", { session, project: PROJ, title, by: session, cc: cc || undefined });
 const sessionCards = async () => (await get(`/tasks?project=${PROJ}`)).tasks.filter(t => t.source === "session");
 
 let base, post, herr, hub;
