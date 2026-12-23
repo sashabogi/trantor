@@ -37,7 +37,7 @@ const WRITERS = {
   sync: "trantor sync [<seat>] [--project P] [--dry-run] [--no-fetch]",
   carry: "trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]",
   release: "trantor release",
-  down: "trantor down [<agent>…] [--all] [--yes] [--json]",
+  down: "trantor down [<agent>…] [--all] [--yes] [--fleet] [--json]",
   swap: "trantor swap <old> <new[:provider[/model]]> [--task K] [--difficulty D] [--provider P] [--model M] [--json]",
   prune: "trantor prune [--json]",
   restore: "trantor restore [--dry-run] [--json] | enable|disable <project>",
