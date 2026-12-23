@@ -100,7 +100,7 @@ const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/se
 const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
 // These reads apply project/signer checks to every returned row or stream frame.
-const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning", "/requests"]);
+const FILTERED_READ_ENDPOINTS = new Set(["/peers", "/tasks", "/events", "/inbox", "/poll", "/peer", "/card", "/stream", "/history", "/projects", "/handoffs", "/recent", "/claims", "/proposals", "/grants", "/focus", "/holds", "/verify-gates", "/telemetry/turns", "/telemetry/attempts", "/capacity", "/learning", "/requests", "/person-requests"]);
 // Fleet inventory is deliberately shared; capacity filters its per-seat telemetry separately.
 const SHARED_READ_ENDPOINTS = new Set(["/crew/roster", "/machines/health"]);
 // A project supplied in the payload must not turn a fleet operation into a project operation.
@@ -171,6 +171,7 @@ function projectFromRequest(P, q, b, method) {
     const fromProj = state.peers[from]?.project || (from.includes(":") ? from.split(":").pop() : "");
     return canon(String(b?.project || fromProj || "").slice(0, 80));
   }
+  if (P === "/person-requests/answer") return state.requests?.find(row => row.id === Number(b?.id))?.project || "";
   if (P === "/project/merge") return canon(String(b?.to || b?.from || "").slice(0, 80));
   if (P === "/status" || P === "/contracts") {
     const session = String(b?.session || q?.session || "");

@@ -3,6 +3,7 @@ import { wakeApprovedCapture } from "../capture-handoff.mjs";
 // an unassigned Capture ticket belongs to no project, so no project scope can admit it.
 import { captureKey, findCapture } from "../capture-keys.mjs";
 import { fileCard } from "./cards.mjs";
+import { requestFor, settleRequest } from "../requests.mjs";
 import { captureApproval } from "../capture-approval.mjs";
 import { asRecord, asString } from "../../lib/decode.mjs";
 import {
@@ -72,6 +73,7 @@ export function approveCapture(ctx, id, by, { wake = true } = {}) {
   const card = copyTask(found);
   delete card.needsApproval;
   card.approvedBy = by; card.approvedAt = now(); card.updated = now();
+  settleRequest(requestFor(state, "approval", card.id), { state: "answered", by, at: card.approvedAt });
   appendTaskLog(card, by, "Capture ticket approved; it can be assigned now", now());
   appendCardEvent("updated", card, by, null, null, { approved: true });
   appendEvent("capture.approved", card.project, by, { ...attribution([card]), taskId: card.id, title: card.title });

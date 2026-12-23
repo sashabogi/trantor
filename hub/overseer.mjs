@@ -1,6 +1,7 @@
 import { isPersonPeer } from "../lib/person-peer.mjs";
 import * as collisionRules from "../lib/overseer.mjs";
 import * as sameProjectRules from "../lib/same-project.mjs";
+import { openHold, requestFor, settleRequest } from "./requests.mjs";
 const { levelFor, checkoutKey, collisionIdentity } = collisionRules;
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: orgPolicy is loaded from legacy durable state and this structural split preserves its existing compatibility guard. */
 export function createOverseer({ state, fileClaims, now, appendEvent, markDirty, duty }) {
@@ -70,6 +71,7 @@ function syncHolds() {
   for (const [key, hold] of holds) {
     if (levelFor(hold.project, overseerPolicy().autonomy) < 3 || !live.some(c => checkoutKey(c) === checkoutKey(hold) && c.file === hold.file && c.session === hold.other)) {
       holds.delete(key);
+      settleRequest(requestFor(state, "hold", hold.id), { state: "expired", by: "overseer", at: now() });
       appendEvent("hold.expired", hold.project, "overseer", { holdId: hold.id, file: hold.file });
     }
   }
@@ -84,6 +86,7 @@ function syncHolds() {
     const hold = { id: ++state.verifyGateSeq, project: claim.project, file: claim.file,
       session: claim.session, gitRoot: claim.gitRoot || "", other, status: "pending", ts: now() };
     holds.set(key, hold);
+    openHold(state, hold);
     markDirty();
     appendEvent("hold.opened", hold.project, hold.session,
       { holdId: hold.id, file: hold.file, sessions: [other, hold.session], reason: holdReason(hold) });
@@ -107,6 +110,7 @@ function decideHold(id, status, by) {
   hold.status = status;
   hold.decidedBy = by;
   hold.decidedTs = now();
+  settleRequest(requestFor(state, "hold", hold.id), { state: status === "go" ? "answered" : "declined", by, at: hold.decidedTs });
   persistEpisodes();
   appendEvent("hold.decided", hold.project, by, { holdId: hold.id, file: hold.file, status });
   sendNotice(hold.session, `File hold #${hold.id}: ${status === "go" ? "Go — retry your edit" : "No-go — your edit remains held"} (${hold.file}).`, hold.project);

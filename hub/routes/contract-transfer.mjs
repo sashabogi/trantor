@@ -1,3 +1,5 @@
+import { requestFor } from "../requests.mjs";
+
 function heldMessages(ctx, source, project, pendingIds) {
   const ids = new Set(pendingIds);
   const senders = new Set(ctx.state.messages.filter(m => m.to === source && m.project === project).map(m => m.from));
@@ -55,6 +57,8 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
     if (message.kind === "ask" && message.from === from && (ids.has(message.re) || message.id === b.heldAsk)) {
       mutate();
       message.from = to;
+      const waiting = requestFor(ctx.state, "question", message.id);
+      if (waiting) waiting.asker = to;
       for (const answer of ctx.state.messages) {
         if (answer.re !== message.id || answer.to !== from) continue;
         const answerIndex = ctx.state.messages.indexOf(answer);

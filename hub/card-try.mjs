@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { assertNoSecrets } from "../lib/scrub.mjs";
 import { mayDirect } from "./card-rights.mjs";
+import { openRequest, requestFor, settleRequest } from "./requests.mjs";
 
 const line = max => z.string().transform(s => s.replace(/[\s\0]+/g, " ").trim()).pipe(z.string().min(1).max(max));
 const tryShape = z.strictObject({ what: line(140), lookFor: line(200), build: line(40).optional() });
@@ -38,20 +39,28 @@ export function tryChange(rules, auth, input, card, status) {
 
 const same = (a, b) => ["what", "lookFor", "build"].every(key => a?.[key] === b[key]);
 
+// The stored request is what an answer is checked against; `tryIt` on the card is its copy for the boards.
+function endTry(card, reason, { state, now, by }) {
+  settleRequest(requestFor(state, "try", card.tryIt.id), { state: "withdrawn", outcome: { text: reason }, by, at: now() });
+  delete card.tryIt;
+}
+
 /// The same words again are a repeated request, not a new question, so its id and time stay.
-export function applyTry(card, change, { appendTaskLog, now }) {
+export function applyTry(card, change, { state, appendTaskLog, now }) {
   if (!change || (change.tryIt ? same(card.tryIt, change.tryIt) : !card.tryIt)) return;
+  if (card.tryIt) endTry(card, change.tryIt ? "asked again with other words" : "no longer waiting to be tried", { state, now, by: change.by });
   if (!change.tryIt) {
-    delete card.tryIt;
     appendTaskLog(card, change.by, "no longer waiting for the operator to try it");
     return;
   }
   card.tryIt = { ...change.tryIt, id: randomUUID(), by: change.by, at: now() };
+  openRequest(state, { type: "try", ref: card.tryIt.id, project: card.project, card: card.id, asker: change.by, to: "owner",
+    input: change.tryIt, at: card.tryIt.at });
   const { what, lookFor, build } = card.tryIt;
   appendTaskLog(card, change.by, `ready to try: ${what}. Look for: ${lookFor}${build ? ` (${build})` : ""}`);
 }
 
 /// The question was about the card as it was in testing.
-export function leaveTesting(card) {
-  if (card.status !== "testing") delete card.tryIt;
+export function leaveTesting(card, { state, now, by }) {
+  if (card.status !== "testing" && card.tryIt) endTry(card, `#${card.id} left testing`, { state, now, by });
 }

@@ -24,6 +24,9 @@ import { orchestrationPolicies } from "./lib/orchestration.mjs";
 import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
 import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
+import { routeProposals } from "./hub/routes/proposals.mjs";
+import { routeRequests } from "./hub/routes/requests.mjs";
+import { convertRequests } from "./hub/requests-convert.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
 import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
@@ -113,6 +116,7 @@ const events = createEventRuntime({ state: store.state, markDirty: store.markDir
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
 runStoreMigrations({ ...store, subFp: authRuntime.subFp });
 if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
+if (convertRequests(store.state)) { store.markDirty(); store.persist(); }
 if (process.argv.includes("--smoke")) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
@@ -209,7 +213,7 @@ const liveActivities = createLiveActivities({ state: store.state, markDirty: sto
 notifier.observeActivities(liveActivities.notify);
 context.liveActivities = liveActivities;
 const phonePreview = createPhonePreviewRuntime();
-const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
+const routes = [phonePreview.route, routeLease, routeLiveActivities, routeNotifications, routeGitPolicy, routeSeatChecks, routeDispatcher, routeDispatcherOperations, routeWorktreeStatus, routeDevices, routeAdmin, routePeople, routeIntake, routeTryAnswer, routeRequests, routeProposals, routeCards, routeInsights, routeMessages, routeReviews, routeCapacity, sessionChat.route];
 
 const publicAuth = createAuthRuntime({
   state: store.state, markDirty: store.markDirty, AUTH_MODE: "enforce", SUPERSEDE_GRACE_MS,

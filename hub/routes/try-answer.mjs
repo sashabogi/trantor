@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { assertNoSecrets } from "../../lib/scrub.mjs";
 import { registeredOrchestrator } from "../../lib/orchestrator-target.mjs";
-import { problem, refuse, waitsForTry } from "../card-try.mjs";
+import { problem, refuse } from "../card-try.mjs";
+import { requestFor, settleRequest } from "../requests.mjs";
 import { sendMessage } from "../send-message.mjs";
 
 const answerShape = z.object({ ok: z.boolean(), tryId: z.string().max(80).optional(),
@@ -31,10 +32,20 @@ function messageText(card, { what, build }, { ok, text }) {
 const answered = (last, extra) => ({ ok: true, answer: { ok: last.ok, text: last.text, by: last.by, at: last.at },
   told: last.told, message: last.message, ...extra });
 
-function repeated(card, { ok, text }) {
-  const last = card.tryAnswer;
-  if (!last) return refuse(409, "this card is not waiting to be tried");
-  if (last.ok === ok && last.text === text) return { code: 200, ...answered(last, { deduped: true }) };
+const answerOf = ({ outcome, by, at }) => ({ ...outcome, by, at });
+
+// The question the person saw, or without its id the last one this card really asked.
+function askedTry(state, card, tryId) {
+  if (tryId) {
+    const row = requestFor(state, "try", tryId);
+    return row?.card === card && row.state !== "withdrawn" ? row : refuse(409, "this question was replaced or withdrawn");
+  }
+  return state.requests.findLast(row => row.type === "try" && row.card === card && row.state !== "withdrawn")
+    ?? refuse(409, "this card is not waiting to be tried");
+}
+
+function repeated(asked, { ok, text }) {
+  if (asked.outcome.ok === ok && asked.outcome.text === text) return { code: 200, ...answered(answerOf(asked), { deduped: true }) };
   return refuse(409, "this was already answered");
 }
 
@@ -55,23 +66,22 @@ export async function answerTry(ctx, auth, input) {
   // No waiting from here on: two taps at once are taken one after the other.
   const found = state.tasks.find(t => t.id === Number(input.id));
   if (!found) return refuse(404, "no such task");
-  const asked = waitsForTry(found) ? found.tryIt : null;
-  if (!asked || (answer.tryId && answer.tryId !== asked.id)) {
-    if (answer.tryId && answer.tryId !== found.tryAnswer?.id) return refuse(409, "this question was replaced or withdrawn");
-    return repeated(found, answer);
-  }
+  const asked = askedTry(state, found.id, answer.tryId);
+  if (asked.error) return asked;
+  if (asked.state !== "open") return repeated(asked, answer);
   const by = String(auth?.identity?.name || input.by || "operator").slice(0, 120);
   let message = null;
   if (to) {
-    const sent = sendMessage(ctx, auth, { from: by, to, project, kind: "delivery", text: messageText(found, asked, answer),
-      key: `capture:try:${found.id}:${asked.id}` });
+    const sent = sendMessage(ctx, auth, { from: by, to, project, kind: "delivery", text: messageText(found, asked.input, answer),
+      key: `capture:try:${found.id}:${asked.ref}` });
     // Nothing has changed yet, so the phone can show the reason and offer the same question again.
     if (sent.code !== 200) return refuse(sent.code, sent.payload.error);
     message = sent.payload.id;
   }
+  settleRequest(asked, { state: "answered", outcome: { ok: answer.ok, text: answer.text, told: to, message }, by, at: ctx.now() });
   const card = ctx.copyTask(found);
   delete card.tryIt;
-  card.tryAnswer = { id: asked.id, ok: answer.ok, text: answer.text, by, at: ctx.now(), told: to, message };
+  card.tryAnswer = { id: asked.ref, ...answerOf(asked) };
   ctx.appendTaskLog(card, by, [answer.ok ? "It works" : "Not right", answer.text].filter(Boolean).join(": "));
   ctx.appendCardEvent("updated", card, by, null, null, { tryAnswer: { ok: answer.ok } }, auth);
   card.updated = ctx.now();
