@@ -194,6 +194,7 @@ if (!PG_URL) {
     // plain contract — never silently as an ack, which is what a `false` default would have done.
     await stop();
     await probe.pool.query("ALTER TABLE messages DROP COLUMN wake, DROP COLUMN kind");
+    await probe.pool.query("DELETE FROM schema_meta WHERE version > 1");   // that shape was only ever recorded as 1
     await probe.init();
     const cols = await probe.pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='messages' AND column_name IN ('wake','kind')");
     ok("init() re-adds the columns to a database that predates them", cols.rows.length === 2, JSON.stringify(cols.rows));
