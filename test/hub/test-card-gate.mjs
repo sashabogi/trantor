@@ -2,8 +2,8 @@
 // #17851: a card's check is set by the orchestrator or the operator, never by the seat doing the work.
 import { drillEnv, scrubIdentityEnv } from "../drill-env.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,6 +120,30 @@ test("the tools set, show and change the check, and tell a refused seat why", as
     assert.match(seen.content[0].text, /check: node a\.mjs/);
     assert.equal(seen.structuredContent.card.gate, "node a.mjs");
   } finally { a.proc.kill(); b.proc.kill(); }
+});
+
+test("G10: the switch is off by default, the owner turns it, a seat cannot, and one project does not touch another", async () => {
+  const path = p => `/projects/${p}/checks`;
+  assert.deepEqual((await call(seat, "GET", path(project))).json, { on: false, by: "", at: 0 });
+  for (const who of [seat, orch]) assert.equal((await call(who, "PUT", path(project), { on: true })).status, 403);
+  assert.equal((await call(owner, "PUT", path(project), { on: "yes" })).status, 400);
+  assert.equal((await call(owner, "PUT", path(project), { on: true })).json.by, "operator");
+  assert.equal((await call(seat, "GET", path(project))).json.on, true);
+  assert.equal((await call(owner, "GET", path("other"))).json.on, false);
+  assert.equal((await call(seat, "GET", path("other"))).status, 403);
+  assert.equal((await call(owner, "GET", path("__proto__"))).status, 400);
+  const policy = (await call(owner, "GET", `/projects/${project}/git-policy`)).json;
+  assert.equal("checks" in policy, false, "older clients read that one strictly");
+});
+
+test("the command line reads and turns the switch", async () => {
+  writeFileSync(join(busDir, "config.json"), JSON.stringify({ ownerIdentity: "operator" }));
+  const run = (...args) => spawnSync(process.execPath, [join(ROOT, "bin/cli.mjs"), "autonomy", "checks", ...args, "--project", project],
+    { cwd: dir, encoding: "utf8", timeout: 20_000, env: drillEnv({ HOME: dir, AGENT_BUS_DIR: busDir, RELAY_URL: hub.base }) });
+  assert.match(run("off").stdout, /off for gp/);
+  assert.match(run("on").stdout, /on for gp/);
+  assert.match(run().stdout, /on for gp/);
+  assert.equal(run("maybe").status, 1);
 });
 
 test("the check survives a hub restart", async () => {

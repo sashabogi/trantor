@@ -152,7 +152,7 @@ const canRead = (auth, project) => AUTH_MODE !== "enforce" && !auth?.identity
   : isDutyIdentity(auth) || scopeAllows(auth?.identity, project, "read");
 function projectFromRequest(P, q, b, method) {
   if (HUB_OWNER_ENDPOINTS.has(P) || HUB_ENDPOINTS.has(P)) return "";
-  const gitPolicyPath = /^\/projects\/([^/]+)\/git-policy$/.exec(P);
+  const gitPolicyPath = /^\/projects\/([^/]+)\/(?:git-policy|checks)$/.exec(P);
   if (gitPolicyPath) {
     try { return canon(decodeURIComponent(gitPolicyPath[1])); }
     catch { return ""; }

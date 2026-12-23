@@ -212,6 +212,8 @@ export type SeatReview = {
   project: string; seat: string; tip: string; base: string; hunks: ReviewHunk[];
   pendingCount: number; approvedTip: string | null; reapprove: boolean;
 };
+// #17851: GET and PUT /projects/:p/checks.
+export type SeatChecks = { on: boolean; by: string; at: number };
 // #14730: GET /projects/:p/git-policy (lib/git-guard.mjs gitPolicy()): the mode, its overrides and the effective rules.
 export type GitLandingRule = "auto" | "review" | "click";
 export type GitPolicy = {
@@ -438,6 +440,13 @@ export class HubClient {
   /** #14731: the complete revisioned write required by the hub's git-policy schema; reads use gitPolicy() below. */
   gitPolicyPut(project: string, patch: { mode: "orchestrator" | "mixed" | "developer"; overrides: GitPolicyOverrides; revision: number }) {
     return this.request<JsonValue, typeof patch>("PUT", `/projects/${encodeURIComponent(project)}/git-policy`, patch);
+  }
+  /** #17851: whether a finished card's check runs by itself on this project. Only a project owner may write. */
+  seatChecks(project: string) {
+    return this.request<SeatChecks>("GET", `/projects/${encodeURIComponent(project)}/checks`);
+  }
+  seatChecksPut(project: string, on: boolean) {
+    return this.request<SeatChecks, { on: boolean }>("PUT", `/projects/${encodeURIComponent(project)}/checks`, { on });
   }
   /** The overseer's own heartbeat + live watch state — quiet must be distinguishable from dead. */
   overseerStatus() {
