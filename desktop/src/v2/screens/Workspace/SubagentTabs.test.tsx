@@ -109,6 +109,11 @@ describe("sub-agent tabs", () => {
     expect(widthOf("codex-8")).toBe("76px");
     expect(widthOf("Debug the flaky drill")).toBe("76px");
     expect(widthOf("Look at the logs")).toBe("76px");
+    // Two caption lines need the height, so a sub-agent's astronaut is shorter than a crew seat's (#17901).
+    const astronaut = (text: string) => tabFor(text)?.querySelector<HTMLElement>(".v2-sa-box")?.style.getPropertyValue("--s");
+    expect(astronaut("codex-8")).toBe("64px");
+    expect(astronaut("Debug the flaky drill")).toBe("50px");
+    expect(astronaut("Look at the logs")).toBe("50px");
     const first = underLine("Debug the flaky drill");
     expect(first).toEqual(["sub-agent", expect.stringMatching(/^1m 1[23]s$/)]);
     // The clock ticks every second while a sub-agent runs.
