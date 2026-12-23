@@ -35,10 +35,8 @@ test("evidence that is there when the runner ends still counts", async t => {
 
 test("morePolls counts from now, not from the start", async t => {
   let polls = 10;
-  const waiting = morePolls(start(t, idle), () => polls++, 3);
-  assert.equal(polls, 11);
-  await waiting;
-  assert.ok(polls >= 14, `${polls}`);
+  await morePolls(start(t, idle), () => polls++, 3);   // counts from 10, so 13 is the first answer that is enough
+  assert.equal(polls, 14);
 });
 
 test("stopRunner returns only once the child is gone, also when it already was", async t => {
