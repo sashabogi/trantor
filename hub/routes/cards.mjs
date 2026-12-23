@@ -804,8 +804,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // derive a one-line phase ("where it is in the process") from the board
       for (const e of Object.values(byProj)) {
         const mu = state.projectMeta[e.project]?.updated || 0; if (mu > e.lastActivity) e.lastActivity = mu;
-        e.orchestrator = projectOrchestrator(ctx, e.project);
-        if (ctx.leases?.policies.has(e.project)) {
+        if (!ctx.leases?.policies.has(e.project)) e.orchestrator = projectOrchestrator(ctx, e.project);
+        else {
           const holder = await ctx.leases.view(e.project);
           e.orchestratorLease = holder;
           const working = state.peers[holder.session]?.phase === "working";
