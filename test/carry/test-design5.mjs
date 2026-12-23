@@ -102,8 +102,11 @@ test('review5 S4: extracted backups and fresh folders are private', async () => 
 });
 for(const both of [false,true])test('review5 S5: damaged journal '+(both?'copies name the preserved lock':'uses its surviving copy'),async()=>{
   const {desk:b}=await incoming(); await fault(b,{match:applying});
-  fs.writeFileSync(state(b).journal.file,'');
-  if(both)fs.writeFileSync(join(b.bus,'carry',PROJECT+'.json'),'{');
+  const file = state(b).journal.file, journal = JSON.parse(fs.readFileSync(file));
+  assert.ok(journal.child?.start);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file + '.copy')).child, journal.child);
+  fs.writeFileSync(file,'');
+  if(both){ fs.writeFileSync(file + '.copy',''); fs.writeFileSync(join(b.bus,'carry',PROJECT+'.json'),'{'); }
   const row=await recoverCarry({project:PROJECT,env:b.env});
   if(both){ assert.equal(row.status,'decision'); assert.match(row.message,/index.lock/); assert.match(row.message,/git .*status/); }
   else { assert.equal(b.has('.git/index.lock'),false,row.message); assert.equal(row.status,'fresh'); }
