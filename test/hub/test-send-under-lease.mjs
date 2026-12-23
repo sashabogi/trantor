@@ -37,7 +37,7 @@ async function leadingHub(t, env = {}) {
     const lead = leads[project];
     const invite = await post(owner, "/invite", { scopes: [{ project, role: "write" }] });
     assert.equal((await post(lead, "/enroll", { token: invite.json.token, name: lead.name, kind: "agent" })).status, 200);
-    instance[project] = loadOrCreateInstance(lead, "first");
+    instance[project] = loadOrCreateInstance(lead, lead.pubkey.slice(0, 12));
     const lease = await post(instance[project], "/orchestrator/lease", { project, machine: "main" });
     assert.equal(lease.status, 200, JSON.stringify(lease.json));
     generation[project] = lease.json.generation;
