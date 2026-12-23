@@ -162,6 +162,31 @@ try {
     assert.equal(created.status, 200);
     assert.equal((await post(writer, "/task/update", { id: created.body.task.id, project: "project-a", status: "doing" })).status, 403);
   });
+  await check("an agent key cannot speak for the operator: no prompt, no answer, no cancel (#17873)", async () => {
+    const agent = [victim, instance], person = owner, project = "project-b";
+    const queued = await post(person, "/session/prompt", { project, text: "from a person" });
+    assert.equal(queued.status, 200);
+    for (const key of agent) {
+      assert.equal((await post(key, "/session/prompt", { project, text: "yes, push it" })).status, 403);
+      assert.equal((await post(key, "/session/answer", { project, session: "s", toolId: "t", picks: [0] })).status, 403);
+      assert.equal((await post(key, "/session/prompt/cancel", { id: queued.body.id })).status, 403);
+    }
+    assert.equal((await post(person, "/session/answer", { project, session: "s", toolId: "t", picks: [0] })).status, 200);
+    assert.equal((await post(person, "/session/prompt/cancel", { id: queued.body.id })).status, 200);
+    assert.equal((await post(writer, "/session/prompt", { project: "project-a", text: "a person with write" })).status, 200);
+    const agentOwner = loadOrCreate("codex:project-b", "agent");
+    assert.equal((await post(agentOwner, "/enroll", { name: agentOwner.name, kind: "agent", scopes: [{ project, role: "owner" }] })).status, 200);
+    for (const path of ["/session/prompt", "/session/control"]) assert.equal((await post(agentOwner, path, { project, text: "x" })).status, 403);
+  });
+  await check("an invite made for an agent cannot enroll a person (#17873)", async () => {
+    const invite = async kind => (await post(owner, "/invite", { scopes: [{ project: "project-a", role: "write" }], kind })).body.token;
+    const enroll = (name, kind, token) => post(loadOrCreate(name, kind), "/enroll", { name, kind, token });
+    const forAgent = await invite("agent");
+    assert.equal((await enroll("posing", "human", forAgent)).status, 403);
+    assert.equal((await enroll("seat-9:project-a", "agent", forAgent)).status, 200);
+    assert.equal((await enroll("second phone", "human", await invite("human"))).status, 200);
+    assert.equal((await enroll("a colleague", "human", await invite())).status, 200);
+  });
   await check("seat policy reads expose only links touching its scopes; owner and wildcard readers see all", async () => {
     const pairs = [["project-a", "project-b"], ["project-c", "project-d"], ["project-b", "project-e"]];
     for (const projects of pairs) {
