@@ -12,7 +12,7 @@ import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
 import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
-import { migrateState, pendingStateSteps } from "./migrations.mjs";
+import { migrateState, pendingStateSteps, stateMark } from "./migrations.mjs";
 
 export function snapshotInstances(instances, previous = {}) {
   return Object.fromEntries(Object.entries(instances).map(([key, row]) =>
@@ -20,9 +20,9 @@ export function snapshotInstances(instances, previous = {}) {
       ? previous[key] : structuredClone(row)]));
 }
 
-export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
+export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null, readOnly = false }) {
 function emptyState() {
-  return { stateVersion: 0, messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake() };
+  return { stateVersion: 0, stateReadableFrom: 0, messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake() };
 }
 
 const CARD_LOG_MAX = 40;
@@ -103,7 +103,7 @@ function cleanChecklist(v) {
 }
 function normalizeState(loaded = {}) {
   const s = emptyState();
-  s.stateVersion = Number(loaded.stateVersion || 0);
+  Object.assign(s, stateMark(Number(loaded.stateVersion || 0)));
   s.messages = Array.isArray(loaded.messages) ? loaded.messages : [];
   s.seq = Number(loaded.seq || 0);
   s.tasks = Array.isArray(loaded.tasks) ? loaded.tasks : [];
@@ -159,20 +159,25 @@ function normalizeState(loaded = {}) {
 }
 
 let durableStore = null;
+// A read-only start meets the tables as they are; what a waiting step will add may be missing.
+const loadOr = (load, empty) => load().catch(error => {
+  if (durableStore.waitingSteps.length && ["42P01", "42703"].includes(error.code)) return empty;
+  throw error;
+});
 let state = emptyState();
 if (STORE_KIND === "pg" || STORE_KIND === "postgres") {
   try {
     const { createPgStore } = await import("../lib/store-pg.mjs");
-    durableStore = createPgStore({ url: PG_URL });
+    durableStore = createPgStore({ url: PG_URL, readOnly });
     // An event insert that hits ON CONFLICT DO NOTHING is a LOST append, not a no-op. Silence here
     // hid a dead log for 18 days. Never let it be quiet again.
     durableStore.onDroppedEvent = ({ id, type }) => {
       process.stderr.write(`[trantor] EVENT DROPPED: id ${id} (${type}) already exists — the append-only log is not appending. This is a bug, not routine.\n`);
     };
     await durableStore.init();
-    if (ORG_ID !== DEFAULT_ORG) await durableStore.createOrg({ id: ORG_ID, name: ORG_ID, ownerPubkey: "local-owner" });
-    const saved = await durableStore.loadSnapshot(ORG_ID);
-    pendingStateSteps(saved.stateVersion);
+    if (ORG_ID !== DEFAULT_ORG && !readOnly) await durableStore.createOrg({ id: ORG_ID, name: ORG_ID, ownerPubkey: "local-owner" });
+    const saved = await loadOr(() => durableStore.loadSnapshot(ORG_ID), {});
+    pendingStateSteps(saved);
     state = normalizeState(saved);
   } catch (e) {
     process.stderr.write(`[trantor] failed to initialise Postgres store: ${e.message || e}\n`);
@@ -184,7 +189,7 @@ if (STORE_KIND === "pg" || STORE_KIND === "postgres") {
     if (existsSync(DATA)) saved = JSON.parse(readFileSync(DATA, "utf8"));
   } catch {}
   try {
-    pendingStateSteps(saved?.stateVersion, `The saved hub state in ${DATA}`);
+    pendingStateSteps(saved, `The saved hub state in ${DATA}`);
   } catch (e) {
     process.stderr.write(`[trantor] ${e.message}\n`);
     process.exit(1);
@@ -231,8 +236,8 @@ function compactTurnFile(rows) {
 }
 const bootTurnCutoff = Date.now() - TURN_RETENTION_MS;
 if (durableStore) {
-  await durableStore.pruneTurns(ORG_ID, bootTurnCutoff);
-  for (const row of await durableStore.loadTurns(ORG_ID, bootTurnCutoff)) turnRows.set(row.id, row);
+  if (!readOnly) await durableStore.pruneTurns(ORG_ID, bootTurnCutoff);
+  for (const row of await loadOr(() => durableStore.loadTurns(ORG_ID, bootTurnCutoff), [])) turnRows.set(row.id, row);
 } else if (existsSync(TURNS_FILE)) {
   let source = null;
   try { source = readFileSync(TURNS_FILE, "utf8"); } catch {}
@@ -244,7 +249,7 @@ if (durableStore) {
         if (row && typeof row.id === "string" && Number.isFinite(row.ts) && row.ts >= bootTurnCutoff) turnRows.set(row.id, row);
       } catch {}
     }
-    compactTurnFile([...turnRows.values()]);
+    if (!readOnly) compactTurnFile([...turnRows.values()]);
   }
 }
 rebuildTurnTotals();
@@ -369,7 +374,7 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 // writes ONLY the difference — it never deletes rows it has not seen, so a second writer's rows
 // survive our persist ticks (the old saveSnapshot wholesale delete+rewrite destroyed them).
 let lastPersisted = durableStore ? snapshotState() : null;
-if (pendingStateSteps(state.stateVersion).length) {
+if (pendingStateSteps(state).length) {
   // Snapshots share rows, so without copies a step's edits would look already saved.
   if (lastPersisted) for (const rows of ["tasks", "messages", "events"]) lastPersisted[rows] = structuredClone(lastPersisted[rows]);
   const applied = migrateState(state);
@@ -386,6 +391,7 @@ const recordPersistFailure = (kind, error) => {
   }
 };
 const persist = () => {
+  if (readOnly) return;
   if (persisting) return persistPending;
   if (!dirty || !persistHealth.canAttempt()) return;
   if (durableStore) {

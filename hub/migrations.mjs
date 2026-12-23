@@ -1,7 +1,7 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- SAFETY: These steps read rows saved before the current shape existed. */
 // The saved hub state as numbered steps, recorded as state.stateVersion. The JSON file keeps it at
 // the top level and Postgres in kv `meta`, so both stores run this one list.
-import { latestVersion, pendingSteps } from "../lib/store-steps.mjs";
+import { latestVersion, pendingSteps, readableFrom } from "../lib/store-steps.mjs";
 
 const LOG_ROWS = 40;
 const LOG_TEXT = 2000;
@@ -33,39 +33,12 @@ function startTimesAndNotes(state) {
 const isSubagent = task => task?.source === "cc-subagent";
 const fingerprint = title => String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80);
 
-function mergeInto(keep, group) {
-  const tokens = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
-  const costs = group.map(t => t.costUsd).filter(usd => typeof usd === "number");
-  for (const t of group) for (const key of Object.keys(tokens)) tokens[key] += t.tokens?.[key] || 0;
-  Object.assign(keep, {
-    count: group.reduce((sum, t) => sum + (t.count || 1), 0),
-    costUsd: costs.length ? +costs.reduce((sum, usd) => sum + usd, 0).toFixed(6) : null,
-    tokens,
-    model: group.find(t => t.model)?.model || "",
-    status: "done",
-    updated: Math.max(...group.map(t => t.updated || t.ts || 0)) || keep.updated,
-  });
-}
-
-// Every helper run once made its own card, hundreds of them; keep one rolling card per project and title.
-function oneCardPerSubagent(state) {
-  const groups = new Map();
+// The merge itself is upkeep, see subagent-cards.mjs.
+function keyPerSubagentCard(state) {
   for (const task of state.tasks.filter(isSubagent)) {
     task._fp ||= fingerprint(task.title);
-    const key = JSON.stringify([task.project, task._fp]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(task);
+    task.count ??= 1;
   }
-  const removed = new Set();
-  for (const group of groups.values()) {
-    if (group.length === 1) { group[0].count ??= 1; continue; }
-    group.sort((a, b) => a.id - b.id);
-    mergeInto(group[0], group);
-    for (const task of group.slice(1)) removed.add(task.id);
-  }
-  if (!removed.size) return;
-  state.tasks = state.tasks.filter(t => !removed.has(t?.id));
-  state.events = state.events.filter(e => !removed.has(e.taskId));
 }
 
 // Before v0.17.37 these costs were read from the parent session and cannot be repaired per card.
@@ -102,28 +75,35 @@ function reviewsPerProject(state) {
 }
 
 export const STATE_STEPS = Object.freeze([
-  { version: 1, name: "card start times and clean notes", run: startTimesAndNotes },
-  { version: 2, name: "one card per sub-agent", run: oneCardPerSubagent },
-  { version: 3, name: "drop inflated sub-agent costs", run: dropInflatedSubagentCosts },
-  { version: 4, name: "events from card history", run: eventsFromCardHistory },
-  { version: 5, name: "reviews per project", run: reviewsPerProject },
+  { version: 1, readableFrom: 1, name: "card start times and clean notes", run: startTimesAndNotes },
+  { version: 2, readableFrom: 1, name: "a key and count on every sub-agent card", run: keyPerSubagentCard },
+  { version: 3, readableFrom: 1, name: "drop inflated sub-agent costs", run: dropInflatedSubagentCosts },
+  { version: 4, readableFrom: 1, name: "events from card history", run: eventsFromCardHistory },
+  { version: 5, readableFrom: 1, name: "reviews per project", run: reviewsPerProject },
 ]);
 
 export const STATE_VERSION = latestVersion(STATE_STEPS);
 
-export const pendingStateSteps = (version, what = "The saved hub state") =>
-  pendingSteps(STATE_STEPS, Number(version ?? 0), what);
+export const pendingStateSteps = (saved, what = "The saved hub state") =>
+  pendingSteps(STATE_STEPS, { version: Number(saved?.stateVersion ?? 0), readableFrom: saved?.stateReadableFrom }, what);
+
+// Saving drops the fields only a newer Trantor knows, so newer state is marked with the version of
+// this code and the newer steps run again after the next update.
+export function stateMark(version) {
+  const stateVersion = Math.min(version, STATE_VERSION);
+  return { stateVersion, stateReadableFrom: readableFrom(STATE_STEPS, stateVersion) };
+}
 
 // Works in memory only: the caller saves the state and its version together.
 export function migrateState(state) {
-  const pending = pendingStateSteps(state.stateVersion);
+  const pending = pendingStateSteps(state);
   for (const { version, name, run } of pending) {
     try {
       run(state);
     } catch (error) {
       throw new Error(`state step ${version} (${name}) failed: ${error.message}`, { cause: error });
     }
-    state.stateVersion = version;
+    Object.assign(state, stateMark(version));
   }
   return pending.map(step => step.version);
 }

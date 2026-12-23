@@ -16,6 +16,7 @@ import { createPublicGate } from "./hub/public.mjs";
 import { checkCaptureDeadlines } from "./hub/capture-progress.mjs";
 import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
+import { mergeFinishedSubagents } from "./hub/subagent-cards.mjs";
 import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
 import { derivePhases } from "./hub/phases.mjs";
@@ -83,7 +84,9 @@ const CONTRACT_ABANDON_MS = Number(process.env.RELAY_CONTRACT_ABANDON_MS || 60 *
 const CONTRACT_WINDOW_MS = Number(process.env.RELAY_CONTRACT_WINDOW_MS || 24 * 60 * 60 * 1000);
 const OVERSEER_TICK_MS = Number(process.env.RELAY_OVERSEER_TICK_MS || 30 * 1000);
 
-if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+// The smoke runs beside a live hub on the same data, so it only reads.
+const SMOKE = process.argv.includes("--smoke");
+if (!SMOKE && !existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
 const hostName = String(HOST || "").toLowerCase();
 const LOOPBACK_BIND = hostName === "localhost" || hostName === "::1" || hostName === "[::1]" || hostName.startsWith("127.");
 if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
@@ -92,13 +95,13 @@ if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
 }
 
 const diagnostics = createHubDiagnostics();
-const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics });
+const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics, readOnly: SMOKE });
 const policies = orchestrationPolicies();
 let leases;
 if (policies.size) {
   if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
-  const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
 }
 const seenNonces = new Map();
@@ -109,17 +112,22 @@ const authRuntime = createAuthRuntime({
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
-if (process.argv.includes("--smoke")) {
+if (SMOKE) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
   const storeFailed = STORE_KIND === "pg" && !store.durableStore;
+  const waiting = store.durableStore?.waitingSteps.length;
   await store.durableStore?.close?.();
   process.stderr.write(storeFailed
     ? `[trantor] hub smoke FAILED: store ${STORE_KIND} did not initialise\n`
-    : `[trantor] hub smoke ok (store: ${STORE_KIND})\n`);
+    : `[trantor] hub smoke ok (store: ${STORE_KIND}${waiting ? `, ${waiting} database steps run at the start` : ""})\n`);
   process.exit(storeFailed ? 1 : 0);
 }
-// After the smoke, which may run beside a live hub and must not overwrite its file.
+const mergeSubagentCards = () => {
+  if (mergeFinishedSubagents(store.state, authRuntime.subFp)) store.markDirty();
+};
+mergeSubagentCards();
+setInterval(mergeSubagentCards, Number(process.env.RELAY_SUBAGENT_MERGE_MS || 3_600_000)).unref();
 await store.persist();
 const duty = createDuty({
   state: store.state, now: events.now, appendEvent: events.appendEvent,
