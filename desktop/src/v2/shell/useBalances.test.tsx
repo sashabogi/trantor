@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit, TauriEvent } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { HubClient, type BalancesReport, type MachinesHealthReport } from "../../shared/api/client";
 import { BottomBar } from "./BottomBar";
 import { RETRY_AFTER_FAILURE_MS, readBalances } from "./useBalances";
@@ -21,7 +22,7 @@ const machines = (): MachinesHealthReport => ({
 });
 
 /** A pinned hub that can be taken down, beside a local hub that only ever refuses this Mac. */
-function hubs() {
+function hubs(shouldMockEvents = false) {
   const bases: string[] = [];
   const state = { down: false, bases };
   mockIPC((command, args) => {
@@ -35,7 +36,7 @@ function hubs() {
     if (path === "/machines/health") return { status: 200, body: JSON.stringify(machines()) };
     if (path.startsWith("/balances")) return { status: 200, body: JSON.stringify(balances()) };
     return { status: 200, body: JSON.stringify({ peers: [], holds: [], proposals: [], tasks: [], messages: [] }) };
-  });
+  }, { shouldMockEvents });
   return state;
 }
 
@@ -73,5 +74,35 @@ describe("usage and hub status read the pinned hub (#16827)", () => {
     expect(host.querySelector('[role="status"]')).toBeNull();
     expect(host.querySelector("[data-bar-hub]")?.textContent).not.toContain("unreachable");
     expect(state.bases.every(base => base === PINNED)).toBe(true);
+  });
+
+  it("a late refusal from the hub before this one does not replace the new hub's usage (#16514)", async () => {
+    let refuse!: (error: Error) => void;
+    const local = new HubClient("http://127.0.0.1:4477", ({ path }) => path.startsWith("/balances")
+      ? new Promise((_, reject) => { refuse = reject; })
+      : Promise.reject(new Error(LOCAL_ERROR)));
+    hubs();
+    const show = (client: HubClient) => act(async () => { root.render(<BottomBar client={client} onOpenUsage={() => {}} />); });
+    await show(local);
+    await show(new HubClient(PINNED));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(host.querySelector('[data-chip="deepseek"]')?.textContent).toContain("$14");
+
+    await act(async () => refuse(new Error(LOCAL_ERROR)));
+    expect(host.querySelector("[data-bar-hub]")?.textContent).not.toContain("unreachable");
+    expect(host.textContent).not.toContain("No local owner identity");
+  });
+
+  it("reads again when Tauri says the window came to the front", async () => {
+    const state = hubs(true);
+    mockWindows("main");
+    state.down = true;
+    await act(async () => { root.render(<BottomBar client={new HubClient(PINNED)} onOpenUsage={() => {}} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(host.querySelector("[data-bar-hub]")?.textContent).toContain("hub unreachable");
+    state.down = false;
+    await act(async () => { await emit(TauriEvent.WINDOW_FOCUS); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(host.querySelector("[data-bar-hub]")?.textContent).not.toContain("unreachable");
   });
 });
