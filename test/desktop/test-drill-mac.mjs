@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, windowFixture } from "../../bin/drill-mac-checks.mjs";
+import { answered, atBottom, browser, browserFrames, chat, CHECKS, restored, terminal, TERMINAL_FACE, visibleGlyphs, windowFixture } from "../../bin/drill-mac-checks.mjs";
 import { candidateInfo, runReported } from "../../bin/drill-mac-report.mjs";
 import { blockers, buildMac } from "../../bin/release-mac.mjs";
 import { startDrillHub, stopChild } from "../../bin/drill-seams.mjs";
@@ -98,6 +98,8 @@ test("terminal inherits a nonzero offset before attachment and checks the render
   const sizes = [];
   const faces = [];
   const grids = [];
+  const menu = [];
+  const glyphReads = [];
   let output = "NEWEST-abc";
   const result = await terminal({
     marker: "abc", readPane: () => output,
@@ -117,7 +119,9 @@ test("terminal inherits a nonzero offset before attachment and checks the render
       if (op === "app_key" && args.chord === "Escape") dismissed = true;
       if (args.selector?.includes(":not([inert] *)")) active = dismissed;
       if (op === "app_window") sizes.push(args.size);
-      if (op === "app_click") {
+      if (args.selector?.includes("data-terminal-glyphs")) glyphReads.push(menu.length);
+      if (op === "app_click" && (args.name === "Redraw terminal" || args.selector?.includes("More actions for"))) menu.push(args.name ?? "menu");
+      else if (op === "app_click") {
         opened = active && args.selector === TERMINAL_FACE && !args.name;
         faces.push(opened ? "terminal" : "chat");
       }
@@ -136,6 +140,18 @@ test("terminal inherits a nonzero offset before attachment and checks the render
   assert.deepEqual(sizes, ["1040x700", "1420x860", "restore"]);
   assert.deepEqual(grids, [["97", "18"], ["151", "26"], ["151", "26"]]);
   assert.deepEqual(result.widths, { narrow: 97, wide: 151, revealed: 151 });
+  assert.deepEqual(menu, ["menu", "Redraw terminal"]);
+  assert.deepEqual(glyphReads, [0, 2], "letters are read back before and after the redraw");
+});
+
+test("letters that are not visible fail the terminal drill by name", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  await assert.rejects(visibleGlyphs(async (op, { selector }) => {
+    assert.equal(op, "app_read");
+    assert.match(selector, /:not\(\[data-terminal-repaired\]\)/);
+    t.mock.timers.tick(20_000);
+    throw new Error("no element");
+  }), /letters visible after Chat \(no element\)/);
 });
 
 test("a stuck PTY or stale xterm fails the terminal drill and restores the window", async () => {

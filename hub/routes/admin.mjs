@@ -1,5 +1,6 @@
 import { seatUsageProvider } from "../../lib/seat-usage-provider.mjs";
 import { markKey } from "../card-rights.mjs";
+import { leadMarks } from "../project-lead.mjs";
 import { wakeApprovedCapture } from "../capture-handoff.mjs";
 import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";
@@ -459,10 +460,12 @@ export async function routeAdmin({ req, res, q, P, auth, ctx }) {
         return { id, project, title, status, assignee, updated };
       };
       const peerRows = filterDiscoverable(auth, Object.entries(state.peers), ([, v]) => v.project || "").filter(([, v]) => (v.lastSeen || 0) >= ttlCut);
+      const leadMark = leadMarks(ctx);
       return json(res, 200, { hubVersion: HUB_VERSION, authMode: AUTH_MODE, peers: peerRows.map(([s, v]) => ({ session: s, lastSeen: v.lastSeen, online: v.lastSeen > cutoff, status: v.status || "", health: healthOf(v.status), project: v.project || "", phase: v.phase || "", phaseSince: v.phaseSince || 0,
         provider: seatUsageProvider({ session: s, llm: v.llm, agent: v.agent }),
         currentCard: currentCard(s, v.project),
         pubkey: v.pubkey || "", identity: v.identity || null, authWarning: v.authWarning || "",
+        lead: leadMark(s, v),
         kind: peerKindOf(v),   // #8723 bounce-3: same resolver declaredCrewFor reads — never a roster-only answer
         llm: v.llm || "", model: v.model || "", machine: v.machine || undefined, adapterVersion: v.adapterVersion || null, hookVersion: v.hookVersion || "", staleHooks: !!(v.lastSeen > cutoff && v.hookVersion && HUB_VERSION && cmpSemver(v.hookVersion, HUB_VERSION) < 0) })) });
     }

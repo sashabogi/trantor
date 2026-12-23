@@ -74,7 +74,7 @@ test("a state every step already covered only gains its version", async () => {
       subagent(2, { _fp: "recall last session", count: 3 })] };
   const before = structuredClone(state);
   migrateState(state);
-  assert.deepEqual(state, { ...before, stateVersion: STATE_VERSION });
+  assert.deepEqual(state, { ...before, stateVersion: STATE_VERSION, stateReadableFrom: 1 });
   assert.deepEqual(migrateState(state), []);
 });
 
@@ -93,6 +93,26 @@ test("the smoke check leaves the state file to the hub that is running", t => {
   const result = smoke(saved.dir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(saved.path, "utf8"), before);
+});
+
+test("a newer JSON state this code can still read opens, and its newer steps run again later", async t => {
+  const saved = folder(t, { ...oldState(), stateVersion: 6, stateReadableFrom: 5 });
+  const hub = await startTestHub({ dir: saved.dir });
+  await fetch(`${hub.base}/task`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: "p", title: "written by older code", by: "a" }) });
+  await eventually(() => saved.read().tasks.some(task => task.title === "written by older code"), "the new card to be saved");
+  await hub.stop();
+  assert.equal(saved.read().stateVersion, 5);
+  const refused = folder(t, { ...oldState(), stateVersion: 6, stateReadableFrom: 6 });
+  assert.match(smoke(refused.dir).stderr, /bus\.json is at version 6, but this Trantor only knows version 5\. Update Trantor/);
+});
+
+test("the smoke check does not rewrite the turns file", t => {
+  const saved = folder(t, oldState());
+  const turns = join(saved.dir, "turns.jsonl");
+  const lines = '{"id":"old","ts":1}\nhalf a li';
+  writeFileSync(turns, lines);
+  assert.equal(smoke(saved.dir).status, 0);
+  assert.equal(readFileSync(turns, "utf8"), lines);
 });
 
 async function database(t, name) {

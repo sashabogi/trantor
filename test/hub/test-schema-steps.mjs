@@ -62,9 +62,9 @@ const versions = async pool => (await query(pool, "SELECT version FROM schema_me
 async function catalog(pool, { positions = true } = {}) {
   return {
     columns: await query(pool, `SELECT table_name, column_name, ${positions ? "ordinal_position," : ""} data_type, is_nullable, column_default
-      FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ${positions ? "ordinal_position" : "column_name"}`),
+      FROM information_schema.columns WHERE table_schema='public' AND table_name<>'schema_meta' ORDER BY table_name, ${positions ? "ordinal_position" : "column_name"}`),
     constraints: await query(pool, `SELECT conrelid::regclass::text AS table, conname, pg_get_constraintdef(oid) AS def
-      FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1,2`),
+      FROM pg_constraint WHERE connamespace='public'::regnamespace AND conrelid<>to_regclass('schema_meta') ORDER BY 1,2`),
     indexes: await query(pool, "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY 1"),
   };
 }
@@ -122,7 +122,7 @@ pgTest("a failing step takes the steps before it back", async t => {
   const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
   const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = { catalog: await catalog(pool), rows: await rows(pool) };
-  const steps = [...SCHEMA_STEPS, { version: 9, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
+  const steps = [...SCHEMA_STEPS, { version: 9, readableFrom: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
   const store = new PgStore({ pool });
   await assert.rejects(store.transaction(client => migrateSchema(client, { steps }), { isolation: "read committed" }),
     /database step 9 \(broken\) failed: relation "nowhere" does not exist/);
@@ -152,6 +152,25 @@ test("the released core step stays unchanged and step 8 alone adds unmerged", as
 
 test("steps must be numbered in order without gaps", async () => {
   const { latestVersion } = await import("../../lib/store-steps.mjs");
-  assert.equal(latestVersion([{ version: 1, name: "a" }, { version: 2, name: "b" }]), 2);
-  assert.throws(() => latestVersion([{ version: 1, name: "a" }, { version: 3, name: "b" }]), /step "b" must be number 2, not 3/);
+  const steps = (version, readableFrom) => [{ version: 1, readableFrom: 1, name: "a" }, { version: 2, readableFrom: 2, name: "b" }, { version, readableFrom, name: "c" }];
+  assert.equal(latestVersion(steps(3, 2)), 3);
+  assert.throws(() => latestVersion(steps(4, 2)), /step "c" must be number 3, not 4/);
+  for (const wrong of [undefined, 1, 4]) {
+    assert.throws(() => latestVersion(steps(3, wrong)), /step "c" must say from which version it is readable, 2 to 3/);
+  }
+});
+
+pgTest("the previous code opens a database after a pure addition, and not after a breaking step", async t => {
+  const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
+  for (const [readableFrom, opens] of [[8, true], [9, false]]) {
+    const pool = await database(t, `steps_back_${readableFrom}`, V1_SCHEMA, V1_ROWS);
+    const store = new PgStore({ pool });
+    const next = [...SCHEMA_STEPS, { version: 9, readableFrom, name: "a column", sql: "ALTER TABLE tasks ADD COLUMN later TEXT DEFAULT 'kept'" }];
+    await store.transaction(client => migrateSchema(client, { steps: next }), { isolation: "read committed" });
+    const before = { catalog: await catalog(pool), rows: await rows(pool) };
+    if (opens) await store.init();
+    else await assert.rejects(store.init(), /at version 9, but this Trantor only knows version 8\. Update Trantor/);
+    assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
+    assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  }
 });

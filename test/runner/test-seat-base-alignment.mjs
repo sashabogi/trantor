@@ -262,7 +262,7 @@ try {
   const brief = seatRules({ session: "codex:demo", turnDir: "/work", proj: "demo" });
   check("brief: runner aligns the branch and seats cannot reset it by hand",
     brief.includes("runner has already aligned your seat branch")
-    && /Never \\`git reset\\`, \\`rebase\\` or \\`checkout\\` your seat branch yourself/.test(brief));
+    && /Never `git reset`, `rebase` or `checkout` your seat branch yourself/.test(brief));
   await alignmentGuardScenarios();
   await scenario("no-card");
   await scenario("not-seat");
