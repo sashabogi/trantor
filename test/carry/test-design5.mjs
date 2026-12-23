@@ -108,7 +108,7 @@ for(const both of [false,true])test('review5 S5: damaged journal '+(both?'copies
   fs.writeFileSync(file,'');
   if(both){ fs.writeFileSync(file + '.copy',''); fs.writeFileSync(join(b.bus,'carry',PROJECT+'.json'),'{'); }
   const row=await recoverCarry({project:PROJECT,env:b.env});
-  if(both){ assert.equal(row.status,'decision'); assert.match(row.message,/index.lock/); assert.match(row.message,/git .*status/); }
+  if(both){ assert.equal(row.status,'decision'); assert.match(row.message,/index.lock/); assert.match(row.message,/lsof.*git/); }
   else { assert.equal(b.has('.git/index.lock'),false,row.message); assert.equal(row.status,'fresh'); }
 });
 test('review5 S6: hidden index-flag edits are reported as staying here',async()=>{

@@ -7,6 +7,7 @@ import {started, cloned, saved, PROJECT} from './_world.mjs';
 import {carryBackups, recoverCarry} from '../../lib/carry.mjs';
 import {retireStore} from '../../lib/carry/store.mjs';
 import {fault} from './_fault.mjs';
+import {spawnSync} from 'node:child_process';
 
 async function diverged() {
   const {laptop, desk} = cloned(started());
@@ -85,3 +86,71 @@ test('review6 F4: recovery keeps owner edits in an unfinished fresh copy', async
   assert.equal(fs.readFileSync(join(row.dir, 'README.txt'), 'utf8'), 'incoming');
   assert.equal(desk.read('README.txt'), 'owner');
 });
+
+const stateFile = desk => join(desk.bus, 'carry', PROJECT + '.json');
+const stateOf = desk => JSON.parse(fs.readFileSync(stateFile(desk)));
+const checkoutCopy = "name === 'spawnSync' && args[1].includes('checkout') && args[1].includes('--detach')";
+for (const damage of ['moved checkout', 'deleted store', 'replaced copy']) {
+  test('review6 F3: saving resumes after a pending copy with ' + damage, async () => {
+    const desk = await diverged();
+    assert.equal((await fault(desk, {match: checkoutCopy, after: false})).killed, true);
+    const j = stateOf(desk).journal;
+    let dir = desk.dir;
+    if (damage === 'moved checkout') {
+      dir += '-moved';
+      fs.renameSync(desk.dir, dir);
+    } else if (damage === 'deleted store') fs.rmSync(join(desk.bus, 'carry', PROJECT + '.git'), {recursive: true});
+    else {
+      fs.renameSync(j.fresh, j.fresh + '-original');
+      fs.mkdirSync(j.fresh);
+      fs.writeFileSync(join(j.fresh, 'owner.txt'), 'replacement belongs to the owner');
+    }
+    const cli = new URL('../../bin/carry.mjs', import.meta.url).pathname;
+    const run = spawnSync(process.execPath, [cli, 'recover', PROJECT, '--json'], {cwd: dir, env: desk.env, encoding: 'utf8'});
+    const row = JSON.parse(run.stdout).projects[0];
+    assert.ok(['fresh', 'decision'].includes(row.status), row.message);
+    if (damage === 'deleted store') assert.match(row.message, /trantor carry restore.*--quiet/);
+    else assert.equal(row.status, 'fresh', row.message);
+    assert.equal(fs.readFileSync(join(dir, 'README.txt'), 'utf8'), 'owner');
+    if (damage === 'replaced copy') {
+      assert.equal(fs.readFileSync(join(j.fresh, 'owner.txt'), 'utf8'), 'replacement belongs to the owner');
+      assert.ok(row.message.includes(j.fresh), row.message);
+      assert.notEqual(row.dir, j.fresh);
+    }
+    const save = await desk.save({dir});
+    assert.equal(save.status, 'saved', save.message);
+  });
+}
+
+for (const damage of ['missing journal', 'both journals damaged', 'journals and state damaged']) {
+  test('review6 F3: recovery with ' + damage, async () => {
+    const {laptop, desk} = cloned(started());
+    laptop.put('README.txt', 'incoming');
+    await saved(laptop);
+    const match = "name === 'spawnSync' && args[1].includes('read-tree') && args[1].includes('-u')";
+    assert.equal((await fault(desk, {match})).killed, true);
+    const j = stateOf(desk).journal;
+    for (const file of [j.file, j.file + '.copy']) {
+      if (damage === 'missing journal') fs.rmSync(file);
+      else fs.writeFileSync(file, '');
+    }
+    if (damage === 'journals and state damaged') fs.writeFileSync(stateFile(desk), '{');
+    desk.put('README.txt', 'owner after crash');
+    const row = await recoverCarry({project: PROJECT, env: desk.env});
+    assert.equal(desk.read('README.txt'), 'owner after crash');
+    if (damage === 'journals and state damaged') {
+      assert.equal(row.status, 'decision');
+      assert.ok(row.message.includes(desk.at('.git/index.lock')), row.message);
+      assert.match(row.message, /lsof.*git/);
+      assert.match(row.message, /only if.*no.*Git/i);
+      assert.equal(desk.has('.git/index.lock'), true);
+      // The owner checks that no Git process runs, then explicitly removes the unproven lock.
+      fs.rmSync(desk.at('.git/index.lock'));
+    } else {
+      assert.equal(row.status, 'fresh', row.message);
+      assert.equal(desk.has('.git/index.lock'), false);
+    }
+    const save = await desk.save();
+    assert.equal(save.status, 'saved', save.message);
+  });
+}
