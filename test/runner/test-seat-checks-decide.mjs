@@ -67,7 +67,7 @@ test("the message to the seat fits the wake limit and carries every fact", () =>
   const text = seatText({ card: 7, round: 2, gate: "node test/x.mjs", logFile: "/tmp/full.log",
     r: { ...red, baseRed: true, uncommitted: ["a.js"], checkFiles: ["test/x.mjs"], output: "line\n".repeat(5000) } });
   assert.ok(text.length <= WAKE_MAX, String(text.length));
-  for (const part of [/#7/, /round 2 of 3/, /node test\/x\.mjs/, /exit 1/, /also failed before your change/, /a\.js/, /test\/x\.mjs/,
+  for (const part of [/#7/, /round 2 of 3/, /node test\/x\.mjs/, /exit 1/, /Before this work the check failed too, which is normal for a new check/, /a\.js/, /test\/x\.mjs/,
     /full\.log/, /automatic/]) assert.match(text, part);
 });
 

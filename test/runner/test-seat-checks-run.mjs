@@ -12,8 +12,10 @@ import { test } from "node:test";
 import { baseOf, RECORD, remove, seatCommit, workRoot } from "../../lib/seat-checks/checkout.mjs";
 import { checkCommit } from "../../lib/seat-checks/run.mjs";
 import { takeLock } from "../../lib/seat-checks/lock.mjs";
-import { owner, procTable, runCommand, stopRecorded, strays } from "../../lib/seat-checks/process.mjs";
+import * as processes from "../../lib/seat-checks/process.mjs";
+import { ended, eventually } from "../lib/waits.mjs";
 
+const { owner, procTable, runCommand, stopRecorded, strays } = processes;
 Object.assign(process.env, { TRANTOR_CHECKS_ROOT: tmpdir() });
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -171,6 +173,30 @@ test("stops nothing it cannot prove: a viewer is not even named, a likely stray 
     await stopRecorded(join(f.root, RECORD));
     assert.ok(alive(stray));
   } finally { viewer.kill("SIGKILL"); stray.kill("SIGKILL"); }
+});
+
+test("#17871: names only what is still alive once the check is over", async () => {
+  const f = fixture();
+  const go = join(f.root, "go"), folder = join(workRoot(f.busDir), "tchk-gone");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "owner.json"), JSON.stringify({ pid: 999999999 }));
+  const env = { ...drillEnv(), TRANTOR_CHECK_ID: "tchk-gone" };
+  const start = code => spawn(process.execPath, ["-e", code], { env, stdio: "ignore" });
+  const stays = start("setInterval(()=>{},1000)");
+  const ends = start(`setInterval(()=>{if(require("fs").existsSync(${JSON.stringify(go)}))process.exit()},50)`);
+  try {
+    await eventually(async () => (await strays("tchk-gone")).length === 2, "both processes in the process table");
+    const r = await f.check(`touch ${go}; while kill -0 ${ends.pid} 2>/dev/null; do sleep 0.1; done`);
+    assert.equal(r.outcome, "green");
+    assert.deepEqual(r.left.map(p => p.pid), [stays.pid]);
+    const left = r.left;
+    assert.deepEqual(await processes.stillAlive(left, { graceMs: 0, table: async () => [] }), left, "an unread table proves nothing");
+    assert.deepEqual(await processes.stillAlive([{ ...left[0], start: "another time" }], { graceMs: 0 }), [], "the id was given away");
+    const waiting = processes.stillAlive(left, { graceMs: 60_000 });
+    stays.kill("SIGKILL");
+    await ended(stays);
+    assert.deepEqual(await waiting, [], "one that is only slow to end is not named");
+  } finally { stays.kill("SIGKILL"); ends.kill("SIGKILL"); }
 });
 
 test("Linux: reads the process table from /proc, with names that hold brackets", () => {
