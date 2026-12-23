@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
-import { hubClock } from "../lib/hub-clock.mjs";
 import { eventually } from "../lib/waits.mjs";
 
 const HERE = fileURLToPath(new URL("../..", import.meta.url));
@@ -17,14 +16,13 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}${extra ? " — " + extra : ""}`); } };
 
 const dir = mkdtempSync(join(tmpdir(), "trantor-wake-"));
-const clock = hubClock(dir);
 // Timestamps must be strictly ordered, so wait out the current millisecond.
 const nextMs = () => { const now = Date.now(); return eventually(() => Date.now() > now, "the next millisecond"); };
 let hub;
 
 let URL_BASE = "";
 async function startHub() {
-  hub = await startTestHub({ dir, env: { RELAY_HOST: "127.0.0.1", RELAY_STATE: join(dir, "bus.json"), AGENT_BUS_DIR: dir, ...clock.env } });
+  hub = await startTestHub({ dir, env: { RELAY_HOST: "127.0.0.1", RELAY_STATE: join(dir, "bus.json"), AGENT_BUS_DIR: dir } });
   URL_BASE = hub.base;
 }
 
@@ -68,7 +66,7 @@ async function testReceipts() {
 
   console.log("\nHub: /peer does not fake presence:");
   const t0 = (await get("/peer?session=h:beta")).body.lastSeen;
-  clock.advance(1000);
+  await nextMs();
   await get("/peer?session=h:beta");
   const t1 = (await get("/peer?session=h:beta")).body.lastSeen;
   ok("asking about a peer does not touch it", t0 === t1);
