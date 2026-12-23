@@ -89,7 +89,7 @@ test("helper passes child flags through after the option separator", () => {
 const writers = [
   "setup", "doctor", "canary", "sim", "connect", "config", "profile", "provider", "relay", "secrets", "keys",
   "machine", "memory", "advise", "dispatch", "up", "open", "herdr", "autonomy", "agent-settings", "adopt",
-  "integrate", "review", "harvest", "sync", "release", "down", "swap", "prune", "restore", "hub", "project",
+  "integrate", "review", "harvest", "sync", "carry", "release", "down", "swap", "prune", "restore", "hub", "project",
   "gate", "backfill", "sweep", "reconcile", "init-hooks", "new", "recost", "handoff", "takeover", "drill",
   "summarize", "policy", "proposals", "telemetry", "orchestrate", "app", "patrol", "disk", "retire", "identity",
   "invite", "pair", "enroll", "duty", "state", "helper", "seats", "seat-record", "balances",
@@ -108,7 +108,7 @@ for (const writer of writers) {
 
   test(`${writer}: unknown-flag policy stays narrow`, () => {
     const result = run(writer, "--definitely-unknown");
-    if (["integrate", "release"].includes(writer)) {
+    if (["integrate", "release", "carry"].includes(writer)) {
       assert.notEqual(result.code, 0, result.text);
       assert.match(result.text, /unknown flag '--definitely-unknown'/, result.text);
       assert.match(result.text, new RegExp(`usage: trantor ${writer}\\b`), result.text);
