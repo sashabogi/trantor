@@ -20,7 +20,7 @@ for (const [what, re] of [
   ["the seat never closes its own card", /then STOP: you never close your own card to done/],
   ["only the orchestrator merges", /never create branches, merge or push to main/],
   ["no live surfaces", /Leave the installed app, production, provider logins and `trantor up\/down\/open\/swap` alone/],
-  ["no unbounded processes", /with a timeout[\s\S]*Stop every container and server you start/],
+  ["no unbounded processes", /with a timeout[\s\S]*If you start containers or servers, stop them before moving your card to testing and name them in the note/],
   ["no full suite from a seat", /never the full suite/],
   ["no secrets", /No keys or tokens in messages, cards or commits/],
   ["one project", /act only in demo; another project needs the operator's `trantor policy link`/],
