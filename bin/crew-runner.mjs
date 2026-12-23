@@ -40,7 +40,7 @@ import {
   cardRefs, servedContractCard, carriesWork, parseTurnTokens, parseResetAt, reasonWithBalances, quotaResetAt, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
   senderProjectOf, isLinkedProject, stateSkipReason, isMessageCardTitle, OPEN_CARD_STATUSES,
   ownCardForInstance, contractedCardIds,
-  shouldAlignForContract, hasContractText, completedCardIds, owesReadContract,
+  shouldAlignForContract, hasContractText, quoteOrder, completedCardIds, owesReadContract,
   CUT_CHAIN_PARK_MIN, cutChainEvidence, isBoundedPark, askDuringTurn, askedVerdict,
   SEAT_TIMEOUTS_ENV, seatTimeouts, turnClocks,
 } from "../lib/turn-policy.mjs";
@@ -869,7 +869,7 @@ async function registerStatus(status, extra = {}) {
 // does not, and a seat that finished silently left the orchestrator blind.
 async function notifyAssigners(pairs, text, max = 280, key = "") {
   const unsent = [];
-  text = redactKeys(text);   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
+  text = quoteOrder(redactKeys(text));   // #5869: the "asked" excerpt quotes the wake message — keys stay off the bus
   const seen = new Set();
   for (const { from: f, id } of pairs) {
     // `hub:*` senders are the hub's own pseudo-ids (hub:duty, the overseer), not sessions: nothing

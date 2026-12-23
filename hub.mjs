@@ -18,7 +18,6 @@ import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
 import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
-import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
 import { orchestrationPolicies } from "./lib/orchestration.mjs";
 import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
@@ -30,7 +29,6 @@ import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
 import { routeSeatChecks } from "./hub/routes/seat-checks.mjs";
 import { routeTryAnswer } from "./hub/routes/try-answer.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
-import { migrateReviews } from "./hub/review-store.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
 import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
@@ -112,8 +110,6 @@ const authRuntime = createAuthRuntime({
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
-runStoreMigrations({ ...store, subFp: authRuntime.subFp });
-if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
 if (process.argv.includes("--smoke")) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
@@ -124,6 +120,8 @@ if (process.argv.includes("--smoke")) {
     : `[trantor] hub smoke ok (store: ${STORE_KIND})\n`);
   process.exit(storeFailed ? 1 : 0);
 }
+// After the smoke, which may run beside a live hub and must not overwrite its file.
+await store.persist();
 const duty = createDuty({
   state: store.state, now: events.now, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, canon: authRuntime.canon,
