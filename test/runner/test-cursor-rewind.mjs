@@ -7,6 +7,8 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
 
 let pass = 0;
@@ -15,21 +17,6 @@ const ok = (name, condition, detail = "") => {
   console.log(`  ${condition ? "PASS" : "FAIL"}  ${name}${condition || !detail ? "" : ` — ${detail}`}`);
   if (condition) pass += 1; else fail += 1;
 };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const waitFor = async (check, timeoutMs = 5000) => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try { const value = await check(); if (value) return value; } catch {}
-    await sleep(30);
-  }
-  return null;
-};
-const stop = child => new Promise(resolve => {
-  if (!child || child.exitCode !== null) return resolve();
-  child.once("exit", resolve);
-  child.kill("SIGTERM");
-});
-
 console.log("# hub cursor rewind clamp");
 const scratch = mkdtempSync(join(tmpdir(), "trantor-cursor-rewind-"));
 const children = new Set();
@@ -99,8 +86,10 @@ try {
   runner.stdout.setEncoding("utf8"); runner.stderr.setEncoding("utf8");
   runner.stdout.on("data", chunk => { runnerOutput += chunk; });
   runner.stderr.on("data", chunk => { runnerOutput += chunk; });
-  const delivered = await waitFor(() => existsSync(turnsPath) && readFileSync(turnsPath, "utf8").includes("handle the next message"));
-  await stop(runner);
+  const delivered = await whileRunning(runner, () => existsSync(turnsPath) && readFileSync(turnsPath, "utf8").includes("handle the next message"),
+    "the turn for message 201", () => runnerOutput);
+  runner.kill("SIGTERM");
+  await ended(runner);
   await new Promise(resolve => mockHub.close(resolve));
   ok("runner logs one explicit rewind transition", (runnerOutput.match(/cursor rewound by hub 500 -> 200/g) || []).length === 1, runnerOutput.slice(-500));
   ok("runner's next poll uses the adopted lower cursor", pollSince[0] === 500 && pollSince[1] === 200, pollSince.join(","));

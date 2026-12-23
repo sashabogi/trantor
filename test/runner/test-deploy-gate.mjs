@@ -1,6 +1,5 @@
 // #17566: exercise the actual MCP move with a local hub and a gh fixture, never a live deployment.
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startTestHub } from '../lib/test-hub.mjs';
 import { drillEnv } from '../drill-env.mjs';
+import { eventually } from '../lib/waits.mjs';
 import { cardRow } from '../../lib/capture/status.mjs';
 import { verify } from '../../lib/integrate.mjs';
 import { deploymentVerdict, appendDeployment } from '../../lib/deploy-verification.mjs';
@@ -105,9 +105,7 @@ try {
     let settled = false;
     const pending = operation().finally(() => { settled = true; });
     try {
-      const deadline = Date.now() + 10000;
-      while (!readFileSync(calls, 'utf8').includes(statusPath) && Date.now() < deadline) await delay(20);
-      assert.ok(readFileSync(calls, 'utf8').includes(statusPath), 'gh entered the delayed API call');
+      await eventually(() => settled || readFileSync(calls, 'utf8').includes(statusPath), 'gh to enter the delayed API call');
       const listing = await call('relay_verify_gate', { action: 'list' });
       check(name, () => { assert.ok(listing.content.length); assert.equal(settled, false, 'another tool must finish before the slow lookup'); });
     } finally { await pending; }
