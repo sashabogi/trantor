@@ -85,7 +85,7 @@ for (const [name, says, words] of [
 test("a bare 403 from a CLI that has no login parks the seat as auth and keeps the message", async t => {
   const s = await seat(t, { says: FORBIDDEN, login: 1 });
   s.ask("contract: card #9001, review our own code");
-  await eventually(() => s.parked() && s.toOwner().length, "the seat to park");
-  assert.match(s.toOwner()[0], /PARKED on .*\(auth\)/);
+  await eventually(() => s.parked() && s.toOwner().some(text => /PARKED on .*\(auth\)/.test(text)), "the seat to park as auth");
+  assert.ok(!s.toOwner().some(text => /declined the request/.test(text)), s.toOwner().join("\n"));
   assert.ok(s.pending());
 });
