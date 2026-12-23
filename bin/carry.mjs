@@ -4,6 +4,8 @@ import { carryBackups, carryProjects, carryStatus, hasCheckout, restoreCarry, sa
 import { resolveProject } from "../lib/project.mjs";
 
 const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]";
+const MODE_LIMIT = "Git restores executable bits only; modes 600 and 444 may become 644.";
+if (process.argv.includes("--help")) { console.log(USAGE + "\n" + MODE_LIMIT); process.exit(0); }
 const stop = message => { console.error(message); process.exit(2); };
 
 const [action, ...rest] = process.argv.slice(2);
@@ -59,4 +61,7 @@ for (const project of projects) {
 if (options.json) console.log(JSON.stringify({ action, projects: results }));
 else if (!results.length) console.log("no projects to carry yet");
 // 1 means something failed, 3 means the work is safe but a person has to choose.
-process.exitCode = results.some(row => row.status === "error") ? 1 : results.some(row => row.status === "decision") ? 3 : 0;
+process.exitCode = results.some(row => row.status === "error") ? 1
+  : results.some(row => ["decision", "fresh"].includes(row.status)) ? 3
+  : results.some(row => row.status === "skipped") ? 4
+  : ["restore", "recover"].includes(action) && results.some(row => !["restored", "already"].includes(row.status)) ? 3 : 0;
