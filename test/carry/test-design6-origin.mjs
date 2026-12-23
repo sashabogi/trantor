@@ -31,8 +31,8 @@ test('review6 F5: no remote counts only commits absent from the incoming snapsho
 });
 
 for (const [address, expected] of [
-  ['https://someone:example-pass@example.test/org/repo.git?login=omitted#fragment', 'https://example.test/org/repo.git'],
-  ['ssh://someone:example-pass@example.test:2222/org/repo.git', 'ssh://example.test:2222/org/repo.git'],
+  ['https://someone@example.test/org/repo.git', 'https://example.test/org/repo.git'],
+  ['ssh://someone@example.test:2222/org/repo.git', 'ssh://example.test:2222/org/repo.git'],
   ['someone@example.test:org/repo.git', 'example.test:org/repo.git'],
 ]) test('review6 F5: new folders get a login-free origin from ' + address.split(':')[0], async () => {
   const w = started(), {laptop, desk} = w;
@@ -57,7 +57,7 @@ for (const [address, expected] of [
 test('review6 F5: changing only the origin address updates the saved manifest', async () => {
   const {laptop} = started();
   await saved(laptop);
-  laptop.git('remote', 'set-url', 'origin', 'https://owner:example-pass@example.test/new.git');
+  laptop.git('remote', 'set-url', 'origin', 'https://owner@example.test/new.git');
   const row = await saved(laptop);
   assert.equal(row.manifest.origin, 'https://example.test/new.git');
 });
@@ -82,6 +82,6 @@ test('review6 F5: unsupported origin forms cannot install a Git helper or creden
 for (const [address, expected] of [
   ['https://owner:example-pass@[::1]:8443/repo.git', 'https://[::1]:8443/repo.git'],
   ['ssh://owner:example-pass@bücher.example/team@work/repo.git', 'ssh://bücher.example/team@work/repo.git'],
-]) test('review6 F5: preserve compatible origin ' + expected, () => {
-  assert.equal(originUrl(address), expected);
+]) test('review7 R1: leave out non-plain origin ' + expected, () => {
+  assert.equal(originUrl(address), '');
 });

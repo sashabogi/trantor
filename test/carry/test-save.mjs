@@ -220,10 +220,11 @@ test("the manifest names the hand-off, session, cards and base, and no login", a
   writeFileSync(join(m.bus, "handoffs", `${PROJECT}-other-99.json`), "{}");
   writeFileSync(join(m.bus, "orch-sessions.txt"), `${PROJECT}\tsession-1\tclaude\t\n`);
   m.git("remote", "set-url", "origin", "https://someone:hunter@example.test/x.git");
-  const { manifest } = await saved(m, { cards: [7, 3, 7] });
+  const { manifest, notes } = await saved(m, { cards: [7, 3, 7] });
   assert.deepEqual([manifest.schema, manifest.project, manifest.machine, manifest.handoff, manifest.session, manifest.cards], [1, PROJECT, carryMachine(m.env), `${PROJECT}-10`, "session-1", [3, 7]]);
   assert.equal(manifest.base, m.git("rev-parse", "origin/main"));
-  assert.equal(manifest.origin, "https://example.test/x.git");
+  assert.equal(manifest.origin, "");
+  assert.ok(notes.some(note => /origin.*left out/i.test(note)));
   assert.equal(readState(m.env, PROJECT).savedAt, manifest.time);
 });
 
