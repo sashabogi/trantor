@@ -5,7 +5,7 @@ import {rmSync} from 'node:fs';
 import {started, cloned, saved, visible, PROJECT} from './_world.mjs';
 import {fault} from './_fault.mjs';
 import {recoverCarry} from '../../lib/carry.mjs';
-const calls = "name === 'spawnSync' && (args[0] === 'git' || args[0] === 'sh')";
+const calls = "name === 'spawnSync' && (args[0] === 'git' || args[0].endsWith('/git'))";
 const files = b => Object.fromEntries(Object.entries(visible(b)).filter(([path]) => !path.startsWith('.git')));
 async function fixture() {
   const w = cloned(started()), a = w.laptop;

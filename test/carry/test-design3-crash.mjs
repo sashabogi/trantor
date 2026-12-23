@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { started, cloned, saved, visible } from './_world.mjs';
 import { fault } from './_fault.mjs';
 import { recoverCarry } from '../../lib/carry.mjs';
-const moves = `name === 'spawnSync' && (args[0] === 'git' || args[0] === 'sh')`;
+const moves = `name === 'spawnSync' && (args[0] === 'git' || args[0].endsWith('/git'))`;
 const applying = `name === 'spawnSync' && args[1]?.includes('read-tree') && args[1]?.includes('-u')`;
 async function fixture() {
   const w = cloned(started()), a = w.laptop;

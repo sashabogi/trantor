@@ -7,7 +7,7 @@ import { PROJECT } from "./_world.mjs";
 export async function interrupt(m, edit = "", at = 1) {
   const source = `
     import fs from "node:fs";
-    import cp from "node:child_process";
+    import {gitProcess as cp} from ${JSON.stringify(new URL('../../lib/carry/process.mjs', import.meta.url).href)};
     import { syncBuiltinESMExports } from "node:module";
     import { restoreCarry } from ${JSON.stringify(new URL("../../lib/carry.mjs", import.meta.url).href)};
     const root = process.env.ROOT, edit = process.env.EDIT;
