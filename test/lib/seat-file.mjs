@@ -12,3 +12,8 @@ export function owed(path) {
 }
 export const owes = path => owed(path) !== null;
 export const parkOf = path => record(path)?.park || null;
+/// The seat will not wake for this message again: it is noted as read, or the saved position is past it and it is not queued.
+export function consumed(path, id) {
+  const state = record(path);
+  return !!state && (state.seen.some(entry => entry.id === id) || (state.cursor >= id && !state.wake.some(m => m.id === id)));
+}

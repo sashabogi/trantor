@@ -637,11 +637,11 @@ const sameParkEpisode = (reason) => !!(parkState && parkState.reason === reason)
 // #13949: a park notice owes its reader the END of the wait, not only its cause — a bounded park
 // names the resume clock (and the shortcut), a wall says it holds. Read after parkSeat sets it.
 function parkLifts() {
-  if (parkState?.reason === "exhausted") return ` · ${parkDescription(parkState, Date.now(), REVIVE_COMMAND)}`;
+  if (parkState?.reason === "exhausted" && !(parkState.until < Number.MAX_SAFE_INTEGER)) return ` · ${parkDescription(parkState, Date.now(), REVIVE_COMMAND)}`;
   if (parkState?.bounded) return ` · resumes ${new Date(parkState.until).toLocaleTimeString()} (a waking direct message ends it now)`;
   // #15489: a wall with a known reset (the weekly window's end) says when it lifts, not "never".
   return parkState && parkState.until < Number.MAX_SAFE_INTEGER
-    ? ` · retries when the window ends, ${new Date(parkState.until).toLocaleString()}`
+    ? ` · retries when the window ends, ${new Date(parkState.until).toLocaleString()}; \`${REVIVE_COMMAND}\` starts it now`
     : " — not retrying";
 }
 // #13474: uncommitted work in the seat worktree is saved on the seat branch when a turn is cut or

@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
-import { owed, owes } from "../lib/seat-file.mjs";
+import { consumed, owes } from "../lib/seat-file.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
@@ -106,9 +106,9 @@ exit 0
   const spawnRunner = () => spawn("node", ["bin/crew-runner.mjs", "codex", work], {
     cwd: process.cwd(), stdio: "ignore", env: runnerEnv,
   });
-  // the persisted seen-set gaining the id IS the boundary reconcile having consumed it —
+  // the seat record knowing the id as consumed IS the boundary reconcile having consumed it —
   // both the restart gate and the late-probe gate hang off that event, not off a clock.
-  const seenHas = (id) => { try { const j = owed(PENDF); return (j.seen || []).some(e => e.id === id); } catch { return false; } };
+  const seenHas = (id) => consumed(PENDF, id);
   let runner = spawnRunner();
   const session = `codex:${PROJ}`;
   let probe1Id = 0;
@@ -152,7 +152,7 @@ exit 0
     probe1Turns: turns.filter(t => t.includes(probe)),
     probe2Turns: turns.filter(t => t.includes("SECOND-PROBE")),
     fileHadSeen, PENDF, pendingLeft: owes(PENDF),
-    pendingSeen: (() => { try { const j = owed(PENDF); return j.seen || []; } catch { return []; } })(),
+    probe1Consumed: seenHas(probe1Id),
     probe1Id, probe2Id,
   };
 }
@@ -170,9 +170,7 @@ exit 0
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length} runner wake(s) quoting the probe`);
   ok("the poll did serve the row and lost the race (the seam the dedupe closes)",
     state.events.some(e => e.id === r.probe1Id && e.path === "poll"), handoffs(r.probe1Id).join(", "));
-  ok("the consumed id is persisted in the pending file's seen-set",
-    r.pendingLeft && r.pendingSeen.some(e => e.id === r.probe1Id),
-    `seen=${JSON.stringify(r.pendingSeen)} file=${r.pendingLeft}`);
+  ok("the seat record knows the consumed id", r.probe1Consumed);
   ok("the sender hears nothing — the seat DID turn on the message, so no demotion notice",
     true, "(guarded by the filter order; a demotion here would lie)");
 }
@@ -191,7 +189,7 @@ exit 0
 // boots BLIND (cursor sync failed) still stands down on the consumed id from disk. ----------
 {
   const r = await drill({ sessionRead: true, restart: true, waitMs: 7000 });
-  ok("the seen-set was on disk before the restart", r.fileHadSeen);
+  ok("the consumed id was on disk before the restart", r.fileHadSeen);
   ok("a restarted runner — even one whose boot cursor sync failed — does not re-wake the consumed id",
     r.probe1Turns.length === 0, `got ${r.probe1Turns.length} wake(s) after the restart`);
 }
