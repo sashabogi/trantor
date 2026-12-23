@@ -5,14 +5,14 @@
 // Hermetic (#7771): mock hub + fake opencode (leaving the DB rows the real CLI would) + a node:sqlite shim in for the sqlite3 CLI — asserts the argv the runner BUILDS, not the machine's installs.
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond ? "" : ` — ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 console.log("# trantor crew spawn-root drill (#6154)");
 
@@ -127,18 +127,12 @@ for (const stmt of process.argv[2].split(";")) {
     stdio: "ignore",
   });
 
-  const turns = async (n, ms = 30000) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {
-      const lines = existsSync(OC_LOG) ? readFileSync(OC_LOG, "utf8").split("\n").filter(Boolean) : [];
-      if (lines.length >= n) break;
-      await sleep(150);
-    }
-    runner.kill("SIGKILL");
+  const linesOf = (path) => readFileSync(path, "utf8").split("\n").filter(Boolean);
+  const turns = async (n) => {
+    await whileRunning(runner, () => linesOf(OC_LOG).length >= n && linesOf(OC_ARGS).length >= n, `${n} turns of ${agent}`);
+    await stopRunner(runner);
     hub.close();
-    await sleep(150);
-    const cwds = readFileSync(OC_LOG, "utf8").split("\n").filter(Boolean);
-    const argvs = readFileSync(OC_ARGS, "utf8").split("\n").filter(Boolean);
+    const cwds = linesOf(OC_LOG), argvs = linesOf(OC_ARGS);
     return { work, cwds, argvs };
   };
   return turns;
@@ -161,7 +155,7 @@ const realWork = (work) => { try { return realpathSync(work); } catch { return w
     "card #200: different card entirely",
     "card #200: still card 200",
   ]);
-  const { work, cwds, argvs } = await turns(5, 60000);
+  const { work, cwds, argvs } = await turns(5);
 
   ok("all five turns ran in the seat worktree (opencode's cwd IS the worktree)",
      cwds.length === 5 && cwds.every((c) => c === realWork(work)), `${cwds.length} turns: ${cwds.join(" | ")}`);
@@ -186,7 +180,7 @@ const realWork = (work) => { try { return realpathSync(work); } catch { return w
     "card #300: task one",
     "card #300: task two",
   ], { noDb: true });
-  const { work, cwds, argvs } = await turns(3, 60000);
+  const { work, cwds, argvs } = await turns(3);
 
   ok("with no opencode DB, all three turns still ran in the worktree",
      cwds.length === 3 && cwds.every((c) => c === realWork(work)), `${cwds.length} turns`);

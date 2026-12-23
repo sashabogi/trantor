@@ -67,7 +67,7 @@ console.log("\n### an old assignment is ignored at the reroute");
     [OLD]: { id: OLD, project: "tt-wake", title: "the iOS card a predecessor left in testing", assignee: SESSION, status: "testing", ts: Date.now() - 30 * DAY },
   };
   const r = await drill([{ text: `#${MSG} is the transcript — answer the question inside it` }],
-    { waitMs: 6000, cards: board, tasks: Object.values(board) });
+    { cards: board, tasks: Object.values(board) });
   ok("#13923: the wake still buys its turn — the question gets reached, not dropped",
     r.wakeTurns.length === 1, `${r.wakeTurns.length} wake turn(s)`);
   ok("#13923: the reroute does NOT bind the inherited assignment (the #12138 incident shape)",
@@ -87,7 +87,7 @@ console.log("\n### a post-start contract is picked up");
     [OLD]: { id: OLD, project: "tt-wake", title: "the old card, contracted again to the revived seat", assignee: SESSION, status: "todo", ts: Date.now() - 20 * DAY },
   };
   const r = await drill([{ text: `#${MSG} is the transcript of the contract for #${OLD} — do that work` }],
-    { waitMs: 6000, cards: board, tasks: Object.values(board) });
+    { cards: board, tasks: Object.values(board) });
   ok("#13923: a post-start contract citing the old card is picked up by the reroute",
     r.wakeTurns[0]?.includes(`FRESH SESSION for card #${OLD}`), r.wakeTurns[0]?.slice(0, 300));
 }

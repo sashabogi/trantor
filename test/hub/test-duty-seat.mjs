@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0, skipped = 0;
@@ -18,7 +19,6 @@ function macOnly(name, condition, detail = "") {
   skipped++;
   console.log(`  - ${name} (skipped: requires macOS launchd/Terminal; host is ${process.platform})`);
 }
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 console.log("# trantor duty-seat drill");
 
@@ -89,9 +89,9 @@ exit 0
     let so = "", se = "";
     kid.stdout.on("data", d => (so += d)); kid.stderr.on("data", d => (se += d));
     kid.on("close", () => resolve({ stdout: so, stderr: se }));
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 25000).unref?.();
   });
-  await sleep(4500);                                  // let the kickoff turn actually run
+  // On a Mac the stubbed osascript opens no window, so that seat never takes a turn.
+  if (!isMac || !extraArgs.includes("--window")) await eventually(() => readFileSync(ARGV, "utf8").includes("\n"), "the seat's first turn");
   // Window mode records PID 0 because osascript is stubbed; never signal the caller's group.
   try { const pid = Number(readFileSync(join(BUS, "duty.pid"), "utf8")); if (Number.isInteger(pid) && pid > 0) process.kill(pid, "SIGKILL"); } catch {}
   // The fake launchctl owns these launcher PIDs; cleanup must never match process names.

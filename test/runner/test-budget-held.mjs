@@ -6,12 +6,11 @@ import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
-const until = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(100); } return cond(); };
 const SCRATCH = join(process.cwd(), ".agent-bus-out", "15653-fixtures");
 mkdirSync(SCRATCH, { recursive: true });
 
@@ -84,16 +83,17 @@ const runner = spawn("node", ["bin/crew-runner.mjs", "codex", REPO], {
 const turns = () => read(LOGF).split("===TURN===").filter(t => t.includes("NEW BUS MESSAGE"));
 const held = () => sends.filter(s => /is HELD/.test(s.text || ""));
 try {
-  await until(() => handed === 2, 20000);
-  await until(() => held().length >= 2, 8000);
-  await sleep(4500);   // three redeliveries of the same held batch at TRANTOR_BUDGET_RETRY_MS
-  const rlog = read(join(root, "runner.log"));
+  const runnerLog = () => read(join(root, "runner.log"));
+  const queuedLines = () => (runnerLog().match(/queued — #9101 is over its token budget/g) || []).length;
+  await whileRunning(runner, () => held().length >= 2, "both held notices", runnerLog);
+  await whileRunning(runner, () => queuedLines() >= 4, "three redeliveries of the same held batch", runnerLog);
+  const rlog = runnerLog();
   const burn = sends.find(s => /hit its token budget/.test(s.text || ""));
   ok("#15653 (0): the held contract reached the assigner as ONE bus line", held().filter(s => s.to === OWNER).length === 1,
     `${held().filter(s => s.to === OWNER).length} held line(s) to the assigner; runner log tail: ${rlog.split("\n").slice(-5).join(" | ")}`);
   ok("#15653 (0): the orchestrator row heard it once too", held().filter(s => s.to !== OWNER).length === 1, JSON.stringify(held().map(s => s.to)));
   ok("#15653 (0): redelivery of the same batch repeated the terminal line, not the bus line",
-    (rlog.match(/queued — #9101 is over its token budget/g) || []).length >= 2, `${(rlog.match(/queued — #9101/g) || []).length} queued line(s)`);
+    queuedLines() >= 2, `${queuedLines()} queued line(s)`);
   ok("#15653 (2): the notice names the card move as the release, never `trantor up`",
     held().every(s => s.text.includes(`relay_task_move ${CARD} doing`) && !/trantor up/.test(s.text))
     && burn && burn.text.includes(`relay_task_move ${CARD} doing`) && !/trantor up/.test(burn.text), held()[0]?.text);
@@ -104,17 +104,16 @@ try {
   // (1)+(2): the orchestrator re-moves the card to the status it already has. The hub records an
   // `updated` event carrying that status (hub/routes/cards.mjs); the card's status does not change.
   events.push({ id: ++eventSeq, type: "updated", status: "doing", taskId: CARD, by: OWNER, ts: Date.now() });
-  const released = await until(() => turns().length === 2, 8000);
-  const after = read(join(root, "runner.log"));
+  await whileRunning(runner, () => turns()[1]?.includes("next step please"), "the turn that the move releases", runnerLog);
+  const after = runnerLog();
   ok("#15653 (1): re-moving the card to doing releases the pause and the next step runs",
-    released && turns()[1].includes("next step please"), after.split("\n").slice(-5).join(" | "));
+    turns().length === 2 && turns()[1].includes("next step please"), after.split("\n").slice(-5).join(" | "));
   const boots = (after.match(/long-polling the bus as /g) || []).length;
   ok("#15653 (2): the SAME seat took the turn (the one runner, never restarted, no new seat)",
     runner.exitCode === null && boots === 1, `exit ${runner.exitCode}, ${boots} boot line(s)`);
   ok("#15653 (1): the runner says the move lifted it", /#9101 moved \(now doing\) — token-budget pause lifted/.test(after));
 } finally {
-  runner.kill("SIGKILL");
-  await sleep(150);
+  await stopRunner(runner);
   hub.close();
 }
 console.log(`\n${pass} passed, ${fail} failed`);

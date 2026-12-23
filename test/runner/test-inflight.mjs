@@ -1,17 +1,7 @@
 #!/usr/bin/env node
-// trantor in-flight sub-agent card tests — Bug 2 fix (2026-06-23: "everything's instantly DONE").
-//
-// Before this fix, every auto-created cc-subagent card was born status:"done" (SubagentStop posts the
-// card already finished) so the board NEVER showed sub-agent work IN PROGRESS. The fix adds a PreToolUse
-// hook (hooks/subagent-start.mjs) that posts a "doing" card (no cost) when a sub-agent is dispatched; the
-// hub's title-fingerprint dedup pairs it with the SubagentStop "done" post and flips the SAME card.
-//
-// These tests spin up the REAL hub.mjs (matching test-balances.mjs's pattern: temp data dir, fixed port)
-// and exercise the live POST /task dedup path. They assert:
-//   1. a start post creates a "doing" card, count 1,
-//   2. the matching stop post flips it to "done", count STILL 1 (no double-count), cost recorded,
-//   3. legacy: a stop for a never-started title creates a "done" card count 1; a 2nd identical stop → 2,
-//   4. parallel: two starts (same title) → count 2, doing; one stop → still doing; second stop → done.
+// A sub-agent's card must show as "doing" while it works: hooks/subagent-start.mjs posts it at dispatch, and
+// the hub's title fingerprint pairs it with the "done" post of SubagentStop, so the count stays 1.
+// Covers start, stop, a stop without a start, and two parallel starts, on the real hub.
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -26,7 +16,6 @@ let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
 const post = (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json());
 const get = (p) => fetch(base + p).then(r => r.json());
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const PROJ = "inflightproj";
 const start = (title, agentType) => post("/task", { project: PROJ, title, status: "doing", agentType, source: "cc-subagent", costKind: "subagent-notional", phase: "sub-agents", by: "host:" + PROJ });
 const stop = (title, costUsd, tokens) => post("/task", { project: PROJ, title, status: "done", source: "cc-subagent", costKind: "subagent-notional", costUsd, tokens, by: "host:" + PROJ });

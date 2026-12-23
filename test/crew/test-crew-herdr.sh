@@ -566,6 +566,14 @@ ok "the first seat splits from a pane in the project workspace" 'grep -q "herdr 
 ok "later seats split from the new project-local panes, never a foreign pane" 'grep -q "herdr pane split P-1 --direction right --no-focus --cwd $TMP/proj" "$TMP/herdr.log" && grep -q "herdr pane split P-2 --direction right --no-focus --cwd $TMP/proj" "$TMP/herdr.log" && grep -q "herdr pane split P-3 --direction right --no-focus --cwd $TMP/proj" "$TMP/herdr.log" && ! grep -qE "herdr pane split (P-FOCUS|P-FOREIGN)" "$TMP/herdr.log"'
 ok "every foreign tracked seat is replaced and its state row removed" '[ "$(grep -c "herdr pane close P-FOREIGN" "$TMP/herdr.log")" = "4" ] && ! grep -q "P-FOREIGN" "$STATE"'
 
+# 24. the last pane took its workspace with it; the record still names it (#17823).
+echo ""
+echo "A closed workspace on record does not block open:"
+echo 0 > "$TMP/herdr.n"; rm -f "$TMP/herdr.log" "$TMP/herdr.agents"; seed "testproj\therdrws\t__ws__\tWS-CLOSED\n"
+OUT24="$(cd "$TMP/proj" && HOME="$TMP" PATH="$TMP/fakebin:$PATH" RELAY_PROJECT=testproj CREW_NO_PROC_KILL=1 "${CREW[@]}" open </dev/null 2>/dev/null)"; rc24=$?
+ok "open makes a new workspace" '[ "$rc24" = "0" ] && [ "$OUT24" = "herdr:WS-1/P-1" ]'
+ok "the closed one is off the record" '! grep -q "WS-CLOSED" "$STATE"'
+
 echo ""
 if [ "$FAIL" = "0" ]; then echo "ALL PASS ($PASS)"; else echo "$FAIL FAILED"; fi
 exit $([ "$FAIL" = "0" ] && echo 0 || echo 1)

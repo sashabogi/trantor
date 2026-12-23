@@ -22,6 +22,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { emptyState } from "../../lib/state/schema.mjs";
 import { harness } from "./_helpers.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const { ok, done } = harness();
 
@@ -71,13 +72,8 @@ const hub = createServer((req, res) => {
 hub.listen(0, "127.0.0.1", () => writeFileSync(portFile, String(hub.address().port)));
 `);
 const hub = spawn(process.execPath, [HUB_SCRIPT, TASKS_FILE, PORT_FILE], { stdio: "ignore" });
-const sleep = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-let HUB_URL = "";
-for (let i = 0; i < 100 && !HUB_URL; i++) {
-  sleep(50);
-  if (existsSync(PORT_FILE)) HUB_URL = `http://127.0.0.1:${readFileSync(PORT_FILE, "utf8").trim()}`;
-}
-if (!HUB_URL) { console.log("  FAIL  the fake hub never came up — no gc case can run"); process.exit(1); }
+const port = await eventually(() => readFileSync(PORT_FILE, "utf8").trim(), "the fake hub to come up");
+const HUB_URL = `http://127.0.0.1:${port}`;
 const setCards = (rows) => writeFileSync(TASKS_FILE, JSON.stringify(rows));
 
 const env = (extra = {}) => ({

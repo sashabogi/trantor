@@ -3,7 +3,7 @@ import { machinesSeen, startMachine } from "./capture-machine.mjs";
 import { openQuestion } from "./capture-thread.mjs";
 import { recordPersonQuestion } from "./people.mjs";
 import { requestFor, settleRequest, trackProposal } from "./requests.mjs";
-import { orchestratorPresence } from "./orchestrator.mjs";
+import { projectOrchestrator } from "./project-lead.mjs";
 import { rememberCaptureWaiting } from "./capture-waiting.mjs";
 import { wakeApprovedCapture } from "./capture-handoff.mjs";
 
@@ -217,7 +217,7 @@ export function reconcileCaptureAvailability(ctx) {
       (task.recorded_by || task.approvedBy) && !task.needsApproval && OPEN.has(task.status)).map(task => task.id);
     const meta = state.projectMeta[project] ||= {};
     let episode = meta.captureSession;
-    const live = orchestratorPresence(state.peers, project, { now: ctx.now(), onlineMs: ctx.ONLINE_MS }).state !== "absent";
+    const live = projectOrchestrator(ctx, project).state !== "absent";
     if (live) startMachine(ctx, project, machines);
     if (live || !ids.length || pausedOnPurpose(project, meta)) {
       if (!episode?.active) continue;

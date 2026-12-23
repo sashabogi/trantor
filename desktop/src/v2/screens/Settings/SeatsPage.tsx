@@ -5,11 +5,12 @@ import { Section } from "../../ui/Section";
 import { Select } from "../../ui/Select";
 import { ConfigField, NumberSetting, ReadConfig, SaveButtons, StringListSetting, crewConfigApi, type CrewConfigApi } from "./CrewConfigControls";
 import { useKeptRows } from "./sections";
+import { settingText } from "./settingPlaces";
 
 export const SEAT_WORDS = {
-  retirement: "seat retirement idle hours seatRetirement.idleHours disable",
-  keep: "keep seats per project seatRetirement.keep",
-  author: "commit author name email projects commitAuthor git",
+  retirement: `${settingText("seatRetirement.idleHours")} seat retirement idle hours disable`,
+  keep: `${settingText("seatRetirement.keep.<project>")} keep seats per project`,
+  author: `${settingText("projects.<project>.commitAuthor", "projects.<project>.commitAuthor.name", "projects.<project>.commitAuthor.email")} projects git`,
   env: "per-seat environment files seat-env env read-only",
   limits: "runner limits token budget turn time timeout per machine TRANTOR_CARD_TOKEN_BUDGET TRANTOR_CARD_CONTEXT_CAP TRANTOR_CARD_CAP_MIN_STEPS TRANTOR_CARD_CAP_MAX_HANDOFFS TRANTOR_TURN_MAX_MS TRANTOR_TURN_CEILING_MS TRANTOR_TURN_WATCHDOG_MS",
 };

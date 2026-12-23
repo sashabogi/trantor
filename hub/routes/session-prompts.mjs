@@ -179,10 +179,11 @@ export function createPromptQueue({ state, markDirty, appendEvent, pushEventToSt
     markDirty();
     appendEvent("chat.prompt.failed", p.project, by, { promptId: p.id, outcome: "cancelled" });
   }
-  const sweep = setInterval(() => {
+  const promptSweep = () => {
     sweepAttachments();
     if (state.sessionPrompts.some(isLivePrompt)) expireQueued();
-  }, PROMPT_SWEEP_MS);
+  };
+  const sweep = setInterval(promptSweep, PROMPT_SWEEP_MS);
   sweep.unref?.();
 
   function releaseHeld(project) {

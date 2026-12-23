@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { captureWaiting, rememberCaptureWaiting } from "../../hub/capture-waiting.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const root = new URL("../../.agent-bus-out/", import.meta.url).pathname;
 mkdirSync(root, { recursive: true });
@@ -94,12 +95,10 @@ for (const owners of [0, 1, 2]) {
       const before = await cardStatus(first.id);
       await api("/task/update", { id: first.id, note: "Just a note", by: "operator" });
       assert.equal((await cardStatus(first.id)).waiting_since, before.waiting_since);
-      for (let attempt = 0; attempt < 100; attempt++) {
-        let snapshot;
-        try { snapshot = JSON.parse(readFileSync(dir + "/bus.json", "utf8")); } catch { /* first persist pending */ }
-        if (snapshot?.tasks.some(task => task.id === second.id) && snapshot.projectMeta.demo.captureSession?.active) break;
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
+      await eventually(() => {
+        const snapshot = JSON.parse(readFileSync(dir + "/bus.json", "utf8"));
+        return snapshot.tasks.some(task => task.id === second.id) && snapshot.projectMeta.demo.captureSession?.active;
+      }, "the saved capture session");
       assert.ok(JSON.parse(readFileSync(dir + "/bus.json", "utf8")).projectMeta.demo.captureSession.active);
       await hub.stop();
       hub = await startTestHub({ dir, env });
@@ -117,6 +116,7 @@ for (const owners of [0, 1, 2]) {
       if (owners === 1) assert.equal((await api(`/requests?card=${event.request}`)).requests[0].status, "done");
       await api("/unregister", { session: "Office-Mac:demo", project: "demo" });
       await api("/policy", { capture: { demo: "auto" } });
+      // Nothing should happen, so there is no result to wait for: this gives the hub time to be wrong.
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.equal((await notices()).length, 1, "the project's Mac is known now, so the hub waits for it");
     } finally { await hub.stop(); rmSync(dir, { recursive: true, force: true }); }

@@ -4,10 +4,12 @@
 // can only afford 16" and opencode exited 0. The ledger row (.agent-bus-out/openrouter-402-row.json)
 // carries verdict "classified success" over usage resolved to all zeros — no model work happened.
 import {
-  classifyFailure, verdictFor, looksLikeBillingDeath, BILLING_RE,
+  classifyFailure, cleanExitFailure, verdictFor, BILLING_RE,
   usageSaysNoWork, zeroUsageVerdict,
 } from "../../lib/classify-failure.mjs";
 import { PARKING_REASONS } from "../../lib/turn-policy.mjs";
+
+const looksLikeBillingDeath = (text, realWork = false) => cleanExitFailure(text, realWork)?.reason === "exhausted";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };

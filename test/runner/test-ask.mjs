@@ -4,7 +4,6 @@
 // ledger row "asked"), and the answer (re = the ask's id) resumes the SAME session. Hermetic:
 // mock hub + fake codex driving the REAL runner; short TRANTOR_RETRY_MS catches a regressed hold.
 import http from "node:http";
-import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { spawn } from "node:child_process";
@@ -12,17 +11,11 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsS
 import { join } from "node:path";
 import { askDuringTurn, askedVerdict } from "../../lib/turn-policy.mjs";
 import { drillEnv, reapOnExit } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
-async function until(fn, ms = 15000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await sleep(150); }
-  return null;
-}
-
 console.log("# trantor relay_ask drill (#7756)");
 
 const oldAsk = { id: 1, ts: 99, kind: "ask", text: "old question" };
@@ -39,7 +32,7 @@ const ORCH = `orch:${PROJ}`;
 const messages = [];
 const events = [];
 let eventSeq = 0;
-let nextId = 1;
+let nextId = 1, polls = 0;
 const served = new Set();
 const card = { id: CARD, project: PROJ, status: "doing", notes: [] };
 const hub = http.createServer((req, res) => {
@@ -88,6 +81,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [] });
     if (P === "/poll") {
+      polls++;
       const session = u.searchParams.get("session");
       // exactly once, like the real hub — anything the seat loses after this, it loses.
       for (let i = 0; i < 5; i++) {
@@ -96,7 +90,7 @@ const hub = http.createServer((req, res) => {
           for (const m of out) served.add(m.id);
           return reply({ messages: out, cursor: out[out.length - 1].id });
         }
-        await sleep(100);
+        await new Promise(r => setTimeout(r, 100));
       }
       return reply({ messages: [], cursor: nextId - 1 });
     }
@@ -154,6 +148,8 @@ const startRunner = () => reapOnExit(spawn("node", ["bin/crew-runner.mjs", "code
     CREW_KICKOFF: "say hi and end your turn" }),
 }));
 const runner = startRunner();
+const until = (check, what, seat = runner) => whileRunning(seat, check, what, () => read(RUNLOG).slice(-4000));
+const morePollsOf = (count) => morePolls(runner, () => polls, count);   // an empty poll is held 500 ms
 let runnerExit = null;
 runner.on("exit", (c) => { runnerExit = c; });
 
@@ -162,16 +158,16 @@ const wakeTurns = () => turns().filter(t => t.includes("NEW BUS MESSAGE"));
 const ledger = () => read(LEDGER).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 
 // ---- act 1: boot + kickoff ------------------------------------------------------------------
-await until(() => turns().length >= 1);
+await until(() => turns().length >= 1, "the kickoff turn");
 ok("boot: the kickoff turn ran", turns().length >= 1);
 
 // ---- act 2: a contract with a missing value arrives; the seat asks --------------------------
 await post({ from: "owner@laptop", to: SESSION,
   text: `CONTRACT for you on #${CARD}: set DEPLOY_TARGET in the release config and ship it. (This contract deliberately omits the value.)` });
-const askMsg = await until(() => messages.find(m => m.kind === "ask"));
+const askMsg = await until(() => messages.find(m => m.kind === "ask"), "the ask");
 ok("the seat asked its assigner (kind:ask reached the hub)", !!askMsg);
-await until(() => read(RUNLOG).includes("holding the contract"));
-await sleep(400);   // let the hold settle: pending file persisted, ledger row written
+await until(() => read(RUNLOG).includes("holding the contract"), "the runner to hold the contract");
+await morePollsOf(1);   // back at the bus: pending file persisted, ledger row written
 
 // ---- the held state --------------------------------------------------------------------------
 ok("#7756: the card reads BLOCKED", card.status === "blocked", `status=${card.status}`);
@@ -206,8 +202,8 @@ ok("#7756: no park, no failure notice — the failure ladder never saw the ask",
 ok("#7756: no premature \`✅ done\` was reported for the asking turn",
   !messages.some(m => String(m.text || "").startsWith("✅ done")));
 
-// The ladder is 800ms here: 3s of silence = ~4 rungs on which a regressed hold WOULD redeliver.
-await sleep(3000);
+// The ladder is 800ms here: seven polls take over 3s = ~4 rungs on which a regressed hold WOULD redeliver.
+await morePollsOf(7);
 ok("#7756: the held wake is NEVER redelivered while the answer is owed",
   wakeTurns().length === 1, `got ${wakeTurns().length} wake turn(s)`);
 ok("#7756: deliveryFails never bumped (no REDELIVERY label, no retry notice)",
@@ -217,9 +213,9 @@ ok("#7756: the runner is still alive and polling (a park would have exited or an
 
 // ---- act 3: the assigner answers (re = the ask's id); the seat resumes -----------------------
 await post({ from: "owner@laptop", to: SESSION, re: askMsg.id, text: "ANSWER: DEPLOY_TARGET is staging." });
-await until(() => wakeTurns().length >= 2);
-await until(() => ledger().filter(r => r.outcome === "asked").length === 2);
-await sleep(400);
+await until(() => wakeTurns().length >= 2, "the resumed turn");
+await until(() => ledger().filter(r => r.outcome === "asked").length === 2, "the second asked row");
+await morePollsOf(1);
 
 const resumed = wakeTurns()[1] || "";
 ok("#7756: the answer releases the hold — the seat resumes with the SAME session (resume --last)",
@@ -230,28 +226,23 @@ ok("#7756: the resume is not labelled a redelivery (the ladder was never involve
   !resumed.includes("REDELIVERY"));
 ok("#7756: the card is DOING again once the answer lands", card.status === "doing", `status=${card.status}`);
 const secondAsk = messages.find(m => m.from === SESSION && m.text.includes("which region?"));
-await sleep(3000);
+await morePollsOf(7);
 const askedRows = ledger().filter(r => r.outcome === "asked");
 ok("#11230: two card-bound ask-only turns read asked", askedRows.length === 2 && askedRows.every(r => r.card === CARD));
 ok("#11230: both verdicts label the first line of the question", askedRows.every(r => r.verdict.startsWith("asked: ")));
 ok("#11230: two asks never park or report no-delivery", !messages.some(m => /PARKED|no commit, card/.test(m.text)) && !ledger().some(r => r.outcome === "no-delivery"));
 ok("#11230: the plain question-mark bus ask holds without retry", wakeTurns().length === 2 && JSON.parse(read(PENDF)).ask === secondAsk?.id);
 await post({ from: `other:${PROJ}`, to: SESSION, text: "I can help." });
-const queued = await until(() => read(RUNLOG).includes(`holding for the answer to ask #${secondAsk.id}`));
+const queued = await until(() => read(RUNLOG).includes(`holding for the answer to ask #${secondAsk.id}`), "the runner to keep holding");
 ok("#17107: an unrelated seat cannot release a device hold", queued && wakeTurns().length === 2);
 await post({ from: ORCH, to: SESSION, re: askMsg.id, text: "SECOND ANSWER: use us-east." });
-await until(() => messages.some(m => String(m.text || "").startsWith("✅ done")));
+await until(() => messages.some(m => String(m.text || "").startsWith("✅ done")), "the done notice");
+await morePollsOf(1);
 ok("#17107: the project orchestrator releases a device hold even on a different thread", wakeTurns().length === 3);
 ok("#7756: the queue is cleared once the resumed turn delivers", !existsSync(PENDF));
 ok("#7756: the assigner gets the done notice only after the REAL work turn",
   messages.some(m => String(m.text || "").startsWith("✅ done")));
 
-async function stopRunner(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, "exit");
-  child.kill("SIGKILL");
-  await exited;
-}
 await stopRunner(runner);
 
 // The poll cursor has already passed the answer. Restart must inspect the saved queue.
@@ -261,13 +252,13 @@ const pending = { cursor: nextId, ask: nextId++, askTo: "owner@laptop", wake: [c
 writeFileSync(PENDF, JSON.stringify(pending));
 const before = wakeTurns().length;
 const waiting = startRunner();
-const held = await until(() => read(RUNLOG).includes(`resuming a held ask (#${pending.ask})`));
+const held = await until(() => read(RUNLOG).includes(`resuming a held ask (#${pending.ask})`), "the restarted runner to resume the hold", waiting);
 ok("#17107: the original orchestrator contract predates the ask and cannot release it", held && JSON.parse(read(PENDF)).ask === pending.ask);
 await stopRunner(waiting);
 const answer = { ...contract, id: nextId++, re: contract.id, text: `Contract #${CARD} SECOND ANSWER: use us-east.` };
 writeFileSync(PENDF, JSON.stringify({ ...pending, cursor: answer.id, wake: [contract, answer] }));
 const restarted = startRunner();
-await until(() => wakeTurns().length > before && !existsSync(PENDF));
+await until(() => wakeTurns().length > before && !existsSync(PENDF), "the answered turn after the restart", restarted);
 ok("#17107: a saved orchestrator reply releases the hold on restart", wakeTurns()[before]?.includes(answer.text) && !existsSync(PENDF));
 await stopRunner(restarted);
 

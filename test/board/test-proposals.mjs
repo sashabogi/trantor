@@ -11,14 +11,13 @@
 //      project) is refused WITH the operator's note — and the memory survives a hub restart.
 // Plus: deciding is owner-gated under enforce (never auto, never agent-side), decisions DM the
 // proposer, and everything lands in the ONE event log so the app streams it.
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { ended } from "../lib/waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const mk = (base) => ({
   post: (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(async r => ({ status: r.status, ...(await r.json()) })),
@@ -30,7 +29,7 @@ const BOUND = (n) => ({ scope: `push to main in repo ${n}`, condition: "only aft
 console.log("# trantor agent-proposed permissions tests");
 
 // ── Hub A (warn mode): bound rule, cap, withdraw, denial memory, events, restart survival ────────
-let hubA = await startTestHub();
+let hubA = await startTestHub({ ticks: true });
 const dirA = hubA.dir;
 try {
   let A = mk(hubA.base);
@@ -102,23 +101,10 @@ try {
   ok("session filter", (mine.proposals || []).every(p => p.session === S) && (mine.proposals || []).length === 4, `got ${mine.proposals?.length}`);
 
   console.log("\n[8] the denial memory survives a hub restart (JSON store):");
-  // #6447: the fixed 1.5s "let the 1s persist tick flush" raced the tick under runner load — the
-  // kill landed before the flush and the restart came back with 1 proposal. Wait for the CONDITION
-  // (bus.json holds all four), never for the clock.
-  {
-    const statePath = join(dirA, "bus.json");
-    const flushStart = Date.now();
-    for (;;) {
-      let flushed = false;
-      try { flushed = (JSON.parse(readFileSync(statePath, "utf8")).proposals || []).length >= 4; } catch {}
-      if (flushed) break;
-      if (Date.now() - flushStart > 15000) throw new Error("hub persist tick did not flush 4 proposals in 15s");
-      await sleep(50);
-    }
-  }
+  await hubA.tick("persist");
   hubA.proc.kill();
-  for (let i = 0; hubA.proc.exitCode === null && i < 100; i++) await sleep(50);   // gone before respawn
-  hubA = await startTestHub({ dir: dirA });
+  await ended(hubA.proc);   // stop() would remove the folder the next hub needs
+  hubA = await startTestHub({ ticks: true, dir: dirA });
   A = mk(hubA.base);                       // restart lands on a NEW free port
   const re2 = await A.post("/propose", { session: S, project: "govtest", ...BOUND(1) });
   ok("denied memory survives restart -> 409", re2.status === 409 && re2.note === "main is protected; use PRs", JSON.stringify(re2));
@@ -157,7 +143,7 @@ try {
 }
 
 // ── Hub B (enforce mode): deciding is the OWNER's act — agents cannot approve themselves ─────────
-const hubB = await startTestHub({ env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+const hubB = await startTestHub({ ticks: true, env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
 try {
   const base = hubB.base;
   const { generate, signRequest } = await import("../../lib/identity.mjs");

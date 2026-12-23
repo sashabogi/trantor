@@ -7,14 +7,11 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lastRowMidTurn, sessionProcessState } from "../../hooks/lib/handoff.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let pass = 0, fail = 0;
 const ok = (n, c, x = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${x ? " — " + x : ""}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-// The Stop hook fires the baton in the background; under a loaded runner a fixed sleep raced it
-// (#16300). Wait for the outcome.
-async function waitFor(cond, ms = 20000) { const end = Date.now() + ms; while (!cond() && Date.now() < end) await sleep(200); return cond(); }
 
 console.log("# trantor handoff boundary-gate drill (#6528)");
 
@@ -74,7 +71,6 @@ function runScript(script, W, args = [], stdin = "") {
     let so = "", se = ""; kid.stdout.on("data", d => (so += d)); kid.stderr.on("data", d => (se += d));
     kid.on("close", (code) => resolve({ so, se, code }));
     kid.stdin.end(stdin);
-    setTimeout(() => { try { kid.kill("SIGKILL"); } catch {} }, 30000).unref?.();
   });
 }
 const handoffs = (W) => { try { return readdirSync(join(W.BUS, "handoffs")).filter(f => f.endsWith(".json") && !f.startsWith("recap-pending")); } catch { return []; } };
@@ -99,8 +95,9 @@ const W1 = makeWorld({});
 
 console.log("\n2. Re-firing (the banner retries) must NOT slide the arm's timestamp:");
 {
+  // An arm from a minute ago: a re-fire that moved the timestamp would be plain to see.
+  writeFileSync(armFile(W1), JSON.stringify({ ...readArm(W1), ts: Date.now() - 60_000 }));
   const before = readArm(W1)?.ts;
-  await sleep(1200);
   await runScript("bin/baton.mjs", W1, ["--write-only", "--reason", "unattended"]);
   const after = readArm(W1)?.ts;
   ok("arm timestamp preserved", before > 0 && before === after, `${before} -> ${after}`);
@@ -110,7 +107,8 @@ console.log("\n2. Re-firing (the banner retries) must NOT slide the arm's timest
 console.log("\n3. A Stop with a sub-agent STILL active keeps the arm:");
 {
   const r = await runScript("hooks/stop-inbox.mjs", W1, [], JSON.stringify({ session_id: SID, cwd: W1.proj, stop_hook_active: false }));
-  await sleep(2000);
+  // Nothing should happen, so there is no result to wait for: a wrong background baton gets time to show.
+  await new Promise(resolve => setTimeout(resolve, 2000));
   ok("no record written", handoffs(W1).length === 0, handoffs(W1).join(", "));
   ok("…the arm survives", !!readArm(W1), armFile(W1));
   ok("…and the hook says why", /sub-agents are still active/.test(r.se), r.se.slice(0, 200));
@@ -121,7 +119,8 @@ console.log("\n4. The next Stop — turn complete, sub-agents quiet — fires th
   utimesSync(join(W1.transcript, "..", "t", "subagents", "agent-orca.jsonl"), new Date(Date.now() - 10 * 60000), new Date(Date.now() - 10 * 60000));
   appendFileSync(W1.transcript, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "turn complete — handing off" }] } }) + "\n");
   await runScript("hooks/stop-inbox.mjs", W1, [], JSON.stringify({ session_id: SID, cwd: W1.proj, stop_hook_active: false }));
-  await waitFor(() => handoffs(W1).length >= 1 && !readArm(W1));
+  // The Stop hook fires the baton in the background (#16300).
+  await eventually(() => handoffs(W1).length >= 1 && !readArm(W1), "the baton to write the record and clear the arm");
   ok("the record exists at the boundary", handoffs(W1).length === 1, handoffs(W1).join(", "));
   ok("…carrying the armed trigger", (() => { try { return JSON.parse(readFileSync(join(W1.BUS, "handoffs", handoffs(W1)[0]), "utf8")).trigger === "unattended"; } catch { return false; } })());
   ok("…and the arming is cleared", !readArm(W1), armFile(W1));

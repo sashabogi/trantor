@@ -12,7 +12,6 @@ import { startTestHub } from "../lib/test-hub.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 let HUB = "";                               // set once the hub has booted on its free port
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { cond ? pass++ : fail++; console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !detail ? "" : ` — ${detail}`}`); };
 
@@ -45,10 +44,10 @@ function bootMcp(cwd) {
   return new Promise((done) => {
     const kid = spawn(process.execPath, [join(ROOT, "mcp.mjs")], { cwd, env: env(), stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
-    const timer = setTimeout(() => finish(), 30_000);
-    const finish = () => { clearTimeout(timer); try { kid.kill("SIGKILL"); } catch {} done(err.split("\n").find(l => l.includes("connected as")) || err); };
+    const finish = () => { try { kid.kill("SIGKILL"); } catch {} done(err.split("\n").find(l => l.includes("connected as")) || err); };
     kid.stderr.on("data", (d) => { err += d; if (err.includes("[trantor-mcp] connected as")) finish(); });
     kid.on("error", () => finish());
+    kid.on("close", () => finish());
   });
 }
 const sessionOf = (line) => (/connected as (\S+) in (\S+) -> hub (\S+) via (\S+)/.exec(line) || []).slice(1);

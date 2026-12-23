@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TURNLESS_AFTER_MS, stampWakeDelivery, turnlessContract } from "../../lib/seat-liveness.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const outDir = join(ROOT, ".agent-bus-out");
@@ -18,7 +19,6 @@ const ok = (condition, name, detail = "") => {
   passed++;
   console.log(`  ✓ ${name}`);
 };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 console.log("# turnless contract classification");
 {
@@ -55,6 +55,7 @@ async function runnerDrill({ cardStatus, failAlert = false }) {
   const sends = [];
   const registers = [];
   const taskUpdates = [];
+  let polls = 0;
   mkdirSync(fakebin, { recursive: true });
   mkdirSync(join(home, ".agent-bus"), { recursive: true });
   writeFileSync(join(fakebin, "kimi"), `#!/bin/sh\necho called > "${cliCalled}"\necho unexpected model turn\n`, { mode: 0o755 });
@@ -77,7 +78,7 @@ async function runnerDrill({ cardStatus, failAlert = false }) {
       if (req.method === "POST" && path === "/register") { registers.push(payload); return reply({ ok: true }); }
       if (req.method === "POST" && path === "/task/update") { taskUpdates.push(payload); return reply({ ok: true }); }
       if (path === "/card") return reply({ id: 14669, task: { id: 14669, status: cardStatus, log: [] } });
-      if (path === "/poll") return reply({ messages: [], cursor: 1 });
+      if (path === "/poll") { polls++; return reply({ messages: [], cursor: 1 }); }
       if (path === "/lessons") return reply({ lessons: [] });
       if (path === "/contracts") return reply({ contracts: [] });
       return reply({ ok: true, peers: [], messages: [], cursor: 1 });
@@ -104,15 +105,11 @@ async function runnerDrill({ cardStatus, failAlert = false }) {
     stdio: "ignore",
   });
   try {
-    const deadline = Date.now() + 8000;
     const wanted = () => failAlert
       ? taskUpdates.some(update => /alert delivery FAILED/i.test(update.note || ""))
       : sends.some(message => message.kind === "alert");
-    if (cardStatus !== "blocked") {
-      while (!wanted() && Date.now() < deadline) await sleep(50);
-    } else {
-      await sleep(500);
-    }
+    if (cardStatus !== "blocked") await whileRunning(runner, wanted, "the turnless alert");
+    await morePolls(runner, () => polls, 20);   // the runner checks for a turnless contract before each poll
     const alerts = sends.filter(message => message.kind === "alert");
     if (cardStatus === "blocked") {
       ok(alerts.length === 0 && taskUpdates.length === 0, "the real runner stays quiet for blocked work", JSON.stringify({ alerts, taskUpdates }));
@@ -131,8 +128,7 @@ async function runnerDrill({ cardStatus, failAlert = false }) {
     }
     ok(!existsSync(cliCalled), `no model turn starts during the ${cardStatus}${failAlert ? " failed-alert" : ""} drill`);
   } finally {
-    runner.kill("SIGKILL");
-    await new Promise(resolve => runner.once("exit", resolve));
+    await stopRunner(runner);
     await new Promise(resolve => hub.close(resolve));
     rmSync(work, { recursive: true, force: true });
   }

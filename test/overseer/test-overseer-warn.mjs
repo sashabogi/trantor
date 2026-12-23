@@ -42,8 +42,7 @@ const runHook = (relayUrl, input = JSON.stringify({ hook_event_name: "SessionSta
     let stdout = "", stderr = "";
     c.stdout.on("data", d => { stdout += d; });
     c.stderr.on("data", d => { stderr += d; });
-    const t = setTimeout(() => { try { c.kill(); } catch {} }, 10000);
-    c.on("close", (status) => { clearTimeout(t); resolve({ status, stdout, stderr }); });
+    c.on("close", (status) => { resolve({ status, stdout, stderr }); });
     c.stdin.end(input);
   });
 const contextOf = (r) => {

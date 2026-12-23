@@ -4,7 +4,6 @@
 import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { startTestHub } from "../lib/test-hub.mjs";
 
@@ -18,10 +17,9 @@ const env = {
   RELAY_HOST: "127.0.0.1", RELAY_AUTH: "off",
   RELAY_DUTY_SESSION: "claude:trantor-duty",
   RELAY_DUTY_UNDELIVERED_MS: "600",       // 0.6s: "undelivered" fast
-  RELAY_OVERSEER_TICK_MS: "300",          // duty tick shares this cadence
   RELAY_ONLINE_MS: "60000",
 };
-let hub = await startTestHub({ dir, env });
+let hub = await startTestHub({ ticks: true, dir, env });
 let B = hub.base;                       // `let`: a restart hub lands on a NEW free port
 const j = (r) => r.json();
 const post = (p, b) => fetch(B + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(j);
@@ -35,7 +33,7 @@ try {
   // that ack escalates in turn. The seat reported it as "a fresh identical echo every stop-hook
   // cycle" and it ran for hours.
   await post("/send", { from: "claude:trantor-duty", to: "hub:duty", text: "Ack #9059. standing closure applies", project: "projA" });
-  await sleep(1800);
+  await hub.tick("dutyTick", { later: 1800 });
   {
     const box = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
     const echo = (box.messages || []).filter(m => m.from === "hub:duty" && /-> hub:duty/.test(m.text));
@@ -49,7 +47,7 @@ try {
   const humanMsg = (humanBox.messages || []).filter(m => m.to === "owner@laptop").pop();
   ok("the human's message is there to be read", !!humanMsg, JSON.stringify(humanBox).slice(0, 120));
   const ackRes = await post("/delivered", { session: "owner@laptop", upTo: humanMsg?.id ?? 0 });
-  await sleep(1800);
+  await hub.tick("dutyTick", { later: 1800 });
   {
     const box = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
     const nagged = (box.messages || []).filter(m => m.from === "hub:duty" && new RegExp(`#${humanMsg?.id}\\b`).test(m.text));
@@ -78,7 +76,7 @@ try {
     const sent = await post("/send", { from: "arch:projA", project: "projA", ...message });
     ok(`exclusion drill sends ${message.text}`, sent.ok === true, JSON.stringify(sent));
   }
-  await sleep(1800);
+  await hub.tick("dutyTick", { later: 1800 });
   {
     const box = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
     const alerts = (box.messages || []).filter(m => m.from === "hub:duty" && /UNDELIVERED/.test(m.text));
@@ -88,13 +86,13 @@ try {
 
   // 1. a DM to a registered session nobody delivers -> duty gets ONE escalation citing it
   await post("/send", { from: "arch:projA", to: "ghost:projA", text: "please do the thing", project: "projA" });
-  await sleep(1800);   // > undelivered window + a couple of ticks
+  await hub.tick("dutyTick", { later: 1800 });   // past the undelivered window
   let inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   let esc = (inbox.messages || []).filter(m => m.from === "hub:duty" && /UNDELIVERED/.test(m.text));
   ok("undelivered DM escalates to the duty session", esc.length === 1, `got ${esc.length}`);
   ok("escalation cites sender, recipient, and content", esc.length > 0 && /arch:projA/.test(esc[0].text) && /ghost:projA/.test(esc[0].text) && /please do the thing/.test(esc[0].text));
   ok("escalation is hub-authored, not impersonated", esc.every(m => m.from === "hub:duty"));
-  await sleep(1000);
+  await hub.tick("dutyTick", { later: 1000 });
   inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   const esc2 = (inbox.messages || []).filter(m => m.from === "hub:duty" && /UNDELIVERED/.test(m.text));
   ok("a standing outage escalates ONCE (dedup per message)", esc2.length === esc.length, `${esc.length} -> ${esc2.length}`);
@@ -102,19 +100,19 @@ try {
   // 2. a DELIVERED message never escalates
   await post("/send", { from: "arch:projA", to: "alive:projA", text: "you will hear this", project: "projA" });
   await get(`/inbox?session=${encodeURIComponent("alive:projA")}&since=0`);   // non-peek: advances the ledger
-  await sleep(1500);
+  await hub.tick("dutyTick", { later: 1500 });
   inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   ok("delivered messages do not escalate", !(inbox.messages || []).some(m => /alive:projA/.test(m.text) && /UNDELIVERED/.test(m.text)));
 
   // 3. broadcasts never escalate
   await post("/send", { from: "arch:projA", to: "all", text: "broadcast noise", project: "projA" });
-  await sleep(1500);
+  await hub.tick("dutyTick", { later: 1500 });
   inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   ok("broadcasts do not escalate", !(inbox.messages || []).some(m => /broadcast noise/.test(m.text) && /UNDELIVERED/.test(m.text)));
 
   // 4. messages TO the duty session never re-escalate (no feedback loop)
   await post("/send", { from: "arch:projA", to: "claude:trantor-duty", text: "direct ask for duty", project: "projA" });
-  await sleep(1500);
+  await hub.tick("dutyTick", { later: 1500 });
   inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   ok("no self-escalation loop for duty's own inbox", !(inbox.messages || []).some(m => /direct ask for duty/.test(m.text) && /UNDELIVERED/.test(m.text)));
 
@@ -122,7 +120,7 @@ try {
   await post("/policy", { autonomy: { projB: 2 } });
   await post("/register", { session: "a:projB", project: "projB", status: "working" });
   await post("/register", { session: "b:projB", project: "projB", status: "working" });
-  await sleep(1500);
+  await hub.tick("overseerTick");
   inbox = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
   const ow = (inbox.messages || []).filter(m => m.from === "hub:duty" && /OVERSEER same-project-sessions/.test(m.text) && /projB/.test(m.text));
   ok("overseer warning is forwarded to the duty session", ow.length >= 1, `got ${ow.length}`);
@@ -137,7 +135,7 @@ try {
   ok("status reflects the runtime duty session", st.dutySession === "claude:relief");
   await post("/register", { session: "ghost:projC", project: "projC", status: "parked" });
   await post("/send", { from: "arch:projC", to: "ghost:projC", text: "after the handover", project: "projC" });
-  await sleep(1800);
+  await hub.tick("dutyTick", { later: 1800 });
   const relief = await get(`/inbox?session=${encodeURIComponent("claude:relief")}&since=0&peek=1`);
   ok("escalations follow the new seat", (relief.messages || []).some(m => m.from === "hub:duty" && /after the handover/.test(m.text)));
   const oldSeat = await get(`/inbox?session=${encodeURIComponent("claude:trantor-duty")}&since=0&peek=1`);
@@ -152,10 +150,10 @@ try {
   // 7. it survives a hub restart — otherwise the feed dies silently whenever the hub bounces
   //    and the seat, still running, looks perfectly healthy.
   await post("/overseer/duty", { session: "claude:relief" });
-  await sleep(1400);                                   // persist runs on a 1s timer
+  await hub.tick("persist");
   await hub.stop();
   const envNoDuty = { ...env }; delete envNoDuty.RELAY_DUTY_SESSION;
-  hub = await startTestHub({ dir, env: envNoDuty });   // /health-gated: past this line it is accepting
+  hub = await startTestHub({ ticks: true, dir, env: envNoDuty });   // /health-gated: past this line it is accepting
   B = hub.base;
   ok("hub restarts", true);
   st = await get("/overseer/status");

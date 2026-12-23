@@ -45,7 +45,7 @@ async function enroll(name, { kind = "agent", role = "write", scope = project, r
   if (register) assert.equal((await post(identity, "/register", { session: name, project, ...register })).status, 200);
   return identity;
 }
-const boot = () => startTestHub({ dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+const boot = () => startTestHub({ ticks: true, dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
 
 before(async () => {
   hub = await boot();
@@ -189,7 +189,7 @@ test("a sweep passes it by, and question and answer survive a hub restart", asyn
   const swept = (await post(owner, "/sweep", { project, olderMs: 0, dryRun: true })).json.candidates.map(c => c.id);
   assert.ok(swept.includes(plain.id) && swept.includes(done.id));
   assert.equal(swept.includes(waiting.id), false);
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await hub.tick("persist");
   await hub.stop(); hub = await boot();
   assert.deepEqual((await card(waiting.id)).tryIt, waiting.tryIt);
   assert.equal((await answer(phone, { id: done.id, ok: true })).json.deduped, true);

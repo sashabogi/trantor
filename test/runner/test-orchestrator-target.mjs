@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { contractSender, isAddressablePeer, registeredOrchestrator, resolveOrchestratorTarget } from "../../lib/orchestrator-target.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
@@ -19,7 +20,6 @@ const ok = (name, cond, extra) => {
   console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`);
   cond ? pass++ : fail++;
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# orchestrator target resolution (#15351)");
@@ -156,8 +156,6 @@ async function runDrill({
   extraEnv = {},
   onPoll = null,
   settled,
-  settleMs = 25_000,
-  lingerMs = 500,
 }) {
   sends.length = 0;
   polls = 0;
@@ -200,15 +198,13 @@ ${cliBody}
   const runner = spawnRunner(["bin/crew-runner.mjs", "codex", targetDir], { cwd: ROOT, stdio: "ignore", env });
   let reached = false;
   try {
-    const deadline = Date.now() + settleMs;
-    while (!(reached = settled(sends)) && runner.exitCode === null && Date.now() < deadline) {
-      if (onPoll) onPoll({ polls, sends, pollQueue });
-      await sleep(50);
-    }
-    if (reached && lingerMs > 0) await sleep(lingerMs);
+    reached = await whileRunning(runner, () => {
+      onPoll?.({ polls, sends, pollQueue });
+      return settled(sends);
+    }, `the message ${proj} is about`, () => JSON.stringify(sends));
+    await morePolls(runner, () => polls, 3);
   } finally {
-    killRunner(runner);
-    await sleep(150);
+    await killRunner(runner);
     rmSync(work, { recursive: true, force: true });
   }
   return { sends: [...sends], reached, attempts: Number(read(CNTF) || 0) };

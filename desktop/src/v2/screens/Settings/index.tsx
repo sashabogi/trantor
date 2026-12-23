@@ -23,6 +23,7 @@ import { SourceControlPage } from "./SourceControlPage";
 import { SECTIONS, SettingsSchemaContext, filterSections, rowMatches, type SectionId } from "./sections";
 import { takeSettingsSection, watchSettingsSection } from "../../shell/settingsIntent";
 import { useSettingsData } from "./useSettingsData";
+import { settingLabel } from "./settingPlaces";
 
 function sameConfigKey(schemaKey: string, actual: string): boolean {
   if (!schemaKey.includes("<")) return schemaKey === actual;
@@ -65,7 +66,7 @@ export function SettingsScreen({ client, project, onNavigate, onStartProject }: 
       const controls = [...root.querySelectorAll<HTMLElement>("[data-settings-key]")];
       const registryTarget = controls.find(control => {
         const key = control.getAttribute("data-settings-key") ?? "";
-        return schema.some(entry => sameConfigKey(entry.key, key) && rowMatches(query, entry.key, entry.doc));
+        return schema.some(entry => sameConfigKey(entry.key, key) && rowMatches(query, entry.key, settingLabel(entry.key), entry.doc));
       });
       const target = registryTarget ?? root.querySelector<HTMLElement>("[data-settings-control]")
         ?? root.querySelector<HTMLElement>("input, select, textarea, button");

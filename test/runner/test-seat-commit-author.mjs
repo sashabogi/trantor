@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv, reapOnExit } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 import { projectCommitAuthor } from "../../lib/project.mjs";
 import { applySeatCommitAuthor, ensureSeatWorktree } from "../../lib/seat-worktree.mjs";
 
@@ -15,7 +16,6 @@ const ok = (name, cond, extra = "") => {
   console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`);
   cond ? pass++ : fail++;
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 const quiet = () => {};
 
@@ -223,9 +223,8 @@ try {
         const child = reapOnExit(spawn(process.execPath, ["bin/crew-runner.mjs", "codex", sourceDir], {
           cwd: process.cwd(), stdio: "ignore", env,
         }));
-        for (let i = 0; i < 100 && !read(doneLog).trim(); i++) await sleep(100);
-        child.kill("SIGKILL");
-        await sleep(100);
+        await whileRunning(child, () => read(doneLog).endsWith("\n"), `the seat commit in ${project}`);
+        await stopRunner(child);
         return read(doneLog).trim().split("\n").filter(Boolean)[0] || "";
       };
 

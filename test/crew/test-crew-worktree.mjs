@@ -1,22 +1,19 @@
 #!/usr/bin/env node
-// trantor crew worktree drill — every seat should do its edits in an isolated git worktree.
-//
-// The runner owns this, not crew.mjs: the bus identity and project are resolved from the
-// orchestrator's source dir, while each CLI turn runs from ~/.agent-bus/worktrees/<project>/<agent>.
-// This drill drives the REAL runner with a fake hub and fake codex binary.
+// Every seat edits in its own git worktree: the runner takes identity and project from the source dir,
+// and each CLI turn runs from ~/.agent-bus/worktrees/<project>/<agent>. Real runner, fake hub and codex.
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; console.log(`  FAIL  ${name}${extra ? `\n        ${extra}` : ""}`); }
 };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 const real = (p) => realpathSync(p);
 
@@ -70,9 +67,8 @@ async function runRunner({ sourceDir, project, home, noWorktree = false }) {
     cwd: process.cwd(), stdio: "ignore",
     env,
   });
-  for (let i = 0; i < 80 && !read(log).trim(); i++) await sleep(100);
-  runner.kill("SIGKILL");
-  await sleep(100);
+  await whileRunning(runner, () => read(log).endsWith("\n"), "the kickoff turn");
+  await stopRunner(runner);
   return read(log).trim().split("\n").filter(Boolean);
 }
 

@@ -13,7 +13,7 @@ import { approvalRefusal, captureNeedsApproval, startsWork } from "../capture-ap
 import { LESSON_ROLES, classifyLesson, lessonProjects, migrateLessons } from "../../lib/lessons.mjs";
 import { recordCardVerdict } from "../../lib/card-acceptance.mjs";
 import { seatWorkFlags } from "../../lib/capacity.mjs";
-import { orchestratorPresence } from "../orchestrator.mjs";
+import { isOrchestrator, projectOrchestrator } from "../project-lead.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
 import { forgetProject, openApproval, renameProject, withdrawForCard } from "../requests.mjs";
@@ -261,9 +261,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         appendCardEvent("created", bt, b.by, null, target);
         markDirty(); return json(res, 200, { ok: true, task: bt, created: true });
       }
-      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
+      const gate = gateChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
       if (gate?.error) return json(res, gate.code, { error: gate.error });
-      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, null, st0);
+      const tryIt = tryChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, null, st0);
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error });
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
       applyGate(t, gate, appendTaskLog);
@@ -284,7 +284,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         if (!card || b.status !== "testing" || card.status === "testing" || card.source === "bridge") return null;
         if (!Array.isArray(card.checklist) || !card.checklist.length) return null;
         const mover = String(auth?.identity?.name || b.by || "").slice(0, 120);
-        if (!isSeatMover(state, auth, mover)) return null;
+        if (!isSeatMover(state, auth, mover) || isOrchestrator(ctx, card.project, mover)) return null;
         const missing = missingChecklistEvidence(card.checklist);
         if (!missing.length) return null;
         const list = missing.map(m => `#${m.index} "${m.text}" (${m.reason})`).join("; ");
@@ -301,9 +301,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       }
       if (b.live !== undefined) {
         const signer = auth?.identity?.name;
-        const peer = state.peers[signer];
         const project = waiting?.project;
-        if (!auth?.pubkey || auth.warning || peer?.kind !== "orch" || !project || peer.project !== project
+        if (!auth?.pubkey || auth.warning || !isOrchestrator(ctx, project, signer)
             || callerProject(auth) !== project || b.project !== project || !scopeAllows(auth.identity, project, "write")) {
           return json(res, 403, { error: "signed project orchestrator required for deployment verification" });
         }
@@ -319,9 +318,9 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         b = { id: waiting.id, by: signer, live: { at: now(), where, sha }, note: b.note,
           expectedRevision: waiting.dispatcherRevision };
       }
-      const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
+      const gate = gateChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
       if (gate?.error) return json(res, gate.code, { error: gate.error, id: waiting?.id, status: waiting?.status });
-      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
+      const tryIt = tryChange({ state, leases: ctx.leases, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
       if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error, id: waiting?.id, status: waiting?.status });
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
@@ -812,8 +811,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       // derive a one-line phase ("where it is in the process") from the board
       for (const e of Object.values(byProj)) {
         const mu = state.projectMeta[e.project]?.updated || 0; if (mu > e.lastActivity) e.lastActivity = mu;
-        e.orchestrator = orchestratorPresence(state.peers, e.project, { now: now(), onlineMs: ONLINE_MS });
-        if (ctx.leases?.policies.has(e.project)) {
+        if (!ctx.leases?.policies.has(e.project)) e.orchestrator = projectOrchestrator(ctx, e.project);
+        else {
           const holder = await ctx.leases.view(e.project);
           e.orchestratorLease = holder;
           const working = state.peers[holder.session]?.phase === "working";

@@ -47,7 +47,7 @@ test("two records from one handoff alert once", () => {
 test("a message sent while nothing runs waits for the next session of the same agent", async t => {
   mkdirSync(".agent-bus-out", { recursive: true });
   const dir = resolve(mkdtempSync(".agent-bus-out/stranded-"));
-  const hub = await startTestHub({ dir, env: { RELAY_AUTH: "enforce" } });
+  const hub = await startTestHub({ ticks: true, dir, env: { RELAY_AUTH: "enforce" } });
   t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
   const owner = generate();
   const call = async (method, path, fields) => {
@@ -64,7 +64,7 @@ test("a message sent while nothing runs waits for the next session of the same a
     await call("POST", "/session/prompt/claim", { id, host: "mac" });
     const ack = await call("POST", "/session/prompt/ack", { id, host: "mac", outcome: "no_agent", error: "No agent" });
     assert.equal(ack.body.status, "held");
-    await new Promise(done => setTimeout(done, 1100));
+    await hub.later(1100);
     await publish(project, "s2", agent);
     const claim = await call("POST", "/session/prompt/claim", { id, host: "mac" });
     assert.equal(claim.status, 200, JSON.stringify(claim.body));
@@ -75,14 +75,14 @@ test("a message sent while nothing runs waits for the next session of the same a
 test("a message sent before the hub knows any session reaches the first one", async t => {
   mkdirSync(".agent-bus-out", { recursive: true });
   const dir = resolve(mkdtempSync(".agent-bus-out/unbound-"));
-  const hub = await startTestHub({ dir });
+  const hub = await startTestHub({ ticks: true, dir });
   t.after(async () => { await hub.stop(); rmSync(dir, { recursive: true, force: true }); });
   const post = async (path, fields) => (await fetch(hub.base + path, { method: "POST", body: JSON.stringify(fields),
     headers: { "content-type": "application/json" } })).json();
   const { id } = await post("/session/prompt", { project: "demo", text: "Morning" });
   await post("/session/prompt/claim", { id, host: "mac" });
   assert.equal((await post("/session/prompt/ack", { id, host: "mac", outcome: "no_agent" })).status, "held");
-  await new Promise(done => setTimeout(done, 1100));
+  await hub.later(1100);
   await post("/session/chat", { project: "demo", session: "s1", total: 0, turns: [], meta: { agent: "claude" } });
   assert.equal((await post("/session/prompt/claim", { id, host: "mac" })).prompt.session, "s1");
 });

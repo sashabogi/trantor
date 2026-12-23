@@ -4,8 +4,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { createSessionRuntime } from "../../hub/routes/session.mjs";
 import { createNotifier } from "../../hub/notifier.mjs";
@@ -48,7 +48,7 @@ const env = {
   AGENT_BUS_DIR: join(dir, ".agent-bus"), RELAY_HOST: "127.0.0.1",
   RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", RELAY_OVERSEER_TICK_MS: "600000",
 };
-let hub = await startTestHub({ dir, env });
+let hub = await startTestHub({ dir, ticks: true, env });
 try {
   let base = hub.base;
   const owner = generate();   // the desktop relay's key
@@ -112,7 +112,7 @@ try {
   const probeId = r.json.id;
   const dup = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "restart probe", _op: "op-restart-probe" });
   ok("_op replay returns the same id, no double queue", dup.json.id === probeId, JSON.stringify(dup.json));
-  await sleep(1300);   // let the JSON store's 1s persist tick land before the kill
+  await hub.tick("persist");
 
   // ---- restart: chat mirror is memory-only, the queue is not -----------------
   await hub.stop();
@@ -122,7 +122,7 @@ try {
   predeploy.sessionPrompts.push({ id: 900, project: "projA", kind: "answer", session: "s9", toolId: "toolu_predeploy",
     picks: [0, 2], other: "", text: "picks 0, 2", by: "phone", ts: Date.now(), status: "queued" });
   writeFileSync(join(dir, "bus.json"), JSON.stringify(predeploy));
-  hub = await startTestHub({ dir, env });
+  hub = await startTestHub({ dir, ticks: true, env });
   base = hub.base;
   r = await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [] });
   ok("after restart the have answer is 0", r.status === 200 && r.json.have === 0, JSON.stringify(r.json));
@@ -351,11 +351,11 @@ try {
   const ownerStream = await openStream(base, owner, "owner");
   const readerStream = await openStream(base, reader, "readerA");
   ok("streams open", ownerStream.status === 200 && readerStream.status === 200);
-  await sleep(150);
   await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s9", total: 1, turns: [turn(0, "stream probe A")] });
   await sFetch(base, owner, "POST", "/session/chat", { project: "projB", session: "s9", total: 1, turns: [turn(0, "stream probe B")] });
   const streamPrompt = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "stream prompt", _op: "op-stream-prompt" });
-  await sleep(400);
+  // Frames arrive in order: a projB frame would be there before this last one.
+  await eventually(() => [ownerStream, readerStream].every(s => s.buf.includes('"chat.prompt"')), "the last frame on both streams");
   ok("owner stream sees chat.updated for both projects",
     ownerStream.buf.includes('"chat.updated"') && ownerStream.buf.includes('"projA"') && ownerStream.buf.includes('"projB"'));
   ok("owner stream sees chat.prompt", ownerStream.buf.includes('"chat.prompt"'));
@@ -376,18 +376,20 @@ try {
     (r.json.events || []).some(e => e.type === "chat.prompt.failed" && e.promptId === cancelledId && e.outcome === "cancelled"));
 
   // ---- offline: an unclaimed message waits for the next relay --------------
-  await sleep(1300);   // persist the held probe before restarting with a short queued TTL
+  await hub.tick("persist");
   const storedProbe = JSON.parse(readFileSync(join(dir, "bus.json"), "utf8")).sessionPrompts.find(p => p.id === probeId);
   ok("blank public held fields do not erase the stored blocked outcome and error",
     storedProbe?.outcome === "blocked" && storedProbe.error === "pane busy" && storedProbe.heldCount === 0, JSON.stringify(storedProbe));
   await hub.stop();
-  hub = await startTestHub({ dir, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300", RELAY_PERSIST_RETRY_BASE_MS: "100" } });
+  hub = await startTestHub({ dir, ticks: true, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300", RELAY_PERSIST_RETRY_BASE_MS: "100" } });
   base = hub.base;
   const phoneStream = await openStream(base, phone, "phone", "&audience=person");
   r = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "nobody home", _op: "op-expire" });
   const expId = r.json.id;
   ok("offline message queued", r.status === 200 && expId > 0, JSON.stringify(r.json));
-  await sleep(1300);   // past the 800ms TTL; the sweep (300ms) does the lazy read's work
+  await hub.tick("promptSweep", { later: 1300 });   // past the 800ms TTL
+  await hub.tick("persist");
+  await eventually(() => phoneStream.buf.includes('"chat.prompt.held"') && phoneStream.buf.includes(`"promptId":${expId},`), "the held signal");
   phoneStream.close();
   ok("the phone stream gets the held signal before any receipt poll",
     phoneStream.buf.split("\n").some(line => line.includes('"chat.prompt.held"') && line.includes(`"promptId":${expId},`)));
@@ -398,7 +400,7 @@ try {
   ok("one held event tells the phone to refresh the receipt",
     r.json.events.filter(e => e.promptId === expId && /offline/.test(e.heldReason)).length === 1);
   await hub.stop();
-  hub = await startTestHub({ dir, env });
+  hub = await startTestHub({ dir, ticks: true, env });
   base = hub.base;
   r = await sFetch(base, phone, "GET", `/session/prompt?id=${expId}`);
   ok("the offline message is still held after restart", r.json.held && /offline/.test(r.json.heldReason));
@@ -433,7 +435,7 @@ console.log("# photo attachments on the prompt queue");
 {
   const attachDir = mkdtempSync(join(tmpdir(), "trantor-12161-"));
   mkdirSync(join(attachDir, ".agent-bus"), { recursive: true });
-  let hub = await startTestHub({ dir: attachDir, env });
+  let hub = await startTestHub({ dir: attachDir, ticks: true, env });
   const attachmentsPath = join(attachDir, "attachments");
   try {
     let base = hub.base;
@@ -524,7 +526,7 @@ console.log("# photo attachments on the prompt queue");
     ok("the held photo remains fetchable", download.status === 200 && Buffer.from(await download.arrayBuffer()).equals(jpeg), `status ${download.status}`);
     r = await sFetch(base, owner, "POST", "/session/prompt/claim", { id: heldPhotoId, host: "mac" });
     ok("the held drill row is not claimable", r.status === 409, JSON.stringify(r.json));
-    await sleep(1100);
+    await hub.later(1100);
     await sFetch(base, owner, "POST", "/session/chat", { project: "projA", session: "s2", total: 0, turns: [], prompt: null, meta: { blocked: false } });
     r = await sFetch(base, phone, "GET", `/session/prompt?id=${heldPhotoId}`);
     ok("an eligible unblocked post requeues the held drill row", r.json.status === "queued" && !("held" in r.json), JSON.stringify(r.json));
@@ -579,9 +581,9 @@ console.log("# photo attachments on the prompt queue");
     r = await sFetch(base, phone, "POST", "/session/prompt", { project: "projA", text: "restart with photo", attachments: [{ name: "again.jpg", data: b64 }] });
     const survivor = r.json.id;
     writeFileSync(join(attachmentsPath, "999-0.jpg"), Buffer.from("stray"));
-    await sleep(1300);
+    await hub.tick("persist");
     await hub.stop();
-    hub = await startTestHub({ dir: attachDir, env });
+    hub = await startTestHub({ dir: attachDir, ticks: true, env });
     base = hub.base;
     try { files = readdirSync(attachmentsPath); } catch { files = []; }
     ok("a stray unreferenced file is swept at boot", !files.includes("999-0.jpg"), JSON.stringify(files));
@@ -602,14 +604,14 @@ console.log("# photo attachments on the prompt queue");
     const abandoned = r.json.id;
     ok("abandoned prompt queued with photo", r.status === 200 && abandoned > 0, JSON.stringify(r.json));
     await sFetch(base, owner, "POST", "/session/prompt/claim", { id: abandoned, host: "mac" });
-    await sleep(1300);   // let the JSON store's 1s persist tick land the claim before the kill
+    await hub.tick("persist");
     await hub.stop();
     const persisted = JSON.parse(readFileSync(join(attachDir, "bus.json"), "utf8"));
     persisted.sessionPrompts.find(p => p.id === abandoned).claimedAt = Date.now() - 301000;
     writeFileSync(join(attachDir, "bus.json"), JSON.stringify(persisted));
-    hub = await startTestHub({ dir: attachDir, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300" } });
+    hub = await startTestHub({ dir: attachDir, ticks: true, env: { ...env, RELAY_PROMPT_TTL_MS: "800", RELAY_PROMPT_SWEEP_MS: "300" } });
     base = hub.base;
-    await sleep(1300);
+    await hub.tick("promptSweep");
     r = await sFetch(base, phone, "GET", `/session/prompt?id=${abandoned}`);
     ok("a claimed-but-never-delivered prompt expires", r.json.status === "expired" && /never delivered/.test(r.json.error || ""), JSON.stringify(r.json));
     try { files = readdirSync(attachmentsPath); } catch { files = []; }
@@ -723,7 +725,7 @@ console.log("# ask push wiring on the chat mirror");
   const publish = (turns, session = "s1") => merge({ project: "askproj", session, total: turns.length, turns, host: "mac" });
   const r0 = await publish([askTurn(null)]);
   ok("publish with an unanswered ask returns ok", r0?.code === 200, JSON.stringify(r0));
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("one internal ask.opened event retains the first question text",
     pushed.length === 1 && pushed[0].type === "ask.opened" && pushed[0].toolId === "toolu_1"
     && pushed[0].project === "askproj" && pushed[0].question === "Ship it?" && pushed[0].by === "mac", JSON.stringify(pushed));
@@ -733,36 +735,36 @@ console.log("# ask push wiring on the chat mirror");
   ok("ask mirror updates the activity", activityUpdates.at(-1).aps["content-state"].state === "needs-you");
   const openUpdates = activityUpdates.length;
   await publish([askTurn(null)]);
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("republishing the same open ask does not re-alert", pushed.length === 1, `got ${pushed.length}`);
   ok("republishing sends neither APNs alert nor activity update",
     deliveries.length === 1 && activityUpdates.length === openUpdates);
   await publish([askTurn("Yes, ship it")]);
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("the block gaining an answer emits ask.answered once",
     pushed.length === 2 && pushed[1].type === "ask.answered" && pushed[1].toolId === "toolu_1", JSON.stringify(pushed));
   ok("answer sends one silent APNs clear", deliveries.length === 2
     && deliveries[1].aps["content-available"] === 1 && !deliveries[1].aps.alert);
   const answeredUpdates = activityUpdates.length;
   await publish([askTurn("Yes, ship it")]);
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("an answered block never re-alerts or re-clears", pushed.length === 2, `got ${pushed.length}`);
   ok("answered replay sends neither APNs clear nor activity update",
     deliveries.length === 2 && activityUpdates.length === answeredUpdates);
   // the kind:"ask" wire variant alerts too, keyed on toolId
   await publish([{ idx: 1, role: "assistant", blocks: [{ kind: "ask", toolId: "toolu_2", text: "Plain ask?" }] }]);
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("a kind:ask block retains text in its internal event",
     pushed.length === 3 && pushed[2].type === "ask.opened" && pushed[2].question === "Plain ask?", JSON.stringify(pushed[2]));
   ok("kind:ask APNs alert omits question text", deliveries.length === 3
     && !Object.hasOwn(deliveries[2], "question") && !JSON.stringify(deliveries).includes("Plain ask?"));
   // a session switch forgets the old asks; the same toolId alerts again under the new session
   await publish([askTurn(null)], "s2");
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("a session switch re-arms the dedupe", pushed.length === 4 && pushed[3].type === "ask.opened" && pushed[3].toolId === "toolu_1", `got ${pushed.length}`);
   ok("session switch sends exactly one new APNs alert", deliveries.length === 4);
   await publish([], "s3");
-  await sleep(20);
+  await new Promise(setImmediate);
   ok("empty session switch refreshes activity without an ask alert", pushed.length === 4
     && deliveries.length === 4 && activityUpdates.at(-1).aps["content-state"].state === "unavailable");
   ok("ask events never touch the audit log", !logged.some(t => String(t).startsWith("ask.")), logged.join(","));
@@ -782,7 +784,7 @@ console.log("# ask push wiring on the chat mirror");
   const prompt = { id: "elicitation-7", kind: "elicitation", title: "Continue anonymously?", text: "Choose how to continue",
     options: [{ id: "accept", label: "Accept" }, { id: "decline", label: "Decline" }], answerable: true, since: 123456 };
   await publish(prompt, true);
-  await sleep(0);
+  await new Promise(setImmediate);
   ok("a mirrored prompt emits ask.opened keyed by prompt.id", notifications.length === 1
     && notifications[0].type === "ask.opened" && notifications[0].toolId === prompt.id && notifications[0].question === prompt.title, JSON.stringify(notifications));
   const rows = rt.listNotificationAsks();
@@ -790,10 +792,10 @@ console.log("# ask push wiring on the chat mirror");
     && rows[0].toolId === prompt.id && rows[0].session === "s" && rows[0].ts === prompt.since, JSON.stringify(rows));
   ok("notification lookup resolves the mirrored prompt's session", rt.findNotificationAsk("generic", prompt.id)?.session === "s");
   await publish(prompt, true);
-  await sleep(0);
+  await new Promise(setImmediate);
   ok("republishing a mirrored prompt does not re-alert", notifications.length === 1, JSON.stringify(notifications));
   await publish(null, false);
-  await sleep(0);
+  await new Promise(setImmediate);
   ok("clearing a mirrored prompt emits ask.answered and removes its Now row", notifications.length === 2
     && notifications[1].type === "ask.answered" && notifications[1].toolId === prompt.id
     && rt.listNotificationAsks().length === 0 && rt.findNotificationAsk("generic", prompt.id) === null, JSON.stringify(notifications));

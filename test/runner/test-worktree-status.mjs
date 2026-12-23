@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { eventually } from "../lib/waits.mjs";
 import { createWorktreeStatusReporter, WORKTREE_SCAN_MS, worktreeSnapshot } from "../../lib/worktree-status.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -16,14 +17,6 @@ function git(cwd, ...args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
-}
-
-async function waitFor(condition, message) {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) assert.fail(message);
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
 }
 
 async function gitAsync(cwd, args) {
@@ -54,14 +47,15 @@ test("an edit burst produces one debounced worktree report", async t => {
   assert.equal(WORKTREE_SCAN_MS, 3000);
   const cwd = fs.mkdtempSync(join(outputDir, "worktree-status-"));
   const reports = [];
-  let numstatRuns = 0;
+  let numstatRuns = 0, scans = 0;
+  const moreScans = count => { const from = scans; return eventually(() => scans >= from + count, `${count} more scans`); };
   const reporter = createWorktreeStatusReporter({
     cwd, seat: "kimi-9", project: "trantor", machine: "remotehost",
     scanMs: 20, debounceMs: 150,
-    collect: options => worktreeSnapshot({ ...options, runGit: async (dir, args) => {
+    collect: options => { scans++; return worktreeSnapshot({ ...options, runGit: async (dir, args) => {
       if (args[0] === "diff" && args.includes("--numstat")) numstatRuns++;
       return gitAsync(dir, args);
-    } }),
+    } }); },
     post: async status => { reports.push(status); },
   });
   t.after(() => {
@@ -78,20 +72,20 @@ test("an edit burst produces one debounced worktree report", async t => {
   const head = git(cwd, "rev-parse", "HEAD");
 
   reporter.start();
-  await waitFor(() => reports.length === 1, "initial clean snapshot was not reported");
+  await eventually(() => reports.length === 1, "the report of the clean tree");
   assert.equal(reports[0].fileCount, 0);
   assert.equal(reports[0].branch, "seat/kimi-9");
   assert.equal(reports[0].ahead, null);
   assert.equal(numstatRuns, 1);
-  await new Promise(resolve => setTimeout(resolve, 120));
+  await moreScans(3);
   assert.equal(numstatRuns, 1, "unchanged porcelain scans must not run numstat");
 
   fs.writeFileSync(join(cwd, "alpha.txt"), "one\ntwo\n");
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await moreScans(1);
   fs.writeFileSync(join(cwd, "beta.txt"), "new\nfile\n");
-  await waitFor(() => reports.length === 2, "edit burst was not reported");
+  await eventually(() => reports.length === 2, "the report of the edit burst");
   const numstatAfterEdit = numstatRuns;
-  await new Promise(resolve => setTimeout(resolve, 250));
+  await moreScans(8);
   assert.equal(reports.length, 2, "the edit burst must not produce duplicate reports");
   assert.equal(numstatRuns, numstatAfterEdit, "unchanged scans after an edit must not run numstat");
 

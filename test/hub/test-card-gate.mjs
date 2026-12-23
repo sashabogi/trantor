@@ -36,7 +36,7 @@ async function enroll(name, kind, extra = {}) {
   await post(identity, "/register", { session: name, project, kind, ...extra });
   return identity;
 }
-const boot = () => startTestHub({ dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
+const boot = () => startTestHub({ ticks: true, dir, env: { AGENT_BUS_DIR: busDir, RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" } });
 
 before(async () => {
   hub = await boot();
@@ -91,7 +91,7 @@ test("G4: a seat that unregisters and comes back as an orchestrator is still a s
   await post(seat, "/register", { session: SEAT, project, kind: "orch" });
   assert.equal((await change(seat)).status, 403);
   assert.equal((await post(seat, "/task", { project, title: "mine", gate: "true", by: ORCH })).status, 403);
-  await new Promise(done => setTimeout(done, 1200));
+  await hub.tick("persist");
   await hub.stop(); hub = await boot();
   await post(seat, "/unregister", { session: SEAT, project });
   await post(seat, "/register", { session: SEAT, project, kind: "orch" });
@@ -220,7 +220,7 @@ test("the command line reads and turns the switch", async () => {
 
 test("the check survives a hub restart", async () => {
   const t = await make();
-  await new Promise(done => setTimeout(done, 1200));
+  await hub.tick("persist");
   await hub.stop(); hub = await boot();
   assert.equal((await card(t.id)).gate, "node test/x.mjs");
 });

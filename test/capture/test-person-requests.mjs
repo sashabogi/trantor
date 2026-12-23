@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { startTestHub } from "../lib/test-hub.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { drillEnv } from "../drill-env.mjs";
+import { hubSaved } from "../lib/hub-saved.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -34,8 +35,8 @@ async function cli(args) {
   assert.equal(code, 0, stdout + stderr);
   return JSON.parse(stdout);
 }
-async function stop() {
-  await new Promise(resolve => setTimeout(resolve, 1200));
+async function stop({ save = true } = {}) {
+  if (save) await hubSaved(hub);
   const closed = once(hub.proc, "close");
   hub.proc.kill();
   await closed;
@@ -151,7 +152,7 @@ try {
   await api("/task/update", { id: capture.task.id, status: "done", by: "orch:demo", note });
   const status = await api(`/capture/status?project=demo&cards=${capture.task.id}`);
   check("status exposes close evidence as checked", () => assert.equal(status.cards[0].checked, note));
-  await stop();
+  await stop({ save: false });
   hub = await startTestHub({ dir: join(dir, "auth"), env: { RELAY_AUTH: "enforce", RELAY_ENROLL: "invite", RELAY_BOOTSTRAP_TOKEN: "requests-test-bootstrap" } });
   const signed = async (identity, path, data, expected = 200) => {
     const body = JSON.stringify(data), method = data === undefined ? "GET" : "POST";
@@ -183,6 +184,6 @@ try {
   });
   console.log(`person requests: ${checks} checks passed`);
 } finally {
-  if (hub?.proc.exitCode === null && hub.proc.signalCode === null) await stop();
+  if (hub?.proc.exitCode === null && hub.proc.signalCode === null) await stop({ save: false });
   rmSync(dir, { recursive: true, force: true });
 }

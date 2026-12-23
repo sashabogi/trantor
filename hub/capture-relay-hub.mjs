@@ -4,7 +4,7 @@ import { routeMessages } from "./routes/messages.mjs";
 import { reconcileCaptureAvailability } from "./capture-availability.mjs";
 import { captureStatus, captureStatuses } from "../lib/capture/status.mjs";
 import { handoffMessage } from "../lib/capture/handoff.mjs";
-import { registeredOrchestrator } from "../lib/orchestrator-target.mjs";
+import { projectOrchestrator } from "./project-lead.mjs";
 import { routePeople } from "./people.mjs";
 import { asString } from "../lib/decode.mjs";
 
@@ -57,7 +57,7 @@ export function createCaptureRelayHub(ctx) {
       const result = (await request("/intake/announce", { by, session })).body;
       receipt.message = { state: "done", id: result.id };
     } else {
-      const to = registeredOrchestrator(ctx.state.peers, { project: session.project, session: by });
+      const to = projectOrchestrator(ctx, session.project, { except: by }).session;
       if (!to) throw refusal("No project orchestrator registered");
       const result = (await request("/send", { project: session.project, from: by, to,
         key: `capture:${session.id}`, kind: "delivery", text: handoffMessage(session.title, Object.values(receipt.tickets).map(row => row.card), bundle) })).body;

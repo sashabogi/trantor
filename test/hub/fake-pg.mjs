@@ -4,9 +4,9 @@ const seed = JSON.parse(readFileSync(process.env.RELAY_TEST_PG_SEED, "utf8"));
 const noop = async () => ({ rows: [], rowCount: 1 });
 
 class FakePool {
-  async query(sql) {
-    if (sql === "BEGIN") appendFileSync(process.env.RELAY_TEST_PG_WRITES, "saveDelta\n");
-    if (sql.startsWith("INSERT INTO tasks(")) appendFileSync(process.env.RELAY_TEST_PG_WRITES, "task-upsert\n");
+  async query(sql, args = []) {
+    const words = sql.trim().replace(/\s+/g, " ").slice(0, 60);
+    appendFileSync(process.env.RELAY_TEST_PG_WRITES, `${Buffer.byteLength(sql + JSON.stringify(args))} ${words}\n`);
     if (sql.includes("SELECT * FROM tasks")) return { rows: seed.tasks };
     if (sql.includes("SELECT * FROM peers")) return { rows: seed.peers };
     if (sql.includes("SELECT * FROM events")) return { rows: seed.events };

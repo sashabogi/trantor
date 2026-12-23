@@ -16,9 +16,9 @@ import { createPublicGate } from "./hub/public.mjs";
 import { checkCaptureDeadlines } from "./hub/capture-progress.mjs";
 import { createEventRuntime } from "./hub/events.mjs";
 import { createReaper } from "./hub/reaper.mjs";
+import { mergeFinishedSubagents } from "./hub/subagent-cards.mjs";
 import { createDuty } from "./hub/duty.mjs";
 import { createOverseer } from "./hub/overseer.mjs";
-import { runStoreMigrations } from "./hub/migrations.mjs";
 import { derivePhases } from "./hub/phases.mjs";
 import { orchestrationPolicies } from "./lib/orchestration.mjs";
 import { createLeases, fileLeases, postgresLeases, routeLease, withLease } from "./hub/orchestrator-leases.mjs";
@@ -26,14 +26,12 @@ import { routeAdmin } from "./hub/routes/admin.mjs";
 import { routeCards } from "./hub/routes/cards.mjs";
 import { routeProposals } from "./hub/routes/proposals.mjs";
 import { routeRequests } from "./hub/routes/requests.mjs";
-import { convertRequests } from "./hub/requests-convert.mjs";
 import { routeInsights } from "./hub/routes/insights.mjs";
 import { routeMessages } from "./hub/routes/messages.mjs";
 import { routeGitPolicy } from "./hub/routes/git-policy.mjs";
 import { routeSeatChecks } from "./hub/routes/seat-checks.mjs";
 import { routeTryAnswer } from "./hub/routes/try-answer.mjs";
 import { routeReviews } from "./hub/routes/reviews.mjs";
-import { migrateReviews } from "./hub/review-store.mjs";
 import { createLiveActivities } from "./hub/live-activities.mjs";
 import { routeLiveActivities } from "./hub/routes/live-activities.mjs";
 import { routeNotifications } from "./hub/routes/notifications.mjs";
@@ -88,7 +86,9 @@ const CONTRACT_ABANDON_MS = Number(process.env.RELAY_CONTRACT_ABANDON_MS || 60 *
 const CONTRACT_WINDOW_MS = Number(process.env.RELAY_CONTRACT_WINDOW_MS || 24 * 60 * 60 * 1000);
 const OVERSEER_TICK_MS = Number(process.env.RELAY_OVERSEER_TICK_MS || 30 * 1000);
 
-if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+// The smoke runs beside a live hub on the same data, so it only reads.
+const SMOKE = process.argv.includes("--smoke");
+if (!SMOKE && !existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
 const hostName = String(HOST || "").toLowerCase();
 const LOOPBACK_BIND = hostName === "localhost" || hostName === "::1" || hostName === "[::1]" || hostName.startsWith("127.");
 if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
@@ -97,14 +97,15 @@ if (!LOOPBACK_BIND && AUTH_MODE !== "enforce") {
 }
 
 const diagnostics = createHubDiagnostics();
-const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics });
+const store = await createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics, readOnly: SMOKE });
 const policies = orchestrationPolicies();
 let leases;
 if (policies.size) {
   if (AUTH_MODE !== "enforce") throw new Error("Orchestrator leases require enforced authentication");
   if (PG_URL && !store.durableStore) throw new Error("Orchestrator lease database unavailable");
-  const records = store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
+  const records = SMOKE ? null : store.durableStore ? await postgresLeases(store.durableStore.pool, ORG_ID) : fileLeases(DATA + ".leases");
   leases = createLeases({ policies, store: records });
+  await leases.load();
 }
 const seenNonces = new Map();
 const authRuntime = createAuthRuntime({
@@ -114,19 +115,23 @@ const authRuntime = createAuthRuntime({
 const notifier = createNotifier({ state: store.state, markDirty: store.markDirty, canRead: authRuntime.canRead });
 const events = createEventRuntime({ state: store.state, markDirty: store.markDirty, AUTH_MODE, ONLINE_MS, canon: authRuntime.canon, scopeAllows: authRuntime.scopeAllows, notifier, leases });
 const relayMeter = createRelayMeter({ appendEvent: events.appendEvent, now: events.now });
-runStoreMigrations({ ...store, subFp: authRuntime.subFp });
-if (migrateReviews(store.state)) { store.markDirty(); store.persist(); }
-if (convertRequests(store.state)) { store.markDirty(); store.persist(); }
-if (process.argv.includes("--smoke")) {
+if (SMOKE) {
   // The smoke exists to refuse a restart that would boot into a broken store: a configured pg
   // store that did not come up is a failure, not a fallback.
   const storeFailed = STORE_KIND === "pg" && !store.durableStore;
+  const waiting = store.durableStore?.waitingSteps.length;
   await store.durableStore?.close?.();
   process.stderr.write(storeFailed
     ? `[trantor] hub smoke FAILED: store ${STORE_KIND} did not initialise\n`
-    : `[trantor] hub smoke ok (store: ${STORE_KIND})\n`);
+    : `[trantor] hub smoke ok (store: ${STORE_KIND}${waiting ? `, ${waiting} database steps run at the start` : ""})\n`);
   process.exit(storeFailed ? 1 : 0);
 }
+const mergeSubagentCards = () => {
+  if (mergeFinishedSubagents(store.state, authRuntime.subFp)) store.markDirty();
+};
+mergeSubagentCards();
+setInterval(mergeSubagentCards, Number(process.env.RELAY_SUBAGENT_MERGE_MS || 3_600_000)).unref();
+await store.persist();
 const duty = createDuty({
   state: store.state, now: events.now, appendEvent: events.appendEvent,
   appendTaskLog: store.appendTaskLog, copyTask: store.copyTask, canon: authRuntime.canon,
@@ -203,10 +208,11 @@ context.queueProjectStart = sessionChat.queueProjectStart;
 context.cancelPrompt = sessionChat.cancelPrompt;
 context.forgetChat = sessionChat.forgetChat;
 context.machineReports = sessionChat.machineReports;
-setInterval(() => {
+const captureTick = () => {
   try { reconcileCaptureAvailability(context); }
   catch (error) { console.error(`[trantor] Capture session check failed, retrying: ${error.message}`); }
-}, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
+};
+setInterval(captureTick, Number(process.env.RELAY_CAPTURE_TICK_MS || 30_000)).unref();
 const liveActivities = createLiveActivities({ state: store.state, markDirty: store.markDirty,
   canRead: authRuntime.canRead, notifier, listHolds: () => overseer.listHolds(),
   listAsks: () => sessionChat.listNotificationAsks() });
@@ -289,6 +295,8 @@ function requestHandler(runtime, ctx, gate = null) {
       };
       if (!ctx.leases || req.method !== "POST") return await run();
       const project = runtime.projectFromRequest(P, q, b0, req.method);
+      // A second hub on the same database may have given the lease to another host.
+      if (ctx.leases.policies.has(project)) await ctx.leases.view(project);
       return await withLease({ ctx, auth, path: P, input: b0, project, res }, run);
     } catch (error) {
       if (error.code === "stale_orchestrator") return runtime.json(res, 409, { code: error.code, error: error.message });

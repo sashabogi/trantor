@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { owedDropReason } from "../../lib/owed-queue.mjs";
 import { createSeatChecks, owedRows } from "../../lib/seat-checks/loop.mjs";
+import { closeStart, markStart } from "../../lib/seat-checks/start.mjs";
 
 const ME = "codex:p", ORCH = "orch:p", CARD = 7;
 const order = (id = 5) => ({ id, from: ORCH, to: ME, kind: "contract", text: "contract: #7", ts: id });
@@ -112,11 +113,70 @@ test("red then fixed: the seat is woken, the assigner hears only the end, thread
   assert.deepEqual(w.runs.map(r => r.askBase), [true, false], "the base is looked at once");
 });
 
+test("#17871: the work is counted from its own start, over repairs, restarts and a turn that is tried again", async () => {
+  const w = world([red, { outcome: "green", exit: 0 }, { outcome: "green", exit: 0 }]);
+  const head = () => w.git("rev-parse", "HEAD");
+  const commit = () => w.git("commit", "-q", "--allow-empty", "-m", "more");
+  const start = head();
+  assert.match(await w.checks.turnStarts(CARD), /check on card #7 runs by itself/);
+  commit();
+  w.checks = w.start();
+  await w.checks.turnStarts(CARD);
+  commit();
+  await w.turn();
+  await w.checks.turnStarts(CARD);
+  await w.repair();
+  assert.deepEqual(w.runs.map(r => r.base), [start, start], "the commit of an earlier card is not this work");
+  const next = head();
+  await w.checks.turnStarts(CARD);
+  commit();
+  await w.turn([order(9)]);
+  assert.equal(w.runs[2].base, next, "a told result ends the work");
+});
+
+test("#17871: a base later than the start wins, and work without a known start is counted from the main line", async () => {
+  const w = world();
+  await w.turn();
+  assert.equal(w.runs[0].base, w.git("rev-parse", "main"));
+  await w.checks.turnStarts(CARD);
+  w.git("commit", "-q", "--allow-empty", "-m", "base of the contract");
+  const base = w.git("rev-parse", "HEAD");
+  w.git("commit", "-q", "--allow-empty", "-m", "more");
+  await w.turn([order(9)], { base });
+  assert.equal(w.runs[1].base, base);
+});
+
+test("#17871: a result told late does not end the work of a turn that began meanwhile", () => {
+  const starts = {};
+  markStart(starts, CARD, "a");
+  const turns = starts[CARD].turns;
+  markStart(starts, CARD, "b");
+  closeStart(starts, CARD, turns);
+  assert.equal(starts[CARD].sha, "a");
+  closeStart(starts, CARD, turns + 1);
+  assert.deepEqual(starts, {});
+});
+
+test("#17871: the seat is told that a result follows only when one does", async () => {
+  const w = world();
+  delete w.task.gate;
+  assert.equal(await w.checks.turnStarts(CARD), "");
+  w.task.gate = "npm test";
+  assert.equal(await w.checks.turnStarts(0), "");
+  assert.match(await w.checks.turnStarts(CARD), /cannot finish/);
+  w.down = true;
+  assert.equal(await w.checks.turnStarts(CARD), "", "a silent hub promises nothing");
+  const off = world();
+  off.on = false;
+  assert.equal(await off.checks.turnStarts(CARD), "");
+  assert.equal(existsSync(join(off.busDir, "seat-checks")), false);
+});
+
 test("three reds: exactly one message with all three results, card in failed, seat left alone", async () => {
   const w = world([{ ...red, baseRed: true }, red, red]);
   await w.turn(); await w.repair(); await w.repair();
   assert.equal(w.sent.length, 1);
-  assert.match(w.sent[0].text, /failed 3 times[\s\S]*1\. [\s\S]*2\. [\s\S]*3\. [\s\S]*also failed before your change/);
+  assert.match(w.sent[0].text, /failed 3 times[\s\S]*1\. [\s\S]*2\. [\s\S]*3\. [\s\S]*Before this work the check failed too/);
   assert.equal(w.task.status, "failed");
   assert.deepEqual(w.pending, []);
   await w.turn([order(9)]);

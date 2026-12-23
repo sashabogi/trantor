@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { runInContext } from "node:vm";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { ended } from "../lib/waits.mjs";
 import { machineLabel } from "../../lib/machine-label.mjs";
 import { runnerAccountIdentity, providerSubject } from "../../lib/dispatcher/accounts.mjs";
 import { createRunnerContext, evalRunTurn, KIMI_CLI_SOURCE, RUNNER_SOURCE, RUN_TURN_SOURCE } from "./runner-globals.mjs";
@@ -114,11 +115,11 @@ echo 'the long turn is still working and its presence must remain online past th
   assert.equal(status.branch, "seat/kimi");
   assert.equal(status.machine, "Workstation-A");
   assert.equal(peer.machine, status.machine, "presence and worktree reports must use the same machine evidence id");
-  const ended = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
-  assert.equal(ended.phase, "idle");
-  await new Promise(resolve => setTimeout(resolve, 500));
+  const atEnd = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
+  assert.equal(atEnd.phase, "idle");
+  await ended(watchdog);   // it sends the heartbeat
   const later = (await (await fetch(`${hub.base}/peers`)).json()).peers.find(row => row.session === session);
-  assert.equal(later.lastSeen, ended.lastSeen, "the heartbeat must stop when the turn ends");
+  assert.equal(later.lastSeen, atEnd.lastSeen, "the heartbeat must stop when the turn ends");
 });
 
 test("managed attempts default to a 30s watchdog heartbeat independent of the blocking turn", () => {

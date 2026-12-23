@@ -9,11 +9,11 @@ import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, rmSync 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { drillEnv } from "../drill-env.mjs";
+import { whileRunning, morePolls, stopRunner } from "../lib/drill-waits.mjs";
 import { contractBase, baseLine } from "../../bin/crew-payload.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor base-sha drill (#7754)");
@@ -87,7 +87,7 @@ const PROJ = "tt-base";
 
 // The fake seat logs the prompt it was handed and resolves the prompt's base line from ITS cwd —
 // the seat worktree the runner made under HOME — exactly as a real seat would with git cat-file.
-async function drill(messages, { waitMs = 8000, onFirstPoll = null } = {}) {
+async function drill(messages, { until = r => r.wakeTurns.length > 0, onFirstPoll = null } = {}) {
   queued = messages; served = 0; sent = []; moves = []; beforeFirstPoll = onFirstPoll;
   const HOME = join(W, `home-${Date.now()}`);
   mkdirSync(join(HOME, ".agent-bus"), { recursive: true });
@@ -110,12 +110,15 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       CREW_KICKOFF: "say hi and end your turn" },
   });
-  await sleep(waitMs);
-  runner.kill("SIGKILL"); await sleep(150);
-  const log = read(LOGF);
-  const turns = log.split("===TURN===").filter(t => t.trim());
+  const view = () => {
+    const log = read(LOGF), turns = log.split("===TURN===").filter(t => t.trim());
+    return { log, turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sent, moves };
+  };
+  await whileRunning(runner, () => until(view()), "the outcome of the contract");
+  await morePolls(runner, () => served, 4);   // back at the bus: the turn has ended and no other followed
+  await stopRunner(runner);
   beforeFirstPoll = null;
-  return { log, turns, wakeTurns: turns.filter(t => t.includes("NEW BUS MESSAGE")), sent, moves };
+  return view();
 }
 
 // ---- drill 1: the fallback fetches origin/main after the seat worktree was initialized -------------
@@ -138,7 +141,8 @@ console.log("\n## the contract fallback fetches the current origin/main");
 // ---- drill 2: an explicit base this worktree cannot resolve -> blocked + report, no turn ----------
 console.log("\n## an unresolvable base blocks the card");
 {
-  const r = await drill([{ text: `contract: card #7002, build it\nbase: ${GHOST}` }]);
+  const r = await drill([{ text: `contract: card #7002, build it\nbase: ${GHOST}` }],
+    { until: r => r.moves.some(m => m.status === "blocked") && r.sent.some(m => /^cannot resolve base/.test(m.text || "")) });
   ok("no model turn is spent on it", r.wakeTurns.length === 0, `${r.wakeTurns.length} wake turn(s)`);
   const blocked = r.moves.find(m => Number(m.id) === 7002 && m.status === "blocked");
   ok("#7002 is moved to blocked with the reason in the note", !!blocked && new RegExp(`^cannot resolve base ${GHOST}`).test(blocked.note || ""), JSON.stringify(r.moves));

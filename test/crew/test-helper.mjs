@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { assertHerdrIsolated } from "../lib/herdr-stub.mjs";
 import { runHelper } from "../../bin/helper-runner.mjs";
 import { helperCommand } from "../../bin/helper.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
+import { ended } from "../lib/waits.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const output = join(root, ".agent-bus-out");
@@ -122,26 +124,16 @@ try {
   const child = spawn("/bin/sh", ["-c", command], { detached: true, env, stdio: ["ignore", "pipe", "pipe"] });
   try {
     let output = "";
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("helper did not finish")), 5000);
-      child.stdout.on("data", data => {
-        output += data;
-        if (output.includes("helper finished, exit 9")) { clearTimeout(timer); resolve(); }
-      });
-      child.on("error", error => { clearTimeout(timer); reject(error); });
-    });
+    child.stdout.on("data", data => { output += data; });
+    await whileRunning(child, () => output.includes("helper finished, exit 9"), "the helper to finish", () => output);
     assert.ok(output.includes("literal ' $(value)"));
     assert.equal(child.exitCode, null);
-    // #14264: poll for the idle report with a deadline; a fixed 100ms sleep raced a loaded runner.
-    const reported = () => calls().some(a => a[1] === "report-agent" && a.includes("idle"));
-    for (const end = Date.now() + 5000; !reported() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.ok(reported());
+    await whileRunning(child, () => calls().some(a => a[1] === "report-agent" && a.includes("idle")), "the idle report");
     assert.match(readFileSync(state, "utf8"), /check · exit 9 · \d+s/);
     console.log(`ok ${++passed} - finished helper preserves output, exit code and its open pane`);
   } finally {
-    const exited = new Promise(resolve => child.once("exit", resolve));
     process.kill(-child.pid, "SIGKILL");
-    await exited;
+    await ended(child);
   }
   await runHelper("live", ["/bin/sh", "-c", "exit 3"], env, 20);
   assert.ok(!readFileSync(state, "utf8").includes("\tlive\t"));

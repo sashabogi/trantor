@@ -4,7 +4,6 @@
 // "agent", so every peer went crew and test-discovery's real intruder was never warned about.
 // A kindless row is an intruder even when enrolled "agent" — beat stamping keeps rows stamped.
 import { createOverseer } from "../../hub/overseer.mjs";
-import { setTimeout as sleep } from "node:timers/promises";
 
 let pass = 0, fail = 0;
 const ok = (n, c, e = "") => { if (c) { pass++; console.log(`  ✓ ${n}`); } else { fail++; console.log(`  ✗ ${n}${e ? " — " + e : ""}`); } };
@@ -32,8 +31,6 @@ const o = createOverseer({
   appendEvent: (type, project, from, extra) => { if (type === "overseer.warn") warns.push({ type, project, ...extra }); },
   markDirty: () => {}, duty,
 });
-// The engine + the same-project rule load by dynamic import; the tick is a no-op until they land.
-for (let i = 0; i < 100 && (!o.engine || !o.sameProject); i++) await sleep(20);
 ok("the overseer engine and the same-project rule loaded", !!o.engine && !!o.sameProject);
 
 ok("peerKindOf: the row's own kind, verbatim",

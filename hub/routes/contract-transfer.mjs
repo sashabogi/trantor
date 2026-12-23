@@ -1,4 +1,5 @@
 import { requestFor } from "../requests.mjs";
+import { isOrchestrator } from "../project-lead.mjs";
 
 function heldMessages(ctx, source, project, pendingIds) {
   const ids = new Set(pendingIds);
@@ -29,7 +30,7 @@ export async function routeContractTransfer({ req, res, q, P, auth, ctx }) {
   // Human crew controllers retain swaps inside their write scope; kind alone grants no access.
   const selfRescue = signer === from && b.redeliver === true && b.readySession === to
     && /parked.*exhausted/i.test(ctx.state.peers[from]?.status || "");
-  if (signer && !owner && !humanWriter && ctx.state.peers[signer]?.kind !== "orch" && !selfRescue) {
+  if (signer && !owner && !humanWriter && !isOrchestrator(ctx, project, signer) && !selfRescue) {
     return ctx.json(res, 403, { error: "only the project's orchestrator or a human with write scope can swap seats" });
   }
   const messages = heldMessages(ctx, from, project, b.pendingIds || []);

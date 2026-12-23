@@ -8,6 +8,7 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { drillEnv } from "../drill-env.mjs";
 import { orchestratorBrief } from "../../lib/dispatcher/preflight.mjs";
 import { generate, signRequest } from "../../lib/identity.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 mkdirSync(join(root, ".agent-bus-out"), { recursive: true });
@@ -38,15 +39,7 @@ async function stop() {
   hub.proc.kill();
   await closed;
 }
-async function persisted(predicate) {
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    try { if (predicate(JSON.parse(readFileSync(join(dir, "bus.json"), "utf8")))) return; }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  throw new Error("Hub did not persist redirect");
-}
+const persisted = predicate => eventually(() => predicate(JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"))), "the hub to save the redirect");
 try {
   hub = await startTestHub({ dir });
   const people = [{ id: "sam", name: "Sam", roles: ["design"], about: "Design", projects: ["demo"] },

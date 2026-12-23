@@ -8,7 +8,6 @@ import { startTestHub } from "../lib/test-hub.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = "") => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${detail}`); } };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const mk = (base) => ({
   post: (p, b) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(r => r.json()),
   get: (p) => fetch(base + p).then(r => r.json()),
@@ -17,8 +16,8 @@ const mk = (base) => ({
 console.log("# trantor stale-card reaper + sweep tests");
 
 // ── Hub A: the automatic reaper (offline owner → stale; focus → done) with tiny windows ─────────────
-const hubA = await startTestHub({
-  env: { RELAY_ONLINE_MS: "250", RELAY_REAP_GRACE_MS: "250", RELAY_FOCUS_OFFLINE_MS: "250", RELAY_REAP_INTERVAL_MS: "120" },
+const hubA = await startTestHub({ ticks: true,
+  env: { RELAY_ONLINE_MS: "250", RELAY_REAP_GRACE_MS: "250", RELAY_FOCUS_OFFLINE_MS: "250" },
 });
 try {
   const A = mk(hubA.base); const PROJ = "reapA";
@@ -39,8 +38,8 @@ try {
   let f = (await tasksFor()).filter(t => t.source === "session");
   ok("focus card starts doing", f[0]?.status === "doing", `(got "${f[0]?.status}")`);
 
-  // wait past ONLINE_MS + REAP_GRACE_MS + a couple reaper ticks — NO reads that could trigger prunePeers
-  await sleep(900);
+  // past ONLINE_MS + REAP_GRACE_MS, with NO reads that could trigger prunePeers
+  await hubA.tick("reapStaleCards", { later: 900 });
   const after = await tasksFor();
   const work = after.find(t => t.id === wid);
   ok("offline-owner doing card → stale", work?.status === "stale", `(got "${work?.status}")`);
@@ -65,7 +64,7 @@ try {
       : request(path) });
     ok("older hub status gets history without losing thread", legacy.tickets[0].stalled && legacy.tickets[0].status === "doing" && legacy.tickets[0].thread[0] === 1);
     await A.post("/register", { session: "codex:reapA", project: PROJ });
-    await sleep(190);
+    await hubA.tick("reapStaleCards");
     const returned = (await tasksFor()).find(task => task.id === wid);
     ok("returning owner restores doing and clears reaped marker", returned.status === "doing" && !returned._reaped);
     ok("recovery recorded in history", returned.history.at(-1).from === "stale" && returned.history.at(-1).to === "doing");
@@ -76,8 +75,8 @@ try {
 finally { await hubA.stop(); }
 
 // ── Hub B: the reaper must NOT touch a card whose owner is still ONLINE ──────────────────────────────
-const hubB = await startTestHub({
-  env: { RELAY_ONLINE_MS: "8000", RELAY_TODO_STALE_MS: "100", RELAY_REAP_GRACE_MS: "200", RELAY_REAP_INTERVAL_MS: "120" },
+const hubB = await startTestHub({ ticks: true,
+  env: { RELAY_ONLINE_MS: "8000", RELAY_TODO_STALE_MS: "100", RELAY_REAP_GRACE_MS: "200" },
 });
 try {
   const B = mk(hubB.base); const PROJ = "reapB";
@@ -85,7 +84,8 @@ try {
   const wid = c?.task?.id;
   const queued = await B.post("/task", { project: PROJ, title: "old todo", status: "todo", assignee: "codex:reapB", by: "codex:reapB" });
   // owner stays online (ONLINE_MS 8s ≫ test); grace is 200ms so the reaper WILL consider it, and must skip it
-  await sleep(700);
+  await hubB.tick("reapStaleCards", { later: 700 });
+  await hubB.tick("reapStaleCards");
   const tasks = (await B.get(`/tasks?project=${PROJ}`)).tasks;
   const expired = tasks.find(t => t.id === queued.task.id);
   ok("an online owner does not reverse age expiry", expired.status === "stale" && expired.history.filter(move => move.to === "stale").length === 1);
@@ -95,9 +95,9 @@ try {
 finally { await hubB.stop(); }
 
 // ── Hub C: manual /sweep — preview (dryRun), real move, project scoping, and triage OUT of stale ─────
-// Keep owners online through multiple reaper ticks after the manual sweep.
-const hubC = await startTestHub({
-  env: { RELAY_ONLINE_MS: "999999", RELAY_REAP_GRACE_MS: "999999", RELAY_REAP_INTERVAL_MS: "100" },
+// Keep owners online through the reaper tick after the manual sweep.
+const hubC = await startTestHub({ ticks: true,
+  env: { RELAY_ONLINE_MS: "999999", RELAY_REAP_GRACE_MS: "999999" },
 });
 try {
   const C = mk(hubC.base);
@@ -119,7 +119,7 @@ try {
   // real sweep of swA
   const real = await C.post("/sweep", { project: "swA", olderMs: 0, by: "host:swA" });
   ok("real sweep stales 3 cards", real?.swept === 3, `(got ${real?.swept})`);
-  await sleep(250);
+  await hubC.tick("reapStaleCards");
   swA = (await C.get("/tasks?project=swA")).tasks;
   ok("both doing cards are now stale", swA.filter(t => t.status === "stale").length === 3);
   ok("the done card is untouched", swA.find(t => t.title === "already done")?.status === "done");

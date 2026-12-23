@@ -2,8 +2,8 @@
 // and the project's orchestrator gets it as one message. The card itself is not moved.
 import { z } from "zod";
 import { assertNoSecrets } from "../../lib/scrub.mjs";
-import { registeredOrchestrator } from "../../lib/orchestrator-target.mjs";
 import { problem, refuse } from "../card-try.mjs";
+import { projectOrchestrator } from "../project-lead.mjs";
 import { requestFor, settleRequest } from "../requests.mjs";
 import { sendMessage } from "../send-message.mjs";
 
@@ -13,14 +13,6 @@ const answerFields = z.object({ ok: z.boolean(), tryId: z.string().max(80).optio
 // The hub's person check is by route and lets an unsigned caller of a warn hub through. This one does not.
 function mayAnswer({ AUTH_MODE, scopeAllows }, auth, project) {
   return AUTH_MODE === "off" || (!auth?.warning && auth?.identity?.kind === "human" && scopeAllows(auth.identity, project, "approver"));
-}
-
-async function orchestratorOf(ctx, project) {
-  if (ctx.leases?.policies.has(project)) {
-    const holder = await ctx.leases.view(project);
-    if (holder.state === "held" && holder.session) return holder.session;
-  }
-  return registeredOrchestrator(ctx.state.peers, { project });
 }
 
 function messageText(card, { what, build }, { ok, text }) {
@@ -61,7 +53,7 @@ export async function answerTry(ctx, auth, input) {
   const answer = parsed.data;
   if (!answer.ok && !answer.text) return refuse(400, "say what is not right");
   if (!assertNoSecrets(answer.text).ok) return refuse(400, "the answer holds something that looks like a key or token");
-  const to = await orchestratorOf(ctx, project);
+  const to = projectOrchestrator(ctx, project).session;
 
   // No waiting from here on: two taps at once are taken one after the other.
   const found = state.tasks.find(t => t.id === Number(input.id));

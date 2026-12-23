@@ -11,6 +11,7 @@ import { startTestHub } from "../lib/test-hub.mjs";
 import { validateCapture } from "../../lib/capture/bundle.mjs";
 import { handoffIntake } from "../../lib/capture/handoff.mjs";
 import { INTAKE_PROMPT, INTAKE_TTL, addIntakeTicket, emptyIntake, markFiled, normalizeIntake } from "../../lib/capture/intake-state.mjs";
+import { hubSaved } from "../lib/hub-saved.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "capture-intake-"));
@@ -184,7 +185,7 @@ try {
 
   const before = (await api("/intake?all=1")).tickets;
   const savedDir = hub.dir;
-  await new Promise(resolveWait => setTimeout(resolveWait, 100));
+  await hubSaved(hub);
   await hub.stop();
   hub = await startTestHub({ dir: savedDir });
   check("intake survives a hub restart", () => assert.equal(before.length, 5));
@@ -382,8 +383,8 @@ try {
   assert.equal((await api(`/card?id=${askHandoff.output.cards[0].card}`)).task.needsApproval, true);
   const heldAsk = await api("/send", { from: "orch:demo", to: "recorder", project: "demo", kind: "ask", text: `❓ ask on #${legacyCard.id}: Which shade?` });
   const savedPolicy = hub.dir;
-  // Wait for the outstanding ask in the hub snapshot before trimming bus history.
-  for (let i = 0; i < 100 && !readFileSync(join(savedPolicy, "bus.json"), "utf8").includes("Which shade?"); i++) await new Promise(resolveWait => setTimeout(resolveWait, 50));
+  // The outstanding ask must be in the hub snapshot before bus history is trimmed.
+  await hubSaved(hub);
   await hub.stop();
   const snapshot = read(join(savedPolicy, "bus.json"));
   snapshot.messages = [];

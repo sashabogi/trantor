@@ -7,6 +7,7 @@ import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFi
 import { dirname, join } from "node:path";
 import { prepareBoundary as prepareLinux } from "../../lib/dispatcher/harness/boundary-linux.mjs";
 import { createStop, prepareBoundary as prepareMac, seatbeltProfile } from "../../lib/dispatcher/harness/boundary-macos.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const output = new URL("../../.agent-bus-out/", import.meta.url).pathname;
 mkdirSync(output, { recursive: true });
@@ -99,11 +100,12 @@ test("Linux cancellation kills an orphan before private scratch cleanup", {
     fs.writeFileSync("/scratch/child.pid", String(child.pid));
     setInterval(() => {}, 1000);
   `]);
-  await new Promise(resolve => setTimeout(resolve, 150));
+  await eventually(() => existsSync(join(boundary.scratch, "child.pid")), "the orphan to be started");
   const proof = await boundary.stop();
   assert.equal(proof.containmentEmpty, true);
   assert.equal(proof.stopped, true);
   await handle.completion;
+  // A survivor gets a moment to write: nothing should happen, so there is no result to wait for.
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(existsSync(join(boundary.scratch, "orphan")), false);
 });
