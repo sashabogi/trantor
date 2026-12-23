@@ -55,6 +55,7 @@ test("the stored reply of a write is for the key that made it", async t => {
   // the same id on a write of its own is that write, not a way to the other one's reply
   const own = await hub.send(hub.seat, "POST", "/task", { project: "home", title: "mine", _op: "op-1" });
   assert.equal(own.body.task.project, "home");
+  assert.equal((await hub.send(hub.owner, "GET", "/tasks")).body.tasks.length, 2, "one id from two keys is two writes");
   assert.deepEqual((await hub.send(hub.other, "GET", "/_op?id=op-1")).body, { status: "committed", code: 200, body: written.body },
     "a client that lost the reply asks without naming a project");
   assert.deepEqual((await hub.send(hub.other, "POST", "/task", { project: "foreign", title: "not yours", _op: "op-1" })).body, written.body);

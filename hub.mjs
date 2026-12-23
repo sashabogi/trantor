@@ -160,7 +160,10 @@ setInterval(() => {
   const cutoff = Date.now() - OP_OUTCOME_WINDOW_MS;
   for (const [id, o] of opOutcomes) { if (o.ts < cutoff) opOutcomes.delete(id); }
 }, 60000).unref?.();
-// A stored reply belongs to the key that made the write; for any other key the id is unknown.
+// An id names one write of one key: that key can send it again and gets the stored reply. The same id from another
+// key is another write and is carried out, so an id two keys may both send does not make their work happen once.
+// The fixed ids in use don't need that: a quota swap (bin/crew/continue.mjs) finds nothing left to move the second
+// time, and a guardian alert (lib/guardian/runtime.mjs) carries its machine, which signs with one key.
 const opKey = (auth, id) => id ? `${auth.pubkey || ""} ${String(id).slice(0, 80)}` : null;
 // Only a definite answer is stored: 2xx is committed, 4xx is rejected, a 5xx stays unknown.
 function recordOpOutcome(res, op) {
