@@ -49,6 +49,10 @@ try {
     rejectedOptions++;
   }
   check("HTTP send validates options independently of MCP", () => assert.equal(rejectedOptions, 5));
+  await api("/task/update", { id: task.id, status: "doing", by: "seat:demo", note: "Carrying on with the other parts" });
+  const kept = (await mailbox("owner")).find(message => message.id === question.id);
+  check("the asker moving its own card on leaves the unanswered question open (#17838)", () => assert.equal(kept.inboxQuestion.state, "open"));
+  await api("/task/update", { id: task.id, status: "blocked", by: "orch:demo", note: "Waiting again" });
   await api("/task/update", { id: task.id, status: "doing", by: "orch:demo", note: "Decision already handled" });
   const moved = (await mailbox("owner")).find(message => message.id === question.id);
   check("card movement clears the question in both clients' shared response", () => assert.equal(moved.inboxQuestion.state, "resolved"));
