@@ -315,12 +315,17 @@ server.tool("relay_contracts", "What you dispatched and are still owed: each dir
     return { content: [{ type: "text", text }] };
   });
 
+// #17851: the check a finished card must pass, run by the seat's own runner.
+const CHECK_HELP = "the CHECK: one command line, such as 'node test/x.mjs'. Where checks are on for the project, the seat's machine "
+  + "runs it on a clean copy of each finished commit, and a failure goes back to the seat, up to three times. "
+  + "Orchestrator only; the hub refuses the seat";
 server.tool("relay_task_add", "Add a Kanban card (defaults: this project, assigned to you, status todo). `project` targets another board. Attach a `note` when the title alone lacks context; it lands on the card's log (last 40 kept).",
-  { title: z.string(), status: z.enum(["todo","doing","testing","failed","done","blocked"]).optional(), assignee: z.string().optional(), difficulty: z.enum(["easy","medium","hard"]).optional(), model: z.string().optional(), deps: z.array(z.number()).optional(), phase: z.string().optional(), note: z.string().max(2000).optional(), project: z.string().optional(), checklist: z.array(z.string().max(200)).max(20).optional().describe("acceptance items; tick with relay_task_check only when truly met"), drill: z.string().max(300).optional().describe("the DRILL: what a person does on the built artifact and must see, not a test command. The hub refuses done without a drill line (this field, a checklist item or a note starting 'Drill:')") },
-  async ({ title, status, assignee, difficulty, model, deps, phase, note, project, checklist, drill }) => {
+  { title: z.string(), status: z.enum(["todo","doing","testing","failed","done","blocked"]).optional(), assignee: z.string().optional(), difficulty: z.enum(["easy","medium","hard"]).optional(), model: z.string().optional(), deps: z.array(z.number()).optional(), phase: z.string().optional(), note: z.string().max(2000).optional(), project: z.string().optional(), checklist: z.array(z.string().max(200)).max(20).optional().describe("acceptance items; tick with relay_task_check only when truly met"), drill: z.string().max(300).optional().describe("the DRILL: what a person does on the built artifact and must see, not a test command. The hub refuses done without a drill line (this field, a checklist item or a note starting 'Drill:')"),
+    gate: z.string().max(500).optional().describe(CHECK_HELP) },
+  async ({ title, status, assignee, difficulty, model, deps, phase, note, project, checklist, drill, gate }) => {
     const proj = project || PROJECT;
-    const { task } = await api("POST", "/task", { project: proj, title, status: status || "todo", assignee: assignee || SESSION, difficulty, model, deps, phase, note, checklist, drill, by: SESSION });
-    return { content: [{ type: "text", text: `card #${task.id} added to ${proj}: "${title}" [${task.status}]${phase?` · phase ${phase}`:""}${task.checklist?.length?` · ${task.checklist.length} acceptance item(s)`:""}${task.drill ? " · drill set" : " · NO DRILL — the hub will refuse done until one is set"}` }] };
+    const { task } = await api("POST", "/task", { project: proj, title, status: status || "todo", assignee: assignee || SESSION, difficulty, model, deps, phase, note, checklist, drill, gate, by: SESSION });
+    return { content: [{ type: "text", text: `card #${task.id} added to ${proj}: "${title}" [${task.status}]${phase?` · phase ${phase}`:""}${task.checklist?.length?` · ${task.checklist.length} acceptance item(s)`:""}${task.drill ? " · drill set" : " · NO DRILL — the hub will refuse done until one is set"}${task.gate ? ` · check: ${task.gate}` : ""}` }] };
   });
 
 server.tool("relay_task_check", "Tick (or untick) one checklist item on a card, or close it as dropped with a reason. Tick only when genuinely met and attach `evidence` (commit, file, command or number, max 300 chars) — the hub refuses a seat's move to testing if any checklist item lacks evidence or a dropped reason. Items are 0-indexed in relay_task_add order.",
@@ -367,11 +372,13 @@ server.registerTool("relay_task_move", {
   inputSchema: { id: z.number(), status: z.enum(["todo","doing","testing","failed","done","blocked"]),
     live: z.object({ where: z.string().trim().min(1).max(500), sha: z.string().regex(/^[a-f0-9]{7,64}$/i) }).optional()
       .describe("Orchestrator only. After checking the deployed product, use status done on an already done card with its deployment location and commit SHA."),
-    note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one") },
+    note: z.string().max(2000).optional().describe("card-log entry; REQUIRED on testing/done"), drill: z.string().max(300).optional().describe("set the drill line in this call; done is refused without one"),
+    gate: z.string().max(500).optional()
+      .describe("set the card's check, one command line; an empty string removes it. Orchestrator only; the hub refuses the seat") },
   outputSchema: { id: z.number(), status: z.string(), moved: z.boolean(), note: z.string().optional() },
-}, async ({ id, status, note, drill, live }) => {
+}, async ({ id, status, note, drill, gate, live }) => {
     if (live) {
-      if (status !== "done" || drill !== undefined) throw new Error("Mark an already done card live with status done and no drill edit.");
+      if (status !== "done" || drill !== undefined || gate !== undefined) throw new Error("Mark an already done card live with status done and no drill or check edit.");
       const { task } = await api("POST", "/task/update", { id, project: PROJECT, live, note, by: SESSION });
       if (!task?.live?.at) throw new Error("Hub did not record deployment verification.");
       return { content: [{ type: "text", text: `card #${id} live at ${task.live.where} (${task.live.sha})` }],
@@ -408,11 +415,12 @@ server.registerTool("relay_task_move", {
     const deploy = sha && ["testing", "done"].includes(status) ? await deploymentVerdict(process.cwd(), sha) : null;
     outNote = appendDeployment(outNote, deploy);
     try {
-      await api("POST", "/task/update", { id, status, note: outNote, drill, by: SESSION, ...(blast ? { blast } : {}) });
+      await api("POST", "/task/update", { id, status, note: outNote, drill, gate, by: SESSION, ...(blast ? { blast } : {}) });
     } catch (error) {
       // #6452: a refused move is the teaching moment — say why the hub said no (no drill line,
       // frozen assignee), not "hub 409".
-      if (error?.status === 409) return { content: [{ type: "text", text: `REFUSED: card #${id} stays where it is — ${error.hubError || error.message}` }], isError: true,
+      const refused = error?.status === 409 || (gate !== undefined && [400, 403].includes(error?.status));
+      if (refused) return { content: [{ type: "text", text: `REFUSED: card #${id} stays where it is — ${error.hubError || error.message}` }], isError: true,
         structuredContent: { id, status, moved: false, note: error.hubError || error.message } };
       throw error;
     }
@@ -592,6 +600,7 @@ function cardView(tasks, id, proj) {
     // hub refuses done without one, so a card view says so up front.
     card.drill ? `drill: ${card.drill}` : `drill: (none on the card — the hub refuses a move to done until a drill line exists: relay_task_move with \`drill\`, a checklist item or a note starting "Drill:")`];
 
+  if (card.gate) out.push(`check: ${card.gate}`);
   const deps = (Array.isArray(card.deps) ? card.deps : []).map(d => {
     const t = tasks.find(x => x.id === d);
     return t ? `#${t.id} ${t.title} [${t.status}]` : `#${d} (not on this board)`;
@@ -640,6 +649,7 @@ const fullCardShape = {
   difficulty: z.string().optional(),
   model: z.string().optional(),
   drill: z.string().optional(),
+  gate: z.string().optional(),
   dependsOn: z.array(z.object({ id: z.number(), title: z.string(), status: z.string() })),
   checklist: z.array(z.object({ text: z.string(), done: z.boolean(), evidence: z.string().optional(), dropped: z.string().optional() })),
   notes: z.array(z.object({ by: z.string(), text: z.string() })),
@@ -677,7 +687,7 @@ function cardStructured(tasks, id) {
     .map(t => ({ id: t.id, title: String(t.title || ""), noteCount: noteCount(t) }));
   return { id: card.id, title: String(card.title || ""), status: card.status || "unknown", assignee: card.assignee || undefined,
     difficulty: card.difficulty || undefined, model: card.model || undefined, drill: card.drill || undefined,
-    dependsOn, checklist, notes, relatedDone };
+    gate: card.gate || undefined, dependsOn, checklist, notes, relatedDone };
 }
 server.registerTool("relay_board", {
   description: "Show a project's Kanban board (cards, status, assignee; ·N = note count). Defaults to this project.",
