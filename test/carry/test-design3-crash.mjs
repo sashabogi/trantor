@@ -70,6 +70,7 @@ for (const change of ['edit', 'delete-private-index', 'foreign-lock', 'owner-com
     if (change === 'edit') assert.equal(b.read('README.txt'), 'late owner bytes\n');
     assert.equal(existsSync(b.at('.git/index.lock')), false);
     const again = await recoverCarry({ project: 'demo-app', env: b.env });
-    assert.equal(again.status, 'ok', again.message);
+    assert.equal(again.status, change === 'foreign-lock' ? 'fresh' : 'ok', again.message);
+    if (change === 'foreign-lock') assert.equal((await recoverCarry({project: 'demo-app', env: b.env})).status, 'ok');
   });
 }

@@ -42,7 +42,7 @@ test('review2 tracked secrets keep skip-worktree and stay absent from git status
   const w = started(), a = w.laptop, b = w.desk;
   a.put('.env', 'placeholder\n'); a.git('add', '.env'); a.git('commit', '-qm', 'template'); a.git('push', '-q'); cloned(w);
   b.git('update-index', '--skip-worktree', '.env'); b.put('.env', FAKE_SECRET);
-  a.put('extra', 'ordinary'); await saved(a); ok(await b.restore(), 'restored');
+  a.put('extra', 'ordinary'); await saved(a); ok(await b.restore(), 'fresh');
   assert.equal(b.read('.env'), FAKE_SECRET); assert.match(b.git('ls-files', '-v', '.env'), /^S /);
   assert.doesNotMatch(b.git('status', '--porcelain'), /\.env/);
 });

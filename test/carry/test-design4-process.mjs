@@ -19,7 +19,7 @@ async function fixture() {
   const b = w.desk, ready = join(b.home, 'ready'), release = join(b.home, 'release'), script = join(b.home, 'slow.cjs');
   fs.writeFileSync(script, `const fs = require('node:fs'); let input = [];
     process.stdin.on('data', data => input.push(data)); process.stdin.on('end', () => {
-      if (!fs.existsSync(${JSON.stringify(ready)})) {
+      if (!process.env.GIT_WORK_TREE && !fs.existsSync(${JSON.stringify(ready)})) {
         fs.writeFileSync(${JSON.stringify(ready)}, 'ready');
         while (!fs.existsSync(${JSON.stringify(release)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
       }
@@ -66,5 +66,24 @@ for (const killed of ['carry', 'git']) test(`review4 3: killing ${killed} cannot
   } finally {
     fs.writeFileSync(release, 'go');
     await Promise.all([running.done, recovery?.done]);
+  }
+});
+
+test('review4 3: recovery stops a stuck Git group and releases the owned index lock', {timeout: 30000}, async () => {
+  const {b, ready, release, start} = await fixture();
+  const running = start('restore'); let recovery;
+  try {
+    await waitFor(() => fs.existsSync(ready));
+    const exited = once(running.child, 'exit'); running.child.kill('SIGKILL'); await exited;
+    recovery = start('recover'); await recovery.done;
+    assert.equal(recovery.result().status, 'fresh', recovery.diagnostics());
+    assert.equal(b.has('.git/index.lock'), false);
+    await running.done;
+    b.put('x.slow', 'owner after stopped Git'); await delay(200);
+    assert.equal(b.read('x.slow'), 'owner after stopped Git');
+    b.put('z', 'only staged'); b.git('add', 'z'); b.git('commit', '-qm', 'only z');
+    assert.equal(b.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'z');
+  } finally {
+    fs.writeFileSync(release, 'go'); await Promise.all([running.done, recovery?.done]);
   }
 });

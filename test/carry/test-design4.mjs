@@ -49,7 +49,7 @@ test('review4 2: recovery never runs a checkout command and keeps a live editor 
   assert.deepEqual(files(b), before); assert.equal(result.status, 'fresh');
   assert.ok(result.dir && result.dir !== b.dir); assert.equal(fs.readFileSync(join(result.dir, 'README.txt'), 'utf8'), 'incoming\n');
 });
-for (const where of ['worktree', 'diverged-branch', 'sparse', 'missing-filter']) test(`review4 4 5: ${where} uses a fresh folder without changing the original`, async () => {
+for (const where of ['worktree', 'diverged-branch', 'sparse', 'missing-filter', 'broken-filter']) test(`review4 4 5: ${where} uses a fresh folder without changing the original`, async () => {
   const {laptop: a, desk: b} = cloned(started());
   a.git('checkout', '-qb', 'feat'); a.put('README.txt', 'incoming'); a.git('add', '.'); a.git('commit', '-qm', 'incoming');
   if (where === 'worktree') b.git('worktree', 'add', '-qb', 'feat', b.dir + '-seat');
@@ -58,9 +58,12 @@ for (const where of ['worktree', 'diverged-branch', 'sparse', 'missing-filter'])
     b.git('checkout', '-q', 'main');
   }
   if (where === 'sparse') { b.git('sparse-checkout', 'init', '--cone'); b.git('sparse-checkout', 'set', 'src'); }
-  if (where === 'missing-filter') {
+  if (['missing-filter', 'broken-filter'].includes(where)) {
     a.put('.gitattributes', 'README.txt filter=rot\n'); a.git('config', 'filter.rot.clean', 'tr a-z n-za-m');
     a.git('config', 'filter.rot.smudge', 'tr a-z n-za-m'); a.git('add', '.'); a.git('commit', '-qm', 'filter');
+    if (where === 'broken-filter') {
+      b.git('config', 'filter.rot.clean', 'cat'); b.git('config', 'filter.rot.smudge', 'carry-filter-that-is-not-installed');
+    }
   }
   await saved(a); const before = files(b), refs = b.git('show-ref'), index = b.read('.git/index');
   const result = await b.restore(); assert.equal(result.status, 'fresh', result.message);

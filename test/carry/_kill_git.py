@@ -12,6 +12,7 @@ def trace(request, pid, value=0):
 
 child = os.fork()
 if child == 0:
+    os.setpgid(0, 0)
     trace(0, 0)  # PTRACE_TRACEME: only this child is traced.
     os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
 alive = True
