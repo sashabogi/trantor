@@ -122,7 +122,7 @@ fn showing(windows: &Windows) -> String {
     if shown.is_empty() { "nothing saved".into() } else { shown.join(", ") }
 }
 
-fn recover(guard: &Watchdog, after: Duration, load: f64, stack: &str) -> std::io::Result<()> {
+fn recover(app: &AppHandle, guard: &Watchdog, after: Duration, load: f64, stack: &str) -> std::io::Result<()> {
     let pid = std::process::id();
     // The main thread may hold this lock for ever.
     let windows = guard.windows.try_lock().map(|w| w.clone()).unwrap_or_default();
@@ -141,6 +141,10 @@ fn recover(guard: &Watchdog, after: Duration, load: f64, stack: &str) -> std::io
         .env(RECOVERY, pid.to_string())
         .env_remove(DRILL)
         .spawn()?;
+    // A terminal client left behind would keep its pane from the replacement.
+    if let Some(terminals) = app.try_state::<crate::terminal::TerminalManager>() {
+        terminals.kill_now();
+    }
     // SAFETY: the replacement has started. Exit handlers may wait forever on WebKit.
     unsafe { libc::_exit(0) }
 }
@@ -218,7 +222,7 @@ fn monitor(app: AppHandle, guard: Arc<Watchdog>, recovering: bool) {
                 let stack = stack_of(recording.take());
                 // It may have answered, or the app may have quit, while the stack was read.
                 if !answered.load(Ordering::Acquire) && !guard.stopped.load(Ordering::Acquire) {
-                    if let Err(error) = recover(&guard, after, now.load, &stack) {
+                    if let Err(error) = recover(&app, &guard, after, now.load, &stack) {
                         log(&format!("relaunch failed: {error}"), "");
                         probe.restart();
                     }
