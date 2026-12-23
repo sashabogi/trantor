@@ -5,7 +5,11 @@ import { resolveProject } from "../lib/project.mjs";
 
 const USAGE = "usage: trantor carry save [<project> | --all] [--card N] | restore [<project>] [--from <machine>] [--quiet] | backups [<project>] [--restore <id> | --remove <id>] | recover [<project>] | status [<project>]  [--json]";
 const MODE_LIMIT = "Git restores executable bits only; modes 600 and 444 may become 644.";
-if (process.argv.includes("--help")) { console.log(USAGE + "\n" + MODE_LIMIT); process.exit(0); }
+const LIMITS = "Over 5,000 untracked files or 200 MB: all untracked files stay here; a root-level omission is listed as '.'.\n"
+  + "Unreadable folders can stop carry. Password detection is conservative and may hold ordinary strings; TypeScript and Ruby literals may be missed.\n"
+  + "A partial clone can receive work but must fetch full history before saving. Fresh copies may contain encoded filter text.\n"
+  + "A Git process forced to start after recovery begins can still write files. Native cloud folders, live SSH/LFS and power loss are unverified.";
+if (process.argv.includes("--help")) { console.log(USAGE + "\n" + MODE_LIMIT + "\n" + LIMITS); process.exit(0); }
 const stop = message => { console.error(message); process.exit(2); };
 
 const [action, ...rest] = process.argv.slice(2);

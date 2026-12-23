@@ -33,7 +33,7 @@ test('review4: save retains the newest twenty and fourteen days, preserving fore
   const sha = a.git('--git-dir', dir, 'for-each-ref', '--format=%(objectname)', 'refs/trantor/before').split('\n')[0];
   const old = Date.now()-30*86400000, refs=[];
   for(let i=0;i<25;i++) {
-    const ref = `refs/trantor/before/${old+i}-before-${randomUUID()}`; refs.push(ref);
+    const ref = `refs/trantor/before/${old+i}-save-${randomUUID()}`; refs.push(ref);
     a.git('--git-dir',dir,'update-ref',ref,sha);
   }
   const foreign = `refs/trantor/before/${old-1}-foreign`;

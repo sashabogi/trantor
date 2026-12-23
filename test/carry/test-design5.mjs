@@ -21,8 +21,7 @@ async function incoming({diverged = false, staged = false} = {}) {
 test('review5 B1: ignored nested repositories and agent worktrees do not block save or restore', async () => {
   const {laptop:a, desk:b} = cloned(started());
   for (const m of [a,b]) {
-    m.put('.gitignore', 'node_modules/\n.claude/worktrees/\n');
-    m.git('add', '.gitignore'); m.git('commit', '-qm', 'ignore local tools');
+    m.put('.git/info/exclude', 'node_modules/\n.claude/worktrees/\n');
     fs.mkdirSync(m.at('node_modules/vendor'), {recursive:true});
     m.git('-C', m.at('node_modules/vendor'), 'init', '-q');
     m.put('node_modules/vendor/owner', 'do not touch');
@@ -36,17 +35,19 @@ test('review5 B1: ignored nested repositories and agent worktrees do not block s
 });
 test('review5 B2: an unwritable fresh folder cannot retain the original index lock', async () => {
   const {desk:b} = await incoming(); await fault(b, {match:applying});
+  const originalJournal = state(b).journal.file;
   const result = await fault(b, {action:'recoverCarry', setup:`
     const mkdir = fs.mkdirSync;
     fs.mkdirSync = (path, options) => {
-      if (String(path).includes('-carry-') || String(path).includes('/fresh-')) {
+      if (String(path).includes('-carry-') || String(path).includes('/fresh-') || String(path).includes('/copy-folder-')) {
         const error = new Error('fresh folder denied'); error.code = 'EACCES'; throw error;
       }
       return mkdir(path, options);
     };
   `});
   assert.equal(b.has('.git/index.lock'), false, result.message);
-  assert.equal(state(b).journal, null);
+  assert.equal(fs.existsSync(originalJournal), false);
+  assert.ok(state(b).journal?.copying || state(b).pendingCopy);
   assert.match(result.message, /trantor carry recover/);
   b.put('z','owner'); b.git('add','z');
   assert.equal((await recoverCarry({project:PROJECT, env:b.env})).status, 'fresh');
@@ -74,7 +75,7 @@ test('review5 S2: old restore and interruption before refs are never pruned by s
   const sha=a.git('--git-dir',store,'for-each-ref','--format=%(objectname)','refs/trantor/before').split('\n')[0];
   const refs=Array.from({length:24},(_,i)=>`refs/trantor/before/${Date.now()-30*86400000+i}-${i%2?'interrupted':'before'}-${randomUUID()}`);
   for(const ref of refs)a.git('--git-dir',store,'update-ref',ref,sha);
-  await saved(a);
+  a.put('changed','new save'); await saved(a);
   const left=a.git('--git-dir',store,'for-each-ref','--format=%(refname)','refs/trantor/before').split('\n');
   assert.ok(refs.every(ref=>left.includes(ref)));
 });
