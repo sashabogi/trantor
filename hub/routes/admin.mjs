@@ -1,5 +1,5 @@
 import { seatUsageProvider } from "../../lib/seat-usage-provider.mjs";
-import { markKey } from "../card-gate.mjs";
+import { markKey } from "../card-rights.mjs";
 import { wakeApprovedCapture } from "../capture-handoff.mjs";
 import { approveCapture } from "./intake.mjs";
 import { keyUsageSnapshot } from "../key-usage.mjs";

@@ -16,9 +16,10 @@ import { seatWorkFlags } from "../../lib/capacity.mjs";
 import { orchestratorPresence } from "../orchestrator.mjs";
 import { tasksResponse } from "../tasks-response.mjs";
 import { applyGate, gateChange } from "../card-gate.mjs";
+import { applyTry, leaveTesting, tryChange, waitsForTry } from "../card-try.mjs";
 
 // Board reads need counts. Keep logs, history, checklists and Capture conversations on detail reads (#6983).
-const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureRedirectKeys", "captureBumps", "crewQuestion"]);
+const SLIM_DROP = new Set(["log", "history", "checklist", "captureThread", "captureReplyKeys", "captureRedirectKeys", "captureBumps", "crewQuestion", "tryAnswer"]);
 // #7968: the shape hollow-move.mjs posts — { base, changed[], unindexed[], dependents } or
 // { unavailable: true }; anything else is dropped so a stray payload cannot bloat the log.
 const BLAST_PATHS_MAX = 40;
@@ -260,8 +261,11 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       }
       const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b);
       if (gate?.error) return json(res, gate.code, { error: gate.error });
+      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, null, st0);
+      if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error });
       const t = fileCard(ctx, b, { project: proj0, status: st0, ts: ts0, capture, signer: auth?.identity?.name || b.by });
       applyGate(t, gate, appendTaskLog);
+      applyTry(t, tryIt, { appendTaskLog, now });
       if (ctx.leases?.policies.has(proj0) && capture && t.source === "capture") {
         appendEvent("capture.new", proj0, t.by, { taskId: t.id });
       }
@@ -315,6 +319,8 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       }
       const gate = gateChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting);
       if (gate?.error) return json(res, gate.code, { error: gate.error, id: waiting?.id, status: waiting?.status });
+      const tryIt = tryChange({ state, authMode: AUTH_MODE, scopeAllows, canon }, auth, b, waiting, b.status ?? waiting?.status);
+      if (tryIt?.error) return json(res, tryIt.code, { error: tryIt.error, id: waiting?.id, status: waiting?.status });
       if (startsWork(waiting, b)) return json(res, 409, { error: approvalRefusal(waiting), id: waiting.id, status: waiting.status, needsApproval: true });
       if (ctx.dispatcher) {
         try {
@@ -379,6 +385,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
         delete t.live;
         delete t.testingRemindedSince;
         t.status = b.status;
+        leaveTesting(t);
         // WHO is actually working this card — the SIGNED mover, not the assignee. A card filed by
         // the orchestrator and built by a seat wore the orchestrator's face on every board
         // (operator caught it: "they all say claude"). The assignee stays intent; workedBy is
@@ -406,6 +413,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       if (b.summary !== undefined) t.summary = String(b.summary).slice(0, 220);
       if (b.drill !== undefined) { const dr = cleanDrill(b.drill); if (dr) t.drill = dr; else delete t.drill; }   // #6452: set or clear the drill line
       applyGate(t, gate, appendTaskLog);
+      applyTry(t, tryIt, { appendTaskLog, now });
       // #5624: full checklist replace (null clears). Item-level toggles ride /task/checklist-toggle.
       if (b.checklist !== undefined) {
         const cl = cleanChecklist(b.checklist);
@@ -471,7 +479,7 @@ export async function routeCards({ req, res, q, P, auth, ctx }) {
       const olderMs = Number.isFinite(Number(b.olderMs)) ? Math.max(0, Number(b.olderMs)) : REAP_GRACE_MS;
       const cut = now() - olderMs;
       const cand = state.tasks.filter(t =>
-        (t.status === "doing" || t.status === "testing") &&
+        (t.status === "doing" || t.status === "testing") && !waitsForTry(t) &&
         (t.updated || t.ts || 0) < cut &&
         (!project || t.project === project));
       const view = cand.map(t => ({ id: t.id, project: t.project, title: t.title, assignee: t.assignee || "",

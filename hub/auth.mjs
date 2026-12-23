@@ -95,7 +95,7 @@ function cmpSemver(a, b) {
 const AUTH_HEADERS = ["x-trantor-pubkey", "x-trantor-sig", "x-trantor-ts", "x-trantor-nonce"];
 const PUBLIC_ENDPOINTS = new Set(["/", "/ui", "/health", "/enroll"]);
 const OWNER_ENDPOINTS = new Set(["/project/delete", "/sweep", "/reconcile", "/invite", "/policy", "/session/prompts", "/session/prompt/claim", "/session/prompt/ack", "/session/attachment"]);
-const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/session/control"]);
+const APPROVER_ENDPOINTS = new Set(["/review/decision", "/capture/approve", "/session/control", "/task/try-answer"]);
 // #17873: these reach a session as the operator's own words. An agent key may not, whatever its role.
 const PERSON_ENDPOINTS = new Set(["/session/prompt", "/session/answer", "/session/prompt/cancel", "/session/control"]);
 const DEVICE_ENDPOINTS = new Set(["/device/register", "/device/unregister", "/devices", "/device/live-activity/register", "/device/live-activity/unregister"]);
@@ -159,7 +159,8 @@ function projectFromRequest(P, q, b, method) {
     try { return canon(decodeURIComponent(gitPolicyPath[1])); }
     catch { return ""; }
   }
-  if (P === "/task/update" || P === "/task/checklist-toggle" || P === "/card" || P === "/capture/approve") {
+  if (P === "/task/update" || P === "/task/checklist-toggle" || P === "/card" || P === "/capture/approve"
+      || P === "/task/try-answer") {
     const t = state.tasks.find(x => x.id === Number(b?.id ?? q?.id));
     // A missing card has no project to authorize; admit its declared project only to return 404.
     if (!t && P === "/task/update") return canon(b?.project || "");

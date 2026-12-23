@@ -167,6 +167,13 @@ try {
   equal(replayedCard.json.task?.id, created.json.task?.id, "phone card _op replay returns the original card");
   equal((await request(pub, readOnly, "POST", "/task", { project: "demo", title: "Denied", drill: "No card" })).status,
     403, "phone card creation still requires project write");
+  const tryIt = { what: "Open the board", lookFor: "One line" };
+  const ready = await request(hub.base, owner, "POST", "/task/update", { id: created.json.task.id, status: "testing", tryIt });
+  equal(ready.json.task?.tryIt?.what, "Open the board", "the operator can ask for a card to be tried");
+  equal((await request(pub, readOnly, "POST", "/task/try-answer", { id: created.json.task.id, ok: true })).status, 403,
+    "a read-only key cannot answer");
+  const tried = await request(pub, phone, "POST", "/task/try-answer", { id: created.json.task.id, ok: true });
+  equal([tried.status, tried.json.told], [200, ""], "the phone answers through the public door, also with no orchestrator registered");
   const dashboard = await fetch(`${hub.base}/ui`);
   equal(dashboard.status, 200, "legacy dashboard bookmark still answers");
   equal(await dashboard.text(), "<h1>Trantor</h1><p>The dashboard is the Trantor desktop app.</p>", "legacy dashboard points to the desktop app");

@@ -9,7 +9,7 @@ import { wakeApprovedCapture } from "./capture-handoff.mjs";
 const BY = "hub:capture";
 const OPEN = new Set(["todo", "doing", "testing", "blocked", "failed", "stale"]);
 const IN_FLIGHT = new Set(["queued", "claimed"]);
-export const CAPTURE_STATE_WRITES = new Set(["/task", "/task/update", "/capture/approve", "/policy", "/intake/file",
+export const CAPTURE_STATE_WRITES = new Set(["/task", "/task/update", "/task/try-answer", "/capture/approve", "/policy", "/intake/file",
   "/register", "/unregister", "/status", "/send", "/capture/reply", "/requests/answer", "/requests/redirect",
   "/session/prompt/ack", "/session/prompt/cancel", "/crew/roster", "/project/delete", "/project/merge"]);
 
