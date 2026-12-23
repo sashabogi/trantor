@@ -28,7 +28,7 @@ UPDATE peers SET kind='agent', machine='mac', llm='kimi', model='k2', account_id
 INSERT INTO devices VALUES ('local','pk1','token','sandbox','app','phone',1,2,'private','["p"]');
 INSERT INTO turns(org_id,id,ts,project,agent,persona,machine,outcome,model,row) VALUES ('local','t1',1,'p','a','a','m','completed','x','{"id":"t1"}');
 `;
-const BACK_TO_FIRST_SHAPE = `
+const UNDO_ADDITIONS = `
 DROP TABLE devices, turns;
 ALTER TABLE tasks DROP COLUMN extra;
 ALTER TABLE messages DROP COLUMN re, DROP COLUMN wake, DROP COLUMN kind, DROP COLUMN options;
@@ -59,7 +59,7 @@ async function database(t, name, ...setup) {
 const query = async (pool, sql) => (await pool.query(sql)).rows;
 const versions = async pool => (await query(pool, "SELECT version FROM schema_meta ORDER BY version")).map(r => r.version);
 
-async function shape(pool, { positions = true } = {}) {
+async function catalog(pool, { positions = true } = {}) {
   return {
     columns: await query(pool, `SELECT table_name, column_name, ${positions ? "ordinal_position," : ""} data_type, is_nullable, column_default
       FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ${positions ? "ordinal_position" : "column_name"}`),
@@ -79,29 +79,29 @@ async function rows(pool) {
 
 pgTest("a database with today's schema keeps its shape and every row", async t => {
   const pool = await database(t, "steps_today", V1_SCHEMA, V1_ROWS, TODAY_ROWS);
-  const before = { shape: await shape(pool), rows: await rows(pool) };
+  const before = { catalog: await catalog(pool), rows: await rows(pool) };
   await new PgStore({ pool }).init();
-  assert.deepEqual({ shape: await shape(pool), rows: await rows(pool) }, before);
+  assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1, 2, 3, 4, 5, 6, 7]);
   const applied = await query(pool, "SELECT * FROM schema_meta ORDER BY version");
   await new PgStore({ pool }).init();
   assert.deepEqual(await query(pool, "SELECT * FROM schema_meta ORDER BY version"), applied, "a second start applies nothing");
-  assert.deepEqual({ shape: await shape(pool), rows: await rows(pool) }, before);
+  assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
 });
 
 pgTest("an empty database gets today's schema", async t => {
   const today = await database(t, "steps_reference", V1_SCHEMA);
   const fresh = await database(t, "steps_fresh");
   await new PgStore({ pool: fresh }).init();
-  assert.deepEqual(await shape(fresh), await shape(today));
+  assert.deepEqual(await catalog(fresh), await catalog(today));
 });
 
 pgTest("the first released shape gains what it lacks and loses nothing", async t => {
   const today = await database(t, "steps_target", V1_SCHEMA);
-  const old = await database(t, "steps_first", V1_SCHEMA, V1_ROWS, BACK_TO_FIRST_SHAPE);
+  const old = await database(t, "steps_first", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
   const before = await rows(old);
   await new PgStore({ pool: old }).init();
-  assert.deepEqual(await shape(old, { positions: false }), await shape(today, { positions: false }));
+  assert.deepEqual(await catalog(old, { positions: false }), await catalog(today, { positions: false }));
   const after = await rows(old);
   for (const [table, saved] of Object.entries(before)) {
     assert.equal(after[table].length, saved.length, table);
@@ -111,22 +111,22 @@ pgTest("the first released shape gains what it lacks and loses nothing", async t
 });
 
 pgTest("a database newer than the code is refused and left alone", async t => {
-  const pool = await database(t, "steps_newer", V1_SCHEMA, V1_ROWS, BACK_TO_FIRST_SHAPE, "INSERT INTO schema_meta VALUES (999,2)");
-  const before = { shape: await shape(pool), rows: await rows(pool) };
+  const pool = await database(t, "steps_newer", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS, "INSERT INTO schema_meta VALUES (999,2)");
+  const before = { catalog: await catalog(pool), rows: await rows(pool) };
   await assert.rejects(new PgStore({ pool }).init(), /at version 999, but this Trantor only knows version 7\. Update Trantor/);
-  assert.deepEqual({ shape: await shape(pool), rows: await rows(pool) }, before);
+  assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1, 999]);
 });
 
 pgTest("a failing step takes the steps before it back", async t => {
   const { migrateSchema, SCHEMA_STEPS } = await import("../../lib/store-schema.mjs");
-  const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, BACK_TO_FIRST_SHAPE);
-  const before = { shape: await shape(pool), rows: await rows(pool) };
+  const pool = await database(t, "steps_failing", V1_SCHEMA, V1_ROWS, UNDO_ADDITIONS);
+  const before = { catalog: await catalog(pool), rows: await rows(pool) };
   const steps = [...SCHEMA_STEPS, { version: 8, name: "broken", sql: "ALTER TABLE nowhere ADD COLUMN x INT" }];
   const store = new PgStore({ pool });
   await assert.rejects(store.transaction(client => migrateSchema(client, { steps }), { isolation: "read committed" }),
     /database step 8 \(broken\) failed: relation "nowhere" does not exist/);
-  assert.deepEqual({ shape: await shape(pool), rows: await rows(pool) }, before);
+  assert.deepEqual({ catalog: await catalog(pool), rows: await rows(pool) }, before);
   assert.deepEqual(await versions(pool), [1]);
 });
 
