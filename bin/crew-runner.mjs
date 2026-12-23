@@ -1969,7 +1969,8 @@ async function resolveWakeCard(messages, { session }) {
   const cited = servedContractCard(messages, { session });
   if (!(cited > 0)) return 0;
   try {
-    const { task } = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${cited}`);
+    const { task } = await api(`/card?project=${encodeURIComponent(PROJ)}&id=${cited}`)
+      .catch(error => { if (error.status === 404) return {}; throw error; });
     if (!task) { log(`#${cited}: the wake cites a card this board does not have — no card binding; the mine view is the first call`); return 0; }
     if (isMessageCardTitle(task.title)) return newestOwnCard(session, `#${cited} is a message-card ("${String(task.title).slice(0, 60)}")`, messages);
     return cited;
