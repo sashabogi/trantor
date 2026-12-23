@@ -93,6 +93,10 @@ for (const extension of ['js', 'py', 'sh']) test(`review4 medium: literal passwo
   assert.ok(contentReason('config.' + extension, Buffer.from('password = "literal-value"')));
   assert.equal(contentReason('code.' + extension, Buffer.from('password = variableName')), '');
   assert.equal(contentReason('code.' + extension, Buffer.from('password: string')), '');
+  if (extension === 'sh') {
+    assert.ok(contentReason('config.sh', Buffer.from('password=literal-value')));
+    assert.equal(contentReason('config.sh', Buffer.from('password=$variable')), '');
+  }
 });
 test('review4 medium: untracked count limit lists the folder without carrying it', async () => {
   const {laptop: a} = started();

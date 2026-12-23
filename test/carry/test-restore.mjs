@@ -31,12 +31,12 @@ for (const existing of [true, false]) {
   });
 }
 
-test("restoring your own snapshot does nothing", async () => {
+test("restoring your own older snapshot leaves newer work alone and uses a sibling", async () => {
   const w = started(); messy(w.laptop);
   await saved(w.laptop);
   w.laptop.put("newer.txt", "newer\n");
-  ok(await untouched(w.laptop, () => w.laptop.restore({ from: "laptop" })), "already");
-  ok(await untouched(w.laptop, () => w.laptop.restore()), "already");
+  ok(await untouched(w.laptop, () => w.laptop.restore({ from: "laptop" })), "fresh");
+  ok(await untouched(w.laptop, () => w.laptop.restore()), "fresh");
 });
 
 test("work goes over, moves on, and comes back without a decision", async () => {

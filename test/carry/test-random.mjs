@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync, renameSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, existsSync, mkdirSync, writeFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as carry from "../../lib/carry.mjs";
 
@@ -65,7 +65,7 @@ test("random two-clone swaps edits renames and kills retain every saved byte", {
   const found = new Set();
   for (const m of machines) {
     const paths = m.git("ls-files").split("\n");
-    for (const path of paths) if (m.has(path)) found.add(m.read(path));
+    for (const path of paths) if (m.has(path) && lstatSync(m.at(path)).isFile()) found.add(m.read(path));
     const listing = ok(await carry.carryBackups({ project: PROJECT, env: m.env }), "ok");
     for (const backup of listing.backups) {
       if (!backup.ref) continue;

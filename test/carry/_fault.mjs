@@ -9,7 +9,7 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
     import { syncBuiltinESMExports } from 'node:module';
     import * as carry from ${JSON.stringify(new URL('../../lib/carry.mjs', import.meta.url).href)};
     const root = process.env.ROOT;
-    let count = 0; const trace = [];
+    let count = 0, gitKilled = false; const trace = [];
     ${setup}
     for (const [object, names] of [[fs, ['writeFileSync','renameSync','linkSync','rmSync','mkdirSync','rmdirSync','symlinkSync','fsyncSync']], [cp, ['spawnSync']]]) {
       for (const name of names) {
@@ -23,6 +23,11 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
             if (${JSON.stringify(effect)} === 'kill') process.kill(process.pid, 'SIGKILL');
             const error = new Error('simulated ENOSPC'); error.code = 'ENOSPC'; throw error;
           };
+          if (hit && ${JSON.stringify(effect)} === 'gitkill') {
+            const killed = original('python3', [${JSON.stringify(new URL('./_kill_git.py', import.meta.url).pathname)}, ...args.slice(0, 1), ...args[1]], args[2]);
+            gitKilled = /CARRY_TEST_KILLED_GIT=/.test(String(killed.stderr));
+            return killed;
+          }
           if (hit && !${after}) act();
           let result;
           try { result = original(...args); } catch (error) { if (hit && ${after}) act(); throw error; }
@@ -33,6 +38,7 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
     }
     syncBuiltinESMExports();
     const result = await carry[${JSON.stringify(action)}]({ project: process.env.PROJECT, env: process.env, quiet: true, ...${JSON.stringify(options)} });
+    if (${JSON.stringify(effect)} === "gitkill") result.gitKilled = gitKilled;
     console.log(JSON.stringify(${JSON.stringify(effect)} === "trace" ? { ...result, trace } : result));
   `;
   return new Promise((resolve, reject) => {
@@ -44,7 +50,7 @@ export function fault(m, { action = "restoreCarry", match = "false", after = tru
     child.on('close', (code, signal) => {
       if (signal === 'SIGKILL') resolve({ killed: true });
       else if (code) reject(new Error(err + out));
-      else { try { resolve(JSON.parse(out)); } catch { reject(new Error(err + out)); } }
+      else { try { const row = JSON.parse(out); resolve(row); } catch { reject(new Error(err + out)); } }
     });
   });
 }

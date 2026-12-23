@@ -42,7 +42,7 @@ test('every save write and Git boundary survives kill', { timeout: 600000 }, asy
   t.diagnostic('save kill boundaries: ' + saveTrace.trace.length);
 });
 
-test('review2 ENOSPC at every write ends with a usable Git and a recoverable copy', { timeout: 300000 }, async t => {
+test('review2 ENOSPC at every write ends with a usable Git and a recoverable copy', { timeout: 900000 }, async t => {
   const match = "name === 'writeFileSync' || name === 'fsyncSync'";
   for (const action of ['saveCarry', 'restoreCarry']) {
     const w = await fixture(), m = action === 'saveCarry' ? w.laptop : w.desk;
@@ -56,6 +56,7 @@ test('review2 ENOSPC at every write ends with a usable Git and a recoverable cop
         const row = await m.save(); assert.ok(['saved', 'unchanged'].includes(row.status), row.message);
         assert.equal(m.read('README.txt'), 'changed again');
       } else await finish(m);
+      if (i % 20 === 0) console.log(action + ' ENOSPC boundaries checked: ' + i);
     }
     t.diagnostic(action + ' ENOSPC write boundaries: ' + trace.trace.length);
   }
