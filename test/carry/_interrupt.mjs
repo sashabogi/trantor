@@ -41,13 +41,13 @@ export async function interrupt(m, edit = "", at = 1) {
   const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
     env: { ...m.env, PROJECT, ROOT: m.dir, EDIT: edit, AT: String(at) }, timeout: 45000,
   });
-  let output = "";
+  let output = "", diagnostics = "";
   child.stdout.on("data", data => {
     output += data;
     if (output === "interrupted") child.kill("SIGKILL");
   });
-  child.stderr.on("data", data => { output += data; });
-  const [code, signal] = await once(child, "exit");
-  if (edit) { assert.equal(code, 0, output); return JSON.parse(output); }
-  assert.equal(signal, "SIGKILL", output);
+  child.stderr.on("data", data => { diagnostics += data; });
+  const [code, signal] = await once(child, "close");
+  if (edit) { assert.equal(code, 0, diagnostics + output); return JSON.parse(output); }
+  assert.equal(signal, "SIGKILL", diagnostics + output);
 }
