@@ -29,12 +29,11 @@ import { NON_RUNNABLE_CARD_STATUSES, TURNLESS_AFTER_MS, stampWakeDelivery, turnl
 import { completeTurnRow, isTurnRow, shipTurnRows } from "../lib/telemetry-ship.mjs";
 import { alignSeatWorktree, applySeatCommitAuthor, applyWorktreeDeclaration, ensureSeatWorktree, installSeatDeps, provisioningLines, readWorktreeDeclaration } from "../lib/seat-worktree.mjs";
 import {
-  AUTH_MARKER_RE, classifyFailure, looksLikeAuthDeath,
-  verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
-  BILLING_RE, looksLikeBillingDeath, usageSaysNoWork, zeroUsageVerdict, noDeliveryVerdict, modelAccessDenied,
-  permissionRejection, permissionTool, looksLikePermissionDeath,
+  classifyFailure, cleanExitFailure, verdictFor, substantiveOutput, stallVerdict, cutSignalFor,
+  usageSaysNoWork, zeroUsageVerdict, noDeliveryVerdict, modelAccessDenied, permissionTool,
   readPromptText, stripPromptEcho, quotaWindow, quotaEvidence,
 } from "../lib/classify-failure.mjs";
+import { createRefusals, signedOut } from "../lib/refused-turn.mjs";
 import { capWake, capBcast, composePrompt, contractBase, baseLine, contractVariant, seatContract, LEAN_CONTRACT_ENV } from "./crew-payload.mjs";
 import {
   cardRefs, servedContractCard, carriesWork, parseTurnTokens, parseResetAt, reasonWithBalances, quotaResetAt, queuedWording, turnDelivered, budgetPause, PARKING_REASONS,
@@ -638,6 +637,20 @@ async function reportFailure(exit, trigger, undelivered = 0, reasonOverride = ""
   cmuxStatus(down ? "down" : "error", "#ef6a6a", "alert", { alert: true, priority: 90 }); herdrAgent("blocked"); cmuxLog(`turn failed: ${reason} (exit ${exit})`, "error");
   log(`\x1b[31mreported failure to bus: ${reason} (exit ${exit})\x1b[0m`);
   return reason;
+}
+
+const refusals = createRefusals({
+  session: SESSION, log, notify: notifyAssigners, orchestrator: () => orchestratorTarget(),
+  loginGone: () => signedOut(DRIVER, { cwd: TURN_DIR }),
+  note: (id, text) => api("/task/update", { id, note: text, by: SESSION }).catch(() => {}),
+  alert: (to, text) => api("/send", { from: SESSION, to, text: redactKeys(text), project: PROJ, kind: "alert" }).catch(() => {}),
+});
+
+// A kickoff or pulse the provider refused leaves the seat free; any other failure is reported as one.
+async function reportUnaskedFailure(exit, trigger, undelivered = 0, contractMessages = []) {
+  const refusal = runTurn.memoryFailure || lastTurnCut ? null : await refusals.settle({ exit, text: lastErrText, trigger });
+  if (refusal?.reason === "refused") return registerStatus("idle", { phase: "idle", phaseSince: Date.now() });
+  await reportFailure(exit, trigger, undelivered, refusal?.reason || "", contractMessages);
 }
 
 // ---- a dead seat is not retried (#6134) -------------------------------------------------------
@@ -1483,31 +1496,18 @@ exit $turn_exit`;
   // A zero exit is not proof the turn ran (#5405): an exit-0 auth turn is FAILED when the CLI's own
   // output is short enough to be just the error (#5868). Telemetry keeps the real exit.
   let effExit = realExit;
-  let authHit = "";
   // #5868: a NEW commit since turn start is real work, and an exit-0 turn with real output is
   // never re-labelled auth — the qwen specimen exited 0 with a shipped commit (aa3c340) while a
   // short capture of echoed contract text tripped the regex.
   const headAfter = gitOut(["rev-parse", "HEAD"], TURN_DIR);
   const newCommit = !!headBefore && headAfter !== headBefore;
-  if (realExit === 0 && looksLikeAuthDeath(ownOut, newCommit)) {
+  // The other clean-exit traps ride the same table: a billing rejection (#9724), a sandbox rejection
+  // at the tail (#9919/#13945) and a provider's refusal (#17918).
+  const lifted = realExit === 0 ? cleanExitFailure(ownOut, newCommit) : null;
+  if (lifted) {
     effExit = 1;
-    authHit = AUTH_MARKER_RE.exec(ownOut)[0];
-    log(`\x1b[31mexit 0 but the turn output IS an auth failure — treating as FAILED (auth, "${authHit}")\x1b[0m`);
-  }
-  // #9724: the same trap in the quota family — opencode printed the OpenRouter credit error and
-  // exited 0, and exit 0 + output read as success over a turn where nothing ran. A billing
-  // rejection on a clean exit lifts effExit like the auth death does; classifyFailure names it
-  // exhausted and the existing ladder parks the seat (exhausted is in PARKING_REASONS).
-  if (realExit === 0 && effExit === 0 && looksLikeBillingDeath(ownOut, newCommit)) {
-    effExit = 1;
-    log(`\x1b[31mexit 0 but the turn output IS a provider billing rejection — treating as FAILED (exhausted, "${BILLING_RE.exec(ownOut)[0]}")\x1b[0m`);
-  }
-  // #9919/#13945: a trailing denial is an incomplete turn even when an earlier step committed.
-  // Otherwise verdictFor names permission-rejected while the clean exit still produces "done".
-  if (realExit === 0 && effExit === 0 && looksLikePermissionDeath(ownOut)) {
-    effExit = 1;
-    lastPermissionReject = { evidence: permissionRejection(ownOut), tool: permissionTool(ownOut) || "unknown" };
-    log(`\x1b[31mexit 0 but the turn output IS a sandbox permission rejection — treating as FAILED (permission-rejected, "${lastPermissionReject.evidence}")\x1b[0m`);
+    if (lifted.reason === "permission-rejected") lastPermissionReject = { evidence: lifted.matched, tool: permissionTool(ownOut) || "unknown" };
+    log(`\x1b[31mexit 0 but the turn output IS a failure — treating as FAILED (${lifted.reason}, "${lifted.matched}")\x1b[0m`);
   }
   // #5481: exit 0 with an empty ERRF (the TOTAL capture, both streams) is the null-completion trap,
   // judged on echo-stripped text (#5868). #6969: on a state step ERRF is stderr only, so silence is normal.
@@ -1529,7 +1529,7 @@ exit $turn_exit`;
     recordContainers({ path: DOCKERF, card: sessionCard || 0, containers: dockerNew });
     log(`turn started ${dockerNew.length} container(s) — recorded against #${sessionCard || 0}: ${dockerNew.map(c => c.name || c.id).join(", ")}`);
   }
-  lastEmptyTurn = !cut && realExit === 0 && effExit === 0 && !authHit && !opts.state
+  lastEmptyTurn = !cut && realExit === 0 && effExit === 0 && !opts.state
     && !worktreeChanged && !busActive && !substantiveOutput(ownOut);
   if (lastEmptyTurn) log("\x1b[33mexit 0 but the turn was EMPTY — no worktree change, no substantive output, no bus activity\x1b[0m");
   // #6134: what the turn COST, from the CLI's own usage line. Zero means this CLI printed none —
@@ -1612,14 +1612,14 @@ exit $turn_exit`;
     : askVerdict ? askVerdict
     : blockedVerdict ? blockedVerdict
     : noDelivery ? noDeliveryVerdict(sessionCard, cardStatusAtEnd || "unknown")
-    : verdictFor(realExit, effExit, lastEmptyOutput, ownOut, lastEmptyTurn, cut);
+    : verdictFor(realExit, effExit, lastEmptyOutput, ownOut, lastEmptyTurn, cut, newCommit);
   // #6289: every ledger row names in ONE field what happened to the turn — cut, stalled (#7752),
   // api-error, completed — and what it cost (0 means "not reported", never "free"). #7762: `card`
   // binds the row to the card the turn worked (0 = kickoff/pulse) so the seat record attributes
   // empty/stalled turns to the card that produced nothing. `cut` stays too: the drills read it.
   const outcome = runTurn.memoryFailure ? runTurn.memoryFailure.reason : cut ? (stallCut ? "stalled" : "cut") : (effExit !== 0 ? (lastPermissionReject ? "rejected" : "api-error") : noDelivery ? "no-delivery" : lastEmptyTurn ? "empty" : "completed");
-  const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : outcome;
-  const failure = runTurn.memoryFailure || (effExit !== 0 ? classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null);
+  const failure = runTurn.memoryFailure || (effExit !== 0 ? lifted || classifyFailure(effExit, ownOut, lastEmptyOutput, lastEmptyTurn, cut) : null);
+  const finalOutcome = askVerdict ? "asked" : blockedVerdict ? "blocked" : !cut && failure?.reason === "refused" ? "rejected" : outcome;
   lastFailureTail = failure?.reason === "crashed" ? failure.stderrTail : "";
   const endedAt = Date.now();
   const transcriptModel = DRIVER === "codex" ? codexTurnModel(join(homedir(), ".codex", "sessions"), t0, TURN_DIR)
@@ -1627,7 +1627,7 @@ exit $turn_exit`;
     : DRIVER === "claude" ? claudeTurnModel(TRANSCRIPT_DIR, t0) : null;
   // #14654: structured transcript metadata, else the pinned model; free-text model: lines are never read.
   const actualModel = transcriptModel || MODEL || "unknown";
-  const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: effExit !== realExit, emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
+  const telemetryRow = { ts: endedAt, persona: PERSONA, agent: AGENT, project: PROJ, turn: TURN, trigger, card: sessionCard || 0, model: actualModel, duration_ms: endedAt - t0, exit: realExit, effExit, authFailed: failure?.reason === "auth", emptyOutput: lastEmptyOutput, emptyTurn: lastEmptyTurn, verdict, outcome: finalOutcome, tokens };
   if (lastFailureTail) telemetryRow.stderrTail = lastFailureTail;
   if (r.memoryScope) telemetryRow.memoryScope = r.memoryScope;
   if (sessionCard > 0) {
@@ -1656,7 +1656,7 @@ exit $turn_exit`;
   // joins the chain — a turn the stall watchdog ended has its own ladder and park reason (#7752).
   if (cut && !stallCut) cutChain.push({ turn: TURN, trigger, exit: realExit, signal: cutSignalFor(realExit) || "", boxMs, extensions });
   else cutChain = [];
-  log(`turn ended (exit ${realExit}${effExit !== realExit ? ` → effective ${effExit} (${lastEmptyOutput ? "empty-output" : "auth"})` : ""}, ${((Date.now() - t0) / 1000).toFixed(0)}s)`);
+  log(`turn ended (exit ${realExit}${effExit !== realExit ? ` → effective ${effExit} (${failure?.reason})` : ""}, ${((Date.now() - t0) / 1000).toFixed(0)}s)`);
   if (realExit === 0 && effExit === 0) { cmuxStatus("idle", "#8a94a6", "robot"); herdrAgent("idle"); }   // finished this turn, waiting for the next
   // #5965 — TURN END. A clean exit means the seat is idle again; say so right away so the app stops
   // pulsing it even before the next /poll heartbeat. Failure keeps reportFailure's down/errored.
@@ -2039,7 +2039,7 @@ async function resolveWakeCard(messages, { session }) {
     stateSkip("kickoff");
     const ec0 = await runTurn(composedTurn({ base: KICKOFF, lessons: turnContract(LESSONS_RAW, "").lessons }), !runnerOption("resume"), runnerOption("resume") ? "reboot resume" : "kickoff", { orchestrator: await orchestratorTarget() });
     if (ec0) {
-      await reportFailure(ec0, "kickoff", pendingWake.length, "", pendingWake);
+      await reportUnaskedFailure(ec0, "kickoff", pendingWake.length, pendingWake);
       if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
     }   // a failed kickoff = the "fired up, died, nobody knew" case
     // #7778: the kickoff is a turn like any other — a message that landed mid-kickoff and was read
@@ -2196,7 +2196,7 @@ async function resolveWakeCard(messages, { session }) {
       const ecp = await runTurn(composedTurn({ base: PULSE_PROMPT + "\n\n", ...turnContract(LESSONS_RAW, PULSE_PROMPT) }), false, "pulse", { orchestrator: await orchestratorTarget() });
       // #7778: a pulse turn is also a clean boundary when it succeeds — same reconcile rule.
       if (ecp) {
-        await reportFailure(ecp, "pulse");
+        await reportUnaskedFailure(ecp, "pulse");
         if (runTurn.memoryFailure) retryAt = await parkSeat(runTurn.memoryFailure.reason, pendingWake.length, 0, { evidence: runTurn.memoryFailure.evidence });
       }
       else { await reconcileSessionReads(cursor); await reportHealthy(); }
@@ -2743,11 +2743,25 @@ async function resolveWakeCard(messages, { session }) {
       lastTurnAt = Date.now();
       return;
     }
+    const refusal = ec && !lastTurnCut && !runTurn.memoryFailure
+      ? await refusals.settle({ exit: ec, text: lastErrText, trigger, assigners, asked, card: sessionCard }) : null;
+    if (refusal?.reason === "refused") {
+      saveWipLogged("turn refused");
+      pendingWake = pendingWake.filter(m => !wakeForTurn.includes(m));
+      pendingBcast = []; deliveryFails = 0; retryAt = 0; noDeliveryRetry = false;
+      savePending(pendingWake, pendingBcast);
+      await unpark("the provider answered", wakeForTurn);
+      await reportHealthy();
+      writeTurnState(PERSONA, PROJ, { phase: "idle", since: Date.now() });
+      await registerStatus("idle", { phase: "idle", phaseSince: Date.now() });
+      lastTurnAt = Date.now();
+      return;
+    }
     if (ec) {
       deliveryFails++;
       // A watchdog cut starts as stalled: output alone cannot prove quota exhaustion.
       // A spent balance can; otherwise keep the existing stall retry policy.
-      let reason = lastTurnStalled ? "stalled" : classify(ec);
+      let reason = lastTurnStalled ? "stalled" : refusal?.reason || classify(ec);
       let quotaReset = 0;
       let balanceQuota = false;
       if (reason === "empty-output" || reason === "stalled") {

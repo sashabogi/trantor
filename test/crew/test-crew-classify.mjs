@@ -4,9 +4,13 @@
 // "retries burn quota" matched exhausted). Fixtures are the REAL specimens (#5405, #5683, Claude).
 import { strict as assert } from "node:assert";
 import {
-  AUTH_MARKER_RE, OWN_OUTPUT_ANSWER_MIN, classifyFailure, looksLikeAuthDeath, stripPromptEcho, verdictFor,
+  OWN_OUTPUT_ANSWER_MIN, classifyFailure, cleanExitFailure, stripPromptEcho, verdictFor,
 } from "../../lib/classify-failure.mjs";
 import { PARKING_REASONS } from "../../lib/turn-policy.mjs";
+
+// The pattern that misfired, kept as the evidence each specimen is measured against.
+const AUTH_MARKER_RE = /unauthor|401|403|forbidden|invalid[ _-]?api[ _-]?key|authentication? failed|token expired/i;
+const looksLikeAuthDeath = (text, realWork = false) => cleanExitFailure(text, realWork)?.reason === "auth";
 
 let fail = 0; const ok = (c, m) => { console.log((c ? "✓" : "✗ FAIL") + " " + m); if (!c) fail++; };
 const same = (a, b, m) => { try { assert.deepStrictEqual(a, b); ok(true, m); } catch (e) { ok(false, `${m} — got ${JSON.stringify(a)?.slice(0, 120)}`); } };
@@ -59,7 +63,7 @@ console.log("# looksLikeAuthDeath — the #5405 exit-0 escalation, narrowed by #
 console.log("# classifyFailure — reasons and the matched evidence");
 {
   const own = stripPromptEcho(HEALTHY_ERR, PROMPT);
-  same(classifyFailure(1, own), { reason: "crashed", matched: "exit 1 with no known failure pattern", stderrTail: own },
+  same(classifyFailure(1, own), { reason: "crashed", scope: "request", next: "later", matched: "exit 1 with no known failure pattern", stderrTail: own },
     "a stripped healthy turn that still failed exits as crashed and keeps its redacted tail");
   same(classifyFailure(1, "You've reached your usage limit. Your next reset is 15:00").reason, "exhausted",
     "Claude's usage-limit notice → exhausted (earliest alternation wins: 'reached your usage limit')");
@@ -72,17 +76,17 @@ console.log("# classifyFailure — reasons and the matched evidence");
   ok(classifyFailure(1, "the balance of trade shifted").reason !== "exhausted", "bare 'balance' is no longer exhausted");
   ok(classifyFailure(1, "he had credit in the bank").reason !== "exhausted", "bare 'credit' is no longer exhausted");
   same(classifyFailure(1, "WARNING: Unexpected status 404 Not Found from POST /responses/compact"),
-    { reason: "backend-error", matched: "unexpected status 404" }, "#5683 specimen keeps backend-error");
+    { reason: "backend-error", scope: "account", next: "later", matched: "unexpected status 404" }, "#5683 specimen keeps backend-error");
   same(classifyFailure(1, "error: 401 unauthorized").reason, "auth", "auth on the CLI's own error output");
-  same(classifyFailure(127, ""), { reason: "missing-cli", matched: "exit 127 — command not found" }, "missing-cli keeps its reason");
-  same(classifyFailure(0, "", true), { reason: "empty-output", matched: "exit 0 with no output on either stream" }, "empty-output keeps its reason");
+  same(classifyFailure(127, ""), { reason: "missing-cli", scope: "seat", next: "later", matched: "exit 127 — command not found" }, "missing-cli keeps its reason");
+  same(classifyFailure(0, "", true), { reason: "empty-output", scope: "request", next: "later", matched: "exit 0 with no output on either stream" }, "empty-output keeps its reason");
   // #7099: 137 is 128+9 — SIGKILL. Under the runner's cut marker it is the box sweep's own
   // signature, never a quota or crash pattern; WITHOUT the marker it is an OOM/outside kill and
   // stays a crash.
   same(classifyFailure(137, "Error: rate-limit: you exceeded your quota, try again later", false, false, true).reason,
     "cut-signal", "137 on a CUT turn is never matched as a quota pattern, whatever the captured text says");
   same(classifyFailure(137, "", false, false, true),
-    { reason: "cut-signal", matched: "exit 137 — SIGKILL from the time box sweep, not a provider failure" },
+    { reason: "cut-signal", scope: "request", next: "later", matched: "exit 137 — SIGKILL from the time box sweep, not a provider failure" },
     "137 on a CUT turn is never matched as a crash pattern either");
   same(classifyFailure(137, "").reason, "crashed", "137 WITHOUT the cut marker is still a crash");
   ok(classifyFailure(137, "quota exceeded for this billing period").reason === "exhausted",
@@ -189,7 +193,7 @@ console.log("# verdictFor — the verdict field that rides the seat's jsonl row 
 // zero-usage turn to exit 1, and the label must be the model refusal, never empty-turn.
 {
   const DENIED = "\x1b[0m\n> build · qwen3.8-flash\n\x1b[0m\n\x1b[91m\x1b[1mError: \x1b[0mAccess to model denied. Please make sure you are eligible for using the model.\n";
-  same(classifyFailure(1, DENIED, false, true), { reason: "model-access", matched: "Access to model denied. Please make sure you are eligible for using the model." },
+  same(classifyFailure(1, DENIED, false, true), { reason: "model-access", scope: "account", next: "when-acted", matched: "Access to model denied. Please make sure you are eligible for using the model." },
     "#14850: 'Access to model denied' classifies model-access with the provider's line, not empty-turn");
   ok(PARKING_REASONS.has("model-access"), "#14850: model-access parks, a retry never gains the account the model");
   ok(classifyFailure(1, "codex-drill: turn done", false, true).reason === "empty-turn", "#14850: a plain hollow turn stays empty-turn");
