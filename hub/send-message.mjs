@@ -32,7 +32,7 @@ export function sendCaptureMessage(ctx, auth, b, ask, request = false) {
   const { key, by, text } = input;
   const operationKey = ask ? `ask:${key}` : key;
   const prior = task.captureReplyKeys?.[operationKey];
-  if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true } };
+  if (prior) return { code: 200, payload: { ok: true, id: prior, deduped: true }, lasting: ask };
   const thread = captureThread(task, ctx.state.messages);
   const from = auth?.identity?.name || b.from;
   let author = "recorder";
