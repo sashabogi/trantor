@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // #15745/#15901: align inside a seat worktree, including successive contracts on one card.
 import http from "node:http";
+import { seatRules } from "../../bin/crew-payload.mjs";
 import { runInNewContext } from "node:vm";
 import { spawn, execFileSync } from "node:child_process";
-import { once } from "node:events";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { drillEnv, reapOnExit } from "../drill-env.mjs";
+import { whileRunning, stopRunner } from "../lib/drill-waits.mjs";
 
 let passed = 0, failed = 0;
 function check(name, condition) {
@@ -15,7 +16,6 @@ function check(name, condition) {
 }
 const git = (dir, ...args) => execFileSync("git", ["-c", "user.name=drill", "-c", "user.email=drill@example.test", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const read = path => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 mkdirSync(resolve(".agent-bus-out"), { recursive: true });
 const root = mkdtempSync(join(resolve(".agent-bus-out"), "seat-base-"));
 
@@ -192,13 +192,12 @@ fi
   runner.stdout.on("data", chunk => { output += chunk; });
   runner.stderr.on("data", chunk => { output += chunk; });
   try {
-    for (let i = 0; i < 250; i++) {
+    await whileRunning(runner, () => {
       const starts = read(log).trim().split(/\n/).filter(Boolean).length;
       const refused = moves.some(move => move.status === "blocked")
         && sends.some(send => send.to === "owner:seat-base" && send.kind === "alert");
-      if (starts >= (repeat ? 2 : 1) || refused) break;
-      await sleep(100);
-    }
+      return starts >= (repeat ? 2 : 1) || refused;
+    }, `${mode}: a model turn or a refusal`, () => output);
     const blocked = moves.some(move => move.status === "blocked");
     if (repeat) {
       const starts = read(log).trim().split(/\n/);
@@ -253,14 +252,14 @@ fi
     }
     if (!read(log) && !blocked) console.log(output);
   } finally {
-    if (runner.exitCode === null && runner.signalCode === null) { runner.kill("SIGKILL"); await once(runner, "exit"); }
+    await stopRunner(runner);
     hub.closeAllConnections();
     await new Promise(resolve => hub.close(resolve));
   }
 }
 
 try {
-  const brief = read(resolve("bin/crew-runner.mjs"));
+  const brief = seatRules({ session: "codex:demo", turnDir: "/work", proj: "demo" });
   check("brief: runner aligns the branch and seats cannot reset it by hand",
     brief.includes("runner has already aligned your seat branch")
     && /Never \\`git reset\\`, \\`rebase\\` or \\`checkout\\` your seat branch yourself/.test(brief));

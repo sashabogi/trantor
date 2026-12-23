@@ -8,10 +8,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, mkdirSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes, sign as cryptoSign, createPrivateKey } from "node:crypto";
 import { drillEnv } from "../drill-env.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { hubClock } from "../lib/hub-clock.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const HERE = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/[^/]+$/, "");
 let pass = 0, fail = 0;
@@ -49,14 +50,6 @@ async function startHubExpectFail(extraEnv = {}) {
 }
 function stopOne(h) { try { h.stop(); } catch {} try { rmSync(h.dir, { recursive: true, force: true }); } catch {} HUBS = HUBS.filter(x => x !== h); }
 function stopAll() { for (const h of [...HUBS]) stopOne(h); }
-async function waitFor(check, timeoutMs = 5000) {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    try { const value = await check(); if (value) return value; } catch {}
-    await sleep(30);
-  }
-  return null;
-}
 
 const { generate, loadOrCreate, keyPath, signRequest, HDR, SKEW_MS, bodyHash, canonicalString } = await import("../../lib/identity.mjs");
 
@@ -156,18 +149,18 @@ try {
     // §9.2: warn must FLAG the unsigned peer (applyPeerAuth's authWarning), not just admit it.
     const touch = await fetch(hubWarn.base + "/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: "ghost:proj", status: "alive", project: "proj" }) });
     ok("warn unsigned /status accepted", touch.status === 200, `got ${touch.status}`);
-    const ghost = await waitFor(async () => {
+    const ghost = await eventually(async () => {
       const r = await fetch(hubWarn.base + "/peers");
       return ((await r.json()).peers || []).find(p => p.session === "ghost:proj") || null;
-    });
+    }, "the unsigned peer on the roster");
     ok("warn unsigned peer FLAGGED authWarning=unsigned", ghost?.authWarning === "unsigned", JSON.stringify(ghost || {}).slice(0, 160));
     const signedId = generate();
     await sFetch(hubWarn.base, signedId, "POST", "/enroll", { name: "honest:proj", kind: "agent" });
     await sFetch(hubWarn.base, signedId, "POST", "/status", { session: "honest:proj", status: "alive", project: "proj" });
-    const honest = await waitFor(async () => {
+    const honest = await eventually(async () => {
       const r = await fetch(hubWarn.base + "/peers");
       return ((await r.json()).peers || []).find(p => p.session === "honest:proj") || null;
-    });
+    }, "the signed peer on the roster");
     ok("warn signed peer carries NO authWarning", !!honest && honest.authWarning === "", JSON.stringify(honest || {}).slice(0, 160));
     stopOne(hubWarn);
   }
@@ -208,7 +201,8 @@ try {
 
   console.log("\n[6] invite token single-use + expiry + scopes (requires /invite — #3917):");
   {
-    const hub = await startHub({ RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu" });
+    const clock = hubClock(mDir());
+    const hub = await startHub({ RELAY_AUTH: "enforce", RELAY_ENROLL: "tofu", ...clock.env });
     const owner = generate();
     await sFetch(hub.base, owner, "POST", "/enroll", { name: "owner", kind: "human", scopes: [{ project: "*", role: "owner" }] });
 
@@ -233,7 +227,7 @@ try {
         const inv2 = await sFetch(hub.base, owner, "POST", "/invite", { scopes: [{ project: "projA", role: "write" }], ttlSec: 1 });
         const tok2 = inv2.json.token || "";
         if (tok2) {
-          await sleep(1600);
+          clock.advance(1600);
           const exp = await sFetch(hub.base, generate(), "POST", "/enroll", { token: tok2, name: "expired", kind: "human" });
           ok("expired token 403", exp.status === 403, `got ${exp.status}`);
         } else ok("expiry token issued", false, "no tok2");
@@ -261,11 +255,10 @@ try {
     ok("unknown owner-invite kind -> 400 with allowed kinds", invite.status === 400 &&
       ["human", "agent", "tool"].every(kind => invite.json.allowedKinds?.includes(kind)), `status ${invite.status} ${invite.text}`);
 
-    const persisted = await waitFor(() => {
-      const path = join(hub.dir, "bus.json");
-      if (!existsSync(path)) return null;
-      return JSON.parse(readFileSync(path, "utf8"));
-    });
+    const persisted = await eventually(() => {
+      const saved = JSON.parse(readFileSync(join(hub.dir, "bus.json"), "utf8"));
+      return saved.identities?.[owner.pubkey] && saved;
+    }, "the saved owner identity");
     ok("unknown kind creates no identity row", !persisted?.identities?.[rejected.pubkey]);
     const health = await fetch(hub.base + "/health").then(response => response.json());
     ok("rejected kind leaves persistence healthy", health.persist?.ok === true, JSON.stringify(health.persist));

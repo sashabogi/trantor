@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { drillEnv } from "../drill-env.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 
 const root = resolve(".agent-bus-out");
 mkdirSync(root, { recursive: true });
@@ -63,30 +64,26 @@ console.log('The isolated replacement read the complete handoff and recorded its
   let output = "";
   runner.stdout.on("data", chunk => { output += chunk; });
   runner.stderr.on("data", chunk => { output += chunk; });
-  async function until(check) {
-    const deadline = Date.now() + 15000;
-    while (!check() && Date.now() < deadline && runner.exitCode === null) await setTimeout(30);
-    assert.ok(check(), output);
-  }
+  const until = (check, what) => whileRunning(runner, check, what, () => output);
   try {
-    await until(() => existsSync(`${stage}.ready`));
+    await until(() => existsSync(`${stage}.ready`), "the staged runner to be ready");
     writeFileSync(pending, JSON.stringify({ wake: [old], bcast: [], seen: [] }));
     writeFileSync(`${stage}.release`, JSON.stringify({ agent: "codex", persona: "codex-20", cursor: old.id }));
     if (failPoll) {
-      await until(() => !!releaseFailedPoll);
+      await until(() => !!releaseFailedPoll, "the first poll");
       assert.equal(readTurns(turns).length, 0, "no CLI starts before inbox refresh completes");
       releaseFailedPoll();
-      await until(() => output.includes("hub unreachable"));
+      await until(() => output.includes("hub unreachable"), "the runner to see the outage");
       assert.equal(readTurns(turns).length, 0, "failed refresh must not release stale work");
       assert.equal(JSON.parse(readFileSync(pending)).wake[0].id, old.id, "outage preserves the owed contract");
     }
-    await until(() => readTurns(turns).some(prompt => prompt.includes(oldText)));
+    await until(() => readTurns(turns).some(prompt => prompt.includes(oldText)), "the turn with the carried work");
     const work = readTurns(turns).find(prompt => prompt.includes(oldText));
     if (wake !== null) assert.ok(work.includes(correction), "first work prompt includes the newer reassignment");
     const first = readTurns(turns)[0];
     assert.ok(first.includes(oldText), "first CLI turn receives the durable handoff, without an earlier kickoff");
     assert.ok(polls >= (failPoll ? 2 : 1), "inbox is refreshed before carried work runs");
-    await until(() => !existsSync(pending));
+    await until(() => !existsSync(pending), "the handoff to be consumed");
     assert.equal(readTurns(turns).length, 1, "handoff and correction share one turn");
     console.log(`PASS swap inbox: ${wake === null ? "unchanged contract" : wake ? "direct correction" : "context correction"}${failPoll ? " after outage" : ""}`);
   } finally {

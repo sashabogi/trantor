@@ -5,6 +5,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resolveProject, busDir } from "../lib/project.mjs";
 import { syncSeat, receiptsPath } from "../lib/harvest.mjs";
+import { syncWithShared } from "../lib/harvest-share.mjs";
+import { signedGet } from "../hooks/lib/api.mjs";
 
 const D = "\x1b[2m", G = "\x1b[32m", Y = "\x1b[33m", RED = "\x1b[31m", R = "\x1b[0m";
 const args = process.argv.slice(2);
@@ -22,13 +24,17 @@ if (seat && !existsSync(join(dir, ".git"))) {
   process.exit(1);
 }
 
-const r = syncSeat(dir, { dryRun: args.includes("--dry-run"), fetch: !args.includes("--no-fetch"), project });
+const dryRun = args.includes("--dry-run");
+const r = await syncWithShared({ dir, project, dryRun,
+  sync: receipts => syncSeat(dir, { dryRun, fetch: !receipts && !args.includes("--no-fetch"), project, receipts }),
+  get: path => signedGet(path, { project, timeoutMs: 10000 }) });
 const short = (s) => String(s || "").slice(0, 7);
 if (r.refused) {
   console.log(`${RED}sync refused${R} · ${r.branch} carries ${r.unharvested.length} commit(s) ${r.target.ref} does not, with no harvest receipt:`);
   for (const c of r.unharvested) console.log(`  ${short(c.sha)}  ${c.subject}`);
   if (r.harvested.length) console.log(`${D}${r.harvested.length} other commit(s) are already harvested and would be dropped once these are.${R}`);
   console.log(`${D}Harvest them (trantor harvest <seat-sha> <main-sha> --card N) or park them on another branch first. Receipts: ${receiptsPath(project)}${R}`);
+  if (r.unread) console.log(`${Y}Receipts from other machines could not be read (${r.unread}). Try again when the hub answers.${R}`);
   process.exit(1);
 }
 if (!r.ok) { console.error(`${RED}sync failed${R}: ${r.reason}`); process.exit(1); }

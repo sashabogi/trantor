@@ -14,6 +14,7 @@ import { resolveRecipient, resolveRecipientDetailed, fallbackSocketDirs, postNud
 import { plistProgramArguments } from "../../lib/launch-node.mjs";
 import { planDutyNudges, readDutyNudgeState } from "../../lib/duty-nudges.mjs";
 import { ledgerPaths } from "../../hooks/lib/inbox-ledger.mjs";
+import { whileRunning } from "../lib/drill-waits.mjs";
 
 const root = resolve(".");
 const out = join(root, ".agent-bus-out");
@@ -26,11 +27,6 @@ const sid = randomUUID();
 const alert = (id = 51, to = recipient) => ({ id: id + 1000, by: "hub:duty", type: "message", ts: Date.now(), text: `UNDELIVERED for 2m: #${id} sender:trantor -> ${to} — "untrusted content"` });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const value = path => existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
-async function until(check, ms = 15000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (check()) return; await delay(100); }
-  throw new Error("deadline expired");
-}
 
 function fixtureCommand(socketPath, options = {}) {
   return (cmd, args) => {
@@ -370,7 +366,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\\n'); });\
   writeFileSync(join(bus, "orch-sessions.txt"), `trantor\t${sessionId}\n`);
   try {
     child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: "Call relay_inbox once, then reply READY. Do nothing else." } }) + "\n");
-    await until(() => output.includes('"type":"result"') && value(stamp) > 0, 55000);
+    await whileRunning(child, () => output.includes('"type":"result"') && value(stamp) > 0, "the first answer of the recipient", () => errors);
     const before = value(stamp);
     await delay(700);
     assert.equal(value(stamp), before, "recipient is parked with no polling activity");

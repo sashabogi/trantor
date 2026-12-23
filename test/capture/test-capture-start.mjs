@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import { generate, signRequest } from "../../lib/identity.mjs";
 import { freezeClock } from "../lib/freeze-clock.mjs";
 import { startTestHub } from "../lib/test-hub.mjs";
+import { eventually } from "../lib/waits.mjs";
+import { hubSaved } from "../lib/hub-saved.mjs";
 
 // #17663: a real hub on a clock the test can move. Bodies match what the hooks, the capture CLI and
 // the desktop relay post; the hooks send no machine unless a machineLabel is configured.
@@ -18,15 +20,7 @@ const CLOCK = `import { readFileSync } from "node:fs";
 const real = Date.now;
 Date.now = () => { try { return real() + Number(readFileSync(process.env.TEST_CLOCK, "utf8")); } catch { return real(); } };`;
 
-async function until(read, message) {
-  for (let i = 0; i < 100; i++) {
-    const value = await read();
-    if (value) return value;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  throw new Error(`timed out: ${message}`);
-}
-// Several reconcile ticks, for asserting that nothing happens.
+// Several reconcile ticks, for asserting that nothing happens: there is no result to wait for.
 const ticks = () => new Promise(resolve => setTimeout(resolve, 400));
 
 async function fixture(t, { config, session = true } = {}) {
@@ -81,7 +75,7 @@ async function fixture(t, { config, session = true } = {}) {
   // Time keeps passing on a real Mac. A busy machine can miss the ticks inside a pass and see the
   // absence late, so the settle time must still be able to run out while this waits.
   let polls = 0;
-  const queued = () => until(async () => {
+  const queued = () => eventually(async () => {
     if (++polls % 10 === 0) { offset += MINUTE; setClock(); await beat("other"); }
     return (await starts()).find(p => p.status === "queued");
   }, "a queued start");
@@ -90,9 +84,8 @@ async function fixture(t, { config, session = true } = {}) {
   const requests = async () => (await api("/requests")).requests.filter(row => row.project === "demo");
   const wakes = async () => (await api(`/inbox?session=${HOST}:demo&since=0`)).messages.filter(m => m.text.startsWith("Capture tickets approved"));
   const restart = async () => {
-    const saved = () => JSON.parse(readFileSync(join(dir, "bus.json"), "utf8"));
-    await until(() => { try { return saved().projectMeta.demo.captureSession; } catch { return null; } }, "state on disk");
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await eventually(() => JSON.parse(readFileSync(join(dir, "bus.json"), "utf8")).projectMeta.demo.captureSession, "the saved capture session");
+    await hubSaved(hub);
     await hub.stop(); hub = await boot();
   };
   await signed("/enroll", { name: "sam", kind: "human", scopes: [{ project: "*", role: "owner" }] });
@@ -118,7 +111,7 @@ test("a missing session is started, announced once, and handed its tickets", asy
   await hub.ack(row, "done");
   assert.equal((await hub.events("capture.session_started")).length, 0, "an open window is not yet a session");
   await hub.beat("demo");
-  const [notice] = await until(async () => { const rows = await hub.events("capture.session_started"); return rows.length && rows; }, "a notice");
+  const [notice] = await eventually(async () => { const rows = await hub.events("capture.session_started"); return rows.length && rows; }, "a notice");
   assert.equal(notice.text, `Started demo for Capture #${first}, #${second}.`);
   assert.match((await hub.wakes()).at(-1).text, new RegExp(`#${first}, #${second}\\.`));
   assert.equal((await hub.events("capture.session_needed")).length, 0);
@@ -191,7 +184,7 @@ test("a failure is told once and keeps one request, reopened for the same ticket
   await hub.claim(row);
   await hub.ack(row, "failed", reason);
   const text = `Could not start demo for Capture #${id}: ${reason}.`;
-  const [notice] = await until(async () => { const rows = await hub.events("capture.session_needed"); return rows.length && rows; }, "a notice");
+  const [notice] = await eventually(async () => { const rows = await hub.events("capture.session_needed"); return rows.length && rows; }, "a notice");
   assert.equal(notice.text, text);
   let [request, ...rest] = await hub.requests();
   assert.deepEqual([request.id, request.title, request.status, request.card, rest.length], [notice.request, text, "todo", id, 0]);
@@ -213,7 +206,7 @@ test("a failure is told once and keeps one request, reopened for the same ticket
   row = await hub.queued();
   await hub.claim(row);
   await hub.ack(row, "failed", reason);
-  await until(async () => (await hub.events("capture.session_needed")).length === 2, "the next episode's notice");
+  await eventually(async () => (await hub.events("capture.session_needed")).length === 2, "the next episode's notice");
   [request, ...rest] = await hub.requests();
   assert.deepEqual([request.id, request.status, rest.length], [notice.request, "todo", 0], "reopened, not refiled");
   assert.ok(request.open_question);

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { loadOrCreate } from "../../lib/identity.mjs";
 import { readRelayStatus } from "../../lib/relay-service.mjs";
 import {
   CrewRelay, crewArgv, outputTail, projectStartArgv, rosterFromProviderOutput, runProcess, validSpec,
 } from "../../lib/relay-crew.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const root = resolve(".");
 const out = join(root, ".agent-bus-out");
@@ -43,13 +43,6 @@ const deferred = () => {
   let release;
   const promise = new Promise(resolve => { release = resolve; });
   return { promise, release };
-};
-const waitFor = async (predicate, label = "condition", timeoutMs = 10000) => {
-  const expires = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() >= expires) assert.fail(`${label} did not become true within ${timeoutMs}ms`);
-    await sleep(10);
-  }
 };
 
 function testHub() {
@@ -320,8 +313,8 @@ try {
   hub.prompts.push({ id: 6, project: "trantor", kind: "crew", action: "up", seats: ["kimi"], machine: "remotehost", status: "queued" });
   const ticking = relay.tick();
   try {
-    await waitFor(() => executions.length === 3, "held command start");
-    await waitFor(() => (hub.prompts.at(-1).renewals || 0) >= 2, "two claim renewals");
+    await eventually(() => executions.length === 3, "held command start");
+    await eventually(() => (hub.prompts.at(-1).renewals || 0) >= 2, "two claim renewals");
   } finally {
     held.release({ success: true, stdout: "renewed", stderr: "", error: "" });
   }
@@ -345,8 +338,8 @@ try {
   );
   const serialized = relay.tick();
   try {
-    await waitFor(() => executions.length === 5, "serialized commands start");
-    await waitFor(() => hub.prompts.find(p => p.id === 9).status === "done", "independent project ack");
+    await eventually(() => executions.length === 5, "serialized commands start");
+    await eventually(() => hub.prompts.find(p => p.id === 9).status === "done", "independent project ack");
     assert.equal(hub.prompts.find(p => p.id === 8).status, "queued");
     assert.equal(hub.prompts.find(p => p.id === 9).status, "done");
   } finally {

@@ -8,17 +8,10 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { drillEnv } from "../drill-env.mjs";
 import { killRunner, spawnRunner } from "../lib/runner-process.mjs";
+import { ended, eventually } from "../lib/waits.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const HELPER = fileURLToPath(new URL("../lib/runner-process.mjs", import.meta.url));
-
-async function waitFor(condition, message) {
-  const deadline = Date.now() + 10000;
-  while (!condition()) {
-    if (Date.now() > deadline) assert.fail(message);
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-}
 
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -41,15 +34,15 @@ setInterval(() => {}, 1000);
   });
   let output = "";
   drill.stdout.on("data", chunk => { output += chunk; });
-  await waitFor(() => output.trim().length > 0, "fixture drill did not start its runner");
+  await eventually(() => output.trim().length > 0, "the fixture drill to start its runner");
   const runnerPid = Number(output.trim());
   assert.ok(runnerPid > 0);
   assert.equal(alive(runnerPid), true);
 
   drill.kill("SIGTERM");
-  await waitFor(() => drill.exitCode !== null || drill.signalCode !== null, "fixture drill did not exit");
+  await ended(drill);
   assert.equal(drill.exitCode, 143);
-  await waitFor(() => !alive(runnerPid), "detached runner survived the drill's SIGTERM");
+  await eventually(() => !alive(runnerPid), "the detached runner to end with its drill");
 });
 
 test("a test-sandbox runner exits after its hub stays unreachable", async t => {
@@ -75,6 +68,6 @@ exit 0
     killRunner(runner);
     fs.rmSync(work, { recursive: true, force: true });
   });
-  await waitFor(() => runner.exitCode !== null || runner.signalCode !== null, "runner did not exit after its dead-hub bound");
+  await ended(runner);
   assert.equal(runner.exitCode, 0, "dead test hub must cause a clean bounded runner exit");
 });

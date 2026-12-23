@@ -5,8 +5,8 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { createReleaseWatch, installedVersion, newerVersion, releaseDue, supervisedByService } from "../../lib/release-restart.mjs";
+import { eventually } from "../lib/waits.mjs";
 
 const root = resolve(".");
 const out = join(root, ".agent-bus-out", "release-restart");
@@ -89,13 +89,6 @@ const DAEMONS = [
   { name: "balances collector", slug: "balances", label: "com.trantor.balances", script: "balances-agent.mjs", from: "", probe: true },
 ];
 
-async function waitFor(predicate, label, ms = 20000) {
-  const deadline = Date.now() + ms;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`deadline: ${label}`);
-    await sleep(40);
-  }
-}
 
 async function drill(daemon, dir) {
   const install = join(dir, "install"), home = join(dir, "home"), bus = join(dir, "bus");
@@ -127,7 +120,7 @@ process.exit(2);
   const said = text => output.split("\n").filter(line => line === text).length;
   const status = () => { try { return JSON.parse(readFileSync(join(bus, "resource-guardian-status.json"), "utf8")); } catch { return {}; } };
   try {
-    await waitFor(() => child.exitCode !== null || (daemon.probe ? existsSync(probe)
+    await eventually(() => child.exitCode !== null || (daemon.probe ? existsSync(probe)
       : daemon.slug === "guardian" ? status().ts > 0 : lines(/wake-nudge delivery polling FAILED/).length > 0), `${daemon.name}: first round`);
     assert.equal(child.exitCode, null, `${daemon.name} exited early:\n${output}`);
     const pid = child.pid;
@@ -136,15 +129,15 @@ process.exit(2);
     writeFileSync(join(install, "package.json"), JSON.stringify({ type: "module", version: to }));
     appendFileSync(join(install, "bin", daemon.script), `\nconsole.log(${JSON.stringify(marker)});\n`);
     if (daemon.probe) writeFileSync(gate, "release landed\n");
-    await waitFor(() => said(marker) > 0, `${daemon.name}: restarted onto ${to}`);
+    await eventually(() => said(marker) > 0, `${daemon.name}: restarted onto ${to}`);
     const seenAt = Date.now();
     assert.equal(child.pid, pid, "the exec keeps the pid");
     assert.equal(child.exitCode, null, `${daemon.name} died at the restart:\n${output}`);
     assert.deepEqual(lines(/restarting onto/), [`${daemon.label}: trantor ${to} is installed but this process runs ${daemon.from || "an unreadable version"}; restarting onto it`]);
     assert.ok(output.indexOf(marker) > output.indexOf("restarting onto"), "the new code speaks after the old one said it would restart");
-    if (daemon.probe) await waitFor(() => readFileSync(probe, "utf8").split("\n").filter(Boolean).length > 1, "collector: new code runs its round");
-    else if (daemon.slug === "guardian") await waitFor(() => status().ts >= seenAt - 200, "guardian: new code samples");
-    else await waitFor(() => output.slice(output.indexOf(marker)).includes("wake-nudge delivery polling FAILED"), "wake-nudge: new code polls");
+    if (daemon.probe) await eventually(() => readFileSync(probe, "utf8").split("\n").filter(Boolean).length > 1, "collector: new code runs its round");
+    else if (daemon.slug === "guardian") await eventually(() => status().ts >= seenAt - 200, "guardian: new code samples");
+    else await eventually(() => output.slice(output.indexOf(marker)).includes("wake-nudge delivery polling FAILED"), "wake-nudge: new code polls");
     assert.equal(said(marker), 1, "one restart");
     return `${daemon.name}: pid ${pid} ${daemon.from || "unreadable"} -> ${to}`;
   } finally {

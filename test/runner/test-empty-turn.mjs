@@ -10,11 +10,11 @@ import { tmpdir } from "node:os";
 import { execSync } from "node:child_process";
 import { drillEnv } from "../drill-env.mjs";
 import { spawnRunner, killRunner } from "../lib/runner-process.mjs";
+import { whileRunning, morePolls } from "../lib/drill-waits.mjs";
 import { substantiveOutput, verdictFor, classifyFailure, SUBSTANTIVE_MIN } from "../../lib/classify-failure.mjs";
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${cond || !extra ? "" : `\n          ${extra}`}`); cond ? pass++ : fail++; };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 
 console.log("# trantor hollow-turn drill (#7759)");
@@ -53,6 +53,7 @@ const sends = [];
 const events = [];
 let eventSeq = 0;
 let handed = 0;
+let polls = 0;
 const MSG = { id: 7, from: "owner@laptop", to: "", text: "contract: work card #7001 now", ts: Date.now() };
 const hub = http.createServer((req, res) => {
   let buf = ""; req.on("data", c => (buf += c));
@@ -77,6 +78,7 @@ const hub = http.createServer((req, res) => {
     if (P === "/lessons") return reply({ lessons: [] });
     if (P === "/policy") return reply({ links: [], autonomy: { "*": 1 } });
     if (P === "/poll") {
+      polls++;
       if (handed === 0) { handed = 1; return reply({ messages: [{ ...MSG, to: u.searchParams.get("session") }], cursor: 1 }); }
       return setTimeout(() => reply({ messages: [], cursor: 1 }), 250);
     }
@@ -90,7 +92,7 @@ const HUB = `http://127.0.0.1:${hub.address().port}`;
 // banner: CLI chrome, exit 0, touches nothing — the hollow specimen. edit: writes a NEW file into
 // its cwd every turn — real work. answer: prose past the floor (#7766). reply: prints UNDER the
 // floor but posts one bus message mid-turn — relay work counts (#7759). HOME and repo are siblings.
-async function drill(mode, { waitMs = 11000 } = {}) {
+async function drill(mode) {
   sends.length = 0; events.length = 0; eventSeq = 0; handed = 0;
   const root = mkdtempSync(join(tmpdir(), "tt-hollow-"));
   const HOME = join(root, "home");
@@ -135,8 +137,9 @@ exit 0
       RELAY_URL: HUB, RELAY_AGENT: "codex", RELAY_PROJECT: PROJ,
       TRANTOR_RETRY_MS: "1200", CREW_KICKOFF: "say hi and end your turn" },
   });
-  await sleep(waitMs);
-  killRunner(runner); await sleep(150);
+  await whileRunning(runner, () => sends.some(s => /PARKED|✅ done on/.test(s.text || "")), "the seat to be done or parked");
+  await morePolls(runner, () => polls, 6);   // each is held 250 ms, so they outlast the 1200 ms retry
+  await killRunner(runner);
   const turns = read(LOGF).split("===TURN===").filter(t => t.trim());
   const rows = read(JSONL).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
   return {

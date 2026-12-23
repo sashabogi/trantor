@@ -10,13 +10,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInContext } from "node:vm";
 import { drillEnv } from "../drill-env.mjs";
+import { ended, eventually } from "../lib/waits.mjs";
 import { readTurnStateFile, refreshTurnLiveness, writeTurnStateFile } from "../../lib/turnstate.mjs";
 import { createRunnerContext, evalRunTurn } from "./runner-globals.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname.replace(/\/$/, "");
 const outputDir = join(ROOT, ".agent-bus-out");
 fs.mkdirSync(outputDir, { recursive: true });
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const TS_FILE = "turnstate-kimi-ts-drill.json";
 const STALL_FILE = "turnstall-kimi-ts-drill";
@@ -118,27 +118,25 @@ test("the real watchdog moves lastBytesAt/lastTranscriptAt mid-turn and never to
     { env: drillEnv({ HOME: work }), stdio: "ignore" });
   t.after(() => { try { wd.kill("SIGKILL"); } catch {} });
 
-  // Active phase: bytes on stderr and a transcript write every ~220ms for ~2.5s.
+  // Active phase: bytes on stderr and a transcript write until the watchdog has recorded both.
   const bytesSamples = new Set();
   let transcriptAt = 0;
-  const stopAt = Date.now() + 2500;
-  while (Date.now() < stopAt) {
+  await eventually(() => {
     fs.appendFileSync(errF, `${"x".repeat(40)}\n`);
     fs.appendFileSync(join(trDir, "t.jsonl"), `{"ts":${Date.now()}}\n`);
-    await sleep(220);
     const s = readTurnStateFile(tsF);
     if (s && s.lastBytesAt > 1000) bytesSamples.add(s.lastBytesAt);
     if (s && s.lastTranscriptAt > 0) transcriptAt = s.lastTranscriptAt;
-  }
+    return fs.existsSync(stallF) || (bytesSamples.size >= 2 && transcriptAt > 0);
+  }, "the watchdog to record new bytes twice and the transcript");
   assert.ok(bytesSamples.size >= 2, `lastBytesAt must RISE with new output, saw [${[...bytesSamples]}]`);
   assert.ok(transcriptAt >= t0, `lastTranscriptAt must follow the transcript, got ${transcriptAt}`);
   assert.equal(readTurnStateFile(tsF).phase, "working", "the watchdog never writes phase");
 
   // Silent phase: every channel quiet — the watchdog writes the stall marker and exits.
-  const deadline = Date.now() + 12000;
-  while (Date.now() < deadline && !fs.existsSync(stallF)) await sleep(200);
+  await eventually(() => fs.existsSync(stallF), "the stall marker");
   assert.ok(fs.existsSync(stallF), "a silent turn earns the stall marker inside the window");
-  await new Promise(res => { if (wd.exitCode !== null) res(); else { wd.once("exit", res); setTimeout(res, 5000); } });
+  await ended(wd);
   assert.equal(readTurnStateFile(tsF).phase, "working",
     "even at the stall the file still reads working — the runner's post-turn write owns 'stalled'");
 });
