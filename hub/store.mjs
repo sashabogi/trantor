@@ -12,6 +12,7 @@ import { discoverModels, CACHE_TTL_MS } from "../lib/discovery/index.mjs";
 import { readConfig } from "../lib/project.mjs";
 import { loadWorld } from "../bin/advise.mjs";
 import { emptyIntake, normalizeIntake } from "../lib/capture/intake-state.mjs";
+import { migrateState, pendingStateSteps } from "./migrations.mjs";
 
 export function snapshotInstances(instances, previous = {}) {
   return Object.fromEntries(Object.entries(instances).map(([key, row]) =>
@@ -21,7 +22,7 @@ export function snapshotInstances(instances, previous = {}) {
 
 export async function createStoreRuntime({ STORE_KIND, PG_URL, ORG_ID, DATA, diagnostics = null }) {
 function emptyState() {
-  return { messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake() };
+  return { stateVersion: 0, messages: [], peers: {}, seq: 0, tasks: [], taskSeq: 0, projectMeta: {}, lessons: [], events: [], cardEventsBackfilled: false, aliases: {}, phaseMeta: {}, verifyGates: [], verifyGateSeq: 0, proposals: [], proposalSeq: 0, balances: { ts: 0, by: "", entries: [] }, balancesByMachine: {}, subagentCostReset: false, handoffLog: [], identities: {}, devices: [], notificationRefs: [], liveActivities: [], inviteTokens: {}, focus: {}, orgPolicy: {}, overseerState: {}, instances: {}, dutySession: "", contractReap: {}, eventSeq: 0, sessionPrompts: [], sessionPromptSeq: 0, capturePeople: [], captureIntake: emptyIntake() };
 }
 
 const CARD_LOG_MAX = 40;
@@ -30,20 +31,6 @@ const CARD_LOG_TEXT_MAX = 2000;
 const cardLogLimit = text => String(text).startsWith("capture:") ? 256 * 1024 : CARD_LOG_TEXT_MAX;
 const CARD_LOG_BY_MAX = 120;
 const stripNulText = (value) => String(value ?? "").replace(/\u0000/g, "");
-function normalizeTaskLog(t) {
-  if (!Array.isArray(t.log)) { if (t.log !== undefined) delete t.log; return false; }
-  const before = JSON.stringify(t.log);
-  t.log = t.log
-    .filter(e => e && typeof e === "object" && typeof e.text === "string")
-    .map(e => ({
-      ts: Number.isFinite(Number(e.ts)) && Number(e.ts) > 0 ? Math.floor(Number(e.ts)) : Date.now(),
-      by: String(e.by || "").slice(0, CARD_LOG_BY_MAX),
-      text: stripNulText(e.text).slice(0, cardLogLimit(e.text)),
-    }))
-    .slice(-CARD_LOG_MAX);
-  if (!t.log.length) delete t.log;
-  return JSON.stringify(t.log) !== before;
-}
 function appendTaskLog(t, by, text, ts = Date.now()) {
   if (typeof text !== "string" || text.trim() === "") return false;
   const entry = {
@@ -114,22 +101,9 @@ function cleanChecklist(v) {
     })
     .filter(it => it.text);
 }
-function runTaskBootMigrations() {
-  let changed = false;
-  const bootNow = Date.now();
-  for (const t of state.tasks) {
-    if (!t || typeof t !== "object") continue;
-    if (!t.ts) {
-      t.ts = t.history?.[0]?.ts || t.updated || bootNow;
-      changed = true;
-    }
-    if (normalizeTaskLog(t)) changed = true;
-  }
-  return changed;
-}
-
 function normalizeState(loaded = {}) {
   const s = emptyState();
+  s.stateVersion = Number(loaded.stateVersion || 0);
   s.messages = Array.isArray(loaded.messages) ? loaded.messages : [];
   s.seq = Number(loaded.seq || 0);
   s.tasks = Array.isArray(loaded.tasks) ? loaded.tasks : [];
@@ -197,15 +171,25 @@ if (STORE_KIND === "pg" || STORE_KIND === "postgres") {
     };
     await durableStore.init();
     if (ORG_ID !== DEFAULT_ORG) await durableStore.createOrg({ id: ORG_ID, name: ORG_ID, ownerPubkey: "local-owner" });
-    state = normalizeState(await durableStore.loadSnapshot(ORG_ID));
+    const saved = await durableStore.loadSnapshot(ORG_ID);
+    pendingStateSteps(saved.stateVersion);
+    state = normalizeState(saved);
   } catch (e) {
     process.stderr.write(`[trantor] failed to initialise Postgres store: ${e.message || e}\n`);
     process.exit(1);
   }
 } else {
+  let saved = null;
   try {
-    if (existsSync(DATA)) state = normalizeState(JSON.parse(readFileSync(DATA, "utf8")));
+    if (existsSync(DATA)) saved = JSON.parse(readFileSync(DATA, "utf8"));
   } catch {}
+  try {
+    pendingStateSteps(saved?.stateVersion, `The saved hub state in ${DATA}`);
+  } catch (e) {
+    process.stderr.write(`[trantor] ${e.message}\n`);
+    process.exit(1);
+  }
+  if (saved) state = normalizeState(saved);
 }
 
 const TURNS_FILE = join(dirname(DATA), "turns.jsonl");
@@ -384,8 +368,14 @@ const HUB_SRC = `hub-${process.pid}-${randomBytes(4).toString("hex")}`;
 // What the DB currently holds, as of our last successful persist. saveDelta diffs against this and
 // writes ONLY the difference — it never deletes rows it has not seen, so a second writer's rows
 // survive our persist ticks (the old saveSnapshot wholesale delete+rewrite destroyed them).
-if (runTaskBootMigrations()) dirty = true;
 let lastPersisted = durableStore ? snapshotState() : null;
+if (pendingStateSteps(state.stateVersion).length) {
+  // Snapshots share rows, so without copies a step's edits would look already saved.
+  if (lastPersisted) for (const rows of ["tasks", "messages", "events"]) lastPersisted[rows] = structuredClone(lastPersisted[rows]);
+  const applied = migrateState(state);
+  process.stderr.write(`[trantor] saved state moved to version ${state.stateVersion} (steps ${applied.join(", ")})\n`);
+  dirty = true;
+}
 const recordPersistFailure = (kind, error) => {
   persistError = error;
   dispatcher?.store.closeAdmission();
