@@ -58,6 +58,11 @@ beforeEach(() => {
     if (command === "browser_state") return current;
     if (command === "browser_open") {
       if (holdOpen) await new Promise<void>(resolve => { finishOpen = resolve; });
+      if (current.pages.some(p => p.restored)) {
+        // Opening the slot loads the page on show, and the core says so with an event.
+        current = { ...current, pages: current.pages.map(p => (p.id === current.active_page ? { ...p, restored: false } : p)) };
+        await emit(BROWSER_STATE_EVENT, current);
+      }
       return current;
     }
     if (command === "browser_emulate") {

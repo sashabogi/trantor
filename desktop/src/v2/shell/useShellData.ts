@@ -2,15 +2,14 @@
 // project's hub, the signed identity, and the same peek-only inbox count (#v2-F).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { HubClient, hubForProject, knownProjects } from "../../shared/api/client";
+import { knownProjects } from "../../shared/api/client";
 import { useShellDecisions } from "./decisions";
 import { useNotifications } from "./useNotifications";
 import { keepSame } from "../../shared/keepSame";
 import { hubPacingSource } from "../dispatcher/alerts";
 import { PROJECT_KEY } from "./hangRecovery";
 import { useAppUpdate } from "./useAppUpdate";
-
-export const LOCAL_HUB = "http://127.0.0.1:4477";
+import { useProjectHub } from "./useProjectHub";
 
 function savedProject(): string {
   try { return localStorage.getItem(PROJECT_KEY) ?? ""; } catch { return ""; }
@@ -91,25 +90,12 @@ export function useLiveProjects() {
 
 export function useShellData(pinnedProject: string | null = null) {
   const { projects, active, setActive: select, addProject } = useProjects(pinnedProject);
-  const [route, setRoute] = useState<{ project: string; hub: string } | null>(null);
-  const setActive = useCallback((project: string, hub: string) => {
-    setRoute({ project, hub });
+  const { hub, client, setHub } = useProjectHub(active);
+  const setActive = useCallback((project: string, next: string) => {
+    setHub(project, next);
     select(project);
-  }, [select]);
-  // Startup and changes from the project list poll have no navigation request.
-  const resolved = route?.project === active;
-  const hub = resolved ? route.hub : "";
-  useEffect(() => {
-    if (!active || resolved) return;
-    let alive = true;
-    void hubForProject(active).catch(() => "").then(value => {
-      if (alive) setRoute({ project: active, hub: value });
-    });
-    return () => { alive = false; };
-  }, [active, resolved]);
+  }, [select, setHub]);
   const me = useIdentity(hub);
-  // With no pinned hub yet the local hub still answers, so screens always get a client.
-  const client = useMemo(() => new HubClient(hub || LOCAL_HUB), [hub]);
   const { needsYou, decisionsFor } = useShellDecisions(client);
   const { live, states: orchestratorStateMap } = useLiveProjects();
   const update = useAppUpdate();

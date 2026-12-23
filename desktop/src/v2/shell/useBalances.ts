@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { HubClient, BalancesReport } from "../../shared/api/client";
+import { onAppFront } from "./appFront";
 import { chipFrom, isStale, isZombie, sortRows, type BalanceRow } from "../../features/fleet/balanceChips";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -62,10 +63,26 @@ export function useBalances(client: HubClient): BalancesState {
   // never swallowed, so a dim strip always says which of stale-or-failed it is.
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [spinning, setSpinning] = useState(false);
-  const pull = useCallback(async () => {
-    return readBalances(client)
-      .then(r => { trace(balancesReadLine({ report: r })); setReport(r); setFailure(null); return r; })
-      .catch((error: Error) => { trace(balancesReadLine({ error: error.message })); setFailure(error.message); return null; });
+  // Only the newest read may speak: a slow refusal from the hub before this one landed after the
+  // new hub's answer and stood as "hub unreachable" for five minutes (#16514).
+  const newest = useRef(0);
+  const live = useRef(client);
+  live.current = client;
+  const pull = useCallback(async (): Promise<BalancesReport | null | "overtaken"> => {
+    // A refetch begun on the hub before this one must not start a read of its own.
+    if (client !== live.current || !client.baseUrl) return "overtaken";
+    const mine = ++newest.current;
+    try {
+      const r = await readBalances(client);
+      if (mine !== newest.current) return "overtaken";
+      trace(balancesReadLine({ report: r })); setReport(r); setFailure(null);
+      return r;
+    } catch (e) {
+      if (mine !== newest.current) return "overtaken";
+      const message = e instanceof Error ? e.message : String(e);
+      trace(balancesReadLine({ error: message })); setFailure(message);
+      return null;
+    }
   }, [client]);
 
   const busy = useRef(false);
@@ -81,22 +98,25 @@ export function useBalances(client: HubClient): BalancesState {
   }, [pull]);
 
   useEffect(() => {
+    newest.current++;
+    setFailure(null);
+    // No address yet: the project's hub is still being looked up.
+    if (!client.baseUrl) return;
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       if (!alive) return;
       clearTimeout(retry);
       const r = await pull();
-      if (!alive) return;
+      if (!alive || r === "overtaken") return;
       if (!r) retry = setTimeout(() => void tick(), RETRY_AFTER_FAILURE_MS);
       else if (r.ts && Date.now() - r.ts > REFETCH_AFTER_MS) void refetch();
     };
     void tick();
     const t = setInterval(() => void tick(), REFRESH_MS);
-    const onFocus = () => void tick();
-    window.addEventListener("focus", onFocus);
-    return () => { alive = false; clearInterval(t); clearTimeout(retry); window.removeEventListener("focus", onFocus); };
-  }, [pull, refetch]);
+    const stopFront = onAppFront(() => void tick());
+    return () => { alive = false; clearInterval(t); clearTimeout(retry); stopFront(); };
+  }, [client, pull, refetch]);
 
   return { report, failure, refreshError, spinning, refetch: () => void refetch() };
 }
